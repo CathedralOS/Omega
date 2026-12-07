@@ -25,7 +25,8 @@ public RunLiveAccess satisfies |layout|::AccessPolicy {
                     |reflect|::callable(Run::relocate_from_profiles),
                     |reflect|::callable(split),
                     |reflect|::callable(merge),
-                    |reflect|::callable(Run::initialize_zeroed_bytes)
+                    |reflect|::callable(Run::initialize_zeroed_bytes),
+                    |reflect|::callable(Run::initialize_zeroed)
                 ]
             }
         );
@@ -92,10 +93,32 @@ ensures
     result.storage.length == storage.length,
     result.count == storage.length;
 
+// Zeroes one aligned `T` element directly inside `storage` and adopts it as a
+// live `Run<P, T>` (`count == 1` when `storage` is large and aligned enough
+// for `T`, `count == 0` otherwise) without placing `T` on the caller's stack.
+public boundary machine Run::initialize_zeroed<P, T>(
+    storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+) -> Run<P, T> in Live<P, T>
+reaches none
+ensures
+    result.storage.base == storage.base,
+    result.storage.length == storage.length,
+    result.count <= 1;
+
 // Retire a live byte run directly into its full `Granted & Vacant` storage
 // extent without element-by-element extraction (`u8` carries no drop state).
 public boundary machine Run::retire_byte_run<P>(
     run: Run<P, u8> in Live<P, u8>
+) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+reaches none
+ensures
+    result.base == run.storage.base,
+    result.length == run.storage.length;
+
+// Retire a live run of plain (non-linear) `T` elements directly into its full
+// `Granted & Vacant` storage extent without element-by-element extraction.
+public boundary machine Run::retire_plain<P, T>(
+    run: Run<P, T> in Live<P, T>
 ) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
 reaches none
 ensures

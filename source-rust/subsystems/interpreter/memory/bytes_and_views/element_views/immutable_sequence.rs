@@ -55,4 +55,8 @@ impl ImmutableStructuralSequence {
     pub(crate) fn element(&self, position: usize) -> Option<&TerminalStructuralValue> {
         self.elements.get(position)
     }
+
+    pub(crate) fn as_slice(&self) -> &[TerminalStructuralValue] {
+        &self.elements
+    }
 }

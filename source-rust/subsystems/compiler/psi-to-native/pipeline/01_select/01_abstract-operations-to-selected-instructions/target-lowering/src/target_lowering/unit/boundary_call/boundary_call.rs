@@ -460,6 +460,7 @@ pub(crate) fn lower_boundary_call(
                 | BoundaryRealization::RunPartition(_)
                 | BoundaryRealization::RunSlice(_)
                 | BoundaryRealization::ByteRun(_)
+                | BoundaryRealization::ZeroedRun { .. }
                 | BoundaryRealization::StaticInterrupt { .. }
                 | BoundaryRealization::AccessLifecycle { .. } => {
                     return Err(LoweringError::BoundaryRealizationMismatch(*boundary));

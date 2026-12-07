@@ -31,7 +31,7 @@ public data Extent [linear] {
 // backing or `Stable` access permissions.
 public domain Extent::Vacant
 access |layout|::IssuedByAny<
-    8,
+    9,
     [
         |reflect|::callable(VacantContentTransfer::transfer),
         |reflect|::callable(|layout|::AccessLifecycle::move_out),
@@ -40,6 +40,7 @@ access |layout|::IssuedByAny<
         |reflect|::callable(|run|::retire_empty),
         |reflect|::callable(|run|::Run::relocate_from_profiles),
         |reflect|::callable(|run|::Run::retire_byte_run),
+        |reflect|::callable(|run|::Run::retire_plain),
         |reflect|::callable(OsPageExtentProvider::grant)
     ]
 >;

@@ -35,6 +35,7 @@ pub(super) fn unsupported_scalar_call(
                         | BoundaryRealization::RunPartition(_)
                         | BoundaryRealization::RunSlice(_)
                         | BoundaryRealization::ByteRun(_)
+                        | BoundaryRealization::ZeroedRun { .. }
                 )) | Some(
                     target_operations::BoundarySettlementRealization::NormalizedForeignCall(_)
                 )

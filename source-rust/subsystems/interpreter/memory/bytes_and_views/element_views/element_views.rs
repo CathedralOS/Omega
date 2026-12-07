@@ -74,6 +74,7 @@ enum ElementViewBacking {
     Structural { collection: TerminalStructuralValue },
     SharedAggregate(std::sync::Arc<SharedAggregateArray>),
     ImmutableSequence(Arc<immutable_sequence::ImmutableStructuralSequence>),
+    ProviderElements(Arc<immutable_sequence::ImmutableStructuralSequence>),
     Typed(Arc<typed::TypedElementView>),
     Representation(Arc<representation::RepresentationView>),
 }
@@ -81,7 +82,8 @@ enum ElementViewBacking {
 impl ElementView {
     pub(crate) fn immutable_elements(&self) -> &[TerminalStructuralValue] {
         match &self.backing {
-            ElementViewBacking::ImmutableSequence(sequence) => &sequence.elements,
+            ElementViewBacking::ImmutableSequence(sequence)
+            | ElementViewBacking::ProviderElements(sequence) => &sequence.elements,
             _ => &[],
         }
     }
@@ -120,7 +122,8 @@ impl ElementView {
             }
             ElementViewBacking::Typed(view) => view.retain_storage(retained),
             ElementViewBacking::Representation(view) => view.retain_storage(retained),
-            ElementViewBacking::ImmutableSequence(elements) => {
+            ElementViewBacking::ImmutableSequence(elements)
+            | ElementViewBacking::ProviderElements(elements) => {
                 for position in self.window.clone() {
                     if let Some(element) = elements.element(position) {
                         retained.value(element);
@@ -173,6 +176,7 @@ impl ElementView {
             ElementViewBacking::Structural { .. }
             | ElementViewBacking::SharedAggregate(_)
             | ElementViewBacking::ImmutableSequence(_)
+            | ElementViewBacking::ProviderElements(_)
             | ElementViewBacking::Typed(_) => None,
         }
     }
@@ -282,6 +286,23 @@ impl ElementView {
         }
     }
 
+    pub(crate) fn provider_elements(
+        elements: Arc<immutable_sequence::ImmutableStructuralSequence>,
+        descriptor: TerminalStructuralValue,
+        access: StructuralAccess,
+        diagnostic_source: semantic_vocabulary::PlaceId,
+    ) -> Self {
+        let length = elements.len();
+        Self {
+            diagnostic_source,
+            backing: ElementViewBacking::ProviderElements(elements),
+            window: 0..length,
+            home: None,
+            descriptor_home: Some(descriptor),
+            access,
+        }
+    }
+
     pub(crate) fn representation(
         representation: representation::RepresentationView,
         descriptor: TerminalStructuralValue,
@@ -325,6 +346,21 @@ impl ElementView {
     ) -> Result<(TerminalStructuralValue, Vec<StructuralPathSegment>), TerminalInterpretError> {
         if let ElementViewBacking::ImmutableSequence(elements) = &self.backing {
             if writing || self.access != StructuralAccess::SharedBorrow {
+                return Err(malformed());
+            }
+            let (selected, suffix) = self.indexed_path(path)?;
+            return Ok((
+                elements.element(selected).ok_or(malformed())?.clone(),
+                suffix.to_vec(),
+            ));
+        }
+        if let ElementViewBacking::ProviderElements(elements) = &self.backing {
+            let requested = if writing {
+                StructuralAccess::WriteOnlyBorrow
+            } else {
+                StructuralAccess::SharedBorrow
+            };
+            if !requested.admits_referent(self.access) {
                 return Err(malformed());
             }
             let (selected, suffix) = self.indexed_path(path)?;
@@ -576,6 +612,15 @@ impl ElementView {
     }
 
     pub(crate) fn lends_structural_storage(&self, selected: &TerminalStructuralValue) -> bool {
+        if let ElementViewBacking::ProviderElements(elements) = &self.backing {
+            return self.access == StructuralAccess::MutableBorrow
+                && self.window.clone().any(|position| {
+                    elements.element(position).is_some_and(|element| {
+                        element.opaque_identity == selected.opaque_identity
+                            && selected.path.starts_with(&element.path)
+                    })
+                });
+        }
         let ElementViewBacking::Structural { collection } = &self.backing else {
             return false;
         };
@@ -595,7 +640,9 @@ impl ElementView {
         &self,
         selected: &TerminalStructuralValue,
     ) -> Option<u64> {
-        if let ElementViewBacking::ImmutableSequence(elements) = &self.backing {
+        if let ElementViewBacking::ImmutableSequence(elements)
+        | ElementViewBacking::ProviderElements(elements) = &self.backing
+        {
             return self.window.clone().find_map(|position| {
                 let element = elements.element(position)?;
                 (element.opaque_identity == selected.opaque_identity
@@ -700,6 +747,30 @@ impl ElementView {
             )
             .ok_or(malformed())?;
             return execution.primitive_view_access(element, &path, scalar, true);
+        }
+        if let ElementViewBacking::ProviderElements(elements) = &self.backing {
+            let element = elements.element(position).ok_or(malformed())?;
+            let scalar = if writing {
+                terminal_semantics::primitive_projection_type
+            } else {
+                terminal_semantics::primitive_read_projection_type
+            }(
+                execution.structural_types().values(),
+                element.structural_type,
+                suffix,
+            )
+            .ok_or(malformed())?;
+            let path = if writing {
+                terminal_semantics::canonical_primitive_path
+            } else {
+                terminal_semantics::canonical_primitive_read_path
+            }(
+                execution.structural_types().values(),
+                element.structural_type,
+                suffix,
+            )
+            .ok_or(malformed())?;
+            return execution.primitive_view_access(element, &path, scalar, !writing);
         }
         if let ElementViewBacking::Representation(representation) = &self.backing {
             if !suffix.is_empty() {

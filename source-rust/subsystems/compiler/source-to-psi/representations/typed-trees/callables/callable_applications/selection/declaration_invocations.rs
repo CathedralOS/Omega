@@ -651,6 +651,7 @@ impl TypedTrees {
                         | CompilerPrimitive::RunPartition(_)
                         | CompilerPrimitive::RunSlice(_)
                         | CompilerPrimitive::ByteRun(_)
+                        | CompilerPrimitive::ZeroedRun
                         | CompilerPrimitive::Collection(_)
                 ))
             )

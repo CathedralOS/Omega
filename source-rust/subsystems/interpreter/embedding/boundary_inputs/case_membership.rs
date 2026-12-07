@@ -248,6 +248,18 @@ impl TerminalExecution<'_> {
                     .values()
                     .flat_map(crate::storage::element_views::ElementView::immutable_elements)
             }))
+            .chain(
+                self.provider_storage
+                    .residents
+                    .iter()
+                    .flat_map(|(_, slot)| match slot {
+                        crate::storage_providers::ResidentStorageSlot::PlainElements {
+                            elements,
+                            ..
+                        } => elements.as_slice(),
+                        _ => &[],
+                    }),
+            )
         {
             if owner.opaque_identity != target.opaque_identity
                 || !target.path.starts_with(&owner.path)

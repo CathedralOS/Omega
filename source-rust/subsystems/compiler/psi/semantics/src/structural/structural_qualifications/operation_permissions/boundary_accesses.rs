@@ -123,6 +123,7 @@ impl Permissions<'_, '_> {
                 | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
                 | terminal_psi::CheckedBoundaryExecution::RunSlice(_)
                 | terminal_psi::CheckedBoundaryExecution::ByteRun(_)
+                | terminal_psi::CheckedBoundaryExecution::ZeroedRun { .. }
                 | terminal_psi::CheckedBoundaryExecution::AccessView
                 | terminal_psi::CheckedBoundaryExecution::AccessInitialize
                 | terminal_psi::CheckedBoundaryExecution::AccessMoveOut

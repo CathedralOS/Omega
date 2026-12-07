@@ -270,15 +270,128 @@ pub fn byte_run_initialize_contract<'module>(
     Ok(ByteRunInitializeContract { run, result })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ZeroedRunInitializeContract<'module> {
+    pub run: RunDescriptorFields,
+    pub element: StructuralTypeId,
+    pub result: &'module BoundaryStructuralResultDeclaration,
+}
+
+pub fn zeroed_run_initialize_contract<'module>(
+    types: &'module [StructuralTypeDeclaration],
+    boundary: &'module BoundaryMachineDeclaration,
+) -> Result<ZeroedRunInitializeContract<'module>, &'static str> {
+    let Some(CheckedBoundaryExecution::ZeroedRun { element }) =
+        boundary.declaration.as_ref().map(|row| row.execution)
+    else {
+        return Err("zeroed-run initialization has no authenticated core execution");
+    };
+    if !boundary.scalar_parameters.is_empty() {
+        return Err("zeroed-run initialization takes no scalar parameters");
+    }
+    let [parameter] = boundary.structural_parameters.as_slice() else {
+        return Err("zeroed-run initialization requires one owned extent");
+    };
+    let BoundaryMachineResult::Structural(result) = &boundary.result else {
+        return Err("zeroed-run initialization must return an owned run");
+    };
+    if parameter.access != StructuralAccess::Owned
+        || parameter.multiplicity != StructuralMultiplicity::Linear
+        || result.multiplicity != StructuralMultiplicity::Linear
+    {
+        return Err("zeroed-run initialization changed its linear custody contract");
+    }
+    let run = run_descriptor(types, result.structural_type, "zeroed-run initialization")?;
+    if run.extent_type != parameter.structural_type {
+        return Err("zeroed-run initialization changed its backing extent carrier");
+    }
+    validate_zero_initializable_type(types, element)?;
+    Ok(ZeroedRunInitializeContract {
+        run,
+        element,
+        result,
+    })
+}
+
+pub fn validate_zero_initializable_type(
+    types: &[StructuralTypeDeclaration],
+    element: StructuralTypeId,
+) -> Result<(), &'static str> {
+    fn visit_scalar(scalar: ScalarType) -> Result<(), &'static str> {
+        match scalar {
+            ScalarType::Integer(_) | ScalarType::Boolean => Ok(()),
+            _ => Err("zeroed-run element contains a non-zero-initializable scalar"),
+        }
+    }
+    fn visit_field(
+        types: &[StructuralTypeDeclaration],
+        field_type: &StructuralFieldType,
+        active: &mut Vec<StructuralTypeId>,
+    ) -> Result<(), &'static str> {
+        match field_type {
+            StructuralFieldType::Scalar(scalar) => visit_scalar(*scalar),
+            StructuralFieldType::IeeeFloat(_) => Ok(()),
+            StructuralFieldType::Structural(child) => visit(types, *child, active),
+            _ => Err("zeroed-run element contains a non-zero-initializable field"),
+        }
+    }
+    fn visit(
+        types: &[StructuralTypeDeclaration],
+        identity: StructuralTypeId,
+        active: &mut Vec<StructuralTypeId>,
+    ) -> Result<(), &'static str> {
+        if active.contains(&identity) {
+            return Err("zeroed-run element cannot contain cyclic inline storage");
+        }
+        let declaration = terminal_psi::find_structural_type(types, identity)
+            .ok_or("zeroed-run element lost its structural declaration")?;
+        if declaration.multiplicity == StructuralMultiplicity::Linear
+            || declaration.owns_linear_claim
+            || declaration.nominal_cleanup.is_some()
+            || !declaration.no_code_affine_cleanup
+            || declaration.has_erased_lifetimes
+            || !declaration.requires.is_empty()
+            || declaration.quotient_carrier.is_some()
+            || declaration.scalar_restriction.is_some()
+        {
+            return Err("zeroed-run element must be plain, non-linear, and unrestricted");
+        }
+        active.push(identity);
+        let outcome = match &declaration.shape {
+            StructuralTypeShape::PrimitiveScalar(scalar) => visit_scalar(*scalar),
+            StructuralTypeShape::FixedArray { element, .. } => visit(types, *element, active),
+            StructuralTypeShape::Record { fields, .. } => fields
+                .iter()
+                .filter(|field| !field.relevance.is_erased())
+                .try_for_each(|field| visit_field(types, &field.field_type, active)),
+            StructuralTypeShape::Sum { cases, .. } => {
+                let first = cases
+                    .first()
+                    .ok_or("zeroed-run sum element has no initial zero-tag variant")?;
+                first
+                    .fields
+                    .iter()
+                    .filter(|field| !field.relevance.is_erased())
+                    .try_for_each(|field| visit_field(types, &field.field_type, active))
+            }
+            _ => Err("zeroed-run element type cannot be zero-initialized"),
+        };
+        active.pop();
+        outcome
+    }
+    visit(types, element, &mut Vec::new())
+}
+
 pub fn byte_run_retire_contract<'module>(
     types: &'module [StructuralTypeDeclaration],
     boundary: &'module BoundaryMachineDeclaration,
 ) -> Result<ByteRunRetireContract<'module>, &'static str> {
-    if boundary.declaration.as_ref().map(|row| row.execution)
-        != Some(CheckedBoundaryExecution::ByteRun(
-            ByteRunOperation::RetireByteRun,
+    if !matches!(
+        boundary.declaration.as_ref().map(|row| row.execution),
+        Some(CheckedBoundaryExecution::ByteRun(
+            ByteRunOperation::RetireByteRun | ByteRunOperation::RetirePlainRun,
         ))
-        || !boundary.scalar_parameters.is_empty()
+    ) || !boundary.scalar_parameters.is_empty()
     {
         return Err("byte-run retirement has no authenticated core execution");
     }

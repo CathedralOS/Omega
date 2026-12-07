@@ -528,6 +528,7 @@ pub(crate) fn project(
             result_count_offset,
             result_byte_size,
             result_alignment,
+            element_layout,
             ..
         } => Kind::InitializeByteRun {
             result: result(result_home)?,
@@ -539,6 +540,7 @@ pub(crate) fn project(
             result_count_offset: *result_count_offset,
             result_byte_size: *result_byte_size,
             result_alignment: *result_alignment,
+            element_layout: *element_layout,
         },
         Operation::EstablishRunSlice {
             result_home,

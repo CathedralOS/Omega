@@ -149,15 +149,27 @@ impl<'storage> ResultCustody<'storage> {
             self.add_cells(1)?;
         }
         if binding.resident != Handle::default() && !self.residents.contains(&binding.resident) {
-            let ResidentStorageSlot::Live { cells, .. } =
-                execution.provider_storage.residents.get(binding.resident)
-            else {
-                return Err(malformed());
-            };
-            self.residents.push(binding.resident);
-            self.add_cells(cells.len().max(1))?;
-            for custody in cells {
-                custody.storage.measure_result_custody(execution, self)?;
+            match execution.provider_storage.residents.get(binding.resident) {
+                ResidentStorageSlot::Live { cells, .. } => {
+                    self.residents.push(binding.resident);
+                    self.add_cells(cells.len().max(1))?;
+                    for custody in cells {
+                        custody.storage.measure_result_custody(execution, self)?;
+                    }
+                }
+                ResidentStorageSlot::PlainElements { elements, .. } => {
+                    self.residents.push(binding.resident);
+                    self.add_cells(elements.len().max(1))?;
+                    for position in 0..elements.len() {
+                        if let Some(element) = elements.element(position) {
+                            execution.measure_result_storage(
+                                &StructuralRuntimePlace::from(element),
+                                self,
+                            )?;
+                        }
+                    }
+                }
+                ResidentStorageSlot::Empty => return Err(malformed()),
             }
         }
         Ok(())

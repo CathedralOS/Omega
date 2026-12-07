@@ -359,12 +359,17 @@ impl Facts {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum MembershipFailure {
     Unavailable(Option<MachineId>),
-    UnmetInput { machine: MachineId, site: CallSite },
+    UnmetInput {
+        machine: MachineId,
+        site: CallSite,
+    },
     /// A normal completion of `machine` reaches its exit without the routed
     /// membership its contract promises: a result annotation or `ensures`
     /// is an obligation, never evidence (authority.md, "Establishment
     /// routes").
-    UnmetResult { machine: MachineId },
+    UnmetResult {
+        machine: MachineId,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

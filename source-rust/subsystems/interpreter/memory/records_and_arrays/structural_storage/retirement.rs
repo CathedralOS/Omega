@@ -431,6 +431,20 @@ impl TerminalExecution<'_> {
                     view.retain_projection_storage(&mut retained, suffix);
                 }
             }
+            for (_, binding) in super::cells(&self.provider_storage.descriptors, region.root()) {
+                if binding.resident != arena::Handle::default()
+                    && let crate::storage_providers::ResidentStorageSlot::PlainElements {
+                        elements,
+                        ..
+                    } = self.provider_storage.residents.get(binding.resident)
+                {
+                    for position in 0..elements.len() {
+                        if let Some(element) = elements.element(position) {
+                            retained.value(element);
+                        }
+                    }
+                }
+            }
         }
         let current_depth = self.call_stack.current();
         self.scalar_array_values

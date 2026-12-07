@@ -38,8 +38,29 @@ pub(crate) struct BoundarySource {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct BoundaryNamespace {
     pub rows: IdTable<BoundaryMachineId, BoundarySource>,
+    zeroed_run_elements: Vec<Option<semantic_vocabulary::StructuralTypeId>>,
 }
 impl BoundaryNamespace {
+    pub fn set_zeroed_run_element(
+        &mut self,
+        boundary: BoundaryMachineId,
+        element: semantic_vocabulary::StructuralTypeId,
+    ) {
+        let index = boundary.get() as usize;
+        if self.zeroed_run_elements.len() <= index {
+            self.zeroed_run_elements.resize(index + 1, None);
+        }
+        self.zeroed_run_elements[index] = Some(element);
+    }
+    pub fn zeroed_run_element(
+        &self,
+        boundary: BoundaryMachineId,
+    ) -> Option<semantic_vocabulary::StructuralTypeId> {
+        self.zeroed_run_elements
+            .get(boundary.get() as usize)
+            .copied()
+            .flatten()
+    }
     pub fn row(&self, boundary: BoundaryMachineId) -> Option<&BoundarySource> {
         self.rows.get(boundary)
     }
@@ -216,6 +237,14 @@ impl BoundaryNamespace {
                 Some(language_core::sealed_intrinsics::SealedIntrinsic::CompilerPrimitive(
                     language_core::sealed_intrinsics::CompilerPrimitive::ByteRun(operation),
                 )) => CheckedBoundaryExecution::ByteRun(operation),
+                Some(language_core::sealed_intrinsics::SealedIntrinsic::CompilerPrimitive(
+                    language_core::sealed_intrinsics::CompilerPrimitive::ZeroedRun,
+                )) => {
+                    let element = self
+                        .zeroed_run_element(id)
+                        .ok_or_else(|| foreign("zeroed run lost its element structural type"))?;
+                    CheckedBoundaryExecution::ZeroedRun { element }
+                }
                 Some(language_core::sealed_intrinsics::SealedIntrinsic::OwnedActivation(
                     operation,
                 )) => CheckedBoundaryExecution::OwnedActivation(operation),

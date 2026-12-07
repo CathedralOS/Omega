@@ -594,12 +594,16 @@ pub struct LockOrderSummary {
     /// Exact write effects (`StoreConst`, `FetchOrConst`, `FetchAndConst`, or
     /// fail-closed `Unknown`) guaranteed on formal atomic fields before every
     /// normal return path, with no preceding crash risk.
-    pub(in crate::storage::synchronization) guaranteed_write_effects:
-        Vec<(LockSubject, crate::storage::synchronization::sync_model::WriteEffect)>,
+    pub(in crate::storage::synchronization) guaranteed_write_effects: Vec<(
+        LockSubject,
+        crate::storage::synchronization::sync_model::WriteEffect,
+    )>,
     /// Exact wait predicates required on formal atomic cells observed in an
     /// interrupt-wait cycle (e.g. `(prior & 1) == 1` from `claim_pending`).
-    pub(in crate::storage::synchronization) interrupt_wait_predicates:
-        Vec<(LockSubject, crate::storage::synchronization::sync_model::ValuePredicate)>,
+    pub(in crate::storage::synchronization) interrupt_wait_predicates: Vec<(
+        LockSubject,
+        crate::storage::synchronization::sync_model::ValuePredicate,
+    )>,
     /// Predicates on formal atomic cells proved whenever this machine returns
     /// a specific structural sum case (and whether the read strictly consumed
     /// the cell to zero via `fetch_and(0)` or `swap(0)`).

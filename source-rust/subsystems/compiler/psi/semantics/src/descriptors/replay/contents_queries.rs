@@ -402,8 +402,11 @@ impl Replay<'_> {
         {
             return Some(OriginSet::singleton(Origin::Backing(origin)));
         }
+        let Some(targets) = self.contents_targets_with_depth(machine, state, query, depth) else {
+            return self.access_view_provider_contents(machine, state, query, depth);
+        };
         let mut origins = OriginSet::new();
-        for target in self.contents_targets_with_depth(machine, state, query, depth)? {
+        for target in targets {
             match target {
                 DescriptorPayloadTarget::Storage {
                     location,
@@ -423,6 +426,44 @@ impl Replay<'_> {
                     origins.extend(self.read_incoming_contents(machine, state, &query, depth)?);
                 }
             }
+        }
+        Some(origins)
+    }
+
+    /// An element slice or element reference returned by a checked access-view
+    /// provider (such as `Run::as_slice` / `Run::as_mut_slice`) points into
+    /// run-backed storage rather than a local stack place. When a query crosses
+    /// that view/reference boundary and every remaining step stays inline inside
+    /// the element, the provider origin remains the backing for those fields.
+    fn access_view_provider_contents(
+        &self,
+        machine: &DescriptorMachine,
+        state: &State,
+        query: &DescriptorContentsQuery,
+        depth: &DescriptorReadDepth<'_>,
+    ) -> Value {
+        let index = query.steps.iter().position(|step| {
+            matches!(
+                step,
+                DescriptorContentsStep::Element { .. }
+                    | DescriptorContentsStep::Address(DescriptorPathSegment::Referent)
+            )
+        })?;
+        let inline = self.inline_steps(machine, query)?;
+        if !inline.get(index + 1..)?.iter().all(|is_inline| *is_inline) {
+            return None;
+        }
+        let prefix = DescriptorContentsQuery {
+            root: query.root,
+            steps: query.steps[..index].to_vec(),
+        };
+        let origins = self.read_contents_with_depth(machine, state, &prefix, depth)?;
+        if origins.is_empty()
+            || !origins.iter().all(
+                |origin| matches!(origin, Origin::Provider(provider) if provider.is_access_view),
+            )
+        {
+            return None;
         }
         Some(origins)
     }

@@ -994,6 +994,7 @@ fn compiler_owned_boundary(
                     language_core::sealed_intrinsics::CompilerPrimitive::RunPartition(_)
                         | language_core::sealed_intrinsics::CompilerPrimitive::RunSlice(_)
                         | language_core::sealed_intrinsics::CompilerPrimitive::ByteRun(_)
+                        | language_core::sealed_intrinsics::CompilerPrimitive::ZeroedRun
                 )
                 | language_core::sealed_intrinsics::SealedIntrinsic::PlacementLifecycle {
                     content: language_core::sealed_intrinsics::PlacementContent::Run,

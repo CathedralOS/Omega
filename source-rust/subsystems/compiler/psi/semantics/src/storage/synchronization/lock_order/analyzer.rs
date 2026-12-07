@@ -477,8 +477,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let mut block_may_have_crashed = vec![false; block_count];
         let mut block_must_unmasked: Vec<Option<bool>> = vec![None; block_count];
         let mut block_saw_must_unmasked: Vec<Option<bool>> = vec![None; block_count];
-        let mut block_incoming_predicate: Vec<Option<Option<(LockResource, ValuePredicate, bool)>>> =
-            vec![None; block_count];
+        let mut block_incoming_predicate: Vec<
+            Option<Option<(LockResource, ValuePredicate, bool)>>,
+        > = vec![None; block_count];
         let mut block_masked_edges: Vec<Vec<(MaskedCfgEdge, Option<LockResource>)>> =
             vec![Vec::new(); block_count];
         let mut non_zero_written_resources: Vec<LockResource> = Vec::new();
@@ -523,7 +524,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let mut masked_origins: Facts<ValueId, (LockResource, u64, bool)> = Facts::default();
         let mut value_predicates: Facts<ValueId, (LockResource, ValuePredicate, bool)> =
             Facts::default();
-        let mut place_case: Facts<PlaceId, semantic_vocabulary::StructuralCaseId> = Facts::default();
+        let mut place_case: Facts<PlaceId, semantic_vocabulary::StructuralCaseId> =
+            Facts::default();
         let mut place_returned_case_preds: Facts<
             PlaceId,
             Vec<ReturnedCasePredicate<LockResource>>,
@@ -1119,8 +1121,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                         );
                                         break;
                                     }
-                                    if let Some((lock, consumed)) =
-                                        atomic_origins.get(lhs).cloned()
+                                    if let Some((lock, consumed)) = atomic_origins.get(lhs).cloned()
                                     {
                                         value_predicates.insert(
                                             res.id,
@@ -1145,10 +1146,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             } else if let Some((lock, consumed)) =
                                 atomic_origins.get(operand).cloned()
                             {
-                                value_predicates.insert(
-                                    res.id,
-                                    (lock, ValuePredicate::Eq(0), consumed),
-                                );
+                                value_predicates
+                                    .insert(res.id, (lock, ValuePredicate::Eq(0), consumed));
                             }
                         }
                     }
@@ -1282,16 +1281,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                             ..
                                         }
                                         | AtomicAccessEvent::Swap { value: operand, .. } => {
-                                            scalars
-                                                .get(operand)
-                                                .copied()
-                                                .and_then(scalar_to_u64)
+                                            scalars.get(operand).copied().and_then(scalar_to_u64)
                                                 == Some(0)
                                         }
                                         _ => false,
                                     };
-                                    atomic_origins
-                                        .insert(res.id, (lock.clone(), consumed_to_zero));
+                                    atomic_origins.insert(res.id, (lock.clone(), consumed_to_zero));
                                 }
                             } else {
                                 spin_state.mark_unknown_observation();
@@ -1317,7 +1312,10 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 );
                                 if !clears_to_zero {
                                     for res in target.resources() {
-                                        insert_resource(&mut non_zero_written_resources, res.clone());
+                                        insert_resource(
+                                            &mut non_zero_written_resources,
+                                            res.clone(),
+                                        );
                                         place_returned_case_preds.retain(|_, preds| {
                                             for entry in preds.iter_mut() {
                                                 if entry.subject.conflicts_with(res) {
@@ -1354,8 +1352,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                             }
                                         }
                                         AtomicAccessEvent::ReadModifyWrite {
-                                            operation:
-                                                terminal_psi::AtomicReadModifyWrite::FetchOr,
+                                            operation: terminal_psi::AtomicReadModifyWrite::FetchOr,
                                             operand,
                                             ..
                                         } => {
@@ -1383,8 +1380,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                             }
                                         }
                                         AtomicAccessEvent::ReadModifyWrite {
-                                            operation:
-                                                terminal_psi::AtomicReadModifyWrite::FetchAnd,
+                                            operation: terminal_psi::AtomicReadModifyWrite::FetchAnd,
                                             operand,
                                             ..
                                         } => {
@@ -1503,8 +1499,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             Some(_) => None,
                         });
                         if let Some(case_id) = this_case {
-                            let incoming_pred =
-                                block_incoming_predicate[b_idx].as_ref().and_then(|o| o.clone());
+                            let incoming_pred = block_incoming_predicate[b_idx]
+                                .as_ref()
+                                .and_then(|o| o.clone());
                             if let Some((_, existing)) =
                                 returned_case_preds.iter_mut().find(|(c, _)| *c == case_id)
                             {
@@ -1725,8 +1722,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         {
                             for entry in preds.iter().filter(|p| p.case == case_edge.case) {
                                 if entry.consumed_to_zero
-                                    && WriteEffect::StoreConst(0)
-                                        .implies(entry.predicate.negate())
+                                    && WriteEffect::StoreConst(0).implies(entry.predicate.negate())
                                 {
                                     let wp = (entry.subject.clone(), entry.predicate);
                                     if !wait_predicates.contains(&wp) {

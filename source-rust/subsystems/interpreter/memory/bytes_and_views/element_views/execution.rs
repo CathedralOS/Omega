@@ -755,6 +755,35 @@ impl TerminalExecution<'_> {
         path: &[StructuralPathSegment],
         scalar: TerminalScalarValue,
     ) -> Result<(), TerminalInterpretError> {
+        if matches!(&view.backing, ElementViewBacking::ProviderElements(_)) {
+            let index_path = [StructuralPathSegment::FixedIndex(
+                u64::try_from(index).map_err(|_| malformed())?,
+            )];
+            let (collection, selection) =
+                view.structural_projection(&self.structural_types(), &index_path, true)?;
+            if let Some((field, stored_type)) = self.scalar_field_in_projection(
+                Some(&collection),
+                &selection,
+                path,
+                scalar.scalar_type(),
+                StructuralAccess::MutableBorrow,
+            )? {
+                if stored_type != scalar.scalar_type() {
+                    return Err(malformed());
+                }
+                let stored = self.scalar_field_cell_mut(&field)?.ok_or(malformed())?;
+                if stored.scalar_type() != scalar.scalar_type() {
+                    return Err(malformed());
+                }
+                stored.write(scalar)?;
+                return Ok(());
+            }
+            let mut projection = Vec::with_capacity(1 + path.len());
+            projection.extend_from_slice(&index_path);
+            projection.extend_from_slice(path);
+            let (storage, logical, _) = view.scalar_storage(self, &projection, true)?;
+            return self.store_primitive_storage(view.diagnostic_source, storage, logical, scalar);
+        }
         let ElementViewBacking::Structural { collection } = &view.backing else {
             return Err(malformed());
         };
@@ -852,7 +881,7 @@ impl TerminalExecution<'_> {
             ElementViewBacking::Typed(_) => self
                 .write_typed_element(view, index, path, element)
                 .map_err(|error| error.in_argument_preparation("write typed element backing"))?,
-            ElementViewBacking::Structural { .. } => self
+            ElementViewBacking::Structural { .. } | ElementViewBacking::ProviderElements(_) => self
                 .write_structural_element(view, index, path, element)
                 .map_err(|error| {
                     error.in_argument_preparation("write structural element backing")
@@ -948,7 +977,9 @@ impl TerminalExecution<'_> {
             ElementViewBacking::Representation(_) => {
                 self.read_representation_element(view, index, path, expected)?
             }
-            ElementViewBacking::Structural { .. } | ElementViewBacking::ImmutableSequence(_) => {
+            ElementViewBacking::Structural { .. }
+            | ElementViewBacking::ImmutableSequence(_)
+            | ElementViewBacking::ProviderElements(_) => {
                 self.read_structural_element(view, index, path, expected)?
             }
         };

@@ -42,6 +42,9 @@ pub(crate) fn boundary(
         CheckedBoundaryExecution::ByteRun(operation) => Some(SealedIntrinsic::CompilerPrimitive(
             language_core::sealed_intrinsics::CompilerPrimitive::ByteRun(operation),
         )),
+        CheckedBoundaryExecution::ZeroedRun { .. } => Some(SealedIntrinsic::CompilerPrimitive(
+            language_core::sealed_intrinsics::CompilerPrimitive::ZeroedRun,
+        )),
         CheckedBoundaryExecution::LayoutTargetFacts => Some(SealedIntrinsic::LayoutTargetFacts),
         CheckedBoundaryExecution::OwnedActivation(operation) => {
             Some(SealedIntrinsic::OwnedActivation(operation))
