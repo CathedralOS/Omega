@@ -1061,6 +1061,11 @@ pub(crate) fn select_function(
         &mut selected,
         dissolved,
     );
+    crate::instruction_selection::selection::jump_contraction::contract(
+        &mut selected,
+        constraints,
+        catalog,
+    )?;
     crate::instruction_selection::selection::view_descriptor_loads::cleanup(&mut selected);
     if !selected.ids_are_positions() {
         return Err(SelectedInstructionError::custody_because(
