@@ -59,8 +59,8 @@ machine OmegaScalarCompiler::prove_term_ceiling(@mutable self, state: i32, term:
 
 // An exact argument can itself be the subject of a retained bound. Check the
 // bound against its current operands, or combine their independent ceilings.
-machine OmegaScalarCompiler::checked_term_below(@mutable self, state: i32, expression: i32, maximum: i32) -> i32 {
-    let upper: i32 = self.checked_unsigned_ceiling(state, expression, 0);
+machine OmegaScalarCompiler::checked_term_below(@mutable self, state: i32, before: i32, expression: i32, maximum: i32) -> i32 {
+    let upper: i32 = self.checked_unsigned_ceiling(state, before, expression, 0);
     transition (upper >= 0) && (upper <= maximum) { true -> return 1 _ -> next(0) }
     machine next(index: i32) {
         transition index < self.bound_count[state] {
@@ -86,55 +86,75 @@ machine OmegaScalarCompiler::checked_term_below(@mutable self, state: i32, expre
 // Walk the checked expression tree once. Local initializers are handled by
 // prove_bound at the use site; recursively expanding them here would duplicate
 // work when the same local occurs on both sides of an operator.
-machine OmegaScalarCompiler::checked_unsigned_ceiling(@mutable self, state: i32, expression: i32, depth: i32) -> i32 {
+machine OmegaScalarCompiler::checked_unsigned_ceiling(@mutable self, state: i32, before: i32, expression: i32, depth: i32) -> i32 {
     transition depth < 128 { true -> inspect() _ -> return -1 }
     machine inspect() {
         transition self.value_kinds[expression] {
             OmegaCheckedValueKind::Literal -> return self.interval_literal(expression)
-            OmegaCheckedValueKind::Place -> formal(self.sum_operand(state, expression))
+            OmegaCheckedValueKind::RepresentationCast -> cast()
+            OmegaCheckedValueKind::Place -> place()
             OmegaCheckedValueKind::ExactAddition -> binary()
             OmegaCheckedValueKind::ExactWordArithmetic -> binary()
             OmegaCheckedValueKind::WidthBoundArithmetic -> binary()
             _ -> return -1
         }
     }
+    machine cast() {
+        transition omega_unsigned_width(self.cell_types[49152 + expression]) > 0 {
+            true -> return self.checked_unsigned_ceiling(state, before, self.value_payloads[expression], depth + 1)
+            _ -> return -1
+        }
+    }
+    machine place() {
+        transition self.place_fields[expression] >= 0 {
+            true -> field_place(self.place_roots[expression], self.place_offsets[expression], self.place_fields[expression])
+            _ -> formal(self.sum_operand(state, expression))
+        }
+    }
+    machine field_place(root: i32, offset: i32, field: i32) {
+        transition (before >= 0) && (omega_unsigned_width(self.place_types[expression]) > 0) &&
+            (self.preserve_entry_place(state, before, root, offset) == 1) {
+            true -> bounds(root, offset, field, 0, -1)
+            _ -> return -1
+        }
+    }
     machine binary() {
         let row: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[expression].payload0];
         transition row.operator {
-            OmegaBinaryOperatorKind::Add -> return omega_small_unsigned_sum(self.checked_unsigned_ceiling(state, row.left, depth + 1),
-                self.checked_unsigned_ceiling(state, row.right, depth + 1))
-            OmegaBinaryOperatorKind::Multiply -> return omega_small_unsigned_product(self.checked_unsigned_ceiling(state, row.left, depth + 1),
-                self.checked_unsigned_ceiling(state, row.right, depth + 1))
+            OmegaBinaryOperatorKind::Add -> return omega_small_unsigned_sum(self.checked_unsigned_ceiling(state, before, row.left, depth + 1),
+                self.checked_unsigned_ceiling(state, before, row.right, depth + 1))
+            OmegaBinaryOperatorKind::Multiply -> return omega_small_unsigned_product(self.checked_unsigned_ceiling(state, before, row.left, depth + 1),
+                self.checked_unsigned_ceiling(state, before, row.right, depth + 1))
             _ -> return -1
         }
     }
     machine formal(slot: i32) {
-        transition (slot >= 0) && (slot < 16384) { true -> bounds(slot, 0, -1) _ -> return -1 }
+        transition (slot >= 0) && (slot < 16384) { true -> bounds(slot, 0, -1, 0, -1) _ -> return -1 }
     }
-    machine bounds(slot: i32, index: i32, best: i32) {
+    machine bounds(slot: i32, offset: i32, field: i32, index: i32, best: i32) {
         transition index < self.bound_count[state] {
-            true -> candidate(slot, index, best, self.entry_bounds[self.bound_first[state] + index])
+            true -> candidate(slot, offset, field, index, best, self.entry_bounds[self.bound_first[state] + index])
             _ -> return best
         }
     }
-    machine candidate(slot: i32, index: i32, best: i32, bound: OmegaEntryBound) {
-        transition (bound.root == slot) && (bound.offset == 0) && (bound.field < 0) &&
+    machine candidate(slot: i32, offset: i32, field: i32, index: i32, best: i32, bound: OmegaEntryBound) {
+        transition (bound.root == slot) && (bound.offset == offset) && (bound.field == field) &&
             (bound.maximum >= 0) && ((best < 0) || (bound.maximum < best)) {
-            true -> kind(slot, index, best, bound)
-            _ -> bounds(slot, index + 1, best)
+            true -> kind(slot, offset, field, index, best, bound)
+            _ -> bounds(slot, offset, field, index + 1, best)
         }
     }
-    machine kind(slot: i32, index: i32, best: i32, bound: OmegaEntryBound) {
+    machine kind(slot: i32, offset: i32, field: i32, index: i32, best: i32, bound: OmegaEntryBound) {
         transition bound.kind {
-            OmegaEntryBoundKind::Interval -> bounds(slot, index + 1, bound.maximum)
-            OmegaEntryBoundKind::UnsignedCeiling -> wide(slot, index, best, bound)
-            _ -> bounds(slot, index + 1, best)
+            OmegaEntryBoundKind::Interval -> bounds(slot, offset, field, index + 1, bound.maximum)
+            OmegaEntryBoundKind::UnsignedCeiling -> wide(slot, offset, field, index, best, bound)
+            _ -> bounds(slot, offset, field, index + 1, best)
         }
     }
-    machine wide(slot: i32, index: i32, best: i32, bound: OmegaEntryBound) {
+    machine wide(slot: i32, offset: i32, field: i32, index: i32, best: i32, bound: OmegaEntryBound) {
         transition bound.ceiling_high == 0 {
-            true -> bounds(slot, index + 1, bound.maximum)
-            _ -> bounds(slot, index + 1, best)
+            true -> bounds(slot, offset, field, index + 1, bound.maximum)
+            _ -> bounds(slot, offset, field, index + 1, best)
         }
     }
 }
