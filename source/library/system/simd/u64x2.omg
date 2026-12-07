@@ -1,0 +1,343 @@
+use {omega}/language/core/numeric/numeric_policy.omg;
+use simd/mask.omg as mask;
+use simd/simd.omg as simd;
+
+// Portable 2-lane unsigned 64-bit SIMD operations.
+
+machine read_le_u64(bytes: @[u8], offset: u64) -> u64
+requires bytes.length >= 8u64 && offset <= bytes.length - 8u64 {
+    (bytes[offset] as u64)
+        | ((bytes[offset + 1u64] as u64) << 8u64)
+        | ((bytes[offset + 2u64] as u64) << 16u64)
+        | ((bytes[offset + 3u64] as u64) << 24u64)
+        | ((bytes[offset + 4u64] as u64) << 32u64)
+        | ((bytes[offset + 5u64] as u64) << 40u64)
+        | ((bytes[offset + 6u64] as u64) << 48u64)
+        | ((bytes[offset + 7u64] as u64) << 56u64)
+}
+
+machine swap_u64(v: u64) -> u64 {
+    ((v & 255u64) << 56u64)
+        | (((v >> 8u64) & 255u64) << 48u64)
+        | (((v >> 16u64) & 255u64) << 40u64)
+        | (((v >> 24u64) & 255u64) << 32u64)
+        | (((v >> 32u64) & 255u64) << 24u64)
+        | (((v >> 40u64) & 255u64) << 16u64)
+        | (((v >> 48u64) & 255u64) << 8u64)
+        | (v >> 56u64)
+}
+
+machine bool_to_u64_mask(flag: bool) -> u64 {
+    transition flag {
+        true -> (18446744073709551615u64),
+        false -> (0u64)
+    }
+}
+
+machine wrap_add_u64(a: u64, b: u64) -> u64 {
+    let r: u64 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) + (b as + |numeric_policy|::Wrapping);
+    r as - |numeric_policy|::Wrapping
+}
+
+machine wrap_sub_u64(a: u64, b: u64) -> u64 {
+    let r: u64 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) - (b as + |numeric_policy|::Wrapping);
+    r as - |numeric_policy|::Wrapping
+}
+
+machine wrap_mul_u64(a: u64, b: u64) -> u64 {
+    let r: u64 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) * (b as + |numeric_policy|::Wrapping);
+    r as - |numeric_policy|::Wrapping
+}
+
+machine min_u64(a: u64, b: u64) -> u64 {
+    transition a < b {
+        true -> (a),
+        false -> (b)
+    }
+}
+
+machine max_u64(a: u64, b: u64) -> u64 {
+    transition a > b {
+        true -> (a),
+        false -> (b)
+    }
+}
+
+public machine load(source: @[u64; 2]) -> |simd|::Lanes<u64, 2> {
+    |simd|::Lanes { values: $source }
+}
+
+public machine store(destination: @mutable [u64; 2], value: @|simd|::Lanes<u64, 2>) {
+    $destination = value.values;
+}
+
+public machine splat(value: u64) -> |simd|::Lanes<u64, 2> {
+    |simd|::Lanes { values: [value, value] }
+}
+
+public machine from_le_bytes(source: @[u8], offset: u64) -> |simd|::Lanes<u64, 2>
+requires source.length >= 16u64 && offset <= source.length - 16u64 {
+    |simd|::Lanes {
+        values: [
+            read_le_u64(source, offset),
+            read_le_u64(source, offset + 8u64)
+        ]
+    }
+}
+
+public machine to_le_bytes(input: @|simd|::Lanes<u64, 2>) -> |simd|::Lanes<u8, 16> {
+    let a: u64 = input.values[0];
+    let b: u64 = input.values[1];
+    |simd|::Lanes {
+        values: [
+            (a & 255u64) as u8, ((a >> 8u64) & 255u64) as u8,
+            ((a >> 16u64) & 255u64) as u8, ((a >> 24u64) & 255u64) as u8,
+            ((a >> 32u64) & 255u64) as u8, ((a >> 40u64) & 255u64) as u8,
+            ((a >> 48u64) & 255u64) as u8, (a >> 56u64) as u8,
+            (b & 255u64) as u8, ((b >> 8u64) & 255u64) as u8,
+            ((b >> 16u64) & 255u64) as u8, ((b >> 24u64) & 255u64) as u8,
+            ((b >> 32u64) & 255u64) as u8, ((b >> 40u64) & 255u64) as u8,
+            ((b >> 48u64) & 255u64) as u8, (b >> 56u64) as u8
+        ]
+    }
+}
+
+public machine swap_bytes(input: @|simd|::Lanes<u64, 2>) -> |simd|::Lanes<u64, 2> {
+    |simd|::Lanes {
+        values: [swap_u64(input.values[0]), swap_u64(input.values[1])]
+    }
+}
+
+public machine wrapping_add(
+    left: @|simd|::Lanes<u64, 2>,
+    right: @|simd|::Lanes<u64, 2>
+) -> |simd|::Lanes<u64, 2> {
+    |simd|::Lanes {
+        values: [
+            wrap_add_u64(left.values[0], right.values[0]),
+            wrap_add_u64(left.values[1], right.values[1])
+        ]
+    }
+}
+
+public machine wrapping_sub(
+    left: @|simd|::Lanes<u64, 2>,
+    right: @|simd|::Lanes<u64, 2>
+) -> |simd|::Lanes<u64, 2> {
+    |simd|::Lanes {
+        values: [
+            wrap_sub_u64(left.values[0], right.values[0]),
+            wrap_sub_u64(left.values[1], right.values[1])
+        ]
+    }
+}
+
+public machine wrapping_mul(
+    left: @|simd|::Lanes<u64, 2>,
+    right: @|simd|::Lanes<u64, 2>
+) -> |simd|::Lanes<u64, 2> {
+    |simd|::Lanes {
+        values: [
+            wrap_mul_u64(left.values[0], right.values[0]),
+            wrap_mul_u64(left.values[1], right.values[1])
+        ]
+    }
+}
+
+public machine bit_and(
+    left: @|simd|::Lanes<u64, 2>,
+    right: @|simd|::Lanes<u64, 2>
+) -> |simd|::Lanes<u64, 2> {
+    |simd|::Lanes {
+        values: [left.values[0] & right.values[0], left.values[1] & right.values[1]]
+    }
+}
+
+public machine bit_or(
+    left: @|simd|::Lanes<u64, 2>,
+    right: @|simd|::Lanes<u64, 2>
+) -> |simd|::Lanes<u64, 2> {
+    |simd|::Lanes {
+        values: [left.values[0] | right.values[0], left.values[1] | right.values[1]]
+    }
+}
+
+public machine bit_xor(
+    left: @|simd|::Lanes<u64, 2>,
+    right: @|simd|::Lanes<u64, 2>
+) -> |simd|::Lanes<u64, 2> {
+    |simd|::Lanes {
+        values: [left.values[0] ^ right.values[0], left.values[1] ^ right.values[1]]
+    }
+}
+
+public machine bit_not(input: @|simd|::Lanes<u64, 2>) -> |simd|::Lanes<u64, 2> {
+    |simd|::Lanes {
+        values: [
+            input.values[0] ^ 18446744073709551615u64,
+            input.values[1] ^ 18446744073709551615u64
+        ]
+    }
+}
+
+public machine cmp_eq(
+    left: @|simd|::Lanes<u64, 2>,
+    right: @|simd|::Lanes<u64, 2>
+) -> |mask|::Mask<u64, 2> {
+    |mask|::Mask {
+        lanes: [
+            bool_to_u64_mask(left.values[0] == right.values[0]),
+            bool_to_u64_mask(left.values[1] == right.values[1])
+        ]
+    }
+}
+
+public machine cmp_ne(
+    left: @|simd|::Lanes<u64, 2>,
+    right: @|simd|::Lanes<u64, 2>
+) -> |mask|::Mask<u64, 2> {
+    let eq: |mask|::Mask<u64, 2> = cmp_eq(left, right);
+    |mask|::not_u64x2(@eq)
+}
+
+public machine cmp_gt(
+    left: @|simd|::Lanes<u64, 2>,
+    right: @|simd|::Lanes<u64, 2>
+) -> |mask|::Mask<u64, 2> {
+    |mask|::Mask {
+        lanes: [
+            bool_to_u64_mask(left.values[0] > right.values[0]),
+            bool_to_u64_mask(left.values[1] > right.values[1])
+        ]
+    }
+}
+
+public machine cmp_lt(
+    left: @|simd|::Lanes<u64, 2>,
+    right: @|simd|::Lanes<u64, 2>
+) -> |mask|::Mask<u64, 2> {
+    cmp_gt(right, left)
+}
+
+public machine cmp_ge(
+    left: @|simd|::Lanes<u64, 2>,
+    right: @|simd|::Lanes<u64, 2>
+) -> |mask|::Mask<u64, 2> {
+    let lt: |mask|::Mask<u64, 2> = cmp_gt(right, left);
+    |mask|::not_u64x2(@lt)
+}
+
+public machine cmp_le(
+    left: @|simd|::Lanes<u64, 2>,
+    right: @|simd|::Lanes<u64, 2>
+) -> |mask|::Mask<u64, 2> {
+    let gt: |mask|::Mask<u64, 2> = cmp_gt(left, right);
+    |mask|::not_u64x2(@gt)
+}
+
+public machine select(
+    m: @|mask|::Mask<u64, 2>,
+    when_true: @|simd|::Lanes<u64, 2>,
+    when_false: @|simd|::Lanes<u64, 2>
+) -> |simd|::Lanes<u64, 2> {
+    |mask|::select_u64x2(m, when_true, when_false)
+}
+
+public machine min(
+    left: @|simd|::Lanes<u64, 2>,
+    right: @|simd|::Lanes<u64, 2>
+) -> |simd|::Lanes<u64, 2> {
+    |simd|::Lanes {
+        values: [
+            min_u64(left.values[0], right.values[0]),
+            min_u64(left.values[1], right.values[1])
+        ]
+    }
+}
+
+public machine max(
+    left: @|simd|::Lanes<u64, 2>,
+    right: @|simd|::Lanes<u64, 2>
+) -> |simd|::Lanes<u64, 2> {
+    |simd|::Lanes {
+        values: [
+            max_u64(left.values[0], right.values[0]),
+            max_u64(left.values[1], right.values[1])
+        ]
+    }
+}
+
+public machine shift_elements_left(
+    input: @|simd|::Lanes<u64, 2>,
+    count: u64
+) -> |simd|::Lanes<u64, 2> {
+    transition count == 0u64 {
+        true -> (|simd|::Lanes { values: input.values }),
+        false -> check_one(input, count)
+    }
+
+    machine check_one(input: @|simd|::Lanes<u64, 2>, count: u64) -> |simd|::Lanes<u64, 2> {
+        transition count == 1u64 {
+            true -> (|simd|::Lanes { values: [input.values[1], 0u64] }),
+            false -> (|simd|::Lanes { values: [0u64, 0u64] })
+        }
+    }
+}
+
+public machine shift_elements_right(
+    input: @|simd|::Lanes<u64, 2>,
+    count: u64
+) -> |simd|::Lanes<u64, 2> {
+    transition count == 0u64 {
+        true -> (|simd|::Lanes { values: input.values }),
+        false -> check_one(input, count)
+    }
+
+    machine check_one(input: @|simd|::Lanes<u64, 2>, count: u64) -> |simd|::Lanes<u64, 2> {
+        transition count == 1u64 {
+            true -> (|simd|::Lanes { values: [0u64, input.values[0]] }),
+            false -> (|simd|::Lanes { values: [0u64, 0u64] })
+        }
+    }
+}
+
+public machine rotate_elements_left(
+    input: @|simd|::Lanes<u64, 2>,
+    count: u64
+) -> |simd|::Lanes<u64, 2> {
+    transition (count & 1u64) == 0u64 {
+        true -> (|simd|::Lanes { values: input.values }),
+        false -> (|simd|::Lanes { values: [input.values[1], input.values[0]] })
+    }
+}
+
+public machine rotate_elements_right(
+    input: @|simd|::Lanes<u64, 2>,
+    count: u64
+) -> |simd|::Lanes<u64, 2> {
+    rotate_elements_left(input, count)
+}
+
+public machine reduce_sum(input: @|simd|::Lanes<u64, 2>) -> u64 {
+    wrap_add_u64(input.values[0], input.values[1])
+}
+
+public machine reduce_min(input: @|simd|::Lanes<u64, 2>) -> u64 {
+    min_u64(input.values[0], input.values[1])
+}
+
+public machine reduce_max(input: @|simd|::Lanes<u64, 2>) -> u64 {
+    max_u64(input.values[0], input.values[1])
+}
+
+public machine reduce_and(input: @|simd|::Lanes<u64, 2>) -> u64 {
+    input.values[0] & input.values[1]
+}
+
+public machine reduce_or(input: @|simd|::Lanes<u64, 2>) -> u64 {
+    input.values[0] | input.values[1]
+}
+
+public machine reduce_xor(input: @|simd|::Lanes<u64, 2>) -> u64 {
+    input.values[0] ^ input.values[1]
+}

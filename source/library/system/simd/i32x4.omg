@@ -1,0 +1,346 @@
+use {omega}/language/core/numeric/numeric_conversion.omg as convert;
+use {omega}/language/core/numeric/numeric_policy.omg;
+use simd/mask.omg as mask;
+use simd/simd.omg as simd;
+
+// Portable 4-lane signed 32-bit SIMD operations backed by i32x4 packed
+// hardware instructions (`vpaddd_i32`, `vpsubd_i32`, `vpmulld`, `vpsrad`).
+
+machine read_le_i32(bytes: @[u8], offset: u64) -> i32
+requires bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
+    let bits: u32 =
+        (bytes[offset] as u32)
+        | ((bytes[offset + 1u64] as u32) << 8u32)
+        | ((bytes[offset + 2u64] as u32) << 16u32)
+        | ((bytes[offset + 3u64] as u32) << 24u32);
+    |convert|::narrow_u32_to_i32_wrapping(bits)
+}
+
+machine swap_i32(v: i32) -> i32 {
+    let bits: u32 = |convert|::narrow_i32_to_u32_wrapping(v);
+    let swapped: u32 =
+        ((bits & 255u32) << 24u32)
+        | (((bits >> 8u32) & 255u32) << 16u32)
+        | (((bits >> 16u32) & 255u32) << 8u32)
+        | (bits >> 24u32);
+    |convert|::narrow_u32_to_i32_wrapping(swapped)
+}
+
+machine bool_to_u32_mask(flag: bool) -> u32 {
+    transition flag {
+        true -> (4294967295u32),
+        false -> (0u32)
+    }
+}
+
+machine wrap_add_i32(a: i32, b: i32) -> i32 {
+    let r: i32 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) + (b as + |numeric_policy|::Wrapping);
+    r as - |numeric_policy|::Wrapping
+}
+
+machine min_i32(a: i32, b: i32) -> i32 {
+    transition a < b {
+        true -> (a),
+        false -> (b)
+    }
+}
+
+machine max_i32(a: i32, b: i32) -> i32 {
+    transition a > b {
+        true -> (a),
+        false -> (b)
+    }
+}
+
+public machine load(source: @[i32; 4]) -> |simd|::Lanes<i32, 4> {
+    |simd|::Lanes { values: $source }
+}
+
+public machine store(destination: @mutable [i32; 4], value: @|simd|::Lanes<i32, 4>) {
+    $destination = value.values;
+}
+
+public machine splat(value: i32) -> |simd|::Lanes<i32, 4> {
+    |simd|::Lanes { values: [value, value, value, value] }
+}
+
+public machine from_le_bytes(source: @[u8], offset: u64) -> |simd|::Lanes<i32, 4>
+requires source.length >= 16u64 && offset <= source.length - 16u64 {
+    |simd|::Lanes {
+        values: [
+            read_le_i32(source, offset),
+            read_le_i32(source, offset + 4u64),
+            read_le_i32(source, offset + 8u64),
+            read_le_i32(source, offset + 12u64)
+        ]
+    }
+}
+
+public machine to_le_bytes(input: @|simd|::Lanes<i32, 4>) -> |simd|::Lanes<u8, 16> {
+    let b0: u32 = |convert|::narrow_i32_to_u32_wrapping(input.values[0]);
+    let b1: u32 = |convert|::narrow_i32_to_u32_wrapping(input.values[1]);
+    let b2: u32 = |convert|::narrow_i32_to_u32_wrapping(input.values[2]);
+    let b3: u32 = |convert|::narrow_i32_to_u32_wrapping(input.values[3]);
+    |simd|::Lanes {
+        values: [
+            (b0 & 255u32) as u8, ((b0 >> 8u32) & 255u32) as u8, ((b0 >> 16u32) & 255u32) as u8, (b0 >> 24u32) as u8,
+            (b1 & 255u32) as u8, ((b1 >> 8u32) & 255u32) as u8, ((b1 >> 16u32) & 255u32) as u8, (b1 >> 24u32) as u8,
+            (b2 & 255u32) as u8, ((b2 >> 8u32) & 255u32) as u8, ((b2 >> 16u32) & 255u32) as u8, (b2 >> 24u32) as u8,
+            (b3 & 255u32) as u8, ((b3 >> 8u32) & 255u32) as u8, ((b3 >> 16u32) & 255u32) as u8, (b3 >> 24u32) as u8
+        ]
+    }
+}
+
+public machine swap_bytes(input: @|simd|::Lanes<i32, 4>) -> |simd|::Lanes<i32, 4> {
+    |simd|::Lanes {
+        values: [
+            swap_i32(input.values[0]),
+            swap_i32(input.values[1]),
+            swap_i32(input.values[2]),
+            swap_i32(input.values[3])
+        ]
+    }
+}
+
+public machine wrapping_add(
+    left: @|simd|::Lanes<i32, 4>,
+    right: @|simd|::Lanes<i32, 4>
+) -> |simd|::Lanes<i32, 4> {
+    mutable values: [i32; 4];
+    asm { vpaddd_i32 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+public machine wrapping_sub(
+    left: @|simd|::Lanes<i32, 4>,
+    right: @|simd|::Lanes<i32, 4>
+) -> |simd|::Lanes<i32, 4> {
+    mutable values: [i32; 4];
+    asm { vpsubd_i32 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+public machine wrapping_mul(
+    left: @|simd|::Lanes<i32, 4>,
+    right: @|simd|::Lanes<i32, 4>
+) -> |simd|::Lanes<i32, 4> {
+    mutable values: [i32; 4];
+    asm { vpmulld values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+public machine wrapping_neg(input: @|simd|::Lanes<i32, 4>) -> |simd|::Lanes<i32, 4> {
+    let zero: |simd|::Lanes<i32, 4> = splat(0i32);
+    wrapping_sub(@zero, input)
+}
+
+public machine wrapping_abs(input: @|simd|::Lanes<i32, 4>) -> |simd|::Lanes<i32, 4> {
+    let zero: |simd|::Lanes<i32, 4> = splat(0i32);
+    let neg: |simd|::Lanes<i32, 4> = wrapping_sub(@zero, input);
+    let is_neg: |mask|::Mask<u32, 4> = cmp_lt(input, @zero);
+    |mask|::select_i32x4(@is_neg, @neg, input)
+}
+
+public machine shift_right_arithmetic<const Count: u64>(
+    input: @|simd|::Lanes<i32, 4>
+) -> |simd|::Lanes<i32, 4>
+requires Count < 32u64 {
+    mutable values: [i32; 4];
+    asm { vpsrad values, input.values, Count }
+    |simd|::Lanes { values: values }
+}
+
+public machine cmp_eq(
+    left: @|simd|::Lanes<i32, 4>,
+    right: @|simd|::Lanes<i32, 4>
+) -> |mask|::Mask<u32, 4> {
+    |mask|::Mask {
+        lanes: [
+            bool_to_u32_mask(left.values[0] == right.values[0]),
+            bool_to_u32_mask(left.values[1] == right.values[1]),
+            bool_to_u32_mask(left.values[2] == right.values[2]),
+            bool_to_u32_mask(left.values[3] == right.values[3])
+        ]
+    }
+}
+
+public machine cmp_ne(
+    left: @|simd|::Lanes<i32, 4>,
+    right: @|simd|::Lanes<i32, 4>
+) -> |mask|::Mask<u32, 4> {
+    let eq: |mask|::Mask<u32, 4> = cmp_eq(left, right);
+    |mask|::not_u32x4(@eq)
+}
+
+public machine cmp_gt(
+    left: @|simd|::Lanes<i32, 4>,
+    right: @|simd|::Lanes<i32, 4>
+) -> |mask|::Mask<u32, 4> {
+    |mask|::Mask {
+        lanes: [
+            bool_to_u32_mask(left.values[0] > right.values[0]),
+            bool_to_u32_mask(left.values[1] > right.values[1]),
+            bool_to_u32_mask(left.values[2] > right.values[2]),
+            bool_to_u32_mask(left.values[3] > right.values[3])
+        ]
+    }
+}
+
+public machine cmp_lt(
+    left: @|simd|::Lanes<i32, 4>,
+    right: @|simd|::Lanes<i32, 4>
+) -> |mask|::Mask<u32, 4> {
+    cmp_gt(right, left)
+}
+
+public machine cmp_ge(
+    left: @|simd|::Lanes<i32, 4>,
+    right: @|simd|::Lanes<i32, 4>
+) -> |mask|::Mask<u32, 4> {
+    let lt: |mask|::Mask<u32, 4> = cmp_gt(right, left);
+    |mask|::not_u32x4(@lt)
+}
+
+public machine cmp_le(
+    left: @|simd|::Lanes<i32, 4>,
+    right: @|simd|::Lanes<i32, 4>
+) -> |mask|::Mask<u32, 4> {
+    let gt: |mask|::Mask<u32, 4> = cmp_gt(left, right);
+    |mask|::not_u32x4(@gt)
+}
+
+public machine select(
+    m: @|mask|::Mask<u32, 4>,
+    when_true: @|simd|::Lanes<i32, 4>,
+    when_false: @|simd|::Lanes<i32, 4>
+) -> |simd|::Lanes<i32, 4> {
+    |mask|::select_i32x4(m, when_true, when_false)
+}
+
+public machine min(
+    left: @|simd|::Lanes<i32, 4>,
+    right: @|simd|::Lanes<i32, 4>
+) -> |simd|::Lanes<i32, 4> {
+    let m: |mask|::Mask<u32, 4> = cmp_lt(left, right);
+    |mask|::select_i32x4(@m, left, right)
+}
+
+public machine max(
+    left: @|simd|::Lanes<i32, 4>,
+    right: @|simd|::Lanes<i32, 4>
+) -> |simd|::Lanes<i32, 4> {
+    let m: |mask|::Mask<u32, 4> = cmp_gt(left, right);
+    |mask|::select_i32x4(@m, left, right)
+}
+
+machine pick_i32_shl(values: @[i32; 4], lane: u64, count: u64) -> i32
+requires lane < 4u64 {
+    transition count >= 4u64 {
+        true -> (0i32),
+        false -> step(values, lane, count)
+    }
+
+    machine step(values: @[i32; 4], lane: u64, count: u64) -> i32
+    requires lane < 4u64 && count < 4u64 {
+        let idx: u64 = lane + count;
+        transition idx < 4u64 {
+            true -> (values[idx]),
+            false -> (0i32)
+        }
+    }
+}
+
+machine pick_i32_shr(values: @[i32; 4], lane: u64, count: u64) -> i32
+requires lane < 4u64 {
+    transition count >= 4u64 {
+        true -> (0i32),
+        false -> step(values, lane, count)
+    }
+
+    machine step(values: @[i32; 4], lane: u64, count: u64) -> i32
+    requires lane < 4u64 && count < 4u64 {
+        transition lane >= count {
+            true -> (values[lane - count]),
+            false -> (0i32)
+        }
+    }
+}
+
+public machine shift_elements_left(
+    input: @|simd|::Lanes<i32, 4>,
+    count: u64
+) -> |simd|::Lanes<i32, 4> {
+    |simd|::Lanes {
+        values: [
+            pick_i32_shl(@input.values, 0u64, count),
+            pick_i32_shl(@input.values, 1u64, count),
+            pick_i32_shl(@input.values, 2u64, count),
+            pick_i32_shl(@input.values, 3u64, count)
+        ]
+    }
+}
+
+public machine shift_elements_right(
+    input: @|simd|::Lanes<i32, 4>,
+    count: u64
+) -> |simd|::Lanes<i32, 4> {
+    |simd|::Lanes {
+        values: [
+            pick_i32_shr(@input.values, 0u64, count),
+            pick_i32_shr(@input.values, 1u64, count),
+            pick_i32_shr(@input.values, 2u64, count),
+            pick_i32_shr(@input.values, 3u64, count)
+        ]
+    }
+}
+
+public machine rotate_elements_left(
+    input: @|simd|::Lanes<i32, 4>,
+    count: u64
+) -> |simd|::Lanes<i32, 4> {
+    let c: u64 = count & 3u64;
+    |simd|::Lanes {
+        values: [
+            input.values[(0u64 + c) & 3u64],
+            input.values[(1u64 + c) & 3u64],
+            input.values[(2u64 + c) & 3u64],
+            input.values[(3u64 + c) & 3u64]
+        ]
+    }
+}
+
+public machine rotate_elements_right(
+    input: @|simd|::Lanes<i32, 4>,
+    count: u64
+) -> |simd|::Lanes<i32, 4> {
+    let c: u64 = 4u64 - (count & 3u64);
+    |simd|::Lanes {
+        values: [
+            input.values[(0u64 + c) & 3u64],
+            input.values[(1u64 + c) & 3u64],
+            input.values[(2u64 + c) & 3u64],
+            input.values[(3u64 + c) & 3u64]
+        ]
+    }
+}
+
+public machine reduce_sum(input: @|simd|::Lanes<i32, 4>) -> i32 {
+    wrap_add_i32(
+        wrap_add_i32(input.values[0], input.values[1]),
+        wrap_add_i32(input.values[2], input.values[3])
+    )
+}
+
+public machine reduce_min(input: @|simd|::Lanes<i32, 4>) -> i32 {
+    min_i32(
+        min_i32(input.values[0], input.values[1]),
+        min_i32(input.values[2], input.values[3])
+    )
+}
+
+public machine reduce_max(input: @|simd|::Lanes<i32, 4>) -> i32 {
+    max_i32(
+        max_i32(input.values[0], input.values[1]),
+        max_i32(input.values[2], input.values[3])
+    )
+}

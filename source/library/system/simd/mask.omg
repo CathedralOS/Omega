@@ -151,3 +151,500 @@ public machine select_u8x16(
     asm { vpor out, t_part, f_part }
     |simd|::Lanes { values: out }
 }
+
+// --- Mask<u16, 8> ---
+
+machine bool_to_u16_lane(flag: bool) -> u16 {
+    transition flag {
+        true -> (65535u16),
+        false -> (0u16)
+    }
+}
+
+machine bit_to_u16_lane(bits: u64, shift: u64) -> u16
+requires shift < 64u64 {
+    transition ((bits >> shift) & 1u64) != 0u64 {
+        true -> (65535u16),
+        false -> (0u16)
+    }
+}
+
+machine u16_lane_bit(lane: u16, shift: u64) -> u64
+requires shift < 64u64 {
+    transition (lane & 32768u16) != 0u16 {
+        true -> (1u64 << shift),
+        false -> (0u64)
+    }
+}
+
+machine select_one_u16(m: u16, t: u16, f: u16) -> u16 {
+    transition (m & 32768u16) != 0u16 {
+        true -> (t),
+        false -> (f)
+    }
+}
+
+machine select_one_i16(m: u16, t: i16, f: i16) -> i16 {
+    transition (m & 32768u16) != 0u16 {
+        true -> (t),
+        false -> (f)
+    }
+}
+
+public machine splat_u16x8(value: bool) -> Mask<u16, 8> {
+    let lane: u16 = bool_to_u16_lane(value);
+    Mask { lanes: [lane, lane, lane, lane, lane, lane, lane, lane] }
+}
+
+public machine from_bools_u16x8(flags: @[bool; 8]) -> Mask<u16, 8> {
+    Mask {
+        lanes: [
+            bool_to_u16_lane(flags[0]),
+            bool_to_u16_lane(flags[1]),
+            bool_to_u16_lane(flags[2]),
+            bool_to_u16_lane(flags[3]),
+            bool_to_u16_lane(flags[4]),
+            bool_to_u16_lane(flags[5]),
+            bool_to_u16_lane(flags[6]),
+            bool_to_u16_lane(flags[7])
+        ]
+    }
+}
+
+public machine and_u16x8(left: @Mask<u16, 8>, right: @Mask<u16, 8>) -> Mask<u16, 8> {
+    Mask {
+        lanes: [
+            left.lanes[0] & right.lanes[0],
+            left.lanes[1] & right.lanes[1],
+            left.lanes[2] & right.lanes[2],
+            left.lanes[3] & right.lanes[3],
+            left.lanes[4] & right.lanes[4],
+            left.lanes[5] & right.lanes[5],
+            left.lanes[6] & right.lanes[6],
+            left.lanes[7] & right.lanes[7]
+        ]
+    }
+}
+
+public machine or_u16x8(left: @Mask<u16, 8>, right: @Mask<u16, 8>) -> Mask<u16, 8> {
+    Mask {
+        lanes: [
+            left.lanes[0] | right.lanes[0],
+            left.lanes[1] | right.lanes[1],
+            left.lanes[2] | right.lanes[2],
+            left.lanes[3] | right.lanes[3],
+            left.lanes[4] | right.lanes[4],
+            left.lanes[5] | right.lanes[5],
+            left.lanes[6] | right.lanes[6],
+            left.lanes[7] | right.lanes[7]
+        ]
+    }
+}
+
+public machine xor_u16x8(left: @Mask<u16, 8>, right: @Mask<u16, 8>) -> Mask<u16, 8> {
+    Mask {
+        lanes: [
+            left.lanes[0] ^ right.lanes[0],
+            left.lanes[1] ^ right.lanes[1],
+            left.lanes[2] ^ right.lanes[2],
+            left.lanes[3] ^ right.lanes[3],
+            left.lanes[4] ^ right.lanes[4],
+            left.lanes[5] ^ right.lanes[5],
+            left.lanes[6] ^ right.lanes[6],
+            left.lanes[7] ^ right.lanes[7]
+        ]
+    }
+}
+
+public machine not_u16x8(mask: @Mask<u16, 8>) -> Mask<u16, 8> {
+    Mask {
+        lanes: [
+            mask.lanes[0] ^ 65535u16,
+            mask.lanes[1] ^ 65535u16,
+            mask.lanes[2] ^ 65535u16,
+            mask.lanes[3] ^ 65535u16,
+            mask.lanes[4] ^ 65535u16,
+            mask.lanes[5] ^ 65535u16,
+            mask.lanes[6] ^ 65535u16,
+            mask.lanes[7] ^ 65535u16
+        ]
+    }
+}
+
+public machine to_bitmask_u16x8(mask: @Mask<u16, 8>) -> u64 {
+    u16_lane_bit(mask.lanes[0], 0u64)
+        | u16_lane_bit(mask.lanes[1], 1u64)
+        | u16_lane_bit(mask.lanes[2], 2u64)
+        | u16_lane_bit(mask.lanes[3], 3u64)
+        | u16_lane_bit(mask.lanes[4], 4u64)
+        | u16_lane_bit(mask.lanes[5], 5u64)
+        | u16_lane_bit(mask.lanes[6], 6u64)
+        | u16_lane_bit(mask.lanes[7], 7u64)
+}
+
+public machine from_bitmask_u16x8(bits: u64) -> Mask<u16, 8> {
+    Mask {
+        lanes: [
+            bit_to_u16_lane(bits, 0u64),
+            bit_to_u16_lane(bits, 1u64),
+            bit_to_u16_lane(bits, 2u64),
+            bit_to_u16_lane(bits, 3u64),
+            bit_to_u16_lane(bits, 4u64),
+            bit_to_u16_lane(bits, 5u64),
+            bit_to_u16_lane(bits, 6u64),
+            bit_to_u16_lane(bits, 7u64)
+        ]
+    }
+}
+
+public machine any_u16x8(mask: @Mask<u16, 8>) -> bool {
+    to_bitmask_u16x8(mask) != 0u64
+}
+
+public machine all_u16x8(mask: @Mask<u16, 8>) -> bool {
+    to_bitmask_u16x8(mask) == 255u64
+}
+
+public machine test_u16x8(mask: @Mask<u16, 8>, index: u64) -> bool
+requires index < 8u64 {
+    (mask.lanes[index] & 32768u16) != 0u16
+}
+
+public machine select_u16x8(
+    mask: @Mask<u16, 8>,
+    when_true: @|simd|::Lanes<u16, 8>,
+    when_false: @|simd|::Lanes<u16, 8>
+) -> |simd|::Lanes<u16, 8> {
+    |simd|::Lanes {
+        values: [
+            select_one_u16(mask.lanes[0], when_true.values[0], when_false.values[0]),
+            select_one_u16(mask.lanes[1], when_true.values[1], when_false.values[1]),
+            select_one_u16(mask.lanes[2], when_true.values[2], when_false.values[2]),
+            select_one_u16(mask.lanes[3], when_true.values[3], when_false.values[3]),
+            select_one_u16(mask.lanes[4], when_true.values[4], when_false.values[4]),
+            select_one_u16(mask.lanes[5], when_true.values[5], when_false.values[5]),
+            select_one_u16(mask.lanes[6], when_true.values[6], when_false.values[6]),
+            select_one_u16(mask.lanes[7], when_true.values[7], when_false.values[7])
+        ]
+    }
+}
+
+public machine select_i16x8(
+    mask: @Mask<u16, 8>,
+    when_true: @|simd|::Lanes<i16, 8>,
+    when_false: @|simd|::Lanes<i16, 8>
+) -> |simd|::Lanes<i16, 8> {
+    |simd|::Lanes {
+        values: [
+            select_one_i16(mask.lanes[0], when_true.values[0], when_false.values[0]),
+            select_one_i16(mask.lanes[1], when_true.values[1], when_false.values[1]),
+            select_one_i16(mask.lanes[2], when_true.values[2], when_false.values[2]),
+            select_one_i16(mask.lanes[3], when_true.values[3], when_false.values[3]),
+            select_one_i16(mask.lanes[4], when_true.values[4], when_false.values[4]),
+            select_one_i16(mask.lanes[5], when_true.values[5], when_false.values[5]),
+            select_one_i16(mask.lanes[6], when_true.values[6], when_false.values[6]),
+            select_one_i16(mask.lanes[7], when_true.values[7], when_false.values[7])
+        ]
+    }
+}
+
+// --- Mask<u32, 4> (hardware-backed bitwise via u32x4 packed ops) ---
+
+machine bool_to_u32_lane(flag: bool) -> u32 {
+    transition flag {
+        true -> (4294967295u32),
+        false -> (0u32)
+    }
+}
+
+machine bit_to_u32_lane(bits: u64, shift: u64) -> u32
+requires shift < 64u64 {
+    transition ((bits >> shift) & 1u64) != 0u64 {
+        true -> (4294967295u32),
+        false -> (0u32)
+    }
+}
+
+machine u32_lane_bit(lane: u32, shift: u64) -> u64
+requires shift < 64u64 {
+    transition (lane & 2147483648u32) != 0u32 {
+        true -> (1u64 << shift),
+        false -> (0u64)
+    }
+}
+
+machine select_one_i32(m: u32, t: i32, f: i32) -> i32 {
+    transition (m & 2147483648u32) != 0u32 {
+        true -> (t),
+        false -> (f)
+    }
+}
+
+machine select_one_f32(m: u32, t: f32, f: f32) -> f32 {
+    transition (m & 2147483648u32) != 0u32 {
+        true -> (t),
+        false -> (f)
+    }
+}
+
+public machine splat_u32x4(value: bool) -> Mask<u32, 4> {
+    let lane: u32 = bool_to_u32_lane(value);
+    Mask { lanes: [lane, lane, lane, lane] }
+}
+
+public machine from_bools_u32x4(flags: @[bool; 4]) -> Mask<u32, 4> {
+    Mask {
+        lanes: [
+            bool_to_u32_lane(flags[0]),
+            bool_to_u32_lane(flags[1]),
+            bool_to_u32_lane(flags[2]),
+            bool_to_u32_lane(flags[3])
+        ]
+    }
+}
+
+public machine and_u32x4(left: @Mask<u32, 4>, right: @Mask<u32, 4>) -> Mask<u32, 4> {
+    mutable out: [u32; 4];
+    asm { vpand_u32x4 out, left.lanes, right.lanes }
+    Mask { lanes: out }
+}
+
+public machine or_u32x4(left: @Mask<u32, 4>, right: @Mask<u32, 4>) -> Mask<u32, 4> {
+    mutable out: [u32; 4];
+    asm { vpor_u32x4 out, left.lanes, right.lanes }
+    Mask { lanes: out }
+}
+
+public machine xor_u32x4(left: @Mask<u32, 4>, right: @Mask<u32, 4>) -> Mask<u32, 4> {
+    mutable out: [u32; 4];
+    asm { vpxor_u32x4 out, left.lanes, right.lanes }
+    Mask { lanes: out }
+}
+
+public machine not_u32x4(mask: @Mask<u32, 4>) -> Mask<u32, 4> {
+    let ones: [u32; 4] = [4294967295u32, 4294967295u32, 4294967295u32, 4294967295u32];
+    mutable out: [u32; 4];
+    asm { vpxor_u32x4 out, mask.lanes, ones }
+    Mask { lanes: out }
+}
+
+public machine to_bitmask_u32x4(mask: @Mask<u32, 4>) -> u64 {
+    u32_lane_bit(mask.lanes[0], 0u64)
+        | u32_lane_bit(mask.lanes[1], 1u64)
+        | u32_lane_bit(mask.lanes[2], 2u64)
+        | u32_lane_bit(mask.lanes[3], 3u64)
+}
+
+public machine from_bitmask_u32x4(bits: u64) -> Mask<u32, 4> {
+    Mask {
+        lanes: [
+            bit_to_u32_lane(bits, 0u64),
+            bit_to_u32_lane(bits, 1u64),
+            bit_to_u32_lane(bits, 2u64),
+            bit_to_u32_lane(bits, 3u64)
+        ]
+    }
+}
+
+public machine any_u32x4(mask: @Mask<u32, 4>) -> bool {
+    to_bitmask_u32x4(mask) != 0u64
+}
+
+public machine all_u32x4(mask: @Mask<u32, 4>) -> bool {
+    to_bitmask_u32x4(mask) == 15u64
+}
+
+public machine test_u32x4(mask: @Mask<u32, 4>, index: u64) -> bool
+requires index < 4u64 {
+    (mask.lanes[index] & 2147483648u32) != 0u32
+}
+
+public machine select_u32x4(
+    mask: @Mask<u32, 4>,
+    when_true: @|simd|::Lanes<u32, 4>,
+    when_false: @|simd|::Lanes<u32, 4>
+) -> |simd|::Lanes<u32, 4> {
+    mutable t_part: [u32; 4];
+    mutable f_part: [u32; 4];
+    mutable out: [u32; 4];
+    asm { vpand_u32x4 t_part, mask.lanes, when_true.values }
+    asm { vpandn_u32x4 f_part, mask.lanes, when_false.values }
+    asm { vpor_u32x4 out, t_part, f_part }
+    |simd|::Lanes { values: out }
+}
+
+public machine select_i32x4(
+    mask: @Mask<u32, 4>,
+    when_true: @|simd|::Lanes<i32, 4>,
+    when_false: @|simd|::Lanes<i32, 4>
+) -> |simd|::Lanes<i32, 4> {
+    |simd|::Lanes {
+        values: [
+            select_one_i32(mask.lanes[0], when_true.values[0], when_false.values[0]),
+            select_one_i32(mask.lanes[1], when_true.values[1], when_false.values[1]),
+            select_one_i32(mask.lanes[2], when_true.values[2], when_false.values[2]),
+            select_one_i32(mask.lanes[3], when_true.values[3], when_false.values[3])
+        ]
+    }
+}
+
+public machine select_f32x4(
+    mask: @Mask<u32, 4>,
+    when_true: @|simd|::Lanes<f32, 4>,
+    when_false: @|simd|::Lanes<f32, 4>
+) -> |simd|::Lanes<f32, 4> {
+    |simd|::Lanes {
+        values: [
+            select_one_f32(mask.lanes[0], when_true.values[0], when_false.values[0]),
+            select_one_f32(mask.lanes[1], when_true.values[1], when_false.values[1]),
+            select_one_f32(mask.lanes[2], when_true.values[2], when_false.values[2]),
+            select_one_f32(mask.lanes[3], when_true.values[3], when_false.values[3])
+        ]
+    }
+}
+
+// --- Mask<u64, 2> ---
+
+machine bool_to_u64_lane(flag: bool) -> u64 {
+    transition flag {
+        true -> (18446744073709551615u64),
+        false -> (0u64)
+    }
+}
+
+machine bit_to_u64_lane(bits: u64, shift: u64) -> u64
+requires shift < 64u64 {
+    transition ((bits >> shift) & 1u64) != 0u64 {
+        true -> (18446744073709551615u64),
+        false -> (0u64)
+    }
+}
+
+machine u64_lane_bit(lane: u64, shift: u64) -> u64
+requires shift < 64u64 {
+    transition (lane >> 63u64) != 0u64 {
+        true -> (1u64 << shift),
+        false -> (0u64)
+    }
+}
+
+machine select_one_u64(m: u64, t: u64, f: u64) -> u64 {
+    transition (m >> 63u64) != 0u64 {
+        true -> (t),
+        false -> (f)
+    }
+}
+
+machine select_one_i64(m: u64, t: i64, f: i64) -> i64 {
+    transition (m >> 63u64) != 0u64 {
+        true -> (t),
+        false -> (f)
+    }
+}
+
+machine select_one_f64(m: u64, t: f64, f: f64) -> f64 {
+    transition (m >> 63u64) != 0u64 {
+        true -> (t),
+        false -> (f)
+    }
+}
+
+public machine splat_u64x2(value: bool) -> Mask<u64, 2> {
+    let lane: u64 = bool_to_u64_lane(value);
+    Mask { lanes: [lane, lane] }
+}
+
+public machine from_bools_u64x2(flags: @[bool; 2]) -> Mask<u64, 2> {
+    Mask {
+        lanes: [bool_to_u64_lane(flags[0]), bool_to_u64_lane(flags[1])]
+    }
+}
+
+public machine and_u64x2(left: @Mask<u64, 2>, right: @Mask<u64, 2>) -> Mask<u64, 2> {
+    Mask {
+        lanes: [left.lanes[0] & right.lanes[0], left.lanes[1] & right.lanes[1]]
+    }
+}
+
+public machine or_u64x2(left: @Mask<u64, 2>, right: @Mask<u64, 2>) -> Mask<u64, 2> {
+    Mask {
+        lanes: [left.lanes[0] | right.lanes[0], left.lanes[1] | right.lanes[1]]
+    }
+}
+
+public machine xor_u64x2(left: @Mask<u64, 2>, right: @Mask<u64, 2>) -> Mask<u64, 2> {
+    Mask {
+        lanes: [left.lanes[0] ^ right.lanes[0], left.lanes[1] ^ right.lanes[1]]
+    }
+}
+
+public machine not_u64x2(mask: @Mask<u64, 2>) -> Mask<u64, 2> {
+    Mask {
+        lanes: [
+            mask.lanes[0] ^ 18446744073709551615u64,
+            mask.lanes[1] ^ 18446744073709551615u64
+        ]
+    }
+}
+
+public machine to_bitmask_u64x2(mask: @Mask<u64, 2>) -> u64 {
+    u64_lane_bit(mask.lanes[0], 0u64) | u64_lane_bit(mask.lanes[1], 1u64)
+}
+
+public machine from_bitmask_u64x2(bits: u64) -> Mask<u64, 2> {
+    Mask {
+        lanes: [bit_to_u64_lane(bits, 0u64), bit_to_u64_lane(bits, 1u64)]
+    }
+}
+
+public machine any_u64x2(mask: @Mask<u64, 2>) -> bool {
+    to_bitmask_u64x2(mask) != 0u64
+}
+
+public machine all_u64x2(mask: @Mask<u64, 2>) -> bool {
+    to_bitmask_u64x2(mask) == 3u64
+}
+
+public machine test_u64x2(mask: @Mask<u64, 2>, index: u64) -> bool
+requires index < 2u64 {
+    (mask.lanes[index] >> 63u64) != 0u64
+}
+
+public machine select_u64x2(
+    mask: @Mask<u64, 2>,
+    when_true: @|simd|::Lanes<u64, 2>,
+    when_false: @|simd|::Lanes<u64, 2>
+) -> |simd|::Lanes<u64, 2> {
+    |simd|::Lanes {
+        values: [
+            select_one_u64(mask.lanes[0], when_true.values[0], when_false.values[0]),
+            select_one_u64(mask.lanes[1], when_true.values[1], when_false.values[1])
+        ]
+    }
+}
+
+public machine select_i64x2(
+    mask: @Mask<u64, 2>,
+    when_true: @|simd|::Lanes<i64, 2>,
+    when_false: @|simd|::Lanes<i64, 2>
+) -> |simd|::Lanes<i64, 2> {
+    |simd|::Lanes {
+        values: [
+            select_one_i64(mask.lanes[0], when_true.values[0], when_false.values[0]),
+            select_one_i64(mask.lanes[1], when_true.values[1], when_false.values[1])
+        ]
+    }
+}
+
+public machine select_f64x2(
+    mask: @Mask<u64, 2>,
+    when_true: @|simd|::Lanes<f64, 2>,
+    when_false: @|simd|::Lanes<f64, 2>
+) -> |simd|::Lanes<f64, 2> {
+    |simd|::Lanes {
+        values: [
+            select_one_f64(mask.lanes[0], when_true.values[0], when_false.values[0]),
+            select_one_f64(mask.lanes[1], when_true.values[1], when_false.values[1])
+        ]
+    }
+}
