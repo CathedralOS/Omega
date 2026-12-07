@@ -55,8 +55,12 @@ impl DescriptorAnalysis<'_> {
         else {
             return Ok(None);
         };
-        crate::references::reference_completion::provider_loan_access(
-            module, machine, descriptor, &origins,
+        crate::references::reference_completion::provider_loan_access_indexed(
+            module,
+            &self.replay.type_index,
+            machine,
+            descriptor,
+            &origins,
         )
     }
 }

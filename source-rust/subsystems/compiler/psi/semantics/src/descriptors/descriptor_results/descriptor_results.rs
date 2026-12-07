@@ -352,6 +352,15 @@ pub fn descriptor_value_access<'a>(
     descriptor_value_access_declaration(declaration, multiplicity)
 }
 
+pub(crate) fn descriptor_value_access_in<'a>(
+    types: impl crate::StructuralDeclarations<'a>,
+    structural_type: StructuralTypeId,
+    multiplicity: StructuralMultiplicity,
+) -> Option<StructuralAccess> {
+    let declaration = types.unique(structural_type)?;
+    descriptor_value_access_declaration(declaration, multiplicity)
+}
+
 pub(crate) fn is_shared_descriptor<'a>(
     types: impl crate::StructuralDeclarations<'a>,
     structural_type: StructuralTypeId,
