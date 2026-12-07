@@ -51,6 +51,7 @@ fn finish_storage_inner(
         further,
         carried,
         &dirty,
+        references::ends::ReferenceEndScope::All,
         parallel,
     )?;
     // `default_obligations::install` flushes `ends_dirty` into `carried`
@@ -73,7 +74,10 @@ fn finish_storage_inner(
         &[],
         parallel,
     )?;
-    let mut check_reference_ends = !displaced_dirty.is_empty();
+    let mut summary_changed_machines: Vec<MachineId> = displaced_dirty
+        .iter()
+        .map(|&slot| module.machines[slot].id)
+        .collect();
     let (carried, dirty) = if !displaced_dirty.is_empty() {
         sum_disposal::expand_unmatched_sums(
             module,
@@ -99,6 +103,7 @@ fn finish_storage_inner(
     } else {
         (carried, Vec::new())
     };
+    summary_changed_machines.extend(dirty.iter().map(|&slot| module.machines[slot].id));
     let mut carried = carried;
     let mut dirty = dirty;
     // Installing edge cleanup actions (`DiscardRoot`, `RetireHome`,
@@ -109,7 +114,7 @@ fn finish_storage_inner(
     // plans until the cleanup rosters and reference-end dispositions converge.
     const MAX_STORAGE_CONVERGENCE_ROUNDS: usize = 16;
     for _ in 0..MAX_STORAGE_CONVERGENCE_ROUNDS {
-        let mut rosters_changed = false;
+        let mut rosters_changed_machines: Vec<MachineId> = Vec::new();
         let (next_carried, next_dirty) = {
             let sources = &*sources;
             lower::machine_order::plan_then_apply_speculative_outcomes(
@@ -127,7 +132,11 @@ fn finish_storage_inner(
                     Ok(plan) => {
                         let (outcome, changed_rosters) =
                             install_storage_plan_outcome(machine, &plan)?;
-                        rosters_changed |= changed_rosters;
+                        if outcome == lower::machine_order::ApplyOutcome::AffectsCallers {
+                            summary_changed_machines.push(machine.id);
+                        } else if changed_rosters {
+                            rosters_changed_machines.push(machine.id);
+                        }
                         Ok(outcome)
                     }
                     // An unsupported walk is reported beside the first one and
@@ -190,10 +199,13 @@ fn finish_storage_inner(
             further.append(&mut unsupported);
             return Err(first);
         }
-        if !rosters_changed && !check_reference_ends {
+        if rosters_changed_machines.is_empty() && summary_changed_machines.is_empty() {
             break;
         }
-        check_reference_ends = false;
+        // Non-invoking `DiscardRoot` / `RetireHome` roster edits only change
+        // local edge definitions in the edited machine; `InvokeOwned` cleanup
+        // actions, displaced stores, and unmatched-sum expansions can affect
+        // callers as well, so re-scan their reverse-caller closure too.
         let (next_carried, follow_up_ends_dirty) = references::ends::install(
             module,
             &elaboration.nominal_calls,
@@ -202,8 +214,13 @@ fn finish_storage_inner(
             further,
             carried,
             &dirty,
+            references::ends::ReferenceEndScope::Affected {
+                local_only: &rosters_changed_machines,
+                summary_changed: &summary_changed_machines,
+            },
             parallel,
         )?;
+        summary_changed_machines.clear();
         carried = next_carried;
         dirty.clear();
         if follow_up_ends_dirty.is_empty() {
@@ -219,6 +236,7 @@ fn finish_storage_inner(
             Some(&follow_up_ends_dirty),
             parallel,
         )?;
+        summary_changed_machines.extend(next_dirty.iter().map(|&slot| module.machines[slot].id));
         carried = next_carried;
         dirty = next_dirty;
     }
@@ -363,11 +381,14 @@ fn install_storage_plan_outcome(
     machine: &mut terminal_psi::TerminalMachine,
     plan: &terminal_semantics::plain_affine::Plan,
 ) -> Checked<(lower::machine_order::ApplyOutcome, bool)> {
-    let (any_changed, rosters_changed, invoke_owned_changed) =
+    let (_any_changed, rosters_changed, invoke_owned_changed) =
         install_storage_plan_detail(machine, plan)?;
+    // `StoreStructuralField::disposition` is never read by `ModuleAnalyses`
+    // (descriptor rows, callee summaries, call fences, or reference ends), so
+    // disposition-only edits leave cached analyses warm.
     let outcome = if invoke_owned_changed {
         lower::machine_order::ApplyOutcome::AffectsCallers
-    } else if any_changed {
+    } else if rosters_changed {
         lower::machine_order::ApplyOutcome::LocalOnly
     } else {
         lower::machine_order::ApplyOutcome::Unchanged
