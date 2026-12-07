@@ -98,6 +98,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedToGpr64
             | Kind::Float64ToVector128
             | Kind::Vector128ToFloat64
+            | Kind::MaterializeScalarFloatImmediate { .. }
             | Kind::PackedFromGpr64Pair
             | Kind::PackedAddI16x8Reg
             | Kind::PackedSubI16x8Reg
@@ -1377,6 +1378,42 @@ fn encode(
                 operands,
                 vec![0],
                 vec![1],
+                &[],
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
+        Kind::MaterializeScalarFloatImmediate { format, bits } => {
+            check_alt(physical, alternative, Fam::MaterializeScalarFloatImmediate)?;
+            let &[dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let d = resolve_vec(physical, dst_id)?;
+            let immediate =
+                selected_instructions::instructions::aarch64_scalar_float_immediate_encoding(
+                    format, bits,
+                )
+                .ok_or(Error::EncodedFormMismatch)?;
+            let word = match immediate {
+                selected_instructions::instructions::Aarch64ScalarFloatImmediate::Zero => {
+                    // `movi d(d), #0` zeros both the low 64-bit scalar lane and upper 64 bits.
+                    0x2f00_e400 | u32::from(d)
+                }
+                selected_instructions::instructions::Aarch64ScalarFloatImmediate::FmovImm8(
+                    imm8,
+                ) => {
+                    let base = match format {
+                        semantic_vocabulary::IeeeFloatFormat::Binary64 => 0x1e60_1000_u32,
+                        semantic_vocabulary::IeeeFloatFormat::Binary32 => 0x1e20_1000_u32,
+                    };
+                    base | (u32::from(imm8) << 13) | u32::from(d)
+                }
+            };
+            Ok(make_encoded(
+                &[word],
+                operands,
+                vec![],
+                vec![0],
                 &[],
                 MemEff::NoneV1,
                 Trap::NeverV1,

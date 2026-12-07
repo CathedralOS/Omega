@@ -297,6 +297,10 @@ pub enum SelectedInstructionKind {
     PackedToGpr64,
     Float64ToVector128,
     Vector128ToFloat64,
+    MaterializeScalarFloatImmediate {
+        format: semantic_vocabulary::IeeeFloatFormat,
+        bits: u64,
+    },
     PackedFromGpr64Pair,
     PackedAddI16x8Reg,
     PackedSubI16x8Reg,
@@ -811,6 +815,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedCopy128Reg
             | $crate::SelectedInstructionKind::Float64ToVector128
             | $crate::SelectedInstructionKind::Vector128ToFloat64
+            | $crate::SelectedInstructionKind::MaterializeScalarFloatImmediate { .. }
             | $crate::SelectedInstructionKind::VZeroUpper
             | $crate::SelectedInstructionKind::PackedLoad256 { .. }
             | $crate::SelectedInstructionKind::PackedStore256 { .. }
@@ -978,3 +983,55 @@ impl PackedShuffleFastPattern {
 
 mod packed_byte_width;
 pub use packed_byte_width::PackedByteWidth;
+
+/// Encodable AArch64 scalar float immediate forms (`movi d, #0` or `fmov d/s, #imm8`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Aarch64ScalarFloatImmediate {
+    Zero,
+    FmovImm8(u8),
+}
+
+/// Returns the AArch64 scalar FP immediate form when `bits` encodes either `+0.0`
+/// or a valid ARMv8-A `FMOV (scalar, immediate)` 8-bit floating-point constant.
+pub fn aarch64_scalar_float_immediate_encoding(
+    format: semantic_vocabulary::IeeeFloatFormat,
+    bits: u64,
+) -> Option<Aarch64ScalarFloatImmediate> {
+    if bits == 0 {
+        return Some(Aarch64ScalarFloatImmediate::Zero);
+    }
+    match format {
+        semantic_vocabulary::IeeeFloatFormat::Binary64 => {
+            if (bits & 0x0000_ffff_ffff_ffff) != 0 {
+                return None;
+            }
+            let exp = (bits >> 52) & 0x7ff;
+            if !(0x3fc..=0x403).contains(&exp) {
+                return None;
+            }
+            let a = ((bits >> 63) & 1) as u8;
+            let b = u8::from(exp < 0x400);
+            let cd = (exp & 0x3) as u8;
+            let efgh = ((bits >> 48) & 0xf) as u8;
+            Some(Aarch64ScalarFloatImmediate::FmovImm8(
+                (a << 7) | (b << 6) | (cd << 4) | efgh,
+            ))
+        }
+        semantic_vocabulary::IeeeFloatFormat::Binary32 => {
+            if (bits >> 32) != 0 || (bits & 0x0007_ffff) != 0 {
+                return None;
+            }
+            let exp = (bits >> 23) & 0xff;
+            if !(0x7c..=0x83).contains(&exp) {
+                return None;
+            }
+            let a = ((bits >> 31) & 1) as u8;
+            let b = u8::from(exp < 0x80);
+            let cd = (exp & 0x3) as u8;
+            let efgh = ((bits >> 19) & 0xf) as u8;
+            Some(Aarch64ScalarFloatImmediate::FmovImm8(
+                (a << 7) | (b << 6) | (cd << 4) | efgh,
+            ))
+        }
+    }
+}

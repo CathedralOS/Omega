@@ -146,6 +146,7 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub packed_to_gpr64: Option<RegisterConstraintKey>,
     pub float64_to_vector128: Option<RegisterConstraintKey>,
     pub vector128_to_float64: Option<RegisterConstraintKey>,
+    pub materialize_scalar_float_immediate: Option<RegisterConstraintKey>,
     pub packed_from_gpr64_pair: Option<RegisterConstraintKey>,
     pub packed_add_i16x8_reg: Option<RegisterConstraintKey>,
     pub packed_sub_i16x8_reg: Option<RegisterConstraintKey>,
