@@ -884,14 +884,22 @@ machine is_erased_fir_op(op: u8) -> bool terminates? {
         || op == |fir|::OP_MATH_APP
 }
 
-machine ir_val_is_f64(ir: @|fir|::FlatIR, vid: u64, depth: u64) -> bool terminates? {
+machine strip_ir_domains(prog: @|arena|::ProgramArena, ty: u16) -> u16 terminates? {
+    let s: u16 = |fir|::strip_domains(prog, ty);
+    transition s > 0 {
+        true -> s,
+        _ -> ty
+    }
+}
+
+machine ir_val_is_f64(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vid: u64, depth: u64) -> bool terminates? {
     transition depth < 8 && vid > 0 && vid < 1024 {
-        true -> step_f(ir, vid, depth),
+        true -> step_f(prog, ir, vid, depth),
         _ -> false
     }
-    machine step_f(ir: @|fir|::FlatIR, vid: u64, depth: u64) -> bool
+    machine step_f(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vid: u64, depth: u64) -> bool
     requires vid < 1024, depth < 8 terminates? {
-        let ty: u16 = ir.vals[vid].type_id;
+        let ty: u16 = strip_ir_domains(prog, ir.vals[vid].type_id);
         let di: u64 = ir.vals[vid].def_inst;
         transition {
             ty == |fir|::TY_F64 -> true,
@@ -899,10 +907,10 @@ machine ir_val_is_f64(ir: @|fir|::FlatIR, vid: u64, depth: u64) -> bool terminat
             ty >= |fir|::TY_QUAL_BASE && ty < |fir|::TY_LAYOUT_BASE && di > 0 && di < 1024 -> {
                 let ins: |fir|::Inst = ir.insts[di];
                 match ins.op == |fir|::OP_ADMIT_DOMAIN || ins.op == |fir|::OP_STRIP_DOMAIN || ins.op == |fir|::OP_CAST {
-                    true -> ir_val_is_f64(ir, ins.arg0, depth + 1),
+                    true -> ir_val_is_f64(prog, ir, ins.arg0, depth + 1),
                     _ -> match (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE) && ins.arg0 > 0 && ins.arg0 < 128 {
-                        true -> ir.places[ins.arg0].type_id == |fir|::TY_F64,
-                        _ -> ins.op == |fir|::OP_CONST_FLOAT && ins.type_id == |fir|::TY_F64
+                        true -> strip_ir_domains(prog, ir.places[ins.arg0].type_id) == |fir|::TY_F64,
+                        _ -> ins.op == |fir|::OP_CONST_FLOAT && strip_ir_domains(prog, ins.type_id) == |fir|::TY_F64
                     }
                 }
             },
@@ -911,29 +919,30 @@ machine ir_val_is_f64(ir: @|fir|::FlatIR, vid: u64, depth: u64) -> bool terminat
     }
 }
 
-machine ir_unqual_scalar_ty(ir: @|fir|::FlatIR, vid: u64, fallback_ty: u16, depth: u64) -> u16 terminates? {
-    transition fallback_ty >= |fir|::TY_QUAL_BASE && fallback_ty < |fir|::TY_LAYOUT_BASE && vid > 0 && vid < 1024 && depth < 8 {
-        true -> step_u(ir, vid, fallback_ty, depth),
-        _ -> fallback_ty
+machine ir_unqual_scalar_ty(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vid: u64, fallback_ty: u16, depth: u64) -> u16 terminates? {
+    let fb: u16 = strip_ir_domains(prog, fallback_ty);
+    transition fb >= |fir|::TY_QUAL_BASE && fb < |fir|::TY_LAYOUT_BASE && vid > 0 && vid < 1024 && depth < 8 {
+        true -> step_u(prog, ir, vid, fb, depth),
+        _ -> fb
     }
-    machine step_u(ir: @|fir|::FlatIR, vid: u64, fallback_ty: u16, depth: u64) -> u16
+    machine step_u(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vid: u64, fallback_ty: u16, depth: u64) -> u16
     requires vid < 1024, depth < 8 terminates? {
-        let ty: u16 = ir.vals[vid].type_id;
+        let ty: u16 = strip_ir_domains(prog, ir.vals[vid].type_id);
         let di: u64 = ir.vals[vid].def_inst;
         transition {
             ty > 0 && (ty < |fir|::TY_QUAL_BASE || ty >= |fir|::TY_LAYOUT_BASE) -> ty,
             di > 0 && di < 1024 -> {
                 let ins: |fir|::Inst = ir.insts[di];
                 match ins.op == |fir|::OP_ADMIT_DOMAIN || ins.op == |fir|::OP_STRIP_DOMAIN || ins.op == |fir|::OP_CAST {
-                    true -> ir_unqual_scalar_ty(ir, ins.arg0, fallback_ty, depth + 1),
+                    true -> ir_unqual_scalar_ty(prog, ir, ins.arg0, fallback_ty, depth + 1),
                     _ -> match (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE) && ins.arg0 > 0 && ins.arg0 < 128 {
                         true -> {
-                            let pt: u16 = ir.places[ins.arg0].type_id;
+                            let pt: u16 = strip_ir_domains(prog, ir.places[ins.arg0].type_id);
                             match pt > 0 && (pt < |fir|::TY_QUAL_BASE || pt >= |fir|::TY_LAYOUT_BASE) { true -> pt, _ -> fallback_ty }
                         },
                         _ -> match ins.op == |fir|::OP_INDEX_READ && ins.arg0 > 0 && ins.arg0 < 128 {
                             true -> {
-                                let et: u16 = ir.places[ins.arg0].elem_type;
+                                let et: u16 = strip_ir_domains(prog, ir.places[ins.arg0].elem_type);
                                 match et > 0 && (et < |fir|::TY_QUAL_BASE || et >= |fir|::TY_LAYOUT_BASE) { true -> et, _ -> fallback_ty }
                             },
                             _ -> fallback_ty
@@ -1007,27 +1016,27 @@ public machine append_checked_ir_to_psi(prog: @|arena|::ProgramArena, ir: @|fir|
         m.machine_first_param[mslot] = 1;
         m.machine_param_count[mslot] = pcnt;
         m.machine_count = mslot;
-        transition rec_big_places(ir, m, mslot, 1, 0) {
+        transition rec_big_places(prog, ir, m, mslot, 1, 0) {
             true -> walk_blks(prog, ir, cs, m, 1),
             _ -> fail_m(m, PSI_ERR_LIMIT)
         }
-        machine rec_big_places(ir: @|fir|::FlatIR, m: @mutable PsiModule, mslot: u64, p: u64, prev_off: u64) -> bool
+        machine rec_big_places(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, m: @mutable PsiModule, mslot: u64, p: u64, prev_off: u64) -> bool
         requires mslot < PSI_MAX_MACHINES terminates? {
             transition p <= ir.place_count && p < |fir|::MAX_PLACES {
-                true -> step_bp(ir, m, mslot, p, prev_off),
+                true -> step_bp(prog, ir, m, mslot, p, prev_off),
                 _ -> true
             }
         }
-        machine step_bp(ir: @|fir|::FlatIR, m: @mutable PsiModule, mslot: u64, p: u64, prev_off: u64) -> bool
+        machine step_bp(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, m: @mutable PsiModule, mslot: u64, p: u64, prev_off: u64) -> bool
         requires mslot < PSI_MAX_MACHINES, p < |fir|::MAX_PLACES terminates? {
             let pl: |fir|::Place = ir.places[p];
-            let ptype: u16 = pl.type_id;
+            let ptype: u16 = strip_ir_domains(prog, pl.type_id);
             let bo: u64 = pl.byte_offset;
             let has_span: bool = bo > prev_off;
             let span: u64 = match has_span { true -> bo - prev_off, _ -> 0 };
             let next_prev: u64 = match has_span { true -> bo, _ -> prev_off };
             let is_arr: bool = ptype == |fir|::TY_ARRAY;
-            let ety: u16 = pl.elem_type;
+            let ety: u16 = strip_ir_domains(prog, pl.elem_type);
             let fc: u64 = match pl.field_count == 0 { true -> 1, _ -> pl.field_count };
             let arr_esz: u64 = match {
                 !is_arr -> 0,
@@ -1050,11 +1059,11 @@ public machine append_checked_ir_to_psi(prog: @|arena|::ProgramArena, ir: @|fir|
             let need_rec: bool = (is_agg_ir_type_id(ptype) || span > 64) && rec_sz > 0;
             transition {
                 rec_sz > PSI_MAX_MEM -> false,
-                need_rec -> add_bp(ir, m, mslot, p, rec_sz, def_ty, def_fc, next_prev),
-                _ -> rec_big_places(ir, m, mslot, p + 1, next_prev)
+                need_rec -> add_bp(prog, ir, m, mslot, p, rec_sz, def_ty, def_fc, next_prev),
+                _ -> rec_big_places(prog, ir, m, mslot, p + 1, next_prev)
             }
         }
-        machine add_bp(ir: @|fir|::FlatIR, m: @mutable PsiModule, mslot: u64, p: u64, span: u64, def_ty: u16, def_fc: u64, next_prev: u64) -> bool
+        machine add_bp(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, m: @mutable PsiModule, mslot: u64, p: u64, span: u64, def_ty: u16, def_fc: u64, next_prev: u64) -> bool
         requires mslot < PSI_MAX_MACHINES, p < |fir|::MAX_PLACES, span > 0, span <= PSI_MAX_MEM terminates? {
             transition m.big_place_count < 512 {
                 true -> {
@@ -1065,7 +1074,7 @@ public machine append_checked_ir_to_psi(prog: @|arena|::ProgramArena, ir: @|fir|
                     m.big_place_ty[bpi] = def_ty;
                     m.big_place_fc[bpi] = match def_fc <= PSI_MAX_MEM { true -> def_fc as u32, _ -> 1 };
                     m.big_place_count = bpi + 1;
-                    rec_big_places(ir, m, mslot, p + 1, next_prev)
+                    rec_big_places(prog, ir, m, mslot, p + 1, next_prev)
                 },
                 _ -> false
             }
@@ -1195,10 +1204,11 @@ public machine append_checked_ir_to_psi(prog: @|arena|::ProgramArena, ir: @|fir|
             _ -> fail_m(m, PSI_ERR_LIMIT)
         }
     }
-    machine pack_index_imm(ir: @|fir|::FlatIR, arr_pid: u64, raw_imm: u64) -> u64 terminates? {
+    machine pack_index_imm(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arr_pid: u64, raw_imm: u64) -> u64 terminates? {
         let valid_p: bool = arr_pid > 0 && arr_pid < |fir|::MAX_PLACES;
-        let is_bor: bool = valid_p && |fir|::is_borrow_type(ir.places[arr_pid].type_id);
-        let is_arr_p: bool = valid_p && (ir.places[arr_pid].type_id == |fir|::TY_ARRAY || ir.borrowed_array_params[arr_pid]);
+        let pty: u16 = match valid_p { true -> strip_ir_domains(prog, ir.places[arr_pid].type_id), _ -> 0 };
+        let is_bor: bool = valid_p && |fir|::is_borrow_type(pty);
+        let is_arr_p: bool = valid_p && (pty == |fir|::TY_ARRAY || ir.borrowed_array_params[arr_pid]);
         let imm_alen: u64 = (raw_imm >> 40) & 4194303u64;
         let p_alen: u64 = match imm_alen == 0 && is_arr_p {
             true -> ir.places[arr_pid].field_count & 4194303u64,
@@ -1212,40 +1222,48 @@ public machine append_checked_ir_to_psi(prog: @|arena|::ProgramArena, ir: @|fir|
             | bor_bit
             | bnd_bit
     }
-    machine resolve_eff_rty(ir: @|fir|::FlatIR, inst: |fir|::Inst) -> u16 terminates? {
+    machine resolve_eff_rty(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, inst: |fir|::Inst) -> u16 terminates? {
         let raw: u16 = inst.type_id;
         transition raw >= |fir|::TY_QUAL_BASE && raw < |fir|::TY_LAYOUT_BASE {
-            true -> strip_ir_op_ty(ir, inst, raw),
+            true -> {
+                let s0: u16 = strip_ir_domains(prog, raw);
+                match s0 < |fir|::TY_QUAL_BASE || s0 >= |fir|::TY_LAYOUT_BASE {
+                    true -> s0,
+                    _ -> strip_ir_op_ty(prog, ir, inst, s0)
+                }
+            },
             _ -> raw
         }
-        machine strip_ir_op_ty(ir: @|fir|::FlatIR, inst: |fir|::Inst, raw: u16) -> u16 terminates? {
+        machine strip_ir_op_ty(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, inst: |fir|::Inst, raw: u16) -> u16 terminates? {
             let op: u8 = inst.op;
             let is_place_write_a0: bool = op == 3 || op == 15 || op == 32 || op == 55;
             let is_place_read: bool = op == 2 || op == 14 || op == 16 || op == 31 || op == 46 || op == 51 || op == 54 || op == 56 || op == 79 || op == 80 || op == 113;
             let dst_is_val: bool = op != 3 && op != 15 && op != 17 && op != 32 && op != 42 && op != 44 && op != 55 && op != 68 && op != 84 && op != 86 && op != 100 && op != 122;
             transition {
-                is_place_write_a0 -> ir_unqual_scalar_ty(ir, inst.arg0, raw, 0),
+                is_place_write_a0 -> ir_unqual_scalar_ty(prog, ir, inst.arg0, raw, 0),
                 op == 17 -> {
-                    let t1: u16 = ir_unqual_scalar_ty(ir, inst.arg1, raw, 0);
+                    let t1: u16 = ir_unqual_scalar_ty(prog, ir, inst.arg1, raw, 0);
                     match t1 >= |fir|::TY_QUAL_BASE && t1 < |fir|::TY_LAYOUT_BASE && inst.dst > 0 && inst.dst < |fir|::MAX_PLACES {
                         true -> {
-                            let et: u16 = ir.places[inst.dst].elem_type;
+                            let et: u16 = strip_ir_domains(prog, ir.places[inst.dst].elem_type);
                             match et > 0 && (et < |fir|::TY_QUAL_BASE || et >= |fir|::TY_LAYOUT_BASE) { true -> et, _ -> t1 }
                         },
                         _ -> t1
                     }
                 },
                 is_place_read -> {
-                    let t1: u16 = ir_unqual_scalar_ty(ir, inst.dst, raw, 0);
-                    match t1 >= |fir|::TY_QUAL_BASE && t1 < |fir|::TY_LAYOUT_BASE && inst.arg0 > 0 && inst.arg0 < |fir|::MAX_PLACES {
+                    let t1: u16 = ir_unqual_scalar_ty(prog, ir, inst.dst, raw, 0);
+                    let can_read_place_ty: bool = op == 2 || op == 51 || op == 16 || op == 54;
+                    match t1 >= |fir|::TY_QUAL_BASE && t1 < |fir|::TY_LAYOUT_BASE && can_read_place_ty && inst.arg0 > 0 && inst.arg0 < |fir|::MAX_PLACES {
                         true -> {
-                            let pt: u16 = match op == 16 { true -> ir.places[inst.arg0].elem_type, _ -> ir.places[inst.arg0].type_id };
+                            let pt_raw: u16 = match op == 16 || op == 54 { true -> ir.places[inst.arg0].elem_type, _ -> ir.places[inst.arg0].type_id };
+                            let pt: u16 = strip_ir_domains(prog, pt_raw);
                             match pt > 0 && (pt < |fir|::TY_QUAL_BASE || pt >= |fir|::TY_LAYOUT_BASE) { true -> pt, _ -> t1 }
                         },
                         _ -> t1
                     }
                 },
-                dst_is_val -> ir_unqual_scalar_ty(ir, inst.dst, raw, 0),
+                dst_is_val -> ir_unqual_scalar_ty(prog, ir, inst.dst, raw, 0),
                 _ -> raw
             }
         }
@@ -1256,23 +1274,27 @@ public machine append_checked_ir_to_psi(prog: @|arena|::ProgramArena, ir: @|fir|
         let a0_is_val: bool = inst.op == 7 || inst.op == 8 || inst.op == 24 || inst.op == 59 || inst.op == 60 || inst.op == 96 || inst.op == 97 || inst.op == 104;
         let a0_ty_raw: u16 = match a0_is_val && inst.arg0 > 0 && inst.arg0 < 1024 { true -> ir.vals[inst.arg0].type_id, _ -> 0 };
         let a0_vid: u64 = match a0_is_val { true -> inst.arg0, _ -> 0 };
-        let a0_ty: u16 = ir_unqual_scalar_ty(ir, a0_vid, a0_ty_raw, 0);
+        let a0_ty: u16 = ir_unqual_scalar_ty(prog, ir, a0_vid, strip_ir_domains(prog, a0_ty_raw), 0);
         let a0_is_at: bool = (inst.op >= 71 && inst.op <= 75) && inst.arg0 > 0 && inst.arg0 < |fir|::MAX_PLACES;
         let a0_pty: u16 = match a0_is_at { true -> |fir|::strip_domains(prog, ir.places[inst.arg0].type_id), _ -> 0 };
         let a0_is_bor_ptr: u64 = match a0_is_at {
             true -> match |fir|::is_borrow_type(a0_pty) { true -> 65536u64, _ -> 131072u64 },
             _ -> 0u64
         };
-        let eff_rty: u16 = resolve_eff_rty(ir, inst);
+        let eff_rty: u16 = resolve_eff_rty(prog, ir, inst);
         let raw_imm: u64 = compute_raw_imm(prog, ir, cs, inst, a0_ty, a0_is_bor_ptr, eff_rty);
         let is_agg_field_op: bool = (inst.op == 14 || inst.op == 15 || inst.op == 31 || inst.op == 32)
             && is_agg_ir_type_id(eff_rty) && !|fir|::is_data_type(eff_rty)
             && (raw_imm & 9223372036854775808u64) == 0;
         let f_owner_pid: u64 = match inst.op == 14 || inst.op == 31 { true -> inst.arg0, _ -> inst.dst };
+        let f_owner_pty: u16 = match is_agg_field_op && f_owner_pid > 0 && f_owner_pid < |fir|::MAX_PLACES {
+            true -> strip_ir_domains(prog, ir.places[f_owner_pid].type_id),
+            _ -> 0
+        };
         let f_owner_ty: u16 = match is_agg_field_op && f_owner_pid > 0 && f_owner_pid < |fir|::MAX_PLACES {
-            true -> match |fir|::is_borrow_type(ir.places[f_owner_pid].type_id) {
-                true -> ir.places[f_owner_pid].elem_type,
-                _ -> ir.places[f_owner_pid].type_id
+            true -> match |fir|::is_borrow_type(f_owner_pty) {
+                true -> strip_ir_domains(prog, ir.places[f_owner_pid].elem_type),
+                _ -> f_owner_pty
             },
             _ -> 0
         };
@@ -1285,9 +1307,12 @@ public machine append_checked_ir_to_psi(prog: @|arena|::ProgramArena, ir: @|fir|
             _ -> raw_imm
         };
         let eff_a1: u64 = match inst.op == 46 && inst.arg0 > 0 && inst.arg0 < |fir|::MAX_PLACES {
-            true -> match ir.places[inst.arg0].type_id == |fir|::TY_BORROW || ir.places[inst.arg0].type_id == |fir|::TY_BORROW_MUT {
-                true -> inst.arg1 | 2147483648u64,
-                _ -> inst.arg1
+            true -> {
+                let cp_pty: u16 = strip_ir_domains(prog, ir.places[inst.arg0].type_id);
+                match cp_pty == |fir|::TY_BORROW || cp_pty == |fir|::TY_BORROW_MUT {
+                    true -> inst.arg1 | 2147483648u64,
+                    _ -> inst.arg1
+                }
             },
             _ -> inst.arg1
         };
@@ -1310,18 +1335,19 @@ public machine append_checked_ir_to_psi(prog: @|arena|::ProgramArena, ir: @|fir|
             ptag == P_OP_ATOMIC_ACCESS && ((eff_imm >> 8) & 255) >= 5 -> copy_cargs(ir, m, oslot, inst.arg1, 2, false),
             _ -> true
         }
-        machine pack_op43(ir: @|fir|::FlatIR, inst: |fir|::Inst) -> u64 terminates? {
+        machine pack_op43(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, inst: |fir|::Inst) -> u64 terminates? {
+            let a0_pty: u16 = match inst.arg0 > 0 && inst.arg0 < 128 { true -> strip_ir_domains(prog, ir.places[inst.arg0].type_id), _ -> 0 };
             let sk: u64 = match inst.arg0 > 0 && inst.arg0 < 128 {
-                true -> match |fir|::is_borrow_type(ir.places[inst.arg0].type_id) {
+                true -> match |fir|::is_borrow_type(a0_pty) {
                     true -> 1,
-                    _ -> match ir.places[inst.arg0].type_id == |fir|::TY_SLICE { true -> 2, _ -> 0 }
+                    _ -> match a0_pty == |fir|::TY_SLICE { true -> 2, _ -> 0 }
                 },
                 _ -> 0
             };
-            let is_arr_b: bool = inst.arg0 > 0 && inst.arg0 < 128 && (ir.places[inst.arg0].type_id == |fir|::TY_ARRAY || ir.borrowed_array_params[inst.arg0]);
+            let is_arr_b: bool = inst.arg0 > 0 && inst.arg0 < 128 && (a0_pty == |fir|::TY_ARRAY || ir.borrowed_array_params[inst.arg0]);
             let alen: u64 = match inst.arg0 > 0 && inst.arg0 < 128 { true -> ir.places[inst.arg0].field_count, _ -> 0 };
             let hb: u64 = match sk == 2 || is_arr_b || alen > 0 { true -> 4611686018427387904u64, _ -> 0 };
-            let ety: u16 = match inst.arg1 > 0 && inst.arg1 < 128 { true -> ir.places[inst.arg1].elem_type, _ -> 0 };
+            let ety: u16 = match inst.arg1 > 0 && inst.arg1 < 128 { true -> strip_ir_domains(prog, ir.places[inst.arg1].elem_type), _ -> 0 };
             let esz_is_d: bool = |fir|::is_data_type(ety);
             let esz: u64 = match esz_is_d {
                 true -> |fir|::data_decl_id(ety),
@@ -1330,16 +1356,17 @@ public machine append_checked_ir_to_psi(prog: @|arena|::ProgramArena, ir: @|fir|
             let df: u64 = match esz_is_d { true -> 9223372036854775808u64, _ -> 0 };
             df | hb | ((sk & 3) << 60) | ((alen & 65535) << 44) | ((esz & 4095) << 32) | (inst.imm & 4294967295u64)
         }
-        machine pack_op82(ir: @|fir|::FlatIR, cs: @|chk|::CheckState, inst: |fir|::Inst) -> u64 terminates? {
+        machine pack_op82(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, inst: |fir|::Inst) -> u64 terminates? {
+            let a0_pty: u16 = match inst.arg0 > 0 && inst.arg0 < 128 { true -> strip_ir_domains(prog, ir.places[inst.arg0].type_id), _ -> 0 };
             let sm: u64 = match inst.arg0 > 0 && inst.arg0 < 128 {
-                true -> match |fir|::is_borrow_type(ir.places[inst.arg0].type_id) {
+                true -> match |fir|::is_borrow_type(a0_pty) {
                     true -> 1,
-                    _ -> match ir.places[inst.arg0].type_id == |fir|::TY_SLICE { true -> 2, _ -> 0 }
+                    _ -> match a0_pty == |fir|::TY_SLICE { true -> 2, _ -> 0 }
                 },
                 _ -> 0
             };
-            let o_ety: u16 = match inst.arg0 > 0 && inst.arg0 < 128 { true -> ir.places[inst.arg0].elem_type, _ -> 0 };
-            let n_ety: u16 = match inst.arg1 > 0 && inst.arg1 < 128 { true -> ir.places[inst.arg1].elem_type, _ -> 0 };
+            let o_ety: u16 = match inst.arg0 > 0 && inst.arg0 < 128 { true -> strip_ir_domains(prog, ir.places[inst.arg0].elem_type), _ -> 0 };
+            let n_ety: u16 = match inst.arg1 > 0 && inst.arg1 < 128 { true -> strip_ir_domains(prog, ir.places[inst.arg1].elem_type), _ -> 0 };
             let o_is_d: bool = |fir|::is_data_type(o_ety);
             let n_is_d: bool = |fir|::is_data_type(n_ety);
             let o_sz_raw: u64 = match inst.arg0 > 0 && inst.arg0 < 128 { true -> |fir|::scalar_byte_size(o_ety), _ -> 1 };
@@ -1368,26 +1395,29 @@ public machine append_checked_ir_to_psi(prog: @|arena|::ProgramArena, ir: @|fir|
                 1  -> match inst.arg0 != 0 { true -> sub_w(0, inst.imm), _ -> inst.imm },
                 2  -> match is_agg_ir_type_id(eff_rty) { true -> 64, _ -> inst.imm },
                 51 -> match is_agg_ir_type_id(eff_rty) { true -> 64, _ -> inst.imm },
-                15 -> match inst.dst > 0 && inst.dst < 128 && ir.places[inst.dst].type_id == |fir|::TY_ARRAY && inst.arg1 == inst.imm {
+                15 -> match inst.dst > 0 && inst.dst < 128 && strip_ir_domains(prog, ir.places[inst.dst].type_id) == |fir|::TY_ARRAY && inst.arg1 == inst.imm {
                     true -> match is_agg_ir_type_id(eff_rty) {
                         true -> 9223372036854775808u64 | (inst.imm & 4294967295u64),
                         _ -> match inst.imm <= 65536 && esz15 <= 64 { true -> inst.imm * esz15, _ -> inst.imm }
                     },
                     _ -> inst.imm
                 },
-                16 -> pack_index_imm(ir, inst.arg0, inst.imm),
-                17 -> pack_index_imm(ir, inst.dst, inst.imm),
+                16 -> pack_index_imm(prog, ir, inst.arg0, inst.imm),
+                17 -> pack_index_imm(prog, ir, inst.dst, inst.imm),
                 37 -> match inst.arg0 > 0 && inst.arg0 < 128 {
-                    true -> match |fir|::is_borrow_type(ir.places[inst.arg0].type_id) {
-                        true -> inst.imm | 9223372036854775808u64,
-                        _ -> match ir.places[inst.arg0].type_id == |fir|::TY_SLICE {
-                            true -> inst.imm | 4611686018427387904u64,
-                            _ -> inst.imm
+                    true -> {
+                        let a0p: u16 = strip_ir_domains(prog, ir.places[inst.arg0].type_id);
+                        match |fir|::is_borrow_type(a0p) {
+                            true -> inst.imm | 9223372036854775808u64,
+                            _ -> match a0p == |fir|::TY_SLICE {
+                                true -> inst.imm | 4611686018427387904u64,
+                                _ -> inst.imm
+                            }
                         }
                     },
                     _ -> inst.imm
                 },
-                43 -> pack_op43(ir, inst),
+                43 -> pack_op43(prog, ir, inst),
                 24 -> signed_w,
                 59 -> signed_w,
                 60 -> signed_w,
@@ -1412,10 +1442,10 @@ public machine append_checked_ir_to_psi(prog: @|arena|::ProgramArena, ir: @|fir|
                     let ord: u64 = inst.imm & 15;
                     a0_is_bor_ptr | (3u64 << 8) | ((rop & 15) << 12) | (ord & 255)
                 },
-                82 -> pack_op82(ir, cs, inst),
+                82 -> pack_op82(prog, ir, cs, inst),
                 87 -> match inst.dst > 0 && inst.dst < 1024 && cs.val_known[inst.dst] == 1 && cs.val_lo_neg[inst.dst] == 0 {
                     true -> cs.val_lo[inst.dst],
-                    _ -> match inst.arg0 > 0 && inst.arg0 < 128 { true -> |fir|::scalar_byte_size(ir.places[inst.arg0].type_id), _ -> 8 }
+                    _ -> match inst.arg0 > 0 && inst.arg0 < 128 { true -> |fir|::scalar_byte_size(strip_ir_domains(prog, ir.places[inst.arg0].type_id)), _ -> 8 }
                 },
                 177 -> match inst.imm { 1 -> 2, 2 -> 1, 4 -> 4, 8 -> 8, _ -> 0 },
                 89 -> (0u64 << 8) | (inst.imm & 255),
@@ -1424,7 +1454,7 @@ public machine append_checked_ir_to_psi(prog: @|arena|::ProgramArena, ir: @|fir|
                 92 -> (3u64 << 8) | (inst.imm & 255),
                 93 -> (4u64 << 8) | (inst.imm & 255),
                 95 -> {
-                    let fb: u64 = match ir_val_is_f64(ir, inst.arg0, 0) { true -> 256u64, _ -> 0u64 };
+                    let fb: u64 = match ir_val_is_f64(prog, ir, inst.arg0, 0) { true -> 256u64, _ -> 0u64 };
                     fb | (inst.imm & 15)
                 },
                 96 -> ((a0_ty as u64) << 16) | (inst.imm & 255),
@@ -1556,32 +1586,33 @@ machine resolve_field_size_at(prog: @|arena|::ProgramArena, owner_did: u64, targ
         let mem: |arena|::Member = prog.members[slot_m];
         let m_tid: u64 = mem.type_id as u64;
         let use_pt: bool = !fr_is_mono && m_tid > 0 && m_tid < 256;
+        let m_flat_ty: u16 = strip_ir_domains(prog, mem.type_id);
         let moff: u64 = mem.byte_offset;
         let next_off: u64 = match fr_k < 511 && slot_m + 1 < 512 && fr_k + 1 < fr_mc {
             true -> prog.members[slot_m + 1].byte_offset,
             _ -> fr_owner_size
         };
-        let mono_arr_sz: u64 = match fr_is_mono && mem.type_id == |fir|::TY_ARRAY && moff <= next_off {
+        let mono_arr_sz: u64 = match fr_is_mono && m_flat_ty == |fir|::TY_ARRAY && moff <= next_off {
             true -> next_off - moff,
             _ -> 0
         };
-        let mdid_m: u64 = match |fir|::is_data_type(mem.type_id) { true -> |fir|::data_decl_id(mem.type_id), _ -> 0 };
+        let mdid_m: u64 = match |fir|::is_data_type(m_flat_ty) { true -> |fir|::data_decl_id(m_flat_ty), _ -> 0 };
         let mdid_sz: u64 = match mdid_m > 0 && mdid_m < 512 { true -> prog.decls[mdid_m].byte_size, _ -> 0 };
         let m_sz: u64 = match use_pt {
             true -> prog.types[m_tid].byte_size,
-            _ -> match |fir|::is_data_type(mem.type_id) {
+            _ -> match |fir|::is_data_type(m_flat_ty) {
                 true -> mdid_sz,
-                _ -> match fr_is_mono && mem.type_id == |fir|::TY_ARRAY {
+                _ -> match fr_is_mono && m_flat_ty == |fir|::TY_ARRAY {
                     true -> mono_arr_sz,
-                    _ -> |fir|::scalar_byte_size(mem.type_id)
+                    _ -> |fir|::scalar_byte_size(m_flat_ty)
                 }
             }
         };
         let m_did: u64 = match use_pt {
             true -> prog.types[m_tid].decl_id,
-            _ -> match |fir|::is_data_type(mem.type_id) { true -> |fir|::data_decl_id(mem.type_id), _ -> 0 }
+            _ -> match |fir|::is_data_type(m_flat_ty) { true -> |fir|::data_decl_id(m_flat_ty), _ -> 0 }
         };
-        let is_arr_m: bool = (use_pt && prog.types[m_tid].kind == |arena|::TYK_ARRAY) || (fr_is_mono && mem.type_id == |fir|::TY_ARRAY);
+        let is_arr_m: bool = (use_pt && prog.types[m_tid].kind == |arena|::TYK_ARRAY) || (fr_is_mono && m_flat_ty == |fir|::TY_ARRAY);
         let toff: u64 = fr_target_off;
         let off_diff: u64 = match moff <= toff { true -> toff - moff, _ -> 0 };
         stk.k[top] = match fr_k < 512 { true -> fr_k + 1, _ -> 512 };

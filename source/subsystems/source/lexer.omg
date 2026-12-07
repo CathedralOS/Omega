@@ -1052,6 +1052,190 @@ requires len >= 2, len <= 10, start < 1000000000, start + 2 <= src.length, start
     }
 }
 
+machine is_ws_byte(b: u8) -> bool terminates? {
+    b == 32 || b == 10 || b == 13 || b == 9
+}
+
+machine ws_scan_4(src: @[u8], idx: u64) -> u64
+requires idx <= 999999996, idx + 4 <= src.length ensures result <= 4 terminates? {
+    transition {
+        !is_ws_byte(src[idx]) -> 0,
+        !is_ws_byte(src[idx + 1]) -> 1,
+        !is_ws_byte(src[idx + 2]) -> 2,
+        !is_ws_byte(src[idx + 3]) -> 3,
+        _ -> 4
+    }
+}
+
+machine ws_scan_16(src: @[u8], idx: u64) -> u64
+requires idx <= 999999984, idx + 16 <= src.length ensures result <= 16 terminates? {
+    let n0: u64 = ws_scan_4(src, idx);
+    transition n0 < 4 {
+        true -> n0,
+        _ -> step1(src, idx)
+    }
+    machine step1(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999984, idx + 16 <= src.length ensures result <= 16 terminates? {
+        let n1: u64 = ws_scan_4(src, idx + 4);
+        transition n1 < 4 {
+            true -> 4 + n1,
+            _ -> step2(src, idx)
+        }
+    }
+    machine step2(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999984, idx + 16 <= src.length ensures result <= 16 terminates? {
+        let n2: u64 = ws_scan_4(src, idx + 8);
+        transition n2 < 4 {
+            true -> 8 + n2,
+            _ -> 12 + ws_scan_4(src, idx + 12)
+        }
+    }
+}
+
+machine ws_scan_64(src: @[u8], idx: u64) -> u64
+requires idx <= 999999936, idx + 64 <= src.length ensures result <= 64 terminates? {
+    let n0: u64 = ws_scan_16(src, idx);
+    transition n0 < 16 {
+        true -> n0,
+        _ -> step1(src, idx)
+    }
+    machine step1(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999936, idx + 64 <= src.length ensures result <= 64 terminates? {
+        let n1: u64 = ws_scan_16(src, idx + 16);
+        transition n1 < 16 {
+            true -> 16 + n1,
+            _ -> step2(src, idx)
+        }
+    }
+    machine step2(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999936, idx + 64 <= src.length ensures result <= 64 terminates? {
+        let n2: u64 = ws_scan_16(src, idx + 32);
+        transition n2 < 16 {
+            true -> 32 + n2,
+            _ -> 48 + ws_scan_16(src, idx + 48)
+        }
+    }
+}
+
+machine ws_scan_256(src: @[u8], idx: u64) -> u64
+requires idx <= 999999744, idx + 256 <= src.length ensures result <= 256 terminates? {
+    let n0: u64 = ws_scan_64(src, idx);
+    transition n0 < 64 {
+        true -> n0,
+        _ -> step1(src, idx)
+    }
+    machine step1(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999744, idx + 256 <= src.length ensures result <= 256 terminates? {
+        let n1: u64 = ws_scan_64(src, idx + 64);
+        transition n1 < 64 {
+            true -> 64 + n1,
+            _ -> step2(src, idx)
+        }
+    }
+    machine step2(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999744, idx + 256 <= src.length ensures result <= 256 terminates? {
+        let n2: u64 = ws_scan_64(src, idx + 128);
+        transition n2 < 64 {
+            true -> 128 + n2,
+            _ -> 192 + ws_scan_64(src, idx + 192)
+        }
+    }
+}
+
+machine ws_scan_1024(src: @[u8], idx: u64) -> u64
+requires idx <= 999998976, idx + 1024 <= src.length ensures result <= 1024 terminates? {
+    let n0: u64 = ws_scan_256(src, idx);
+    transition n0 < 256 {
+        true -> n0,
+        _ -> step1(src, idx)
+    }
+    machine step1(src: @[u8], idx: u64) -> u64
+    requires idx <= 999998976, idx + 1024 <= src.length ensures result <= 1024 terminates? {
+        let n1: u64 = ws_scan_256(src, idx + 256);
+        transition n1 < 256 {
+            true -> 256 + n1,
+            _ -> step2(src, idx)
+        }
+    }
+    machine step2(src: @[u8], idx: u64) -> u64
+    requires idx <= 999998976, idx + 1024 <= src.length ensures result <= 1024 terminates? {
+        let n2: u64 = ws_scan_256(src, idx + 512);
+        transition n2 < 256 {
+            true -> 512 + n2,
+            _ -> 768 + ws_scan_256(src, idx + 768)
+        }
+    }
+}
+
+machine line_find_nl_16(src: @[u8], idx: u64) -> u64
+requires idx <= 999999984, idx + 16 <= src.length ensures result <= 16 terminates? {
+    let s: @[u8] = @src[idx..idx + 16];
+    let vc: [u8; 16] = [
+        s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
+        s[8], s[9], s[10], s[11], s[12], s[13], s[14], s[15]
+    ];
+    let nl: [u8; 16] = SPLAT_NL;
+    mutable eq: [u8; 16];
+    mutable m: [u32; 1];
+    asm { vpcmpeqb eq, vc, nl }
+    asm { vpmovmskb m, eq }
+    let mask: u32 = m[0];
+    transition mask != 0u32 {
+        true -> (ctz16(mask) & 15),
+        _ -> 16
+    }
+}
+
+machine line_find_nl_64(src: @[u8], idx: u64) -> u64
+requires idx <= 999999936, idx + 64 <= src.length ensures result <= 64 terminates? {
+    let n0: u64 = line_find_nl_16(src, idx);
+    transition n0 < 16 {
+        true -> n0,
+        _ -> step1(src, idx)
+    }
+    machine step1(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999936, idx + 64 <= src.length ensures result <= 64 terminates? {
+        let n1: u64 = line_find_nl_16(src, idx + 16);
+        transition n1 < 16 {
+            true -> 16 + n1,
+            _ -> step2(src, idx)
+        }
+    }
+    machine step2(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999936, idx + 64 <= src.length ensures result <= 64 terminates? {
+        let n2: u64 = line_find_nl_16(src, idx + 32);
+        transition n2 < 16 {
+            true -> 32 + n2,
+            _ -> 48 + line_find_nl_16(src, idx + 48)
+        }
+    }
+}
+
+machine line_find_nl_256(src: @[u8], idx: u64) -> u64
+requires idx <= 999999744, idx + 256 <= src.length ensures result <= 256 terminates? {
+    let n0: u64 = line_find_nl_64(src, idx);
+    transition n0 < 64 {
+        true -> n0,
+        _ -> step1(src, idx)
+    }
+    machine step1(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999744, idx + 256 <= src.length ensures result <= 256 terminates? {
+        let n1: u64 = line_find_nl_64(src, idx + 64);
+        transition n1 < 64 {
+            true -> 64 + n1,
+            _ -> step2(src, idx)
+        }
+    }
+    machine step2(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999744, idx + 256 <= src.length ensures result <= 256 terminates? {
+        let n2: u64 = line_find_nl_64(src, idx + 128);
+        transition n2 < 64 {
+            true -> 128 + n2,
+            _ -> 192 + line_find_nl_64(src, idx + 192)
+        }
+    }
+}
+
 // --- Entry point ---
 
 public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminates? {
@@ -1102,9 +1286,39 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
 
     machine skip_ws_after(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx <= src.length terminates? {
-        transition idx < src.length {
-            true -> skip_ws_step(src, idx, ts, tbl),
+        transition {
+            idx <= 999998976 && idx + 1024 <= src.length -> skip_ws_1024(src, idx, ts, tbl),
+            idx <= 999999936 && idx + 64 <= src.length -> skip_ws_64(src, idx, ts, tbl),
+            idx <= 999999996 && idx + 4 <= src.length -> skip_ws_4(src, idx, ts, tbl),
+            idx < src.length -> skip_ws_step(src, idx, ts, tbl),
             _ -> finish_ok(ts)
+        }
+    }
+
+    machine skip_ws_1024(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
+    requires idx <= 999998976, idx + 1024 <= src.length terminates? {
+        let n: u64 = ws_scan_1024(src, idx);
+        transition n < 1024 && idx + n < src.length {
+            true -> dispatch(src, idx + n, ts, tbl),
+            _ -> skip_ws_after(src, idx + 1024, ts, tbl)
+        }
+    }
+
+    machine skip_ws_64(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
+    requires idx <= 999999936, idx + 64 <= src.length terminates? {
+        let n: u64 = ws_scan_64(src, idx);
+        transition n < 64 && idx + n < src.length {
+            true -> dispatch(src, idx + n, ts, tbl),
+            _ -> skip_ws_after(src, idx + 64, ts, tbl)
+        }
+    }
+
+    machine skip_ws_4(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
+    requires idx <= 999999996, idx + 4 <= src.length terminates? {
+        let n: u64 = ws_scan_4(src, idx);
+        transition n < 4 && idx + n < src.length {
+            true -> dispatch(src, idx + n, ts, tbl),
+            _ -> skip_ws_after(src, idx + 4, ts, tbl)
         }
     }
 
@@ -1112,8 +1326,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
     requires idx < src.length terminates? {
         let b: u8 = src[idx];
         transition {
-            b == 32 && idx < 1000000000 && idx + 4 <= src.length && src[idx + 1] == 32 && src[idx + 2] == 32 && src[idx + 3] == 32 -> skip_ws_after(src, idx + 4, ts, tbl),
-            b == 32 || b == 10 || b == 13 || b == 9 -> skip_ws_after(src, idx + 1, ts, tbl),
+            is_ws_byte(b) -> skip_ws_after(src, idx + 1, ts, tbl),
             _ -> dispatch(src, idx, ts, tbl)
         }
     }
@@ -1480,34 +1693,27 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
     }
     machine skip_line_comment(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx <= src.length terminates? {
-        transition idx < 1000000000 && idx + 16 <= src.length {
-            true -> line_simd_loop(src, idx, ts, tbl),
+        transition {
+            idx <= 999999744 && idx + 256 <= src.length -> line_simd_256(src, idx, ts, tbl),
+            idx <= 999999984 && idx + 16 <= src.length -> line_simd_16(src, idx, ts, tbl),
             _ -> line_scalar(src, idx, ts, tbl)
         }
     }
-    machine line_simd_loop(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
-    requires idx < 1000000000, idx + 16 <= src.length terminates? {
-        let s: @[u8] = @src[idx..idx + 16];
-        let vc: [u8; 16] = [
-            s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
-            s[8], s[9], s[10], s[11], s[12], s[13], s[14], s[15]
-        ];
-        let nl: [u8; 16] = SPLAT_NL;
-        mutable eq: [u8; 16];
-        mutable m: [u32; 1];
-        asm { vpcmpeqb eq, vc, nl }
-        asm { vpmovmskb m, eq }
-        let mask: u32 = m[0];
-        transition {
-            mask != 0u32 -> line_simd_hit(src, idx, mask, ts, tbl),
-            idx + 16 < 1000000000 && idx + 32 <= src.length -> line_simd_loop(src, idx + 16, ts, tbl),
-            _ -> line_scalar(src, idx + 16, ts, tbl)
+    machine line_simd_256(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
+    requires idx <= 999999744, idx + 256 <= src.length terminates? {
+        let off: u64 = line_find_nl_256(src, idx);
+        transition off < 256 && idx + off + 1 <= src.length {
+            true -> next_tok(src, idx + off + 1, ts, tbl),
+            _ -> skip_line_comment(src, idx + 256, ts, tbl)
         }
     }
-    machine line_simd_hit(src: @[u8], idx: u64, mask: u32, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
-    requires idx < 1000000000, idx + 16 <= src.length terminates? {
-        let off: u64 = ctz16(mask) & 15;
-        next_tok(src, idx + off + 1, ts, tbl)
+    machine line_simd_16(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
+    requires idx <= 999999984, idx + 16 <= src.length terminates? {
+        let off: u64 = line_find_nl_16(src, idx);
+        transition off < 16 && idx + off + 1 <= src.length {
+            true -> next_tok(src, idx + off + 1, ts, tbl),
+            _ -> skip_line_comment(src, idx + 16, ts, tbl)
+        }
     }
     machine line_scalar(src: @[u8], idx: u64, ts: @mutable TokenStream, tbl: @[u8; 256]) -> bool
     requires idx <= src.length terminates? {
