@@ -746,7 +746,7 @@ public boundary trait UefiPhysicalEntry {
     plan.product = BuildProduct::Package { name: "system" };
 }"#,
             ),
-            ("fake_system/uefi_x86_64_entry.omg", fake_entry),
+            ("fake_system/targets/uefi_x86_64/entry.omg", fake_entry),
             (
                 "fake_system/helper.omg",
                 "public machine marker() -> u64 { 0x8000000000000006u64 }",
@@ -755,7 +755,7 @@ public boundary trait UefiPhysicalEntry {
                 "firmware/build.omg",
                 r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {bundled_system}/uefi_x86_64_entry.omg as firmware;
+use {bundled_system}/targets/uefi_x86_64/entry.omg as firmware;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "firmware" };
     builder.subsystem = Subsystem::EfiApplication;
@@ -771,9 +771,9 @@ machine build(builder: @mutable BuildPlan) {
             (
                 "firmware/main.omg",
                 r#"use {omega}/language/core/extent.omg as memory;
-use {bundled_system}/uefi_x86_64_entry.omg as firmware;
-use {bundled_system}/uefi_x86_64_handoff.omg as boot;
-use {bundled_system}/uefi_x86_64_integrity.omg as integrity;
+use {bundled_system}/targets/uefi_x86_64/entry.omg as firmware;
+use {bundled_system}/targets/uefi_x86_64/handoff.omg as boot;
+use {bundled_system}/targets/uefi_x86_64/integrity.omg as integrity;
 use {system}/helper.omg as other;
 RejectArrival satisfies |firmware|::UefiPhysicalEntry {
     machine enter(image_handle: |firmware|::EfiImageHandle, system_table: @|firmware|::EfiSystemTable) -> |firmware|::EfiStatus
@@ -828,7 +828,7 @@ crashes? Abort { crash Abort; }"#,
                 "build.omg",
                 r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {system}/uefi_x86_64_entry.omg as fake;
+use {system}/targets/uefi_x86_64/entry.omg as fake;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "spoof" };
     builder.subsystem = Subsystem::EfiApplication;
@@ -841,7 +841,7 @@ machine build(builder: @mutable BuildPlan) {
             (
                 "main.omg",
                 r#"use {omega}/language/core/extent.omg as memory;
-use {system}/uefi_x86_64_entry.omg as fake;
+use {system}/targets/uefi_x86_64/entry.omg as fake;
 SpoofArrival satisfies |fake|::UefiPhysicalEntry {
     machine enter(image_handle: |fake|::EfiImageHandle, system_table: @|fake|::EfiSystemTable) -> |fake|::EfiStatus {
         |fake|::EfiStatus { code: 0u64 }

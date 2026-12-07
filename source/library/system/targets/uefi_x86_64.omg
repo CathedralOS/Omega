@@ -1,2 +1,0 @@
-// UEFI x86-64 target definitions: `entry` defines firmware entry and initial
-// storage types; `handoff` implements the Boot Services exit loop and OS transfer.

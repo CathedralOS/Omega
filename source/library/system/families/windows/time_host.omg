@@ -1,0 +1,81 @@
+use time_host.omg as time_host;
+use families/windows/time_host_native.omg as raw_time;
+use {omega}/language/core/numeric_conversion.omg as numeric;
+
+public WindowsTimeHost satisfies |time_host|::TimeHost {
+    // Failed reads return zero; Time owns degraded-clock handling.
+    machine monotonic_ticks() -> u64
+    reaches |time_host|::TimeHost
+    {
+        mutable counter: i64 = 0;
+        let status: i32 = |raw_time|::WindowsTimeRead::query_performance_counter(@mutable counter);
+        transition status == 0 {
+            true -> degraded(),
+            _ -> measured(counter)
+        }
+
+        machine measured(counter: i64) -> u64 { |numeric|::narrow_i64_to_u64_saturating(counter) }
+
+        machine degraded() -> u64 { 0 }
+    }
+
+    machine monotonic_ticks_per_second() -> u64
+    reaches |time_host|::TimeHost
+    {
+        mutable frequency: i64 = 0;
+        let status: i32 = |raw_time|::WindowsTimeRead::query_performance_frequency(@mutable frequency);
+        transition status == 0 {
+            true -> degraded(),
+            _ -> measured(frequency)
+        }
+
+        machine measured(frequency: i64) -> u64 { |numeric|::narrow_i64_to_u64_saturating(frequency) }
+
+        machine degraded() -> u64 { 0 }
+    }
+
+    machine wall_clock_raw() -> u64
+    reaches |time_host|::TimeHost
+    {
+        mutable file_time: u64 = 0;
+        |raw_time|::WindowsTimeRead::system_time_as_file_time(@mutable file_time);
+        transition { _ -> measured(file_time) }
+
+        machine measured(file_time: u64) -> u64 { file_time }
+    }
+
+    // FILETIME ticks are 100-nanosecond intervals.
+    machine wall_clock_units_per_second() -> u64
+    {
+        10000000
+    }
+
+    // Shift the 1601 epoch to 1970 in the portable Time wrapper.
+    machine wall_clock_epoch_offset_seconds() -> u64
+    {
+        11644473600
+    }
+
+    // `Sleep` reads 0xFFFFFFFF as `INFINITE`, and `sleep_for` saturates long
+    // durations to exactly that count, so the maximum waits in two finite
+    // halves and returns like the POSIX providers' split waits.
+    machine sleep(milliseconds: u32)
+    reaches |time_host|::TimeHost
+    blocks?
+    {
+        transition milliseconds == 4294967295 {
+            true -> blocks? in_halves(),
+            _ -> blocks? at_once(milliseconds)
+        }
+
+        machine at_once(milliseconds: u32) blocks? {
+            blocks? |raw_time|::WindowsTimeRead::sleep(milliseconds);
+        }
+
+        // 2147483647 + 2147483648 == 4294967295.
+        machine in_halves() blocks? {
+            blocks? |raw_time|::WindowsTimeRead::sleep(2147483647);
+            blocks? |raw_time|::WindowsTimeRead::sleep(2147483648);
+        }
+    }
+}

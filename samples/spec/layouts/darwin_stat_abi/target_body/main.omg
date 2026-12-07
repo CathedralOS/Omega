@@ -3,7 +3,7 @@
 use {omega}/language/core/c_layout.omg;
 use {omega}/language/core/layout.omg;
 use {omega}/language/core/numeric_conversion.omg;
-use {system}/macos_arm64_filesystem_abi.omg;
+use {system}/families/darwin/filesystem_abi.omg as macos_arm64_filesystem_abi;
 
 public boundary trait StatExchange {
     machine fill(value: @mutable |macos_arm64_filesystem_abi|::DarwinStat) reaches none;

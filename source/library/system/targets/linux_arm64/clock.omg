@@ -1,0 +1,21 @@
+use clock.omg as clock;
+use targets/linux_arm64/clock_native.omg as wait;
+use {omega}/language/core/numeric_conversion.omg as numeric;
+
+public data LinuxArmClockSleepRequest { seconds: i64; nanoseconds: i64; }
+// Splitting before widening preserves every u32 duration and keeps the
+// fractional field below one billion. A null remainder asks the kernel not
+// to write back interrupted time; signals may interrupt this wait, as on
+// the other POSIX Clock providers.
+public LinuxArm64Clock satisfies |clock|::Clock {
+    machine sleep(milliseconds: u32)
+    reaches |clock|::Clock
+    blocks?
+    {
+        let request: LinuxArmClockSleepRequest = LinuxArmClockSleepRequest {
+            seconds: |numeric|::widen_u32_to_i64(milliseconds / 1000),
+            nanoseconds: |numeric|::widen_u32_to_i64(milliseconds % 1000) * 1000000
+        };
+        blocks? |wait|::LinuxArmClockWait::nanosleep(@request, 0);
+    }
+}

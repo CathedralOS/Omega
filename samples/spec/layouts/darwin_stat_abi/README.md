@@ -7,7 +7,7 @@ Nearest row: [explicit nested C representations](../../c_layout_nested_represent
 This row adds a real platform ABI boundary, not a larger mixed-width count: the
 actual Darwin SDK `struct stat` contains four complete timespecs, signed 32-bit
 device identifiers and the reserved tail through byte 143. Both system and these
-consumers import [the same ABI definitions](../../../../../source/library/system/macos_arm64_filesystem_abi.omg).
+consumers import [the same ABI definitions](../../../../../source/library/system/families/darwin/filesystem_abi.omg).
 No sample duplicates the Omega struct and no test-only public accessor is added.
 
 

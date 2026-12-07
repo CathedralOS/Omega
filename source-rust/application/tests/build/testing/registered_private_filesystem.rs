@@ -203,8 +203,8 @@ mod windows_tests {
         for relative in [
             "calling.omg",
             "targets/windows_x86_64/calling.omg",
-            "targets/windows_x86_64/windows_filesystem_calling.omg",
-            "windows_x86_64_filesystem_calling.omg",
+            "targets/windows_x86_64/filesystem_calling_plan.omg",
+            "targets/windows_x86_64/filesystem_calling.omg",
         ] {
             let dest = directory.join(relative);
             std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
@@ -320,7 +320,7 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
         const WIN_MAIN: &str = r#"use calling.omg as abi;
-use windows_x86_64_filesystem_calling.omg as transfer_abi;
+use targets/windows_x86_64/filesystem_calling.omg as transfer_abi;
 use {omega}/language/core/filesystem_authority.omg as authority;
 
 public boundary trait WinFs {

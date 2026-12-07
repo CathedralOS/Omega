@@ -20,7 +20,11 @@ fn emit_program_with_extras(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../source/library/system");
     let mut sources = vec!["main.omg", "build.omg"];
     for extra in system_extras {
-        std::fs::copy(system_root.join(extra), dir.path().join(extra)).unwrap();
+        let dest = dir.path().join(extra);
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::copy(system_root.join(extra), dest).unwrap();
         sources.push(extra);
     }
     let (returned, inputs) =
@@ -79,7 +83,7 @@ fn linux_main(calling: &str, body: &str) -> String {
     format!(
         r#"use {{omega}}/language/core/filesystem_authority.omg as fs;
 use calling.omg as abi;
-use posix_byte_view_calling.omg as byte_views;
+use families/posix/byte_view_calling.omg as byte_views;
 
 public boundary trait LinuxFileIo: |abi|::Calling<|byte_views|::{calling}> {{
     machine openat(dirfd: i32, path: @[u8; 4], flags: i32, mode: i32) -> i32
@@ -169,8 +173,8 @@ const LINUX_DUP_BETWEEN_BODY: &str = r#"    let path: [u8; 4] = [47, 116, 109, 0
 fn linux_x86_64_and_arm64_classify_bounded_close_and_refuse_unproved_twins() {
     let linux_extras = [
         "calling.omg",
-        "darwin_calling.omg",
-        "posix_byte_view_calling.omg",
+        "families/darwin/calling.omg",
+        "families/posix/byte_view_calling.omg",
     ];
     for (target, name, calling, openat, fstat, close, dup) in [
         (

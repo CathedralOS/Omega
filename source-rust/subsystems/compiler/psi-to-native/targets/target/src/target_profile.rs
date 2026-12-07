@@ -92,7 +92,7 @@ impl ProgramEntryPhysicalContractPackage {
             };
         }
         match self {
-            Self::UefiX64 => source!("uefi_x86_64_entry.omg"),
+            Self::UefiX64 => source!("targets/uefi_x86_64/entry.omg"),
             Self::MacosArm64 => source!("targets/macos_arm64/entry.omg"),
             Self::MacosX64 => source!("targets/macos_x86_64/entry.omg"),
             Self::LinuxX86_64 => source!("targets/linux_x86_64/entry.omg"),
@@ -493,8 +493,8 @@ impl TargetProfile {
             Self::UefiX64 => (
                 ProgramEntrySchema::ProgramStorageApplication,
                 STORAGE_ARGUMENTS,
-                Some("UefiApplication"),
-                Some("UefiPhysicalEntry::enter"),
+                Some("targets::uefi_x86_64::UefiApplication"),
+                Some("targets::uefi_x86_64::UefiPhysicalEntry::enter"),
                 Some(ProgramEntryPhysicalContractPackage::UefiX64),
                 Some(ProgramEntryCallingConvention::MicrosoftX64),
                 Some(ProgramEntryCallingConvention::MicrosoftX64),
@@ -619,10 +619,10 @@ impl TargetProfile {
                 owner: Self::UefiX64,
                 slot_name: "PhysicalEntry",
                 schema: ProgramEntrySchema::UefiPhysicalImage,
-                semantic_arrival_requirement: "UefiDirectPhysicalEntry::enter",
-                physical_arrival_requirement: Some("UefiDirectPhysicalEntry::enter"),
+                semantic_arrival_requirement: "targets::uefi_x86_64::UefiDirectPhysicalEntry::enter",
+                physical_arrival_requirement: Some("targets::uefi_x86_64::UefiDirectPhysicalEntry::enter"),
                 physical_contract_package: Some(ProgramEntryPhysicalContractPackage::UefiX64),
-                boundary_schema: Some("UefiPhysicalImage"),
+                boundary_schema: Some("targets::uefi_x86_64::UefiPhysicalImage"),
                 physical_calling_convention: Some(ProgramEntryCallingConvention::MicrosoftX64),
                 semantic_calling_convention: Some(ProgramEntryCallingConvention::MicrosoftX64),
                 visible_parameters: UEFI_PHYSICAL_ARGUMENTS,
@@ -1014,8 +1014,8 @@ mod tests {
     fn uefi_program_entry_slot_exposes_exact_storage_root_shape() {
         let slot = TargetProfile::UefiX64.program_entry_slot();
         assert_eq!(slot.schema, ProgramEntrySchema::ProgramStorageApplication);
-        assert_eq!(slot.boundary_schema, Some("UefiApplication"));
-        eq!(slot.physical_arrival_requirement => Some("UefiPhysicalEntry::enter"));
+        assert_eq!(slot.boundary_schema, Some("targets::uefi_x86_64::UefiApplication"));
+        eq!(slot.physical_arrival_requirement => Some("targets::uefi_x86_64::UefiPhysicalEntry::enter"));
         eq!(slot.physical_contract_package => Some(ProgramEntryPhysicalContractPackage::UefiX64));
         let physical_package = slot
             .physical_contract_package
@@ -1024,7 +1024,7 @@ mod tests {
             physical_package.manifest_identity(),
             "omega::language::system::targets::uefi_x86_64::entry"
         );
-        eq!(physical_package.package_relative_source() => "uefi_x86_64_entry.omg");
+        eq!(physical_package.package_relative_source() => "targets/uefi_x86_64/entry.omg");
         assert_eq!(
             slot.physical_calling_convention,
             Some(super::ProgramEntryCallingConvention::MicrosoftX64)

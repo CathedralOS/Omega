@@ -118,9 +118,9 @@ fn shared_handoff_configure(app_name: &str, with_console_provider: bool) -> Stri
 use {{omega}}/build/dependency.omg;
 use {{omega}}/language/core/extent.omg as extent;
 use {{omega}}/language/core/layout.omg as layout;
-use {{system}}/targets/uefi_x86_64/handoff.omg as handoff;
+use {{system}}/targets/uefi_x86_64/handoff_session.omg as handoff;
 use {{system}}/targets/uefi_x86_64/table_views.omg as table_views;
-use {{system}}/uefi_x86_64_handoff.omg as boot;
+use {{system}}/targets/uefi_x86_64/handoff.omg as boot;
 
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "{app_name}" }};
@@ -144,13 +144,13 @@ machine build(builder: @mutable BuildPlan) {{
 
 const SHARED_PROVIDERS: &str = r#"use {omega}/language/core/extent.omg as extent;
 use {omega}/language/core/layout.omg as layout;
-use {system}/targets/uefi_x86_64/handoff.omg as handoff;
+use {system}/targets/uefi_x86_64/handoff_session.omg as handoff;
 use {system}/targets/uefi_x86_64/session.omg as session;
 use {system}/targets/uefi_x86_64/tables.omg as tables;
 use {system}/targets/uefi_x86_64/table_views.omg as table_views;
-use {system}/uefi_x86_64_entry.omg as firmware;
-use {system}/uefi_x86_64_handoff.omg as boot;
-use {system}/uefi_x86_64_integrity.omg as integrity;
+use {system}/targets/uefi_x86_64/entry.omg as firmware;
+use {system}/targets/uefi_x86_64/handoff.omg as boot;
+use {system}/targets/uefi_x86_64/integrity.omg as integrity;
 
 public TestExtentRoots satisfies |extent|::ExtentRootProvider {
     machine grant(root: |extent|::Extent) -> |extent|::Extent
@@ -398,9 +398,9 @@ machine build(builder: @mutable BuildPlan) {
 
     let main = r#"use {omega}/language/core/program_image.omg as program_image;
 use {system}/targets/uefi_x86_64/session.omg as session;
-use {system}/uefi_x86_64_entry.omg as firmware;
-use {system}/uefi_x86_64_handoff.omg as boot;
-use {system}/uefi_x86_64_integrity.omg as integrity;
+use {system}/targets/uefi_x86_64/entry.omg as firmware;
+use {system}/targets/uefi_x86_64/handoff.omg as boot;
+use {system}/targets/uefi_x86_64/integrity.omg as integrity;
 
 // App-defined reach outside `UefiPhysicalEntry`'s closed ceiling in `system`.
 public boundary trait LoaderTelemetry {
@@ -978,7 +978,7 @@ machine build(builder: @mutable BuildPlan) {
 
     let main = r#"use {omega}/language/core/extent.omg as storage;
 use {system}/targets/uefi_x86_64/session.omg as session;
-use {system}/uefi_x86_64_entry.omg as firmware;
+use {system}/targets/uefi_x86_64/entry.omg as firmware;
 
 public machine semantic_entry(
     image: |storage|::Extent in |storage|::Extent::Granted,
@@ -1041,7 +1041,7 @@ machine build(builder: @mutable BuildPlan) {
             false,
             "PreExitReturn",
             r#"use {system}/targets/uefi_x86_64/session.omg as session;
-use {system}/uefi_x86_64_entry.omg as firmware;
+use {system}/targets/uefi_x86_64/entry.omg as firmware;
 
 public machine efi_main(
     session: |firmware|::EfiBootSession in |session|::EfiBootSession::Active,
@@ -1061,7 +1061,7 @@ public machine efi_main(
             false,
             "Active",
             r#"use {system}/targets/uefi_x86_64/session.omg as session;
-use {system}/uefi_x86_64_entry.omg as firmware;
+use {system}/targets/uefi_x86_64/entry.omg as firmware;
 
 public machine efi_main(
     session: |firmware|::EfiBootSession in |session|::EfiBootSession::Active,
@@ -1082,7 +1082,7 @@ public machine efi_main(
             false,
             "linear",
             r#"use {system}/targets/uefi_x86_64/session.omg as session;
-use {system}/uefi_x86_64_entry.omg as firmware;
+use {system}/targets/uefi_x86_64/entry.omg as firmware;
 
 public machine efi_main(
     session: |firmware|::EfiBootSession in |session|::EfiBootSession::Active,
@@ -1100,7 +1100,7 @@ public machine efi_main(
             false,
             "uefi_x86_64::PhysicalEntry",
             r#"use {system}/targets/uefi_x86_64/session.omg as session;
-use {system}/uefi_x86_64_entry.omg as firmware;
+use {system}/targets/uefi_x86_64/entry.omg as firmware;
 
 public machine efi_main(
     session: |firmware|::EfiBootSession in |session|::EfiBootSession::Active,
@@ -1717,7 +1717,7 @@ machine build(builder: @mutable BuildPlan) {
 
     let main = r#"use {omega}/language/core/layout.omg;
 use {system}/targets/uefi_x86_64/session.omg as session;
-use {system}/uefi_x86_64_entry.omg as firmware;
+use {system}/targets/uefi_x86_64/entry.omg as firmware;
 
 data FxSaveArea {
     bytes: [u8; 512];
@@ -1804,7 +1804,7 @@ machine build(builder: @mutable BuildPlan) {
     let main = r#"use {omega}/language/core/assembly.omg;
 use {omega}/language/core/never.omg;
 use {system}/targets/uefi_x86_64/session.omg as session;
-use {system}/uefi_x86_64_entry.omg as firmware;
+use {system}/targets/uefi_x86_64/entry.omg as firmware;
 
 asm machine syscall_entry_stub(user_rip: u64, user_flags: u64, user_rsp: u64)
 requires user_rip <= 140737488355327u64

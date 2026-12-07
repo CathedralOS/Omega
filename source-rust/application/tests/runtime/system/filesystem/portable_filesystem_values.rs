@@ -95,32 +95,32 @@ fn stage_adapter_operations(project: &Project, library: &Path) {
             ][..],
         ),
         (
-            "windows_filesystem_host.omg",
+            "families/windows/filesystem_host.omg",
             &[
                 "public data WindowsDirectoryEntry ",
                 "public data WindowsDirectoryEntryResult ",
             ][..],
         ),
         (
-            "targets/windows_x86_64/filesystem/handles.omg",
+            "families/windows/filesystem/adapter/handles.omg",
             &["machine windows_filesystem_transfer_size("][..],
         ),
         (
-            "targets/windows_x86_64/filesystem/metadata.omg",
+            "families/windows/filesystem/adapter/metadata.omg",
             &[
                 "data WindowsTimestampEncoding ",
                 "machine windows_filesystem_encode_timestamp(",
             ][..],
         ),
         (
-            "targets/windows_x86_64/windows_filesystem_directory_entry.omg",
+            "families/windows/filesystem/raw/directory_entry.omg",
             &[
                 "machine windows_directory_copy_entry(",
                 "machine windows_directory_copy_name(",
             ][..],
         ),
         (
-            "targets/windows_x86_64/filesystem/directory.omg",
+            "families/windows/filesystem/adapter/directory.omg",
             &[
                 "machine windows_filesystem_directory_entry(",
                 "data WindowsDirectoryRow ",
@@ -168,7 +168,7 @@ Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
 fn raw_windows_filesystem_methods_publish_the_shared_path_domain() {
     let project = Project::new("windows-path-signatures");
     let library = support::repository_root().join("source/library/system");
-    for file in ["filesystem_host.omg", "windows_filesystem_host.omg"] {
+    for file in ["filesystem_host.omg", "families/windows/filesystem_host.omg"] {
         project.write(file, &std::fs::read_to_string(library.join(file)).unwrap());
     }
     project.write("main.omg", "");
@@ -211,10 +211,10 @@ fn windows_adapter_values_preserve_counts_timestamps_and_whole_names() {
 fn windows_directory_names_retain_unsigned_counts_and_the_first_error() {
     let project = Project::new("windows-directory-names");
     let system_library = support::repository_root().join("source/library/system");
-    let library = system_library.join("targets/windows_x86_64");
-    let host = std::fs::read_to_string(system_library.join("windows_filesystem_host.omg")).unwrap();
+    let library = system_library.join("families/windows/filesystem/raw");
+    let host = std::fs::read_to_string(system_library.join("families/windows/filesystem_host.omg")).unwrap();
     project.write(
-        "windows_filesystem_host.omg",
+        "families/windows/filesystem_host.omg",
         &declaration(&host, "public data WindowsDirectoryCountResult "),
     );
     project.write(
@@ -230,13 +230,12 @@ fn windows_directory_names_retain_unsigned_counts_and_the_first_error() {
         "public machine windows_filesystem_native_close_handle(handle: u64) -> i32 { -6 }\n\
          public machine windows_filesystem_native_last_error() -> u32 { 6 }",
     );
-    let records =
-        std::fs::read_to_string(library.join("windows_filesystem_directory_native.omg")).unwrap();
+    let records = std::fs::read_to_string(library.join("directory_native.omg")).unwrap();
     project.write(
         "native_record.omg",
         &declaration(&records, "data WindowsNativeDirectoryNameInfo "),
     );
-    let scan = std::fs::read_to_string(library.join("windows_filesystem_directory.omg")).unwrap();
+    let scan = std::fs::read_to_string(library.join("directory.omg")).unwrap();
     let mut program =
         include_str!("../../../fixtures/filesystem/run/windows_directory_names/main.omg")
             .to_owned();
@@ -262,8 +261,9 @@ fn windows_canonicalize_preserves_a_long_resolved_path_and_short_buffers() {
         "native.omg",
         include_str!("../../../fixtures/filesystem/run/windows_long_canonical/native.omg"),
     );
-    let library = support::repository_root().join("source/library/system/targets/windows_x86_64");
-    let query = std::fs::read_to_string(library.join("windows_filesystem_path_query.omg")).unwrap();
+    let library =
+        support::repository_root().join("source/library/system/families/windows/filesystem/raw");
+    let query = std::fs::read_to_string(library.join("path_query.omg")).unwrap();
     let mut program =
         include_str!("../../../fixtures/filesystem/run/windows_long_canonical/main.omg").to_owned();
     for heading in [
@@ -281,10 +281,11 @@ fn windows_canonicalize_preserves_a_long_resolved_path_and_short_buffers() {
 #[test]
 fn windows_input_paths_preserve_a_surrogate_pair_at_the_native_limit() {
     let project = Project::new("windows-input-path");
-    let library = support::repository_root().join("source/library/system/targets/windows_x86_64");
+    let library =
+        support::repository_root().join("source/library/system/families/windows/filesystem/raw");
     project.write(
         "windows_filesystem_paths.omg",
-        &std::fs::read_to_string(library.join("windows_filesystem_paths.omg")).unwrap(),
+        &std::fs::read_to_string(library.join("paths.omg")).unwrap(),
     );
     project.write(
         "main.omg",
@@ -343,7 +344,10 @@ fn portable_filesystem_rules_hold_when_interpreted_and_built() {
 fn posix_enumeration_filters_real_names_within_each_returned_batch() {
     let project = Project::new("posix-directory-names");
     let library = support::repository_root().join("source/library/system");
-    for file in ["filesystem_host.omg", "posix_directory_records.omg"] {
+    for file in [
+        "filesystem_host.omg",
+        "families/posix/directory_records.omg",
+    ] {
         project.write(file, &std::fs::read_to_string(library.join(file)).unwrap());
     }
     let filesystem = std::fs::read_to_string(library.join("filesystem.omg")).unwrap();
@@ -361,7 +365,7 @@ fn posix_enumeration_filters_real_names_within_each_returned_batch() {
     }
     project.write("filesystem.omg", &results);
     project.write(
-        "posix_filesystem_host.omg",
+        "families/posix/filesystem_host.omg",
         include_str!("../../../fixtures/filesystem/run/posix_directory_names/raw.omg"),
     );
     project.write(
@@ -369,7 +373,8 @@ fn posix_enumeration_filters_real_names_within_each_returned_batch() {
         include_str!("../../../fixtures/filesystem/run/posix_directory_names/main.omg"),
     );
 
-    let source = std::fs::read_to_string(library.join("posix_filesystem_adapter.omg")).unwrap();
+    let source =
+        std::fs::read_to_string(library.join("families/posix/filesystem_adapter.omg")).unwrap();
     let mut adapter = source
         .lines()
         .take_while(|line| line.starts_with("use "))
@@ -401,7 +406,7 @@ machine posix_filesystem_error_i64(result: i64) -> |filesystem|::ErrorKind { |fi
 "#);
     project.write("posix_filesystem_adapter.omg", &adapter);
     let mut settings = String::from(
-        "use main.omg as app;\nuse posix_filesystem_host.omg as posix_host;\nmachine build(b: @mutable BuildPlan) { b.product = BuildProduct::Application { name: \"posix_names\" };\n",
+        "use main.omg as app;\nuse families/posix/filesystem_host.omg as posix_host;\nmachine build(b: @mutable BuildPlan) { b.product = BuildProduct::Application { name: \"posix_names\" };\n",
     );
     for target in [
         "linux_x86_64",

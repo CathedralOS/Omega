@@ -1,0 +1,17 @@
+use calling.omg as abi;
+use clock.omg as clock;
+use targets/linux_arm64/clock.omg as adapter;
+use families/posix/byte_view_calling.omg as byte_views;
+
+// Linux ARM64 `nanosleep` takes a pointer to `struct __kernel_timespec`
+// (two signed 64-bit fields: seconds, then nanoseconds), not a millisecond count.
+// https://github.com/torvalds/linux/blob/master/include/uapi/linux/time_types.h
+
+// Raw `nanosleep` syscall trait bound in `system/build.omg`.
+boundary trait LinuxArmClockWait: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
+    machine nanosleep(request: @|adapter|::LinuxArmClockSleepRequest, remainder: u64)
+    reaches
+        |clock|::Clock
+    blocks?
+;
+}

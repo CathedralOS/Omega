@@ -90,7 +90,8 @@ with live networking and program launch disabled and require explicit grants.
 
 1. **Portable service.** The sole API applications call (such as `Filesystem`),
    designed for Cathedral and identical across targets.
-2. **Raw per-OS services.** One boundary trait per OS family (such as
+2. **Raw per-OS services.** One boundary trait per OS family under
+   `source/library/system/families/<family>/` (such as
    `PosixFilesystemHost`, `WindowsFilesystemHost`, and
    `CathedralFilesystemHost`). Each declares only what that OS provides, and the
    bound provider covers all of it without stub or sentinel rows. Raw handle
@@ -98,7 +99,8 @@ with live networking and program launch disabled and require explicit grants.
    in the portable API. Family-only operations are reachable only through that
    family's raw trait.
 3. **Target implementations.** Ordinary named implementations under
-   `source/library/system/targets/<target>/` adapt each raw service to the
+   `source/library/system/targets/<target>/` (or `families/<family>/` when shared
+   across compatible architectures of one OS family) adapt each raw service to the
    portable one. Build chooses them with explicit target-keyed provider rows—
    neither folder names nor OS-prefixed declarations perform selection. One
    implementation may serve multiple compatible targets.

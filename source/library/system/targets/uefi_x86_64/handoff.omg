@@ -1,694 +1,105 @@
-// Session-gated UEFI x86-64 Boot Services handoff, transaction-bound memory map
-// snapshots, post-exit RAM grant chain, and physical-mode Runtime Services
-// survival up to one-shot `SetVirtualAddressMap` (UEFI 2.11 §4.3, §7.4, §8.4).
-//
-// Non-bypassable invariants:
-// 1. The raw `ExitBootServices` `FunctionFieldBinding` leaf
-//    (`UefiExitBootServicesLeaf`) is package-private; only `exit_boot_services`
-//    and `retry_exit_boot_services` invoke it, consuming both the live
-//    `EfiBootSession` (`Active` or `ExitRetry`) and the exact
-//    `EfiMemoryMapSnapshot in Acquired` from `acquire_memory_map`.
-// 2. Post-exit physical RAM grants (`claim_post_exit_ram_extent`) require both
-//    `@BootServicesExited in Exited` and `@EfiMemoryMapSnapshot in Finalized`
-//    plus a bounds-checked descriptor index, never bare `(base, length)`
-//    integers or an uncoupled `MapKey`.
-// 3. `EfiSystemTable` and `EfiRuntimeServicesTable` (`EfiRuntimeServicesData`)
-//    survive `ExitBootServices` under `EfiRuntimeServicesSession in PhysicalMode`
-//    until one-shot `set_virtual_address_map` consumes both the physical-mode
-//    session and the post-exit runtime table extent into
-//    `EfiRuntimeServicesVirtual in VirtualMapped` through the package-private
-//    `UefiRuntimeServicesLeaf` `FunctionFieldBinding`.
-use {omega}/language/core/access/access.omg as access;
-use {omega}/language/core/extent.omg as extent;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/never.omg;
+use {omega}/language/core/uefi_handoff_termination.omg as handoff_termination;
 use calling.omg as abi;
 use targets/uefi_x86_64/calling.omg as uefi_calling;
-use targets/uefi_x86_64/session.omg as session;
 use targets/uefi_x86_64/tables.omg as tables;
 use targets/uefi_x86_64/table_views.omg as table_views;
-use uefi_x86_64_handoff.omg as boot;
 
-// Package-private `FunctionFieldBinding` leaf for `EFI_BOOT_SERVICES.ExitBootServices`.
-// Keeping this trait non-public prevents external callers and Builds from
-// invoking `ExitBootServices` without consuming `EfiBootSession` and
-// `EfiMemoryMapSnapshot`.
-boundary trait UefiExitBootServicesLeaf: |abi|::Calling<|uefi_calling|::UefiBootServicesCalling> {
-    machine exit_boot_services(
+// UEFI `EFI_STATUS` codes handled by the handoff loop. UEFI sets bit 63 on
+// error codes, so they are outside the signed `i64` range.
+public const EFI_SUCCESS: u64 = 0;
+public const EFI_INVALID_PARAMETER: u64 = 0x8000000000000002;
+public const EFI_BUFFER_TOO_SMALL: u64 = 0x8000000000000005;
+public const EFI_OUT_OF_RESOURCES: u64 = 0x8000000000000009;
+// `AllocatePages` arguments for growing the memory-map buffer.
+public const EFI_ALLOCATE_ANY_PAGES: u32 = 0;
+public const EFI_LOADER_DATA: u32 = 2;
+public const EFI_PAGE_BYTES: u64 = 4096;
+// UEFI 2.11 `GetMemoryMap`: version 1 descriptors start with a 40-byte prefix.
+// Firmware may return a larger stride; advance descriptors by the returned
+// `descriptor_size`, not this minimum.
+// https://uefi.org/specs/UEFI/2.11/07_Services_Boot_Services.html#efi-boot-services-getmemorymap
+public const EFI_MEMORY_DESCRIPTOR_VERSION: u32 = 1;
+public const EFI_MEMORY_DESCRIPTOR_MINIMUM_SIZE: u64 = 40;
+// Retry policy for `ExitBootServices`: maximum stale-key retries and the
+// status code returned to firmware if all retries fail.
+public const UEFI_OS_HANDOFF_ATTEMPT_BOUND: u64 = 4;
+public const UEFI_OS_HANDOFF_EXHAUSTION_STATUS: u64 = EFI_INVALID_PARAMETER;
+
+// UEFI Memory Allocation Boot Services bound to `EfiBootServicesFields` via
+// `FunctionFieldBinding`. `this` must be a checked firmware table view produced
+// through `|table_views|::view_boot_services_table` over a sealed
+// `EfiBootServicesTableExtent`. `UefiBootServicesCalling` marks `this` as
+// dispatch-only so firmware receives only the remaining arguments.
+//
+// `ExitBootServices` is intentionally absent from this public trait: its raw
+// `FunctionFieldBinding` leaf stays package-private in
+// `targets/uefi_x86_64/handoff.omg` behind the linear `EfiBootSession` +
+// `EfiMemoryMapSnapshot` transition boundary.
+public boundary trait UefiBootServices: |abi|::Calling<|uefi_calling|::UefiBootServicesCalling> {
+    machine allocate_pages(
         this: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
-        image: u64,
-        map_key: u64
+        allocate_type: u32,
+        memory_type: u32,
+        pages: u64,
+        memory: @mutable u64
     ) -> u64
-        reaches |boot|::UefiBootServices
+        reaches UefiBootServices
+        stack 4096 bytes;
+    machine free_pages(
+        this: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
+        memory: u64,
+        pages: u64
+    ) -> u64
+        reaches UefiBootServices
+        stack 4096 bytes;
+    machine get_memory_map(
+        this: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
+        map_size: @mutable u64,
+        map: u64,
+        key: @mutable u64,
+        descriptor_size: @mutable u64,
+        descriptor_version: @mutable u32
+    ) -> u64
+        reaches UefiBootServices
+        stack 4096 bytes;
+    machine allocate_pool(
+        this: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
+        pool_type: u32,
+        size: u64,
+        buffer: @mutable u64
+    ) -> u64
+        reaches UefiBootServices
+        stack 4096 bytes;
+    machine free_pool(
+        this: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
+        buffer: u64
+    ) -> u64
+        reaches UefiBootServices
         stack 4096 bytes;
 }
 
-// Package-private `FunctionFieldBinding` leaf for
-// `EFI_RUNTIME_SERVICES.SetVirtualAddressMap` (UEFI 2.11 §8.4).
-boundary trait UefiRuntimeServicesLeaf: |abi|::Calling<|uefi_calling|::UefiBootServicesCalling> {
-    machine set_virtual_address_map(
-        this: @|tables|::EfiRuntimeServicesTable in |table_views|::EfiRuntimeServicesFirmwareTable & EfiPostExitRuntimeServicesTableProvenance,
-        memory_map_size: u64,
-        descriptor_size: u64,
-        descriptor_version: u32,
-        virtual_map: u64
-    ) -> u64
-        reaches |boot|::UefiRuntimeServices
-        stack 4096 bytes;
-}
+// Reach service for UEFI Runtime Services calls (including one-shot
+// `SetVirtualAddressMap`).
+public boundary trait UefiRuntimeServices {}
 
-// Transaction-bound UEFI memory map snapshot pairing the returned buffer
-// geometry, descriptor stride, descriptor revision, and `MapKey` together.
-public data EfiMemoryMapSnapshot [linear] {
-    buffer_base: address;
-    buffer_capacity: u64;
-    map_size: u64;
-    map_key: u64;
-    descriptor_size: u64;
-    descriptor_version: u32;
-}
+// Marker type for the handoff's non-returning exit steps, which call
+// `UefiOsHandoffTermination::firmware_return` or `transfer`.
+public data UefiOsHandoffTerminal { }
 
-public EfiMemoryMapSnapshotAcquiredAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none {
-        |access|::new_plan(@schema, |layout|::Issuance::Only {
-            routes: [|reflect|::callable(acquire_memory_map)]
-        })
-    }
-}
-
-public domain EfiMemoryMapSnapshot::Acquired
-requires
-    self.descriptor_size >= |boot|::EFI_MEMORY_DESCRIPTOR_MINIMUM_SIZE,
-    self.descriptor_size <= 65536u64,
-    self.descriptor_version == |boot|::EFI_MEMORY_DESCRIPTOR_VERSION,
-    self.map_size > 0u64,
-    self.map_size <= 67108864u64,
-    self.map_size <= self.buffer_capacity,
-    self.map_size % self.descriptor_size == 0u64
-access EfiMemoryMapSnapshotAcquiredAccess;
-
-public EfiMemoryMapSnapshotFinalizedAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none {
-        |access|::new_plan(@schema, |layout|::Issuance::Only {
-            routes: [
-                |reflect|::callable(exit_boot_services),
-                |reflect|::callable(retry_exit_boot_services)
-            ]
-        })
-    }
-}
-
-public domain EfiMemoryMapSnapshot::Finalized
-requires
-    self.descriptor_size >= |boot|::EFI_MEMORY_DESCRIPTOR_MINIMUM_SIZE,
-    self.descriptor_size <= 65536u64,
-    self.descriptor_version == |boot|::EFI_MEMORY_DESCRIPTOR_VERSION,
-    self.map_size > 0u64,
-    self.map_size <= 67108864u64,
-    self.map_size <= self.buffer_capacity,
-    self.map_size % self.descriptor_size == 0u64
-access EfiMemoryMapSnapshotFinalizedAccess;
-
-public EfiBootSessionExitRetryAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none {
-        |access|::new_plan(@schema, |layout|::Issuance::Only {
-            routes: [
-                |reflect|::callable(exit_boot_services),
-                |reflect|::callable(retry_exit_boot_services)
-            ]
-        })
-    }
-}
-
-public domain |session|::EfiBootSession::ExitRetry access EfiBootSessionExitRetryAccess;
-
-// Both pre-exit `Active` and stale-key `ExitRetry` sessions permit UEFI Memory
-// Allocation Services; post-exit `BootServicesExited` does not.
-public EfiBootSessionMemoryAllocationAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none {
-        |access|::new_plan(@schema, |layout|::Issuance::Only {
-            routes: [
-                |reflect|::callable(active_memory_allocation),
-                |reflect|::callable(retry_memory_allocation)
-            ]
-        })
-    }
-}
-
-public domain |session|::EfiBootSession::MemoryAllocation access EfiBootSessionMemoryAllocationAccess;
-
-public BootServicesExitedAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none {
-        |access|::new_plan(@schema, |layout|::Issuance::Only {
-            routes: [
-                |reflect|::callable(exit_boot_services),
-                |reflect|::callable(retry_exit_boot_services)
-            ]
-        })
-    }
-}
-
-public domain |session|::BootServicesExited::Exited access BootServicesExitedAccess;
-
-public EfiRuntimeServicesPhysicalAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none {
-        |access|::new_plan(@schema, |layout|::Issuance::Only {
-            routes: [
-                |reflect|::callable(exit_boot_services),
-                |reflect|::callable(retry_exit_boot_services)
-            ]
-        })
-    }
-}
-
-public domain |session|::EfiRuntimeServicesSession::PhysicalMode access EfiRuntimeServicesPhysicalAccess;
-
-public EfiRuntimeServicesVirtualAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none {
-        |access|::new_plan(@schema, |layout|::Issuance::Only {
-            routes: [|reflect|::callable(set_virtual_address_map)]
-        })
-    }
-}
-
-public domain |session|::EfiRuntimeServicesVirtual::VirtualMapped access EfiRuntimeServicesVirtualAccess;
-
-public data MemoryMapAcquireOutcome {
-    case Ready(snapshot: EfiMemoryMapSnapshot in EfiMemoryMapSnapshot::Acquired);
-    case BufferTooSmall(required_size: u64);
-    case Failed(status: u64);
-}
-
-public data ExitBootServicesOutcome [linear] {
-    case Exited(
-        exited: |session|::BootServicesExited in Exited,
-        snapshot: EfiMemoryMapSnapshot in EfiMemoryMapSnapshot::Finalized,
-        runtime: |session|::EfiRuntimeServicesSession in PhysicalMode
-    );
-    case Retry(
-        session: |session|::EfiBootSession in ExitRetry,
-        status: u64
-    );
-}
-
-public data SetVirtualAddressMapOutcome {
-    case VirtualMapped(
-        virtual_session: |session|::EfiRuntimeServicesVirtual in VirtualMapped
-    );
-    case Failed(status: u64);
-}
-
-// Checked borrow projections from `Active` or `ExitRetry` into the shared
-// `MemoryAllocation` union domain (`Active | ExitRetry`).
-public machine active_memory_allocation<'p>(
-    session: @'p |session|::EfiBootSession in |session|::EfiBootSession::Active
-) -> @'p |session|::EfiBootSession in MemoryAllocation
-reaches none
+public machine uefi_os_handoff_terminal_firmware_return(
+    uefi_os_handoff_terminal: @mutable UefiOsHandoffTerminal,
+    status: u64
+) -> |never|::Never
+    reaches |handoff_termination|::UefiOsHandoffTermination
 {
-    session as - |session|::EfiBootSession::Active + MemoryAllocation
+    |handoff_termination|::UefiOsHandoffTermination::firmware_return(status);
 }
 
-public machine retry_memory_allocation<'p>(
-    session: @'p |session|::EfiBootSession in ExitRetry
-) -> @'p |session|::EfiBootSession in MemoryAllocation
-reaches none
+public machine uefi_os_handoff_terminal_transfer(
+    uefi_os_handoff_terminal: @mutable UefiOsHandoffTerminal
+) -> |never|::Never
+    reaches |handoff_termination|::UefiOsHandoffTermination
 {
-    session as - ExitRetry + MemoryAllocation
-}
-
-// Checked descriptor projections over an acquired or finalized memory map
-// snapshot, bounded by the returned `map_size` and `descriptor_size`.
-public machine memory_map_descriptor_count(
-    snapshot: @EfiMemoryMapSnapshot in EfiMemoryMapSnapshot::Finalized
-) -> u64
-reaches none
-ensures result == snapshot.map_size / snapshot.descriptor_size
-{
-    snapshot.map_size / snapshot.descriptor_size
-}
-
-public machine memory_map_descriptor_offset(
-    snapshot: @EfiMemoryMapSnapshot in EfiMemoryMapSnapshot::Finalized,
-    descriptor_index: u64
-) -> u64
-requires descriptor_index < snapshot.map_size / snapshot.descriptor_size
-ensures embed(result) == embed(descriptor_index) * embed(snapshot.descriptor_size)
-reaches none
-{
-    descriptor_index * snapshot.descriptor_size
-}
-
-public machine retire_memory_map_snapshot(
-    snapshot: EfiMemoryMapSnapshot in EfiMemoryMapSnapshot::Acquired
-) reaches none {
-    let raw: EfiMemoryMapSnapshot = snapshot as - EfiMemoryMapSnapshot::Acquired;
-    let { buffer_base, buffer_capacity, map_size, map_key, descriptor_size, descriptor_version } = raw;
-    let _b: address = buffer_base;
-    let _c: u64 = buffer_capacity;
-    let _ms: u64 = map_size;
-    let _mk: u64 = map_key;
-    let _ds: u64 = descriptor_size;
-    let _dv: u32 = descriptor_version;
-}
-
-public machine retire_finalized_memory_map_snapshot(
-    snapshot: EfiMemoryMapSnapshot in EfiMemoryMapSnapshot::Finalized
-) reaches none {
-    let raw: EfiMemoryMapSnapshot = snapshot as - EfiMemoryMapSnapshot::Finalized;
-    let { buffer_base, buffer_capacity, map_size, map_key, descriptor_size, descriptor_version } = raw;
-    let _b: address = buffer_base;
-    let _c: u64 = buffer_capacity;
-    let _ms: u64 = map_size;
-    let _mk: u64 = map_key;
-    let _ds: u64 = descriptor_size;
-    let _dv: u32 = descriptor_version;
-}
-
-// Acquire a validated, transaction-bound `EfiMemoryMapSnapshot` through
-// `UefiBootServices::get_memory_map` under `MemoryAllocation` (`Active | ExitRetry`).
-public machine acquire_memory_map<'p>(
-    session: @'p |session|::EfiBootSession in MemoryAllocation,
-    table: @'p |tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
-    buffer_base: address,
-    buffer_capacity: u64
-) -> MemoryMapAcquireOutcome
-requires buffer_capacity > 0u64
-reaches |boot|::UefiBootServices
-{
-    let _handle: u64 = session.image_handle;
-    mutable map_size: u64 = buffer_capacity;
-    mutable map_key: u64 = 0u64;
-    mutable descriptor_size: u64 = 0u64;
-    mutable descriptor_version: u32 = 0u32;
-    let status: u64 = |boot|::UefiBootServices::get_memory_map(
-        table,
-        @mutable map_size,
-        buffer_base as u64,
-        @mutable map_key,
-        @mutable descriptor_size,
-        @mutable descriptor_version
-    );
-    match status == |boot|::EFI_SUCCESS {
-        true -> match descriptor_size >= |boot|::EFI_MEMORY_DESCRIPTOR_MINIMUM_SIZE
-            && descriptor_size <= 65536u64
-            && descriptor_version == |boot|::EFI_MEMORY_DESCRIPTOR_VERSION {
-            true -> match map_size > 0u64
-                && map_size <= 67108864u64
-                && map_size <= buffer_capacity
-                && map_size % descriptor_size == 0u64 {
-                true -> MemoryMapAcquireOutcome::Ready {
-                    snapshot: EfiMemoryMapSnapshot {
-                        buffer_base: buffer_base,
-                        buffer_capacity: buffer_capacity,
-                        map_size: map_size,
-                        map_key: map_key,
-                        descriptor_size: descriptor_size,
-                        descriptor_version: descriptor_version,
-                    } as + EfiMemoryMapSnapshot::Acquired
-                },
-                false -> MemoryMapAcquireOutcome::Failed { status: |boot|::EFI_INVALID_PARAMETER },
-            },
-            false -> MemoryMapAcquireOutcome::Failed { status: |boot|::EFI_INVALID_PARAMETER },
-        },
-        false -> match status == |boot|::EFI_BUFFER_TOO_SMALL {
-            true -> MemoryMapAcquireOutcome::BufferTooSmall { required_size: map_size },
-            false -> MemoryMapAcquireOutcome::Failed { status: status },
-        },
-    }
-}
-
-// First `ExitBootServices` attempt: consumes `Active` together with the exact
-// `EfiMemoryMapSnapshot in Acquired` from `acquire_memory_map`. Success yields
-// `BootServicesExited in Exited`, `EfiMemoryMapSnapshot in Finalized`, and
-// `EfiRuntimeServicesSession in PhysicalMode`; failure retires the stale
-// snapshot and transitions to `ExitRetry` (never `Active`).
-public machine exit_boot_services(
-    session: |session|::EfiBootSession in |session|::EfiBootSession::Active,
-    table: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
-    snapshot: EfiMemoryMapSnapshot in EfiMemoryMapSnapshot::Acquired
-) -> ExitBootServicesOutcome
-reaches |boot|::UefiBootServices
-{
-    let raw_session: |session|::EfiBootSession = session as - |session|::EfiBootSession::Active;
-    let { image_handle } = raw_session;
-    let raw_snapshot: EfiMemoryMapSnapshot = snapshot as - EfiMemoryMapSnapshot::Acquired;
-    let { buffer_base, buffer_capacity, map_size, map_key, descriptor_size, descriptor_version } = raw_snapshot;
-    let status: u64 = UefiExitBootServicesLeaf::exit_boot_services(
-        table,
-        image_handle,
-        map_key
-    );
-    match status == |boot|::EFI_SUCCESS {
-        true -> ExitBootServicesOutcome::Exited {
-            exited: |session|::BootServicesExited { image_handle: image_handle }
-                as + Exited,
-            snapshot: EfiMemoryMapSnapshot {
-                buffer_base: buffer_base,
-                buffer_capacity: buffer_capacity,
-                map_size: map_size,
-                map_key: map_key,
-                descriptor_size: descriptor_size,
-                descriptor_version: descriptor_version,
-            } as + EfiMemoryMapSnapshot::Finalized,
-            runtime: |session|::EfiRuntimeServicesSession { image_handle: image_handle }
-                as + PhysicalMode,
-        },
-        false -> {
-            let _b: address = buffer_base;
-            let _c: u64 = buffer_capacity;
-            let _ms: u64 = map_size;
-            let _ds: u64 = descriptor_size;
-            let _dv: u32 = descriptor_version;
-            ExitBootServicesOutcome::Retry {
-                session: |session|::EfiBootSession { image_handle: image_handle }
-                    as + ExitRetry,
-                status: status,
-            }
-        },
-    }
-}
-
-// Subsequent `ExitBootServices` retry from `ExitRetry` with a fresh
-// `EfiMemoryMapSnapshot in Acquired`.
-public machine retry_exit_boot_services(
-    session: |session|::EfiBootSession in ExitRetry,
-    table: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
-    snapshot: EfiMemoryMapSnapshot in EfiMemoryMapSnapshot::Acquired
-) -> ExitBootServicesOutcome
-reaches |boot|::UefiBootServices
-{
-    let raw_session: |session|::EfiBootSession = session as - ExitRetry;
-    let { image_handle } = raw_session;
-    let raw_snapshot: EfiMemoryMapSnapshot = snapshot as - EfiMemoryMapSnapshot::Acquired;
-    let { buffer_base, buffer_capacity, map_size, map_key, descriptor_size, descriptor_version } = raw_snapshot;
-    let status: u64 = UefiExitBootServicesLeaf::exit_boot_services(
-        table,
-        image_handle,
-        map_key
-    );
-    match status == |boot|::EFI_SUCCESS {
-        true -> ExitBootServicesOutcome::Exited {
-            exited: |session|::BootServicesExited { image_handle: image_handle }
-                as + Exited,
-            snapshot: EfiMemoryMapSnapshot {
-                buffer_base: buffer_base,
-                buffer_capacity: buffer_capacity,
-                map_size: map_size,
-                map_key: map_key,
-                descriptor_size: descriptor_size,
-                descriptor_version: descriptor_version,
-            } as + EfiMemoryMapSnapshot::Finalized,
-            runtime: |session|::EfiRuntimeServicesSession { image_handle: image_handle }
-                as + PhysicalMode,
-        },
-        false -> {
-            let _b: address = buffer_base;
-            let _c: u64 = buffer_capacity;
-            let _ms: u64 = map_size;
-            let _ds: u64 = descriptor_size;
-            let _dv: u32 = descriptor_version;
-            ExitBootServicesOutcome::Retry {
-                session: |session|::EfiBootSession { image_handle: image_handle }
-                    as + ExitRetry,
-                status: status,
-            }
-        },
-    }
-}
-
-// UEFI 2.11 §7.4 `ExitRetry`-permitted Memory Allocation Services, gated on
-// `EfiBootSession in MemoryAllocation` (`Active | ExitRetry`) and a checked
-// Boot Services table view.
-public machine get_memory_map<'p>(
-    session: @'p |session|::EfiBootSession in MemoryAllocation,
-    table: @'p |tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
-    map_size: @mutable u64,
-    map: u64,
-    key: @mutable u64,
-    descriptor_size: @mutable u64,
-    descriptor_version: @mutable u32
-) -> u64
-reaches |boot|::UefiBootServices
-{
-    let _handle: u64 = session.image_handle;
-    |boot|::UefiBootServices::get_memory_map(
-        table,
-        map_size,
-        map,
-        key,
-        descriptor_size,
-        descriptor_version
-    )
-}
-
-public machine allocate_pages<'p>(
-    session: @'p |session|::EfiBootSession in MemoryAllocation,
-    table: @'p |tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
-    allocate_type: u32,
-    memory_type: u32,
-    pages: u64,
-    memory: @mutable u64
-) -> u64
-reaches |boot|::UefiBootServices
-{
-    let _handle: u64 = session.image_handle;
-    |boot|::UefiBootServices::allocate_pages(table, allocate_type, memory_type, pages, memory)
-}
-
-public machine free_pages<'p>(
-    session: @'p |session|::EfiBootSession in MemoryAllocation,
-    table: @'p |tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
-    memory: u64,
-    pages: u64
-) -> u64
-reaches |boot|::UefiBootServices
-{
-    let _handle: u64 = session.image_handle;
-    |boot|::UefiBootServices::free_pages(table, memory, pages)
-}
-
-public machine allocate_pool<'p>(
-    session: @'p |session|::EfiBootSession in MemoryAllocation,
-    table: @'p |tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
-    pool_type: u32,
-    size: u64,
-    buffer: @mutable u64
-) -> u64
-reaches |boot|::UefiBootServices
-{
-    let _handle: u64 = session.image_handle;
-    |boot|::UefiBootServices::allocate_pool(table, pool_type, size, buffer)
-}
-
-public machine free_pool<'p>(
-    session: @'p |session|::EfiBootSession in MemoryAllocation,
-    table: @'p |tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
-    buffer: u64
-) -> u64
-reaches |boot|::UefiBootServices
-{
-    let _handle: u64 = session.image_handle;
-    |boot|::UefiBootServices::free_pool(table, buffer)
-}
-
-// Post-exit physical RAM grant chain (`uefi_entry.md#returning-uefi-firmware-services`):
-// `GetMemoryMap` -> `EfiMemoryMapSnapshot` -> `ExitBootServices` ->
-// `BootServicesExited` + `EfiMemoryMapSnapshot in Finalized` -> `Extent in Granted`.
-public domain |extent|::Extent::EfiPostExitRam
-access |layout|::IssuedBy<|reflect|::callable(EfiPostExitRamProvider::claim_ram_extent)>;
-
-public boundary trait EfiPostExitRamProvider {
-    machine claim_ram_extent<'e, 'm>(
-        exited: @'e |session|::BootServicesExited in Exited,
-        snapshot: @'m EfiMemoryMapSnapshot in EfiMemoryMapSnapshot::Finalized,
-        descriptor_index: u64
-    ) -> |extent|::Extent
-        requires descriptor_index < snapshot.map_size / snapshot.descriptor_size
-        ensures result in |extent|::Extent::Granted & EfiPostExitRam
-        reaches none
-        crashes? Trap crashes? Abort;
-
-    machine release_ram_extent(
-        ram: |extent|::Extent in |extent|::Extent::Granted & EfiPostExitRam
-    ) reaches none;
-}
-
-public machine claim_post_exit_ram_extent<'e, 'm>(
-    exited: @'e |session|::BootServicesExited in Exited,
-    snapshot: @'m EfiMemoryMapSnapshot in EfiMemoryMapSnapshot::Finalized,
-    descriptor_index: u64
-) -> |extent|::Extent in |extent|::Extent::Granted & EfiPostExitRam
-requires descriptor_index < snapshot.map_size / snapshot.descriptor_size
-reaches none
-invokes EfiPostExitRamProvider
-crashes? Trap crashes? Abort
-{
-    EfiPostExitRamProvider::claim_ram_extent(exited, snapshot, descriptor_index)
-        as + |extent|::Extent::Granted + EfiPostExitRam
-}
-
-// Post-exit physical-mode survival of `EfiSystemTable` and
-// `EfiRuntimeServicesTable` (`EfiRuntimeServicesData`, UEFI 2.11 §4.3, §7.4,
-// §8.4) up to the one-shot linear `SetVirtualAddressMap` phase boundary.
-public domain |extent|::Extent::EfiPostExitRuntimeServicesTableExtent
-access |layout|::IssuedBy<|reflect|::callable(EfiPostExitRuntimeExtents::runtime_services_extent)>;
-
-public domain |tables|::EfiRuntimeServicesFields::EfiPostExitRuntimeServicesTableProvenance
-access |layout|::IssuedBy<|reflect|::callable(view_post_exit_runtime_services_table)>;
-
-public boundary trait EfiPostExitRuntimeExtents {
-    machine runtime_services_extent<'r, 'st>(
-        runtime: @'r |session|::EfiRuntimeServicesSession in PhysicalMode,
-        system_table: @'st |tables|::EfiSystemTable in |session|::FirmwareArrival
-    ) -> |extent|::Extent
-        requires system_table.runtime_services != 0u64
-        ensures
-            result in |extent|::Extent::Granted & EfiPostExitRuntimeServicesTableExtent,
-            embed(result.base) == embed(system_table.runtime_services),
-            result.length >= |tables|::EFI_RUNTIME_SERVICES_TABLE_BYTES
-        reaches none
-        crashes? Trap crashes? Abort;
-
-    machine release_runtime_services_extent(
-        storage: |extent|::Extent in |extent|::Extent::Granted & EfiPostExitRuntimeServicesTableExtent
-    ) reaches none;
-}
-
-// Holds a post-exit physical-mode `EfiSystemTable` borrow together with a
-// live shared borrow of `EfiRuntimeServicesSession in PhysicalMode`, so any
-// borrow held through this view must end before `set_virtual_address_map`
-// consumes `runtime`.
-public data EfiPostExitSystemTable<'r> {
-    runtime: @'r |session|::EfiRuntimeServicesSession in PhysicalMode;
-    system_table: @'r |tables|::EfiSystemTable in |session|::FirmwareArrival;
-}
-
-public machine post_exit_system_table<'r>(
-    runtime: @'r |session|::EfiRuntimeServicesSession in PhysicalMode,
-    system_table: @'r |tables|::EfiSystemTable in |session|::FirmwareArrival
-) -> EfiPostExitSystemTable<'r>
-reaches none
-{
-    EfiPostExitSystemTable {
-        runtime: runtime,
-        system_table: system_table,
-    }
-}
-
-public machine post_exit_system_table_runtime_services<'v, 'r>(
-    view: @'v EfiPostExitSystemTable<'r>
-) -> u64
-reaches none
-{
-    let _h: u64 = view.runtime.image_handle;
-    view.system_table.runtime_services
-}
-
-public machine post_exit_runtime_services_extent<'r, 'st>(
-    runtime: @'r |session|::EfiRuntimeServicesSession in PhysicalMode,
-    system_table: @'st |tables|::EfiSystemTable in |session|::FirmwareArrival
-) -> |extent|::Extent in |extent|::Extent::Granted & EfiPostExitRuntimeServicesTableExtent
-requires system_table.runtime_services != 0u64
-ensures
-    embed(result.base) == embed(system_table.runtime_services),
-    result.length >= |tables|::EFI_RUNTIME_SERVICES_TABLE_BYTES
-reaches none
-invokes EfiPostExitRuntimeExtents
-crashes? Trap crashes? Abort
-{
-    EfiPostExitRuntimeExtents::runtime_services_extent(runtime, system_table)
-        as + |extent|::Extent::Granted + EfiPostExitRuntimeServicesTableExtent
-}
-
-public machine view_post_exit_runtime_services_table<'storage>(
-    storage: @'storage |extent|::Extent in |extent|::Extent::Granted & EfiPostExitRuntimeServicesTableExtent
-) -> |layout|::AccessOutcome<
-    @'storage |tables|::EfiRuntimeServicesTable in |table_views|::EfiRuntimeServicesFirmwareTable & EfiPostExitRuntimeServicesTableProvenance,
-    |layout|::AccessBorrowReturn,
-    |layout|::AccessInitializationFailure
->
-{
-    transition |access|::view_extent::<
-        |tables|::EfiRuntimeServicesTable in |table_views|::EfiRuntimeServicesFirmwareTable,
-        |table_views|::EfiFirmwareTableRole
-    >(storage as = |extent|::Extent::Granted - EfiPostExitRuntimeServicesTableExtent) {
-        |layout|::AccessOutcome::Ready { view } -> |layout|::AccessOutcome::Ready {
-            view: view as = |table_views|::EfiRuntimeServicesFirmwareTable + EfiPostExitRuntimeServicesTableProvenance
-        },
-        |layout|::AccessOutcome::Rejected { returned, reason } -> |layout|::AccessOutcome::Rejected {
-            returned: returned,
-            reason: reason
-        },
-    }
-}
-
-// One-shot linear `SetVirtualAddressMap` phase boundary (UEFI 2.11 §8.4).
-// Consumes both `EfiRuntimeServicesSession in PhysicalMode` and the post-exit
-// runtime table extent so any pre-relocation physical borrows must end before
-// relocation and no second `SetVirtualAddressMap` call can compile.
-public machine set_virtual_address_map(
-    runtime: |session|::EfiRuntimeServicesSession in PhysicalMode,
-    rt_extent: |extent|::Extent in |extent|::Extent::Granted & EfiPostExitRuntimeServicesTableExtent,
-    memory_map_size: u64,
-    descriptor_size: u64,
-    descriptor_version: u32,
-    virtual_map: u64
-) -> SetVirtualAddressMapOutcome
-reaches |boot|::UefiRuntimeServices
-invokes |layout|::ResourceProfileSupply<|table_views|::EfiFirmwareTableRole>
-invokes EfiPostExitRuntimeExtents
-{
-    let raw_runtime: |session|::EfiRuntimeServicesSession =
-        runtime as - PhysicalMode;
-    let { image_handle } = raw_runtime;
-    let status: u64 = invoke_relocation(
-        @rt_extent,
-        memory_map_size,
-        descriptor_size,
-        descriptor_version,
-        virtual_map
-    );
-    EfiPostExitRuntimeExtents::release_runtime_services_extent(rt_extent);
-    match status == |boot|::EFI_SUCCESS {
-        true -> SetVirtualAddressMapOutcome::VirtualMapped {
-            virtual_session: |session|::EfiRuntimeServicesVirtual { image_handle: image_handle }
-                as + VirtualMapped
-        },
-        false -> SetVirtualAddressMapOutcome::Failed { status: status },
-    }
-
-    machine invoke_relocation(
-        rt_extent: @|extent|::Extent in |extent|::Extent::Granted & EfiPostExitRuntimeServicesTableExtent,
-        memory_map_size: u64,
-        descriptor_size: u64,
-        descriptor_version: u32,
-        virtual_map: u64
-    ) -> u64 {
-        transition view_post_exit_runtime_services_table(rt_extent) {
-            |layout|::AccessOutcome::Ready { view } -> UefiRuntimeServicesLeaf::set_virtual_address_map(
-                view,
-                memory_map_size,
-                descriptor_size,
-                descriptor_version,
-                virtual_map
-            ),
-            |layout|::AccessOutcome::Rejected { returned, reason } -> (|boot|::EFI_INVALID_PARAMETER),
-        }
-    }
-}
-
-public machine retire_virtual_runtime_session(
-    virtual_session: |session|::EfiRuntimeServicesVirtual in VirtualMapped
-) reaches none {
-    let raw: |session|::EfiRuntimeServicesVirtual =
-        virtual_session as - VirtualMapped;
-    let { image_handle } = raw;
-    let _h: u64 = image_handle;
+    |handoff_termination|::UefiOsHandoffTermination::transfer();
 }

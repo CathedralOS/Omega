@@ -2,7 +2,7 @@ use main.omg as app;
 use {dungeon_core}/configuration/configuration.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
-use {system}/macos_gui.omg;
+use {system}/families/darwin/gui.omg as macos_gui;
 
 machine macos_loop(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: |macos_gui|::Window) reaches
     ForeignCodeExecution + WindowManagement + SurfacePresentation +

@@ -23,9 +23,9 @@
 //   * `utf16"..."` is the CHAR16 text UEFI expects.
 
 use {omega}/language/core/extent.omg as storage;
-use {system}/uefi_x86_64_entry.omg as firmware;
-use {system}/uefi_x86_64_handoff.omg as boot;
-use {system}/uefi_x86_64_integrity.omg as integrity;
+use {system}/targets/uefi_x86_64/entry.omg as firmware;
+use {system}/targets/uefi_x86_64/handoff.omg as boot;
+use {system}/targets/uefi_x86_64/integrity.omg as integrity;
 
 public boundary trait TextOutput {
     machine output_string(this: @EfiTextOutputProtocol, text: @[u16; 19]) reaches none;

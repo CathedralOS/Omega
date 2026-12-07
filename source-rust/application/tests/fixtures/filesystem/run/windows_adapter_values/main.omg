@@ -1,9 +1,9 @@
 use filesystem.omg as filesystem;
-use windows_filesystem_host.omg as win_fs;
-use targets/windows_x86_64/filesystem/handles.omg as handles;
-use targets/windows_x86_64/filesystem/metadata.omg as metadata;
-use targets/windows_x86_64/windows_filesystem_directory_entry.omg as native_directory;
-use targets/windows_x86_64/filesystem/directory.omg as directory;
+use families/windows/filesystem_host.omg as win_fs;
+use families/windows/filesystem/adapter/handles.omg as handles;
+use families/windows/filesystem/adapter/metadata.omg as metadata;
+use families/windows/filesystem/raw/directory_entry.omg as native_directory;
+use families/windows/filesystem/adapter/directory.omg as directory;
 // Expected exit: 0
 machine unsupported(seconds: i64) -> bool {
     let encoded: |metadata|::WindowsTimestampEncoding = |metadata|::windows_filesystem_encode_timestamp(seconds);

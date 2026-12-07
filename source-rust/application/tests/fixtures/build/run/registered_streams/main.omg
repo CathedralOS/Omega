@@ -1,6 +1,6 @@
 use {omega}/language/core/process_authority.omg;
 use {system}/calling.omg as abi;
-use {system}/posix_byte_view_calling.omg as byte_views;
+use {system}/families/posix/byte_view_calling.omg as byte_views;
 
 boundary trait Streams {
     machine read(fd: i32, byte: @mutable u8, count: u64) -> i64 reaches |process_authority|::StandardInput;

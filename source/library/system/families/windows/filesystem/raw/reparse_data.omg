@@ -1,0 +1,106 @@
+use families/windows/filesystem/raw/reparse_native.omg as reparse_io;
+use {omega}/language/core/numeric_conversion.omg as numeric;
+
+// Decode the actual SubstituteName, never the optional display PrintName.
+// Native offsets/lengths are bytes relative to the kind-specific PathBuffer;
+// returned bytes and ReparseDataLength both bound every observed target unit.
+// Relative links retain their spelling. Absolute NT \??\ paths become the
+// equivalent Win32 \\?\ spelling; unsupported namespaces never become a
+// plausible but unrelated path. Embedded NUL and malformed records refuse.
+// https://learn.microsoft.com/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_reparse_data_buffer
+// https://learn.microsoft.com/openspecs/windows_protocols/ms-fscc/b41f1cbf-10df-4a47-98d4-1c52a833d913
+
+machine windows_reparse_target(data: @|reparse_io|::WindowsNativeReparseData, returned: u32, output: @mutable [u16; 8192]) -> i64 {
+    let extent: u64 = |numeric|::widen_u16_to_u64(data.data_length);
+    transition returned >= 8 && returned <= 16384 && extent + 8 <= |numeric|::widen_u32_to_u64(returned) {
+        true -> kind(data, extent, output),
+        false -> (-31)
+    }
+    machine kind(data: @|reparse_io|::WindowsNativeReparseData, extent: u64, output: @mutable [u16; 8192]) -> i64 {
+        transition data.tag {
+            2684354572 -> symbolic(data, extent, output),
+            2684354563 -> mount(data, extent, output),
+            _ -> (-50)
+        }
+    }
+    machine mount(data: @|reparse_io|::WindowsNativeReparseData, extent: u64, output: @mutable [u16; 8192]) -> i64 {
+        transition extent >= 8 { true -> span(data, extent, 8, 0, false, output), false -> (-31) }
+    }
+    machine symbolic(data: @|reparse_io|::WindowsNativeReparseData, extent: u64, output: @mutable [u16; 8192]) -> i64 {
+        transition extent >= 12 {
+            true -> flags(data, extent, output),
+            false -> (-31)
+        }
+    }
+    machine flags(data: @|reparse_io|::WindowsNativeReparseData, extent: u64, output: @mutable [u16; 8192]) -> i64 {
+        let flags: u32 = |numeric|::widen_u16_to_u32(data.rest[0]) | (|numeric|::widen_u16_to_u32(data.rest[1]) << 16);
+        transition flags <= 1 {
+            true -> span(data, extent, 12, 2, flags == 1, output),
+            false -> (-50)
+        }
+    }
+    machine span(data: @|reparse_io|::WindowsNativeReparseData, extent: u64, header: u64, base: u64, relative: bool, output: @mutable [u16; 8192]) -> i64
+    requires base <= 2 {
+        let offset: u64 = |numeric|::widen_u16_to_u64(data.substitute_offset);
+        let length: u64 = |numeric|::widen_u16_to_u64(data.substitute_length);
+        transition extent >= header && header <= 12 && offset % 2 == 0
+            && length > 0 && length % 2 == 0 && offset + length <= extent - header {
+            true -> units(data, base, offset, length, relative, output),
+            false -> (-31)
+        }
+    }
+    machine units(data: @|reparse_io|::WindowsNativeReparseData, base: u64, offset: u64, length: u64, relative: bool, output: @mutable [u16; 8192]) -> i64
+    requires base <= 2 && offset <= 65535 && length <= 65535 {
+        let start: u64 = base + offset / 2;
+        let count: u64 = length / 2;
+        transition start <= 8184 && count > 0 && count < 8192 && count <= 8184 - start {
+            true -> (windows_reparse_copy_target(data, output, start, count, relative)),
+            false -> (-31)
+        }
+    }
+}
+
+machine windows_reparse_copy_target(data: @|reparse_io|::WindowsNativeReparseData, output: @mutable [u16; 8192], start: u64, count: u64, relative: bool) -> i64
+requires start <= 8184 && count > 0 && count < 8192 && count <= 8184 - start {
+    transition { _ -> copy(data, output, start, count, relative, 0, count) }
+    machine copy(data: @|reparse_io|::WindowsNativeReparseData, output: @mutable [u16; 8192], start: u64, count: u64, relative: bool, position: u64, rem: u64) -> i64
+    requires start <= 8184 && count > 0 && count < 8192 && count <= 8184 - start && position <= count && rem == count - position
+    terminates by rem {
+        transition position < count && rem > 0 {
+            true -> character(data, output, start, count, relative, position, rem),
+            false -> complete(output, count, relative)
+        }
+    }
+    machine character(data: @|reparse_io|::WindowsNativeReparseData, output: @mutable [u16; 8192], start: u64, count: u64, relative: bool, position: u64, rem: u64) -> i64
+    requires start <= 8184 && count > 0 && count < 8192 && count <= 8184 - start && position < count && rem > 0 && rem == count - position
+    terminates by rem {
+        let character: u16 = data.rest[start + position];
+        transition character != 0 {
+            true -> store(data, output, start, count, relative, position, rem, character),
+            false -> (-31)
+        }
+    }
+    machine store(data: @|reparse_io|::WindowsNativeReparseData, output: @mutable [u16; 8192], start: u64, count: u64, relative: bool, position: u64, rem: u64, character: u16) -> i64
+    requires start <= 8184 && count > 0 && count < 8192 && count <= 8184 - start && position < count && rem > 0 && rem == count - position
+    terminates by rem {
+        output[position] = character;
+        transition { _ -> copy(data, output, start, count, relative, position + 1, rem - 1) }
+    }
+    machine complete(output: @mutable [u16; 8192], count: u64, relative: bool) -> i64
+    requires count > 0 && count < 8192 {
+        output[count] = 0;
+        transition relative { true -> (|numeric|::narrow_u64_to_i64_exact(count)), false -> absolute(output, count) }
+    }
+    machine absolute(output: @mutable [u16; 8192], count: u64) -> i64
+    requires count > 0 && count < 8192 {
+        transition count > 4 && output[0] == 92 && output[1] == 63 && output[2] == 63 && output[3] == 92 {
+            true -> translate(output, count),
+            false -> (-50)
+        }
+    }
+    machine translate(output: @mutable [u16; 8192], count: u64) -> i64
+    requires count > 0 && count < 8192 {
+        output[1] = 92;
+        |numeric|::narrow_u64_to_i64_exact(count)
+    }
+}

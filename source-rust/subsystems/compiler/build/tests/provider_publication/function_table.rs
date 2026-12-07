@@ -174,8 +174,8 @@ public boundary trait TextOutput {
         "targets/uefi_x86_64/tables.omg",
         "targets/uefi_x86_64/session.omg",
         "targets/uefi_x86_64/table_views.omg",
+        "targets/uefi_x86_64/handoff_session.omg",
         "targets/uefi_x86_64/handoff.omg",
-        "uefi_x86_64_handoff.omg",
     ];
     let boot_scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
         "uefi-boot-services-function-table",
@@ -194,9 +194,9 @@ public boundary trait TextOutput {
         &boot_build,
         r#"use {omega}/language/core/external_binding.omg as native;
 use {omega}/language/core/reflect/reflect.omg as reflect;
-use targets/uefi_x86_64/handoff.omg as uefi_handoff_session;
+use targets/uefi_x86_64/handoff_session.omg as uefi_handoff_session;
 use targets/uefi_x86_64/tables.omg as uefi_tables;
-use uefi_x86_64_handoff.omg as uefi_handoff;
+use targets/uefi_x86_64/handoff.omg as uefi_handoff;
 
 machine build<'selection>(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "uefi_boot_services" };

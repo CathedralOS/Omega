@@ -1,4 +1,4 @@
-use {system}/windows_arguments.omg as parser;
+use {system}/families/windows/arguments.omg as parser;
 use {system}/arguments.omg;
 
 machine require(condition: bool) crashes? Trap {

@@ -1024,8 +1024,8 @@ machine build(builder: @mutable BuildPlan) {
     let main = r#"use {omega}/language/core/assembly.omg;
 use {omega}/language/core/assembly_model.omg;
 use {system}/targets/uefi_x86_64/session.omg as session;
-use {system}/uefi_x86_64_entry.omg as firmware;
-use {system}/uefi_x86_64_handoff.omg as boot;
+use {system}/targets/uefi_x86_64/entry.omg as firmware;
+use {system}/targets/uefi_x86_64/handoff.omg as boot;
 
 asm machine syscall_entry(user_rip: u64, user_rflags: u64, user_rsp: u64)
 requires user_rip <= 140737488355327u64

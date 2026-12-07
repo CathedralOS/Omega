@@ -1,6 +1,6 @@
 //! End-to-end tests for the checked returning UEFI x86-64 adapter
-//! (`source/library/system/uefi_x86_64_application.omg`) and its target
-//! contract (`source/library/system/uefi_x86_64_entry.omg`).
+//! (`source/library/system/targets/uefi_x86_64/application.omg`) and its target
+//! contract (`source/library/system/targets/uefi_x86_64/entry.omg`).
 //!
 //! Verifies:
 //! 1. Published `reaches` and `invokes` ceilings on the returning adapter,
@@ -50,9 +50,9 @@ use {omega}/build/dependency.omg;
 use {omega}/language/core/extent.omg as storage;
 use {omega}/language/core/process_authority.omg as process;
 use {omega}/language/core/program_image.omg as program_image;
-use {system}/uefi_x86_64_application.omg as uefi_app;
-use {system}/uefi_x86_64_entry.omg as firmware;
-use {system}/uefi_x86_64_handoff.omg as boot;
+use {system}/targets/uefi_x86_64/application.omg as uefi_app;
+use {system}/targets/uefi_x86_64/entry.omg as firmware;
+use {system}/targets/uefi_x86_64/handoff.omg as boot;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "uefi_returning" };
@@ -79,8 +79,8 @@ machine build(builder: @mutable BuildPlan) {
 
     let main = r#"use {omega}/language/core/extent.omg as storage;
 use {omega}/language/core/process_authority.omg as process;
-use {system}/uefi_x86_64_entry.omg as firmware;
-use {system}/uefi_x86_64_handoff.omg as boot;
+use {system}/targets/uefi_x86_64/entry.omg as firmware;
+use {system}/targets/uefi_x86_64/handoff.omg as boot;
 
 public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
     machine loaded_image(
@@ -373,9 +373,9 @@ use {{omega}}/build/dependency.omg;
 use {{omega}}/language/core/extent.omg as storage;
 use {{omega}}/language/core/process_authority.omg as process;
 use {{omega}}/language/core/program_image.omg as program_image;
-use {{system}}/uefi_x86_64_application.omg as uefi_app;
-use {{system}}/uefi_x86_64_entry.omg as firmware;
-use {{system}}/uefi_x86_64_handoff.omg as boot;
+use {{system}}/targets/uefi_x86_64/application.omg as uefi_app;
+use {{system}}/targets/uefi_x86_64/entry.omg as firmware;
+use {{system}}/targets/uefi_x86_64/handoff.omg as boot;
 
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "uefi_grants_host_check" }};
@@ -403,9 +403,9 @@ machine build(builder: @mutable BuildPlan) {{
     let main = r#"use {omega}/language/core/extent.omg as storage;
 use {omega}/language/core/process_authority.omg as process;
 use {omega}/language/core/program_image.omg as program_image;
-use {system}/uefi_x86_64_application.omg as uefi_app;
-use {system}/uefi_x86_64_entry.omg as firmware;
-use {system}/uefi_x86_64_handoff.omg as boot;
+use {system}/targets/uefi_x86_64/application.omg as uefi_app;
+use {system}/targets/uefi_x86_64/entry.omg as firmware;
+use {system}/targets/uefi_x86_64/handoff.omg as boot;
 
 public MockProgramImage satisfies |program_image|::ProgramImage {
     machine retained_suffix_start() -> address reaches none {
@@ -830,7 +830,7 @@ fn returning_uefi_adapter_compile_time_negative_twins_reject() {
     let build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/extent.omg as storage;
-use {system}/uefi_x86_64_entry.omg as firmware;
+use {system}/targets/uefi_x86_64/entry.omg as firmware;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "uefi_negative" };
@@ -847,8 +847,8 @@ machine build(builder: @mutable BuildPlan) {
     // Negative twin A: forging an ungranted Extent to UefiApplicationEntry::enter must be refused.
     let ungranted_main = r#"use {omega}/language/core/extent.omg as storage;
 use {omega}/language/core/process_authority.omg as process;
-use {system}/uefi_x86_64_entry.omg as firmware;
-use {system}/uefi_x86_64_handoff.omg as boot;
+use {system}/targets/uefi_x86_64/entry.omg as firmware;
+use {system}/targets/uefi_x86_64/handoff.omg as boot;
 
 public BadAdapter satisfies |firmware|::UefiPhysicalEntry {
     machine enter(
@@ -889,8 +889,8 @@ machine semantic_entry(
 
     // Negative twin B: exceeding UefiPhysicalEntry's published reaches ceiling must be refused.
     let exceed_ceiling_main = r#"use {omega}/language/core/extent.omg as storage;
-use {system}/uefi_x86_64_entry.omg as firmware;
-use {system}/uefi_x86_64_handoff.omg as boot;
+use {system}/targets/uefi_x86_64/entry.omg as firmware;
+use {system}/targets/uefi_x86_64/handoff.omg as boot;
 
 public boundary trait UnauthorizedAuthority {
     machine poke() reaches UnauthorizedAuthority;
@@ -923,8 +923,8 @@ machine semantic_entry(
     // Negative twin C: calling UefiApplicationEntry::enter without declaring `reaches StandardOutput`
     // and `invokes UefiApplicationEntry` must be refused.
     let missing_effect_main = r#"use {omega}/language/core/extent.omg as storage;
-use {system}/uefi_x86_64_entry.omg as firmware;
-use {system}/uefi_x86_64_handoff.omg as boot;
+use {system}/targets/uefi_x86_64/entry.omg as firmware;
+use {system}/targets/uefi_x86_64/handoff.omg as boot;
 
 public BadAdapter satisfies |firmware|::UefiPhysicalEntry {
     machine enter(
@@ -1003,8 +1003,8 @@ machine semantic_entry(
 use {omega}/build/dependency.omg;
 use {omega}/language/core/extent.omg as storage;
 use {omega}/language/core/program_image.omg as program_image;
-use {system}/uefi_x86_64_application.omg as uefi_app;
-use {system}/uefi_x86_64_entry.omg as firmware;
+use {system}/targets/uefi_x86_64/application.omg as uefi_app;
+use {system}/targets/uefi_x86_64/entry.omg as firmware;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "uefi_missing_stdout_reach" };
@@ -1020,8 +1020,8 @@ machine build(builder: @mutable BuildPlan) {
 "#;
     let missing_stdout_main = r#"use {omega}/language/core/extent.omg as storage;
 use {omega}/language/core/process_authority.omg as process;
-use {system}/uefi_x86_64_entry.omg as firmware;
-use {system}/uefi_x86_64_handoff.omg as boot;
+use {system}/targets/uefi_x86_64/entry.omg as firmware;
+use {system}/targets/uefi_x86_64/handoff.omg as boot;
 
 public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
     machine loaded_image(

@@ -6,7 +6,7 @@
 // from its reviewed external provider. It does not strengthen Console in {system}/console.omg.
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 use {system}/calling.omg;
-use {system}/posix_byte_view_calling.omg as byte_views;
+use {system}/families/posix/byte_view_calling.omg as byte_views;
 public boundary trait Console {
     machine write_byte(byte: i32)
     reaches Console
