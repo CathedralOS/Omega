@@ -490,3 +490,30 @@ def deployments():
     ]:
         wire, roots, entry_start, _ = case(left + right, entry=body)
         yield cname, wire, roots, b'\0' + struct.pack('<II', 2, entry_start + body.index(marker))
+
+    # Disjoint-bit u32 sums propagated through WidthBoundArithmetic (wire/codec.omg:7).
+    le_u32_ok = (
+        b'use {left}/one.omg; use {right}/two.omg; '
+        b'machine u32_from_le(b0: u8, b1: u8, b2: u8, b3: u8) -> u32 { '
+        b'let w0: u32 = b0 as u32; let w1: u32 = b1 as u32; '
+        b'let w2: u32 = b2 as u32; let w3: u32 = b3 as u32; '
+        b'w0 + w1 * 256 + w2 * 65536 + w3 * 16777216 } '
+        b'public machine entry_start() -> u8 { '
+        b'let a: u32 = u32_from_le(120, 86, 52, 18); '
+        b'let b: u32 = u32_from_le(255, 255, 255, 255); '
+        b'transition a == 305419896 && b == 4294967295 { '
+        b'true -> |two|::two(|one|::one()), _ -> 0 } }'
+    )
+    wire, roots, _, _ = case(left + right, entry=le_u32_ok)
+    yield 'u32-le-bytes-disjoint-sum', wire, roots, 42
+
+    for cname, body, marker in [
+        ('u32-le-bytes-overflow-refused',
+         le_u32_ok.replace(b'b2: u8', b'b2: u16'),
+         b'+ w3 * 16777216'),
+        ('u32-le-bytes-plus-one-refused',
+         le_u32_ok.replace(b'w3 * 16777216 }', b'w3 * 16777216 + 1 }'),
+         b'+ 1'),
+    ]:
+        wire, roots, entry_start, _ = case(left + right, entry=body)
+        yield cname, wire, roots, b'\0' + struct.pack('<II', 2, entry_start + body.index(marker))
