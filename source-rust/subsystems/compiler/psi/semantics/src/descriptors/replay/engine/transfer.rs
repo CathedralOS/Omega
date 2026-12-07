@@ -576,6 +576,9 @@ impl<'a> Replay<'a> {
         let position = transfer.position();
         let canonical = |location: &DescriptorLocation| {
             if position.is_some() {
+                if before.slots.is_direct_storage(location) {
+                    return Some(TransferDestination::Slot(location.clone()));
+                }
                 if location.path.last() == Some(&DescriptorPathSegment::UnknownContents) {
                     return self
                         .canonical_contents_packet(machine, before, location)
@@ -648,10 +651,10 @@ impl<'a> Replay<'a> {
         } else {
             let mut filtered = definitions.to_vec();
             for consumed in consumed {
-                let parameter = machine.places.iter().any(|row| {
-                    row.place == consumed.root
-                        && matches!(row.definition, DescriptorDefinition::Parameter { .. })
-                });
+                let parameter = matches!(
+                    machine.place_definition(consumed.root),
+                    Some(DescriptorDefinition::Parameter { .. })
+                );
                 if !parameter {
                     continue;
                 }
@@ -694,6 +697,10 @@ impl<'a> Replay<'a> {
         let mut assigned = LocationMap::new();
         let mut target_replacements = BTreeMap::new();
         let mut assigned_target_slots = BTreeSet::new();
+        let has_derivation_metadata = position.is_some()
+            && (!machine.projections.is_empty()
+                || !machine.storage_derivations.is_empty()
+                || !machine.contents_queries.is_empty());
         for (source, destination) in derivations.clone() {
             let (slot_destination, family_targets) = match canonical(destination)? {
                 TransferDestination::Slot(slot) => (Some(slot), None),
@@ -712,23 +719,22 @@ impl<'a> Replay<'a> {
                 } => (None, Some((targets, relative_slots))),
                 TransferDestination::UntrackedFamily => continue,
             };
-            let projection = position.and_then(|position| {
-                machine
-                    .projections
-                    .get(&(position, source.clone(), destination.clone()))
-            });
-            let is_storage_derivation = position.is_some_and(|position| {
-                machine.storage_derivations.contains(&(
-                    position,
-                    source.clone(),
-                    destination.clone(),
-                ))
-            });
-            let contents_query = position.and_then(|position| {
-                machine
-                    .contents_queries
-                    .get(&(position, source.clone(), destination.clone()))
-            });
+            let (projection, is_storage_derivation, contents_query) =
+                if has_derivation_metadata && let Some(position) = position {
+                    let key = (position, source.clone(), destination.clone());
+                    (
+                        (!machine.projections.is_empty())
+                            .then(|| machine.projections.get(&key))
+                            .flatten(),
+                        !machine.storage_derivations.is_empty()
+                            && machine.storage_derivations.contains(&key),
+                        (!machine.contents_queries.is_empty())
+                            .then(|| machine.contents_queries.get(&key))
+                            .flatten(),
+                    )
+                } else {
+                    (None, false, None)
+                };
             if let Some((targets, relative_slots)) = family_targets {
                 for relative in relative_slots {
                     let mut src = source.clone();

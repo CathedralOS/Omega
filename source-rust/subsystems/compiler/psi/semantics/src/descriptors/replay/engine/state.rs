@@ -117,15 +117,50 @@ impl Slots {
         });
     }
 
-    /// Independent storage can match only below a written prefix. Every
-    /// indirect slot still goes through the snapshot's normal resolution.
-    pub(in crate::descriptors::replay) fn aliases(
+    /// Whether `location` is an independent non-redirecting storage path whose
+    /// canonical storage coordinate is guaranteed to be itself.
+    pub(in crate::descriptors::replay) fn is_direct_storage(
+        &self,
+        location: &DescriptorLocation,
+    ) -> bool {
+        self.alias_index
+            .as_ref()
+            .is_some_and(|index| !index.may_redirect(location))
+    }
+
+    pub(in crate::descriptors::replay) fn indirect_keys(&self) -> Option<&[DescriptorLocation]> {
+        self.alias_index
+            .as_ref()
+            .map(|index| index.indirect.as_slice())
+    }
+
+    /// Append aliases of `definitions` using pre-resolved `(key, coordinate)`
+    /// entries for `alias_index.indirect`, avoiding redundant storage
+    /// resolution on independent descendants and unchanged states.
+    pub(in crate::descriptors::replay) fn push_direct_and_cached_aliases(
         &self,
         definitions: &[DescriptorLocation],
-        mut resolve: impl FnMut(&DescriptorLocation) -> Option<DescriptorLocation>,
-    ) -> Vec<DescriptorLocation> {
+        cached_indirect: &[(&DescriptorLocation, DescriptorLocation)],
+        out: &mut Vec<DescriptorLocation>,
+    ) {
+        let Some(index) = &self.alias_index else {
+            return;
+        };
         if definitions.is_empty() {
-            return Vec::new();
+            return;
+        }
+        if let [single] = definitions {
+            for (key, _) in self.values.descendants(single) {
+                if key != single && !index.may_redirect(key) {
+                    out.push(key.clone());
+                }
+            }
+            for (key, coordinate) in cached_indirect {
+                if single.contains(coordinate) {
+                    out.push((*key).clone());
+                }
+            }
+            return;
         }
         let mut ordered: Vec<_> = definitions.iter().collect();
         ordered.sort_unstable();
@@ -138,9 +173,57 @@ impl Slots {
                 prefixes.push(definition);
             }
         }
+        for &prefix in &prefixes {
+            for (key, _) in self.values.descendants(prefix) {
+                if key != prefix && !index.may_redirect(key) {
+                    out.push(key.clone());
+                }
+            }
+        }
+        for (key, coordinate) in cached_indirect {
+            let end = prefixes.partition_point(|prefix| *prefix <= coordinate);
+            if prefixes[..end]
+                .last()
+                .is_some_and(|prefix| prefix.contains(coordinate))
+            {
+                out.push((*key).clone());
+            }
+        }
+    }
+
+    /// Independent storage can match only below a written prefix. Every
+    /// indirect slot still goes through the snapshot's normal resolution.
+    pub(in crate::descriptors::replay) fn aliases(
+        &self,
+        definitions: &[DescriptorLocation],
+        mut resolve: impl FnMut(&DescriptorLocation) -> Option<DescriptorLocation>,
+    ) -> Vec<DescriptorLocation> {
+        if definitions.is_empty() {
+            return Vec::new();
+        }
+        let single;
+        let ordered_prefixes: Vec<&DescriptorLocation>;
+        let prefixes: &[&DescriptorLocation] = if let [only] = definitions {
+            single = [only];
+            &single
+        } else {
+            let mut ordered: Vec<_> = definitions.iter().collect();
+            ordered.sort_unstable();
+            let mut disjoint: Vec<&DescriptorLocation> = Vec::with_capacity(ordered.len());
+            for definition in ordered {
+                if disjoint
+                    .last()
+                    .is_none_or(|parent| !parent.contains(definition))
+                {
+                    disjoint.push(definition);
+                }
+            }
+            ordered_prefixes = disjoint;
+            &ordered_prefixes
+        };
         let mut candidates: Vec<_> = if let Some(index) = &self.alias_index {
             let mut keys: Vec<_> = index.indirect.iter().collect();
-            for &prefix in &prefixes {
+            for &prefix in prefixes {
                 keys.extend(self.values.descendants(prefix).map(|(key, _)| key));
             }
             keys
@@ -613,6 +696,19 @@ pub(super) fn merge_slots(
 }
 
 impl State {
+    /// Identity key for the state fields that affect storage resolution
+    /// (`slots`, `arrival_backing`, `contents`, `contents_invalidated`),
+    /// allowing `prepare_flow` to reuse resolved indirect-slot coordinates
+    /// across operations that share the same descriptor snapshot.
+    pub(in crate::descriptors::replay) fn alias_cache_key(&self) -> (usize, usize, usize, bool) {
+        (
+            Arc::as_ptr(&self.slots) as usize,
+            Arc::as_ptr(&self.arrival_backing) as usize,
+            Arc::as_ptr(&self.contents) as usize,
+            self.contents_invalidated,
+        )
+    }
+
     /// Whether a read of `query` must be unknown: the leaf has no known
     /// value and the leaf or one of its ancestors is recorded as unknown.
     pub(crate) fn contents_path_invalidated(&self, query: &DescriptorContentsQuery) -> bool {

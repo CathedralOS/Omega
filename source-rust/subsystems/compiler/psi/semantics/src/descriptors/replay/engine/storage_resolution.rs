@@ -790,46 +790,21 @@ impl<'a> Replay<'a> {
             // following the stored value would retarget retained loans to
             // the consumed replacement. Block arrivals do transport their
             // backing address, as do actual descriptor values.
-            let aliases_backing = matches!(
+            let is_borrowed_arrival_def = matches!(
                 definition,
                 DescriptorDefinition::Arrival { access }
                     if *access != StructuralAccess::Owned
-            ) || matches!(
-                self.type_index.find(root_type)?.shape,
-                StructuralTypeShape::Reference { .. }
-            ) || self.is_descriptor(root_type);
-            let borrowed_arrival = matches!(definition, DescriptorDefinition::Arrival { access } if *access != StructuralAccess::Owned)
-                && !self.is_descriptor(root_type);
-            let origins = self.root_storage_origins(machine, state, current.root);
-            if borrowed_arrival
-                && origins
-                    .and_then(Option::as_ref)
-                    .is_none_or(|origins| origins.is_empty())
-            {
-                return None;
-            }
-            if borrowed_arrival
-                && let Some(Some(origins)) = origins
-                && origins
-                    .iter()
-                    .any(|origin| !matches!(origin, Origin::Storage(_)))
-            {
-                Self::expand_storage(
-                    &mut expansions,
-                    DescriptorLocation::whole(current.root),
-                    current.path.len(),
-                )?;
-                return self.captured_value_storage(
-                    machine,
-                    state,
-                    &current,
-                    origins,
-                    depth,
-                    captured_entry,
-                    expansions,
-                    unavailable,
-                );
-            }
+            );
+            let root_shape = &self.type_index.find(root_type)?.shape;
+            let is_reference_root = matches!(root_shape, StructuralTypeShape::Reference { .. });
+            let is_descriptor_root = if is_borrowed_arrival_def || !is_reference_root {
+                self.is_descriptor(root_type)
+            } else {
+                false
+            };
+            let aliases_backing =
+                is_borrowed_arrival_def || is_reference_root || is_descriptor_root;
+            let borrowed_arrival = is_borrowed_arrival_def && !is_descriptor_root;
 
             // An Incoming origin names the entry value, not whatever its
             // original descriptor home holds after a later reassignment.
@@ -842,34 +817,81 @@ impl<'a> Replay<'a> {
                             == Some(&DescriptorPathSegment::Referent)
                 })
                 .map(|entry| entry.path.len());
-            if aliases_backing
-                && captured_crossing.is_none()
-                && let Some(Some(origins)) = origins
-                && !origins.is_empty()
-                && !origins.iter().all(|origin| matches!(origin, Origin::Storage(backing) if *backing == DescriptorLocation::whole(current.root)))
-                && origins
-                    .iter()
-                    .all(|origin| matches!(origin, Origin::Storage(_)))
-                && !(matches!(self.type_index.find(root_type)?.shape, StructuralTypeShape::ElementView { .. })
-                    && origins.iter().all(|origin| matches!(origin, Origin::Storage(backing)
-                        if self.has_roster_source(machine, backing, depth))))
-            {
-                let locations = self.storage_origins_with_depth(machine, state, &current, depth)?;
-                let first = locations.first()?.clone();
-                if locations.iter().any(|candidate| *candidate != first) {
-                    Self::expand_storage(&mut expansions,
-                        DescriptorLocation::whole(current.root), current.path.len())?;
-                    let resolutions = locations.into_iter().map(|target| {
-                        self.resolve_storage_branch(machine, state, target, depth,
-                            captured_entry.clone(), expansions.clone())
-                    }).collect::<Option<Vec<_>>>()?;
-                    return self.storage_alternatives(machine, resolutions);
+            if aliases_backing {
+                let origins = self.root_storage_origins(machine, state, current.root);
+                if borrowed_arrival
+                    && origins
+                        .and_then(Option::as_ref)
+                        .is_none_or(|origins| origins.is_empty())
+                {
+                    return None;
                 }
-                if first != current {
-                    Self::expand_storage(&mut expansions,
-                        DescriptorLocation::whole(current.root), current.path.len())?;
-                    current = first;
-                    continue;
+                if borrowed_arrival
+                    && let Some(Some(origins)) = origins
+                    && origins
+                        .iter()
+                        .any(|origin| !matches!(origin, Origin::Storage(_)))
+                {
+                    Self::expand_storage(
+                        &mut expansions,
+                        DescriptorLocation::whole(current.root),
+                        current.path.len(),
+                    )?;
+                    return self.captured_value_storage(
+                        machine,
+                        state,
+                        &current,
+                        origins,
+                        depth,
+                        captured_entry,
+                        expansions,
+                        unavailable,
+                    );
+                }
+                if captured_crossing.is_none()
+                    && let Some(Some(origins)) = origins
+                    && !origins.is_empty()
+                    && !origins.iter().all(|origin| matches!(origin, Origin::Storage(backing) if *backing == DescriptorLocation::whole(current.root)))
+                    && origins
+                        .iter()
+                        .all(|origin| matches!(origin, Origin::Storage(_)))
+                    && !(matches!(root_shape, StructuralTypeShape::ElementView { .. })
+                        && origins.iter().all(|origin| matches!(origin, Origin::Storage(backing)
+                            if self.has_roster_source(machine, backing, depth))))
+                {
+                    let locations =
+                        self.storage_origins_with_depth(machine, state, &current, depth)?;
+                    let first = locations.first()?.clone();
+                    if locations.iter().any(|candidate| *candidate != first) {
+                        Self::expand_storage(
+                            &mut expansions,
+                            DescriptorLocation::whole(current.root),
+                            current.path.len(),
+                        )?;
+                        let resolutions = locations
+                            .into_iter()
+                            .map(|target| {
+                                self.resolve_storage_branch(
+                                    machine,
+                                    state,
+                                    target,
+                                    depth,
+                                    captured_entry.clone(),
+                                    expansions.clone(),
+                                )
+                            })
+                            .collect::<Option<Vec<_>>>()?;
+                        return self.storage_alternatives(machine, resolutions);
+                    }
+                    if first != current {
+                        Self::expand_storage(
+                            &mut expansions,
+                            DescriptorLocation::whole(current.root),
+                            current.path.len(),
+                        )?;
+                        current = first;
+                        continue;
+                    }
                 }
             }
             let mut next = None;
@@ -1003,10 +1025,8 @@ impl<'a> Replay<'a> {
                             // A window may name an incoming view's payload or a
                             // checked presentation of an inline array. Both retain
                             // their original address when a reference is followed.
-                            let incoming_view = crate::descriptor_results::is_descriptor(
-                                self.types.iter(),
-                                root_type,
-                            ) && self.parameter(machine, *source).is_some();
+                            let incoming_view = self.is_descriptor(root_type)
+                                && self.parameter(machine, *source).is_some();
                             if incoming_view
                                 || self.window_reference_matches(
                                     machine, root_type, projection, reference,
