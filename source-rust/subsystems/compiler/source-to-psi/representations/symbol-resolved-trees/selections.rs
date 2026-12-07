@@ -412,6 +412,10 @@ impl SymbolResolvedTrees {
         &self.tables.authored_declaration_selections
     }
 
+    pub fn take_authored_declaration_selections(&mut self) -> AuthoredDeclarationSelections {
+        std::mem::take(&mut self.tables.authored_declaration_selections)
+    }
+
     pub fn retain_top_level_static_argument_position(
         &mut self,
         occurrence: AuthoredDeclarationSelectionOccurrenceId,

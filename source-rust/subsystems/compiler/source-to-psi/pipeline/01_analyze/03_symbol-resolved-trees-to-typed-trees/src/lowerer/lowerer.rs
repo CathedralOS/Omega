@@ -47,8 +47,51 @@ pub fn lower_symbol_resolved_trees(
     symbol_resolved_trees: &SymbolResolvedTrees,
 ) -> Result<TypedTrees, Diagnostic> {
     validate_resolved_semantics(symbol_resolved_trees)?;
+    lower_symbol_resolved_trees_with_tables(
+        symbol_resolved_trees,
+        symbol_resolved_trees.symbols.clone(),
+        symbol_resolved_trees.service_reach_rows.clone(),
+        symbol_resolved_trees.semantic_domains.clone(),
+        symbol_resolved_trees.external_bindings.clone(),
+        symbol_resolved_trees
+            .authored_declaration_selections()
+            .clone(),
+    )
+}
+
+/// Lower owned `SymbolResolvedTrees` into `TypedTrees`, moving shared tables
+/// out with `std::mem::take` instead of cloning and dropping the resolved tree
+/// immediately on completion.
+pub fn lower_symbol_resolved_trees_owned(
+    mut symbol_resolved_trees: SymbolResolvedTrees,
+) -> Result<TypedTrees, Diagnostic> {
+    validate_resolved_semantics(&symbol_resolved_trees)?;
+    let symbols = symbol_resolved_trees.symbols.clone();
+    let service_reach_rows = std::mem::take(&mut symbol_resolved_trees.service_reach_rows);
+    let semantic_domains = std::mem::take(&mut symbol_resolved_trees.semantic_domains);
+    let external_bindings = std::mem::take(&mut symbol_resolved_trees.external_bindings);
+    let authored_declaration_selections =
+        symbol_resolved_trees.take_authored_declaration_selections();
+    lower_symbol_resolved_trees_with_tables(
+        &symbol_resolved_trees,
+        symbols,
+        service_reach_rows,
+        semantic_domains,
+        external_bindings,
+        authored_declaration_selections,
+    )
+}
+
+fn lower_symbol_resolved_trees_with_tables(
+    symbol_resolved_trees: &SymbolResolvedTrees,
+    symbols: crate::source_symbols::SymbolTable,
+    service_reach_rows: crate::source_tables::ServiceReachRowTable,
+    semantic_domains: crate::source_tables::SemanticDomainTable,
+    external_bindings: crate::source_tables::ExternalBindingTable,
+    authored_declaration_selections: crate::source_selections::AuthoredDeclarationSelections,
+) -> Result<TypedTrees, Diagnostic> {
     let mut typed_trees = TypedTrees {
-        symbols: symbol_resolved_trees.symbols.clone(),
+        symbols,
         ..TypedTrees::default()
     };
     typed_trees
@@ -142,24 +185,17 @@ pub fn lower_symbol_resolved_trees(
         block_captures: Vec::new(),
         pending_case_pattern_fields: std::collections::VecDeque::new(),
     };
-    lowerer.typed_trees.service_reach_rows = symbol_resolved_trees.service_reach_rows.clone();
+    lowerer.typed_trees.service_reach_rows = service_reach_rows;
     lowerer.typed_trees.authored_service_reach_rows = symbol_resolved_trees
         .authored_service_reach_rows
         .iter()
         .map(lower_authored_service_reach_row)
         .collect();
-    lowerer.typed_trees.semantic_domains = symbol_resolved_trees.semantic_domains.clone();
-    lowerer.typed_trees.external_bindings = symbol_resolved_trees.external_bindings.clone();
-    lowerer.typed_trees.retain_authored_declaration_selections(
-        symbol_resolved_trees
-            .authored_declaration_selections()
-            .clone(),
-    );
-    lowerer.typed_trees.evidence_forwardings = symbol_resolved_trees
-        .evidence_forwardings
-        .iter()
-        .map(|forwarding| lower_evidence_forwarding(forwarding, &[]))
-        .collect();
+    lowerer.typed_trees.semantic_domains = semantic_domains;
+    lowerer.typed_trees.external_bindings = external_bindings;
+    lowerer
+        .typed_trees
+        .retain_authored_declaration_selections(authored_declaration_selections);
     let cohort = TypingCohort::default();
     type_resolved_cohort(&mut lowerer, &cohort)?;
     lowerer.finish(&cohort)

@@ -58,8 +58,24 @@ pub struct ResolveAndTypeRequest {
 
 #[derive(Clone)]
 pub(crate) struct SourceTypingCheckpoint {
-    input: Arc<SourceCompletionInput>,
+    state: CheckpointState,
     completions: AuthoredCompletions,
+}
+
+#[derive(Clone)]
+enum CheckpointState {
+    Seeded(Arc<SourceCompletionInput>),
+    Finalized(Arc<FinalizedSource>),
+}
+
+/// A typing whose declarations and demanded bodies are already settled and
+/// that will never resume deferred resolution. Dropping `DeferredResolvedFrontier`
+/// and `SymbolResolvedTrees` here frees both `SyntaxTrees` and `SymbolResolvedTrees`
+/// before Stage 04 preparation runs.
+#[derive(Clone)]
+struct FinalizedSource {
+    typed: Arc<typed_trees::TypedTrees>,
+    pending_pre_checks: Vec<PreCheckEvaluation>,
 }
 
 /// A typing paused before its remaining bodies complete. Its typed trees
@@ -185,6 +201,7 @@ impl ResolveAndTypeRequest {
         }
         let syntax = self.syntax.trees;
         let pre_check = PreCheckEvaluation::new(self.selection_authority);
+        let will_retain = retain_frontend && self.frontends.is_shared();
         let (mut typing, mut pending_bodies, mut pending_pre_checks) =
             if let Some(mut activation) = activation {
                 let base = activation.typing.resolved_base_for_extension()?;
@@ -212,6 +229,47 @@ impl ResolveAndTypeRequest {
                     &body_demand,
                     timings,
                 )?;
+                let finalized_without_frontier = !will_retain
+                    && (matches!(body_demand, BodyDemandRequest::DeclarationEntryFiles(_))
+                        || frontier.pending_machines().next().is_none());
+                if finalized_without_frontier {
+                    let input_symbols = timings
+                        .is_enabled()
+                        .then(|| frontier.trees().symbols.symbols().nodes().len() as u64);
+                    // Drop `SyntaxTrees` and deferred frontier scratch before typing,
+                    // then move shared tables out of `SymbolResolvedTrees` by `mem::take`.
+                    let resolved = frontier.into_trees();
+                    let mut typed = timings
+                        .record_result_counted(
+                            stages::TYPE,
+                            || {
+                                typing::lower_symbol_resolved_trees_owned(resolved)
+                                    .map_err(|diagnostic| vec![diagnostic])
+                            },
+                            |result| {
+                                let input = input_symbols.unwrap_or(0);
+                                match result {
+                                    Ok(typed) => BoundaryCounts::new(
+                                        input,
+                                        "symbols",
+                                        typed_node_count(typed),
+                                        "typed_nodes",
+                                    ),
+                                    Err(_) => BoundaryCounts::input(input, "symbols"),
+                                }
+                            },
+                        )
+                        .map_err(|rows| DiagnosticStage::Typing.attribute(rows))?;
+                    PreCheckEvaluation::defer_declared_requests(&mut typed)?;
+                    retained_requests?;
+                    return Ok(SourceTypingCheckpoint {
+                        state: CheckpointState::Finalized(Arc::new(FinalizedSource {
+                            typed: Arc::new(typed),
+                            pending_pre_checks: vec![pre_check],
+                        })),
+                        completions: Default::default(),
+                    });
+                }
                 let typing = {
                     let input_symbols = timings
                         .is_enabled()
@@ -293,6 +351,16 @@ impl ResolveAndTypeRequest {
         // checking that they are would rescan the program to no effect.
         retained_requests?;
         pending_pre_checks.push(pre_check);
+        if !will_retain && pending_bodies.pending_machines().next().is_none() {
+            drop(pending_bodies);
+            return Ok(SourceTypingCheckpoint {
+                state: CheckpointState::Finalized(Arc::new(FinalizedSource {
+                    typed: Arc::new(typing.into_typed()),
+                    pending_pre_checks,
+                })),
+                completions: Default::default(),
+            });
+        }
         let input = Arc::new(SourceCompletionInput {
             typing,
             pending_bodies,
@@ -301,10 +369,10 @@ impl ResolveAndTypeRequest {
             demand_completed,
         });
         let source = SourceTypingCheckpoint {
-            input,
+            state: CheckpointState::Seeded(input),
             completions: Default::default(),
         };
-        if retain_frontend {
+        if will_retain {
             self.frontends.retain(&source)?;
         }
         Ok(source)
@@ -721,23 +789,61 @@ impl SourceTypingCheckpoint {
     }
 
     pub(super) fn shared_typed(&self) -> Arc<typed_trees::TypedTrees> {
-        self.input.typing.shared_typed()
+        match &self.state {
+            CheckpointState::Seeded(input) => input.typing.shared_typed(),
+            CheckpointState::Finalized(finalized) => Arc::clone(&finalized.typed),
+        }
     }
 
     #[cfg(test)]
     pub(crate) fn typed(&self) -> &crate::source_state::TypedTrees {
-        self.input.typing.typed()
+        match &self.state {
+            CheckpointState::Seeded(input) => input.typing.typed(),
+            CheckpointState::Finalized(finalized) => &finalized.typed,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn pending_machine_count(&self) -> usize {
+        match &self.state {
+            CheckpointState::Seeded(input) => input.pending_bodies.pending_machines().count(),
+            CheckpointState::Finalized(_) => 0,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_finalized(&self) -> bool {
+        matches!(self.state, CheckpointState::Finalized(_))
     }
 
     pub(crate) fn into_typed(self) -> crate::source_state::TypedTrees {
-        Arc::unwrap_or_clone(self.input).typing.into_typed()
+        match self.state {
+            CheckpointState::Seeded(input) => Arc::unwrap_or_clone(input).typing.into_typed(),
+            CheckpointState::Finalized(finalized) => {
+                Arc::unwrap_or_clone(Arc::unwrap_or_clone(finalized).typed)
+            }
+        }
     }
 
     pub(crate) fn complete(
         self,
         timings: &mut CompileTimings,
     ) -> Result<CompletedSource, Vec<Diagnostic>> {
-        let Self { input, completions } = self;
+        let Self { state, completions } = self;
+        let input = match state {
+            CheckpointState::Finalized(finalized) => {
+                let FinalizedSource {
+                    typed,
+                    pending_pre_checks,
+                } = Arc::unwrap_or_clone(finalized);
+                PreCheckEvaluation::require_rejoined_authorities(&pending_pre_checks)?;
+                return Ok(CompletedSource {
+                    typed: Arc::unwrap_or_clone(typed),
+                    accounting: Default::default(),
+                });
+            }
+            CheckpointState::Seeded(input) => input,
+        };
         if let Some(source) = completions.find(&input)? {
             return Ok(source);
         }
@@ -785,13 +891,39 @@ impl SourceTypingCheckpoint {
             &mut CompileTimings,
         ) -> Result<(T, Vec<symbols::SymbolHandle>), Vec<Diagnostic>>,
     ) -> Result<(CompletedSource, T), Vec<Diagnostic>> {
-        if !self.input.demand_completed {
-            let mut completed =
-                timings.record_scope(stages::COMPLETE_SOURCE, |timings| self.complete(timings))?;
-            let (admitted, _) = admit(&mut completed.typed, timings)?;
-            return Ok((completed, admitted));
-        }
-        let Self { input, .. } = self;
+        let input = match self.state {
+            CheckpointState::Finalized(finalized) => {
+                let FinalizedSource {
+                    typed,
+                    pending_pre_checks,
+                } = Arc::unwrap_or_clone(finalized);
+                let mut typed = Arc::unwrap_or_clone(typed);
+                let (admitted, _) = admit(&mut typed, timings)?;
+                PreCheckEvaluation::require_rejoined_authorities(&pending_pre_checks)?;
+                return Ok((
+                    CompletedSource {
+                        typed,
+                        accounting: Default::default(),
+                    },
+                    admitted,
+                ));
+            }
+            CheckpointState::Seeded(input) => {
+                if !input.demand_completed {
+                    let checkpoint = Self {
+                        state: CheckpointState::Seeded(input),
+                        completions: self.completions,
+                    };
+                    let mut completed = timings
+                        .record_scope(stages::COMPLETE_SOURCE, |timings| {
+                            checkpoint.complete(timings)
+                        })?;
+                    let (admitted, _) = admit(&mut completed.typed, timings)?;
+                    return Ok((completed, admitted));
+                }
+                input
+            }
+        };
         let SourceCompletionInput {
             mut typing,
             mut pending_bodies,
@@ -1030,6 +1162,12 @@ pub struct SourceFrontends {
     entries: Arc<std::sync::Mutex<Vec<Arc<SourceCompletionInput>>>>,
 }
 impl SourceFrontends {
+    /// Whether another holder shares this frontend pool and could later resume
+    /// a retained typing from it.
+    fn is_shared(&self) -> bool {
+        Arc::strong_count(&self.entries) > 1
+    }
+
     fn snapshots(&self) -> Result<Vec<Arc<SourceCompletionInput>>, Vec<Diagnostic>> {
         self.entries
             .lock()
@@ -1042,6 +1180,9 @@ impl SourceFrontends {
             })
     }
     pub(crate) fn retain(&self, source: &SourceTypingCheckpoint) -> Result<(), Vec<Diagnostic>> {
+        let CheckpointState::Seeded(input) = &source.state else {
+            return Ok(());
+        };
         self.entries
             .lock()
             .map_err(|_| {
@@ -1050,7 +1191,7 @@ impl SourceFrontends {
                         .with_refusal_kind(DriverRefusalKind::RetainedSourceStateInvalid),
                 ]
             })?
-            .push(Arc::clone(&source.input));
+            .push(Arc::clone(input));
         Ok(())
     }
 }

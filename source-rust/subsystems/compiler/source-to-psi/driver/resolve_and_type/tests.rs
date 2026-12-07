@@ -235,7 +235,8 @@ fn a_product_typing_resolves_every_body_before_its_first_cohort() {
     let product = product_file_request(UNUSED_HELPER, DependencyScope::Product)
         .prepare(&mut timings)
         .unwrap();
-    assert_eq!(product.input.pending_bodies.pending_machines().count(), 0);
+    assert_eq!(product.pending_machine_count(), 0);
+    assert!(product.is_finalized());
     assert!(
         product
             .typed()
@@ -247,7 +248,7 @@ fn a_product_typing_resolves_every_body_before_its_first_cohort() {
     let build = product_file_request(UNUSED_HELPER, DependencyScope::Build)
         .prepare(&mut timings)
         .unwrap();
-    assert_eq!(build.input.pending_bodies.pending_machines().count(), 2);
+    assert_eq!(build.pending_machine_count(), 2);
 
     let machines = |typed: &crate::source_state::TypedTrees| {
         let mut machines: Vec<_> = typed
@@ -265,11 +266,26 @@ fn a_product_typing_resolves_every_body_before_its_first_cohort() {
 
 #[test]
 fn a_declarations_only_product_typing_leaves_product_bodies_deferred() {
+    use crate::source_state::machine::MachineBodyStatus;
     use source_provenance::DependencyScope;
 
     let mut timings = crate::CompileTimings::default();
     let handoff = product_file_request(UNUSED_HELPER, DependencyScope::Product)
         .prepare_declarations(&mut timings)
         .unwrap();
-    assert_eq!(handoff.input.pending_bodies.pending_machines().count(), 2);
+    assert_eq!(handoff.pending_machine_count(), 2);
+
+    // An explicit DeclarationEntryFiles request drops SyntaxTrees and
+    // SymbolResolvedTrees immediately while leaving unrequested bodies deferred.
+    let mut query = product_file_request(UNUSED_HELPER, DependencyScope::Product);
+    query.body_demand = BodyDemandRequest::DeclarationEntryFiles(Vec::new());
+    let finalized = query.prepare_declarations(&mut timings).unwrap();
+    assert!(finalized.is_finalized());
+    assert!(
+        finalized
+            .typed()
+            .machines()
+            .iter()
+            .all(|machine| machine.body_status == MachineBodyStatus::Deferred)
+    );
 }
