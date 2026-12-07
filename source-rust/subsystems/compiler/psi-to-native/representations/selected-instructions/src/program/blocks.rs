@@ -29,6 +29,7 @@ pub struct SelectedBlocks(Vec<Arc<BlockEntry>>);
 
 pub struct BlockEntry {
     block: SelectedBlock,
+    instructions: OnceLock<BlockInstructions>,
     lookup: OnceLock<BlockLookup>,
     slot_summary: OnceLock<BlockSlotSummary>,
 }
@@ -264,12 +265,19 @@ impl RegisterSpans {
     }
 }
 
-struct BlockLookup {
-    fixed_definition_bits: SparseBitSet,
-    materialize_definition_bits: SparseBitSet,
+/// Instruction coordinates and rewrite-budget counts remain useful after every spill.
+struct BlockInstructions {
+    contiguous_prefix: usize,
     maximum_instruction: SelectedInstructionId,
     operand_count: Option<usize>,
     transport_count: Option<usize>,
+    instruction_bits: SparseBitSet,
+    instruction_ids: Vec<u32>,
+}
+
+struct BlockLookup {
+    fixed_definition_bits: SparseBitSet,
+    materialize_definition_bits: SparseBitSet,
     implicit_use_mask: u128,
     upward_unit_uses_mask: u128,
     unit_kills_mask: u128,
@@ -281,8 +289,6 @@ struct BlockLookup {
     unit_kills: Vec<RegisterUnitId>,
     unit_writer_indices: Vec<usize>,
     fixed_views: Vec<register_model::RegisterViewId>,
-    instruction_bits: SparseBitSet,
-    instruction_ids: Vec<u32>,
     referenced_register_bits: SparseBitSet,
     upward_virtual_uses_bits: SparseBitSet,
     virtual_kills_bits: SparseBitSet,
@@ -296,6 +302,7 @@ impl Clone for BlockEntry {
     fn clone(&self) -> Self {
         Self {
             block: self.block.clone(),
+            instructions: OnceLock::new(),
             lookup: OnceLock::new(),
             slot_summary: OnceLock::new(),
         }
@@ -306,8 +313,62 @@ impl BlockEntry {
     fn new(block: SelectedBlock) -> Arc<Self> {
         Arc::new(Self {
             block,
+            instructions: OnceLock::new(),
             lookup: OnceLock::new(),
             slot_summary: OnceLock::new(),
+        })
+    }
+
+    fn instructions(&self) -> &BlockInstructions {
+        self.instructions.get_or_init(|| {
+            let mut instruction_bits = BitSetBuilder::default();
+            let mut instruction_ids = Vec::with_capacity(self.block.instructions.len());
+            let terminator = crate::terminator_instruction(&self.block.terminator);
+            let mut maximum = terminator.id;
+            let mut operand_count = Some(terminator.operands.len());
+            for instruction in &self.block.instructions {
+                maximum = maximum.max(instruction.id);
+                operand_count =
+                    operand_count.and_then(|total| total.checked_add(instruction.operands.len()));
+                instruction_bits.set(instruction.id.0);
+                instruction_ids.push(instruction.id.0);
+            }
+            let mut transport_count = Some(0usize);
+            for successor in crate::terminator_successors(&self.block.terminator) {
+                let edge_transports = successor
+                    .bindings
+                    .len()
+                    .checked_add(successor.structural_bindings.len())
+                    .and_then(|total| {
+                        total.checked_add(
+                            successor
+                                .structural_case
+                                .as_ref()
+                                .map_or(0, |case| case.payloads.len().saturating_add(1)),
+                        )
+                    });
+                transport_count = transport_count
+                    .zip(edge_transports)
+                    .and_then(|(total, edge)| total.checked_add(edge));
+            }
+            let contiguous_prefix = instruction_ids.first().map_or(0, |&first| {
+                instruction_ids
+                    .iter()
+                    .enumerate()
+                    .take_while(|&(position, &id)| {
+                        id.checked_sub(first)
+                            .is_some_and(|offset| offset as usize == position)
+                    })
+                    .count()
+            });
+            BlockInstructions {
+                contiguous_prefix,
+                maximum_instruction: maximum,
+                operand_count,
+                transport_count,
+                instruction_bits: instruction_bits.finish(),
+                instruction_ids,
+            }
         })
     }
 
@@ -324,8 +385,6 @@ impl BlockEntry {
             let mut unit_kills = Vec::new();
             let mut unit_writer_indices = Vec::new();
             let mut fixed_views = Vec::new();
-            let mut instruction_bits = BitSetBuilder::default();
-            let mut instruction_ids = Vec::with_capacity(self.block.instructions.len());
             let mut referenced_register_bits = BitSetBuilder::default();
             let mut upward_virtual_uses_bits = BitSetBuilder::default();
             let mut virtual_kills_bits = BitSetBuilder::default();
@@ -333,14 +392,7 @@ impl BlockEntry {
             let mut copy_affinities = Vec::new();
             let mut has_malformed_copy = false;
             let terminator = crate::terminator_instruction(&self.block.terminator);
-            let mut maximum = terminator.id;
-            let mut operand_count = Some(terminator.operands.len());
             for (index, instruction) in self.block.instructions.iter().enumerate() {
-                maximum = maximum.max(instruction.id);
-                operand_count =
-                    operand_count.and_then(|total| total.checked_add(instruction.operands.len()));
-                instruction_bits.set(instruction.id.0);
-                instruction_ids.push(instruction.id.0);
                 for &unit in &instruction.implicit_uses {
                     if (unit.0 as usize) < 128 {
                         let bit = 1u128 << unit.0;
@@ -467,23 +519,7 @@ impl BlockEntry {
                     virtual_kills_bits.set_register(operand.virtual_register);
                 }
             }
-            let mut transport_count = Some(0usize);
             for successor in crate::terminator_successors(&self.block.terminator) {
-                let edge_transports = successor
-                    .bindings
-                    .len()
-                    .checked_add(successor.structural_bindings.len())
-                    .and_then(|total| {
-                        total.checked_add(
-                            successor
-                                .structural_case
-                                .as_ref()
-                                .map_or(0, |case| case.payloads.len().saturating_add(1)),
-                        )
-                    });
-                transport_count = transport_count
-                    .zip(edge_transports)
-                    .and_then(|(total, edge)| total.checked_add(edge));
                 for binding in &successor.bindings {
                     if let crate::SelectedValueTransport::Registers {
                         argument,
@@ -576,9 +612,6 @@ impl BlockEntry {
             BlockLookup {
                 fixed_definition_bits: fixed_definition_bits.finish(),
                 materialize_definition_bits: materialize_definition_bits.finish(),
-                maximum_instruction: maximum,
-                operand_count,
-                transport_count,
                 implicit_use_mask,
                 upward_unit_uses_mask,
                 unit_kills_mask,
@@ -590,8 +623,6 @@ impl BlockEntry {
                 unit_kills,
                 unit_writer_indices,
                 fixed_views,
-                instruction_bits: instruction_bits.finish(),
-                instruction_ids,
                 referenced_register_bits: referenced_register_bits.finish(),
                 upward_virtual_uses_bits: upward_virtual_uses_bits.finish(),
                 virtual_kills_bits: virtual_kills_bits.finish(),
@@ -771,6 +802,7 @@ impl fmt::Debug for BlockEntry {
 
 fn detach(entry: &mut Arc<BlockEntry>) -> &mut SelectedBlock {
     let entry = Arc::make_mut(entry);
+    entry.instructions.take();
     entry.lookup.take();
     entry.slot_summary.take();
     &mut entry.block
@@ -799,19 +831,19 @@ impl SelectedBlocks {
     pub fn maximum_instruction_id(&self) -> Option<SelectedInstructionId> {
         self.0
             .iter()
-            .map(|entry| entry.lookup().maximum_instruction)
+            .map(|entry| entry.instructions().maximum_instruction)
             .max()
     }
 
     pub fn total_operand_count(&self) -> Option<usize> {
         self.0.iter().try_fold(0usize, |total, entry| {
-            total.checked_add(entry.lookup().operand_count?)
+            total.checked_add(entry.instructions().operand_count?)
         })
     }
 
     pub fn total_transport_count(&self) -> Option<usize> {
         self.0.iter().try_fold(0usize, |total, entry| {
-            total.checked_add(entry.lookup().transport_count?)
+            total.checked_add(entry.instructions().transport_count?)
         })
     }
 
@@ -932,6 +964,7 @@ impl SelectedBlocks {
         SelectedTerminator,
     ) {
         if let Some(entry) = Arc::get_mut(&mut self.0[index]) {
+            entry.instructions.take();
             entry.lookup.take();
             entry.slot_summary.take();
             (
@@ -952,7 +985,7 @@ impl SelectedBlocks {
     pub fn instruction_block(&self, instruction: SelectedInstructionId) -> Option<usize> {
         self.0
             .iter()
-            .position(|entry| entry.lookup().instruction_bits.test(instruction.0))
+            .position(|entry| entry.instructions().instruction_bits.test(instruction.0))
     }
 
     pub fn instruction_index_in_block(
@@ -960,14 +993,20 @@ impl SelectedBlocks {
         block_index: usize,
         instruction: SelectedInstructionId,
     ) -> Option<usize> {
-        let lookup = self.0.get(block_index)?.lookup();
+        let lookup = self.0.get(block_index)?.instructions();
+        let first = *lookup.instruction_ids.first()?;
+        if let Some(offset) = instruction.0.checked_sub(first)
+            && (offset as usize) < lookup.contiguous_prefix
+        {
+            return Some(offset as usize);
+        }
         if !lookup.instruction_bits.test(instruction.0) {
             return None;
         }
-        lookup
-            .instruction_ids
+        lookup.instruction_ids[lookup.contiguous_prefix..]
             .iter()
             .position(|&id| id == instruction.0)
+            .map(|position| position + lookup.contiguous_prefix)
     }
 
     pub fn block_implicit_units_and_fixed_views(
@@ -1317,6 +1356,19 @@ mod span_tests {
             },
         }]
         .into();
+
+        // Coordinate queries never need the register-constraint index.
+        let id = original[0].instructions[61].id;
+        assert_eq!(original.instruction_index_in_block(0, id), Some(61));
+        assert!(original.0[0].lookup.get().is_none());
+        let mut edited = original.clone();
+        let replacement = SelectedInstructionId(u32::MAX);
+        edited[0].instructions[5].id = replacement;
+        assert_eq!(edited.instruction_index_in_block(0, replacement), Some(5));
+        edited[0].instructions[42].id = replacement;
+        assert_eq!(edited.instruction_index_in_block(0, replacement), Some(5));
+        assert_eq!(edited.instruction_index_in_block(0, id), Some(61));
+        assert_eq!(original.instruction_index_in_block(0, replacement), None);
 
         // Direct scan does not initialize BlockLookup or RegisterSpans on a cold block.
         assert_eq!(
