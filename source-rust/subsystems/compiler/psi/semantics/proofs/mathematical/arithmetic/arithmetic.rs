@@ -962,7 +962,7 @@ pub enum IntegerTheoryTier {
 /// certificate's own judgment (falling back to full verification if the arena
 /// or prefix signature differs in any way).
 pub struct CheckedIntegerPrefix {
-    arena: TermArena,
+    frozen: std::sync::Arc<crate::term::FrozenTermPrefix>,
     prefix_id: u64,
     signature: Signature,
     theory: IntegerTheory,
@@ -981,12 +981,15 @@ impl CheckedIntegerPrefix {
         }
     }
 
-    /// Clones the verified base arena, declaration list, and theory index map
-    /// so a caller can append certificate-specific declarations and proof terms.
+    /// Instantiates a fresh delta `TermArena` backed by the immutable verified
+    /// prefix (O(1) shared base without cloning the prefix's term or intern
+    /// tables), along with the prefix declaration list and theory index map.
     pub fn instantiate(&self) -> (TermArena, Vec<Declaration>, IntegerTheory) {
+        let mut declarations = Vec::with_capacity(self.signature.len() + 8);
+        declarations.extend_from_slice(self.signature.declarations());
         (
-            self.arena.clone(),
-            self.signature.declarations().to_vec(),
+            TermArena::from_frozen_prefix(std::sync::Arc::clone(&self.frozen)),
+            declarations,
             self.theory,
         )
     }
@@ -1056,9 +1059,10 @@ impl CheckedIntegerPrefix {
             &mut budget,
         )
         .expect("static integer arithmetic theory extension must check in kernel");
-        let prefix_id = arena.seal_prefix_id();
+        let frozen = arena.seal_frozen_prefix();
+        let prefix_id = frozen.prefix_id();
         Self {
-            arena,
+            frozen,
             prefix_id,
             signature,
             theory,
@@ -1078,9 +1082,10 @@ fn checked_core_prefix() -> &'static CheckedIntegerPrefix {
         let mut budget = crate::Budget::new(crate::DEFAULT_CONVERSION_STEPS);
         let signature = crate::signature::check_signature(&mut arena, &declarations, &mut budget)
             .expect("static integer core theory must check in kernel");
-        let prefix_id = arena.seal_prefix_id();
+        let frozen = arena.seal_frozen_prefix();
+        let prefix_id = frozen.prefix_id();
         CheckedIntegerPrefix {
-            arena,
+            frozen,
             prefix_id,
             signature,
             theory,
