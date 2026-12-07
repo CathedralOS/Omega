@@ -536,7 +536,9 @@ impl Program<'_> {
                 )),
             };
         }
-        Err(unserved(
+        Err(crate::reject(
+            id,
+            SourceOrigin::of(typed.expression_table.source_span(expression)),
             "foundation type argument that is not a proposition",
         ))
     }
@@ -1925,6 +1927,27 @@ mod tests {
                 .unwrap_err()
                 .reason,
             Violation
+        );
+
+        // Negative twin 4: foundation type argument that is a value type rather than a proposition -> Violation.
+        let non_prop_member = crate::source_state::expression::StaticMachineArgument {
+            symbol: u32_symbol,
+            type_reference: u32_ref,
+            ..Default::default()
+        };
+        let foundation_err = program
+            .foundation_type_clause(
+                id,
+                &scope,
+                zero,
+                &non_prop_member,
+                Some(symbols::FixedCoreDeclaration::Strict),
+            )
+            .unwrap_err();
+        assert_eq!(foundation_err.reason, Violation);
+        assert_eq!(
+            foundation_err.detail,
+            "foundation type argument that is not a proposition"
         );
     }
 }
