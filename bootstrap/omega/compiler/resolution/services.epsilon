@@ -97,7 +97,7 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
         transition generic >= 0 { true -> unsupported(generic) _ -> operation_service(index, row) }
     }
     machine stream_marker(index: i32, span: OmegaRelativeSpan) {
-        transition self.core_root_name(source, span, "StandardInput") {
+        transition self.core_file_name(source, span, "authority/process_authority.omg", "StandardInput") {
             1 -> mark_stdin(index, span)
             _ -> check_stdout(index, span)
         }
@@ -107,7 +107,7 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
         transition true { true -> name(index, span) }
     }
     machine check_stdout(index: i32, span: OmegaRelativeSpan) {
-        transition self.core_root_name(source, span, "StandardOutput") {
+        transition self.core_file_name(source, span, "authority/process_authority.omg", "StandardOutput") {
             1 -> mark_stdout(index, span)
             _ -> name(index, span)
         }
@@ -123,7 +123,7 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
         }
     }
     machine check_core_exit(index: i32, row: OmegaBoundaryTraitSyntax) {
-        transition (row.is_public == 1) && (self.core_root_name(source, row.name, "ProcessExit") == 1) {
+        transition (row.is_public == 1) && (self.core_file_name(source, row.name, "process/process_exit.omg", "ProcessExit") == 1) {
             true -> check_exit_op(index, row, self.parser.callable_signatures[row.first_requirement])
             _ -> name(index, row.name)
         }
@@ -137,7 +137,7 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
     }
     machine check_exit_never(index: i32, row: OmegaBoundaryTraitSyntax, type_index: i32) {
         transition (type_index >= 0) &&
-            (self.core_root_name(source, self.declaration_name(OmegaDeclarationKind::Data, type_index), "Never") == 1) {
+            (self.core_file_name(source, self.declaration_name(OmegaDeclarationKind::Data, type_index), "types/never.omg", "Never") == 1) {
             true -> mark_exit(index, row, type_index)
             _ -> name(index, row.name)
         }
@@ -155,7 +155,7 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
     }
     machine abstract(index: i32, row: OmegaBoundaryTraitSyntax) {
         // A recognized host interface must retain its complete physical contract.
-        transition (self.core_root_name(source, row.name, "ProcessExit") == 1) ||
+        transition (self.core_file_name(source, row.name, "process/process_exit.omg", "ProcessExit") == 1) ||
             ((row.is_public == 1) && (self.package_root_name(source, row.name, 2, "Console") == 1)) {
             true -> unsupported(row.boundary_keyword.start)
             _ -> declaration(index, row)
@@ -461,7 +461,7 @@ machine OmegaScalarCompiler::declares_console_service(
     }
     machine read_byte_reach_name(cursor: i32, limit: i32, seen: i32, data_idx: i32, c: i32, c_end: i32, bits: i32, name: OmegaRelativeSpan) {
         let svc: i32 = self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Service);
-        transition (svc >= 0) && (self.core_root_name(source, self.declaration_name(OmegaDeclarationKind::Service, svc), "StandardInput") == 1) {
+        transition (svc >= 0) && (self.core_file_name(source, self.declaration_name(OmegaDeclarationKind::Service, svc), "authority/process_authority.omg", "StandardInput") == 1) {
             true -> read_byte_clauses(cursor, limit, seen, data_idx, c + 1, c_end, bits | 1)
             _ -> return 0
         }
@@ -519,7 +519,7 @@ machine OmegaScalarCompiler::declares_console_service(
     }
     machine write_byte_reach_name(cursor: i32, limit: i32, seen: i32, byte_read: i32, c: i32, c_end: i32, bits: i32, name: OmegaRelativeSpan) {
         let svc: i32 = self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Service);
-        transition (svc >= 0) && (self.core_root_name(source, self.declaration_name(OmegaDeclarationKind::Service, svc), "StandardOutput") == 1) {
+        transition (svc >= 0) && (self.core_file_name(source, self.declaration_name(OmegaDeclarationKind::Service, svc), "authority/process_authority.omg", "StandardOutput") == 1) {
             true -> write_byte_clauses(cursor, limit, seen, byte_read, c + 1, c_end, bits | 1)
             _ -> return 0
         }

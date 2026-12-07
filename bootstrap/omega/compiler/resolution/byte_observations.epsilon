@@ -50,9 +50,9 @@ machine OmegaScalarCompiler::byte_observation(@mutable self, source: @[u8], item
 }
 
 machine OmegaScalarCompiler::byte_observation_path(@mutable self, source: @[u8], unit: OmegaSourceUnit) -> i32 {
-    return self.span_equals(source, unit.path.start, unit.path.end, "byte_observation/byte_observation.omg");
+    return self.span_equals(source, unit.path.start, unit.path.end, "collections/byte_observation.omg");
 }
 
 machine OmegaScalarCompiler::byte_observation_file(@mutable self, source: @[u8], unit: OmegaSourceUnit) -> i32 {
-    return self.span_equals(source, unit.start, unit.end, "// These bodyless observations have exact closed-catalog supply. Their ordinary\n// signatures do not authorize a same-spelled declaration in another source.\n// Results describe the currently observed bytes; they grant no owned access.\npublic machine valid_utf8<'input>(bytes: @'input [u8]) -> bool\nreaches none\n;\n\npublic machine no_nul<'input>(bytes: @'input [u8]) -> bool\nreaches none\n;\n\npublic machine ascii_only<'input>(bytes: @'input [u8]) -> bool\nreaches none\n;\n\npublic machine non_empty<'input>(bytes: @'input [u8]) -> bool\nreaches none\n;\n");
+    return self.span_equals(source, unit.start, unit.end, "// Compiler primitives for reading raw bytes and scalar values from slices.\n// Recognized by their exact path in this core module; returned values copy\n// the observed bytes and grant no ownership of the source slice.\npublic machine valid_utf8<'input>(bytes: @'input [u8]) -> bool\nreaches none\n;\n\npublic machine no_nul<'input>(bytes: @'input [u8]) -> bool\nreaches none\n;\n\npublic machine ascii_only<'input>(bytes: @'input [u8]) -> bool\nreaches none\n;\n\npublic machine non_empty<'input>(bytes: @'input [u8]) -> bool\nreaches none\n;\n");
 }

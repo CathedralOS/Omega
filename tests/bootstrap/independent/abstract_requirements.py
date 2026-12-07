@@ -12,9 +12,9 @@ def streams_packet(*, invoke=False, replace=None):
         streams = streams.replace(before, after)
     body = b'|streams|::SandboxOutput::write("x"); 42' if invoke else b'42'
     app = b'use {omega}/language/core/sandbox/streams.omg; machine main()->u8 {' + body + b'}'
-    units = [(0, app), (1, streams), (1, (core / "process_authority.omg").read_bytes())]
+    units = [(0, app), (1, streams), (1, (core / "authority/process_authority.omg").read_bytes())]
     return encode([("app", 0), ("core", 1)], [], units, 0, b"main",
-                  paths=["main.omg", "sandbox/streams.omg", "process_authority.omg"])[0]
+                  paths=["main.omg", "sandbox/streams.omg", "authority/process_authority.omg"])[0]
 
 
 if __name__ == "__main__":
