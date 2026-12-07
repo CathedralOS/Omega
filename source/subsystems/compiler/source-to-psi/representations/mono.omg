@@ -31,7 +31,7 @@ Part of the MARK III ground-up Omega compiler (`wiki/drafts/designs/mark3/11_m6_
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
-use index.omg as idx;
+use representations/layout.omg as lay;
 
 public const MAX_MONO_ARGS: u64 = 4;
 public const MAX_MONOS: u64 = 128;
@@ -162,20 +162,20 @@ public machine load_subst(mono: @MonoTable, mid: u64) -> TypeSubst terminates? {
 
 machine spans_eq(src: @[u8], s1: u64, l1: u64, s2: u64, l2: u64) -> bool terminates? {
     transition l1 == l2 && s1 <= src.length && l1 <= src.length - s1 && s2 <= src.length && l2 <= src.length - s2 {
-        true -> walk(src, s1, s2, l1, 0),
+        true -> walk(src, s1, s2, l1),
         _ -> false
     }
-    machine walk(src: @[u8], s1: u64, s2: u64, len: u64, i: u64) -> bool
-    requires s1 <= src.length, len <= src.length - s1, s2 <= src.length, len <= src.length - s2 terminates? {
-        transition i < len {
-            true -> step(src, s1, s2, len, i),
-            _ -> true
+    machine walk(src: @[u8], a: u64, b: u64, rem: u64) -> bool terminates? {
+        transition {
+            rem == 0 -> true,
+            a < src.length && b < src.length -> step(src, a, b, rem),
+            _ -> false
         }
     }
-    machine step(src: @[u8], s1: u64, s2: u64, len: u64, i: u64) -> bool
-    requires s1 <= src.length, len <= src.length - s1, s2 <= src.length, len <= src.length - s2, i < len terminates? {
-        transition src[s1 + i] == src[s2 + i] {
-            true -> walk(src, s1, s2, len, i + 1),
+    machine step(src: @[u8], a: u64, b: u64, rem: u64) -> bool
+    requires a < src.length, b < src.length, rem > 0 terminates? {
+        transition src[a] == src[b] {
+            true -> walk(src, a + 1, b + 1, rem - 1),
             _ -> false
         }
     }
@@ -186,17 +186,17 @@ machine span_eq_lit(src: @[u8], start: u64, len: u64, lit: @[u8]) -> bool termin
         true -> walk(src, start, lit, 0),
         _ -> false
     }
-    machine walk(src: @[u8], start: u64, lit: @[u8], i: u64) -> bool
-    requires start <= src.length, lit.length <= src.length - start terminates? {
-        transition i < lit.length {
-            true -> step(src, start, lit, i),
-            _ -> true
+    machine walk(src: @[u8], pos: u64, lit: @[u8], i: u64) -> bool terminates? {
+        transition {
+            i >= lit.length -> true,
+            pos < src.length -> step(src, pos, lit, i),
+            _ -> false
         }
     }
-    machine step(src: @[u8], start: u64, lit: @[u8], i: u64) -> bool
-    requires start <= src.length, lit.length <= src.length - start, i < lit.length terminates? {
-        transition src[start + i] == lit[i] {
-            true -> walk(src, start, lit, i + 1),
+    machine step(src: @[u8], pos: u64, lit: @[u8], i: u64) -> bool
+    requires pos < src.length, i < lit.length terminates? {
+        transition src[pos] == lit[i] {
+            true -> walk(src, pos + 1, lit, i + 1),
             _ -> false
         }
     }
@@ -1355,7 +1355,7 @@ machine tws_step_resolve(src: @[u8], prog: @mutable |arena|::ProgramArena, mono:
         let base_l: u64 = match base_e > s { true -> base_e - s, _ -> 0 };
         let args_s: u64 = lt_pos + 1;
         let max_d: u64 = match prog.decl_count < |arena|::MAX_DECLS { true -> prog.decl_count + 1, _ -> 512 };
-        let ls_tid: u16 = |idx|::resolve_layout_storage_type(src, prog, s, (gt_pos + 1) - s, max_d);
+        let ls_tid: u16 = |lay|::resolve_layout_storage_type(src, prog, s, (gt_pos + 1) - s, max_d);
         transition {
             ls_tid > 0 && ls_tid < 256 -> tws_set_val(stk, ResolvedType { type_id: |fir|::TY_LAYOUT_BASE + ls_tid, elem_type: 0, array_len: 0, copy_kind: prog.types[ls_tid as u64].copy_kind, ok: true }),
             base_l == 1 && (src[s] == 117 || src[s] == 105) -> do_width_expr(src, prog, mono, stk, src[s] == 105, args_s, gt_pos),
@@ -1966,7 +1966,7 @@ public machine resolve_type_mono(
     };
     let max_d: u64 = match prog.decl_count < |arena|::MAX_DECLS { true -> prog.decl_count + 1, _ -> 512 };
     let ls_tid: u16 = match fast_ty == 0 && !fast_b.ok && !fast_d.ok && len > 8 {
-        true -> |idx|::resolve_layout_storage_type(src, prog, start, len, max_d),
+        true -> |lay|::resolve_layout_storage_type(src, prog, start, len, max_d),
         _ -> 0
     };
     let fast_simd: ResolvedType = match fast_ty == 0 && !fast_b.ok && !fast_d.ok && ls_tid == 0 && len >= 4 {

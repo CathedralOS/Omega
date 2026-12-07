@@ -1,0 +1,122 @@
+/*
+Stage 01_analyze/01_typed-program-to-prepared-program:
+Specialization and const-evaluation preparation stage (`prepare.omg`).
+Materializes per-specialization `(SpecId, local_expr_idx)` dense tables in
+`BodyPrepared` (substituting concrete types/symbols and folding constant
+expressions via `representations/mono.omg`) without duplicating `BodyAst`.
+*/
+
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/pipeline_ir.omg as pir;
+use representations/ingest.omg as ing;
+use representations/analyze.omg as an;
+use representations/mono.omg as mono;
+
+// Reset a `MonoTable` for a fresh preparation pass.
+public machine prepare_mono_table(mt: @mutable |mono|::MonoTable) terminates? {
+    |mono|::reset_mono(mt);
+}
+
+// Prepare one concrete specialization (`spec`) of a frozen `BodyAst` into
+// `BodyPrepared`, folding integer literals and `DECL_CONST` references via
+// `|mono|::eval_const_u64`. Refuses fail-closed on any invalid upstream input.
+public machine prepare_body_spec(
+    src: @[u8],
+    prog: @|arena|::ProgramArena,
+    ast: @|pir|::BodyAst,
+    syms: @|pir|::BodySymbols,
+    tys: @|pir|::BodyTypes,
+    spec: |pir|::SpecId,
+    mt: @|mono|::MonoTable,
+    prep: @mutable |pir|::BodyPrepared
+) -> |an|::PreparedBodySummary terminates? {
+    |pir|::body_prepared_reset(prep, spec, ast.decl_id, ast.expr_count);
+    transition !prog.ok || !ast.ok || !syms.ok || !tys.ok || !mt.ok {
+        true -> {
+            prep.ok = false;
+            |an|::PreparedBodySummary {
+                ok: false,
+                err_code: |an|::ANALYZE_ERR_SPEC_FAILED,
+                spec_id: spec,
+                prepared_exprs: 0,
+                const_count: 0
+            }
+        },
+        _ -> start_walk(src, prog, ast, syms, tys, spec, mt, prep)
+    }
+
+    machine start_walk(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        ast: @|pir|::BodyAst,
+        syms: @|pir|::BodySymbols,
+        tys: @|pir|::BodyTypes,
+        spec: |pir|::SpecId,
+        mt: @|mono|::MonoTable,
+        prep: @mutable |pir|::BodyPrepared
+    ) -> |an|::PreparedBodySummary terminates? {
+        let subst: |mono|::TypeSubst = match spec.raw > 0 {
+            true -> |mono|::load_subst(mt, spec.raw as u64),
+            _ -> |mono|::empty_subst()
+        };
+        walk(src, prog, ast, syms, tys, spec, @subst, prep, 1, 0)
+    }
+
+    machine walk(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        ast: @|pir|::BodyAst,
+        syms: @|pir|::BodySymbols,
+        tys: @|pir|::BodyTypes,
+        spec: |pir|::SpecId,
+        subst: @|mono|::TypeSubst,
+        prep: @mutable |pir|::BodyPrepared,
+        i: u32,
+        prepared: u32
+    ) -> |an|::PreparedBodySummary terminates? {
+        transition prep.ok && i <= ast.expr_count && i < 1024 {
+            true -> step(src, prog, ast, syms, tys, spec, subst, prep, i, prepared),
+            _ -> |an|::PreparedBodySummary {
+                ok: prep.ok,
+                err_code: match prep.ok { true -> |an|::ANALYZE_OK, _ -> |an|::ANALYZE_ERR_SPEC_FAILED },
+                spec_id: spec,
+                prepared_exprs: prepared,
+                const_count: prep.const_count
+            }
+        }
+    }
+
+    machine step(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        ast: @|pir|::BodyAst,
+        syms: @|pir|::BodySymbols,
+        tys: @|pir|::BodyTypes,
+        spec: |pir|::SpecId,
+        subst: @|mono|::TypeSubst,
+        prep: @mutable |pir|::BodyPrepared,
+        i: u32,
+        prepared: u32
+    ) -> |an|::PreparedBodySummary
+    requires i < 1024 terminates? {
+        let idx: u64 = i as u64;
+        let eid: |pir|::ExprId = |pir|::ExprId { raw: i };
+        let node: |pir|::AstExprNode = ast.exprs[idx];
+        let sp: |pir|::ByteSpan = ast.expr_spans[idx];
+        let ty: |pir|::TypeId = tys.expr_types[idx];
+        let sym: |pir|::SymbolId = syms.expr_syms[idx];
+        let set_ok: bool = |pir|::body_prepared_set_expr(prep, eid, ty, sym);
+        match node.kind == |ing|::AST_EXPR_INT {
+            true -> {
+                let cv: |mono|::ConstEvalRes = |mono|::eval_const_u64(src, prog, sp.start_byte as u64, sp.len as u64, subst);
+                match cv.ok {
+                    true -> { _ = |pir|::body_prepared_push_const(prep, eid, cv.val); },
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        };
+        let n_prep: u32 = match set_ok && ty.raw > 0 && prepared < 4294967295u32 { true -> prepared + 1, _ -> prepared };
+        walk(src, prog, ast, syms, tys, spec, subst, prep, i + 1, n_prep)
+    }
+}

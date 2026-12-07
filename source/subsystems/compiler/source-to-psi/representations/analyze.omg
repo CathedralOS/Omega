@@ -1,0 +1,37 @@
+/*
+Shared `source-to-psi` analysis & lowering handoff representations
+(`representations/analyze.omg`):
+Copy-value stage summaries exchanged between `01_analyze/{00,01}`,
+`02_lower/00`, and `driver/driver.omg` without cross-stage imports.
+*/
+
+use {compiler_foundation}/pipeline_ir.omg as pir;
+
+public const ANALYZE_OK: u8                  = 0;
+public const ANALYZE_ERR_INPUT: u8           = 1;
+public const ANALYZE_ERR_UNRESOLVED_TYPE: u8 = 2;
+public const ANALYZE_ERR_SPEC_FAILED: u8     = 3;
+public const ANALYZE_ERR_LOWER_FAILED: u8    = 4;
+
+public data TypedBodySummary [copy] {
+    ok: bool;
+    err_code: u8;
+    typed_exprs: u32;
+    untyped_exprs: u32;
+    coercion_count: u32;
+}
+
+public data PreparedBodySummary [copy] {
+    ok: bool;
+    err_code: u8;
+    spec_id: |pir|::SpecId;
+    prepared_exprs: u32;
+    const_count: u32;
+}
+
+public data LoweredBodySummary [copy] {
+    ok: bool;
+    err_code: u8;
+    inst_count: u32;
+    dropped_frontend_tables: bool;
+}

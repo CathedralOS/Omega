@@ -5,7 +5,7 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use index.omg as index;
-use mono.omg as mono;
+use representations/mono.omg as mono;
 use lower.omg as lower;
 use check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
