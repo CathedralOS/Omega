@@ -933,6 +933,11 @@ fn validate_non_return_effects(
             | SelectedInstructionKind::PackedBitAndNotU32x4
             | SelectedInstructionKind::PackedBitXorU32x4
             | SelectedInstructionKind::PackedBitOrU32x4
+            | SelectedInstructionKind::PackedSubU8x16
+            | SelectedInstructionKind::PackedMinU8x16
+            | SelectedInstructionKind::PackedMaxU8x16
+            | SelectedInstructionKind::PackedCmpEqU32x4
+            | SelectedInstructionKind::PackedCmpGtI32x4
             | SelectedInstructionKind::PackedMulI32x4
             | SelectedInstructionKind::PackedSubI32x4
             | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
@@ -1551,6 +1556,11 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedBitAndNotU32x4
                 | SelectedInstructionKind::PackedBitXorU32x4
                 | SelectedInstructionKind::PackedBitOrU32x4
+                | SelectedInstructionKind::PackedSubU8x16
+                | SelectedInstructionKind::PackedMinU8x16
+                | SelectedInstructionKind::PackedMaxU8x16
+                | SelectedInstructionKind::PackedCmpEqU32x4
+                | SelectedInstructionKind::PackedCmpGtI32x4
                 | SelectedInstructionKind::PackedMulI32x4
                 | SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. }
                 | SelectedInstructionKind::PackedShiftLeftU32x4 { .. }

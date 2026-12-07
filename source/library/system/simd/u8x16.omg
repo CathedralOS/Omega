@@ -171,20 +171,8 @@ public machine wrapping_sub(
     left: @|simd|::Lanes<u8, 16>,
     right: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16> {
-    let ones_mask: [u8; 16] = [
-        255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
-        255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8
-    ];
-    let one: [u8; 16] = [
-        1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8,
-        1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8
-    ];
-    mutable inv: [u8; 16];
-    mutable neg: [u8; 16];
     mutable out: [u8; 16];
-    asm { vpxor inv, right.values, ones_mask }
-    asm { vpaddb neg, inv, one }
-    asm { vpaddb out, left.values, neg }
+    asm { vpsubb out, left.values, right.values }
     |simd|::Lanes { values: out }
 }
 
@@ -257,16 +245,18 @@ public machine min(
     left: @|simd|::Lanes<u8, 16>,
     right: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16> {
-    let m: |mask|::Mask<u8, 16> = cmp_lt(left, right);
-    |mask|::select_u8x16(@m, left, right)
+    mutable out: [u8; 16];
+    asm { vpminub out, left.values, right.values }
+    |simd|::Lanes { values: out }
 }
 
 public machine max(
     left: @|simd|::Lanes<u8, 16>,
     right: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16> {
-    let m: |mask|::Mask<u8, 16> = cmp_gt(left, right);
-    |mask|::select_u8x16(@m, left, right)
+    mutable out: [u8; 16];
+    asm { vpmaxub out, left.values, right.values }
+    |simd|::Lanes { values: out }
 }
 
 public machine swizzle_dyn(

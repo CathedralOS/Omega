@@ -154,14 +154,21 @@ public machine cmp_eq(
     left: @|simd|::Lanes<i32, 4>,
     right: @|simd|::Lanes<i32, 4>
 ) -> |mask|::Mask<u32, 4> {
-    |mask|::Mask {
-        lanes: [
-            bool_to_u32_mask(left.values[0] == right.values[0]),
-            bool_to_u32_mask(left.values[1] == right.values[1]),
-            bool_to_u32_mask(left.values[2] == right.values[2]),
-            bool_to_u32_mask(left.values[3] == right.values[3])
-        ]
-    }
+    let lu: [u32; 4] = [
+        |convert|::narrow_i32_to_u32_wrapping(left.values[0]),
+        |convert|::narrow_i32_to_u32_wrapping(left.values[1]),
+        |convert|::narrow_i32_to_u32_wrapping(left.values[2]),
+        |convert|::narrow_i32_to_u32_wrapping(left.values[3])
+    ];
+    let ru: [u32; 4] = [
+        |convert|::narrow_i32_to_u32_wrapping(right.values[0]),
+        |convert|::narrow_i32_to_u32_wrapping(right.values[1]),
+        |convert|::narrow_i32_to_u32_wrapping(right.values[2]),
+        |convert|::narrow_i32_to_u32_wrapping(right.values[3])
+    ];
+    mutable out: [u32; 4];
+    asm { vpcmpeqd out, lu, ru }
+    |mask|::Mask { lanes: out }
 }
 
 public machine cmp_ne(
@@ -176,12 +183,14 @@ public machine cmp_gt(
     left: @|simd|::Lanes<i32, 4>,
     right: @|simd|::Lanes<i32, 4>
 ) -> |mask|::Mask<u32, 4> {
+    mutable out: [i32; 4];
+    asm { vpcmpgtd out, left.values, right.values }
     |mask|::Mask {
         lanes: [
-            bool_to_u32_mask(left.values[0] > right.values[0]),
-            bool_to_u32_mask(left.values[1] > right.values[1]),
-            bool_to_u32_mask(left.values[2] > right.values[2]),
-            bool_to_u32_mask(left.values[3] > right.values[3])
+            |convert|::narrow_i32_to_u32_wrapping(out[0]),
+            |convert|::narrow_i32_to_u32_wrapping(out[1]),
+            |convert|::narrow_i32_to_u32_wrapping(out[2]),
+            |convert|::narrow_i32_to_u32_wrapping(out[3])
         ]
     }
 }

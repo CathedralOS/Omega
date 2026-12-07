@@ -3037,3 +3037,146 @@ public machine main() {
         "out-of-bounds u8x64::from_slice must be refused at compile time:\n{report}"
     );
 }
+
+#[test]
+fn hardware_sub_min_max_u8x16_and_cmp_32x4_match_psi_and_native() {
+    let source = r#"
+use {system}/arch/aarch64.omg as arm;
+use {system}/arch/x86_64.omg as x86;
+use {system}/simd/i32x4.omg as i32x4;
+use {system}/simd/mask.omg as mask;
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u32x4.omg as u32x4;
+use {system}/simd/u8x16.omg as u8x16;
+
+public machine main() crashes? Trap {
+    // 1. Direct chained u8x16 vpsubb + vpminub + vpmaxub (promotes to VEX/NEON reg forms)
+    // Exercises unsigned wraparound (0 - 1 = 255, 10 - 25 = 241) and unsigned 127 vs 128 boundary.
+    let a_bytes: [u8; 16] = [
+        0u8, 10u8, 127u8, 128u8, 255u8, 50u8, 200u8, 1u8,
+        42u8, 0u8, 250u8, 129u8, 16u8, 32u8, 64u8, 128u8
+    ];
+    let b_bytes: [u8; 16] = [
+        1u8, 25u8, 128u8, 127u8, 255u8, 10u8, 100u8, 2u8,
+        42u8, 255u8, 200u8, 128u8, 32u8, 16u8, 64u8, 127u8
+    ];
+    let va: |simd|::Lanes<u8, 16> = |u8x16|::load(@a_bytes);
+    let vb: |simd|::Lanes<u8, 16> = |u8x16|::load(@b_bytes);
+    let vsub: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_sub(@va, @vb);
+    let vmin: |simd|::Lanes<u8, 16> = |u8x16|::min(@va, @vb);
+    let vmax: |simd|::Lanes<u8, 16> = |u8x16|::max(@va, @vb);
+    // Clamp vsub into [vmin, vmax] so all three ops chain through vector registers.
+    let vclamped: |simd|::Lanes<u8, 16> = |u8x16|::min(@|u8x16|::max(@vsub, @vmin), @vmax);
+
+    let ok_u8: bool =
+        vsub.values[0] == 255u8
+        && vsub.values[1] == 241u8
+        && vsub.values[2] == 255u8
+        && vsub.values[3] == 1u8
+        && vsub.values[4] == 0u8
+        && vsub.values[5] == 40u8
+        && vmin.values[2] == 127u8
+        && vmin.values[3] == 127u8
+        && vmin.values[4] == 255u8
+        && vmin.values[9] == 0u8
+        && vmax.values[2] == 128u8
+        && vmax.values[3] == 128u8
+        && vmax.values[9] == 255u8
+        && vmax.values[15] == 128u8
+        && vclamped.values[0] == 1u8
+        && vclamped.values[5] == 40u8
+        && vclamped.values[6] == 100u8;
+
+    // 2. Hardware vpcmpeqd on u32x4 and vpcmpgtd + vpcmpeqd on i32x4
+    let u0: |simd|::Lanes<u32, 4> = |u32x4|::load(@[0u32, 7u32, 4294967295u32, 100u32]);
+    let u1: |simd|::Lanes<u32, 4> = |u32x4|::load(@[0u32, 8u32, 4294967295u32, 99u32]);
+    let eq_u32: |mask|::Mask<u32, 4> = |u32x4|::cmp_eq(@u0, @u1);
+    let eq_u32_bits: u64 = |mask|::to_bitmask_u32x4(@eq_u32);
+
+    let s0: |simd|::Lanes<i32, 4> = |i32x4|::load(@[-1i32, 0i32, -2147483648i32, 42i32]);
+    let s1: |simd|::Lanes<i32, 4> = |i32x4|::load(@[-2i32, 0i32, 2147483647i32, -5i32]);
+    let gt_i32: |mask|::Mask<u32, 4> = |i32x4|::cmp_gt(@s0, @s1);
+    let eq_i32: |mask|::Mask<u32, 4> = |i32x4|::cmp_eq(@s0, @s1);
+    // gt lanes 0 (-1 > -2) and 3 (42 > -5) => bitmask 1 + 8 = 9
+    // eq lane 1 (0 == 0) => bitmask 2
+    let gt_i32_bits: u64 = |mask|::to_bitmask_u32x4(@gt_i32);
+    let eq_i32_bits: u64 = |mask|::to_bitmask_u32x4(@eq_i32);
+
+    // 3. Per-architecture x86_64 & aarch64 wrappers backed by the same 5 hardware ops
+    let xa: |x86|::M128i = |x86|::mm_loadu_si128(@a_bytes[..], 0u64);
+    let xb: |x86|::M128i = |x86|::mm_loadu_si128(@b_bytes[..], 0u64);
+    let xsub: |x86|::M128i = |x86|::mm_sub_epi8(@xa, @xb);
+    let xmin: |x86|::M128i = |x86|::mm_min_epu8(@xa, @xb);
+    let xmax: |x86|::M128i = |x86|::mm_max_epu8(@xa, @xb);
+    let xi0: |x86|::M128i = |x86|::mm_setr_epi32(-1i32, 0i32, -2147483648i32, 42i32);
+    let xi1: |x86|::M128i = |x86|::mm_setr_epi32(-2i32, 0i32, 2147483647i32, -5i32);
+    let xeq32: |x86|::M128i = |x86|::mm_cmpeq_epi32(@xi0, @xi1);
+    let xgt32: |x86|::M128i = |x86|::mm_cmpgt_epi32(@xi0, @xi1);
+    let xlt32: |x86|::M128i = |x86|::mm_cmplt_epi32(@xi0, @xi1);
+
+    let aa: |arm|::Uint8x16 = |arm|::vld1q_u8(@a_bytes[..], 0u64);
+    let ab: |arm|::Uint8x16 = |arm|::vld1q_u8(@b_bytes[..], 0u64);
+    let asub: |arm|::Uint8x16 = |arm|::vsubq_u8(@aa, @ab);
+    let amin: |arm|::Uint8x16 = |arm|::vminq_u8(@aa, @ab);
+    let amax: |arm|::Uint8x16 = |arm|::vmaxq_u8(@aa, @ab);
+    let au0: |arm|::Uint32x4 = |arm|::Uint32x4 { lanes: [0u32, 7u32, 4294967295u32, 100u32] };
+    let au1: |arm|::Uint32x4 = |arm|::Uint32x4 { lanes: [0u32, 8u32, 4294967295u32, 99u32] };
+    let aeq32: |arm|::Uint32x4 = |arm|::vceqq_u32(@au0, @au1);
+    let as0: |arm|::Int32x4 = |arm|::Int32x4 { lanes: [-1i32, 0i32, -2147483648i32, 42i32] };
+    let as1: |arm|::Int32x4 = |arm|::Int32x4 { lanes: [-2i32, 0i32, 2147483647i32, -5i32] };
+    let agt32: |arm|::Uint32x4 = |arm|::vcgtq_s32(@as0, @as1);
+
+    let ok_arch: bool =
+        xsub.bytes[0] == 255u8
+        && xmin.bytes[2] == 127u8
+        && xmax.bytes[2] == 128u8
+        && |x86|::mm_movemask_epi8(@xeq32) == 240u32
+        && |x86|::mm_movemask_epi8(@xgt32) == 61455u32
+        && |x86|::mm_movemask_epi8(@xlt32) == 3840u32
+        && asub.lanes[0] == 255u8
+        && amin.lanes[2] == 127u8
+        && amax.lanes[2] == 128u8
+        && aeq32.lanes[0] == 4294967295u32
+        && aeq32.lanes[1] == 0u32
+        && aeq32.lanes[2] == 4294967295u32
+        && agt32.lanes[0] == 4294967295u32
+        && agt32.lanes[2] == 0u32
+        && agt32.lanes[3] == 4294967295u32;
+
+    let ok: bool =
+        ok_u8
+        && eq_u32_bits == 5u64
+        && gt_i32_bits == 9u64
+        && eq_i32_bits == 2u64
+        && ok_arch;
+
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}

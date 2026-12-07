@@ -64,6 +64,26 @@ pub enum Instruction {
         destination_xmm: u8,
         source_xmm: u8,
     },
+    SubBytes {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    MinBytesUnsigned {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    MaxBytesUnsigned {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    CompareEqualDoublewords {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    CompareGreaterDoublewordsSigned {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
     MoveMaskBytes {
         destination_gpr: u8,
         source_xmm: u8,
@@ -237,6 +257,31 @@ pub enum Instruction {
         right_xmm: u8,
     },
     Vpcmpgtb {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpsubb {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpminub {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpmaxub {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpcmpeqd {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpcmpgtd {
         destination_xmm: u8,
         left_xmm: u8,
         right_xmm: u8,
@@ -640,6 +685,31 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => reg_bin(1, 0x64, destination_xmm, left_xmm, right_xmm),
+            Self::Vpsubb {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xf8, destination_xmm, left_xmm, right_xmm),
+            Self::Vpminub {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xda, destination_xmm, left_xmm, right_xmm),
+            Self::Vpmaxub {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xde, destination_xmm, left_xmm, right_xmm),
+            Self::Vpcmpeqd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x76, destination_xmm, left_xmm, right_xmm),
+            Self::Vpcmpgtd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x66, destination_xmm, left_xmm, right_xmm),
             Self::Vpand {
                 destination_xmm,
                 left_xmm,
@@ -1415,6 +1485,46 @@ impl Instruction {
                     },
                     after_modrm,
                 ),
+                (1, 1, false, 0xf8) => (
+                    Self::Vpsubb {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xda) => (
+                    Self::Vpminub {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xde) => (
+                    Self::Vpmaxub {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x76) => (
+                    Self::Vpcmpeqd {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x66) => (
+                    Self::Vpcmpgtd {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
                 (1, 1, false, 0xdb) => (
                     Self::Vpand {
                         destination_xmm: reg,
@@ -1915,6 +2025,26 @@ impl Instruction {
                 destination_xmm,
                 source_xmm,
             } => (0x66, 0x64, destination_xmm, source_xmm, true, None),
+            Self::SubBytes {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0xf8, destination_xmm, source_xmm, true, None),
+            Self::MinBytesUnsigned {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0xda, destination_xmm, source_xmm, true, None),
+            Self::MaxBytesUnsigned {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0xde, destination_xmm, source_xmm, true, None),
+            Self::CompareEqualDoublewords {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0x76, destination_xmm, source_xmm, true, None),
+            Self::CompareGreaterDoublewordsSigned {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0x66, destination_xmm, source_xmm, true, None),
             Self::MoveMaskBytes {
                 destination_gpr,
                 source_xmm,
@@ -2165,6 +2295,41 @@ impl Instruction {
                 )),
                 0x64 => Some((
                     Self::CompareGreaterBytesSigned {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0xf8 => Some((
+                    Self::SubBytes {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0xda => Some((
+                    Self::MinBytesUnsigned {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0xde => Some((
+                    Self::MaxBytesUnsigned {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0x76 => Some((
+                    Self::CompareEqualDoublewords {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0x66 => Some((
+                    Self::CompareGreaterDoublewordsSigned {
                         destination_xmm: reg,
                         source_xmm: rm,
                     },
@@ -2939,6 +3104,51 @@ mod tests {
                         destination_xmm: r0,
                         left_xmm: r1,
                         right_xmm: (r0 + 5) & 15,
+                    },
+                    SubBytes {
+                        destination_xmm: r0,
+                        source_xmm: r1,
+                    },
+                    MinBytesUnsigned {
+                        destination_xmm: r0,
+                        source_xmm: r1,
+                    },
+                    MaxBytesUnsigned {
+                        destination_xmm: r0,
+                        source_xmm: r1,
+                    },
+                    CompareEqualDoublewords {
+                        destination_xmm: r0,
+                        source_xmm: r1,
+                    },
+                    CompareGreaterDoublewordsSigned {
+                        destination_xmm: r0,
+                        source_xmm: r1,
+                    },
+                    Vpsubb {
+                        destination_xmm: r0,
+                        left_xmm: r1,
+                        right_xmm: (r0 + 3) & 15,
+                    },
+                    Vpminub {
+                        destination_xmm: r0,
+                        left_xmm: r1,
+                        right_xmm: (r0 + 5) & 15,
+                    },
+                    Vpmaxub {
+                        destination_xmm: r0,
+                        left_xmm: r1,
+                        right_xmm: (r0 + 7) & 15,
+                    },
+                    Vpcmpeqd {
+                        destination_xmm: r0,
+                        left_xmm: r1,
+                        right_xmm: (r0 + 9) & 15,
+                    },
+                    Vpcmpgtd {
+                        destination_xmm: r0,
+                        left_xmm: r1,
+                        right_xmm: (r0 + 11) & 15,
                     },
                 ] {
                     let mut bytes = Vec::new();

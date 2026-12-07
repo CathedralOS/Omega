@@ -177,6 +177,16 @@ pub const X86_64_PACKED_INTERLEAVE3_U8X16_REGS_TO_MEM: Key = Key::instruction(10
 pub const X86_64_PACKED_DEINTERLEAVE4_U8X16_MEM_TO_REGS: Key = Key::instruction(1067);
 pub const X86_64_PACKED_INTERLEAVE4_U8X16_REGS_TO_MEM: Key = Key::instruction(1068);
 pub const X86_64_PACKED_INTERLEAVE4_U8X8_REGS_TO_MEM: Key = Key::instruction(1069);
+pub const X86_64_PACKED_SUB_U8X16: Key = Key::instruction(1070);
+pub const X86_64_PACKED_MIN_U8X16: Key = Key::instruction(1071);
+pub const X86_64_PACKED_MAX_U8X16: Key = Key::instruction(1072);
+pub const X86_64_PACKED_CMPEQ_U32X4: Key = Key::instruction(1073);
+pub const X86_64_PACKED_CMPGT_I32X4: Key = Key::instruction(1074);
+pub const X86_64_PACKED_SUB_U8X16_REG: Key = Key::instruction(1075);
+pub const X86_64_PACKED_MIN_U8X16_REG: Key = Key::instruction(1076);
+pub const X86_64_PACKED_MAX_U8X16_REG: Key = Key::instruction(1077);
+pub const X86_64_PACKED_CMPEQ_U32X4_REG: Key = Key::instruction(1078);
+pub const X86_64_PACKED_CMPGT_I32X4_REG: Key = Key::instruction(1079);
 pub const X86_64_PACKED_BIT_XOR_U32X4: Key = Key::instruction(980);
 pub const X86_64_PACKED_BIT_OR_U32X4: Key = Key::instruction(981);
 pub const X86_64_PACKED_SHIFT_LEFT_U32X4_REG: Key = Key::instruction(982);
@@ -302,7 +312,7 @@ pub const X86_64_COMPARE_I64_IMMEDIATE: Key = Key::instruction(10);
 
 pub const X86_64_JUMP: Key = Key::instruction(9);
 
-pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 248] = [
+pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 258] = [
     X86_64_PACKED_CLMUL_XOR_U64X2_REG,
     X86_64_PACKED_CONCAT_U8X8_REG,
     X86_64_PACKED_BIT_SELECT_I16X8_REG,
@@ -439,6 +449,16 @@ pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 248] = [
     X86_64_PACKED_ADD_U32X4,
     X86_64_PACKED_ADD_U32X4_REG,
     X86_64_PACKED_COPY_128_REG,
+    X86_64_PACKED_SUB_U8X16,
+    X86_64_PACKED_MIN_U8X16,
+    X86_64_PACKED_MAX_U8X16,
+    X86_64_PACKED_CMPEQ_U32X4,
+    X86_64_PACKED_CMPGT_I32X4,
+    X86_64_PACKED_SUB_U8X16_REG,
+    X86_64_PACKED_MIN_U8X16_REG,
+    X86_64_PACKED_MAX_U8X16_REG,
+    X86_64_PACKED_CMPEQ_U32X4_REG,
+    X86_64_PACKED_CMPGT_I32X4_REG,
     X86_64_SYSTEM_V_CALL,
     X86_64_MICROSOFT_CALL,
     X86_64_SYSTEM_V_RETURN,

@@ -87,6 +87,11 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedBitAndNotU32x4
             | Kind::PackedBitXorU32x4
             | Kind::PackedBitOrU32x4
+            | Kind::PackedSubU8x16
+            | Kind::PackedMinU8x16
+            | Kind::PackedMaxU8x16
+            | Kind::PackedCmpEqU32x4
+            | Kind::PackedCmpGtI32x4
             | Kind::PackedLoad128 { .. }
             | Kind::PackedStore128 { .. }
             | Kind::PackedLoad64ZeroExtend { .. }
@@ -147,6 +152,11 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedBitAndNotU32x4Reg
             | Kind::PackedBitXorU32x4Reg
             | Kind::PackedBitOrU32x4Reg
+            | Kind::PackedSubU8x16Reg
+            | Kind::PackedMinU8x16Reg
+            | Kind::PackedMaxU8x16Reg
+            | Kind::PackedCmpEqU32x4Reg
+            | Kind::PackedCmpGtI32x4Reg
             | Kind::PackedMulAddI32x4Reg
             | Kind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
             | Kind::PackedCopy128Reg
@@ -349,7 +359,12 @@ fn encode(
         | Kind::PackedBitAndU32x4
         | Kind::PackedBitAndNotU32x4
         | Kind::PackedBitXorU32x4
-        | Kind::PackedBitOrU32x4 => {
+        | Kind::PackedBitOrU32x4
+        | Kind::PackedSubU8x16
+        | Kind::PackedMinU8x16
+        | Kind::PackedMaxU8x16
+        | Kind::PackedCmpEqU32x4
+        | Kind::PackedCmpGtI32x4 => {
             let (family, op) = match kind {
                 Kind::PackedAddU8x16 => (Fam::PackedAddU8x16, 0x4e21_8400_u32),
                 Kind::PackedAddI16x8 => (Fam::PackedAddI16x8, 0x4e61_8400_u32),
@@ -377,6 +392,11 @@ fn encode(
                 Kind::PackedBitOrU32x4 => (Fam::PackedBitOrU32x4, 0x4ea1_1c00_u32),
                 Kind::PackedMulI32x4 => (Fam::PackedMulI32x4, 0x4ea1_9c00_u32),
                 Kind::PackedSubI32x4 => (Fam::PackedSubI32x4, 0x6ea1_8400_u32),
+                Kind::PackedSubU8x16 => (Fam::PackedSubU8x16, 0x6e21_8400_u32),
+                Kind::PackedMinU8x16 => (Fam::PackedMinU8x16, 0x6e21_6c00_u32),
+                Kind::PackedMaxU8x16 => (Fam::PackedMaxU8x16, 0x6e21_6400_u32),
+                Kind::PackedCmpEqU32x4 => (Fam::PackedCmpEqU32x4, 0x6ea1_8c00_u32),
+                Kind::PackedCmpGtI32x4 => (Fam::PackedCmpGtI32x4, 0x4ea1_3400_u32),
                 _ => unreachable!(),
             };
             check_alt(physical, alternative, family)?;
@@ -1485,7 +1505,12 @@ fn encode(
         | Kind::PackedBitAndU32x4Reg
         | Kind::PackedBitAndNotU32x4Reg
         | Kind::PackedBitXorU32x4Reg
-        | Kind::PackedBitOrU32x4Reg => {
+        | Kind::PackedBitOrU32x4Reg
+        | Kind::PackedSubU8x16Reg
+        | Kind::PackedMinU8x16Reg
+        | Kind::PackedMaxU8x16Reg
+        | Kind::PackedCmpEqU32x4Reg
+        | Kind::PackedCmpGtI32x4Reg => {
             let family = match kind {
                 Kind::PackedAddI16x8Reg => Fam::PackedAddI16x8Reg,
                 Kind::PackedSubI16x8Reg => Fam::PackedSubI16x8Reg,
@@ -1511,6 +1536,11 @@ fn encode(
                 Kind::PackedBitOrU32x4Reg => Fam::PackedBitOrU32x4Reg,
                 Kind::PackedMulI32x4Reg => Fam::PackedMulI32x4Reg,
                 Kind::PackedSubI32x4Reg => Fam::PackedSubI32x4Reg,
+                Kind::PackedSubU8x16Reg => Fam::PackedSubU8x16Reg,
+                Kind::PackedMinU8x16Reg => Fam::PackedMinU8x16Reg,
+                Kind::PackedMaxU8x16Reg => Fam::PackedMaxU8x16Reg,
+                Kind::PackedCmpEqU32x4Reg => Fam::PackedCmpEqU32x4Reg,
+                Kind::PackedCmpGtI32x4Reg => Fam::PackedCmpGtI32x4Reg,
                 _ => Fam::PackedBitAndNotI16x8Reg,
             };
             check_alt(physical, alternative, family)?;
@@ -1549,6 +1579,11 @@ fn encode(
                 Kind::PackedBitOrU32x4Reg => neon_rrr(0x4ea0_1c00, d, l, r),
                 Kind::PackedMulI32x4Reg => neon_rrr(0x4ea0_9c00, d, l, r),
                 Kind::PackedSubI32x4Reg => neon_rrr(0x6ea0_8400, d, l, r),
+                Kind::PackedSubU8x16Reg => neon_rrr(0x6e20_8400, d, l, r),
+                Kind::PackedMinU8x16Reg => neon_rrr(0x6e20_6c00, d, l, r),
+                Kind::PackedMaxU8x16Reg => neon_rrr(0x6e20_6400, d, l, r),
+                Kind::PackedCmpEqU32x4Reg => neon_rrr(0x6ea0_8c00, d, l, r),
+                Kind::PackedCmpGtI32x4Reg => neon_rrr(0x4ea0_3400, d, l, r),
                 _ => unreachable!(),
             };
             Ok(make_encoded(

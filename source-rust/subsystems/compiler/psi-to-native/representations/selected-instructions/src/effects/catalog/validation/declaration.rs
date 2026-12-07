@@ -183,6 +183,11 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedBitAndNotU32x4
         | MachineSemanticKind::PackedBitXorU32x4
         | MachineSemanticKind::PackedBitOrU32x4
+        | MachineSemanticKind::PackedSubU8x16
+        | MachineSemanticKind::PackedMinU8x16
+        | MachineSemanticKind::PackedMaxU8x16
+        | MachineSemanticKind::PackedCmpEqU32x4
+        | MachineSemanticKind::PackedCmpGtI32x4
         | MachineSemanticKind::PackedMulI32x4
         | MachineSemanticKind::PackedSubI32x4
         | MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating
@@ -360,6 +365,11 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedBitAndNotU32x4
         | MachineSemanticKind::PackedBitXorU32x4
         | MachineSemanticKind::PackedBitOrU32x4
+        | MachineSemanticKind::PackedSubU8x16
+        | MachineSemanticKind::PackedMinU8x16
+        | MachineSemanticKind::PackedMaxU8x16
+        | MachineSemanticKind::PackedCmpEqU32x4
+        | MachineSemanticKind::PackedCmpGtI32x4
         | MachineSemanticKind::PackedMulI32x4
         | MachineSemanticKind::PackedShiftRightArithmeticI32x4
         | MachineSemanticKind::PackedShiftLeftU32x4

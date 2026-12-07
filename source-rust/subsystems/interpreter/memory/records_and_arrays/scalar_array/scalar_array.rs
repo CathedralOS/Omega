@@ -537,7 +537,8 @@ impl TerminalExecution<'_> {
             root,
             &source.path,
         )?;
-        let Some(semantic_vocabulary::ScalarType::Integer(integer)) = valid_type(source_type) else {
+        let Some(semantic_vocabulary::ScalarType::Integer(integer)) = valid_type(source_type)
+        else {
             return Err(malformed());
         };
         let snapshot = self.scalar_array_snapshot(source, source_type)?;
@@ -962,8 +963,7 @@ impl TerminalExecution<'_> {
                         while k + 8 <= count {
                             for j in 0..4 {
                                 for i in 0..8 {
-                                    acc[j][i] =
-                                        va[k + i].mul_add(vb[m0 + j + k + i], acc[j][i]);
+                                    acc[j][i] = va[k + i].mul_add(vb[m0 + j + k + i], acc[j][i]);
                                 }
                             }
                             k += 8;
@@ -1039,7 +1039,11 @@ impl TerminalExecution<'_> {
                 | PackedIntegerBinaryOperation::UnpackLowDoublewordsU32x4
                 | PackedIntegerBinaryOperation::UnpackHighDoublewordsU32x4
                 | PackedIntegerBinaryOperation::UnpackLowQuadwordsU32x4
-                | PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4),
+                | PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4
+                | PackedIntegerBinaryOperation::WrappingSubU8x16
+                | PackedIntegerBinaryOperation::MinU8x16
+                | PackedIntegerBinaryOperation::MaxU8x16
+                | PackedIntegerBinaryOperation::CmpEqU32x4),
             left,
             right,
         } = &operation.kind
@@ -1189,6 +1193,40 @@ impl TerminalExecution<'_> {
                         u64::from(r[3] as u32),
                     ]
                 }
+                PackedIntegerBinaryOperation::WrappingSubU8x16 => {
+                    let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
+                    (0..16)
+                        .map(|i| u64::from((l[i] as u8).wrapping_sub(r[i] as u8)))
+                        .collect()
+                }
+                PackedIntegerBinaryOperation::MinU8x16 => {
+                    let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
+                    (0..16)
+                        .map(|i| u64::from((l[i] as u8).min(r[i] as u8)))
+                        .collect()
+                }
+                PackedIntegerBinaryOperation::MaxU8x16 => {
+                    let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
+                    (0..16)
+                        .map(|i| u64::from((l[i] as u8).max(r[i] as u8)))
+                        .collect()
+                }
+                PackedIntegerBinaryOperation::CmpEqU32x4 => {
+                    let l: [u64; 4] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 4] = self.packed_input_u64_lanes(right, input_check)?;
+                    (0..4)
+                        .map(|i| {
+                            if (l[i] as u32) == (r[i] as u32) {
+                                u64::from(u32::MAX)
+                            } else {
+                                0
+                            }
+                        })
+                        .collect()
+                }
                 PackedIntegerBinaryOperation::ShuffleBytesU8x16 => {
                     let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
                     let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
@@ -1237,7 +1275,8 @@ impl TerminalExecution<'_> {
             operation:
                 op @ (PackedIntegerBinaryOperation::WrappingAddI32x4
                 | PackedIntegerBinaryOperation::WrappingMulI32x4
-                | PackedIntegerBinaryOperation::WrappingSubI32x4),
+                | PackedIntegerBinaryOperation::WrappingSubI32x4
+                | PackedIntegerBinaryOperation::CmpGtI32x4),
             left,
             right,
         } = &operation.kind
@@ -1262,6 +1301,13 @@ impl TerminalExecution<'_> {
                     PackedIntegerBinaryOperation::WrappingAddI32x4 => lv.wrapping_add(rv),
                     PackedIntegerBinaryOperation::WrappingMulI32x4 => lv.wrapping_mul(rv),
                     PackedIntegerBinaryOperation::WrappingSubI32x4 => lv.wrapping_sub(rv),
+                    PackedIntegerBinaryOperation::CmpGtI32x4 => {
+                        if lv > rv {
+                            -1
+                        } else {
+                            0
+                        }
+                    }
                     _ => unreachable!(),
                 };
                 Ok(TerminalScalarValue::Integer {
@@ -1901,6 +1947,11 @@ fn packed_binary_lanes(
         | UnpackHighDoublewordsU32x4
         | UnpackLowQuadwordsU32x4
         | UnpackHighQuadwordsU32x4
+        | WrappingSubU8x16
+        | MinU8x16
+        | MaxU8x16
+        | CmpEqU32x4
+        | CmpGtI32x4
         | WrappingAddI32x4
         | WrappingMulI32x4
         | WrappingSubI32x4

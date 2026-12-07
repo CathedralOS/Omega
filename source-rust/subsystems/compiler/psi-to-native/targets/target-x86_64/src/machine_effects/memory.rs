@@ -42,6 +42,11 @@ macro_rules! declared_semantics {
             | Semantic::PackedBitAndNotU32x4
             | Semantic::PackedBitXorU32x4
             | Semantic::PackedBitOrU32x4
+            | Semantic::PackedSubU8x16
+            | Semantic::PackedMinU8x16
+            | Semantic::PackedMaxU8x16
+            | Semantic::PackedCmpEqU32x4
+            | Semantic::PackedCmpGtI32x4
             | Semantic::PackedSubF32x4
             | Semantic::PackedMulF32x4
             | Semantic::PackedFmaF32x4
@@ -165,6 +170,11 @@ pub(super) fn declaration(
         | Semantic::PackedBitAndNotU32x4
         | Semantic::PackedBitXorU32x4
         | Semantic::PackedBitOrU32x4
+        | Semantic::PackedSubU8x16
+        | Semantic::PackedMinU8x16
+        | Semantic::PackedMaxU8x16
+        | Semantic::PackedCmpEqU32x4
+        | Semantic::PackedCmpGtI32x4
         | Semantic::PackedSubF32x4
         | Semantic::PackedMulF32x4
         | Semantic::PackedAbsDiffI16x8

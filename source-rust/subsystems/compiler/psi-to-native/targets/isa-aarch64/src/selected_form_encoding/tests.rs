@@ -1098,6 +1098,66 @@ fn u8x16_byte_compare_bit_and_movemask_neon_words_match_golden() {
             &["q1", "q2", "q0"],
             &[0x4e22_1c20],
         ),
+        (
+            Kind::PackedSubU8x16,
+            Fam::PackedSubU8x16,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x6e21_8400, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedMinU8x16,
+            Fam::PackedMinU8x16,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x6e21_6c00, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedMaxU8x16,
+            Fam::PackedMaxU8x16,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x6e21_6400, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedCmpEqU32x4,
+            Fam::PackedCmpEqU32x4,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x6ea1_8c00, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedCmpGtI32x4,
+            Fam::PackedCmpGtI32x4,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x4ea1_3400, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedSubU8x16Reg,
+            Fam::PackedSubU8x16Reg,
+            &["q1", "q2", "q0"],
+            &[0x6e22_8420],
+        ),
+        (
+            Kind::PackedMinU8x16Reg,
+            Fam::PackedMinU8x16Reg,
+            &["q1", "q2", "q0"],
+            &[0x6e22_6c20],
+        ),
+        (
+            Kind::PackedMaxU8x16Reg,
+            Fam::PackedMaxU8x16Reg,
+            &["q1", "q2", "q0"],
+            &[0x6e22_6420],
+        ),
+        (
+            Kind::PackedCmpEqU32x4Reg,
+            Fam::PackedCmpEqU32x4Reg,
+            &["q1", "q2", "q0"],
+            &[0x6ea2_8c20],
+        ),
+        (
+            Kind::PackedCmpGtI32x4Reg,
+            Fam::PackedCmpGtI32x4Reg,
+            &["q1", "q2", "q0"],
+            &[0x4ea2_3420],
+        ),
     ];
     for &(kind, family, names, expected_words) in cases {
         let ops = vs(p, names);
