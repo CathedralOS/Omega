@@ -595,6 +595,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     self.cast_after_carrier = 0;
     self.cast_domain_start = 0;
     self.cast_domain_end = 0;
+    self.cast_domain_application = -1;
     self.cast_end = 0;
     self.struct_literal_frame_count = 0;
     self.pending_struct_field_count = 0;
@@ -685,6 +686,7 @@ data OmegaApplicationOwner {
     case Reach(index: i32);
     case DomainConstraint;
     case DomainDeclaration;
+    case CastDomain;
 }
 
 // Both productions use the same token and type grammar. A speculative type
@@ -4764,6 +4766,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.cast_type_reference = 0;
         self.cast_domain_start = 0;
         self.cast_domain_end = 0;
+        self.cast_domain_application = -1;
         self.type_consumer = OmegaTypeConsumer::Cast;
         transition true { true -> begin_type() }
     }
@@ -13438,6 +13441,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine begin_domain_cast(kind: OmegaCastKind) {
         self.cast_kind = kind;
         self.cast_type_reference = 0;
+        self.cast_domain_application = -1;
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(81) }
     }
@@ -14035,7 +14039,10 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     // Whole-type domain casts (`as T in D`) are retired. Qualified carrier
     // targets remain an explicit parser coverage boundary.
     machine cast_type_suffix_identifier() {
-        transition true { true -> incomplete_root() }
+        transition self.type_has_reference {
+            1 -> ordinary_type_suffix_identifier_dispatch()
+            _ -> incomplete_root()
+        }
     }
 
     machine begin_type_domain() {
@@ -14139,7 +14146,14 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             OmegaApplicationOwner::DomainConstraint -> constraint_application(trial.type_root, trial.type_end)
             OmegaApplicationOwner::Reach{index} -> reach_application(index, trial.type_root, trial.type_end)
             OmegaApplicationOwner::DomainDeclaration -> declared_application(trial.type_root)
+            OmegaApplicationOwner::CastDomain -> cast_domain_application_done(trial.type_root, trial.type_end)
         }
+    }
+    machine cast_domain_application_done(root: i32, end: i32) {
+        self.cast_domain_application = root;
+        self.cast_domain_end = end;
+        self.cast_end = end;
+        transition true { true -> cast_end_token() }
     }
     machine constraint_application(root: i32, end: i32) {
         self.type_end = end;
@@ -14228,7 +14242,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> type_consumer_punctuation()
             OmegaTokenKind::Identifier -> machine_return_clause_suffix()
-            OmegaTokenKind::Keyword -> incomplete_root()
+            OmegaTokenKind::Keyword -> type_end_keyword()
             _ -> type_end_failure(
                 self.scan.token_start,
                 self.scan.token_end
@@ -14459,11 +14473,18 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.cast_after_carrier = 1;
         self.cast_kind = OmegaCastKind::Carrier;
         self.cast_type_reference = 0;
+        self.cast_domain_application = -1;
         transition self.scan.punctuation {
-            OmegaPunctuationKind::Plus -> retain_cast_after_end(0)
+            OmegaPunctuationKind::Plus -> cast_carrier_plus()
             OmegaPunctuationKind::Minus -> incomplete_root()
             OmegaPunctuationKind::Equal -> incomplete_root()
             _ -> cast_expression_end(0)
+        }
+    }
+    machine cast_carrier_plus() {
+        transition self.type_has_reference {
+            0 -> retain_cast_after_end(0)
+            _ -> incomplete_root()
         }
     }
     machine cast_expression_end(after_domain: i32) {
@@ -14561,9 +14582,16 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine cast_domain_tail() {
         transition self.scan.punctuation {
             OmegaPunctuationKind::ColonColon -> next_cast_domain_member()
+            OmegaPunctuationKind::Less -> cast_domain_application_or_end()
             OmegaPunctuationKind::Plus -> retain_cast_expression()
             OmegaPunctuationKind::Minus -> finish_domain_only_entry()
             OmegaPunctuationKind::Equal -> finish_domain_only_entry()
+            _ -> cast_expression_end(1)
+        }
+    }
+    machine cast_domain_application_or_end() {
+        transition self.cast_domain_application < 0 {
+            true -> parse_named_application(self.cast_domain_start, OmegaApplicationOwner::CastDomain)
             _ -> cast_expression_end(1)
         }
     }
@@ -14614,6 +14642,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             self.cast_domain_start;
         self.cast_expressions[self.cast_expression_count].domain.end =
             self.cast_domain_end;
+        self.cast_expressions[self.cast_expression_count].domain_application =
+            self.cast_domain_application;
         self.cast_expressions[self.cast_expression_count].start = self.cast_start;
         self.cast_expressions[self.cast_expression_count].end = self.cast_end;
         self.expression_result = self.expression_count;

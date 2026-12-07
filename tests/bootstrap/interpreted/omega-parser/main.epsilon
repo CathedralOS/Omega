@@ -838,6 +838,7 @@ machine Main::main(@mutable self) {
     self.check_acknowledged_transition_calls();
     self.check_generic_satisfies_clauses();
     self.check_specialized_struct_literals();
+    self.check_recast_and_generic_domain_casts();
     self.parser.parse_view("machine p(){machine self(){}}");
     self.check_syntax_refused(20, 24);
     self.parser.parse_view("machine p(){machine 7(){}}");
@@ -3550,6 +3551,54 @@ machine Main::check_specialized_struct_literal(
     assert literal.field_count == expected_fields;
     self.check_span(source, self.parser.members[literal.first_type_member], expected_name);
     transition self.parser.type_references[literal.owner_type].kind {
+        OmegaTypeReferenceKind::Applied -> return
+        _ -> self.console.exit_process(1)
+    }
+}
+
+machine Main::check_recast_and_generic_domain_casts(@mutable self) {
+    let source: @[u8] = "machine f(s: @Extent, r: Run<P, T>) { let a: @Extent = s as @|extent|::Extent in |extent|::Extent::Granted; let b: Run<P, T> = r as +Run::Live<P, T> -|extent|::Extent::Resident<P, T>; }";
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.cast_expression_count == 3;
+    self.check_recast_constrained_target(0);
+    self.check_generic_cast_domain(source, 1, 1, "Run::Live<P, T>");
+    self.check_generic_cast_domain(source, 2, 1, "|extent|::Extent::Resident<P, T>");
+
+    self.parser.parse_view("machine p() { x = value as @u8 +Trapping; }");
+    self.check_refused();
+    self.parser.parse_view("machine p() { x = value as +Run::Live<P; }");
+    self.check_refused();
+}
+
+machine Main::check_recast_constrained_target(@mutable self, index: i32) {
+    let cast: OmegaCastExpressionSyntax = self.parser.cast_expressions[index];
+    assert cast.domain_application == -1;
+    let target: OmegaTypeReferenceSyntax = self.parser.type_references[cast.target_type];
+    transition target.kind {
+        OmegaTypeReferenceKind::Reference -> check_referent(target.payload0)
+        _ -> self.console.exit_process(1)
+    }
+    machine check_referent(referent: i32) {
+        transition self.parser.type_references[referent].kind {
+            OmegaTypeReferenceKind::Constrained -> return
+            _ -> self.console.exit_process(1)
+        }
+    }
+}
+
+machine Main::check_generic_cast_domain(
+    @mutable self,
+    source: @[u8],
+    index: i32,
+    expected_first_entry: i32,
+    expected_domain: @[u8]
+) {
+    let cast: OmegaCastExpressionSyntax = self.parser.cast_expressions[index];
+    assert cast.first_entry == expected_first_entry;
+    assert cast.domain_application >= 0;
+    self.check_span(source, cast.domain, expected_domain);
+    transition self.parser.type_references[cast.domain_application].kind {
         OmegaTypeReferenceKind::Applied -> return
         _ -> self.console.exit_process(1)
     }

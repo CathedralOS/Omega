@@ -855,6 +855,7 @@ data OmegaCastExpressionSyntax {
     value: i32;
     target_type: i32;
     domain: OmegaRelativeSpan;
+    domain_application: i32;
     start: i32;
     end: i32;
 }
@@ -1879,6 +1880,7 @@ data OmegaParser {
     cast_after_carrier: i32;
     cast_domain_start: i32;
     cast_domain_end: i32;
+    cast_domain_application: i32;
     cast_end: i32;
     struct_literal_consumer: OmegaExpressionConsumer;
     struct_literal_first_type_member: i32;
