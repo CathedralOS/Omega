@@ -5,8 +5,9 @@ use crate::{
     CheckedIntegerCastChain, CheckedIntegerCorrelatedForbiddenRoots,
     IntegerAffineBoundConversionError, IntegerAffineWitness, IntegerCastBoundConversionError,
     IntegerCorrelatedForbiddenRootWitness, check_integer_affine_bound_conversion,
-    check_integer_affine_witness, check_integer_cast_bound_conversion,
-    check_integer_cast_chain_witness, check_integer_correlated_forbidden_root_conversion,
+    check_integer_affine_witness, check_integer_affine_witness_with_premise,
+    check_integer_cast_bound_conversion, check_integer_cast_chain_witness,
+    check_integer_correlated_forbidden_root_conversion,
     check_integer_correlated_forbidden_root_witness, integer_affine_truth_bounds,
     integer_cast_truth_bounds, map_integer_affine_bound,
 };
@@ -21,8 +22,13 @@ pub(crate) fn affine_bound_relation(
     witness: &IntegerAffineWitness,
     conclusion: &Proposition,
 ) -> Result<(AcceptedProofRule, Vec<usize>), ProofError> {
-    let form = check_integer_affine_witness(context, semantic_axioms, witness)
-        .map_err(ProofError::IntegerAffineWitness)?;
+    let form = check_integer_affine_witness_with_premise(
+        context,
+        semantic_axioms,
+        witness,
+        Some(root_bound),
+    )
+    .map_err(ProofError::IntegerAffineWitness)?;
     let rule = if form.is_remainder_within_dividend() {
         AcceptedProofRule::IntegerRemainderWithinDividend
     } else if form.is_quotient_at_most_dividend() {
