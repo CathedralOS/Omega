@@ -6,6 +6,7 @@ use crate::storage::synchronization::sync_model::{
 
 pub(super) struct ObservedSpinState {
     observed_atomics: Option<Vec<LockSubject>>,
+    cycle_wait_atomics: Option<Vec<LockSubject>>,
     callee_interrupt_wait_subjects: Option<Vec<LockSubject>>,
     callee_interrupt_wait_predicates: Vec<(LockSubject, ValuePredicate)>,
     has_callee_interrupt_wait: bool,
@@ -16,6 +17,7 @@ impl ObservedSpinState {
     fn new() -> Self {
         Self {
             observed_atomics: Some(Vec::new()),
+            cycle_wait_atomics: Some(Vec::new()),
             callee_interrupt_wait_subjects: Some(Vec::new()),
             callee_interrupt_wait_predicates: Vec::new(),
             has_callee_interrupt_wait: false,
@@ -72,6 +74,24 @@ impl ObservedSpinState {
 
     fn mark_unknown_observation(&mut self) {
         self.observed_atomics = None;
+    }
+
+    fn merge_cycle_wait_atomics(
+        &mut self,
+        callee_subjects: Option<&[LockSubject]>,
+        actuals: &[StructuralArgument],
+        places: &Facts<PlaceId, LockBinding>,
+    ) {
+        Self::merge_subjects(
+            &mut self.cycle_wait_atomics,
+            callee_subjects,
+            actuals,
+            places,
+        );
+    }
+
+    fn mark_unknown_cycle_wait_observation(&mut self) {
+        self.cycle_wait_atomics = None;
     }
 
     fn mark_non_interrupt_unresolved(&mut self) {
@@ -791,9 +811,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                         &mut async_backed,
                                     );
                                 }
-                                propagate_cycle_wait_formals(
+                                if propagate_cycle_wait_formals(
                                     &callee.summary.cycle_wait_formals,
-                                    callee.summary.observed_atomics.as_deref(),
+                                    callee.summary.cycle_wait_atomics.as_deref(),
                                     call.structural_arguments,
                                     &places,
                                     machine.id,
@@ -802,7 +822,13 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                     &path_writes,
                                     &mut cycle_wait_formals,
                                     &mut unresolved_binding,
-                                );
+                                ) {
+                                    spin_state.merge_cycle_wait_atomics(
+                                        callee.summary.cycle_wait_atomics.as_deref(),
+                                        call.structural_arguments,
+                                        &places,
+                                    );
+                                }
                                 if !callee.prepared_workers.is_empty() {
                                     let caller_args: Vec<Option<LockBinding>> = call
                                         .structural_arguments
@@ -1869,9 +1895,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         );
                         let had_unresolved = unresolved_binding.is_some();
                         let prev_waits = cycle_wait_formals.len();
-                        propagate_cycle_wait_formals(
+                        if propagate_cycle_wait_formals(
                             &callee_body.summary.cycle_wait_formals,
-                            callee_body.summary.observed_atomics.as_deref(),
+                            callee_body.summary.cycle_wait_atomics.as_deref(),
                             structural_arguments,
                             &places,
                             machine.id,
@@ -1880,7 +1906,13 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             &path_writes,
                             &mut cycle_wait_formals,
                             &mut unresolved_binding,
-                        );
+                        ) {
+                            spin_state.merge_cycle_wait_atomics(
+                                callee_body.summary.cycle_wait_atomics.as_deref(),
+                                structural_arguments,
+                                &places,
+                            );
+                        }
                         if (!had_unresolved && unresolved_binding.is_some())
                             || cycle_wait_formals.len() > prev_waits
                         {
@@ -2324,6 +2356,21 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             None
         };
 
+        let mut cycle_wait_atomics = spin_state.cycle_wait_atomics;
+        if own_shared_cycle {
+            match (&mut cycle_wait_atomics, &spin_state.observed_atomics) {
+                (_, None) => cycle_wait_atomics = None,
+                (Some(dest), Some(obs)) => {
+                    for subj in obs {
+                        if !dest.contains(subj) {
+                            dest.push(subj.clone());
+                        }
+                    }
+                }
+                (None, Some(_)) => {}
+            }
+        }
+
         Some(BodyAnalysis {
             summary: LockOrderSummary {
                 acquires: formal_acquires,
@@ -2348,6 +2395,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 observed_atomics: spin_state.observed_atomics,
                 interrupt_wait_subjects,
                 cycle_wait_formals,
+                cycle_wait_atomics,
                 spawns_async_workers_on: formal_async_spawns,
                 guaranteed_writes: formal_guaranteed_writes,
                 guaranteed_write_effects: formal_guaranteed_write_effects,
@@ -2468,19 +2516,36 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         spin_state.mark_non_interrupt_unresolved();
                     }
                 }
-                // Strict Must filter: an asynchronous callback mutation only
-                // backs a caller's wait when every normal return path of the
-                // callback guarantees the write (`guaranteed_writes`) OR the
-                // write occurs in the callback's unconditional, non-crashing
-                // entry prefix (`blocked_on.is_none()`).
+                // Strict Must filter for pre-wait / unconditional writes, plus
+                // post-wait writes guarded by non-empty blocking wait cells:
+                // - Unconditional entry prefix (`blocked_on.is_none()`) is
+                //   always admitted.
+                // - A mutation proved on every normal return path of the
+                //   callback (`guaranteed_writes`) is promoted to unconditional
+                //   (`blocked_on = None`) even when it follows a multi-arm
+                //   branch that writes on every arm.
+                // - A post-wait mutation (`blocked_on == Some(waits)` with
+                //   `!waits.is_empty()`) remains gated by
+                //   `sync_model::async_entry_is_enabled`, requiring every wait
+                //   cell in `waits` to be discharged by exact `must_equal`.
+                // - Conditional / post-trap mutations with empty wait sets
+                //   (`blocked_on == Some([])` and not in `guaranteed_writes`)
+                //   are rejected.
                 let must_mutations: Vec<_> = mutations
                     .into_iter()
-                    .filter(|m| {
+                    .filter_map(|mut m| {
                         let subj = LockSubject {
                             parameter: m.callback_param,
                             path: m.path.clone(),
                         };
-                        cb_body.summary.guaranteed_writes.contains(&subj) || m.blocked_on.is_none()
+                        if cb_body.summary.guaranteed_writes.contains(&subj) {
+                            m.blocked_on = None;
+                            Some(m)
+                        } else if m.blocked_on.as_ref().is_none_or(|waits| !waits.is_empty()) {
+                            Some(m)
+                        } else {
+                            None
+                        }
                     })
                     .collect();
                 record_async_worker_mutations(
@@ -2649,9 +2714,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     );
                     let had_unresolved = unresolved_binding.is_some();
                     let prev_waits = cycle_wait_formals.len();
-                    propagate_cycle_wait_formals(
+                    if propagate_cycle_wait_formals(
                         &callee.summary.cycle_wait_formals,
-                        callee.summary.observed_atomics.as_deref(),
+                        callee.summary.cycle_wait_atomics.as_deref(),
                         call.structural_arguments,
                         places,
                         machine.id,
@@ -2660,7 +2725,13 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         path_writes,
                         cycle_wait_formals,
                         unresolved_binding,
-                    );
+                    ) {
+                        spin_state.merge_cycle_wait_atomics(
+                            callee.summary.cycle_wait_atomics.as_deref(),
+                            call.structural_arguments,
+                            places,
+                        );
+                    }
                     if (!had_unresolved && unresolved_binding.is_some())
                         || cycle_wait_formals.len() > prev_waits
                     {
@@ -2812,8 +2883,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                         matches!(&entry.mutated, LockResource::Formal(s) if s.parameter == param)
                                             && async_entry_is_enabled(entry, path_writes)
                                     });
-                                    if !backed && !cycle_wait_formals.contains(&param) {
-                                        cycle_wait_formals.push(param);
+                                    if !backed {
+                                        if !cycle_wait_formals.contains(&param) {
+                                            cycle_wait_formals.push(param);
+                                        }
+                                        spin_state.mark_unknown_cycle_wait_observation();
                                     }
                                 }
                                 def_stores.clear();
@@ -3001,9 +3075,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 );
                 let had_unresolved = unresolved_binding.is_some();
                 let prev_waits = cycle_wait_formals.len();
-                propagate_cycle_wait_formals(
+                if propagate_cycle_wait_formals(
                     &summary.cycle_wait_formals,
-                    summary.observed_atomics.as_deref(),
+                    summary.cycle_wait_atomics.as_deref(),
                     call.structural_arguments,
                     places,
                     machine.id,
@@ -3012,7 +3086,13 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     path_writes,
                     cycle_wait_formals,
                     unresolved_binding,
-                );
+                ) {
+                    spin_state.merge_cycle_wait_atomics(
+                        summary.cycle_wait_atomics.as_deref(),
+                        call.structural_arguments,
+                        places,
+                    );
+                }
                 if (!had_unresolved && unresolved_binding.is_some())
                     || cycle_wait_formals.len() > prev_waits
                 {
@@ -3087,7 +3167,29 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     TargetMachineCallable::Machine(_) => false,
                 };
                 if !is_inert {
-                    spin_state.mark_unknown_observation();
+                    let mut recorded_exact_external = false;
+                    if let TargetMachineCallable::Boundary(slot) = call.callee
+                        && let Some(atomic_params) =
+                            super::super::spin::pure_external_boundary_atomic_param_indices(
+                                self.module,
+                                slot,
+                            )
+                    {
+                        recorded_exact_external = true;
+                        for param_idx in atomic_params {
+                            if let Some(arg) = call.structural_arguments.get(param_idx)
+                                && let Some(target) = resolve_resource(places, arg.place, &arg.path)
+                            {
+                                spin_state.record_atomic_observation(&target);
+                            } else {
+                                recorded_exact_external = false;
+                                break;
+                            }
+                        }
+                    }
+                    if !recorded_exact_external {
+                        spin_state.mark_unknown_observation();
+                    }
                     opaque_boundary_call.get_or_insert((machine.id, op.id));
                     *mask = MaskState::MayUnmasked;
                     *enables_interrupts = true;
@@ -3721,7 +3823,8 @@ fn propagate_cycle_wait_formals(
     guaranteed_writes: &[LockResource],
     caller_formals: &mut Vec<usize>,
     unresolved_binding: &mut Option<PrivateWaitFailure>,
-) {
+) -> bool {
+    let mut unbacked_formal_propagated = false;
     for &param_idx in callee_formals {
         let Some(arg) = actuals.get(param_idx) else {
             unresolved_binding.get_or_insert(PrivateWaitFailure {
@@ -3764,8 +3867,11 @@ fn propagate_cycle_wait_formals(
             };
             match resource {
                 LockResource::Formal(subj) => {
-                    if !check_backed(resource) && !caller_formals.contains(&subj.parameter) {
-                        caller_formals.push(subj.parameter);
+                    if !check_backed(resource) {
+                        unbacked_formal_propagated = true;
+                        if !caller_formals.contains(&subj.parameter) {
+                            caller_formals.push(subj.parameter);
+                        }
                     }
                 }
                 LockResource::Local { .. } => {
@@ -3786,6 +3892,7 @@ fn propagate_cycle_wait_formals(
             });
         }
     }
+    unbacked_formal_propagated
 }
 
 #[cfg(test)]
@@ -3958,6 +4065,196 @@ mod path_write_tests {
                 path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(1))],
             }],
             "a write after a non-crashing call enters exit guaranteed_writes"
+        );
+    }
+
+    #[test]
+    fn cycle_wait_atomics_excludes_non_cycle_observations_and_checks_post_wait_backing() {
+        let entry_id = MachineId::new(1).unwrap();
+        let state_ty = StructuralTypeId::new(1).unwrap();
+        let field = |n| StructuralPathSegment::Field(TerminalIdentityIndex(n));
+        let b_wait = BoundaryMachineId::new(1).unwrap();
+        let b_wake = BoundaryMachineId::new(2).unwrap();
+
+        let p_shared = PlaceId::new(1).unwrap();
+        let b_entry = BlockId::new(1).unwrap();
+        let mut entry_block = Block::plain(
+            b_entry,
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: EdgeId::new(1).unwrap(),
+                cleanup_actions: Vec::new(),
+            },
+        );
+        let shared_arg = StructuralArgument {
+            place: p_shared,
+            path: Vec::new(),
+            access: StructuralAccess::SharedBorrow,
+        };
+        entry_block.operations.push(Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Unit,
+            OperationKind::BoundaryCall {
+                boundary: b_wait,
+                arguments: Vec::new(),
+                structural_arguments: vec![shared_arg.clone()],
+                requirement_obligations: Vec::new(),
+                completion_receipts: Vec::new(),
+            },
+        ));
+        entry_block.operations.push(Operation::unsuspended(
+            OperationId::new(2).unwrap(),
+            OperationResult::Unit,
+            OperationKind::BoundaryCall {
+                boundary: b_wake,
+                arguments: Vec::new(),
+                structural_arguments: vec![shared_arg],
+                requirement_obligations: Vec::new(),
+                completion_receipts: Vec::new(),
+            },
+        ));
+        let mut contract = MachineContract::empty(ContractId::new(1).unwrap());
+        contract.termination = Termination::NoGuarantee;
+        contract.result = TerminalMachineResult::Unit;
+        contract.structural_parameters = vec![StructuralParameterDeclaration {
+            place: p_shared,
+            position: 0,
+            structural_type: state_ty,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::SharedBorrow,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        }];
+        let machine = TerminalMachine {
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            id: entry_id,
+            attachment: None,
+            ranked_scc: None,
+            structural_places: vec![StructuralPlaceDeclaration {
+                id: p_shared,
+                kind: StructuralPlaceKind::Parameter { position: 0 },
+            }],
+            block_entry_claims: Vec::new(),
+            call_formations: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: b_entry,
+            blocks: vec![entry_block],
+            contract,
+        };
+        let mut module = TerminalModule::for_entry(entry_id);
+        module.machines = vec![machine];
+
+        let f1 = LockSubject {
+            parameter: 0,
+            path: vec![field(1)],
+        };
+        let waiter_summary = std::sync::Arc::new(LockOrderSummary {
+            observed_atomics: Some(vec![f1.clone()]),
+            cycle_wait_formals: vec![0],
+            cycle_wait_atomics: Some(vec![f1.clone()]),
+            ..LockOrderSummary::default()
+        });
+        // Non-cycle waker/spawner whose `observed_atomics` is `None`: must not
+        // pollute `wrapper`'s `cycle_wait_atomics`.
+        let waker_summary = std::sync::Arc::new(LockOrderSummary {
+            observed_atomics: None,
+            cycle_wait_formals: Vec::new(),
+            cycle_wait_atomics: Some(Vec::new()),
+            ..LockOrderSummary::default()
+        });
+        let boundary = |slot: BoundaryMachineId| {
+            if slot == b_wait {
+                Some(SelectedCall::ImportedLockOrder(waiter_summary.clone()))
+            } else if slot == b_wake {
+                Some(SelectedCall::ImportedLockOrder(waker_summary.clone()))
+            } else {
+                None
+            }
+        };
+        let mut analyzer = Analyzer::new(&module, &boundary);
+        let body = analyzer
+            .summarize_machine(entry_id, MaskState::MayUnmasked)
+            .expect("wrapper summary should succeed");
+        assert_eq!(body.summary.cycle_wait_formals, vec![0]);
+        assert_eq!(body.summary.cycle_wait_atomics, Some(vec![f1]));
+
+        // Positive & negative twins for post-wait async backing against `cycle_wait_atomics`:
+        let local_arg = StructuralArgument {
+            place: p_shared,
+            path: Vec::new(),
+            access: StructuralAccess::SharedBorrow,
+        };
+        let mut places = Facts::default();
+        places.insert(
+            p_shared,
+            LockBinding::Resource(LockTargets::One(LockResource::local(0, Vec::new()))),
+        );
+        let backed_ok = vec![AsyncBackedField {
+            mutated: LockResource::local(0, vec![field(1)]),
+            blocked_on: Some(vec![LockResource::local(0, vec![field(2)])]),
+        }];
+        let mut caller_formals = Vec::new();
+        let mut unresolved = None;
+        propagate_cycle_wait_formals(
+            &body.summary.cycle_wait_formals,
+            body.summary.cycle_wait_atomics.as_deref(),
+            std::slice::from_ref(&local_arg),
+            &places,
+            entry_id,
+            OperationId::new(1).unwrap(),
+            &backed_ok,
+            &[LockResource::local(0, vec![field(2)])],
+            &mut caller_formals,
+            &mut unresolved,
+        );
+        assert!(
+            unresolved.is_none(),
+            "post-wait async backing with discharged wait cell must pass: {unresolved:?}"
+        );
+
+        let mut unresolved_missing_write = None;
+        propagate_cycle_wait_formals(
+            &body.summary.cycle_wait_formals,
+            body.summary.cycle_wait_atomics.as_deref(),
+            std::slice::from_ref(&local_arg),
+            &places,
+            entry_id,
+            OperationId::new(1).unwrap(),
+            &backed_ok,
+            &[],
+            &mut caller_formals,
+            &mut unresolved_missing_write,
+        );
+        assert_eq!(
+            unresolved_missing_write.map(|f| f.cause),
+            Some(ProgressFailure::Unproved),
+            "post-wait async backing without discharging wait cell must reject"
+        );
+
+        let backed_empty_waits = vec![AsyncBackedField {
+            mutated: LockResource::local(0, vec![field(1)]),
+            blocked_on: Some(Vec::new()),
+        }];
+        let mut unresolved_empty_waits = None;
+        propagate_cycle_wait_formals(
+            &body.summary.cycle_wait_formals,
+            body.summary.cycle_wait_atomics.as_deref(),
+            std::slice::from_ref(&local_arg),
+            &places,
+            entry_id,
+            OperationId::new(1).unwrap(),
+            &backed_empty_waits,
+            &[LockResource::local(0, vec![field(2)])],
+            &mut caller_formals,
+            &mut unresolved_empty_waits,
+        );
+        assert_eq!(
+            unresolved_empty_waits.map(|f| f.cause),
+            Some(ProgressFailure::Unproved),
+            "empty blocked_on (conditional non-blocking write) must reject"
         );
     }
 }

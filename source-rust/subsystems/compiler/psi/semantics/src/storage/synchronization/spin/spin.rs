@@ -9,7 +9,9 @@ mod observations;
 mod orbit;
 mod returned;
 pub(super) use orbit::{Orbit, Trip};
-pub(super) use returned::is_inert_compiler_boundary;
+pub(super) use returned::{
+    is_inert_compiler_boundary, pure_external_boundary_atomic_param_indices,
+};
 mod subject;
 use subject::Subjects;
 pub(super) use subject::{Subject, fixed_extent, type_path};
