@@ -41,10 +41,10 @@ pub(super) fn publish(
     {
         return Ok(());
     }
-    let sources = source_admission::source_identity::toolchain_source_identities(
-        typed.symbols.source_files(),
-    )
-    .map_err(|_| "installed interrupt publication lost its toolchain source identities")?;
+    let sources = typed
+        .symbols
+        .toolchain_source_identities()
+        .map_err(|_| "installed interrupt publication lost its toolchain source identities")?;
     let symbol_key = |symbol: SymbolHandle| (symbol.arena_index(), symbol.generation());
     let mut machine_declarations: Vec<((u32, u32), &CheckedMachineDeclaration)> = module
         .machines
@@ -203,13 +203,13 @@ pub(super) fn publish(
                 .to_owned();
             let registrar = NominalDeclarationIdentity::new(nominal(
                 typed,
-                &sources,
+                sources,
                 source.registrar_template,
                 identities,
             )?);
             let registrar_owner = NominalDeclarationIdentity::new(nominal(
                 typed,
-                &sources,
+                sources,
                 source.registrar_owner,
                 identities,
             )?);

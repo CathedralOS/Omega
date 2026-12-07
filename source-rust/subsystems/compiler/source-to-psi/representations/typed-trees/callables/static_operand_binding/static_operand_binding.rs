@@ -218,14 +218,11 @@ impl Operand {
                     }
                     StaticRecordSelection::Target(target) => {
                         let sources =
-                            source_admission::source_identity::toolchain_source_identities(
-                                program.symbols.source_files(),
-                            )
-                            .map_err(|_| {
+                            program.symbols.toolchain_source_identities().map_err(|_| {
                                 unserved("a static record lost its exact source registry")
                             })?;
                         let value = program
-                            .invocation_static_record_target_value(target, &sources)
+                            .invocation_static_record_target_value(target, sources)
                             .map_err(unserved)?;
                         Identity::Value(value.index_identity().ok_or(unserved(
                             "a static record lost its canonical value identity",

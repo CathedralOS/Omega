@@ -527,6 +527,29 @@ impl SymbolTable {
             .flat_map(|sources| sources.selected_files())
     }
 
+    /// Sorted toolchain source identity table matching
+    /// `source_admission::source_identity::toolchain_source_identities(self.source_files())`.
+    pub fn toolchain_source_identities(&self) -> Result<&[(SourceId, [u8; 32])], String> {
+        match &self.sources {
+            Some(sources) => sources.toolchain_source_identities(),
+            None => Ok(&[]),
+        }
+    }
+
+    /// Toolchain revision digest for one file in this symbol table.
+    pub fn toolchain_source_identity_digest(
+        &self,
+        source_id: SourceId,
+    ) -> Result<[u8; 32], String> {
+        let Some(sources) = &self.sources else {
+            return Err(format!(
+                "source `{}` is absent from the symbol table",
+                source_id.0
+            ));
+        };
+        sources.toolchain_source_identity_digest(source_id)
+    }
+
     /*
         The authored symbol a generated symbol derives from, or `symbol`
         itself when it was authored. Specialization mints machine symbols whose

@@ -219,9 +219,11 @@ impl<'source> Questions<'source> {
     fn toolchain_sources(&self) -> Result<&[(source_text::SourceId, [u8; 32])], Diagnostic> {
         self.exact_toolchain_sources
             .get_or_init(|| {
-                source_admission::source_identity::toolchain_source_identities(
-                    self.source.source().symbols.source_files(),
-                )
+                self.source
+                    .source()
+                    .symbols
+                    .toolchain_source_identities()
+                    .map(<[(source_text::SourceId, [u8; 32])]>::to_vec)
             })
             .as_deref()
             .map_err(refused)

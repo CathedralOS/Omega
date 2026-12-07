@@ -158,10 +158,10 @@ pub(super) fn prepare_roster(
     };
     // Entry policies are executable dependencies of the selected targets.
     // Inactive bindings still identify real slots but need no physical contract.
-    let exact_sources = source_admission::source_identity::toolchain_source_identities(
-        typed.symbols.source_files(),
-    )
-    .map_err(|reason| {
+    let exact_sources = typed
+        .symbols
+        .toolchain_source_identities()
+        .map_err(|reason| {
         vec![Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::EntryContractInvalid)]
     })?;
     let mut declaration_metadata = Vec::new();
@@ -178,7 +178,7 @@ pub(super) fn prepare_roster(
         let catalog = entry_catalog.get_or_insert_with(|| {
             Arc::new(PreparedServiceCatalog::prepare(
                 ProviderPlanningContext::new(&typed, source_provenance::DependencyScope::Product),
-                &exact_sources,
+                exact_sources,
             ))
         });
         let catalog = catalog

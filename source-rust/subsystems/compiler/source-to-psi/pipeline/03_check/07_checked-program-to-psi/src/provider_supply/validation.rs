@@ -305,7 +305,9 @@ pub(super) fn locate_checked_float_machine(
             return false;
         };
         file.origin.is_toolchain()
-            && source_admission::source_identity::toolchain_source_identity_digest(file)
+            && source
+                .symbols
+                .toolchain_source_identity_digest(file.source_id)
                 .is_ok_and(|digest| digest == *expected_digest)
     });
     match (matches.next(), matches.next()) {
