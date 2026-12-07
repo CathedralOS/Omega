@@ -125,6 +125,43 @@ fn append_code(effect: FrameProtocolEffect, codes: &mut Vec<u8>) -> Result<(), D
                 }
             }
         }
+        FrameProtocolEffect::RegisterPair {
+            first,
+            second,
+            frame_offset_bytes,
+        } => {
+            if !frame_offset_bytes.is_multiple_of(8) || frame_offset_bytes > 504 {
+                return Err(unrepresentable(
+                    "an ARM64 register pair saved more than 504 bytes above the stack pointer",
+                ));
+            }
+            let scaled = (frame_offset_bytes / 8) as u8;
+            match (first, second) {
+                // save_fplr: 01zzzzzz, (x29, x30) at [sp + Z * 8].
+                (MachineRegister::Aarch64X(29), MachineRegister::Aarch64X(30)) => {
+                    codes.push(0x40 | scaled);
+                }
+                // save_regp: 110010xx'xxzzzzzz, (x(19 + X), x(20 + X)) at [sp + Z * 8].
+                (MachineRegister::Aarch64X(first @ 19..=27), MachineRegister::Aarch64X(second))
+                    if second == first + 1 =>
+                {
+                    let index = first - 19;
+                    codes.extend_from_slice(&[0xc8 | (index >> 2), (index & 3) << 6 | scaled]);
+                }
+                // save_fregp: 1101100x'xxzzzzzz, (d(8 + X), d(9 + X)) at [sp + Z * 8].
+                (MachineRegister::Aarch64V(first @ 8..=14), MachineRegister::Aarch64V(second))
+                    if second == first + 1 =>
+                {
+                    let index = first - 8;
+                    codes.extend_from_slice(&[0xd8 | (index >> 2), (index & 3) << 6 | scaled]);
+                }
+                _ => {
+                    return Err(unrepresentable(
+                        "an ARM64 saved register pair outside consecutive x19-x28, x29/x30, or d8-d15",
+                    ));
+                }
+            }
+        }
     }
     Ok(())
 }

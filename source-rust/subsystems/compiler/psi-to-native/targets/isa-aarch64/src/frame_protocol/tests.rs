@@ -479,3 +479,162 @@ fn probe_roster_must_match_the_committed_frame() {
         );
     }
 }
+
+#[test]
+fn adjacent_consecutive_callee_saved_slots_encode_as_stp_and_ldp_pairs() {
+    let model = crate::validated_aarch64_physical_register_model();
+    let slots = [
+        ("x19", 0),
+        ("x20", 8),
+        ("x21", 16),
+        ("x22", 24),
+        ("x23", 32),
+        ("x29", 40),
+        ("x30", 48),
+        ("d8", 56),
+        ("d9", 64),
+    ]
+    .map(|(name, offset_bytes)| {
+        frame_slot(model.model().view_named(name).unwrap().id, offset_bytes, 8)
+    });
+    let encoded = encode_aapcs64_frame_protocol(model, 80, NO_PROBE, &slots).unwrap();
+    let expected_prologue: Vec<u8> = [
+        0xd101_43ff_u32, // sub sp, sp, #80
+        0xa900_53f3,     // stp x19, x20, [sp, #0]
+        0xa901_5bf5,     // stp x21, x22, [sp, #16]
+        0xf900_13f7,     // str x23, [sp, #32]
+        0xa902_fbfd,     // stp x29, x30, [sp, #40]
+        0x6d03_a7e8,     // stp d8, d9, [sp, #56]
+    ]
+    .into_iter()
+    .flat_map(u32::to_le_bytes)
+    .collect();
+    let expected_epilogue: Vec<u8> = [
+        0x6d43_a7e8_u32, // ldp d8, d9, [sp, #56]
+        0xa942_fbfd,     // ldp x29, x30, [sp, #40]
+        0xf940_13f7,     // ldr x23, [sp, #32]
+        0xa941_5bf5,     // ldp x21, x22, [sp, #16]
+        0xa940_53f3,     // ldp x19, x20, [sp, #0]
+        0x9101_43ff,     // add sp, sp, #80
+    ]
+    .into_iter()
+    .flat_map(u32::to_le_bytes)
+    .collect();
+    assert_eq!(encoded.prologue, expected_prologue);
+    assert_eq!(encoded.epilogue, expected_epilogue);
+    let step = |end_offset, effect| FrameProtocolStep { end_offset, effect };
+    let pair = |first, second, frame_offset_bytes| FrameProtocolEffect::RegisterPair {
+        first,
+        second,
+        frame_offset_bytes,
+    };
+    assert_eq!(
+        encoded.prologue_steps,
+        [
+            step(4, FrameProtocolEffect::AdjustStack { bytes: 80 }),
+            step(
+                8,
+                pair(
+                    MachineRegister::Aarch64X(19),
+                    MachineRegister::Aarch64X(20),
+                    0
+                )
+            ),
+            step(
+                12,
+                pair(
+                    MachineRegister::Aarch64X(21),
+                    MachineRegister::Aarch64X(22),
+                    16
+                )
+            ),
+            step(
+                16,
+                FrameProtocolEffect::Register {
+                    register: MachineRegister::Aarch64X(23),
+                    frame_offset_bytes: 32,
+                }
+            ),
+            step(
+                20,
+                pair(
+                    MachineRegister::Aarch64X(29),
+                    MachineRegister::Aarch64X(30),
+                    40
+                )
+            ),
+            step(
+                24,
+                pair(
+                    MachineRegister::Aarch64V(8),
+                    MachineRegister::Aarch64V(9),
+                    56
+                )
+            ),
+        ]
+    );
+    assert_eq!(
+        encoded.epilogue_steps,
+        [
+            step(
+                4,
+                pair(
+                    MachineRegister::Aarch64V(8),
+                    MachineRegister::Aarch64V(9),
+                    56
+                )
+            ),
+            step(
+                8,
+                pair(
+                    MachineRegister::Aarch64X(29),
+                    MachineRegister::Aarch64X(30),
+                    40
+                )
+            ),
+            step(
+                12,
+                FrameProtocolEffect::Register {
+                    register: MachineRegister::Aarch64X(23),
+                    frame_offset_bytes: 32,
+                }
+            ),
+            step(
+                16,
+                pair(
+                    MachineRegister::Aarch64X(21),
+                    MachineRegister::Aarch64X(22),
+                    16
+                )
+            ),
+            step(
+                20,
+                pair(
+                    MachineRegister::Aarch64X(19),
+                    MachineRegister::Aarch64X(20),
+                    0
+                )
+            ),
+            step(24, FrameProtocolEffect::AdjustStack { bytes: 80 }),
+        ]
+    );
+}
+
+#[test]
+fn nonconsecutive_or_gapped_slots_stay_single_str_and_ldr() {
+    let model = crate::validated_aarch64_physical_register_model();
+    let slots = [("x19", 0), ("x21", 8), ("x22", 24), ("d8", 32), ("d10", 40)].map(
+        |(name, offset_bytes)| {
+            frame_slot(model.model().view_named(name).unwrap().id, offset_bytes, 8)
+        },
+    );
+    let encoded = encode_aapcs64_frame_protocol(model, 48, NO_PROBE, &slots).unwrap();
+    // 1 stack adjust + 5 individual saves = 24 bytes (none paired).
+    assert_eq!(encoded.prologue.len(), 24);
+    assert!(
+        encoded
+            .prologue_steps
+            .iter()
+            .all(|step| !matches!(step.effect, FrameProtocolEffect::RegisterPair { .. }))
+    );
+}

@@ -480,3 +480,130 @@ fn x64_rows_encode_and_decode_save_xmm128_and_far() {
         }]
     );
 }
+
+#[test]
+fn arm64_rows_encode_and_decode_register_pairs() {
+    let pair = |first, second, frame_offset_bytes| FrameProtocolEffect::RegisterPair {
+        first,
+        second,
+        frame_offset_bytes,
+    };
+    let prologue = vec![
+        step(4, FrameProtocolEffect::AdjustStack { bytes: 80 }),
+        step(
+            8,
+            pair(
+                MachineRegister::Aarch64X(19),
+                MachineRegister::Aarch64X(20),
+                0,
+            ),
+        ),
+        step(
+            12,
+            pair(
+                MachineRegister::Aarch64X(27),
+                MachineRegister::Aarch64X(28),
+                16,
+            ),
+        ),
+        step(
+            16,
+            pair(
+                MachineRegister::Aarch64X(29),
+                MachineRegister::Aarch64X(30),
+                32,
+            ),
+        ),
+        step(
+            20,
+            pair(
+                MachineRegister::Aarch64V(8),
+                MachineRegister::Aarch64V(9),
+                48,
+            ),
+        ),
+        step(
+            24,
+            pair(
+                MachineRegister::Aarch64V(14),
+                MachineRegister::Aarch64V(15),
+                64,
+            ),
+        ),
+    ];
+    let epilogue = vec![
+        step(
+            4,
+            pair(
+                MachineRegister::Aarch64V(14),
+                MachineRegister::Aarch64V(15),
+                64,
+            ),
+        ),
+        step(
+            8,
+            pair(
+                MachineRegister::Aarch64V(8),
+                MachineRegister::Aarch64V(9),
+                48,
+            ),
+        ),
+        step(
+            12,
+            pair(
+                MachineRegister::Aarch64X(29),
+                MachineRegister::Aarch64X(30),
+                32,
+            ),
+        ),
+        step(
+            16,
+            pair(
+                MachineRegister::Aarch64X(27),
+                MachineRegister::Aarch64X(28),
+                16,
+            ),
+        ),
+        step(
+            20,
+            pair(
+                MachineRegister::Aarch64X(19),
+                MachineRegister::Aarch64X(20),
+                0,
+            ),
+        ),
+        step(24, FrameProtocolEffect::AdjustStack { bytes: 80 }),
+    ];
+    let frame = FunctionFrameUnwind {
+        prologue,
+        epilogue,
+        epilogue_offsets: vec![40],
+    };
+    let output = emit_pe_executable(
+        image_with(NativeTarget::windows_arm64(), 68, frame),
+        3,
+        target::WINDOWS_LOADER_STACK_RESERVE_BYTES,
+    )
+    .expect("emit paired ARM64 unwind image");
+    assert_eq!(
+        read_pe_function_frames(&output.bytes).unwrap(),
+        [PeFunctionFrame {
+            begin_rva: 0x1010,
+            end_rva: 0x1010 + 68,
+            frame_bytes: 80,
+            saved: vec![
+                (MachineRegister::Aarch64X(19), 0),
+                (MachineRegister::Aarch64X(20), 8),
+                (MachineRegister::Aarch64X(27), 16),
+                (MachineRegister::Aarch64X(28), 24),
+                (MachineRegister::Aarch64X(29), 32),
+                (MachineRegister::Aarch64X(30), 40),
+                (MachineRegister::Aarch64V(8), 48),
+                (MachineRegister::Aarch64V(9), 56),
+                (MachineRegister::Aarch64V(14), 64),
+                (MachineRegister::Aarch64V(15), 72),
+            ],
+            epilogue_offsets: vec![40],
+        }]
+    );
+}
