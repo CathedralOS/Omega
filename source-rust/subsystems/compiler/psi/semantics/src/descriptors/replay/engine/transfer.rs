@@ -955,7 +955,11 @@ impl<'a> Replay<'a> {
                     structural_type,
                 )?;
                 for slot in inventory.into_observations() {
-                    if slot == binding.parameter {
+                    // Owned and descriptor arrivals already wrote `binding.parameter`
+                    // into `captured` above; borrowed non-descriptor arrivals wrote
+                    // only `arrival_backing`, so an erased-lifetime retainer at the
+                    // root still needs its slot contents read from `query`.
+                    if !borrowed_storage && slot == binding.parameter {
                         continue;
                     }
                     let mut source = query.as_ref()?.clone();
