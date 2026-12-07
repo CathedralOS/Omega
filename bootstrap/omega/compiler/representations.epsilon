@@ -271,6 +271,8 @@ data OmegaSourceSet {
     package_count: i32;
     dependency_count: i32;
     unit_count: i32;
+    demand_active: i32;
+    unit_demanded: [i32; 512];
 }
 
 data OmegaDeclarationKind {

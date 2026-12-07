@@ -245,8 +245,14 @@ machine OmegaParser::parse_set_streaming(@mutable self, source: @[u8]) {
     }
     machine unit(index: i32) {
         transition index < self.sources.unit_count {
-            true -> parse_unit(index)
+            true -> unit_demanded(index)
             _ -> done()
+        }
+    }
+    machine unit_demanded(index: i32) {
+        transition self.sources.unit_included(index) {
+            1 -> parse_unit(index)
+            _ -> unit(index + 1)
         }
     }
     machine parse_unit(index: i32) {
@@ -302,8 +308,14 @@ machine OmegaParser::parse_unit_set(@mutable self, source: @[u8], defer_free_bod
     }
     machine unit(index: i32) {
         transition index < self.sources.unit_count {
-            true -> parse_unit(index)
+            true -> unit_demanded(index)
             _ -> done()
+        }
+    }
+    machine unit_demanded(index: i32) {
+        transition self.sources.unit_included(index) {
+            1 -> parse_unit(index)
+            _ -> unit(index + 1)
         }
     }
     machine parse_unit(index: i32) {

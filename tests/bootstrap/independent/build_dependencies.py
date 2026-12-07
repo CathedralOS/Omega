@@ -132,3 +132,34 @@ def deployments():
         yield name, wire, roots, expected
     wire, roots, entry_start, _ = case(left + right, entry=b'\x00')
     yield 'invalid-product', wire, roots, b'\0' + struct.pack('<II', 1, entry_start)
+
+    # Demand-driven dependency loading under validation_subjects.md:
+    # unreferenced dependency files (including full-Omega syntax outside the
+    # Epsilon subset) stay out of both Build and Product checking, while unused
+    # subject files and demanded dependency files are still checked in full.
+    def with_extra(extra_units, extra_paths, *, left_source=b'public machine one()->u8 {42}',
+                   build_uses=b'', registrations=left + right):
+        units = [(0, main), (1, left_source), (2, b'public machine two(value:u8)->u8 {value}'), *extra_units]
+        paths = ['main.omg', 'one.omg', 'two.omg', *extra_paths]
+        files = [(0, 'build.omg', build_uses + prelude + registrations + b'}'),
+                 (1, 'build.omg', b'machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:"left"};}'),
+                 (2, 'build.omg', b'machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:"right"};}'),
+                 (3, 'defaults/build.omg', default)]
+        wire, _, _, rows = encode(PACKAGES, EDGES, units, 0, b'entry_start',
+                                  paths=paths, build_sources=files,
+                                  build_entries=[(i, i) for i in range(len(PACKAGES))])
+        return wire, ROOTS, rows
+
+    unsupported_dep = b'public proposition unused_fact(port: u16, byte: u8);'
+    broken_unit = b'public machine wrong()->u8{true}'
+    wire, roots, _ = with_extra([(1, unsupported_dep)], ['extra.omg'])
+    yield 'unreferenced-dependency-skipped', wire, roots, 42
+    wire, roots, _ = with_extra([(3, unsupported_dep)], ['extra.omg'])
+    yield 'unreferenced-core-skipped', wire, roots, 42
+    wire, roots, rows = with_extra([(1, broken_unit)], ['extra.omg'],
+                                   left_source=b'use extra.omg; public machine one()->u8 {42}')
+    yield 'demanded-dependency-checked', wire, roots, b'\0' + struct.pack('<II', 1, rows[3][1] + broken_unit.index(b'true'))
+    wire, roots, rows = with_extra([(0, broken_unit)], ['unused.omg'])
+    yield 'unused-subject-checked', wire, roots, b'\0' + struct.pack('<II', 1, rows[3][1] + broken_unit.index(b'true'))
+    wire, roots, rows = with_extra([(1, b'\x00')], ['extra.omg'], build_uses=b'use {left}/extra.omg;')
+    yield 'build-imported-dependency-checked', wire, roots, b'\0' + struct.pack('<II', 1, rows[3][1])
