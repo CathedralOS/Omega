@@ -260,7 +260,7 @@ impl Transport<'_> {
     /// The moved certificate, or the refusal of a hypothesis it cites;
     /// `None` when a value, term or rule form has no counterpart.
     pub(super) fn certificate(&self, node: &ProofNode) -> Result<ProofNode, Option<Refusal>> {
-        let mut shared = std::collections::HashMap::new();
+        let mut shared = arena::HandleKeyMap::default();
         self.node(node, &mut shared)
     }
 
@@ -468,7 +468,7 @@ impl Transport<'_> {
     pub(super) fn shared_node(
         &self,
         node: &std::sync::Arc<ProofNode>,
-        shared: &mut std::collections::HashMap<usize, std::sync::Arc<ProofNode>>,
+        shared: &mut arena::HandleKeyMap<usize, std::sync::Arc<ProofNode>>,
     ) -> Result<std::sync::Arc<ProofNode>, Option<Refusal>> {
         let ptr = std::sync::Arc::as_ptr(node) as usize;
         if let Some(existing) = shared.get(&ptr) {
@@ -482,7 +482,7 @@ impl Transport<'_> {
     pub(super) fn shared_nodes(
         &self,
         children: &[std::sync::Arc<ProofNode>],
-        shared: &mut std::collections::HashMap<usize, std::sync::Arc<ProofNode>>,
+        shared: &mut arena::HandleKeyMap<usize, std::sync::Arc<ProofNode>>,
     ) -> Result<Vec<std::sync::Arc<ProofNode>>, Option<Refusal>> {
         children
             .iter()
@@ -493,7 +493,7 @@ impl Transport<'_> {
     pub(super) fn node(
         &self,
         node: &ProofNode,
-        shared: &mut std::collections::HashMap<usize, std::sync::Arc<ProofNode>>,
+        shared: &mut arena::HandleKeyMap<usize, std::sync::Arc<ProofNode>>,
     ) -> Result<ProofNode, Option<Refusal>> {
         let rule = match &node.rule {
             ProofRule::Primitive(_) => node.rule.clone(),

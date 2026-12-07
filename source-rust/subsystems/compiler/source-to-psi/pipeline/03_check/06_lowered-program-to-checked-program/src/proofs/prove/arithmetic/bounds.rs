@@ -199,9 +199,15 @@ impl<'a> Prover<'a> {
 
     fn bound_slot(&self, value: ValueId, direction: Direction) -> Option<&Slot> {
         if self.assumptions.scoped_depth == 0 {
-            self.bounds.get(value)?.get(direction.index())
+            match &self.bounds {
+                Some(bounds) => bounds.get(value)?.get(direction.index()),
+                None => {
+                    self.definitions.get(value)?;
+                    Some(&Slot::Unknown)
+                }
+            }
         } else {
-            self.bounds.get(value)?;
+            self.definitions.get(value)?;
             Some(
                 self.scoped_bounds
                     .get(&(value, direction.index(), self.assumptions.scoped_depth))
@@ -212,9 +218,18 @@ impl<'a> Prover<'a> {
 
     fn set_bound_slot(&mut self, value: ValueId, direction: Direction, slot: Slot) -> Option<()> {
         if self.assumptions.scoped_depth == 0 {
-            self.bounds.get_mut(value)?[direction.index()] = slot;
+            let bounds = self.bounds.get_or_insert_with(|| {
+                let rows = self.definitions.like([Slot::Unknown, Slot::Unknown]);
+                #[cfg(test)]
+                {
+                    self.activity.value_rows =
+                        self.activity.value_rows.saturating_add(rows.row_count());
+                }
+                rows
+            });
+            bounds.get_mut(value)?[direction.index()] = slot;
         } else {
-            self.bounds.get(value)?;
+            self.definitions.get(value)?;
             self.scoped_bounds.insert(
                 (value, direction.index(), self.assumptions.scoped_depth),
                 slot,
@@ -318,8 +333,8 @@ impl<'a> Prover<'a> {
             has_cycle: bool,
         }
 
-        let mut state: std::collections::HashMap<(ValueId, usize), u8> =
-            std::collections::HashMap::new();
+        let mut state: std::collections::HashMap<(ValueId, usize), u8, CandidateHash> =
+            std::collections::HashMap::with_hasher(CandidateHash::default());
         state.insert((root, root_direction.index()), 1);
         let mut stack = vec![Frame {
             value: root,
@@ -335,12 +350,7 @@ impl<'a> Prover<'a> {
             if frame.next < frame.deps.len() {
                 let (dep_value, dep_dir) = frame.deps[frame.next];
                 frame.next += 1;
-                let is_unknown = matches!(
-                    self.bounds
-                        .get(dep_value)
-                        .and_then(|slots| slots.get(dep_dir.index())),
-                    Some(Slot::Unknown)
-                );
+                let is_unknown = matches!(self.bound_slot(dep_value, dep_dir), Some(Slot::Unknown));
                 if !is_unknown {
                     continue;
                 }
@@ -385,12 +395,7 @@ impl<'a> Prover<'a> {
             return;
         }
         for (value, direction) in order {
-            let is_unknown = matches!(
-                self.bounds
-                    .get(value)
-                    .and_then(|slots| slots.get(direction.index())),
-                Some(Slot::Unknown)
-            );
+            let is_unknown = matches!(self.bound_slot(value, direction), Some(Slot::Unknown));
             if is_unknown {
                 let _ = self.settle_bound_slot(value, direction);
             }

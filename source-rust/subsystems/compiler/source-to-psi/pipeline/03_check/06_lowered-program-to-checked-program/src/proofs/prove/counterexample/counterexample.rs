@@ -517,8 +517,11 @@ impl Prover<'_> {
                     } else {
                         Direction::Lower
                     };
-                    if let Some(Slot::Done(Some(bound))) =
-                        self.bounds.get(id).map(|slots| &slots[direction.index()])
+                    if let Some(Slot::Done(Some(bound))) = self
+                        .bounds
+                        .as_ref()
+                        .and_then(|bounds| bounds.get(id))
+                        .map(|slots| &slots[direction.index()])
                     {
                         return bound.literal.scalar(integer);
                     }

@@ -2662,7 +2662,7 @@ fn compound_constant_offsets_tighten_literal_and_chained_bounds_without_poisonin
     let exact_goal = Proposition::LessOrEqual(index.clone(), lit(2));
     {
         let Slot::Done(Some(bound)) =
-            &prover.bounds.get(index_id).unwrap()[Direction::Upper.index()]
+            &prover.bounds.as_ref().unwrap().get(index_id).unwrap()[Direction::Upper.index()]
         else {
             panic!("the offset bound must retain its completed certificate");
         };
@@ -3192,7 +3192,7 @@ fn discarded_compound_endpoints_keep_queries_without_copying_their_bound() {
         Some(IntegerValue::Unsigned(1))
     );
     assert!(matches!(
-        prover.bounds.get(limit_id).unwrap()[Direction::Upper.index()],
+        prover.bounds.as_ref().unwrap().get(limit_id).unwrap()[Direction::Upper.index()],
         Slot::Unknown
     ));
     let before_copies = prover.activity.bound_certificate_copies;
@@ -3203,7 +3203,7 @@ fn discarded_compound_endpoints_keep_queries_without_copying_their_bound() {
     );
     assert_eq!(prover.activity.sign_queries - before_signs, 1);
     assert!(matches!(
-        &prover.bounds.get(limit_id).unwrap()[Direction::Upper.index()],
+        &prover.bounds.as_ref().unwrap().get(limit_id).unwrap()[Direction::Upper.index()],
         Slot::Done(Some(bound)) if bound.literal.compact() == Some(IntegerValue::Unsigned(9))
     ));
     // The sign query may use the offset proof. Discarding the weaker bound
@@ -3498,7 +3498,7 @@ fn discarded_compound_orders_preserve_queries_without_materializing_facts() {
     // without copying the offset's bound certificate.
     assert!(prover.activity.bound_certificate_copies - before_copies <= 1);
     assert!(
-        matches!(&prover.bounds.get(limit_id).unwrap()[Direction::Upper.index()],
+        matches!(&prover.bounds.as_ref().unwrap().get(limit_id).unwrap()[Direction::Upper.index()],
         Slot::Done(Some(bound)) if bound.literal.compact() == Some(IntegerValue::Unsigned(9)))
     );
     assert_eq!(prover.activity.compound_order_fact_nodes - before_nodes, 0);
