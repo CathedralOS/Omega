@@ -146,12 +146,35 @@ pub(crate) fn inline_and_simplify(
                     caller,
                     callee,
                     block_idx,
-                    inst_pos,
+                    CallSitePosition::Body(inst_pos),
                     &mut next_call_site,
                     &env,
                 )? {
                     inlined_any = true;
                     break;
+                }
+            }
+            if !inlined_any
+                && let SelectedTerminator::TailCall { instruction, .. } =
+                    &functions[caller_idx].blocks[block_idx].terminator
+                && let SelectedInstructionKind::TailCall {
+                    target: SelectedCallTarget::Machine(callee_machine),
+                } = instruction.kind
+                && let Some(callee_idx) = machines.function(callee_machine)
+                && callee_idx != caller_idx
+                && !in_cycle[callee_idx]
+                && !has_assembly_return(callee_machine)
+            {
+                let (caller, callee) = borrow_caller_and_callee(functions, caller_idx, callee_idx);
+                if try_inline_call_site(
+                    caller,
+                    callee,
+                    block_idx,
+                    CallSitePosition::TailCall,
+                    &mut next_call_site,
+                    &env,
+                )? {
+                    inlined_any = true;
                 }
             }
             if !inlined_any {
@@ -532,9 +555,19 @@ struct EdgeTransferSpec {
     transfers: Vec<(VirtualRegisterId, VirtualRegisterId)>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CallSitePosition {
+    Body(usize),
+    TailCall,
+}
+
 struct InlinedPlan {
     call_op: OperationId,
     caller_src_block: BlockId,
+    /// Present when inlining a `SelectedTerminator::TailCall` site: cloned callee
+    /// `Return` and `TailCall` terminators stay as exits carrying this return edge
+    /// rather than branching to a continuation block.
+    tail_return_edge: Option<semantic_vocabulary::EdgeId>,
     slot_map: HashMap<LocalStorageSlotId, LocalStorageSlotId>,
     outgoing_slots: Vec<SelectedOutgoingArgumentSlot>,
     outgoing_map: HashMap<OutgoingArgumentSlotId, LocalStorageSlotId>,
@@ -562,23 +595,18 @@ fn try_inline_call_site(
     caller: &mut SelectedFunction,
     callee: &SelectedFunction,
     caller_block_idx: usize,
-    call_inst_pos: usize,
+    site: CallSitePosition,
     next_call_site: &mut u32,
     env: &InlineEnv<'_>,
 ) -> Result<bool, StructuralRewriteError> {
-    let Some(plan) = check_inline_eligibility(
-        caller,
-        callee,
-        caller_block_idx,
-        call_inst_pos,
-        *next_call_site,
-        env,
-    ) else {
+    let Some(plan) =
+        check_inline_eligibility(caller, callee, caller_block_idx, site, *next_call_site, env)
+    else {
         return Ok(false);
     };
 
     *next_call_site += 1;
-    apply_inline(caller, callee, caller_block_idx, call_inst_pos, plan, env)?;
+    apply_inline(caller, callee, caller_block_idx, site, plan, env)?;
     Ok(true)
 }
 
@@ -695,7 +723,7 @@ fn check_inline_eligibility(
     caller: &SelectedFunction,
     callee: &SelectedFunction,
     caller_block_idx: usize,
-    call_inst_pos: usize,
+    site: CallSitePosition,
     call_site_id: u32,
     env: &InlineEnv<'_>,
 ) -> Option<InlinedPlan> {
@@ -726,17 +754,41 @@ fn check_inline_eligibility(
     if matches!(
         caller_block.origin,
         SelectedBlockOrigin::EdgeTransfer { .. } | SelectedBlockOrigin::CaseDispatch { .. }
-    ) || matches!(
-        caller_block.terminator,
-        SelectedTerminator::OperationTrap { .. }
-            | SelectedTerminator::OperationInvokeNoNormal { .. }
     ) {
         return None;
     }
-
-    let call_inst = &caller_block.instructions[call_inst_pos];
+    let (call_inst, settlement_index, tail_return_edge) = match site {
+        CallSitePosition::Body(call_inst_pos) => {
+            if matches!(
+                caller_block.terminator,
+                SelectedTerminator::OperationTrap { .. }
+                    | SelectedTerminator::OperationInvokeNoNormal { .. }
+            ) {
+                return None;
+            }
+            (
+                &caller_block.instructions[call_inst_pos],
+                call_inst_pos as u32,
+                None,
+            )
+        }
+        CallSitePosition::TailCall => {
+            let SelectedTerminator::TailCall {
+                instruction,
+                psi_return_edge,
+            } = &caller_block.terminator
+            else {
+                return None;
+            };
+            (
+                instruction,
+                caller_block.instructions.len() as u32,
+                Some(*psi_return_edge),
+            )
+        }
+    };
     if caller.boundary_settlements.iter().any(|settlement| {
-        settlement.block == caller_block.id && settlement.instruction_index == call_inst_pos as u32
+        settlement.block == caller_block.id && settlement.instruction_index == settlement_index
     }) {
         return None;
     }
@@ -937,6 +989,7 @@ fn check_inline_eligibility(
 
     let mut callee_inst_ids = BTreeSet::new();
     let mut callee_body_inst_ids = BTreeSet::new();
+    let mut callee_tail_call_count = 0usize;
     for (b_idx, block) in callee.blocks.iter().enumerate() {
         for inst in &block.instructions {
             if !instruction_is_inline_safe(inst, &slot_map, &outgoing_slots, &callee_outgoing_map) {
@@ -953,6 +1006,9 @@ fn check_inline_eligibility(
         callee_inst_ids.insert(term_inst.id);
         match &block.terminator {
             SelectedTerminator::Return { .. } => return_block_indices.push(b_idx),
+            SelectedTerminator::TailCall { .. } if tail_return_edge.is_some() => {
+                callee_tail_call_count += 1;
+            }
             SelectedTerminator::Jump { .. }
             | SelectedTerminator::ConditionalBranch { .. }
             | SelectedTerminator::ConditionalBranchZero { .. }
@@ -972,8 +1028,13 @@ fn check_inline_eligibility(
     }
     let mut seen_callee_call_insts = BTreeSet::new();
     for callee_call in &callee.calls {
+        let allowed_inst = if tail_return_edge.is_some() {
+            callee_inst_ids.contains(&callee_call.instruction)
+        } else {
+            callee_body_inst_ids.contains(&callee_call.instruction)
+        };
         if !seen_callee_call_insts.insert(callee_call.instruction)
-            || !callee_body_inst_ids.contains(&callee_call.instruction)
+            || !allowed_inst
             || !matches!(callee_call.call.source, NativeCallOrigin::Authored)
             || callee_call.call.suspension_crossing.is_some()
             || !matches!(
@@ -990,6 +1051,11 @@ fn check_inline_eligibility(
             if inst.kind.call_target().is_some() && !seen_callee_call_insts.contains(&inst.id) {
                 return None;
             }
+        }
+        let term_inst = terminator_instruction(&block.terminator);
+        if term_inst.kind.call_target().is_some() && !seen_callee_call_insts.contains(&term_inst.id)
+        {
+            return None;
         }
     }
     for access in &callee.memory_accesses {
@@ -1148,12 +1214,17 @@ fn check_inline_eligibility(
         }
     }
 
-    if return_block_indices.is_empty() {
+    if tail_return_edge.is_some() {
+        if (return_block_indices.is_empty() && callee_tail_call_count == 0) || !call_defs.is_empty()
+        {
+            return None;
+        }
+    } else if return_block_indices.is_empty() {
         return None;
     }
     // Match return registers by `fixed_view`; each return block copies into the call results.
     let mut ret_copies = HashMap::with_capacity(return_block_indices.len());
-    if !call_defs.is_empty() {
+    if tail_return_edge.is_none() && !call_defs.is_empty() {
         for &return_block in &return_block_indices {
             let ret_inst = terminator_instruction(&callee.blocks[return_block].terminator);
             let mut ret_uses: HashMap<RegisterViewId, &SelectedOperand> = HashMap::new();
@@ -1245,6 +1316,7 @@ fn check_inline_eligibility(
     Some(InlinedPlan {
         call_op,
         caller_src_block: caller_block.source_block(),
+        tail_return_edge,
         slot_map,
         outgoing_slots,
         outgoing_map,
@@ -1298,13 +1370,14 @@ fn apply_inline(
     caller: &mut SelectedFunction,
     callee: &SelectedFunction,
     caller_block_idx: usize,
-    call_inst_pos: usize,
+    site: CallSitePosition,
     mut plan: InlinedPlan,
     env: &InlineEnv<'_>,
 ) -> Result<(), StructuralRewriteError> {
     let call_op = plan.call_op;
     let caller_src_block = plan.caller_src_block;
     let caller_block_id = caller.blocks[caller_block_idx].id;
+    let tail_return_edge = plan.tail_return_edge;
 
     // 1. Add mapped local storage slots, outgoing-arg slots, and multi-pred join slots to caller.
     let mut new_slots: Vec<SelectedLocalStorageSlot> = callee
@@ -1417,44 +1490,63 @@ fn apply_inline(
         id
     };
 
-    // 3. Split caller_block at call_inst_pos.
-    let (mut tail_instructions, orig_terminator) = {
-        let orig_caller_block = &mut caller.blocks[caller_block_idx];
-        let tail_instructions = orig_caller_block.instructions.split_off(call_inst_pos);
-        let orig_terminator = std::mem::replace(
-            &mut orig_caller_block.terminator,
-            // Placeholder; replaced right below.
-            SelectedTerminator::Jump {
-                instruction: SelectedInstruction {
-                    id: SelectedInstructionId(0),
-                    kind: SelectedInstructionKind::Jump,
-                    constraint: env.jump_row.key,
-                    operands: Vec::new(),
-                    implicit_uses: Vec::new(),
-                    implicit_defs: Vec::new(),
-                    clobbers: Vec::new(),
-                    provenance: SelectedInstructionProvenance::default(),
+    // 3. Split caller_block at call_inst_pos (or replace its TailCall terminator).
+    let (call_inst_id, continuation) = match site {
+        CallSitePosition::Body(call_inst_pos) => {
+            let orig_caller_block = &mut caller.blocks[caller_block_idx];
+            let mut tail_instructions = orig_caller_block.instructions.split_off(call_inst_pos);
+            let orig_terminator = std::mem::replace(
+                &mut orig_caller_block.terminator,
+                // Placeholder; replaced right below.
+                SelectedTerminator::Jump {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(0),
+                        kind: SelectedInstructionKind::Jump,
+                        constraint: env.jump_row.key,
+                        operands: Vec::new(),
+                        implicit_uses: Vec::new(),
+                        implicit_defs: Vec::new(),
+                        clobbers: Vec::new(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    successor: SelectedSuccessor {
+                        role: SelectedSuccessorRole::OperationContinuation { operation: call_op },
+                        psi_edge: None,
+                        block: cloned_callee_entry,
+                        source_target: caller_src_block,
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                        work: Vec::new(),
+                    },
                 },
-                successor: SelectedSuccessor {
-                    role: SelectedSuccessorRole::OperationContinuation { operation: call_op },
-                    psi_edge: None,
-                    block: cloned_callee_entry,
-                    source_target: caller_src_block,
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
-            },
-        );
-        (tail_instructions, orig_terminator)
+            );
+            let call_inst = tail_instructions.remove(0);
+            (
+                call_inst.id,
+                Some((call_inst_pos, tail_instructions, orig_terminator)),
+            )
+        }
+        CallSitePosition::TailCall => {
+            let call_inst_id =
+                terminator_instruction(&caller.blocks[caller_block_idx].terminator).id;
+            (call_inst_id, None)
+        }
     };
-    let call_inst = tail_instructions.remove(0);
 
     let op_provenance = || {
         SelectedInstructionProvenance::from_data(
             selected_instructions::SelectedInstructionProvenanceData {
                 operations: vec![call_op],
+                ..Default::default()
+            },
+        )
+    };
+    let tail_exit_provenance = |psi_return_edge: semantic_vocabulary::EdgeId| {
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![call_op],
+                edges: vec![psi_return_edge],
                 ..Default::default()
             },
         )
@@ -1548,6 +1640,42 @@ fn apply_inline(
 
         let old_term_id = terminator_instruction(&block.terminator).id;
         let new_terminator = match &block.terminator {
+            SelectedTerminator::Return { instruction, .. } if tail_return_edge.is_some() => {
+                let psi_return_edge = tail_return_edge.unwrap();
+                let new_term_id = alloc_inst_id();
+                inst_map.insert(old_term_id, new_term_id);
+                SelectedTerminator::Return {
+                    instruction: remap_callee_instruction(
+                        instruction,
+                        new_term_id,
+                        tail_exit_provenance(psi_return_edge),
+                        &plan.reg_map,
+                        &plan.slot_map,
+                        &plan.outgoing_slots,
+                        &plan.outgoing_map,
+                        &plan.callee_outgoing_map,
+                    ),
+                    psi_return_edge,
+                }
+            }
+            SelectedTerminator::TailCall { instruction, .. } if tail_return_edge.is_some() => {
+                let psi_return_edge = tail_return_edge.unwrap();
+                let new_term_id = alloc_inst_id();
+                inst_map.insert(old_term_id, new_term_id);
+                SelectedTerminator::TailCall {
+                    instruction: remap_callee_instruction(
+                        instruction,
+                        new_term_id,
+                        tail_exit_provenance(psi_return_edge),
+                        &plan.reg_map,
+                        &plan.slot_map,
+                        &plan.outgoing_slots,
+                        &plan.outgoing_map,
+                        &plan.callee_outgoing_map,
+                    ),
+                    psi_return_edge,
+                }
+            }
             SelectedTerminator::Return { .. } => {
                 if let Some(copies) = ret_copies.remove(&callee_block_idx) {
                     for (callee_ret_src, caller_def_dst) in copies {
@@ -1644,16 +1772,22 @@ fn apply_inline(
         });
     }
 
-    // Continuation block holds caller suffix instructions + original terminator.
-    cloned_blocks.push(SelectedBlock {
-        id: cont_block_id,
-        origin: SelectedBlockOrigin::Operation {
-            source: caller_src_block,
-            operation: call_op,
-        },
-        instructions: tail_instructions,
-        terminator: orig_terminator,
-    });
+    // Continuation block holds caller suffix instructions + original terminator (body calls only).
+    let continuation_pos =
+        if let Some((call_inst_pos, tail_instructions, orig_terminator)) = continuation {
+            cloned_blocks.push(SelectedBlock {
+                id: cont_block_id,
+                origin: SelectedBlockOrigin::Operation {
+                    source: caller_src_block,
+                    operation: call_op,
+                },
+                instructions: tail_instructions,
+                terminator: orig_terminator,
+            });
+            Some(call_inst_pos)
+        } else {
+            None
+        };
     caller.blocks.extend(cloned_blocks);
 
     // 5. Remap remaining VirtualRegister origins for cloned callee registers.
@@ -1927,7 +2061,7 @@ fn apply_inline(
     }
 
     // 6. Update caller calls, memory accesses, and boundary settlements.
-    caller.calls.retain(|c| c.instruction != call_inst.id);
+    caller.calls.retain(|c| c.instruction != call_inst_id);
     for callee_call in &callee.calls {
         let mut cloned = callee_call.clone();
         cloned.instruction = inst_map[&callee_call.instruction];
@@ -1937,7 +2071,7 @@ fn apply_inline(
     }
     caller
         .memory_accesses
-        .retain(|m| m.instruction != call_inst.id);
+        .retain(|m| m.instruction != call_inst_id);
     for access in &callee.memory_accesses {
         let mut cloned = access.clone();
         cloned.instruction = inst_map[&access.instruction];
@@ -1956,12 +2090,14 @@ fn apply_inline(
         }
         caller.memory_accesses.push(cloned);
     }
-    for settlement in &mut caller.boundary_settlements {
-        if settlement.block == caller_block_id
-            && settlement.instruction_index > call_inst_pos as u32
-        {
-            settlement.block = cont_block_id;
-            settlement.instruction_index -= call_inst_pos as u32 + 1;
+    if let Some(call_inst_pos) = continuation_pos {
+        for settlement in &mut caller.boundary_settlements {
+            if settlement.block == caller_block_id
+                && settlement.instruction_index > call_inst_pos as u32
+            {
+                settlement.block = cont_block_id;
+                settlement.instruction_index -= call_inst_pos as u32 + 1;
+            }
         }
     }
 
@@ -2816,6 +2952,7 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
                             | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
                             | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
                             | SelectedTerminator::Return { .. }
+                            | SelectedTerminator::TailCall { .. }
                     ) && !has_any_continuation;
                     let has_payload_to_transfer =
                         !jump_inst.provenance.is_empty() || !successor.work.is_empty();
@@ -2851,6 +2988,7 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
                 if !b1_jump_prov.is_empty() || !b1_edge_work.is_empty() {
                     let tp = match &mut b2_terminator {
                         SelectedTerminator::Return { instruction, .. }
+                        | SelectedTerminator::TailCall { instruction, .. }
                         | SelectedTerminator::Jump { instruction, .. }
                         | SelectedTerminator::ConditionalBranch { instruction, .. }
                         | SelectedTerminator::ConditionalBranchZero { instruction, .. }
