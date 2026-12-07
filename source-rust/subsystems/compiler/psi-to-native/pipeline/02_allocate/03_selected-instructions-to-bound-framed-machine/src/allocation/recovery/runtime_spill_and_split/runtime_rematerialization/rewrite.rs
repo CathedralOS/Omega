@@ -1,14 +1,19 @@
 use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
-use register_model::RegisterOperandAccess;
-use selected_instructions::{SelectedInstruction, SelectedOperand, VirtualRegisterId};
+use register_model::{RegisterOperandAccess, RegisterViewId};
+use selected_instructions::{
+    SelectedCasePayloadTransport, SelectedInstruction, SelectedOperand, SelectedValueTransport,
+    VirtualRegisterId,
+};
 
 use super::{
     RuntimeRematerializationError, RuntimeRematerializationReceipt,
     ValidatedRuntimeRematerialization, admission,
 };
 use crate::allocation::ValidatedSelectedAnalysis;
-use crate::allocation::rewrites::runtime_spill::{BlockDominance, control_mut};
+use crate::allocation::rewrites::runtime_spill::{
+    BlockDominance, control_mut, control_successors_mut,
+};
 use crate::allocation::rewrites::settlement_gaps::{gap_tables, push_position, remap};
 
 pub fn rematerialize_selected_runtime_value(
@@ -37,23 +42,36 @@ pub fn rematerialize_selected_runtime_value(
          -> Result<(), RuntimeRematerializationError> {
             let mut next_instruction = admitted.first_instruction;
             let mut next_register = admitted.first_register;
-            let mut rematerialize = |operands: &mut [SelectedOperand],
-                                     instructions: &mut Vec<SelectedInstruction>|
+            let rematerialize = |operands: &mut [SelectedOperand],
+                                 instructions: &mut Vec<SelectedInstruction>,
+                                 virtual_registers: &mut Vec<
+                selected_instructions::VirtualRegister,
+            >,
+                                 next_instruction: &mut u32,
+                                 next_register: &mut u32|
              -> Result<(), RuntimeRematerializationError> {
+                let mut fixed_view_reuses: Vec<(RegisterViewId, VirtualRegisterId)> = Vec::new();
                 for operand in operands {
                     if operand.virtual_register != register
                         || operand.access != RegisterOperandAccess::Use
                     {
                         continue;
                     }
-                    let materialization = admission::materialization(
-                        &admitted,
-                        &mut next_instruction,
-                        &mut next_register,
-                    )?;
+                    if let Some(view) = operand.fixed_view
+                        && let Some(&(_, existing)) =
+                            fixed_view_reuses.iter().find(|&&(v, _)| v == view)
+                    {
+                        operand.virtual_register = existing;
+                        continue;
+                    }
+                    let materialization =
+                        admission::materialization(&admitted, next_instruction, next_register)?;
                     let regenerated = materialization.register.id;
                     virtual_registers.push(materialization.register);
                     instructions.push(materialization.instruction);
+                    if let Some(view) = operand.fixed_view {
+                        fixed_view_reuses.push((view, regenerated));
+                    }
                     operand.virtual_register = regenerated;
                 }
                 Ok(())
@@ -87,7 +105,13 @@ pub fn rematerialize_selected_runtime_value(
                         push_position(&mut boundaries, has_settlements, instructions.len())
                             .ok_or(RuntimeRematerializationError::IdentityOverflow)?;
                         let mut rewritten = original.clone();
-                        rematerialize(&mut rewritten.operands, &mut instructions)?;
+                        rematerialize(
+                            &mut rewritten.operands,
+                            &mut instructions,
+                            virtual_registers,
+                            &mut next_instruction,
+                            &mut next_register,
+                        )?;
                         push_position(&mut positions, has_settlements, instructions.len())
                             .ok_or(RuntimeRematerializationError::IdentityOverflow)?;
                         instructions.push(rewritten);
@@ -102,7 +126,55 @@ pub fn rematerialize_selected_runtime_value(
                 rematerialize(
                     &mut control_mut(&mut terminator).operands,
                     &mut instructions,
+                    virtual_registers,
+                    &mut next_instruction,
+                    &mut next_register,
                 )?;
+                for successor in control_successors_mut(&mut terminator)
+                    .into_iter()
+                    .flatten()
+                {
+                    for binding in &mut successor.bindings {
+                        let SelectedValueTransport::Registers { argument, .. } =
+                            &mut binding.transport
+                        else {
+                            continue;
+                        };
+                        if *argument != register {
+                            continue;
+                        }
+                        let materialization = admission::materialization(
+                            &admitted,
+                            &mut next_instruction,
+                            &mut next_register,
+                        )?;
+                        let regenerated = materialization.register.id;
+                        virtual_registers.push(materialization.register);
+                        instructions.push(materialization.instruction);
+                        *argument = regenerated;
+                    }
+                    if let Some(case) = &mut successor.structural_case {
+                        for payload in &mut case.payloads {
+                            let SelectedCasePayloadTransport::Registers { argument, .. } =
+                                &mut payload.transport
+                            else {
+                                continue;
+                            };
+                            if *argument != register {
+                                continue;
+                            }
+                            let materialization = admission::materialization(
+                                &admitted,
+                                &mut next_instruction,
+                                &mut next_register,
+                            )?;
+                            let regenerated = materialization.register.id;
+                            virtual_registers.push(materialization.register);
+                            instructions.push(materialization.instruction);
+                            *argument = regenerated;
+                        }
+                    }
+                }
                 push_position(&mut boundaries, has_settlements, instructions.len())
                     .ok_or(RuntimeRematerializationError::IdentityOverflow)?;
                 push_position(&mut positions, has_settlements, instructions.len())

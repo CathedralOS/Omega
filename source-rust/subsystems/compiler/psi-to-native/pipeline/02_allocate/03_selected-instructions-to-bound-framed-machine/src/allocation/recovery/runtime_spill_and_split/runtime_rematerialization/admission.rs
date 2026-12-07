@@ -243,12 +243,34 @@ pub(crate) fn admit<'source>(
             }
         }
         let mut retains_edge_address = false;
-        if successors.into_iter().flatten().any(|successor| {
-            successor.bindings.iter().any(|binding| {
-                matches!(binding.transport,
-                SelectedValueTransport::Registers { argument, parameter }
-                    if argument == register || parameter == register)
-            }) || successor.structural_bindings.iter().any(|binding| {
+        for successor in successors.into_iter().flatten() {
+            for binding in &successor.bindings {
+                let SelectedValueTransport::Registers {
+                    argument,
+                    parameter,
+                } = binding.transport
+                else {
+                    continue;
+                };
+                if parameter == register {
+                    return Err(RuntimeRematerializationError::UnsupportedUse);
+                }
+                if argument != register {
+                    continue;
+                }
+                if !matches!(lineage, Lineage::Value(source_value) if source_value == binding.semantic.argument)
+                    || binding.semantic.scalar_type != victim.scalar_type
+                {
+                    return Err(RuntimeRematerializationError::UnsupportedUse);
+                }
+                if track_positions {
+                    use_positions[current_block_index].end_of_block = true;
+                }
+                uses = uses
+                    .checked_add(1)
+                    .ok_or(RuntimeRematerializationError::IdentityOverflow)?;
+            }
+            if successor.structural_bindings.iter().any(|binding| {
                 // Selection elides the descriptor copy on a self-transfer.
                 // The edge still records its source pointer. Leave that evidence
                 // on its original definition and shorten only executable uses.
@@ -271,20 +293,43 @@ pub(crate) fn admit<'source>(
                     base: selected_instructions::SelectedAddressBase::Register(argument),
                     ..
                 } if argument == register)
-            }) || successor.structural_case.as_ref().is_some_and(|case| {
-                case.payloads.iter().any(|payload| match payload.transport {
-                    SelectedCasePayloadTransport::Registers {
-                        argument,
-                        parameter,
-                    } => argument == register || parameter == register,
-                    SelectedCasePayloadTransport::Unmaterialized { parameter } => {
-                        parameter == register
+            }) {
+                return Err(RuntimeRematerializationError::UnsupportedUse);
+            }
+            if let Some(case) = &successor.structural_case {
+                for payload in &case.payloads {
+                    match payload.transport {
+                        SelectedCasePayloadTransport::Registers {
+                            argument,
+                            parameter,
+                        } => {
+                            if parameter == register {
+                                return Err(RuntimeRematerializationError::UnsupportedUse);
+                            }
+                            if argument != register {
+                                continue;
+                            }
+                            if payload.semantic.parameter.scalar_type.as_checking()
+                                != victim.scalar_type
+                            {
+                                return Err(RuntimeRematerializationError::UnsupportedUse);
+                            }
+                            if track_positions {
+                                use_positions[current_block_index].end_of_block = true;
+                            }
+                            uses = uses
+                                .checked_add(1)
+                                .ok_or(RuntimeRematerializationError::IdentityOverflow)?;
+                        }
+                        SelectedCasePayloadTransport::Unmaterialized { parameter }
+                            if parameter == register =>
+                        {
+                            return Err(RuntimeRematerializationError::UnsupportedUse);
+                        }
+                        _ => {}
                     }
-                    SelectedCasePayloadTransport::Unused => false,
-                })
-            })
-        }) {
-            return Err(RuntimeRematerializationError::UnsupportedUse);
+                }
+            }
         }
         if let Some((start_idx, end_idx)) = function
             .blocks
@@ -310,7 +355,6 @@ pub(crate) fn admit<'source>(
                         RegisterOperandAccess::Use
                             if (defined || current_block_index != block_index)
                                 && instruction.id != definition
-                                && operand.fixed_view.is_none()
                                 && operand.tied_to.is_none()
                                 && !operand.early_clobber
                                 && operand.class == victim.class =>
@@ -323,9 +367,13 @@ pub(crate) fn admit<'source>(
                                 return Err(RuntimeRematerializationError::UnsupportedUse);
                             }
                             if track_positions {
-                                let unpinned = &mut use_positions[current_block_index].unpinned;
-                                if unpinned.last() != Some(&(start_idx + offset)) {
-                                    unpinned.push(start_idx + offset);
+                                let recorded = if operand.fixed_view.is_some() {
+                                    &mut use_positions[current_block_index].pinned
+                                } else {
+                                    &mut use_positions[current_block_index].unpinned
+                                };
+                                if recorded.last() != Some(&(start_idx + offset)) {
+                                    recorded.push(start_idx + offset);
                                 }
                             }
                             uses = uses

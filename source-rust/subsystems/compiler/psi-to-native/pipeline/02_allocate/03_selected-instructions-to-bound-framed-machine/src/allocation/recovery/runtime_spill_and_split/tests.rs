@@ -1346,6 +1346,315 @@ fn abi_transport_and_scratch_materialize_i64_rematerialize_unless_memory_access_
 }
 
 #[test]
+fn materialize_i64_rematerializes_across_fixed_view_uses() {
+    let environment = environment();
+    let keys = environment.selected_keys();
+    let materialize = keys.materialize_i64;
+    let store = keys.store.unwrap();
+    let gpr_class = environment.constraint(materialize).unwrap().operands[0].class;
+    let allocatable_views: Vec<_> = environment
+        .physical()
+        .model()
+        .classes
+        .iter()
+        .find(|row| row.id == gpr_class)
+        .unwrap()
+        .views
+        .iter()
+        .copied()
+        .filter(|view_id| {
+            environment
+                .physical()
+                .model()
+                .views
+                .get(usize::from(view_id.0))
+                .is_some_and(|view| view.allocatable)
+        })
+        .take(2)
+        .collect();
+    assert_eq!(allocatable_views.len(), 2);
+
+    let imm_reg = 0u32;
+    let mut body = Body {
+        environment: &environment,
+        instructions: Vec::new(),
+    };
+    body.push(
+        SelectedInstructionKind::MaterializeI64 {
+            value: IntegerValue::Unsigned(1u128 << 26),
+        },
+        materialize,
+        &[imm_reg],
+    );
+    body.push(
+        SelectedInstructionKind::Store {
+            byte_offset: 0,
+            byte_size: 8,
+        },
+        store,
+        &[imm_reg, imm_reg],
+    );
+    // Pin both uses on the store to distinct fixed views (as call arguments do).
+    body.instructions[1].operands[0].fixed_view = Some(allocatable_views[0]);
+    body.instructions[1].operands[1].fixed_view = Some(allocatable_views[1]);
+    // Also add a second store pinning both uses to the same fixed view to verify reuse.
+    body.push(
+        SelectedInstructionKind::Store {
+            byte_offset: 8,
+            byte_size: 8,
+        },
+        store,
+        &[imm_reg, imm_reg],
+    );
+    body.instructions[2].operands[0].fixed_view = Some(allocatable_views[0]);
+    body.instructions[2].operands[1].fixed_view = Some(allocatable_views[0]);
+
+    let registers = vec![scratch(imm_reg, gpr_class, unsigned(64))];
+    let prog = program(&environment, Vec::new(), registers, body, Vec::new());
+
+    let remat = rematerialize_selected_runtime_value(
+        &prog,
+        0,
+        VirtualRegisterId(imm_reg),
+        &environment,
+        budget(),
+        &dominance(&prog),
+    )
+    .expect("MaterializeI64 with fixed_view uses must rematerialize");
+
+    let insts = &remat.transformed().functions[0].blocks[0].instructions;
+    let stores: Vec<_> = insts
+        .iter()
+        .filter(|i| matches!(i.kind, SelectedInstructionKind::Store { .. }))
+        .collect();
+    assert_eq!(stores.len(), 2);
+    // Distinct fixed views get distinct regenerated registers; neither is the original imm_reg.
+    assert_ne!(
+        stores[0].operands[0].virtual_register,
+        VirtualRegisterId(imm_reg)
+    );
+    assert_ne!(
+        stores[0].operands[1].virtual_register,
+        VirtualRegisterId(imm_reg)
+    );
+    assert_ne!(
+        stores[0].operands[0].virtual_register,
+        stores[0].operands[1].virtual_register
+    );
+    // Identical fixed views on the same instruction share one regenerated register.
+    assert_ne!(
+        stores[1].operands[0].virtual_register,
+        VirtualRegisterId(imm_reg)
+    );
+    assert_eq!(
+        stores[1].operands[0].virtual_register,
+        stores[1].operands[1].virtual_register
+    );
+}
+
+#[test]
+fn materialize_i64_rematerializes_across_edge_transfer_arguments() {
+    use operation_evidence::provenance::ValueDefinitionSite;
+    use selected_instructions::{
+        SelectedInstructionProvenance, SelectedOperand, SelectedValueBinding,
+        SelectedValueTransport,
+    };
+    use semantic_vocabulary::ValueId;
+    use target_vocabulary::ValueBinding;
+
+    let environment = environment();
+    let keys = environment.selected_keys();
+    let materialize = keys.materialize_i64;
+    let jump = keys.jump;
+    let ret = keys.return_unit;
+    let gpr_class = environment.constraint(materialize).unwrap().operands[0].class;
+
+    let build_edge_prog = |arg_value: ValueId| -> SelectedProgram {
+        let imm_reg = VirtualRegisterId(0);
+        let param_reg = VirtualRegisterId(1);
+        let imm_inst = SelectedInstruction {
+            id: SelectedInstructionId(0),
+            kind: SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(1u128 << 30),
+            },
+            constraint: materialize,
+            operands: vec![SelectedOperand {
+                operand: 0,
+                virtual_register: imm_reg,
+                access: RegisterOperandAccess::Def,
+                class: gpr_class,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            }],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let jump_inst = SelectedInstruction {
+            id: SelectedInstructionId(1),
+            kind: SelectedInstructionKind::Jump,
+            constraint: jump,
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let ret_inst = SelectedInstruction {
+            id: SelectedInstructionId(2),
+            kind: SelectedInstructionKind::ReturnUnit,
+            constraint: ret,
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let b0 = SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![imm_inst],
+            terminator: SelectedTerminator::Jump {
+                instruction: jump_inst,
+                successor: SelectedSuccessor {
+                    role: SelectedSuccessorRole::EdgeTransferContinuation,
+                    psi_edge: Some(EdgeId::new(1).unwrap()),
+                    block: SelectedBlockId(1),
+                    source_target: BlockId::new(2).unwrap(),
+                    bindings: vec![SelectedValueBinding {
+                        semantic: ValueBinding {
+                            argument: arg_value,
+                            parameter: ValueId::new(2).unwrap(),
+                            scalar_type: unsigned(64),
+                        },
+                        transport: SelectedValueTransport::Registers {
+                            argument: imm_reg,
+                            parameter: param_reg,
+                        },
+                    }],
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+            },
+        };
+        let b1 = SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: Vec::new(),
+            terminator: SelectedTerminator::Return {
+                instruction: ret_inst,
+                psi_return_edge: EdgeId::new(2).unwrap(),
+            },
+        };
+        let registers = vec![
+            VirtualRegister {
+                id: imm_reg,
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(0),
+                    source_value: ValueId::new(1).unwrap(),
+                },
+                definition_site: Some(ValueDefinitionSite::Node {
+                    block: BlockId::new(1).unwrap(),
+                    node: 0,
+                }),
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: param_reg,
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::BlockParameter {
+                    source_value: ValueId::new(2).unwrap(),
+                    block: SelectedBlockId(1),
+                    parameter_index: 0,
+                },
+                definition_site: Some(ValueDefinitionSite::BlockParameter {
+                    block: BlockId::new(2).unwrap(),
+                    position: 0,
+                }),
+                entry_fixed_view: None,
+            },
+        ];
+        let function = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                structural_block_parameters: Vec::new(),
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: registers,
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![b0, b1].into(),
+        };
+        let plan = SelectedInstructionPlan {
+            contracts: Default::default(),
+            psi: TerminalPsiIdentity {
+                vocabulary_marker: VocabularyMarker::CURRENT,
+                program_fingerprint: SemanticFingerprint::from_bytes([7; 32]),
+            },
+            work_schedule: WorkScheduleIdentity::new(1).unwrap(),
+            target: environment.target(),
+            entry: MachineId::new(1).unwrap(),
+            functions: vec![function].into(),
+        };
+        SelectedProgram {
+            plan: Arc::new(plan),
+            optimization_unit: OptimizationUnitIdentity::from_bytes([3; 32]),
+            work_schedule: WorkScheduleIdentity::new(1).unwrap(),
+        }
+    };
+
+    // Positive: matching source_value rematerializes before the edge transfer.
+    let ok_prog = build_edge_prog(ValueId::new(1).unwrap());
+    let remat = rematerialize_selected_runtime_value(
+        &ok_prog,
+        0,
+        VirtualRegisterId(0),
+        &environment,
+        budget(),
+        &dominance(&ok_prog),
+    )
+    .expect("MaterializeI64 passed in edge transfer must rematerialize");
+    let b0 = &remat.transformed().functions[0].blocks[0];
+    assert_eq!(b0.instructions.len(), 2);
+    let SelectedTerminator::Jump { successor, .. } = &b0.terminator else {
+        panic!("expected Jump terminator");
+    };
+    let SelectedValueTransport::Registers { argument, .. } = successor.bindings[0].transport else {
+        panic!("expected Registers transport");
+    };
+    assert_ne!(argument, VirtualRegisterId(0));
+    assert_eq!(b0.instructions[1].operands[0].virtual_register, argument);
+
+    // Negative twin: mismatched semantic argument value refuses.
+    let bad_prog = build_edge_prog(ValueId::new(99).unwrap());
+    assert_eq!(
+        rematerialize_selected_runtime_value(
+            &bad_prog,
+            0,
+            VirtualRegisterId(0),
+            &environment,
+            budget(),
+            &dominance(&bad_prog),
+        )
+        .unwrap_err(),
+        RuntimeRematerializationError::UnsupportedUse
+    );
+}
+
+#[test]
 fn flag_only_clobbers_preserve_gpr_shared_reload_while_gpr_clobber_closes_span() {
     let environment = environment();
     let keys = environment.selected_keys();
