@@ -1949,6 +1949,10 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         let imm_ok: bool = (kind == 1 || kind == 2) && |ra|::is_const_imm(plan, inst.arg1);
         let sh_bits: u64 = |ra|::val_const_bits(ir, plan, inst.arg1);
         let sh_imm_ok: bool = (kind == 8 || kind == 9) && inst.imm == 0 && |ra|::is_const_imm(plan, inst.arg1) && sh_bits < 64;
+        let div_k: u32 = match kind == 4 && inst.imm == 0 && !|fir|::is_signed_type(inst.type_id) && |ra|::is_const_imm(plan, inst.arg1) {
+            true -> |ra|::pow2_log2_u64(sh_bits),
+            _ -> 64
+        };
         let ok_op: bool = ok0 && match imm_ok {
             true -> emit_word(out, match kind == 1 {
                 true -> enc_add_imm(rd, rn, (sh_bits & 4095) as u32),
@@ -1956,10 +1960,20 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             }),
             _ -> match sh_imm_ok {
                 true -> emit_sh_imm(inst.type_id, kind, rd, rn, (sh_bits & 63) as u32, out),
-                _ -> do_bin_rr(ir, plan, pc, inst, kind, rd, rn, r1, out)
+                _ -> match div_k < 64 {
+                    true -> emit_udiv_pow2(rd, rn, div_k, out),
+                    _ -> do_bin_rr(ir, plan, pc, inst, kind, rd, rn, r1, out)
+                }
             }
         };
         ok_op && match dr != |ra|::REG_NONE { true -> true, _ -> a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }
+
+        machine emit_udiv_pow2(rd: u32, rn: u32, k: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+            transition k == 0 {
+                true -> a64_mov_rr(out, rd, rn),
+                _ -> emit_word(out, enc_lsr_imm(rd, rn, k))
+            }
+        }
 
         machine emit_sh_imm(ty: u16, kind: u8, rd: u32, rn: u32, k: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
             transition {
@@ -1995,15 +2009,33 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         let rn: u32 = match r0 != |ra|::REG_NONE { true -> (r0 as u32), _ -> REG_X16 };
         let rm: u32 = match r1 != |ra|::REG_NONE { true -> (r1 as u32), _ -> REG_X17 };
         let ok0: bool = match r0 != |ra|::REG_NONE { true -> true, _ -> a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X16, out) };
-        let ok1: bool = ok0 && match r1 != |ra|::REG_NONE { true -> true, _ -> a64_load_val_gpr(ir, plan, pc, inst.arg1, REG_X17, out) };
-        let dw: u32 = match |fir|::is_signed_type(inst.type_id) { true -> enc_sdiv(REG_X16, rn, rm), _ -> enc_udiv(REG_X16, rn, rm) };
-        let ok_q: bool = ok1 && match rn == REG_X16 {
-            true -> (emit_word(out, enc_mov_reg(REG_X9, REG_X16))
-                && emit_word(out, match |fir|::is_signed_type(inst.type_id) { true -> enc_sdiv(REG_X16, REG_X9, rm), _ -> enc_udiv(REG_X16, REG_X9, rm) })
-                && emit_word(out, enc_msub(rd, REG_X16, rm, REG_X9))),
-            _ -> (emit_word(out, dw) && emit_word(out, enc_msub(rd, REG_X16, rm, rn)))
+        let mod_k: u32 = match inst.imm == 0 && !|fir|::is_signed_type(inst.type_id) && |ra|::is_const_imm(plan, inst.arg1) {
+            true -> |ra|::pow2_log2_u64(|ra|::val_const_bits(ir, plan, inst.arg1)),
+            _ -> 64
+        };
+        let ok_q: bool = ok0 && match mod_k < 64 {
+            true -> emit_umod_pow2(rd, rn, mod_k, out),
+            _ -> do_mod_div(ir, plan, pc, inst, rd, rn, r1, rm, out)
         };
         ok_q && match dr != |ra|::REG_NONE { true -> true, _ -> a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }
+
+        machine emit_umod_pow2(rd: u32, rn: u32, k: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+            transition k >= 1 && k < 64 {
+                true -> emit_word(out, enc_ubfm(rd, rn, 0, k - 1)),
+                _ -> emit_word(out, enc_movz(rd, 0, 0))
+            }
+        }
+
+        machine do_mod_div(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, rd: u32, rn: u32, r1: u8, rm: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+            let ok1: bool = match r1 != |ra|::REG_NONE { true -> true, _ -> a64_load_val_gpr(ir, plan, pc, inst.arg1, REG_X17, out) };
+            let dw: u32 = match |fir|::is_signed_type(inst.type_id) { true -> enc_sdiv(REG_X16, rn, rm), _ -> enc_udiv(REG_X16, rn, rm) };
+            ok1 && match rn == REG_X16 {
+                true -> (emit_word(out, enc_mov_reg(REG_X9, REG_X16))
+                    && emit_word(out, match |fir|::is_signed_type(inst.type_id) { true -> enc_sdiv(REG_X16, REG_X9, rm), _ -> enc_udiv(REG_X16, REG_X9, rm) })
+                    && emit_word(out, enc_msub(rd, REG_X16, rm, REG_X9))),
+                _ -> (emit_word(out, dw) && emit_word(out, enc_msub(rd, REG_X16, rm, rn)))
+            }
+        }
     }
     machine emit_un(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, kind: u8, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
         let dr: u8 = |ra|::get_val_reg(plan, inst.dst);

@@ -214,6 +214,29 @@ public machine is_const_imm(plan: @RegAllocPlan, vid: u64) -> bool terminates? {
     }
 }
 
+public machine is_pow2_u64(v: u64) -> bool terminates? {
+    transition v > 0 {
+        true -> ((v & (v - 1)) == 0),
+        _ -> false
+    }
+}
+
+public machine pow2_log2_u64(v: u64) -> u32 terminates? {
+    transition is_pow2_u64(v) {
+        true -> find_k(v, 0),
+        _ -> 64
+    }
+    machine find_k(cur: u64, k: u32) -> u32 terminates? {
+        transition k < 64 {
+            true -> match cur == 1 {
+                true -> k,
+                _ -> find_k(cur >> 1, k + 1)
+            },
+            _ -> 64
+        }
+    }
+}
+
 public machine is_fused_cmp(plan: @RegAllocPlan, vid: u64) -> bool terminates? {
     transition vid > 0 && vid < 1024 {
         true -> ((plan.val_flags[vid] & VF_FUSED_CMP) != 0),
@@ -1452,7 +1475,10 @@ public machine plan_regalloc(
         };
         let is_shift_foldable: bool = (op == 26 || op == 27) && ins.imm == 0
             && is_const_imm(plan, a1) && val_const_bits(ir, plan, a1) < 64;
-        let rhs_hits: bool = (is_rhs_foldable && is_const_imm(plan, a1)) || is_shift_foldable;
+        let is_pow2_divmod: bool = arch == ARCH_A64 && (op == 20 || op == 21) && ins.imm == 0
+            && !|fir|::is_signed_type(ins.type_id)
+            && is_const_imm(plan, a1) && is_pow2_u64(val_const_bits(ir, plan, a1));
+        let rhs_hits: bool = (is_rhs_foldable && is_const_imm(plan, a1)) || is_shift_foldable || is_pow2_divmod;
         let lhs_cmp_hits: bool = !rhs_hits && (op >= 7 && op <= 10) && is_const_imm(plan, a0);
         transition {
             rhs_hits -> inc_fu(a1, plan),
