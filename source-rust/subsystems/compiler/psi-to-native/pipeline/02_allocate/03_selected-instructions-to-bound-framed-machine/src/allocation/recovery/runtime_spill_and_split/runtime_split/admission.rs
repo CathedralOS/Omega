@@ -45,7 +45,7 @@ pub(crate) fn admit(
     };
     let scalar_payload = match victim.scalar_type {
         ScalarType::Callable(_) | ScalarType::Boolean => true,
-        ScalarType::IeeeFloat(_) => false,
+        ScalarType::IeeeFloat(_) => supports_float64_copy(environment, victim.class),
         ScalarType::Integer(integer) => {
             !integer.is_address() && matches!(integer.bits(), Some(1..=64))
         }
@@ -61,7 +61,7 @@ pub(crate) fn admit(
     {
         return Err(RuntimeSplitError::UnsupportedValue);
     }
-    let copy_row = copy_row(environment, victim)?;
+    let (copy_kind, copy_row) = copy_row(environment, victim)?;
     if !function.blocks.has_fixed_definition(register) {
         return Err(RuntimeSplitError::UnsupportedValue);
     }
@@ -212,20 +212,85 @@ pub(crate) fn admit(
             definition_site: victim.definition_site,
             entry_fixed_view: None,
         },
-        copy: copy_instruction(copy_row, instruction, register, fresh, source_value),
+        copy: copy_instruction(
+            copy_kind,
+            copy_row,
+            instruction,
+            register,
+            fresh,
+            source_value,
+        ),
     })
+}
+
+pub(crate) fn supports_float64_copy(
+    environment: &ValidatedTargetRegisterEnvironment,
+    class: register_model::RegisterClassId,
+) -> bool {
+    environment
+        .selected_keys()
+        .copy_float64
+        .and_then(|key| environment.constraint(key))
+        .is_some_and(|row| {
+            crate::allocation::rewrites::declares_pair(
+                row,
+                RegisterOperandAccess::Use,
+                RegisterOperandAccess::Def,
+            ) && row.operands[0].class == class
+                && row.operands[1].class == class
+                && row.operands.iter().all(|operand| {
+                    operand.fixed_view.is_none()
+                        && operand.tied_to.is_none()
+                        && !operand.early_clobber
+                })
+                && row.implicit_uses.is_empty()
+                && row.implicit_defs.is_empty()
+                && row.clobbers.is_empty()
+        })
 }
 
 pub(crate) fn copy_row<'environment>(
     environment: &'environment ValidatedTargetRegisterEnvironment,
     victim: &VirtualRegister,
-) -> Result<&'environment RegisterInstructionConstraint, RuntimeSplitError> {
-    crate::allocation::rewrites::integer_copy_row(environment, victim.class, victim.class, || {
-        RuntimeSplitError::ConstraintMismatch
-    })
+) -> Result<
+    (
+        SelectedInstructionKind,
+        &'environment RegisterInstructionConstraint,
+    ),
+    RuntimeSplitError,
+> {
+    if let Ok(row) = crate::allocation::rewrites::integer_copy_row(
+        environment,
+        victim.class,
+        victim.class,
+        || RuntimeSplitError::ConstraintMismatch,
+    ) {
+        return Ok((SelectedInstructionKind::CopyI64, row));
+    }
+    if matches!(victim.scalar_type, ScalarType::IeeeFloat(_))
+        && let Some(key) = environment.selected_keys().copy_float64
+        && let Some(row) = environment.constraint(key)
+        && crate::allocation::rewrites::declares_pair(
+            row,
+            RegisterOperandAccess::Use,
+            RegisterOperandAccess::Def,
+        )
+        && row.operands[0].class == victim.class
+        && row.operands[1].class == victim.class
+        && row.operands.iter().all(|operand| {
+            operand.fixed_view.is_none() && operand.tied_to.is_none() && !operand.early_clobber
+        })
+        && row.implicit_uses.is_empty()
+        && row.implicit_defs.is_empty()
+        && row.clobbers.is_empty()
+    {
+        return Ok((SelectedInstructionKind::CopyFloat64, row));
+    }
+    Err(RuntimeSplitError::ConstraintMismatch)
 }
 
 pub(crate) fn copy_instruction(
+    kind: SelectedInstructionKind,
     row: &RegisterInstructionConstraint,
     id: SelectedInstructionId,
     victim: VirtualRegisterId,
@@ -234,7 +299,7 @@ pub(crate) fn copy_instruction(
 ) -> SelectedInstruction {
     copy_shaped(
         id,
-        SelectedInstructionKind::CopyI64,
+        kind,
         row,
         victim,
         fresh,

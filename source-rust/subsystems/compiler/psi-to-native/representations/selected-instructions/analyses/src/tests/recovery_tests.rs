@@ -1,6 +1,154 @@
 use super::*;
 
 #[test]
+fn aarch64_float64_callee_saved_views_survive_call_upper_half_clobbers() {
+    use register_environment::baseline_target_register_environment;
+    use register_homes::AllocatorAvailabilityPolicy;
+    use register_model::RegisterOperandAccess;
+    use selected_instructions::{
+        SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+        SelectedInstructionProvenance, SelectedOperand, SelectedTerminator, VirtualRegister,
+        VirtualRegisterId, VirtualRegisterOrigin,
+    };
+    use semantic_vocabulary::{EdgeId, IeeeFloatFormat, MachineId, ScalarType, ValueId};
+    use target::NativeTarget;
+    use target_vocabulary::NativeCallTarget;
+
+    let target = NativeTarget::macos_arm64();
+    let environment = baseline_target_register_environment(target).unwrap();
+    let keys = environment.allocation_constraint_keys();
+    let availability = materialize_allocator_availability(
+        environment.identity(),
+        target,
+        environment.physical(),
+        environment.constraints(),
+        environment.reservations(),
+        &keys,
+        AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
+    )
+    .unwrap();
+    let model = environment.physical().model();
+    let d0 = model.view_named("d0").unwrap();
+    let d8 = model.view_named("d8").unwrap();
+    let copy_f64_key = environment.selected_keys().copy_float64.unwrap();
+    let copy_f64_row = environment.constraint(copy_f64_key).unwrap();
+    let ret_key = environment.selected_keys().return_float[0];
+    let ret_row = environment.constraint(ret_key).unwrap();
+
+    // Start from a valid CallUnit function and add v0 (d0) -> CopyFloat64 -> v1 (FLOAT64 live
+    // across CallUnit) -> Return(v1 in d0).
+    let mut selected = machine_effects::indirect_call_tests::selected_call(
+        &environment,
+        target,
+        NativeCallTarget::Machine(MachineId::new(2).unwrap()),
+    );
+    let v0 = VirtualRegisterId(0);
+    let v1 = VirtualRegisterId(1);
+    let plan = Arc::make_mut(&mut selected.plan);
+    let function = &mut plan.functions[0];
+    let contracts = Arc::make_mut(&mut function.contracts);
+    contracts.virtual_registers = vec![
+        VirtualRegister {
+            id: v0,
+            scalar_type: ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
+            class: d0.class,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(1).unwrap(),
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: Some(d0.id),
+        },
+        VirtualRegister {
+            id: v1,
+            scalar_type: ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
+            class: d0.class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(2),
+                source_value: ValueId::new(1).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+    ];
+    let block = &mut function.blocks[0];
+    block.instructions.insert(
+        0,
+        SelectedInstruction {
+            id: SelectedInstructionId(2),
+            kind: SelectedInstructionKind::CopyFloat64,
+            constraint: copy_f64_key,
+            operands: vec![
+                SelectedOperand {
+                    operand: 0,
+                    virtual_register: v0,
+                    class: d0.class,
+                    access: RegisterOperandAccess::Use,
+                    fixed_view: None,
+                    tied_to: None,
+                    early_clobber: false,
+                },
+                SelectedOperand {
+                    operand: 1,
+                    virtual_register: v1,
+                    class: d0.class,
+                    access: RegisterOperandAccess::Def,
+                    fixed_view: None,
+                    tied_to: None,
+                    early_clobber: false,
+                },
+            ],
+            implicit_uses: copy_f64_row.implicit_uses.clone(),
+            implicit_defs: copy_f64_row.implicit_defs.clone(),
+            clobbers: copy_f64_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+    );
+    block.terminator = SelectedTerminator::Return {
+        instruction: SelectedInstruction {
+            id: SelectedInstructionId(3),
+            kind: SelectedInstructionKind::ReturnScalar,
+            constraint: ret_key,
+            operands: vec![SelectedOperand {
+                operand: 0,
+                virtual_register: v1,
+                class: d0.class,
+                access: RegisterOperandAccess::Use,
+                fixed_view: Some(d0.id),
+                tied_to: None,
+                early_clobber: false,
+            }],
+            implicit_uses: ret_row.implicit_uses.clone(),
+            implicit_defs: ret_row.implicit_defs.clone(),
+            clobbers: ret_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        psi_return_edge: EdgeId::new(1).unwrap(),
+    };
+    let liveness = analyze_liveness(&selected).unwrap();
+    let ranges = analyze_live_ranges(&selected, &liveness).unwrap();
+    let legality = analyze_allocation_legality(
+        &ranges,
+        &availability,
+        environment.identity(),
+        environment.physical(),
+        environment.constraints(),
+        environment.reservations(),
+        &keys,
+    )
+    .expect("d8..d15 must remain legal across CallUnit clobbering v8.high..v15.high");
+    let v1_legality = &legality.plan().functions[0].virtual_registers[1];
+    // At the call point (point 3), caller-saved d0 is excluded while callee-saved d8 survives.
+    let call_span = v1_legality
+        .spans
+        .iter()
+        .find(|span| span.start.0 <= 3 && 3 < span.end.0)
+        .expect("v1 must be live across the call point");
+    assert!(call_span.candidates.contains(&d8.id));
+    assert!(!call_span.candidates.contains(&d0.id));
+}
+
+#[test]
 fn reanalysis_refreshes_legality_after_an_allocator_policy_change() {
     use register_environment::baseline_target_register_environment;
     use register_homes::AllocatorAvailabilityPolicy;

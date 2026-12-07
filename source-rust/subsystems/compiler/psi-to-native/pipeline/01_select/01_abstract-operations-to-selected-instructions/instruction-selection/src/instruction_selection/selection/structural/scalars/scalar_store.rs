@@ -197,7 +197,9 @@ pub(crate) fn emit(
             base_offset,
         );
     }
-    let (_, register, _, scalar) = builder.resolve(value.value).ok_or_else(|| invalid())?;
+    let (_, register, _, scalar) = builder
+        .resolve_or_materialize_gpr(value.value)?
+        .ok_or_else(|| invalid())?;
     if scalar.as_checking() != value.scalar_type {
         return Err(invalid());
     }

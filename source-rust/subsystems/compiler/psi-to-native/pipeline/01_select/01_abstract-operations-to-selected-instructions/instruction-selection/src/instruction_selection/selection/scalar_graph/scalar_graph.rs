@@ -282,6 +282,7 @@ pub(crate) fn select_function(
         block_body_end: None,
         edge_work: Vec::new(),
         definitions: Vec::new(),
+        float64_definitions: Vec::new(),
         wide_definitions: Vec::new(),
         scalar_float_plan: ieee_float_arithmetic::ScalarFloatPlan::default(),
         live_float_registers: ieee_float_arithmetic::LiveFloatRegisters::default(),
@@ -525,6 +526,24 @@ pub(crate) fn select_function(
                     .insert_entry(value, vec_output, site, scalar_type);
                 continue;
             }
+            if let Some(reg_keys) = builder.scalar_float_plan.keys
+                && let Some(copy_key) = reg_keys.copy_float64_key
+                && builder.scalar_float_plan.is_float64(value)
+                && builder.registers[input.0 as usize].class == reg_keys.float64_class
+            {
+                let f64_output = builder.register(value, site, scalar_type)?;
+                builder.registers[f64_output.0 as usize].class = reg_keys.float64_class;
+                builder.emit(
+                    SelectedInstructionKind::CopyFloat64,
+                    copy_key,
+                    &[input, f64_output],
+                    value_provenance(value),
+                )?;
+                builder
+                    .float64_definitions
+                    .push((value, f64_output, site, scalar_type));
+                continue;
+            }
             let output = if let Some((kind, key)) =
                 incoming_float_transfer(scalar_type.as_checking(), &constraints.keys)
             {
@@ -570,10 +589,14 @@ pub(crate) fn select_function(
             }
             let id =
                 VirtualRegisterId(u32::try_from(builder.registers.len()).map_err(|_| invalid())?);
+            let is_float64 = builder
+                .scalar_float_plan
+                .keys
+                .filter(|_| builder.scalar_float_plan.is_float64(parameter.value));
             builder.registers.push(VirtualRegister {
                 id,
                 scalar_type: parameter.scalar_type.as_checking(),
-                class,
+                class: is_float64.map_or(class, |keys| keys.float64_class),
                 origin: VirtualRegisterOrigin::BlockParameter {
                     source_value: parameter.value,
                     block: block_id,
@@ -582,12 +605,21 @@ pub(crate) fn select_function(
                 definition_site: Some(parameter.definition_site),
                 entry_fixed_view: None,
             });
-            builder.definitions.push((
-                parameter.value,
-                id,
-                parameter.definition_site,
-                parameter.scalar_type,
-            ));
+            if is_float64.is_some() {
+                builder.float64_definitions.push((
+                    parameter.value,
+                    id,
+                    parameter.definition_site,
+                    parameter.scalar_type,
+                ));
+            } else {
+                builder.definitions.push((
+                    parameter.value,
+                    id,
+                    parameter.definition_site,
+                    parameter.scalar_type,
+                ));
+            }
         }
     }
     let mut blocks = Vec::new();
@@ -1190,6 +1222,12 @@ pub(crate) struct Builder<'a> {
         ValueDefinitionSite,
         semantic_vocabulary::ClosedScalarType,
     )>,
+    pub(crate) float64_definitions: Vec<(
+        ValueId,
+        VirtualRegisterId,
+        ValueDefinitionSite,
+        semantic_vocabulary::ClosedScalarType,
+    )>,
     pub(crate) wide_definitions: Vec<(
         ValueId,
         LocalStorageSlotId,
@@ -1277,6 +1315,47 @@ impl Builder<'_> {
             .iter()
             .find(|(source, ..)| *source == value)
             .copied()
+    }
+
+    pub(crate) fn resolve_float64(
+        &self,
+        value: ValueId,
+    ) -> Option<(
+        ValueId,
+        VirtualRegisterId,
+        ValueDefinitionSite,
+        semantic_vocabulary::ClosedScalarType,
+    )> {
+        self.float64_definitions
+            .iter()
+            .find(|(source, ..)| *source == value)
+            .copied()
+    }
+
+    pub(crate) fn resolve_or_materialize_gpr(
+        &mut self,
+        value: ValueId,
+    ) -> Result<
+        Option<(
+            ValueId,
+            VirtualRegisterId,
+            ValueDefinitionSite,
+            semantic_vocabulary::ClosedScalarType,
+        )>,
+        SelectedInstructionError,
+    > {
+        if let Some(found) = self.resolve(value) {
+            return Ok(Some(found));
+        }
+        let Some((_, f64_reg, site, scalar_type)) = self.resolve_float64(value) else {
+            return Ok(None);
+        };
+        let (kind, key) =
+            incoming_float_transfer(scalar_type.as_checking(), &self.constraints.keys)
+                .ok_or_else(SelectedInstructionError::custody)?;
+        let gpr = self.register(value, site, scalar_type)?;
+        self.emit(kind, key, &[f64_reg, gpr], value_provenance(value))?;
+        Ok(Some((value, gpr, site, scalar_type)))
     }
 
     pub(crate) fn resolve_wide(

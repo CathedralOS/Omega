@@ -32,6 +32,7 @@ use crate::instruction_selection::selection::model::SelectedInstructionError;
 struct CopySpec {
     copy_i64_key: register_model::RegisterConstraintKey,
     copy_i64_class: RegisterClassId,
+    copy_float64: Option<(register_model::RegisterConstraintKey, RegisterClassId)>,
     copy_128: Option<(register_model::RegisterConstraintKey, RegisterClassId)>,
 }
 
@@ -46,6 +47,10 @@ impl CopySpec {
             .first()
             .ok_or_else(SelectedInstructionError::custody)?
             .class;
+        let copy_float64 = constraints.keys.copy_float64.and_then(|key| {
+            let class = row(catalog, key).ok()?.operands.first()?.class;
+            Some((key, class))
+        });
         let copy_128 = constraints.keys.packed_copy_128_reg.and_then(|key| {
             let class = row(catalog, key).ok()?.operands.first()?.class;
             Some((key, class))
@@ -53,12 +58,15 @@ impl CopySpec {
         Ok(Self {
             copy_i64_key,
             copy_i64_class,
+            copy_float64,
             copy_128,
         })
     }
 
     fn supports(&self, class: RegisterClassId) -> bool {
-        class == self.copy_i64_class || self.copy_128.is_some_and(|(_, c)| c == class)
+        class == self.copy_i64_class
+            || self.copy_float64.is_some_and(|(_, c)| c == class)
+            || self.copy_128.is_some_and(|(_, c)| c == class)
     }
 
     fn kind_and_key(
@@ -70,6 +78,10 @@ impl CopySpec {
     )> {
         if class == self.copy_i64_class {
             Some((SelectedInstructionKind::CopyI64, self.copy_i64_key))
+        } else if let Some((key, float_class)) = self.copy_float64
+            && class == float_class
+        {
+            Some((SelectedInstructionKind::CopyFloat64, key))
         } else if let Some((key, vec_class)) = self.copy_128
             && class == vec_class
         {

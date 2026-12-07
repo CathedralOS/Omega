@@ -25,9 +25,11 @@ pub(super) struct CandidateViews<'a> {
     physical: &'a ValidatedPhysicalRegisterModel,
     reservations: &'a ValidatedRegisterReservationProfile,
     base_views_by_class: Vec<Arc<[RegisterViewId]>>,
-    base_view_masks_by_class: Vec<Option<Vec<(RegisterViewId, u64)>>>,
+    base_view_masks_by_class: Vec<Option<Vec<(RegisterViewId, u64, u64)>>>,
+    has_extra_write_units_by_class: Vec<bool>,
     arch_units_by_class: Vec<Vec<usize>>,
     cells_by_class: Vec<Vec<CellCandidates>>,
+    write_cells_by_class: Vec<Vec<CellCandidates>>,
     boundaries_by_class: Vec<Vec<LiveRangePoint>>,
     singleton_views: Vec<Option<Arc<[RegisterViewId]>>>,
 }
@@ -50,8 +52,10 @@ impl<'a> CandidateViews<'a> {
         let empty_arc: Arc<[RegisterViewId]> = Arc::from([]);
         let mut base_views_by_class = vec![empty_arc; max_class_id + 1];
         let mut base_view_masks_by_class = vec![None; max_class_id + 1];
+        let mut has_extra_write_units_by_class = vec![false; max_class_id + 1];
         let mut arch_units_by_class = vec![Vec::new(); max_class_id + 1];
         let mut cells_by_class = vec![Vec::new(); max_class_id + 1];
+        let mut write_cells_by_class = vec![Vec::new(); max_class_id + 1];
         let mut boundaries_by_class = vec![Vec::new(); max_class_id + 1];
         let singleton_views = vec![None; model.views.len()];
         for class in &model.classes {
@@ -61,12 +65,18 @@ impl<'a> CandidateViews<'a> {
                 .unwrap_or(&[][..]);
             let mut class_units = Vec::new();
             let mut base_views = Vec::with_capacity(class.views.len());
+            let mut has_extra_write_units = false;
             for &view_id in &class.views {
                 if let Some(view) = model.views.get(usize::from(view_id.0))
                     && view.id == view_id
                     && view.allocatable
                 {
                     let mut has_reserved = false;
+                    for &unit in &view.write_units {
+                        if !view.units.contains(&unit) {
+                            has_extra_write_units = true;
+                        }
+                    }
                     for &unit in view.units.iter().chain(&view.write_units) {
                         if reserved.binary_search(&unit).is_err() {
                             if !class_units.contains(&unit) {
@@ -105,21 +115,29 @@ impl<'a> CandidateViews<'a> {
                 let mut masks = Vec::with_capacity(base_views.len());
                 for &view_id in &base_views {
                     let view = &model.views[usize::from(view_id.0)];
-                    let mut mask = 0u64;
+                    let mut read_mask = 0u64;
+                    let mut write_mask = 0u64;
                     for (bit, &unit_idx) in arch_units.iter().enumerate() {
                         let arch_unit = function.architectural_units[unit_idx].unit;
-                        if view.units.contains(&arch_unit) || view.write_units.contains(&arch_unit)
-                        {
-                            mask |= 1u64 << bit;
+                        if view.units.contains(&arch_unit) {
+                            read_mask |= 1u64 << bit;
+                            write_mask |= 1u64 << bit;
+                        } else if view.write_units.contains(&arch_unit) {
+                            write_mask |= 1u64 << bit;
                         }
                     }
-                    masks.push((view_id, mask));
+                    masks.push((view_id, read_mask, write_mask));
                 }
                 base_view_masks_by_class[class_idx] = Some(masks);
             }
             base_views_by_class[class_idx] = Arc::from(base_views);
+            has_extra_write_units_by_class[class_idx] = has_extra_write_units;
             arch_units_by_class[class_idx] = arch_units;
             cells_by_class[class_idx] = vec![CellCandidates::Unknown; boundaries.len() + 1];
+            if has_extra_write_units {
+                write_cells_by_class[class_idx] =
+                    vec![CellCandidates::Unknown; boundaries.len() + 1];
+            }
             boundaries_by_class[class_idx] = boundaries;
         }
         Self {
@@ -128,11 +146,21 @@ impl<'a> CandidateViews<'a> {
             reservations,
             base_views_by_class,
             base_view_masks_by_class,
+            has_extra_write_units_by_class,
             arch_units_by_class,
             cells_by_class,
+            write_cells_by_class,
             boundaries_by_class,
             singleton_views,
         }
+    }
+
+    #[inline]
+    pub(super) fn has_extra_write_units(&self, class: RegisterClassId) -> bool {
+        self.has_extra_write_units_by_class
+            .get(usize::from(class.0))
+            .copied()
+            .unwrap_or(false)
     }
 
     #[inline]
@@ -148,6 +176,7 @@ impl<'a> CandidateViews<'a> {
             .unwrap_or(&[])
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn candidates_at(
         &mut self,
         function_index: usize,
@@ -157,6 +186,7 @@ impl<'a> CandidateViews<'a> {
         block: SelectedBlockId,
         point: LiveRangePoint,
         fixed: Option<RegisterViewId>,
+        is_write: bool,
     ) -> Result<&Arc<[RegisterViewId]>, AllocationLegalityError> {
         let class_idx = usize::from(class.id.0);
         let cell =
@@ -170,6 +200,7 @@ impl<'a> CandidateViews<'a> {
             point,
             cell,
             fixed,
+            is_write,
         )
     }
 
@@ -184,6 +215,7 @@ impl<'a> CandidateViews<'a> {
         point: LiveRangePoint,
         cell: usize,
         fixed: Option<RegisterViewId>,
+        is_write: bool,
     ) -> Result<&Arc<[RegisterViewId]>, AllocationLegalityError> {
         if let Some(fixed) = fixed {
             let view_id = fixed_candidate(
@@ -195,59 +227,97 @@ impl<'a> CandidateViews<'a> {
                 self.function,
                 self.physical,
                 self.reservations,
+                is_write,
             )?;
             let slot = &mut self.singleton_views[usize::from(view_id.0)];
             return Ok(slot.get_or_insert_with(|| Arc::from([view_id])));
         }
         let class_idx = usize::from(class.id.0);
-        if matches!(
-            self.cells_by_class[class_idx][cell],
-            CellCandidates::Unknown
-        ) {
+        let check_write_units = is_write && self.has_extra_write_units_by_class[class_idx];
+        let cells_slot = if check_write_units {
+            &self.write_cells_by_class[class_idx][cell]
+        } else {
+            &self.cells_by_class[class_idx][cell]
+        };
+        if matches!(cells_slot, CellCandidates::Unknown) {
             let arch_units = &self.arch_units_by_class[class_idx];
             let any_active_at_point = arch_units.iter().any(|&unit_idx| {
                 unit_active_at_point(&self.function.architectural_units[unit_idx], point)
             });
-            if !any_active_at_point {
-                self.cells_by_class[class_idx][cell] = CellCandidates::AllBaseViews;
+            let next_state = if !any_active_at_point {
+                CellCandidates::AllBaseViews
             } else {
-                let computed =
-                    self.compute_cell_candidates(class_idx, class, available, block, point);
-                self.cells_by_class[class_idx][cell] = CellCandidates::SingleBlock(block, computed);
+                let computed = self.compute_cell_candidates(
+                    class_idx,
+                    class,
+                    available,
+                    block,
+                    point,
+                    check_write_units,
+                );
+                CellCandidates::SingleBlock(block, computed)
+            };
+            if check_write_units {
+                self.write_cells_by_class[class_idx][cell] = next_state;
+            } else {
+                self.cells_by_class[class_idx][cell] = next_state;
             }
         }
-        match &self.cells_by_class[class_idx][cell] {
-            CellCandidates::AllBaseViews => Ok(&self.base_views_by_class[class_idx]),
-            CellCandidates::SingleBlock(cached_block, cached) if *cached_block == block => {
-                Ok(cached)
+        let needs_per_block_insert = {
+            let slot = if check_write_units {
+                &self.write_cells_by_class[class_idx][cell]
+            } else {
+                &self.cells_by_class[class_idx][cell]
+            };
+            match slot {
+                CellCandidates::AllBaseViews => false,
+                CellCandidates::SingleBlock(cached_block, _) => *cached_block != block,
+                CellCandidates::PerBlock(bucket) => !bucket.iter().any(|(b, _)| *b == block),
+                CellCandidates::Unknown => unreachable!(),
             }
-            CellCandidates::SingleBlock(_, _) => {
-                let computed =
-                    self.compute_cell_candidates(class_idx, class, available, block, point);
-                let prev = std::mem::take(&mut self.cells_by_class[class_idx][cell]);
-                let CellCandidates::SingleBlock(prev_block, prev_arc) = prev else {
-                    unreachable!()
-                };
-                self.cells_by_class[class_idx][cell] =
-                    CellCandidates::PerBlock(vec![(prev_block, prev_arc), (block, computed)]);
-                let CellCandidates::PerBlock(bucket) = &self.cells_by_class[class_idx][cell] else {
-                    unreachable!()
-                };
-                Ok(&bucket[1].1)
-            }
-            CellCandidates::PerBlock(bucket) => {
-                if let Some(pos) = bucket.iter().position(|(b, _)| *b == block) {
-                    return Ok(&bucket[pos].1);
+        };
+        if needs_per_block_insert {
+            let computed = self.compute_cell_candidates(
+                class_idx,
+                class,
+                available,
+                block,
+                point,
+                check_write_units,
+            );
+            let slot = if check_write_units {
+                &mut self.write_cells_by_class[class_idx][cell]
+            } else {
+                &mut self.cells_by_class[class_idx][cell]
+            };
+            match slot {
+                CellCandidates::SingleBlock(_, _) => {
+                    let prev = std::mem::take(slot);
+                    let CellCandidates::SingleBlock(prev_block, prev_arc) = prev else {
+                        unreachable!()
+                    };
+                    *slot =
+                        CellCandidates::PerBlock(vec![(prev_block, prev_arc), (block, computed)]);
                 }
-                let computed =
-                    self.compute_cell_candidates(class_idx, class, available, block, point);
-                let CellCandidates::PerBlock(bucket) = &mut self.cells_by_class[class_idx][cell]
-                else {
-                    unreachable!()
-                };
-                bucket.push((block, computed));
-                Ok(&bucket.last().expect("inserted cell candidate").1)
+                CellCandidates::PerBlock(bucket) => {
+                    bucket.push((block, computed));
+                }
+                CellCandidates::AllBaseViews | CellCandidates::Unknown => unreachable!(),
             }
+        }
+        let slot = if check_write_units {
+            &self.write_cells_by_class[class_idx][cell]
+        } else {
+            &self.cells_by_class[class_idx][cell]
+        };
+        match slot {
+            CellCandidates::AllBaseViews => Ok(&self.base_views_by_class[class_idx]),
+            CellCandidates::SingleBlock(_, cached) => Ok(cached),
+            CellCandidates::PerBlock(bucket) => Ok(&bucket
+                .iter()
+                .find(|(b, _)| *b == block)
+                .expect("inserted cell candidate")
+                .1),
             CellCandidates::Unknown => unreachable!(),
         }
     }
@@ -259,6 +329,7 @@ impl<'a> CandidateViews<'a> {
         available: &[RegisterViewId],
         block: SelectedBlockId,
         point: LiveRangePoint,
+        check_write_units: bool,
     ) -> Arc<[RegisterViewId]> {
         if let Some(masks) = &self.base_view_masks_by_class[class_idx] {
             let mut active_mask = 0u64;
@@ -276,7 +347,14 @@ impl<'a> CandidateViews<'a> {
             } else {
                 masks
                     .iter()
-                    .filter_map(|&(view_id, mask)| ((mask & active_mask) == 0).then_some(view_id))
+                    .filter_map(|&(view_id, read_mask, write_mask)| {
+                        let mask = if check_write_units {
+                            write_mask
+                        } else {
+                            read_mask
+                        };
+                        ((mask & active_mask) == 0).then_some(view_id)
+                    })
                     .collect::<Vec<_>>()
                     .into()
             }
@@ -289,6 +367,7 @@ impl<'a> CandidateViews<'a> {
                 self.function,
                 self.physical,
                 self.reservations,
+                check_write_units,
             )
             .into()
         }
@@ -337,6 +416,7 @@ fn unconstrained(
     function: &FunctionLiveRanges,
     physical: &ValidatedPhysicalRegisterModel,
     reservations: &ValidatedRegisterReservationProfile,
+    check_write_units: bool,
 ) -> Vec<RegisterViewId> {
     class
         .views
@@ -351,7 +431,14 @@ fn unconstrained(
                 .is_some_and(|view| {
                     view.id == *view_id
                         && view.allocatable
-                        && !conflicts(view, block, point, function, reservations)
+                        && !conflicts(
+                            view,
+                            block,
+                            point,
+                            function,
+                            reservations,
+                            check_write_units,
+                        )
                 })
         })
         .collect()
@@ -367,6 +454,7 @@ fn fixed_candidate(
     function: &FunctionLiveRanges,
     physical: &ValidatedPhysicalRegisterModel,
     reservations: &ValidatedRegisterReservationProfile,
+    check_write_units: bool,
 ) -> Result<RegisterViewId, AllocationLegalityError> {
     let Some(view) = physical.model().views.get(usize::from(fixed.0)) else {
         return Err(AllocationLegalityError::UnknownFixedView {
@@ -382,7 +470,14 @@ fn fixed_candidate(
             view: fixed.0,
         });
     }
-    if conflicts(view, block, point, function, reservations) {
+    if conflicts(
+        view,
+        block,
+        point,
+        function,
+        reservations,
+        check_write_units,
+    ) {
         return Err(AllocationLegalityError::IllegalFixedView {
             function: function_index,
             register: register.virtual_register.0,
@@ -398,11 +493,17 @@ fn conflicts(
     point: LiveRangePoint,
     function: &FunctionLiveRanges,
     reservations: &ValidatedRegisterReservationProfile,
+    check_write_units: bool,
 ) -> bool {
-    view.units.iter().chain(&view.write_units).any(|unit| {
-        if reservations.reserved_units().binary_search(unit).is_ok() {
-            return true;
-        }
+    if view
+        .units
+        .iter()
+        .chain(&view.write_units)
+        .any(|unit| reservations.reserved_units().binary_search(unit).is_ok())
+    {
+        return true;
+    }
+    let unit_conflicts = |unit: &register_model::RegisterUnitId| {
         let Ok(unit_idx) = function
             .architectural_units
             .binary_search_by_key(unit, |row| row.unit)
@@ -410,5 +511,7 @@ fn conflicts(
             return false;
         };
         unit_active_in_block_at_point(&function.architectural_units[unit_idx], block, point)
-    })
+    };
+    view.units.iter().any(unit_conflicts)
+        || (check_write_units && view.write_units.iter().any(unit_conflicts))
 }

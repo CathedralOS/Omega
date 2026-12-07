@@ -336,6 +336,28 @@ pub(crate) fn build(
                         super::super::value_provenance(value),
                     )?;
                     output
+                } else if calls.is_empty()
+                    && matches!(
+                        scalar_type,
+                        semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
+                    )
+                    && let Some(reg_keys) = builder.scalar_float_plan.keys
+                    && let Some(copy_key) = reg_keys.copy_float64_key
+                    && super::super::ieee_float_arithmetic::is_register_float_placement(result)
+                    && let Some((_, f64_input, site, value_type)) = builder.resolve_float64(value)
+                {
+                    if value_type != scalar_type {
+                        return Err(invalid());
+                    }
+                    let output = builder.register(value, site, value_type)?;
+                    builder.registers[output.0 as usize].class = reg_keys.float64_class;
+                    builder.emit(
+                        SelectedInstructionKind::CopyFloat64,
+                        copy_key,
+                        &[f64_input, output],
+                        super::super::value_provenance(value),
+                    )?;
+                    output
                 } else {
                     let (_, input, site, value_type) =
                         builder.resolve(value).ok_or_else(invalid)?;
@@ -784,9 +806,60 @@ fn successor_with_known_condition(
                             argument,
                             parameter,
                         }
+                    } else if let Some((_, parameter, _, parameter_type)) =
+                        builder.resolve_float64(semantic.parameter)
+                    {
+                        if parameter_type.as_checking() != semantic.scalar_type {
+                            return Err(SelectedInstructionError::custody());
+                        }
+                        let argument = if let Some((_, argument, _, argument_type)) =
+                            builder.resolve_float64(semantic.argument)
+                        {
+                            if argument_type.as_checking() != semantic.scalar_type {
+                                return Err(SelectedInstructionError::custody());
+                            }
+                            argument
+                        } else {
+                            let (_, gpr_argument, site, argument_type) = builder
+                                .resolve(semantic.argument)
+                                .ok_or(SelectedInstructionError::custody())?;
+                            if argument_type.as_checking() != semantic.scalar_type {
+                                return Err(SelectedInstructionError::custody());
+                            }
+                            let (kind, transfer_key) = crate::instruction_selection::selection::scalar_call_abi::outgoing_float_transfer(
+                                argument_type.as_checking(),
+                                &builder.constraints.keys,
+                            )
+                            .ok_or(SelectedInstructionError::custody())?;
+                            let converted =
+                                builder.register(semantic.argument, site, argument_type)?;
+                            builder.registers[converted.0 as usize].class =
+                                row(builder.catalog, transfer_key)?
+                                    .operands
+                                    .get(1)
+                                    .ok_or(SelectedInstructionError::custody())?
+                                    .class;
+                            builder.emit(
+                                kind,
+                                transfer_key,
+                                &[gpr_argument, converted],
+                                SelectedInstructionProvenance::from_data(
+                                    selected_instructions::SelectedInstructionProvenanceData {
+                                        edges: vec![next.edge],
+                                        values: vec![semantic.argument],
+                                        ..Default::default()
+                                    },
+                                ),
+                            )?;
+                            converted
+                        };
+                        SelectedValueTransport::Registers {
+                            argument,
+                            parameter,
+                        }
                     } else {
                         let (_, argument, _, argument_type) = builder
-                            .resolve(semantic.argument)
+                            .resolve_or_materialize_gpr(semantic.argument)?
                             .ok_or(SelectedInstructionError::custody())?;
                         let (_, parameter, _, parameter_type) = builder
                             .resolve(semantic.parameter)

@@ -24,6 +24,9 @@ use semantic_vocabulary::{
 const MAX_PURE_VEC_LIVE: usize = 12;
 const MAX_ENTRY_VEC_PARAMS: usize = 4;
 const MAX_LIVE_GPR_SHADOWS: usize = 12;
+const MAX_FLOAT64_BLOCK_PARAMS: usize = 6;
+const MAX_FLOAT64_INTRA_BLOCK: usize = 6;
+const MAX_FLOAT64_ENTRY_PARAMS: usize = 4;
 
 #[derive(Clone, Copy)]
 pub(crate) struct NativeFloatRegKeys {
@@ -38,6 +41,7 @@ pub(crate) struct NativeFloatRegKeys {
     pub(crate) vec128_to_float64_key: RegisterConstraintKey,
     pub(crate) materialize_imm_key: Option<RegisterConstraintKey>,
     pub(crate) compare_flags_key: Option<RegisterConstraintKey>,
+    pub(crate) copy_float64_key: Option<RegisterConstraintKey>,
 }
 
 impl NativeFloatRegKeys {
@@ -110,6 +114,30 @@ impl NativeFloatRegKeys {
                     && row.operands[1].class == vec128_class
             })
         });
+        let copy_float64_key = if keys.float32_to_bits.is_some()
+            && keys.float64_to_bits.is_some()
+            && keys.bits_to_float32.is_some()
+            && keys.bits_to_float64.is_some()
+        {
+            keys.copy_float64.filter(|&key| {
+                catalog.constraint(key).is_some_and(|row| {
+                    row.operands.len() == 2
+                        && row.operands[0].class == float64_class
+                        && row.operands[1].class == float64_class
+                        && row.operands[0].fixed_view.is_none()
+                        && row.operands[1].fixed_view.is_none()
+                        && row.operands[0].tied_to.is_none()
+                        && row.operands[1].tied_to.is_none()
+                        && !row.operands[0].early_clobber
+                        && !row.operands[1].early_clobber
+                        && row.implicit_uses.is_empty()
+                        && row.implicit_defs.is_empty()
+                        && row.clobbers.is_empty()
+                })
+            })
+        } else {
+            None
+        };
         Some(Self {
             vec128_class,
             float64_class,
@@ -122,6 +150,7 @@ impl NativeFloatRegKeys {
             vec128_to_float64_key,
             materialize_imm_key,
             compare_flags_key,
+            copy_float64_key,
         })
     }
 }
@@ -276,6 +305,11 @@ pub(crate) struct ScalarFloatPlan {
     /// Sorted list of entry float-register parameter `ValueId`s that never cross
     /// a vector-clobbering barrier and are consumed solely in `VECTOR128`.
     entry_vec_only_values: Vec<ValueId>,
+    /// Sorted list of `ValueId`s (block parameters, entry parameters, direct
+    /// float-register call results, and cross-barrier FP results) kept in
+    /// `FLOAT64` (`d0..d31`, callee-saved `d8..d15` across calls) instead of
+    /// round-tripping through `GPR64`.
+    float64_values: Vec<ValueId>,
 }
 
 impl ScalarFloatPlan {
@@ -383,10 +417,25 @@ impl ScalarFloatPlan {
         }
 
         if candidates.is_empty() && entry_candidates.is_empty() {
+            let float64_values = if reg_keys.copy_float64_key.is_some() {
+                analyze_float64_values(
+                    source,
+                    target,
+                    required_values,
+                    pinned_values,
+                    allow_entry_vec_params,
+                    returns_register_float,
+                    &[],
+                    &[],
+                )
+            } else {
+                Vec::new()
+            };
             return Self {
                 keys: Some(reg_keys),
                 vec_only_values: Vec::new(),
                 entry_vec_only_values: Vec::new(),
+                float64_values,
             };
         }
         candidates.sort_unstable_by_key(|candidate| candidate.value);
@@ -583,10 +632,25 @@ impl ScalarFloatPlan {
             }
         }
         vec_only_values.sort_unstable();
+        let float64_values = if reg_keys.copy_float64_key.is_some() {
+            analyze_float64_values(
+                source,
+                target,
+                required_values,
+                pinned_values,
+                allow_entry_vec_params,
+                returns_register_float,
+                &vec_only_values,
+                &entry_vec_only_values,
+            )
+        } else {
+            Vec::new()
+        };
         Self {
             keys: Some(reg_keys),
             vec_only_values,
             entry_vec_only_values,
+            float64_values,
         }
     }
 
@@ -599,6 +663,346 @@ impl ScalarFloatPlan {
     pub(crate) fn is_entry_vec_only(&self, value: ValueId) -> bool {
         self.entry_vec_only_values.binary_search(&value).is_ok()
     }
+
+    #[inline]
+    pub(crate) fn is_float64(&self, value: ValueId) -> bool {
+        self.float64_values.binary_search(&value).is_ok()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Float64Origin {
+    BlockParam {
+        block_index: usize,
+    },
+    EntryParam,
+    IntraBlock {
+        block_index: usize,
+        def_index: usize,
+    },
+}
+
+#[allow(clippy::too_many_arguments)]
+fn analyze_float64_values(
+    source: &LegalizedScalarFunction,
+    target: target::NativeTarget,
+    required_values: &RequiredValues,
+    pinned_values: &[ValueId],
+    allow_entry_params: bool,
+    returns_register_float: bool,
+    vec_only_values: &[ValueId],
+    entry_vec_only_values: &[ValueId],
+) -> Vec<ValueId> {
+    struct Float64Candidate {
+        value: ValueId,
+        origin: Float64Origin,
+        last_use_index: usize,
+        used_in_other_block: bool,
+        has_fp_use: bool,
+        unsupported: bool,
+    }
+
+    let mut candidates: Vec<Float64Candidate> = Vec::new();
+    if allow_entry_params {
+        for parameter in &source.parameters {
+            if required_values.contains(&parameter.value)
+                && is_scalar_ieee_float(parameter.scalar_type)
+                && is_register_float_placement(&parameter.placement)
+                && entry_vec_only_values
+                    .binary_search(&parameter.value)
+                    .is_err()
+            {
+                candidates.push(Float64Candidate {
+                    value: parameter.value,
+                    origin: Float64Origin::EntryParam,
+                    last_use_index: 0,
+                    used_in_other_block: false,
+                    has_fp_use: false,
+                    unsupported: false,
+                });
+            }
+        }
+    }
+    for (block_index, block) in source.blocks.iter().enumerate() {
+        for parameter in &block.parameters {
+            if required_values.contains(&parameter.value)
+                && is_scalar_ieee_float(parameter.scalar_type)
+            {
+                candidates.push(Float64Candidate {
+                    value: parameter.value,
+                    origin: Float64Origin::BlockParam { block_index },
+                    last_use_index: 0,
+                    used_in_other_block: false,
+                    has_fp_use: false,
+                    unsupported: false,
+                });
+            }
+        }
+        for (def_index, instruction) in block.instructions.iter().enumerate() {
+            let is_fp_candidate = matches!(
+                classify_supported_float_op(instruction, target),
+                Some(SupportedFloatOp::Binary | SupportedFloatOp::Unary)
+            );
+            let is_call_candidate = matches!(
+                &instruction.kind,
+                LegalizedScalarInstructionKind::Call(call)
+                    if call.structural_result.is_none()
+                        && call
+                            .result_placement
+                            .as_ref()
+                            .is_some_and(is_register_float_placement)
+            );
+            if (is_fp_candidate || is_call_candidate)
+                && let Some(result) = instruction.result
+                && required_values.contains(&result.value)
+                && is_scalar_ieee_float(result.scalar_type)
+                && vec_only_values.binary_search(&result.value).is_err()
+            {
+                candidates.push(Float64Candidate {
+                    value: result.value,
+                    origin: Float64Origin::IntraBlock {
+                        block_index,
+                        def_index,
+                    },
+                    last_use_index: def_index,
+                    used_in_other_block: false,
+                    has_fp_use: false,
+                    unsupported: false,
+                });
+            }
+        }
+    }
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    candidates.sort_unstable_by_key(|candidate| candidate.value);
+
+    for value in pinned_values {
+        if let Ok(slot) = candidates.binary_search_by_key(value, |c| c.value) {
+            candidates[slot].unsupported = true;
+        }
+    }
+
+    let mut binding_edges: Vec<(usize, usize)> = Vec::new();
+    for (block_index, block) in source.blocks.iter().enumerate() {
+        let block_len = block.instructions.len();
+        for (index, instruction) in block.instructions.iter().enumerate() {
+            if is_dead_elidable_scalar(instruction, required_values) {
+                continue;
+            }
+            let is_supported_fp = classify_supported_float_op(instruction, target).is_some();
+            let call_ref = match &instruction.kind {
+                LegalizedScalarInstructionKind::Call(call) => Some(call),
+                _ => None,
+            };
+            let is_supported_gpr_store = matches!(
+                instruction.kind,
+                LegalizedScalarInstructionKind::EstablishRecord { .. }
+                    | LegalizedScalarInstructionKind::EstablishPrimitiveLocal { .. }
+                    | LegalizedScalarInstructionKind::PrimitiveLocalStore { .. }
+                    | LegalizedScalarInstructionKind::StructuralScalarFieldStore { .. }
+            );
+            instruction.visit_scalar_operands(|value| {
+                let Ok(slot) = candidates.binary_search_by_key(&value, |c| c.value) else {
+                    return;
+                };
+                let candidate = &mut candidates[slot];
+                let valid_fp_use = is_supported_fp
+                    || call_ref.is_some_and(|call| {
+                        call_uses_value_only_as_register_float_arg(call, value)
+                    });
+                if valid_fp_use {
+                    candidate.has_fp_use = true;
+                } else if !is_supported_gpr_store {
+                    candidate.unsupported = true;
+                }
+                if let Float64Origin::IntraBlock {
+                    block_index: def_block,
+                    ..
+                } = candidate.origin
+                {
+                    if def_block == block_index {
+                        if index > candidate.last_use_index {
+                            candidate.last_use_index = index;
+                        }
+                    } else {
+                        candidate.used_in_other_block = true;
+                    }
+                }
+            });
+        }
+
+        let mark_unsupported = |candidates: &mut [Float64Candidate], value: ValueId| {
+            if let Ok(slot) = candidates.binary_search_by_key(&value, |c| c.value) {
+                candidates[slot].unsupported = true;
+            }
+        };
+        let mut handle_successor =
+            |successor: &legalized_operations::LegalizedScalarSuccessor,
+             candidates: &mut [Float64Candidate]| {
+                for binding in &successor.structural_bindings {
+                    for index in &binding.indices {
+                        mark_unsupported(candidates, index.operand.value);
+                    }
+                }
+                for binding in &successor.bindings {
+                    if !required_values.contains(&binding.parameter) {
+                        continue;
+                    }
+                    let Ok(arg_slot) =
+                        candidates.binary_search_by_key(&binding.argument, |c| c.value)
+                    else {
+                        continue;
+                    };
+                    if let Float64Origin::IntraBlock {
+                        block_index: def_block,
+                        ..
+                    } = candidates[arg_slot].origin
+                    {
+                        if def_block == block_index {
+                            if block_len > 0 {
+                                candidates[arg_slot].last_use_index = block_len - 1;
+                            }
+                        } else {
+                            candidates[arg_slot].used_in_other_block = true;
+                        }
+                    }
+                    if let Ok(param_slot) =
+                        candidates.binary_search_by_key(&binding.parameter, |c| c.value)
+                    {
+                        binding_edges.push((arg_slot, param_slot));
+                    }
+                }
+            };
+        match &block.terminator {
+            LegalizedScalarTerminator::Return(returned) if returns_register_float => {
+                if let legalized_operations::LegalizedScalarReturnValue::Value {
+                    value,
+                    scalar_type,
+                } = returned.value
+                    && is_scalar_ieee_float(scalar_type)
+                    && let Ok(slot) = candidates.binary_search_by_key(&value, |c| c.value)
+                {
+                    candidates[slot].has_fp_use = true;
+                    if let Float64Origin::IntraBlock {
+                        block_index: def_block,
+                        ..
+                    } = candidates[slot].origin
+                    {
+                        if def_block == block_index {
+                            if block_len > 0 {
+                                candidates[slot].last_use_index = block_len - 1;
+                            }
+                        } else {
+                            candidates[slot].used_in_other_block = true;
+                        }
+                    }
+                } else {
+                    visit_terminator_live_values(&block.terminator, required_values, |value| {
+                        mark_unsupported(&mut candidates, value);
+                    });
+                }
+            }
+            LegalizedScalarTerminator::Jump { successor, .. } => {
+                handle_successor(successor, &mut candidates);
+            }
+            LegalizedScalarTerminator::Conditional {
+                condition,
+                when_true,
+                when_false,
+                ..
+            } => {
+                mark_unsupported(&mut candidates, *condition);
+                handle_successor(when_true, &mut candidates);
+                handle_successor(when_false, &mut candidates);
+            }
+            _ => {
+                visit_terminator_live_values(&block.terminator, required_values, |value| {
+                    mark_unsupported(&mut candidates, value);
+                });
+            }
+        }
+    }
+
+    // Propagate FP-native usage backward across block-parameter bindings so
+    // call results or computed floats feeding FP-resident loop parameters stay
+    // in `FLOAT64` across the backedge.
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &(arg_slot, param_slot) in &binding_edges {
+            if !candidates[arg_slot].unsupported
+                && !candidates[param_slot].unsupported
+                && candidates[param_slot].has_fp_use
+                && !candidates[arg_slot].has_fp_use
+            {
+                candidates[arg_slot].has_fp_use = true;
+                changed = true;
+            }
+        }
+    }
+
+    let mut selected = Vec::new();
+    let mut block_param_counts = vec![0usize; source.blocks.len()];
+    let mut entry_count = 0usize;
+    let mut by_block: Vec<Vec<usize>> = vec![Vec::new(); source.blocks.len()];
+
+    for (slot, candidate) in candidates.iter().enumerate() {
+        if candidate.unsupported || !candidate.has_fp_use {
+            continue;
+        }
+        match candidate.origin {
+            Float64Origin::BlockParam { block_index } => {
+                if block_param_counts[block_index] < MAX_FLOAT64_BLOCK_PARAMS {
+                    block_param_counts[block_index] += 1;
+                    selected.push(candidate.value);
+                }
+            }
+            Float64Origin::EntryParam => {
+                if entry_count < MAX_FLOAT64_ENTRY_PARAMS {
+                    entry_count += 1;
+                    selected.push(candidate.value);
+                }
+            }
+            Float64Origin::IntraBlock { block_index, .. } => {
+                if !candidate.used_in_other_block {
+                    by_block[block_index].push(slot);
+                }
+            }
+        }
+    }
+
+    for (block_index, mut slots) in by_block.into_iter().enumerate() {
+        if slots.is_empty() {
+            continue;
+        }
+        let block_len = source.blocks[block_index].instructions.len();
+        let mut pressure = vec![0usize; block_len];
+        slots.sort_unstable_by_key(|&slot| match candidates[slot].origin {
+            Float64Origin::IntraBlock { def_index, .. } => def_index,
+            _ => 0,
+        });
+        for slot in slots {
+            let candidate = &candidates[slot];
+            let Float64Origin::IntraBlock { def_index, .. } = candidate.origin else {
+                continue;
+            };
+            let end = candidate.last_use_index.min(block_len.saturating_sub(1));
+            if def_index <= end
+                && pressure[def_index..=end]
+                    .iter()
+                    .all(|&count| count < MAX_FLOAT64_INTRA_BLOCK)
+            {
+                for count in &mut pressure[def_index..=end] {
+                    *count += 1;
+                }
+                selected.push(candidate.value);
+            }
+        }
+    }
+
+    selected.sort_unstable();
+    selected
 }
 
 fn visit_terminator_live_values(
@@ -836,6 +1240,22 @@ fn ensure_vec_operand(
         }
         return Ok(vec_reg);
     }
+    if let Some((_, f64_reg, site, value_type)) = state.resolve_float64(value) {
+        if value_type.as_checking() != expected {
+            return Err(SelectedInstructionError::custody());
+        }
+        let vec_reg = alloc_vec_scratch(state, keys.vec128_class, value_type, 1)?;
+        state.emit(
+            SelectedInstructionKind::Float64ToVector128,
+            keys.float64_to_vec128_key,
+            &[f64_reg, vec_reg],
+            super::super::value_provenance(value),
+        )?;
+        state
+            .live_float_registers
+            .insert(value, vec_reg, site, value_type, false);
+        return Ok(vec_reg);
+    }
     let (_, gpr_reg, site, value_type) = state
         .resolve(value)
         .ok_or(SelectedInstructionError::custody())?;
@@ -1060,6 +1480,31 @@ pub(crate) fn emit(
                 )?;
                 vec_operands.push(dst_vec);
                 state.emit(kind, key, &vec_operands, provenance)?;
+                if state.scalar_float_plan.is_float64(result.value) {
+                    let f64_out =
+                        state.register(result.value, result.definition_site, result.scalar_type)?;
+                    state.registers[f64_out.0 as usize].class = reg_keys.float64_class;
+                    state.emit(
+                        SelectedInstructionKind::Vector128ToFloat64,
+                        reg_keys.vec128_to_float64_key,
+                        &[dst_vec, f64_out],
+                        super::super::value_provenance(result.value),
+                    )?;
+                    state.float64_definitions.push((
+                        result.value,
+                        f64_out,
+                        result.definition_site,
+                        result.scalar_type,
+                    ));
+                    state.live_float_registers.insert(
+                        result.value,
+                        dst_vec,
+                        result.definition_site,
+                        result.scalar_type,
+                        false,
+                    );
+                    return Ok(None);
+                }
                 let output =
                     state.register(result.value, result.definition_site, result.scalar_type)?;
                 state.emit(
@@ -1628,5 +2073,192 @@ mod tests {
         );
         assert!(!x64_plan.is_vec_only(v_k15));
         assert!(!x64_plan.is_vec_only(v_k0));
+    }
+
+    #[test]
+    fn scalar_float_plan_promotes_loop_header_and_cross_call_floats_on_aarch64_only() {
+        let arm_target = NativeTarget::macos_arm64();
+        let x64_target = NativeTarget::linux_x64();
+        let f64_shape = calling_conventions::ValueShape::for_internal_scalar(f64_ty()).unwrap();
+        let fn_plan = evaluate_call_plan(
+            CallingPolicy::native_for_target(arm_target),
+            &CallSignature {
+                parameters: vec![f64_shape],
+                result: Some(f64_shape),
+            },
+        )
+        .unwrap();
+        let callee_plan = evaluate_call_plan(
+            CallingPolicy::native_for_target(arm_target),
+            &CallSignature {
+                parameters: vec![f64_shape],
+                result: Some(f64_shape),
+            },
+        )
+        .unwrap();
+        let b1 = BlockId::new(1).unwrap();
+        let b2 = BlockId::new(2).unwrap();
+        let v_entry = ValueId::new(1).unwrap();
+        let v_loop = ValueId::new(2).unwrap();
+        let v_sum = ValueId::new(3).unwrap();
+        let v_called = ValueId::new(4).unwrap();
+        let func = LegalizedScalarFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan: fn_plan.clone(),
+            parameters: vec![LegalizedScalarParameter {
+                value: v_entry,
+                scalar_type: f64_ty(),
+                placement: fn_plan.parameters[0].clone(),
+                definition_site: ValueDefinitionSite::FunctionParameter(0),
+            }],
+            entry_block: b1,
+            structural: None,
+            blocks: vec![
+                LegalizedScalarBlock {
+                    id: b1,
+                    parameters: vec![],
+                    structural_parameters: Vec::new().into(),
+                    instructions: vec![],
+                    terminator: LegalizedScalarTerminator::Jump {
+                        successor: LegalizedScalarSuccessor {
+                            edge: EdgeId::new(1).unwrap(),
+                            target: b2,
+                            bindings: vec![operation_operands::values::ValueBinding {
+                                parameter: v_loop,
+                                argument: v_entry,
+                                scalar_type: f64_ty().as_checking(),
+                            }],
+                            structural_bindings: vec![],
+                            cleanup_calls: vec![],
+                            work: vec![],
+                        },
+                        effect: EffectLink {
+                            input: 0,
+                            output: 0,
+                        },
+                        ownership: vec![],
+                    },
+                },
+                LegalizedScalarBlock {
+                    id: b2,
+                    parameters: vec![LegalizedValueDefinition {
+                        value: v_loop,
+                        scalar_type: f64_ty(),
+                        definition_site: ValueDefinitionSite::BlockParameter {
+                            block: b2,
+                            position: 0,
+                        },
+                    }],
+                    structural_parameters: Vec::new().into(),
+                    instructions: vec![
+                        fp_inst(
+                            1,
+                            def(3, 2, 0, f64_ty()),
+                            FloatOp::Add,
+                            vec![v_loop, v_loop],
+                        ),
+                        LegalizedScalarInstruction {
+                            operation: OperationId::new(2).unwrap(),
+                            result: Some(def(4, 2, 1, f64_ty())),
+                            kind: LegalizedScalarInstructionKind::Call(LegalizedScalarCall {
+                                suspension_crossing: None,
+                                descriptor_origins: vec![],
+                                access_bindings: vec![],
+                                source: target_vocabulary::NativeCallOrigin::Authored,
+                                target: target_vocabulary::NativeCallTarget::Machine(
+                                    MachineId::new(2).unwrap(),
+                                ),
+                                call_plan: callee_plan.clone(),
+                                arguments: vec![LegalizedScalarArgument::Scalar {
+                                    source: operation_operands::values::AbstractResult {
+                                        value: v_sum,
+                                        scalar_type: f64_ty().as_checking(),
+                                    },
+                                    placement: callee_plan.parameters[0].clone(),
+                                }],
+                                result_placement: callee_plan.result.clone(),
+                                structural_result: None,
+                                claim_transfers: vec![],
+                                requirement_obligations: vec![],
+                                crash_continuations: vec![],
+                            }),
+                            work: vec![],
+                            effect: EffectLink {
+                                input: 0,
+                                output: 0,
+                            },
+                            ownership: vec![],
+                        },
+                    ],
+                    terminator: LegalizedScalarTerminator::Jump {
+                        successor: LegalizedScalarSuccessor {
+                            edge: EdgeId::new(2).unwrap(),
+                            target: b2,
+                            bindings: vec![operation_operands::values::ValueBinding {
+                                parameter: v_loop,
+                                argument: v_called,
+                                scalar_type: f64_ty().as_checking(),
+                            }],
+                            structural_bindings: vec![],
+                            cleanup_calls: vec![],
+                            work: vec![],
+                        },
+                        effect: EffectLink {
+                            input: 0,
+                            output: 0,
+                        },
+                        ownership: vec![],
+                    },
+                },
+            ],
+        };
+        let required =
+            crate::instruction_selection::selection::value_transport::required_values(&func, &[]);
+        let arm_env =
+            register_environment::baseline_target_register_environment(arm_target).unwrap();
+        let arm_plan = ScalarFloatPlan::analyze(
+            &func,
+            arm_target,
+            &arm_env.selected_keys(),
+            arm_env.constraints(),
+            &required,
+            &[],
+            true,
+        );
+        // Positive: loop header `v_loop`, entry param `v_entry`, and call result `v_called`
+        // feeding `v_loop` over the backedge stay in callee-saved `FLOAT64`.
+        assert!(arm_plan.is_float64(v_loop));
+        assert!(arm_plan.is_float64(v_entry));
+        assert!(arm_plan.is_float64(v_called));
+        assert!(arm_plan.is_vec_only(v_sum));
+
+        // Negative: pinned values must not be promoted to `FLOAT64`.
+        let pinned_plan = ScalarFloatPlan::analyze(
+            &func,
+            arm_target,
+            &arm_env.selected_keys(),
+            arm_env.constraints(),
+            &required,
+            &[v_loop],
+            true,
+        );
+        assert!(!pinned_plan.is_float64(v_loop));
+
+        // Negative: baseline x86-64 leaves `float64_values` empty.
+        let x64_env =
+            register_environment::baseline_target_register_environment(x64_target).unwrap();
+        let x64_plan = ScalarFloatPlan::analyze(
+            &func,
+            x64_target,
+            &x64_env.selected_keys(),
+            x64_env.constraints(),
+            &required,
+            &[],
+            true,
+        );
+        assert!(!x64_plan.is_float64(v_loop));
+        assert!(!x64_plan.is_float64(v_called));
     }
 }

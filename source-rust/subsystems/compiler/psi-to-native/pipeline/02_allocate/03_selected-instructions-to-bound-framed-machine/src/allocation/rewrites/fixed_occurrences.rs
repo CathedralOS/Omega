@@ -57,6 +57,10 @@ pub fn materialize_selected_fixed_occurrences(
     let row = environment
         .constraint(environment.selected_keys().copy_i64)
         .ok_or(FixedOccurrencesError::ConstraintMismatch)?;
+    let float64_row = environment
+        .selected_keys()
+        .copy_float64
+        .and_then(|key| environment.constraint(key));
     let base_plan = source.selected_plan();
     let function_count = base_plan.functions.len();
     let process_function =
@@ -159,7 +163,7 @@ pub fn materialize_selected_fixed_occurrences(
                     settlement_steps,
                 },
             )?;
-            rewrite_function(function, row, constrained_operand_bound)
+            rewrite_function(function, row, float64_row, constrained_operand_bound)
         };
     let updates: Vec<Result<Option<Arc<SelectedFunction>>, FixedOccurrencesError>> =
         if function_count > 1 && worker_budget::current_workers() > 1 {
@@ -206,6 +210,7 @@ fn bounded_settlements(function: &SelectedFunction) -> Result<(), FixedOccurrenc
 fn rewrite_function(
     function: &SelectedFunction,
     row: &RegisterInstructionConstraint,
+    float64_row: Option<&RegisterInstructionConstraint>,
     constrained_operand_bound: usize,
 ) -> Result<Option<Arc<SelectedFunction>>, FixedOccurrencesError> {
     let mut next_register = super::runtime_spill::next_register_id(function)
@@ -310,6 +315,7 @@ fn rewrite_function(
                     .next()
                     .ok_or(FixedOccurrencesError::SourceMismatch)?,
                 row,
+                float64_row,
                 &mut next_register,
                 &mut next_instruction,
             )?;
@@ -346,6 +352,7 @@ fn rewrite_function(
                 .next()
                 .ok_or(FixedOccurrencesError::SourceMismatch)?,
             row,
+            float64_row,
             &mut next_register,
             &mut next_instruction,
         )?;
@@ -390,6 +397,7 @@ fn materialize(
     occurrences: &OccurrencePlan,
     prepared: &PreparedInstruction,
     row: &RegisterInstructionConstraint,
+    float64_row: Option<&RegisterInstructionConstraint>,
     next_register: &mut u32,
     next_instruction: &mut u32,
 ) -> Result<(Vec<SelectedInstruction>, Vec<SelectedInstruction>), FixedOccurrencesError> {
@@ -442,10 +450,19 @@ fn materialize(
             .first()
             .ok_or(FixedOccurrencesError::ConstraintMismatch)?
             .class;
-        if original.class != copy_class {
+        let (copy_kind, copy_row) = if original.class == copy_class {
+            (SelectedInstructionKind::CopyI64, row)
+        } else if let Some(f64_row) = float64_row
+            && f64_row
+                .operands
+                .first()
+                .is_some_and(|op| op.class == original.class)
+        {
+            (SelectedInstructionKind::CopyFloat64, f64_row)
+        } else {
             continue;
-        }
-        admit_copy(row, &original)?;
+        };
+        admit_copy(copy_row, &original)?;
         let fresh = VirtualRegisterId(take_identity(next_register)?);
         let mut temporary = original.clone();
         temporary.id = fresh;
@@ -460,14 +477,30 @@ fn materialize(
         );
         if reads {
             let id = SelectedInstructionId(take_identity(next_instruction)?);
-            before.push(copy(row, id, original.id, fresh, &original, &operations));
+            before.push(copy(
+                copy_kind,
+                copy_row,
+                id,
+                original.id,
+                fresh,
+                &original,
+                &operations,
+            ));
             temporary.origin = origin_at(original.origin, id)?;
         } else {
             temporary.origin = origin_at(original.origin, instruction.id)?;
         }
         if writes {
             let id = SelectedInstructionId(take_identity(next_instruction)?);
-            after.push(copy(row, id, fresh, original.id, &original, &[]));
+            after.push(copy(
+                copy_kind,
+                copy_row,
+                id,
+                fresh,
+                original.id,
+                &original,
+                &[],
+            ));
             registers[original_index].origin = origin_at(original.origin, id)?;
         }
         registers.push(temporary);
@@ -691,6 +724,7 @@ fn transport_kind(kind: SelectedInstructionKind) -> bool {
     matches!(
         kind,
         SelectedInstructionKind::CopyI64
+            | SelectedInstructionKind::CopyFloat64
             | SelectedInstructionKind::Float32ToBits
             | SelectedInstructionKind::Float64ToBits
             | SelectedInstructionKind::BitsToFloat32
@@ -769,6 +803,7 @@ fn origin_at(
 }
 
 fn copy(
+    kind: SelectedInstructionKind,
     row: &RegisterInstructionConstraint,
     id: SelectedInstructionId,
     input: VirtualRegisterId,
@@ -778,7 +813,7 @@ fn copy(
 ) -> SelectedInstruction {
     let mut instruction = copy_shaped(
         id,
-        SelectedInstructionKind::CopyI64,
+        kind,
         row,
         input,
         output,

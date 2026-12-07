@@ -33,6 +33,14 @@ pub(crate) fn prepare(
     let mut unbridged_fallthroughs = Vec::new();
     let mut fallthrough_next = Vec::<(SelectedBlockId, SelectedBlockId)>::new();
     let entry_block = function.entry_block;
+    let copy_float64 = constraints.keys.copy_float64.and_then(|key| {
+        let class = crate::instruction_selection::selection::constraints::row(catalog, key)
+            .ok()?
+            .operands
+            .first()?
+            .class;
+        Some((key, class))
+    });
     let contracts = std::sync::Arc::make_mut(&mut function.contracts);
     for source in &mut function.blocks {
         let conditional = matches!(
@@ -244,11 +252,18 @@ pub(crate) fn prepare(
                         definition_site: source_register.definition_site,
                         entry_fixed_view: None,
                     });
+                    let (copy_kind, copy_key) = if let Some((key, float_class)) = copy_float64
+                        && source_register.class == float_class
+                    {
+                        (SelectedInstructionKind::CopyFloat64, key)
+                    } else {
+                        (SelectedInstructionKind::CopyI64, constraints.keys.copy_i64)
+                    };
                     instructions.push(
                         crate::instruction_selection::selection::constraints::instruction(
                             instruction_id,
-                            SelectedInstructionKind::CopyI64,
-                            constraints.keys.copy_i64,
+                            copy_kind,
+                            copy_key,
                             &[input, output],
                             value_provenance(semantic.argument),
                             catalog,

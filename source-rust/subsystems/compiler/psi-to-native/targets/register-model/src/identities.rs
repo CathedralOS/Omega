@@ -386,6 +386,7 @@ pub fn target_register_environment_identity(
         selected_keys.save_floating_control,
         selected_keys.restore_floating_control,
         selected_keys.hosted_exit_process_i32,
+        selected_keys.copy_float64,
         selected_keys.float32_to_bits,
         selected_keys.float64_to_bits,
         selected_keys.bits_to_float32,

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use register_model::{RegisterClass, RegisterViewId};
+use register_model::{RegisterClass, RegisterOperandAccess, RegisterViewId};
 use selected_instructions::SelectedBlockId;
 
 use super::{fixed_views, view_candidates::CandidateViews};
@@ -18,6 +18,8 @@ pub fn compute(
     views: &mut CandidateViews<'_>,
 ) -> Result<Vec<VirtualLegalitySpan>, AllocationLegalityError> {
     let pinned_owner = fixed_views::pinned_execution_owner(register, available, views.physical());
+    let has_extra_write_units = views.has_extra_write_units(class.id);
+    let mut write_points: Vec<LiveRangePoint> = Vec::new();
     let mut boundaries = Vec::new();
     if pinned_owner.is_none() && !register.fixed_constraints.is_empty() {
         for constraint in &register.fixed_constraints {
@@ -32,10 +34,25 @@ pub fn compute(
                 }
             }
         }
-        if boundaries.len() > 1 {
-            boundaries.sort_unstable();
-            boundaries.dedup();
+    }
+    if has_extra_write_units {
+        for occurrence in &register.occurrences {
+            if occurrence.access != RegisterOperandAccess::Use {
+                write_points.push(occurrence.point);
+                boundaries.push(occurrence.point);
+                if let Some(end) = occurrence.point.0.checked_add(1) {
+                    boundaries.push(LiveRangePoint(end));
+                }
+            }
         }
+        if write_points.len() > 1 {
+            write_points.sort_unstable();
+            write_points.dedup();
+        }
+    }
+    if boundaries.len() > 1 {
+        boundaries.sort_unstable();
+        boundaries.dedup();
     }
     let mut spans: Vec<VirtualLegalitySpan> = Vec::with_capacity(register.fragments.len());
     let mut arch_cursor = 0usize;
@@ -109,6 +126,7 @@ pub fn compute(
                     entry_point,
                 )?
             };
+            let is_write = has_extra_write_units && write_points.binary_search(&point).is_ok();
             let candidates = views.candidates_at_cell(
                 function_index,
                 register,
@@ -118,6 +136,7 @@ pub fn compute(
                 point,
                 cell,
                 fixed,
+                is_write,
             )?;
             if candidates.is_empty() {
                 return Err(AllocationLegalityError::NoCandidateViews {

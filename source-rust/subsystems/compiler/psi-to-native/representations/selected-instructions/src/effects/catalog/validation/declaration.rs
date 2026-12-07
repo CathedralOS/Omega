@@ -492,6 +492,7 @@ pub(super) fn validate_size_knowledge(
         } if matches!(
             semantic,
             MachineSemanticKind::CopyI64
+                | MachineSemanticKind::CopyFloat64
                 | MachineSemanticKind::PackedCopy128Reg
                 | MachineSemanticKind::PackedCopy256Reg
                 | MachineSemanticKind::Float64ToVector128

@@ -291,6 +291,7 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub materialize_i64: RegisterConstraintKey,
     pub materialize_boolean: RegisterConstraintKey,
     pub copy_i64: RegisterConstraintKey,
+    pub copy_float64: Option<RegisterConstraintKey>,
     pub extend_integer_word: RegisterConstraintKey,
     pub float32_to_bits: Option<RegisterConstraintKey>,
     pub float64_to_bits: Option<RegisterConstraintKey>,

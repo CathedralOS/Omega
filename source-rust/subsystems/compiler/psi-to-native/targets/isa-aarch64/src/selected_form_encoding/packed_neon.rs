@@ -98,6 +98,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedToGpr64
             | Kind::Float64ToVector128
             | Kind::Vector128ToFloat64
+            | Kind::CopyFloat64
             | Kind::MaterializeScalarFloatImmediate { .. }
             | Kind::PackedFromGpr64Pair
             | Kind::PackedAddI16x8Reg
@@ -1367,6 +1368,28 @@ fn encode(
                 return Err(Error::OperandCountMismatch);
             };
             let s = resolve_vec(physical, src_id)?;
+            let d = resolve_float64(physical, dst_id)?;
+            let words: Vec<u32> = if d == s {
+                Vec::new()
+            } else {
+                vec![0x1e60_4000 | ((s as u32) << 5) | (d as u32)]
+            };
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0],
+                vec![1],
+                &[],
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
+        Kind::CopyFloat64 => {
+            check_alt(physical, alternative, Fam::CopyFloat64)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let s = resolve_float64(physical, src_id)?;
             let d = resolve_float64(physical, dst_id)?;
             let words: Vec<u32> = if d == s {
                 Vec::new()

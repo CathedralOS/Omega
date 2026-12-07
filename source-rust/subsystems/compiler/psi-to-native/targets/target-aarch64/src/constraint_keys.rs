@@ -355,6 +355,7 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
                 .collect(),
             return_aggregate: crate::aarch64_register_aggregate_return_keys(darwin),
             copy_i64: AARCH64_COPY_I64,
+            copy_float64: Some(crate::AARCH64_COPY_FLOAT64),
             extend_integer_word: AARCH64_EXTEND_INTEGER_WORD,
             float32_to_bits: Some(crate::AARCH64_FLOAT32_TO_BITS),
             float64_to_bits: Some(crate::AARCH64_FLOAT64_TO_BITS),

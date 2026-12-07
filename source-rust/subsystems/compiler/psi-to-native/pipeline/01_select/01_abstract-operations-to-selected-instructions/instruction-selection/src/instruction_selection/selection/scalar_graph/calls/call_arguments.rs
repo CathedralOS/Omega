@@ -275,6 +275,26 @@ pub(crate) fn scalar_argument(
         )?;
         return Ok(Some(output));
     }
+    if let Some(reg_keys) = builder.scalar_float_plan.keys
+        && let Some(copy_key) = reg_keys.copy_float64_key
+        && super::super::ieee_float_arithmetic::is_register_float_placement(placement)
+        && let Some((_, f64_input, site, scalar_type)) = builder.resolve_float64(value)
+    {
+        if calling_conventions::ValueShape::for_internal_scalar(scalar_type)
+            != Some(placement.shape)
+        {
+            return Err(invalid());
+        }
+        let output = builder.register(value, site, scalar_type)?;
+        builder.registers[output.0 as usize].class = reg_keys.float64_class;
+        builder.emit(
+            SelectedInstructionKind::CopyFloat64,
+            copy_key,
+            &[f64_input, output],
+            super::super::value_provenance(value),
+        )?;
+        return Ok(Some(output));
+    }
     let (_, input, site, scalar_type) = builder.resolve(value).ok_or_else(invalid)?;
     if calling_conventions::ValueShape::for_internal_scalar(scalar_type) != Some(placement.shape) {
         return Err(invalid());

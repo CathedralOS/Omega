@@ -80,7 +80,9 @@ pub(crate) fn write(
     codec: VirtualRegisterId,
     value: operation_operands::values::AbstractResult,
 ) -> Result<(), SelectedInstructionError> {
-    let (_, value_register, _, scalar) = builder.resolve(value.value).ok_or(invalid())?;
+    let (_, value_register, _, scalar) = builder
+        .resolve_or_materialize_gpr(value.value)?
+        .ok_or(invalid())?;
     if scalar.as_checking() != value.scalar_type
         || !matches!(
             scalar,
