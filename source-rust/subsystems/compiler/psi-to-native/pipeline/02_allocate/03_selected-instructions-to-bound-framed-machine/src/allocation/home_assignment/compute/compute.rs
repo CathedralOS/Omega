@@ -23,6 +23,7 @@ pub(crate) use placement::compute_function;
 pub(crate) struct FunctionHomeReuse {
     register_environment: Option<TargetRegisterEnvironmentIdentity>,
     functions: Vec<Option<ReusableFunctionHomes>>,
+    failures: Vec<Option<ReusableFunctionFailure>>,
     pressure: Vec<RegisterHomeError>,
 }
 
@@ -30,6 +31,13 @@ struct ReusableFunctionHomes {
     legality: Arc<FunctionAllocationLegality>,
     ranges: Arc<FunctionLiveRanges>,
     homes: FunctionRegisterHomes,
+}
+
+struct ReusableFunctionFailure {
+    legality: Arc<FunctionAllocationLegality>,
+    ranges: Arc<FunctionLiveRanges>,
+    error: RegisterHomeError,
+    pressure: Vec<RegisterHomeError>,
 }
 
 impl FunctionHomeReuse {
@@ -48,6 +56,7 @@ impl FunctionHomeReuse {
         if self.register_environment != Some(register_environment) {
             self.register_environment = Some(register_environment);
             self.functions.clear();
+            self.failures.clear();
         }
         if self.functions.len() <= index {
             self.functions.resize_with(index + 1, || None);
@@ -57,6 +66,9 @@ impl FunctionHomeReuse {
             ranges,
             homes,
         });
+        if let Some(slot) = self.failures.get_mut(index) {
+            *slot = None;
+        }
     }
 
     pub(crate) fn has_matching(
@@ -77,6 +89,32 @@ impl FunctionHomeReuse {
                 })
     }
 
+    pub(crate) fn take_matching_failure(
+        &mut self,
+        register_environment: TargetRegisterEnvironmentIdentity,
+        index: usize,
+        legality: &Arc<FunctionAllocationLegality>,
+        ranges: &Arc<FunctionLiveRanges>,
+    ) -> Option<(RegisterHomeError, Vec<RegisterHomeError>)> {
+        if self.register_environment != Some(register_environment) {
+            return None;
+        }
+        let matches = self
+            .failures
+            .get(index)
+            .and_then(Option::as_ref)
+            .is_some_and(|prior| {
+                (Arc::ptr_eq(&prior.legality, legality) || prior.legality == *legality)
+                    && (Arc::ptr_eq(&prior.ranges, ranges) || prior.ranges == *ranges)
+            });
+        if !matches {
+            return None;
+        }
+        self.failures[index]
+            .take()
+            .map(|entry| (entry.error, entry.pressure))
+    }
+
     pub(crate) fn take_cached(&mut self, index: usize) -> Option<FunctionRegisterHomes> {
         self.functions
             .get_mut(index)
@@ -95,6 +133,7 @@ impl FunctionHomeReuse {
         if self.register_environment != Some(register_environment) {
             self.register_environment = Some(register_environment);
             self.functions.clear();
+            self.failures.clear();
         }
         if let Some(Some(prior)) = self.functions.get(index)
             && (Arc::ptr_eq(&prior.legality, legality) || prior.legality == *legality)
@@ -103,7 +142,33 @@ impl FunctionHomeReuse {
             let homes = prior.homes.clone();
             return Ok(homes);
         }
-        let homes = compute_function(index, legality, ranges, physical, Some(&mut self.pressure))?;
+        if let Some(Some(prior)) = self.failures.get(index)
+            && (Arc::ptr_eq(&prior.legality, legality) || prior.legality == *legality)
+            && (Arc::ptr_eq(&prior.ranges, ranges) || prior.ranges == *ranges)
+        {
+            self.pressure.extend(prior.pressure.iter().cloned());
+            return Err(prior.error.clone());
+        }
+        let mut local_pressure = Vec::new();
+        let homes =
+            match compute_function(index, legality, ranges, physical, Some(&mut local_pressure)) {
+                Ok(homes) => homes,
+                Err(error) => {
+                    if error.admits_runtime_recovery() {
+                        if self.failures.len() <= index {
+                            self.failures.resize_with(index + 1, || None);
+                        }
+                        self.failures[index] = Some(ReusableFunctionFailure {
+                            legality: Arc::clone(legality),
+                            ranges: Arc::clone(ranges),
+                            error: error.clone(),
+                            pressure: local_pressure.clone(),
+                        });
+                    }
+                    self.pressure.extend(local_pressure);
+                    return Err(error);
+                }
+            };
         if self.functions.len() <= index {
             self.functions.resize_with(index + 1, || None);
         }
@@ -112,6 +177,9 @@ impl FunctionHomeReuse {
             ranges: Arc::clone(ranges),
             homes: homes.clone(),
         });
+        if let Some(slot) = self.failures.get_mut(index) {
+            *slot = None;
+        }
         Ok(homes)
     }
 
@@ -129,6 +197,7 @@ impl FunctionHomeReuse {
         if self.register_environment != Some(register_environment) {
             self.register_environment = Some(register_environment);
             self.functions.clear();
+            self.failures.clear();
         }
         for (index, (legality, ranges)) in
             legality_functions.iter().zip(range_functions).enumerate()
@@ -207,4 +276,135 @@ pub(crate) fn compute_terminal_register_homes(
         allocator_availability: legality.receipt().allocator_availability(),
         functions,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FunctionHomeReuse;
+    use crate::allocation::RegisterHomeError;
+    use register_environment::baseline_target_register_environment;
+    use register_homes::{
+        FunctionAllocationLegality, FunctionRegisterHomes, VirtualLegalitySpan,
+        VirtualRegisterAllocationLegality, VirtualRegisterHome,
+    };
+    use register_model::RegisterViewId;
+    use selected_instructions::{
+        FunctionLiveRanges, LiveRangeFragment, LiveRangePoint, SelectedBlockId,
+        VirtualInterference, VirtualLiveRange, VirtualRegisterId,
+    };
+    use semantic_vocabulary::MachineId;
+    use std::sync::Arc;
+    use target::NativeTarget;
+
+    #[test]
+    fn function_home_reuse_retains_recoverable_failure_and_clears_on_success() {
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let other_env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+        let gpr_class = env.physical().model().views[0].class;
+        let single_view = env.physical().model().views[0].id;
+        let machine = MachineId::new(1).unwrap();
+        let span = VirtualLegalitySpan {
+            block: SelectedBlockId(0),
+            start: LiveRangePoint(0),
+            end: LiveRangePoint(10),
+            candidates: Arc::from([single_view]),
+        };
+        let legality = Arc::new(FunctionAllocationLegality {
+            machine,
+            virtual_registers: vec![
+                VirtualRegisterAllocationLegality {
+                    virtual_register: VirtualRegisterId(0),
+                    class: gpr_class,
+                    spans: vec![span.clone()],
+                    early_clobber_points: Vec::new(),
+                    entry_transitions: Vec::new(),
+                },
+                VirtualRegisterAllocationLegality {
+                    virtual_register: VirtualRegisterId(1),
+                    class: gpr_class,
+                    spans: vec![span],
+                    early_clobber_points: Vec::new(),
+                    entry_transitions: Vec::new(),
+                },
+            ],
+        });
+        let range_of = |id: u32| VirtualLiveRange {
+            virtual_register: VirtualRegisterId(id),
+            class: gpr_class,
+            occurrences: Vec::new(),
+            fixed_constraints: Vec::new(),
+            fragments: vec![LiveRangeFragment {
+                block: SelectedBlockId(0),
+                start: LiveRangePoint(0),
+                end: LiveRangePoint(10),
+            }],
+            edge_connectors: Vec::new(),
+        };
+        let ranges = Arc::new(FunctionLiveRanges {
+            machine,
+            block_domains: Vec::new(),
+            virtual_registers: vec![range_of(0), range_of(1)],
+            architectural_units: Vec::new(),
+            interference: vec![VirtualInterference {
+                lower: VirtualRegisterId(0),
+                higher: VirtualRegisterId(1),
+            }]
+            .into(),
+            tied_pairs: Vec::new(),
+            edge_transfers: Vec::new(),
+            copy_affinities: Vec::new(),
+            early_clobbers: Vec::new(),
+        });
+
+        let mut reuse = FunctionHomeReuse::default();
+        let err = reuse
+            .compute(env.identity(), 1, &legality, &ranges, env.physical())
+            .expect_err("conflicting single-candidate pair must fail placement");
+        assert!(matches!(
+            err,
+            RegisterHomeError::NoCompatibleHome {
+                function: 1,
+                register: 1
+            }
+        ));
+        assert!(
+            reuse
+                .take_matching_failure(other_env.identity(), 1, &legality, &ranges)
+                .is_none()
+        );
+        let (retained_err, retained_pressure) = reuse
+            .take_matching_failure(env.identity(), 1, &legality, &ranges)
+            .expect("identical legality and ranges should reuse the retained failure");
+        assert_eq!(retained_err, err);
+        assert_eq!(retained_pressure, vec![err.clone()]);
+        assert!(
+            reuse
+                .take_matching_failure(env.identity(), 1, &legality, &ranges)
+                .is_none()
+        );
+
+        let err_again = reuse
+            .compute(env.identity(), 1, &legality, &ranges, env.physical())
+            .unwrap_err();
+        assert_eq!(err_again, err);
+        reuse.insert_cached(
+            env.identity(),
+            1,
+            Arc::clone(&legality),
+            Arc::clone(&ranges),
+            FunctionRegisterHomes {
+                machine,
+                assignments: vec![VirtualRegisterHome {
+                    virtual_register: VirtualRegisterId(0),
+                    class: gpr_class,
+                    view: RegisterViewId(single_view.0),
+                }],
+            },
+        );
+        assert!(
+            reuse
+                .take_matching_failure(env.identity(), 1, &legality, &ranges)
+                .is_none()
+        );
+    }
 }

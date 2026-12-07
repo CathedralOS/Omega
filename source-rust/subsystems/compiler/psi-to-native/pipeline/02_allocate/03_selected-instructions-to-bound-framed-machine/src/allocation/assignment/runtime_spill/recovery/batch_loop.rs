@@ -233,16 +233,33 @@ fn recover_over_unsealed(
             (index, res, local_pressure)
         };
         let env_id = environment.identity();
-        let pending_indices: Vec<usize> = (0..count)
-            .filter(|&index| {
-                !home_reuse.has_matching(
-                    env_id,
-                    index,
-                    &legality_functions[index],
-                    &range_functions[index],
-                )
-            })
-            .collect();
+        let mut pending_indices = Vec::new();
+        let mut failing = Vec::new();
+        for index in 0..count {
+            let legality = &legality_functions[index];
+            let ranges = &range_functions[index];
+            if home_reuse.has_matching(env_id, index, legality, ranges) {
+                continue;
+            }
+            if let Some((err, mut local_pressure)) =
+                home_reuse.take_matching_failure(env_id, index, legality, ranges)
+            {
+                if legality.machine != ranges.machine {
+                    return Err(RuntimeSpillAllocationError::Homes(
+                        crate::allocation::RegisterHomeError::FunctionMismatch { function: index },
+                    ));
+                }
+                let remapped_err = remap_home_error_function(err, 0);
+                for item in &mut local_pressure {
+                    *item = remap_home_error_function(item.clone(), 0);
+                }
+                local_pressure.reverse();
+                local_pressure.pop();
+                failing.push((index, remapped_err, local_pressure));
+                continue;
+            }
+            pending_indices.push(index);
+        }
         let initial_results: Vec<_> =
             if worker_budget::current_workers() > 1 && pending_indices.len() >= 2 {
                 use rayon::prelude::*;
@@ -263,7 +280,6 @@ fn recover_over_unsealed(
             } else {
                 pending_indices.into_iter().map(check_one).collect()
             };
-        let mut failing = Vec::new();
         for (index, res, mut local_pressure) in initial_results {
             match res {
                 Ok(homes) => {
@@ -287,6 +303,7 @@ fn recover_over_unsealed(
                 }
             }
         }
+        failing.sort_unstable_by_key(|(idx, _, _)| *idx);
         if failing.is_empty() {
             return publish_recovery(source, rewrite, initial_facts, &mut home_reuse, &recorded);
         }

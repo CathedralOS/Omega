@@ -86,7 +86,7 @@ impl<'ranges> FailedDomain<'ranges> {
                 neighbors.iter().map(|&r| (r, 1)).collect()
             } else {
                 let reg_count = index.live_points.len();
-                if reg_count <= 65_536 {
+                if neighbors.len() > 256 && reg_count <= 65_536 {
                     let mut bits = vec![0u64; reg_count.div_ceil(64)];
                     let mut overflow = false;
                     for &other in neighbors {
@@ -140,7 +140,12 @@ impl<'ranges> FailedDomain<'ranges> {
             };
         }
         let reg_count = index.live_points.len();
-        let (pressure, direct_pressure) = if reg_count <= 16_384
+        let total_neighbors: usize = members
+            .iter()
+            .map(|&member| index.register_neighbors(member).len())
+            .sum();
+        let (pressure, direct_pressure) = if total_neighbors > 256
+            && reg_count <= 16_384
             && members.len() < u16::MAX as usize
             && members.iter().all(|m| (m.0 as usize) < reg_count)
         {
@@ -376,7 +381,12 @@ impl<'ranges> FailedDomain<'ranges> {
                 }
             }
             let reg_count = index.live_points.len();
-            if reg_count <= 65_536 && (component.0 as usize) < reg_count {
+            let total_neighbors: usize = components
+                .members(component)
+                .into_iter()
+                .map(|member| index.register_neighbors(member).len())
+                .sum();
+            if total_neighbors > 256 && reg_count <= 65_536 && (component.0 as usize) < reg_count {
                 let mut relieved_bits = vec![0u64; reg_count.div_ceil(64)];
                 let mut overflow = false;
                 let set_bit = |bits: &mut [u64], reg: VirtualRegisterId| -> bool {
@@ -481,6 +491,16 @@ impl<'ranges> FailedDomain<'ranges> {
 
     pub(crate) fn function(&self) -> usize {
         self.function
+    }
+
+    pub(super) fn direct_pressure_len(&self) -> usize {
+        self.direct_pressure.len()
+    }
+
+    #[inline]
+    fn neighbor_degree(&self, register: VirtualRegisterId) -> usize {
+        self.index
+            .map_or(0, |index| index.register_neighbors(register).len())
     }
 
     fn direct_relief(&self, register: VirtualRegisterId) -> usize {
@@ -1054,6 +1074,51 @@ pub(super) fn select_roster_candidate(
         }
     });
     best.map(|(_, reg)| (roster.function, reg))
+}
+
+/// Selects up to `limit` cold (`loop_uses == 0`), active, non-zero-relief
+/// registers directly interfering with a heavily saturated failed domain so a
+/// single spill batch can reserve reload scratch headroom without triggering
+/// extra full reanalysis rounds.
+pub(super) fn select_cold_headroom_candidates(
+    domain: &FailedDomain<'_>,
+    roster: &FunctionRoster,
+    limit: usize,
+) -> Vec<(usize, VirtualRegisterId)> {
+    if domain.function() != roster.function || limit == 0 {
+        return Vec::new();
+    }
+    let mut ranked: Vec<(
+        (
+            std::cmp::Reverse<usize>,
+            std::cmp::Reverse<usize>,
+            std::cmp::Reverse<u64>,
+            VirtualRegisterId,
+        ),
+        VirtualRegisterId,
+    )> = Vec::new();
+    for &(reg, direct_relief) in &domain.direct_pressure {
+        if direct_relief == 0
+            || roster.active_position(reg).is_none()
+            || domain.is_zero_relief(reg)
+            || domain.loop_uses_of(reg) != 0
+        {
+            continue;
+        }
+        let key = (
+            std::cmp::Reverse(domain.neighbor_degree(reg)),
+            std::cmp::Reverse(direct_relief),
+            std::cmp::Reverse(domain.live_points_of(reg)),
+            reg,
+        );
+        ranked.push((key, reg));
+    }
+    ranked.sort_unstable_by_key(|&(key, _)| key);
+    ranked
+        .into_iter()
+        .take(limit)
+        .map(|(_, reg)| (roster.function, reg))
+        .collect()
 }
 
 /// The dominance of `function` in `selected`. One recovery step builds it
