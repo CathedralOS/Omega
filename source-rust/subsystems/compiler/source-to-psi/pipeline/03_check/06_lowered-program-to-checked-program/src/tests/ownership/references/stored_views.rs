@@ -284,3 +284,65 @@ machine entry() crashes? Trap {
         .expect_err("the copied second field still borrows right");
     assert!(refusal.contains("ChangeWhileBorrowed"), "{refusal}");
 }
+
+#[test]
+fn a_mutable_slice_keeps_its_descriptor_backing_across_indexed_calls() {
+    let program = r#"
+data Field { x: u8; }
+data Holder { fields: [Field; 2]; count: u64; }
+
+machine write_one(f: @Field, out: @mutable [u8], pos: u64)
+    requires pos < out.length
+{
+    out[pos] = f.x;
+}
+
+machine fill_all(this: @Holder, out: @mutable [u8])
+    requires out.length >= 2u64
+{
+    transition { _ -> step(this, 0u64, 2u64, out) }
+    machine step(this: @Holder, pos: u64, remaining: u64, out: @mutable [u8])
+        requires out.length >= 2u64
+        terminates by remaining
+    {
+        transition remaining > 0u64 && pos < this.count && pos < 2u64 {
+            true -> write(this, pos, remaining, out),
+            false -> done()
+        }
+    }
+    machine write(this: @Holder, pos: u64, remaining: u64, out: @mutable [u8])
+        requires remaining > 0u64 && pos < 2u64 && out.length >= 2u64
+        terminates by remaining
+    {
+        write_one(@this.fields[pos], out, pos);
+        transition { _ -> step(this, pos + 1u64, remaining - 1u64, out) }
+    }
+    machine done() {}
+}
+
+machine entry() crashes? Trap {
+    let holder: Holder = Holder { fields: [Field { x: 11u8 }, Field { x: 22u8 }], count: 2u64 };
+    mutable buf: [u8; 2] = [0u8, 0u8];
+    let slice: @mutable [u8] = @mutable buf[0..2];
+    fill_all(@holder, slice);
+    MID_WRITE
+    write_one(@holder.fields[1u64], slice, 0u64);
+    transition buf[0] == 22u8 && buf[1] == 22u8 {
+        true -> ok(),
+        _ -> bad()
+    }
+    machine ok() {}
+    machine bad() crashes? Trap { crash Trap; }
+}"#;
+    let positive = program.replace("MID_WRITE", "");
+    assert_eq!(
+        crate::tests::stored_references::run(&positive),
+        Ok(terminal_interpreter::TerminalExecutionStatus::Complete(
+            terminal_interpreter::TerminalExecutionResult::Unit
+        ))
+    );
+    let negative = program.replace("MID_WRITE", "buf[0] = 99u8;");
+    let refusal = crate::tests::stored_references::run(&negative)
+        .expect_err("buf is still exclusively borrowed by slice across fill_all");
+    assert!(refusal.contains("ChangeWhileBorrowed"), "{refusal}");
+}

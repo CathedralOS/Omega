@@ -213,7 +213,12 @@ impl FlowAdapter<'_> {
             let complete = call.arguments.iter().all(Option::is_some)
                 && call.argument_contents.iter().all(Option::is_some);
             if !complete {
-                self.mark_opaque_call_occupancy(step, position, structural_arguments)?;
+                self.mark_opaque_call_occupancy(
+                    step,
+                    position,
+                    structural_arguments,
+                    &public.contract().structural_parameters,
+                )?;
                 if matches!(
                     call.target,
                     DescriptorInvocationTarget::Public {
@@ -378,7 +383,12 @@ impl FlowAdapter<'_> {
                 selector,
             )?;
             if call.arguments.iter().any(Option::is_none) {
-                self.mark_opaque_call_occupancy(step, position, structural_arguments)?;
+                self.mark_opaque_call_occupancy(
+                    step,
+                    position,
+                    structural_arguments,
+                    &callee_body.structural_parameters,
+                )?;
             }
             self.record_mutable_call_restorations(
                 position,
@@ -530,7 +540,12 @@ impl FlowAdapter<'_> {
             && write_effect == ProviderWriteEffect::Opaque
             && !preserves_descriptor_liveness
         {
-            self.mark_opaque_call_occupancy(step, position, structural_arguments)?;
+            self.mark_opaque_call_occupancy(
+                step,
+                position,
+                structural_arguments,
+                &declaration.structural_parameters,
+            )?;
             // A provider can keep a caller loan past return only through its
             // result or a reference it writes into an argument. When the
             // declaration names an output for every writable reference slot
@@ -623,7 +638,12 @@ impl FlowAdapter<'_> {
                 if matches!(write_effect, ProviderWriteEffect::CheckedProvider(_))
                     && call.arguments.iter().any(Option::is_none)
                 {
-                    self.mark_opaque_call_occupancy(step, position, structural_arguments)?;
+                    self.mark_opaque_call_occupancy(
+                        step,
+                        position,
+                        structural_arguments,
+                        &declaration.structural_parameters,
+                    )?;
                 }
                 self.record_mutable_call_restorations(
                     position,
@@ -773,6 +793,7 @@ impl FlowAdapter<'_> {
         step: &mut DescriptorFlowStep,
         position: DescriptorPosition,
         actuals: &[StructuralArgument],
+        formals: &[terminal_psi::StructuralParameterDeclaration],
     ) -> Option<()> {
         let indexed = self.zeroed_cases.types();
         step.may_escape = true;
@@ -787,10 +808,36 @@ impl FlowAdapter<'_> {
         }) {
             self.graph.unresolved_contents_writes.insert(position);
         }
-        for actual in actuals
-            .iter()
-            .filter(|actual| actual.access != StructuralAccess::SharedBorrow)
-        {
+        for (index, actual) in actuals.iter().enumerate() {
+            if actual.access == StructuralAccess::SharedBorrow {
+                continue;
+            }
+            // A borrowed view formal (`@mutable [T]`) lends only the elements
+            // behind the view, not the caller's view descriptor slot itself
+            // (matching `DescriptorSlotKind::writable_inventory_indexed`).
+            // Writes to descriptors inside those elements are already recorded
+            // by `may_write_indirect_contents_indexed` above.
+            if actual.access != StructuralAccess::Owned
+                && self.slot_kind.tracks_views()
+                && formals.get(index).is_some_and(|formal| {
+                    formal.access == actual.access
+                        && indexed.find(formal.structural_type).is_some_and(|ty| {
+                            matches!(
+                                ty.shape,
+                                StructuralTypeShape::ByteSequence(
+                                    terminal_psi::ByteSequenceCarrier::BorrowedView {
+                                        access: None
+                                    } | terminal_psi::ByteSequenceCarrier::BoundedView {
+                                        access: None,
+                                        ..
+                                    }
+                                ) | StructuralTypeShape::ElementView { access: None, .. }
+                            )
+                        })
+                })
+            {
+                continue;
+            }
             let slots = self.slot_kind.slots_indexed(
                 indexed,
                 actual.place,
