@@ -747,6 +747,7 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::ScalarFloatCompareFlags { .. } => {
             MachineSemanticKind::ScalarFloatCompareFlags
         }
+        SelectedInstructionKind::CopyFloat64 => MachineSemanticKind::CopyFloat64,
         SelectedInstructionKind::PackedSubF32x4Reg => MachineSemanticKind::PackedSubF32x4Reg,
         SelectedInstructionKind::PackedMulF32x4Reg => MachineSemanticKind::PackedMulF32x4Reg,
         SelectedInstructionKind::PackedFmaF32x4Reg => MachineSemanticKind::PackedFmaF32x4Reg,

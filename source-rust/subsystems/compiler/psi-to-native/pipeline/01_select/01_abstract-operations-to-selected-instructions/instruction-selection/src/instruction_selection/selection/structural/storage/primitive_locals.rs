@@ -75,7 +75,9 @@ pub(crate) fn write(
             builder, row, src_slot, integer, pointer, 0,
         );
     }
-    let (_, value_register, _, actual) = builder.resolve(value.value).ok_or_else(|| invalid())?;
+    let (_, value_register, _, actual) = builder
+        .resolve_or_materialize_gpr(value.value)?
+        .ok_or_else(|| invalid())?;
     if actual.as_checking() != scalar {
         return Err(invalid());
     }

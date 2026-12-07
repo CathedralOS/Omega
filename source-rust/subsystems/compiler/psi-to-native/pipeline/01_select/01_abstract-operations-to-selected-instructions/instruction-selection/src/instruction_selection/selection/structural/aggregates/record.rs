@@ -300,7 +300,10 @@ fn establish_in_fragments(
                 if builder.resolve_wide(*value).is_some() {
                     return Ok(false);
                 }
-                let Some((_, register, _, scalar)) = builder.resolve(*value) else {
+                let Some((_, register, _, scalar)) = builder
+                    .resolve(*value)
+                    .or_else(|| builder.resolve_float64(*value))
+                else {
                     return Ok(false);
                 };
                 let matches_expected = Some(scalar.as_checking()) == expected_scalar
@@ -616,7 +619,9 @@ pub(crate) fn write_fields(
                     )?;
                     continue;
                 }
-                let (_, register, _, scalar) = builder.resolve(*value).ok_or_else(|| invalid())?;
+                let (_, register, _, scalar) = builder
+                    .resolve_or_materialize_gpr(*value)?
+                    .ok_or_else(|| invalid())?;
                 let matches_expected = Some(scalar.as_checking()) == expected_scalar
                     || matches!(
                         (scalar.as_checking(), expected_scalar),

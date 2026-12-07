@@ -25,8 +25,14 @@ impl ValidatedRuntimeSplit {
         let victim = function
             .virtual_register(register)
             .ok_or(RuntimeSplitError::UnsupportedValue)?;
-        if !matches!(victim.scalar_type, ScalarType::Integer(integer) if !integer.is_address() && matches!(integer.bits(), Some(1..=64)))
-        {
+        let supported = match victim.scalar_type {
+            ScalarType::IeeeFloat(_) => admission::supports_float64_copy(environment, victim.class),
+            ScalarType::Integer(integer) => {
+                !integer.is_address() && matches!(integer.bits(), Some(1..=64))
+            }
+            _ => false,
+        };
+        if !supported {
             return Err(RuntimeSplitError::UnsupportedValue);
         }
         let source_value = match victim.origin {
@@ -74,12 +80,13 @@ impl ValidatedRuntimeSplit {
         {
             return Err(RuntimeSplitError::UnsupportedUse);
         }
-        let row = admission::copy_row(environment, victim)?;
+        let (kind, row) = admission::copy_row(environment, victim)?;
         admission::charge(plan, function, 1, budget)?;
         let instruction =
             selected_instructions::SelectedInstructionId(admission::next_instruction(function)?);
         let fresh = VirtualRegisterId(admission::next_register(function)?);
-        let copy = admission::copy_instruction(row, instruction, register, fresh, source_value);
+        let copy =
+            admission::copy_instruction(kind, row, instruction, register, fresh, source_value);
         let result = VirtualRegister {
             id: fresh,
             scalar_type: victim.scalar_type,

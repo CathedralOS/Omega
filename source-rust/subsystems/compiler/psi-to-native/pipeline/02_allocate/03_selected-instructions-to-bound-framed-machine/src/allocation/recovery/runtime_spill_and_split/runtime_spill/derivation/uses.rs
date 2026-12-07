@@ -1058,6 +1058,7 @@ fn unwrap_local_spill_reload(
                     | SelectedInstructionKind::Load64 { .. }
                     | SelectedInstructionKind::AddressOffset { .. }
                     | SelectedInstructionKind::CopyI64
+                    | SelectedInstructionKind::CopyFloat64
                     | SelectedInstructionKind::SignExtendI8
                     | SelectedInstructionKind::SignExtendI16
                     | SelectedInstructionKind::SignExtendI32

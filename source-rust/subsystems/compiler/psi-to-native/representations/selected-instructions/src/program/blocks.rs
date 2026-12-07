@@ -369,7 +369,11 @@ impl BlockEntry {
                 if !instruction.clobbers.is_empty() || !instruction.implicit_defs.is_empty() {
                     unit_writer_indices.push(index);
                 }
-                if instruction.kind == crate::SelectedInstructionKind::CopyI64 {
+                if matches!(
+                    instruction.kind,
+                    crate::SelectedInstructionKind::CopyI64
+                        | crate::SelectedInstructionKind::CopyFloat64
+                ) {
                     if let [source, destination] = instruction.operands.as_slice() {
                         if source.virtual_register != destination.virtual_register {
                             copy_affinities.push(CopyAffinity {

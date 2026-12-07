@@ -63,6 +63,7 @@ fn suspension_calls_keep_the_execution_owners_incoming_register() {
             &occurrences,
             &occurrences.instructions[0],
             row,
+            None,
             &mut next_register,
             &mut next_instruction,
         )

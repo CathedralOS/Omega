@@ -198,6 +198,9 @@ pub enum SelectedInstructionKind {
     /// Compare two scalar IEEE-754 floats in `VECTOR128` registers and set
     /// architectural condition flags directly (`fcmp d_lhs, d_rhs` / `fcmp s_lhs, s_rhs`)
     /// for a fused conditional branch terminator.
+    /// Copy a 64-bit scalar IEEE-754 floating-point register (`FLOAT64` -> `FLOAT64`),
+    /// eliding to 0 bytes when source and destination receive the same physical register.
+    CopyFloat64,
     ScalarFloatCompareFlags {
         format: semantic_vocabulary::IeeeFloatFormat,
     },
@@ -785,6 +788,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::ScalarFloatBinaryReg { .. }
             | $crate::SelectedInstructionKind::ScalarFloatUnaryReg { .. }
             | $crate::SelectedInstructionKind::ScalarFloatCompareReg { .. }
+            | $crate::SelectedInstructionKind::CopyFloat64
             | $crate::SelectedInstructionKind::ScalarFloatCompareFlags { .. }
             | $crate::SelectedInstructionKind::PackedSubF32x4Reg
             | $crate::SelectedInstructionKind::PackedMulF32x4Reg

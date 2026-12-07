@@ -37,6 +37,7 @@ pub fn compute(
             early.block,
             early.early_point,
             fixed,
+            true,
         )?;
         if candidates.is_empty() {
             return Err(AllocationLegalityError::NoCandidateViews {

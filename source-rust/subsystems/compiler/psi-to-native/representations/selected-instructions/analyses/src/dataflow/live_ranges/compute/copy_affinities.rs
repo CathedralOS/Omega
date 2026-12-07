@@ -19,7 +19,10 @@ pub(super) fn derive(
             continue;
         }
         for instruction in &block.instructions {
-            if instruction.kind != SelectedInstructionKind::CopyI64 {
+            if !matches!(
+                instruction.kind,
+                SelectedInstructionKind::CopyI64 | SelectedInstructionKind::CopyFloat64
+            ) {
                 continue;
             }
             let [source, destination] = instruction.operands.as_slice() else {

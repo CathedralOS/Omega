@@ -1602,3 +1602,35 @@ fn scalar_float_compare_flags_encodes_single_fcmp_word_defining_nzcv() {
         Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
     );
 }
+
+#[test]
+fn copy_float64_elides_same_register_and_encodes_fmov_between_d_registers() {
+    let p = phys();
+    let k = key(Fam::CopyFloat64);
+
+    // Same register (`d8 -> d8`) elides to 0 bytes.
+    let same_ops = vs(p, &["d8", "d8"]);
+    let same = encode_aarch64_selected_form(p, Kind::CopyFloat64, k, &same_ops).unwrap();
+    assert!(same.bytes().is_empty());
+    assert_eq!(
+        validate_aarch64_selected_form_encoding(p, Kind::CopyFloat64, k, &same_ops, same.bytes())
+            .unwrap(),
+        same
+    );
+
+    // Distinct registers (`d8 -> d9`) encode `fmov d9, d8`: 0x1e60_4000 | (8 << 5) | 9 = 0x1e60_4109.
+    let move_ops = vs(p, &["d8", "d9"]);
+    let moved = encode_aarch64_selected_form(p, Kind::CopyFloat64, k, &move_ops).unwrap();
+    assert_eq!(moved.bytes(), le(&[0x1e60_4109]));
+    assert_eq!(
+        validate_aarch64_selected_form_encoding(p, Kind::CopyFloat64, k, &move_ops, moved.bytes())
+            .unwrap(),
+        moved
+    );
+
+    // Negative: non-FLOAT64 operand must fail closed.
+    assert_eq!(
+        encode_aarch64_selected_form(p, Kind::CopyFloat64, k, &vs(p, &["q8", "d9"])),
+        Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
+    );
+}

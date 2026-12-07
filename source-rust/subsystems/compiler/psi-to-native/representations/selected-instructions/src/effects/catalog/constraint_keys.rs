@@ -473,6 +473,7 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::ScalarFloatCompareFlags => {
                 return self.rows.scalar_float_compare_flags;
             }
+            MachineSemanticKind::CopyFloat64 => return self.rows.copy_float64,
             MachineSemanticKind::PackedSubF32x4Reg => return self.rows.packed_sub_f32x4_reg,
             MachineSemanticKind::PackedMulF32x4Reg => return self.rows.packed_mul_f32x4_reg,
             MachineSemanticKind::PackedFmaF32x4Reg => return self.rows.packed_fma_f32x4_reg,

@@ -106,6 +106,27 @@ pub(crate) fn emit(
         );
         return Ok(None);
     }
+    if let Some(reg_keys) = builder.scalar_float_plan.keys
+        && let Some(copy_key) = reg_keys.copy_float64_key
+        && builder.scalar_float_plan.is_float64(result.value)
+        && builder.registers[short_result.0 as usize].class == reg_keys.float64_class
+    {
+        let f64_output = builder.register(result.value, result.definition_site, scalar_type)?;
+        builder.registers[f64_output.0 as usize].class = reg_keys.float64_class;
+        builder.emit(
+            SelectedInstructionKind::CopyFloat64,
+            copy_key,
+            &[short_result, f64_output],
+            super::super::value_provenance(result.value),
+        )?;
+        builder.float64_definitions.push((
+            result.value,
+            f64_output,
+            result.definition_site,
+            scalar_type,
+        ));
+        return Ok(None);
+    }
     let output = builder.register(result.value, result.definition_site, scalar_type)?;
     let (kind, key) = incoming_float_transfer(scalar_type.as_checking(), &builder.constraints.keys)
         .unwrap_or_else(|| {

@@ -284,6 +284,7 @@ fn keys() -> SelectedConstraintKeys {
             materialize_i64: instruction(0),
             materialize_boolean: instruction(0),
             copy_i64: instruction(1),
+            copy_float64: Some(instruction(1092)),
             extend_integer_word: instruction(848),
             float32_to_bits: Some(instruction(28)),
             float64_to_bits: Some(instruction(29)),
@@ -918,7 +919,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 308] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 309] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1181,6 +1182,7 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 308] = [
         430,
     ),
     (MachineAlternativeFamily::ScalarFloatCompareFlags, 431),
+    (MachineAlternativeFamily::CopyFloat64, 432),
     (MachineAlternativeFamily::CopyBytes, 59),
     (MachineAlternativeFamily::BitwiseAndI64, 51),
     (MachineAlternativeFamily::BitwiseXorI64, 52),

@@ -638,6 +638,7 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
         | SelectedInstructionKind::ScalarFloatUnaryReg { .. }
         | SelectedInstructionKind::ScalarFloatCompareReg { .. }
         | SelectedInstructionKind::ScalarFloatCompareFlags { .. }
+        | SelectedInstructionKind::CopyFloat64
         | SelectedInstructionKind::PackedSubF32x4Reg
         | SelectedInstructionKind::PackedMulF32x4Reg
         | SelectedInstructionKind::PackedFmaF32x4Reg => Some(false),

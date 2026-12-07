@@ -351,6 +351,7 @@ fn environment_identity_binds_target_components_and_named_selected_keys() {
         materialize_i64: instruction_key(1),
         materialize_boolean: instruction_key(732),
         copy_i64: instruction_key(5),
+        copy_float64: None,
         extend_integer_word: instruction_key(848),
         float32_to_bits: None,
         float64_to_bits: None,

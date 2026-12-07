@@ -199,11 +199,15 @@ pub(crate) fn surviving_home_exists(
                     .is_some_and(|view| {
                         view.id == *view_id
                             && view.allocatable
-                            && view.units.iter().chain(&view.write_units).all(|unit| {
+                            && view
+                                .units
+                                .iter()
+                                .chain(&view.write_units)
+                                .all(|unit| reserved.binary_search(unit).is_err())
+                            && view.units.iter().all(|unit| {
                                 !implicit_use_units.contains(unit)
                                     && !pinned_units.contains(unit)
                                     && !written_units.contains(unit)
-                                    && reserved.binary_search(unit).is_err()
                             })
                     })
             })
