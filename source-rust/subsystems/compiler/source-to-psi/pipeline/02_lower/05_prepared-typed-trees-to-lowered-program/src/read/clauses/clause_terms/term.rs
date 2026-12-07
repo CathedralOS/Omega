@@ -1961,8 +1961,7 @@ impl Program<'_> {
                     | ExpressionNode::String(_)
                     | ExpressionNode::ArrayLiteral(_)
                     | ExpressionNode::StructLiteral(_)
-                    | ExpressionNode::Borrow(_)
-                    | ExpressionNode::TypeExpression(_) => {
+                    | ExpressionNode::Borrow(_) => {
                         return Err(reject(
                             id,
                             SourceOrigin::of(table.source_span(read)),
@@ -1977,7 +1976,11 @@ impl Program<'_> {
                             "block expression was not lowered at clause_term entry",
                         ));
                     }
-                    ExpressionNode::Match(_)
+                    // Open static type equalities (such as `Left == u8 || Left == u16`
+                    // under an unpartitioned multi-way family) are valid generic clauses
+                    // whose type operands have no scalar term in the rigid check form.
+                    ExpressionNode::TypeExpression(_)
+                    | ExpressionNode::Match(_)
                     | ExpressionNode::MachineValue(_)
                     | ExpressionNode::UndeterminedNaN(_) => {
                         return Err(unavailable("expression with no carrier value term"));
