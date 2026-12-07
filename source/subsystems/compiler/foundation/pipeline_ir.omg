@@ -309,7 +309,7 @@ public machine body_symbols_set_ty(syms: @mutable BodySymbols, tid: TypeSyntaxId
     }
 }
 
-// 01_analyze/00 output: dense ExprId-indexed TypeId table + flat sparse coercions.
+// 01_analyze/03 output: dense ExprId-indexed TypeId table + flat sparse coercions.
 public data BodyTypes {
     expr_types: [TypeId; 1024];
     coercion_expr: [ExprId; 128];
@@ -375,7 +375,7 @@ public machine body_types_push_coercion(
     }
 }
 
-// 01_analyze/01 output: per-specialization dense slice header + active specialization tables.
+// 01_analyze/04 output: per-specialization dense slice header + active specialization tables.
 public data SpecSliceHeader [copy] {
     spec_id: SpecId;
     origin_decl: DeclId;

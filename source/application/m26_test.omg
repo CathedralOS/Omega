@@ -2,16 +2,16 @@
 // 10 positive/negative twin groups. Reusable 80 KiB slab allocated strictly in leaf `run_all_diag()` frame.
 
 use {compiler_foundation}/arena_slab.omg as slab;
-use {compiler_source_to_psi}/pipeline/03_check/00_lowered-psi-to-checked-psi/check.omg as chk;
+use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
-use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/emit.omg as emit;
-use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/elf64.omg as elf64;
-use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/elf64_arm64.omg as elf64_a64;
-use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/macho64_common.omg as macho_c;
-use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/macho64_arm64.omg as macho;
-use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/pe64.omg as pe64;
-use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/pe64_arm64.omg as pe64_a64;
-use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/obj_verify.omg as ov;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg as elf64;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64_arm64.omg as elf64_a64;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/macho64_common.omg as macho_c;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/macho64_arm64.omg as macho;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg as pe64;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64_arm64.omg as pe64_a64;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/obj_verify.omg as ov;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // --- Small bounds-checked byte-slice readers/writers for exact structural assertions ---

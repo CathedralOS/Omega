@@ -2,7 +2,7 @@
 Shared `source-to-psi` analysis & lowering handoff representations
 (`representations/analyze.omg`):
 Copy-value stage summaries exchanged between `01_analyze/{00,01}`,
-`02_lower/00`, and `driver/driver.omg` without cross-stage imports.
+`02_lower/05`, and `driver/driver.omg` without cross-stage imports.
 */
 
 use {compiler_foundation}/pipeline_ir.omg as pir;

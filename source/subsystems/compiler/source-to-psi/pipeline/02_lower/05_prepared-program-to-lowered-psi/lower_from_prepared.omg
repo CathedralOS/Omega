@@ -1,0 +1,125 @@
+/*
+Stage 02_lower/05_prepared-program-to-lowered-psi:
+The `02_lower` cliff (`lower_from_prepared.omg`): materializes `FlatIR` from
+the frozen per-machine `BodyAst` + `BodyPrepared` side-tables and explicitly
+drops the per-machine frontend scratch tables (`BodySymbols`, `BodyTypes`,
+`BodyPrepared`) so `03_check/` sees only `FlatIR` (`LoweredPsi`).
+*/
+
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_foundation}/pipeline_ir.omg as pir;
+use representations/analyze.omg as an;
+
+machine u64_to_u32_sat(v: u64) -> u32 terminates? {
+    match v <= 4294967295u64 { true -> v as u32, _ -> 4294967295u32 }
+}
+
+// Lower a prepared per-machine constant/expression table into `FlatIR`,
+// opening block 1, emitting `OP_CONST_INT` values for folded constants and
+// closing with `OP_RETURN`, then dropping frontend scratch tables at the cliff.
+public machine lower_prepared_body_and_drop(
+    ast: @|pir|::BodyAst,
+    syms: @mutable |pir|::BodySymbols,
+    tys: @mutable |pir|::BodyTypes,
+    prep: @mutable |pir|::BodyPrepared,
+    ir: @mutable |fir|::FlatIR
+) -> |an|::LoweredBodySummary terminates? {
+    |fir|::reset_flat_ir(ir);
+    transition !ast.ok || !syms.ok || !tys.ok || !prep.ok {
+        true -> {
+            ir.ok = false;
+            |an|::LoweredBodySummary {
+                ok: false,
+                err_code: |an|::ANALYZE_ERR_LOWER_FAILED,
+                inst_count: 0,
+                dropped_frontend_tables: false
+            }
+        },
+        _ -> start_lower(prep, ir, syms, tys)
+    }
+
+    machine start_lower(
+        prep: @mutable |pir|::BodyPrepared,
+        ir: @mutable |fir|::FlatIR,
+        syms: @mutable |pir|::BodySymbols,
+        tys: @mutable |pir|::BodyTypes
+    ) -> |an|::LoweredBodySummary terminates? {
+        ir.ok = true;
+        ir.decl_id = prep.origin_decl.raw as u64;
+        _ = |fir|::open_block(ir, 0);
+        emit_consts(prep, ir, 1, 0, syms, tys)
+    }
+
+    machine emit_consts(
+        prep: @mutable |pir|::BodyPrepared,
+        ir: @mutable |fir|::FlatIR,
+        i: u32,
+        last_val: u64,
+        syms: @mutable |pir|::BodySymbols,
+        tys: @mutable |pir|::BodyTypes
+    ) -> |an|::LoweredBodySummary terminates? {
+        transition ir.ok && i <= prep.const_count && i < 128 {
+            true -> step_const(prep, ir, i, syms, tys),
+            _ -> finish_lower(prep, ir, last_val, syms, tys)
+        }
+    }
+
+    machine step_const(
+        prep: @mutable |pir|::BodyPrepared,
+        ir: @mutable |fir|::FlatIR,
+        i: u32,
+        syms: @mutable |pir|::BodySymbols,
+        tys: @mutable |pir|::BodyTypes
+    ) -> |an|::LoweredBodySummary
+    requires i < 128 terminates? {
+        let cv: u64 = prep.const_val[i as u64];
+        let v: u64 = |fir|::push_val(
+            ir,
+            |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U64, def_inst: 0, src_tok: 0 },
+            0
+        );
+        let iid: u64 = |fir|::push_inst(
+            ir,
+            |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U64, dst: v, arg0: 0, arg1: 0, imm: cv, src_tok: 0 },
+            0
+        );
+        match v > 0 && v < 1024 {
+            true -> set_def(ir, v, iid),
+            _ -> {}
+        };
+        emit_consts(prep, ir, i + 1, v, syms, tys)
+    }
+
+    machine set_def(ir: @mutable |fir|::FlatIR, v: u64, iid: u64)
+    requires v < 1024 terminates? {
+        ir.vals[v].def_inst = iid;
+    }
+
+    machine finish_lower(
+        prep: @mutable |pir|::BodyPrepared,
+        ir: @mutable |fir|::FlatIR,
+        last_val: u64,
+        syms: @mutable |pir|::BodySymbols,
+        tys: @mutable |pir|::BodyTypes
+    ) -> |an|::LoweredBodySummary terminates? {
+        let ret_ty: u16 = match last_val > 0 { true -> |fir|::TY_U64, _ -> |fir|::TY_UNIT };
+        let ret_v: u64 = match last_val > 0 { true -> last_val, _ -> 0 };
+        ir.ret_type = ret_ty;
+        let term_id: u64 = |fir|::push_inst(
+            ir,
+            |fir|::Inst { op: |fir|::OP_RETURN, type_id: ret_ty, dst: 0, arg0: ret_v, arg1: 0, imm: 0, src_tok: 0 },
+            0
+        );
+        _ = |fir|::close_block(ir, term_id, 0);
+        // Drop all per-machine frontend scratch tables at the `02_lower` cliff.
+        |pir|::body_symbols_reset(syms, 0, 0);
+        |pir|::body_types_reset(tys, 0);
+        |pir|::body_prepared_reset(prep, |pir|::spec_id_none(), |pir|::decl_id_none(), 0);
+        |an|::LoweredBodySummary {
+            ok: ir.ok,
+            err_code: match ir.ok { true -> |an|::ANALYZE_OK, _ -> |an|::ANALYZE_ERR_LOWER_FAILED },
+            inst_count: u64_to_u32_sat(ir.inst_count),
+            dropped_frontend_tables: true
+        }
+    }
+}

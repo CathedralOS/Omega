@@ -72,14 +72,14 @@ source-to-psi/pipeline/
     01_token-stream-to-parsed-program/          # Per-file flat frozen Ast + top-level export headers
     02_parsed-program-to-resolved-program/      # Funnel neck: move Ast + sparse symbols
   01_analyze/                                   # Additive semantic analysis tables (zero AST copy)
-    00_resolved-program-to-typed-program/       # Move Ast, symbols + TypePool + dense expr_types + coercions
-    01_typed-program-to-prepared-program/       # Move Ast, symbols, types + consts + specs + per-spec slices + bindings
+    03_resolved-program-to-typed-program/       # Move Ast, symbols + TypePool + dense expr_types + coercions
+    04_typed-program-to-prepared-program/       # Move Ast, symbols, types + consts + specs + per-spec slices + bindings
   02_lower/                                     # Translation cliff -> TerminalPsi (drops frontend tables)
-    00_prepared-program-to-lowered-psi/         # Lower to canonical Terminal Psi and free Ast/symbols/types/consts/specs
+    05_prepared-program-to-lowered-psi/         # Lower to canonical Terminal Psi and free Ast/symbols/types/consts/specs
   03_check/                                     # Check, optional X-to-X psi_opt, and .psi wire seal
-    00_lowered-psi-to-checked-psi/              # Sole user-facing soundness verdict (invariant to --no-opt)
-    01_checked-psi-to-checked-psi/              # Optional X-to-X psi_opt (--no-opt; re-verified by 03_check/00)
-    02_checked-psi-to-published-psi/            # Provider-demand closure + canonical .psi wire seal
+    06_lowered-psi-to-checked-psi/              # Sole user-facing soundness verdict (invariant to --no-opt)
+    07_checked-psi-to-checked-psi/              # Optional X-to-X psi_opt (--no-opt; re-verified by 03_check/06)
+    08_checked-psi-to-published-psi/            # Provider-demand closure + canonical .psi wire seal
 ```
 
 ```mermaid
@@ -94,26 +94,26 @@ flowchart TD
     end
 
     subgraph P01["01_analyze (Additive Tables)"]
-        S01_00["00_resolved-program-to-typed-program<br/>(move Ast, symbols + TypePool + dense expr_types + coercions)"]
-        S01_01["01_typed-program-to-prepared-program<br/>(move Ast, symbols, types + consts + specs + per-spec slices + bindings)"]
-        S01_00 --> S01_01
+        S01_03["03_resolved-program-to-typed-program<br/>(move Ast, symbols + TypePool + dense expr_types + coercions)"]
+        S01_04["04_typed-program-to-prepared-program<br/>(move Ast, symbols, types + consts + specs + per-spec slices + bindings)"]
+        S01_03 --> S01_04
     end
 
     subgraph P02["02_lower (Translation Cliff)"]
-        S02_00["00_prepared-program-to-lowered-psi<br/>(TerminalPsi; drop Ast, symbols, types, consts, specs)"]
+        S02_05["05_prepared-program-to-lowered-psi<br/>(TerminalPsi; drop Ast, symbols, types, consts, specs)"]
     end
 
     subgraph P03["03_check"]
-        S03_00["00_lowered-psi-to-checked-psi<br/>(sole user-facing soundness verdict; invariant to --no-opt)"]
-        S03_01["01_checked-psi-to-checked-psi<br/>(optional X-to-X psi_opt; re-checked by 00 as internal self-check)"]
-        S03_02["02_checked-psi-to-published-psi<br/>(provider-demand closure + canonical .psi wire seal)"]
-        S03_00 -->|"default"| S03_01 --> S03_02
-        S03_00 -->|"--no-opt (bypass)"| S03_02
+        S03_06["06_lowered-psi-to-checked-psi<br/>(sole user-facing soundness verdict; invariant to --no-opt)"]
+        S03_07["07_checked-psi-to-checked-psi<br/>(optional X-to-X psi_opt; re-checked by 06 as internal self-check)"]
+        S03_08["08_checked-psi-to-published-psi<br/>(provider-demand closure + canonical .psi wire seal)"]
+        S03_06 -->|"default"| S03_07 --> S03_08
+        S03_06 -->|"--no-opt (bypass)"| S03_08
     end
 
     SRC --> S00_00
-    S00_02 --> S01_00
-    S01_01 --> S02_00 --> S03_00
+    S00_02 --> S01_03
+    S01_04 --> S02_05 --> S03_06
 ```
 
 ### Frontend Stage Contracts
@@ -123,25 +123,25 @@ flowchart TD
 | `00_ingest/00_source-bytes-to-token-stream` | Required (`A -> B`, pull-stream) | `SourceFile` bytes | Streaming token iterator + tiny lookahead scratch | Per-file scratch after parse | — | `00_source-files-to-tokens` |
 | `00_ingest/01_token-stream-to-parsed-program` | Required (`A -> B`, per-file) | Token stream | Fixed-size flat frozen `Ast` arenas (`exprs`, `stmts`, `decls`, flat `extra: Vec<u32>`, interned `StringPool`), cold byte-offset `spans`, + top-level export headers | Token stream | `--dump-ast` | `01_tokens-to-syntax-trees` |
 | `00_ingest/02_parsed-program-to-resolved-program` | Required (`A -> B`, funnel neck) | `ParsedProgram` *(zero-copy move)* | `symbols` (`decls`, dense `u32` sentinel `expr_syms` with `0 = NONE`, flat `type_syms`) | Scope stacks, import maps | `--dump-symbols` | `02_syntax-trees-to-symbol-resolved-trees` |
-| `01_analyze/00_resolved-program-to-typed-program` | Required (`A -> B`) | `ResolvedProgram` *(zero-copy move)* | `type_pool`, dense `expr_types` (monomorphic bodies), flat sparse `coercions` | Inference scratch, unification tables | `--dump-types` | `03_symbol-resolved-trees-to-typed-trees` |
-| `01_analyze/01_typed-program-to-prepared-program` | Required (`A -> B`) | `TypedProgram` *(zero-copy move)* | `consts`, `specs` (`(DeclId, TypeArgs)`), per-specialization dense slices `(SpecId, local_expr_idx)` for specialized types/symbols/coercions/consts, `provider_bindings` | Specialization scratch | `--dump-specs` | `04_typed-trees-to-prepared-typed-trees` |
-| `02_lower/00_prepared-program-to-lowered-psi` | Required (`A -> B`, translation cliff) | `PreparedProgram` *(read-only)* | `LoweredPsi` (canonical Terminal Psi: flat blocks, explicit affine cleanup, crash routes, ranking edges) | **`Ast`, `symbols`, `types`, `consts`, `specs`** | `--dump-psi` | `05_prepared-typed-trees-to-lowered-program` |
-| `03_check/00_lowered-psi-to-checked-psi` | Required (`A -> B`) | `LoweredPsi` | `CheckedPsi` (sole soundness verdict, proof records, summaries) | Checker scratch state | `--dump-checked` | `06_lowered-program-to-checked-program` |
-| `03_check/01_checked-psi-to-checked-psi` | **Optional (`X -> X`)** | `CheckedPsi` | Optimized `CheckedPsi` (same IR type), re-verified by `03_check/00` as an internal compiler self-check | — | `--dump-psi-opt` / `--no-opt` | Psi-to-Psi optimization passes |
-| `03_check/02_checked-psi-to-published-psi` | Required (`A -> B`) | `CheckedPsi` | `PublishedPsi` (provider-demand closure + canonical `.psi` wire bytes) | — | `--dump-published` | `07_checked-program-to-psi` |
+| `01_analyze/03_resolved-program-to-typed-program` | Required (`A -> B`) | `ResolvedProgram` *(zero-copy move)* | `type_pool`, dense `expr_types` (monomorphic bodies), flat sparse `coercions` | Inference scratch, unification tables | `--dump-types` | `03_symbol-resolved-trees-to-typed-trees` |
+| `01_analyze/04_typed-program-to-prepared-program` | Required (`A -> B`) | `TypedProgram` *(zero-copy move)* | `consts`, `specs` (`(DeclId, TypeArgs)`), per-specialization dense slices `(SpecId, local_expr_idx)` for specialized types/symbols/coercions/consts, `provider_bindings` | Specialization scratch | `--dump-specs` | `04_typed-trees-to-prepared-typed-trees` |
+| `02_lower/05_prepared-program-to-lowered-psi` | Required (`A -> B`, translation cliff) | `PreparedProgram` *(read-only)* | `LoweredPsi` (canonical Terminal Psi: flat blocks, explicit affine cleanup, crash routes, ranking edges) | **`Ast`, `symbols`, `types`, `consts`, `specs`** | `--dump-psi` | `05_prepared-typed-trees-to-lowered-program` |
+| `03_check/06_lowered-psi-to-checked-psi` | Required (`A -> B`) | `LoweredPsi` | `CheckedPsi` (sole soundness verdict, proof records, summaries) | Checker scratch state | `--dump-checked` | `06_lowered-program-to-checked-program` |
+| `03_check/07_checked-psi-to-checked-psi` | **Optional (`X -> X`)** | `CheckedPsi` | Optimized `CheckedPsi` (same IR type), re-verified by `03_check/06` as an internal compiler self-check | — | `--dump-psi-opt` / `--no-opt` | Psi-to-Psi optimization passes |
+| `03_check/08_checked-psi-to-published-psi` | Required (`A -> B`) | `CheckedPsi` | `PublishedPsi` (provider-demand closure + canonical `.psi` wire bytes) | — | `--dump-published` | `07_checked-program-to-psi` |
 
 ### Key Frontend Invariants
 
 1. **Generic specialization indexing:** Because frozen `Ast` allocates one set
-   of `ExprId`s per generic machine body, `01_analyze/00` stores dense
-   `ExprId`-indexed types for monomorphic bodies while `01_analyze/01` stores
+   of `ExprId`s per generic machine body, `01_analyze/03` stores dense
+   `ExprId`-indexed types for monomorphic bodies while `01_analyze/04` stores
    per-specialization dense slices keyed by `(SpecId, local_expr_idx)` for
    specialized types, resolved trait methods, coercions, and constants. Frozen
    `Ast` is never cloned per specialization.
-2. **`Check` precedes `psi_opt`:** `03_check/00_lowered-psi-to-checked-psi`
-   always runs before `03_check/01_checked-psi-to-checked-psi` so `--no-opt`
+2. **`Check` precedes `psi_opt`:** `03_check/06_lowered-psi-to-checked-psi`
+   always runs before `03_check/07_checked-psi-to-checked-psi` so `--no-opt`
    never changes whether a user program compiles or which diagnostic it reports.
-   After `03_check/01` transforms `CheckedPsi`, re-running `03_check/00`'s
+   After `03_check/07` transforms `CheckedPsi`, re-running `03_check/06`'s
    checker proves the optimization preserved soundness; a post-optimization
    refusal is an internal compiler error, never a user error.
 3. **Why `Ast` clones go away:** Current `source-rust/` maintains ~133k lines
@@ -166,13 +166,13 @@ psi-to-native/pipeline/
   00_admit/                                     # Provider admission, target ABI/calling plan, layout binding
     00_published-psi-to-target-program/         # Admit & target-bind
   01_select/                                    # Instruction selection + optional target opt
-    00_target-program-to-target-operations/     # Target lowering & selection (TargetOperationCorrespondence seam)
-    01_target-operations-to-target-operations/  # Optional X-to-X target opt (--no-opt)
+    01_target-program-to-target-operations/     # Target lowering & selection (TargetOperationCorrespondence seam)
+    02_target-operations-to-target-operations/  # Optional X-to-X target opt (--no-opt)
   02_allocate/                                  # Regalloc, framing, stack closure + optional machine opt
-    00_target-operations-to-machine-program/    # Regalloc, framing, interrupt stack closure (FixedFrameCorrespondence seam)
-    01_machine-program-to-machine-program/      # Optional X-to-X machine opt (--no-opt)
+    03_target-operations-to-machine-program/    # Regalloc, framing, interrupt stack closure (FixedFrameCorrespondence seam)
+    04_machine-program-to-machine-program/      # Optional X-to-X machine opt (--no-opt)
   03_emit/                                      # Encoding, layout/linking, ELF/Mach-O/PE, unwind/debug, verification
-    00_machine-program-to-verified-image/       # Emit & verify native image
+    05_machine-program-to-verified-image/       # Emit & verify native image
 ```
 
 ```mermaid
@@ -184,39 +184,39 @@ flowchart TD
     end
 
     subgraph B01["01_select"]
-        B01_00["00_target-program-to-target-operations<br/>(instruction selection; TargetOperationCorrespondence seam)"]
-        B01_01["01_target-operations-to-target-operations<br/>(optional X-to-X target opt; bypassable via --no-opt)"]
-        B01_00 -->|"default"| B01_01
+        B01_01["01_target-program-to-target-operations<br/>(instruction selection; TargetOperationCorrespondence seam)"]
+        B01_02["02_target-operations-to-target-operations<br/>(optional X-to-X target opt; bypassable via --no-opt)"]
+        B01_01 -->|"default"| B01_02
     end
 
     subgraph B02["02_allocate"]
-        B02_00["00_target-operations-to-machine-program<br/>(regalloc, framing, interrupt stack closure; FixedFrameCorrespondence seam)"]
-        B02_01["01_machine-program-to-machine-program<br/>(optional X-to-X machine opt; bypassable via --no-opt)"]
-        B02_00 -->|"default"| B02_01
+        B02_03["03_target-operations-to-machine-program<br/>(regalloc, framing, interrupt stack closure; FixedFrameCorrespondence seam)"]
+        B02_04["04_machine-program-to-machine-program<br/>(optional X-to-X machine opt; bypassable via --no-opt)"]
+        B02_03 -->|"default"| B02_04
     end
 
     subgraph B03["03_emit"]
-        B03_00["00_machine-program-to-verified-image<br/>(encoding, layout/linking, ELF/Mach-O/PE, unwind/debug, object verification)"]
+        B03_05["05_machine-program-to-verified-image<br/>(encoding, layout/linking, ELF/Mach-O/PE, unwind/debug, object verification)"]
     end
 
     OUT["Verified Native Image"]
 
-    IN --> B00_00 --> B01_00
-    B01_01 --> B02_00
-    B01_00 -->|"--no-opt"| B02_00
-    B02_01 --> B03_00
-    B02_00 -->|"--no-opt"| B03_00
-    B03_00 --> OUT
+    IN --> B00_00 --> B01_01
+    B01_02 --> B02_03
+    B01_01 -->|"--no-opt"| B02_03
+    B02_04 --> B03_05
+    B02_03 -->|"--no-opt"| B03_05
+    B03_05 --> OUT
 ```
 
 | Phase / Stage | Kind | Responsibility | Maps from current `source-rust/subsystems/compiler/psi-to-native/` |
 | --- | --- | --- | --- |
 | `00_admit/00_published-psi-to-target-program` | Required (`A -> B`) | Provider admission, target ABI/calling plan, layout binding | `00`, `01`, `02` |
-| `01_select/00_target-program-to-target-operations` | Required (`A -> B`) | Target lowering and instruction selection; preserves `TargetOperationCorrespondence` validator seam | `04`, `05` |
-| `01_select/01_target-operations-to-target-operations` | **Optional (`X -> X`)** | Target-level rewrites (`--no-opt` bypasses with identical semantics) | `06` |
-| `02_allocate/00_target-operations-to-machine-program` | Required (`A -> B`) | Register allocation, stack framing, and bare-metal/UEFI whole-call-closure handler stack measurement; preserves `FixedFrameCorrespondence` validator seam | `07`, `08`, `09` |
-| `02_allocate/01_machine-program-to-machine-program` | **Optional (`X -> X`)** | Post-allocation machine/block-layout optimizations (`--no-opt` bypasses) | Machine opt / branch threading |
-| `03_emit/00_machine-program-to-verified-image` | Required (`A -> B`) | Instruction encoding, placement, ELF/Mach-O/PE image emission, unwind/debug metadata, and published-object verification | `11`, `12`, `13`, `14`, `15` |
+| `01_select/01_target-program-to-target-operations` | Required (`A -> B`) | Target lowering and instruction selection; preserves `TargetOperationCorrespondence` validator seam | `04`, `05` |
+| `01_select/02_target-operations-to-target-operations` | **Optional (`X -> X`)** | Target-level rewrites (`--no-opt` bypasses with identical semantics) | `06` |
+| `02_allocate/03_target-operations-to-machine-program` | Required (`A -> B`) | Register allocation, stack framing, and bare-metal/UEFI whole-call-closure handler stack measurement; preserves `FixedFrameCorrespondence` validator seam | `07`, `08`, `09` |
+| `02_allocate/04_machine-program-to-machine-program` | **Optional (`X -> X`)** | Post-allocation machine/block-layout optimizations (`--no-opt` bypasses) | Machine opt / branch threading |
+| `03_emit/05_machine-program-to-verified-image` | Required (`A -> B`) | Instruction encoding, placement, ELF/Mach-O/PE image emission, unwind/debug metadata, and published-object verification | `11`, `12`, `13`, `14`, `15` |
 
 ---
 
@@ -366,10 +366,10 @@ splitting **four monolith files** and closing **four concrete code gaps**:
 
 | Existing file | LOC | Target stage packages |
 | --- | ---: | --- |
-| `source-to-psi/lower.omg` | 18,895 | Split fused body parse / lookup / typing / lowering into `00_ingest/01..02`, `01_analyze/00..01`, and `02_lower/00` over per-machine `BodyAst` + additive tables |
-| `source-to-psi/check.omg` | 16,636 | `03_check/00_lowered-psi-to-checked-psi` (alongside `bounded_proof.omg`, `private_progress.omg`, `math-kernel/`) |
+| `source-to-psi/lower.omg` | 18,895 | Split fused body parse / lookup / typing / lowering into `00_ingest/01..02`, `01_analyze/03..04`, and `02_lower/05` over per-machine `BodyAst` + additive tables |
+| `source-to-psi/check.omg` | 16,636 | `03_check/06_lowered-psi-to-checked-psi` (alongside `bounded_proof.omg`, `private_progress.omg`, `math-kernel/`) |
 | `source-to-psi/index.omg` | 10,614 | `00_ingest/01_token-stream-to-parsed-program` (headers) + `00_ingest/02_parsed-program-to-resolved-program` |
-| `psi-to-native/emit.omg` (+ `emit_arm64.omg`) | 6,798 (+ 2,902) | Separate `01_select/00`, `02_allocate/00` (with `regalloc.omg`), and `03_emit/00` (with `elf64`/`macho64`/`pe64`/`obj_verify`) |
+| `psi-to-native/emit.omg` (+ `emit_arm64.omg`) | 6,798 (+ 2,902) | Separate `01_select/01`, `02_allocate/03` (with `regalloc.omg`), and `03_emit/05` (with `elf64`/`macho64`/`pe64`/`obj_verify`) |
 
 ### Concrete Code Gaps to Close First
 

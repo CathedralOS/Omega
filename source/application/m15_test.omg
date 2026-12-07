@@ -35,15 +35,15 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use {compiler_source_to_psi}/representations/mono.omg as mono;
-use {compiler_source_to_psi}/pipeline/02_lower/00_prepared-program-to-lowered-psi/lower.omg as lower;
-use {compiler_source_to_psi}/pipeline/03_check/00_lowered-psi-to-checked-psi/check.omg as chk;
+use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg as lower;
+use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
-use {compiler_source_to_psi}/pipeline/03_check/01_checked-psi-to-checked-psi/psi_opt.omg as popt;
+use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
 use {compiler_source_to_psi}/driver/driver.omg as s2p_drv;
 use {omega_interpreter}/psi_wire.omg as psi;
-use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/emit.omg as emit;
-use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/emit_arm64.omg as a64;
-use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/pe64.omg as pe64;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg as pe64;
 
 // --- Helpers ---
 

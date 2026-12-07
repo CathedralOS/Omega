@@ -161,7 +161,7 @@ machine test_lex_neg_bad_int_literals(ts: @mutable |lex|::TokenStream) -> bool t
 machine test_lex_use_digit_components(ts: @mutable |lex|::TokenStream) -> bool terminates? {
     // Digit-prefixed directory/file components inside `use` paths must lex cleanly,
     // while identical tokens outside `use` paths must still fail as malformed integer literals.
-    let ok_src: [u8; 69] = "use pipeline/03_check/00_lowered-psi-to-checked-psi/check.omg as chk;";
+    let ok_src: [u8; 69] = "use pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;";
     let bad_src: [u8; 17] = "let x = 03_check;";
     let r1: bool = |lex|::lex_slice(@ok_src[..], ts)
         && ts.ok
@@ -177,7 +177,7 @@ machine test_lex_use_digit_components(ts: @mutable |lex|::TokenStream) -> bool t
 machine test_lex_use_digit_prefixed_segments(ts: @mutable |lex|::TokenStream) -> bool terminates? {
     // Digit-prefixed and pure-digit pipeline directory names inside `use` paths must lex as TOK_IDENT,
     // while numeric literals after `as` / `;` and invalid numeric literals outside `use` preserve normal lexing.
-    let ok_src: [u8; 77] = "use {compiler_source_to_psi}/pipeline/03_check/00_lowered/check.omg as c; 1u8";
+    let ok_src: [u8; 77] = "use {compiler_source_to_psi}/pipeline/03_check/06_lowered/check.omg as c; 1u8";
     let pure_src: [u8; 23] = "use 03/helper.omg as h;";
     let after_src: [u8; 41] = "use 03/helper.omg as 03; let x: u64 = 03;";
     let bad_src: [u8; 40] = "use pipeline/03_check/a.omg; let x = 0x;";

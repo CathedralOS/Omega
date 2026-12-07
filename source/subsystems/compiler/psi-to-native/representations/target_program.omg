@@ -57,7 +57,7 @@ public data TargetProgramHeader [copy] {
     inst_count: u32;
 }
 
-// Output of 01_select/00 (and 01_select/01 X->X target opt):
+// Output of 01_select/01 (and 01_select/02 X->X target opt):
 public data TargetOpSummary [copy] {
     ok: bool;
     err_code: u8;
@@ -73,7 +73,7 @@ public data TargetOpSummary [copy] {
     opt_applied: bool;
 }
 
-// Output of 02_allocate/00 (and 02_allocate/01 X->X machine opt):
+// Output of 02_allocate/03 (and 02_allocate/04 X->X machine opt):
 public data MachineBodySummary [copy] {
     ok: bool;
     err_code: u8;
@@ -88,7 +88,7 @@ public data MachineBodySummary [copy] {
     opt_applied: bool;
 }
 
-// Output of 03_emit/00 image header verification:
+// Output of 03_emit/05 image header verification:
 public data VerifiedImageSummary [copy] {
     ok: bool;
     err_code: u8;

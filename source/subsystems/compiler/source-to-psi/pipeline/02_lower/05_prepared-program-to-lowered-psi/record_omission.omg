@@ -1,0 +1,177 @@
+// Stage 02_lower / 05_prepared-program-to-lowered-psi: record literal explicit field omission (`..`).
+// Implements `wiki/spec/language/data_and_literals.md#explicit-field-omission`:
+// - At most one standalone `..`, placed after all field initializers, immediately before `}`,
+//   with no operand (`..base` and `.., field: expr` fail closed).
+// - Nested record literals govern their own omissions; depth > 0 `..` never leaks outward.
+// - Shared zero-initialization helpers for both top-level and nested record initializers.
+
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/flat_ir.omg as fir;
+
+public data RecordOmissionScan [copy] {
+    ok: bool;
+    has_dot2: bool;
+    close_brace_tok: u64;
+    explicit_fields: u64;
+}
+
+machine tok_kind(ts: @|lex|::TokenStream, i: u64) -> u16 terminates? {
+    transition i <= ts.count && i < |lex|::TOK_CAP {
+        true -> ts.tokens[i].kind,
+        _ -> |lex|::TOK_EOF
+    }
+}
+
+// Scan tokens inside `{ ... }` starting at `first_tok` (the token immediately after `{`).
+// Validates standalone trailing `..` placement at depth 0 and counts explicit `field:` entries.
+public machine scan_record_omission(ts: @|lex|::TokenStream, first_tok: u64) -> RecordOmissionScan terminates? {
+    walk(ts, first_tok, 0, true, 0)
+
+    machine walk(ts: @|lex|::TokenStream, cur: u64, depth: u64, at_item: bool, fields: u64) -> RecordOmissionScan terminates? {
+        let k: u16 = tok_kind(ts, cur);
+        transition {
+            cur >= 4094 || cur > ts.count || k == |lex|::TOK_EOF
+                -> RecordOmissionScan { ok: false, has_dot2: false, close_brace_tok: 0, explicit_fields: fields },
+            depth == 0 && k == |lex|::TOK_RBRACE
+                -> RecordOmissionScan { ok: true, has_dot2: false, close_brace_tok: cur, explicit_fields: fields },
+            depth == 0 && k == |lex|::TOK_DOT2
+                -> check_dot2(ts, cur, at_item, fields),
+            (k == |lex|::TOK_LBRACE || k == |lex|::TOK_LPAREN || k == |lex|::TOK_LBRACKET) && depth < 16
+                -> walk(ts, cur + 1, depth + 1, false, fields),
+            (k == |lex|::TOK_RBRACE || k == |lex|::TOK_RPAREN || k == |lex|::TOK_RBRACKET) && depth > 0
+                -> walk(ts, cur + 1, depth - 1, false, fields),
+            depth == 0 && k == |lex|::TOK_COMMA
+                -> walk(ts, cur + 1, 0, true, fields),
+            depth == 0 && at_item && k == |lex|::TOK_IDENT && tok_kind(ts, cur + 1) == |lex|::TOK_COLON && fields < 4096
+                -> walk(ts, cur + 2, 0, false, fields + 1),
+            _ -> walk(ts, cur + 1, depth, false, fields)
+        }
+    }
+
+    machine check_dot2(ts: @|lex|::TokenStream, cur: u64, at_item: bool, fields: u64) -> RecordOmissionScan
+    requires cur < 4094 terminates? {
+        // Standalone `..` must sit at an item boundary and be immediately followed by `}` (no operand, no trailing fields).
+        let valid: bool = at_item && tok_kind(ts, cur + 1) == |lex|::TOK_RBRACE;
+        transition valid {
+            true -> RecordOmissionScan { ok: true, has_dot2: true, close_brace_tok: cur + 1, explicit_fields: fields },
+            _ -> RecordOmissionScan { ok: false, has_dot2: true, close_brace_tok: 0, explicit_fields: fields }
+        }
+    }
+}
+
+// Emit canonical whole-place zero initialization for a record literal carrying `..`.
+public machine emit_record_zero_init(ty: u16, pid: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+    let cur_ic: u64 = ir.inst_count;
+    transition pid > 0 && cur_ic < 1022 {
+        true -> do_zero(ty, pid, pos, cur_ic + 1, ir),
+        _ -> false
+    }
+    machine do_zero(ty: u16, pid: u64, pos: u64, next_iid: u64, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+        let zv: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U64, def_inst: next_iid, src_tok: pos }, pos);
+        let ci: u64 = match zv > 0 {
+            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U64, dst: zv, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
+            _ -> 0
+        };
+        let si: u64 = match ci > 0 {
+            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: ty, dst: pid, arg0: zv, arg1: 0, imm: 0, src_tok: pos }, pos),
+            _ -> 0
+        };
+        si > 0
+    }
+}
+
+machine is_zeroable_scalar_field(ty: u16) -> bool terminates? {
+    ty == |fir|::TY_BOOL
+        || ty == |fir|::TY_U8 || ty == |fir|::TY_U16 || ty == |fir|::TY_U32 || ty == |fir|::TY_U64
+        || ty == |fir|::TY_U32_WRAP || ty == |fir|::TY_U64_WRAP
+        || ty == |fir|::TY_I8 || ty == |fir|::TY_I16 || ty == |fir|::TY_I32 || ty == |fir|::TY_I64
+        || ty == |fir|::TY_F32 || ty == |fir|::TY_F64
+        || ty == |fir|::TY_ADDRESS
+        || |fir|::is_uint_width(ty) || |fir|::is_sint_width(ty)
+}
+
+// Zero-initialize non-erased scalar fields of a nested record `sub_did` inside place `pid`
+// when that nested literal itself carries `..`. Borrows, callables, and erased fields are never
+// filled with zero storage.
+public machine emit_nested_zero_fields(
+    prog: @|arena|::ProgramArena,
+    pid: u64,
+    sub_did: u64,
+    base_leaf: u64,
+    base_off: u64,
+    pos: u64,
+    ir: @mutable |fir|::FlatIR
+) -> bool terminates? {
+    transition pid > 0 && sub_did > 0 && sub_did <= prog.decl_count && sub_did < |arena|::MAX_DECLS && base_leaf < 512 && base_off <= 4194304 {
+        true -> start(prog, pid, sub_did, base_leaf, base_off, pos, ir),
+        _ -> false
+    }
+    machine start(
+        prog: @|arena|::ProgramArena, pid: u64, sub_did: u64,
+        base_leaf: u64, base_off: u64, pos: u64, ir: @mutable |fir|::FlatIR
+    ) -> bool
+    requires sub_did < |arena|::MAX_DECLS, base_leaf < 512, base_off <= 4194304 terminates? {
+        let d: |arena|::Decl = prog.decls[sub_did];
+        transition d.kind == |arena|::DECL_DATA && d.first_member < |arena|::MAX_MEMBERS && d.member_count < 512 {
+            true -> walk_m(prog, pid, d.first_member, d.member_count, 0, base_leaf, base_off, pos, ir),
+            _ -> false
+        }
+    }
+    machine walk_m(
+        prog: @|arena|::ProgramArena, pid: u64, fm: u64, mc: u64, k: u64,
+        base_leaf: u64, base_off: u64, pos: u64, ir: @mutable |fir|::FlatIR
+    ) -> bool
+    requires fm < |arena|::MAX_MEMBERS, mc < 512, base_leaf < 512, base_off <= 4194304 terminates? {
+        transition {
+            k >= mc -> true,
+            k < 512 && fm + k < 512 && base_leaf + k < 1024 -> step_m(prog, pid, fm, mc, k, fm + k, base_leaf, base_off, pos, ir),
+            _ -> false
+        }
+    }
+    machine step_m(
+        prog: @|arena|::ProgramArena, pid: u64, fm: u64, mc: u64, k: u64, slot: u64,
+        base_leaf: u64, base_off: u64, pos: u64, ir: @mutable |fir|::FlatIR
+    ) -> bool
+    requires fm < |arena|::MAX_MEMBERS, mc < 512, k < 512, slot < 512, base_leaf < 512, base_off <= 4194304 terminates? {
+        let m: |arena|::Member = prog.members[slot];
+        let erased: bool = (prog.member_flags[slot] & |arena|::MEMBER_ERASED) != 0;
+        let skip: bool = erased || !is_zeroable_scalar_field(m.type_id);
+        let f_off_ok: bool = m.byte_offset <= 4194304;
+        transition {
+            skip -> walk_m(prog, pid, fm, mc, k + 1, base_leaf, base_off, pos, ir),
+            f_off_ok -> emit_one(prog, pid, fm, mc, k, m.type_id, base_leaf + k, base_off + m.byte_offset, base_leaf, base_off, pos, ir),
+            _ -> false
+        }
+    }
+    machine emit_one(
+        prog: @|arena|::ProgramArena, pid: u64, fm: u64, mc: u64, k: u64,
+        fty: u16, leaf_slot: u64, f_off: u64, base_leaf: u64, base_off: u64, pos: u64, ir: @mutable |fir|::FlatIR
+    ) -> bool
+    requires fm < |arena|::MAX_MEMBERS, mc < 512, k < 512, base_leaf < 512, base_off <= 4194304 terminates? {
+        let cur_ic: u64 = ir.inst_count;
+        transition cur_ic < 1022 {
+            true -> write_z(prog, pid, fm, mc, k, fty, leaf_slot, f_off, base_leaf, base_off, pos, cur_ic + 1, ir),
+            _ -> false
+        }
+    }
+    machine write_z(
+        prog: @|arena|::ProgramArena, pid: u64, fm: u64, mc: u64, k: u64,
+        fty: u16, leaf_slot: u64, f_off: u64, base_leaf: u64, base_off: u64, pos: u64, next_iid: u64, ir: @mutable |fir|::FlatIR
+    ) -> bool
+    requires fm < |arena|::MAX_MEMBERS, mc < 512, k < 512, base_leaf < 512, base_off <= 4194304 terminates? {
+        let zv: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: fty, def_inst: next_iid, src_tok: pos }, pos);
+        let ci: u64 = match zv > 0 {
+            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: fty, dst: zv, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
+            _ -> 0
+        };
+        let wi: u64 = match ci > 0 {
+            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_FIELD_WRITE, type_id: fty, dst: pid, arg0: zv, arg1: leaf_slot, imm: f_off, src_tok: pos }, pos),
+            _ -> 0
+        };
+        transition wi > 0 {
+            true -> walk_m(prog, pid, fm, mc, k + 1, base_leaf, base_off, pos, ir),
+            _ -> false
+        }
+    }
+}

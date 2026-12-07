@@ -10,16 +10,16 @@ use representations/mono.omg as mono;
 use pipeline/00_ingest/00_source-bytes-to-token-stream/cursor.omg as cur00;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use pipeline/00_ingest/02_parsed-program-to-resolved-program/resolve.omg as res02;
-use pipeline/01_analyze/00_resolved-program-to-typed-program/typecheck.omg as tc00;
-use pipeline/01_analyze/01_typed-program-to-prepared-program/prepare.omg as prep01;
-use pipeline/02_lower/00_prepared-program-to-lowered-psi/lower.omg as lower;
-use pipeline/02_lower/00_prepared-program-to-lowered-psi/lower_from_prepared.omg as lprep00;
-use pipeline/03_check/00_lowered-psi-to-checked-psi/check.omg as chk;
+use pipeline/01_analyze/03_resolved-program-to-typed-program/typecheck.omg as tc00;
+use pipeline/01_analyze/04_typed-program-to-prepared-program/prepare.omg as prep01;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg as lower;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_from_prepared.omg as lprep00;
+use pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_foundation}/pipeline_ir.omg as pir;
-use pipeline/03_check/00_lowered-psi-to-checked-psi/private_progress.omg as progress;
-use pipeline/03_check/01_checked-psi-to-checked-psi/psi_opt.omg as popt;
-use pipeline/03_check/02_checked-psi-to-published-psi/publish.omg as pub_psi;
+use pipeline/03_check/06_lowered-psi-to-checked-psi/private_progress.omg as progress;
+use pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
+use pipeline/03_check/08_checked-psi-to-published-psi/publish.omg as pub_psi;
 
 public machine count_source_tokens(src: @[u8]) -> u32 terminates? {
     |cur00|::cursor_drain_count(src, 0, src.length).tokens_yielded
@@ -85,8 +85,8 @@ public machine ingest_source_with_stats(
     res
 }
 
-// Orchestrate `01_analyze/00` (typecheck) -> `01_analyze/01` (prepare spec) ->
-// `02_lower/00` (lower to FlatIR and drop frontend scratch tables) with stats.
+// Orchestrate `01_analyze/03` (typecheck) -> `01_analyze/04` (prepare spec) ->
+// `02_lower/05` (lower to FlatIR and drop frontend scratch tables) with stats.
 public machine analyze_and_lower_body_with_stats(
     src: @[u8],
     prog: @|arena|::ProgramArena,
@@ -312,10 +312,10 @@ public machine recheck_opt_ir(
 }
 
 // Unified 03_check driver flow:
-//   03_check/00 (sole soundness verdict)
-//   -> 03_check/01 (optional X->X psi_opt, bypassed when disable_mask disables all)
-//   -> 03_check/00 self-check (CHK_OPT_DEFECT on any post-opt defect)
-//   -> 03_check/02 (checked-body publication seal)
+//   03_check/06 (sole soundness verdict)
+//   -> 03_check/07 (optional X->X psi_opt, bypassed when disable_mask disables all)
+//   -> 03_check/06 self-check (CHK_OPT_DEFECT on any post-opt defect)
+//   -> 03_check/08 (checked-body publication seal)
 public machine check_opt_and_publish_ir(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
