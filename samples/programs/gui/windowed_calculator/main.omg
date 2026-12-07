@@ -303,7 +303,7 @@ blocks? terminates? {
     machine input_cooldown(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.cooldown > 0 { true -> blocks? input_cooldown_step(main, window), _ -> blocks? input_clear_key(main, window) }
     }
-    machine input_cooldown_step(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+    machine input_cooldown_step(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? requires main.cooldown > 0 {
         main.cooldown = main.cooldown - 1;
         transition { _ -> blocks? render_prepare(main, window) }
     }
@@ -1131,7 +1131,7 @@ machine accept_equals(main: @mutable Main) {
     machine eval_div_guard(main: @mutable Main) {
         transition main.current == 0 { true -> divide_error(main), _ -> eval_div(main) }
     }
-    machine eval_div(main: @mutable Main) {
+    machine eval_div(main: @mutable Main) requires main.current != 0 {
         main.accumulator = main.accumulator / main.current;
         transition { _ -> finish_equals(main) }
     }

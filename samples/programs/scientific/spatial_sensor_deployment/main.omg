@@ -51,7 +51,7 @@ machine report(main: @mutable Main, search: @|model|::Search, problem: @|model|:
             false -> placement(main, search, problem)
         }
     }
-    machine emit(main: @mutable Main, search: @|model|::Search, problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping) terminates? {
+    machine emit(main: @mutable Main, search: @|model|::Search, problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping) terminates? requires mask < 8 {
         |console|::Console::write("certificate mask="); number(main, mask);
         |console|::Console::write(" cost="); number(main, search.rows[mask as - |numeric_policy|::Wrapping].cost);
         |console|::Console::write(" score="); number(main, search.rows[mask as - |numeric_policy|::Wrapping].score);
