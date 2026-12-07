@@ -88,10 +88,17 @@ impl<'a> ImmediateConstants<'a> {
         capabilities: ImmediateCapabilities,
         branch_suffix_starts: &[usize],
         pinned_values: &[semantic_vocabulary::ValueId],
+        required_values: &crate::instruction_selection::selection::value_transport::RequiredValues,
     ) -> Self {
         let mut entries = Vec::new();
         for block in &source.blocks {
             for (index, row) in block.instructions.iter().enumerate() {
+                if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
+                    row,
+                    required_values,
+                ) {
+                    continue;
+                }
                 let LegalizedScalarInstructionKind::Constant(constant) = row.kind else {
                     continue;
                 };
@@ -135,6 +142,12 @@ impl<'a> ImmediateConstants<'a> {
         }
         for block in &source.blocks {
             for (index, instruction) in block.instructions.iter().enumerate() {
+                if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
+                    instruction,
+                    required_values,
+                ) {
+                    continue;
+                }
                 instruction.visit_scalar_operands(|value| {
                     if let Ok(slot) = entries.binary_search_by_key(&value, |entry| entry.value) {
                         use_counts[slot] = use_counts[slot].saturating_add(1);
@@ -155,6 +168,12 @@ impl<'a> ImmediateConstants<'a> {
         for (block_index, block) in source.blocks.iter().enumerate() {
             let branch_suffix = branch_suffix_starts[block_index];
             for (index, instruction) in block.instructions.iter().enumerate() {
+                if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
+                    instruction,
+                    required_values,
+                ) {
+                    continue;
+                }
                 let is_branch_compare = index == branch_suffix;
                 let Some(constant_value) =
                     selected_constant_for(instruction, &entries, capabilities, is_branch_compare)
@@ -2345,11 +2364,22 @@ mod tests {
             compare_i64_immediate: true,
         };
         let no_branch = [func.blocks[0].instructions.len()];
+        let all_results: Vec<ValueId> = func.blocks[0]
+            .instructions
+            .iter()
+            .filter_map(|instruction| instruction.result.map(|result| result.value))
+            .collect();
+        let required_values =
+            crate::instruction_selection::selection::value_transport::required_values(
+                &func,
+                &all_results,
+            );
         let aarch64 = ImmediateConstants::analyze(
             &func,
             caps(target::Architecture::Aarch64),
             &no_branch,
             &[],
+            &required_values,
         );
         // Single-use shift count is folded and skipped.
         assert!(aarch64.is_folded_constant(OperationId::new(2).unwrap()));
@@ -2402,8 +2432,13 @@ mod tests {
         assert!(self_shift.folded_constant.is_none());
 
         // On x86-64, 0xffff_ffff exceeds the 31-bit immediate mask width.
-        let x86 =
-            ImmediateConstants::analyze(&func, caps(target::Architecture::X86_64), &no_branch, &[]);
+        let x86 = ImmediateConstants::analyze(
+            &func,
+            caps(target::Architecture::X86_64),
+            &no_branch,
+            &[],
+            &required_values,
+        );
         assert!(
             x86.bitwise_and_mask(
                 &func.blocks[0].instructions[12],
@@ -2557,7 +2592,18 @@ mod tests {
             compare_i64_immediate: true,
         };
         let branch_suffix = [11usize];
-        let analyzed = ImmediateConstants::analyze(&func, caps, &branch_suffix, &[v_byte]);
+        let all_results: Vec<ValueId> = func.blocks[0]
+            .instructions
+            .iter()
+            .filter_map(|instruction| instruction.result.map(|result| result.value))
+            .collect();
+        let required_values =
+            crate::instruction_selection::selection::value_transport::required_values(
+                &func,
+                &all_results,
+            );
+        let analyzed =
+            ImmediateConstants::analyze(&func, caps, &branch_suffix, &[v_byte], &required_values);
 
         // v_neg5 + v_x folds to ExactSubtractI64Immediate(5) and elides v_neg5.
         assert!(analyzed.is_folded_constant(OperationId::new(2).unwrap()));

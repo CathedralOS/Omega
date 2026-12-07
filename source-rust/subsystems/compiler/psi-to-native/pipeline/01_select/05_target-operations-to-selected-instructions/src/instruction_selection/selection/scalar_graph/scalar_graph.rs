@@ -223,6 +223,16 @@ pub(crate) fn select_function(
         return Err(invalid());
     };
     let class = operand.class;
+    let assembly_values: Vec<ValueId> = input
+        .plan()
+        .function_abi(source.machine)
+        .map(|abi| {
+            abi.assembly_register_versions
+                .iter()
+                .map(|version| version.value)
+                .collect()
+        })
+        .unwrap_or_default();
     let mut builder = Builder {
         environment,
         backings,
@@ -253,6 +263,7 @@ pub(crate) fn select_function(
         pending_provenance: SelectedInstructionProvenance::default(),
         required_values: crate::instruction_selection::selection::value_transport::required_values(
             source,
+            &assembly_values,
         ),
         class,
         constraints,
@@ -275,21 +286,6 @@ pub(crate) fn select_function(
         .function_abi(source.machine)
         .and_then(|abi| abi.assembly_hardware_entry);
     structural::indirect_results::entry(source, environment, &mut builder)?;
-    let assembly_values: Vec<ValueId> = input
-        .plan()
-        .function_abi(source.machine)
-        .map(|abi| {
-            abi.assembly_register_versions
-                .iter()
-                .map(|version| version.value)
-                .collect()
-        })
-        .unwrap_or_default();
-    if !assembly_values.is_empty() {
-        builder
-            .required_values
-            .extend(assembly_values.iter().copied());
-    }
     let branch_suffix_starts: Vec<usize> = source
         .blocks
         .iter()
@@ -314,6 +310,7 @@ pub(crate) fn select_function(
         immediate_capabilities,
         &branch_suffix_starts,
         &assembly_values,
+        &builder.required_values,
     );
     structural::entry(function, source, hardware_entry, environment, &mut builder)?;
     if let Some(hardware_entry) = hardware_entry {
@@ -567,6 +564,20 @@ pub(crate) fn select_function(
             if byte_input::emit(operation, open.id, open.start, &mut builder)?
                 || byte_output::emit(operation, open.id, open.start, &mut builder)?
             {
+                continue;
+            }
+            if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
+                operation,
+                &builder.required_values,
+            ) {
+                builder
+                    .pending_provenance
+                    .operations
+                    .push(operation.operation);
+                builder
+                    .pending_provenance
+                    .work
+                    .extend(operation.work.iter().copied());
                 continue;
             }
             if immediate_constants.is_folded_constant(operation.operation) {

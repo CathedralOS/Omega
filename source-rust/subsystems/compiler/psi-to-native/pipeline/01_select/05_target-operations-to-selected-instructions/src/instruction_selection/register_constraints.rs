@@ -12,8 +12,20 @@ pub(crate) fn selection_constraints(
 ) -> SelectedSelectionConstraints {
     let mut fixed_inputs = Vec::new();
     for function in &legalized.plan().scalar_functions {
-        let required =
-            crate::instruction_selection::selection::value_transport::required_values(function);
+        let assembly_values: Vec<semantic_vocabulary::ValueId> = legalized
+            .plan()
+            .function_abi(function.machine)
+            .map(|abi| {
+                abi.assembly_register_versions
+                    .iter()
+                    .map(|version| version.value)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let required = crate::instruction_selection::selection::value_transport::required_values(
+            function,
+            &assembly_values,
+        );
         if let Some(hardware_entry) = legalized
             .plan()
             .function_abi(function.machine)
