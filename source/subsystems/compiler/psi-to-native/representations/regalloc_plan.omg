@@ -1438,6 +1438,7 @@ public machine plan_regalloc(
     }
     machine chk_fold_op(ir: @|fir|::FlatIR, arch: u8, ins: |fir|::Inst, plan: @mutable RegAllocPlan) -> bool terminates? {
         let op: u8 = ins.op;
+        let a0: u64 = ins.arg0;
         let a1: u64 = ins.arg1;
         let is_rhs_foldable: bool = match arch == ARCH_A64 {
             true -> (op == 4 || op == 5 || op == 33 || op == 34 || (op >= 7 && op <= 10)),
@@ -1449,8 +1450,11 @@ public machine plan_regalloc(
         };
         let is_shift_foldable: bool = arch != ARCH_A64 && (op == 26 || op == 27) && ins.imm == 0
             && is_const_imm(plan, a1) && val_const_bits(ir, plan, a1) < 64;
-        transition (is_rhs_foldable && is_const_imm(plan, a1)) || is_shift_foldable {
-            true -> inc_fu(a1, plan),
+        let rhs_hits: bool = (is_rhs_foldable && is_const_imm(plan, a1)) || is_shift_foldable;
+        let lhs_cmp_hits: bool = !rhs_hits && (op >= 7 && op <= 10) && is_const_imm(plan, a0);
+        transition {
+            rhs_hits -> inc_fu(a1, plan),
+            lhs_cmp_hits -> inc_fu(a0, plan),
             _ -> true
         }
     }

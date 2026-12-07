@@ -4507,14 +4507,41 @@ machine x64_emit_cmp_pair(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @m
     }
 }
 
+machine x64_swap_setcc(op: u8) -> u8 terminates? {
+    transition op {
+        156 -> 159, // setl (0x9C)  -> setg (0x9F)
+        158 -> 157, // setle (0x9E) -> setge (0x9D)
+        146 -> 151, // setb (0x92)  -> seta (0x97)
+        150 -> 147, // setbe (0x96) -> setae (0x93)
+        _   -> op   // sete / setne unchanged
+    }
+}
+
+machine x64_swap_jcc(op: u8) -> u8 terminates? {
+    transition op {
+        140 -> 143, // jl (0x8C)  -> jg (0x8F)
+        142 -> 141, // jle (0x8E) -> jge (0x8D)
+        130 -> 135, // jb (0x82)  -> ja (0x87)
+        134 -> 131, // jbe (0x86) -> jae (0x83)
+        _   -> op   // je / jne unchanged
+    }
+}
+
 // Register-aware OP_CMP_* (0 bytes if `VF_FUSED_CMP`!)
 machine emit_cmp_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, dst_v: u64, a0: u64, a1: u64, setcc_op: u8, eq_or_neq: bool) -> bool terminates? {
     transition |ra|::is_fused_cmp(plan, dst_v) {
         true -> true, // Fused into adjacent OP_BRANCH!
-        _ -> (x64_emit_cmp_pair(ir, plan, out, vb, a0, a1, eq_or_neq)
-            && push_u8(out, 15) && push_u8(out, setcc_op) && push_u8(out, 192)              // setcc al
+        _ -> do_cmp(ir, plan, out, vb, dst_v, a0, a1, setcc_op, eq_or_neq)
+    }
+    machine do_cmp(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, dst_v: u64, a0: u64, a1: u64, setcc_op: u8, eq_or_neq: bool) -> bool terminates? {
+        let swap: bool = !|ra|::is_const_imm(plan, a1) && |ra|::is_const_imm(plan, a0);
+        let lhs: u64 = match swap { true -> a1, _ -> a0 };
+        let rhs: u64 = match swap { true -> a0, _ -> a1 };
+        let eff_setcc: u8 = match swap { true -> x64_swap_setcc(setcc_op), _ -> setcc_op };
+        x64_emit_cmp_pair(ir, plan, out, vb, lhs, rhs, eq_or_neq)
+            && push_u8(out, 15) && push_u8(out, eff_setcc) && push_u8(out, 192)              // setcc al
             && push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 182) && push_u8(out, 192) // movzx rax, al
-            && x64_store_gpr_val(plan, out, vb, 0, dst_v))
+            && x64_store_gpr_val(plan, out, vb, 0, dst_v)
     }
 }
 
@@ -4558,8 +4585,12 @@ machine emit_branch_plan(
             _  -> 133                                  // jne (0x85)
         };
         let eq_neq: bool = ci.op == 9 || ci.op == 10;
-        x64_emit_cmp_pair(ir, plan, out, vb, ci.arg0, ci.arg1, eq_neq)
-            && emit_jcc_targets(out, cur_blk, jcc, t_blk, f_blk)
+        let swap: bool = !|ra|::is_const_imm(plan, ci.arg1) && |ra|::is_const_imm(plan, ci.arg0);
+        let lhs: u64 = match swap { true -> ci.arg1, _ -> ci.arg0 };
+        let rhs: u64 = match swap { true -> ci.arg0, _ -> ci.arg1 };
+        let eff_jcc: u8 = match swap { true -> x64_swap_jcc(jcc), _ -> jcc };
+        x64_emit_cmp_pair(ir, plan, out, vb, lhs, rhs, eq_neq)
+            && emit_jcc_targets(out, cur_blk, eff_jcc, t_blk, f_blk)
     }
     machine do_plain(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, cur_blk: u64, cond_v: u64, t_blk: u64, f_blk: u64) -> bool
     requires vb <= 16777216, cond_v < |fir|::MAX_VALS terminates? {
