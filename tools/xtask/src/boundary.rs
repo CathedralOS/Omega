@@ -339,7 +339,7 @@ pub fn forbidden_rules() -> Vec<Rule> {
             native_stages::INSTRUCTION_SELECTION,
             NATIVE_STAGES[2],
             NATIVE_STAGES[3],
-            NATIVE_STAGES[4],
+            native_stages::ENCODING_AND_LAYOUT,
         ],
         vec![EARLIER_PROGRAM_FORMS, SEALED_TERMINAL_MODULE],
         "physical planning reads the retained target operations",
@@ -506,7 +506,7 @@ const AFTER_PREPARATION: &[&str] = &[
     native_stages::INSTRUCTION_SELECTION,
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/06_selected-instructions-to-selected-instructions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/07_selected-instructions-to-register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout",
+    native_stages::ENCODING_AND_LAYOUT,
 ];
 
 /// The crate that defines the sealed Terminal Psi module
@@ -534,7 +534,7 @@ const AFTER_SELECTION: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/07_selected-instructions-to-register-homes",
     INSTALLATION_BINDING,
     PROGRAM_ENTRY_CONTRACTS,
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout",
+    native_stages::ENCODING_AND_LAYOUT,
     native_stages::IMAGE_EMISSION,
 ];
 
@@ -580,7 +580,7 @@ const SELECTION_REPRESENTATIONS: &[&str] = &[
     native_stages::INSTRUCTION_SELECTION,
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/06_selected-instructions-to-selected-instructions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/07_selected-instructions-to-register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout",
+    native_stages::ENCODING_AND_LAYOUT,
 ];
 
 /// Every crate named by `SELECTION_REPRESENTATIONS` or `AFTER_PREPARATION`,
@@ -1059,7 +1059,7 @@ const SINGLE_FORM_ENTRIES: &[(&str, &str, usize)] = &[
         1,
     ),
     (
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout/src/encoding/encode.rs",
+        "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/15_objects-to-image/encoding-and-layout/src/encoding/encode.rs",
         "encode",
         1,
     ),
@@ -1069,7 +1069,7 @@ const SINGLE_FORM_ENTRIES: &[(&str, &str, usize)] = &[
         1,
     ),
     (
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout/src/resolve_layout.rs",
+        "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/15_objects-to-image/encoding-and-layout/src/resolve_layout.rs",
         "publish",
         1,
     ),
@@ -1079,7 +1079,7 @@ const SINGLE_FORM_ENTRIES: &[(&str, &str, usize)] = &[
         1,
     ),
     (
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout/src/resolve_layout.rs",
+        "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/15_objects-to-image/encoding-and-layout/src/resolve_layout.rs",
         "publish_function_body",
         2,
     ),
@@ -1760,7 +1760,7 @@ mod tests {
                 pkg("entry-planning", INSTALLATION_BINDING, &key),
                 pkg("frame-planning", linear_pipeline::NATIVE_STAGES[3], &key),
                 pkg("bound-framed-machine", BOUND_FRAMED_MACHINE, &key),
-                pkg("native-encoding", linear_pipeline::NATIVE_STAGES[4], &key),
+                pkg("native-encoding", native_stages::ENCODING_AND_LAYOUT, &key),
             ],
         };
         let violations = forbidden_dependency_violations(&metadata, &rules).unwrap();
@@ -1916,12 +1916,17 @@ mod tests {
 
     #[test]
     fn only_the_native_driver_runs_omega_stages() {
-        let library = linear_pipeline::NATIVE_STAGES[4];
+        let library = native_stages::ENCODING_AND_LAYOUT;
         let stages = linear_pipeline::NATIVE_STAGES;
         for (owner, dependency, kind, permitted) in [
             (native_stages::DRIVER, stages[3], None, true),
-            (stages[5], stages[4], None, false),
-            (stages[4], stages[3], None, false),
+            (
+                native_stages::IMAGE_EMISSION,
+                native_stages::ENCODING_AND_LAYOUT,
+                None,
+                false,
+            ),
+            (native_stages::ENCODING_AND_LAYOUT, stages[3], None, false),
             (
                 linear_pipeline::PSI_STAGES[7],
                 SOURCE_PROVIDER_PUBLICATION,

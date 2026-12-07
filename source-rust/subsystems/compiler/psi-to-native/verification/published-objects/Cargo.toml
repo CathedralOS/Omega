@@ -20,7 +20,7 @@ machine-code = { path = "../../representations/machine-code" }
 frame-admission = { path = "../../representations/machine-code/frame-admission" }
 register-allocation = { package = "selected-instructions-to-register-homes", path = "../../pipeline/02_allocate/07_selected-instructions-to-register-homes" }
 encoding-admission = { path = "../../representations/machine-code/encoding-admission" }
-placement = { package = "selected-form-encoding-to-resolved-layout", path = "../../pipeline/03_emit/12_selected-form-encoding-to-resolved-layout" }
+placement = { package = "selected-form-encoding-to-resolved-layout", path = "../../pipeline/03_emit/15_objects-to-image/encoding-and-layout" }
 target-lowering = { package = "abstract-operations-to-target-operations", path = "../../pipeline/01_select/04_abstract-operations-to-selected-instructions/target-lowering" }
 installation-admission = { path = "../installation-admission" }
 diagnostics = { path = "../../../../../foundation/diagnostics" }
