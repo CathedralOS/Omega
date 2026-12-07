@@ -2184,9 +2184,14 @@ fn merge_provenance_and_work(
     if src.is_empty() && edge_work.is_empty() {
         return;
     }
+    // Prepend absorbed predecessor operations ahead of `dst`'s own operations so
+    // `dst.operations.last()` stays the instruction's owning operation (required
+    // by Stage 14 text placement for `TailCall` `CallSiteOwner::Operation` and
+    // matching `vector_promotion::cleanup::merge_provenance_into`).
+    let mut prefix_ops = Vec::new();
     for op in src.operations {
-        if !dst.operations.contains(&op) {
-            dst.operations.push(op);
+        if !dst.operations.contains(&op) && !prefix_ops.contains(&op) {
+            prefix_ops.push(op);
         }
     }
     for val in src.values {
@@ -2207,8 +2212,8 @@ fn merge_provenance_and_work(
         }
         match w.site {
             operation_evidence::provenance::PsiProvenance::Operation(op) => {
-                if !dst.operations.contains(&op) {
-                    dst.operations.push(op);
+                if !dst.operations.contains(&op) && !prefix_ops.contains(&op) {
+                    prefix_ops.push(op);
                 }
             }
             operation_evidence::provenance::PsiProvenance::Edge(edge) => {
@@ -2223,6 +2228,10 @@ fn merge_provenance_and_work(
         } else {
             dst.work.push(w);
         }
+    }
+    if !prefix_ops.is_empty() {
+        prefix_ops.extend(std::mem::take(&mut dst.operations));
+        dst.operations = prefix_ops;
     }
     if edges_changed {
         dst.edges.sort();

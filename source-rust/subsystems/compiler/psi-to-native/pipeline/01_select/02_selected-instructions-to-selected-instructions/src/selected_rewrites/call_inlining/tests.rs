@@ -3341,3 +3341,127 @@ fn merges_consecutive_inlined_operation_continuation_chains() {
         "work-bearing Jump must not merge onto an OperationContinuation terminator"
     );
 }
+
+#[test]
+fn merge_single_predecessor_preserves_tail_call_owner_operation_last() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let jump_key = keys.jump;
+    let call_key = keys.call_unit[0];
+    let src_block = BlockId::new(1).unwrap();
+    let inlined_op = OperationId::new(1).unwrap();
+    let work_op = OperationId::new(2).unwrap();
+    let tail_op = OperationId::new(3).unwrap();
+    let ret_edge = EdgeId::new(10).unwrap();
+    let callee_machine = MachineId::new(2).unwrap();
+
+    // B0 (Operation inlined_op) --Jump carrying inlined_op + work_op work--> B1 (TailCall owned by tail_op).
+    // Merging B1 into B0 must prepend absorbed operations before `tail_op` so Stage 14 text
+    // placement (`provenance.operations.last() == Some(&tail_op)`) still matches `CallSiteOwner::Operation(tail_op)`.
+    let mut func = SelectedFunction {
+        contracts: Arc::new(selected_instructions::SelectedFunctionContracts {
+            structural_block_parameters: Vec::new(),
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: target_vocabulary::TerminalPsiProvenance {
+                operations: vec![inlined_op, work_op, tail_op],
+                edges: vec![ret_edge],
+            },
+            structural: None,
+            local_storage_slots: vec![],
+            outgoing_arguments: vec![],
+            calls: vec![],
+            normalized_foreign_calls: vec![],
+            memory_accesses: vec![],
+            boundary_settlements: vec![],
+            virtual_registers: vec![],
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: vec![
+            SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Operation {
+                    source: src_block,
+                    operation: inlined_op,
+                },
+                instructions: vec![],
+                terminator: SelectedTerminator::Jump {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(0),
+                        kind: SelectedInstructionKind::Jump,
+                        constraint: jump_key,
+                        operands: vec![],
+                        implicit_uses: vec![],
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::from_data(
+                            selected_instructions::SelectedInstructionProvenanceData {
+                                operations: vec![inlined_op],
+                                work: vec![WorkSettlement {
+                                    site: PsiProvenance::Operation(work_op),
+                                    units: 1,
+                                }],
+                                ..Default::default()
+                            },
+                        ),
+                    },
+                    successor: SelectedSuccessor {
+                        block: SelectedBlockId(1),
+                        role: SelectedSuccessorRole::OperationContinuation {
+                            operation: inlined_op,
+                        },
+                        source_target: src_block,
+                        psi_edge: None,
+                        structural_case: None,
+                        bindings: vec![],
+                        structural_bindings: vec![],
+                        work: vec![],
+                    },
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(src_block),
+                instructions: vec![],
+                terminator: SelectedTerminator::TailCall {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(1),
+                        kind: SelectedInstructionKind::TailCall {
+                            target: SelectedCallTarget::Machine(callee_machine),
+                        },
+                        constraint: call_key,
+                        operands: vec![],
+                        implicit_uses: vec![],
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::from_data(
+                            selected_instructions::SelectedInstructionProvenanceData {
+                                operations: vec![tail_op],
+                                edges: vec![ret_edge],
+                                ..Default::default()
+                            },
+                        ),
+                    },
+                    psi_return_edge: ret_edge,
+                },
+            },
+        ]
+        .into(),
+    };
+
+    super::merge_single_predecessor_blocks(&mut func);
+
+    assert_eq!(func.blocks.len(), 1);
+    let SelectedTerminator::TailCall { instruction, .. } = &func.blocks[0].terminator else {
+        panic!("expected merged block to terminate in TailCall");
+    };
+    assert_eq!(
+        instruction.provenance.operations,
+        vec![inlined_op, work_op, tail_op],
+        "absorbed predecessor operations must precede the TailCall's own owning operation"
+    );
+    assert_eq!(instruction.provenance.operations.last(), Some(&tail_op));
+    assert!(instruction.provenance.work_settles_only_claimed_sites());
+}
