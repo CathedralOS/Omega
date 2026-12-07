@@ -3667,12 +3667,7 @@ fn async_entry_is_enabled(
     entry: &AsyncBackedField<LockResource>,
     guaranteed_writes: &[LockResource],
 ) -> bool {
-    match &entry.blocked_on {
-        None => true,
-        Some(waits) => waits
-            .iter()
-            .any(|w| guaranteed_writes.iter().any(|gw| gw.conflicts_with(w))),
-    }
+    crate::storage::synchronization::sync_model::async_entry_is_enabled(entry, guaranteed_writes)
 }
 
 fn resource_is_async_backed(
@@ -3680,9 +3675,11 @@ fn resource_is_async_backed(
     async_backed: &[AsyncBackedField<LockResource>],
     guaranteed_writes: &[LockResource],
 ) -> bool {
-    async_backed.iter().any(|entry| {
-        resource.conflicts_with(&entry.mutated) && async_entry_is_enabled(entry, guaranteed_writes)
-    })
+    crate::storage::synchronization::sync_model::resource_is_async_backed(
+        resource,
+        async_backed,
+        guaranteed_writes,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

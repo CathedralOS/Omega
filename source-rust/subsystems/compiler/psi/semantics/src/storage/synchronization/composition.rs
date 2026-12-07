@@ -84,140 +84,15 @@ impl ProtocolComposition {
     }
 
     /// Run polynomial-time monotonic fixed-point progress checking over all
-    /// participants. Returns `None` when every participant can complete;
-    /// otherwise returns the first blocked obligation.
+    /// participants via the unified synchronization kernel. Returns `None`
+    /// when every participant can complete; otherwise returns the first blocked
+    /// obligation.
     pub fn check(&self) -> Option<PrivateWaitFailure> {
-        let mut enabled: Vec<SignalId> = self.initial_signals.clone();
-        enabled.sort_unstable();
-        enabled.dedup();
-
-        let mut available: Vec<(PoolId, usize)> =
-            self.pools.iter().map(|p| (p.id, p.capacity)).collect();
-        available.sort_unstable_by_key(|(id, _)| *id);
-
-        let mut pc = vec![0usize; self.participants.len()];
-
-        loop {
-            let mut progressed = false;
-            for (idx, participant) in self.participants.iter().enumerate() {
-                while let Some(step) = participant.steps.get(pc[idx]) {
-                    match step {
-                        ProtocolStep::EnableSignal(signal) => {
-                            if let Err(pos) = enabled.binary_search(signal) {
-                                enabled.insert(pos, *signal);
-                            }
-                            pc[idx] += 1;
-                            progressed = true;
-                        }
-                        ProtocolStep::ReleaseCapacity { pool, permits } => {
-                            if let Ok(pos) = available.binary_search_by_key(pool, |(id, _)| *id) {
-                                available[pos].1 = available[pos].1.saturating_add(*permits);
-                            }
-                            pc[idx] += 1;
-                            progressed = true;
-                        }
-                        ProtocolStep::AcquireCapacity { pool, permits, .. } => {
-                            if let Ok(pos) = available.binary_search_by_key(pool, |(id, _)| *id)
-                                && available[pos].1 >= *permits
-                            {
-                                available[pos].1 -= *permits;
-                                pc[idx] += 1;
-                                progressed = true;
-                            } else {
-                                break;
-                            }
-                        }
-                        ProtocolStep::WaitSignal { signal, .. } => {
-                            if enabled.binary_search(signal).is_ok() {
-                                pc[idx] += 1;
-                                progressed = true;
-                            } else {
-                                break;
-                            }
-                        }
-                        ProtocolStep::WaitAlternative {
-                            signals,
-                            timeout_pool,
-                            ..
-                        } => {
-                            let signal_ready =
-                                signals.iter().any(|s| enabled.binary_search(s).is_ok());
-                            let timeout_runnable = timeout_pool.is_some_and(|pool| {
-                                available
-                                    .binary_search_by_key(&pool, |(id, _)| *id)
-                                    .is_ok_and(|pos| available[pos].1 >= 1)
-                            });
-                            if signal_ready || timeout_runnable {
-                                pc[idx] += 1;
-                                progressed = true;
-                            } else {
-                                break;
-                            }
-                        }
-                        ProtocolStep::OpaqueUnknown { .. } => {
-                            // Unknown runtime callables never discharge downstream waits.
-                            break;
-                        }
-                    }
-                }
-            }
-            if !progressed {
-                break;
-            }
-        }
-
-        // Classify any stuck participant in deterministic order: capacity
-        // exhaustion takes precedence over signal waits blocked on that
-        // exhausted participant, and both precede opaque unknown steps.
-        let mut first_capacity = None;
-        let mut first_circular = None;
-        let mut first_unknown = None;
-        for (idx, participant) in self.participants.iter().enumerate() {
-            let Some(stuck) = participant.steps.get(pc[idx]) else {
-                continue;
-            };
-            match stuck {
-                ProtocolStep::AcquireCapacity {
-                    machine, operation, ..
-                }
-                | ProtocolStep::WaitAlternative {
-                    timeout_pool: Some(_),
-                    machine,
-                    operation,
-                    ..
-                } => {
-                    first_capacity.get_or_insert(PrivateWaitFailure {
-                        machine: *machine,
-                        operation: *operation,
-                        cause: ProgressFailure::CapacityExhausted,
-                    });
-                }
-                ProtocolStep::WaitSignal {
-                    machine, operation, ..
-                }
-                | ProtocolStep::WaitAlternative {
-                    timeout_pool: None,
-                    machine,
-                    operation,
-                    ..
-                } => {
-                    first_circular.get_or_insert(PrivateWaitFailure {
-                        machine: *machine,
-                        operation: *operation,
-                        cause: ProgressFailure::CircularCompletion,
-                    });
-                }
-                ProtocolStep::OpaqueUnknown { machine, operation } => {
-                    first_unknown.get_or_insert(PrivateWaitFailure {
-                        machine: *machine,
-                        operation: *operation,
-                        cause: ProgressFailure::UnprovedContinuation,
-                    });
-                }
-                ProtocolStep::EnableSignal(_) | ProtocolStep::ReleaseCapacity { .. } => {}
-            }
-        }
-        if let Some(failure) = first_capacity.or(first_circular).or(first_unknown) {
+        if let Some(failure) = super::sync_model::check_protocol_composition(
+            &self.initial_signals,
+            &self.pools,
+            &self.participants,
+        ) {
             return Some(failure);
         }
         self.check_capacity_interleaving_deadlocks()
