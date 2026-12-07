@@ -284,6 +284,7 @@ fn publish(
         (root::STATE, 0),
         (root::INVOCATION, 0),
         (root::DEBT, 0),
+        (root::ARRIVAL_FRAME, 0),
         (root::COMPLETION, completion),
     ] {
         let value = scalar::constant(builder, row, anchor, value)?;

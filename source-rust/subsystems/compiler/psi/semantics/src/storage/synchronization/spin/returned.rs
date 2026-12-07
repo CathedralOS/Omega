@@ -28,7 +28,11 @@ pub(in crate::storage::synchronization) fn is_inert_compiler_boundary(
         .boundary_machine(boundary)
         .and_then(|row| row.declaration.as_ref())
         .is_some_and(|decl| {
-            decl.execution == terminal_psi::CheckedBoundaryExecution::StaticInterruptContext
+            matches!(
+                decl.execution,
+                terminal_psi::CheckedBoundaryExecution::StaticInterruptContext
+                    | terminal_psi::CheckedBoundaryExecution::StaticInterruptArrivalFrame
+            )
         })
 }
 

@@ -73,6 +73,7 @@ pub fn validate(
                     {
                         match helpers[index].kind() {
                             language_core::static_interrupts::StaticInterruptOperation::Context
+                            | language_core::static_interrupts::StaticInterruptOperation::ArrivalFrame
                             | language_core::static_interrupts::StaticInterruptOperation::BeginCompletion
                             | language_core::static_interrupts::StaticInterruptOperation::FinishCompletion => continue,
                             language_core::static_interrupts::StaticInterruptOperation::Install => {

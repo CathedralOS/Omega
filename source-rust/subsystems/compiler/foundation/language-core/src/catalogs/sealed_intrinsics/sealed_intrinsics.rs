@@ -1792,6 +1792,12 @@ const ROWS: &[SealedIntrinsicRow] = &[
         source: BundledFile::CoreStaticInterrupt,
         intrinsic: SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::FinishCompletion),
     },
+    SealedIntrinsicRow {
+        file: "static_interrupt.omg",
+        declaration: SealedDeclaration::Exact("view_static_interrupt_arrival_frame"),
+        source: BundledFile::CoreStaticInterrupt,
+        intrinsic: SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::ArrivalFrame),
+    },
     row(
         "activation.omg",
         "Activation::try_claim",

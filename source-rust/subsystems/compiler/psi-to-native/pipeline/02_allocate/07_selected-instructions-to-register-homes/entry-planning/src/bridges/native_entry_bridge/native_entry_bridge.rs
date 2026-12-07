@@ -8,7 +8,9 @@ use post_allocation_machine::adapters::{
     X86DescriptorTable,
 };
 pub use runtime_abi::static_interrupts::InstalledInterruptEntryPlan;
-use runtime_abi::static_interrupts::{InstalledInterruptProtocol, acknowledgement as ack, root};
+use runtime_abi::static_interrupts::{
+    InstalledInterruptFrame, InstalledInterruptProtocol, acknowledgement as ack, root,
+};
 use target::Architecture;
 #[cfg(test)]
 use target::NativeTarget;
@@ -86,6 +88,9 @@ struct EntryProtocol {
 }
 
 const SAVED_GPRS: [u8; 15] = [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+// Hardware x86-64 GPR encodings in the arrival-frame `[u64; 21]` order:
+// `[rax, rbx, rcx, rdx, rsi, rdi, rbp, r8, r9, r10, r11, r12, r13, r14, r15]`.
+const ARRIVAL_FRAME_GPRS: [u8; 15] = [0, 3, 1, 2, 6, 7, 5, 8, 9, 10, 11, 12, 13, 14, 15];
 
 fn select_entry_protocol(request: &NativeEntryBridgeRequest) -> Result<EntryProtocol, Error> {
     match (
@@ -787,6 +792,7 @@ pub fn plan_installed_interrupt_entry_bridge(
     };
     let snapshot = allocate_home(&mut cursor, ack::BYTES, 8, &mut encoding.aligned_homes)?;
     let saved_root = allocate_word(&mut cursor)?;
+    let arrival_frame = allocate_home(&mut cursor, 21 * 8, 8, &mut encoding.aligned_homes)?;
     let local_bytes = cursor
         .checked_add(15)
         .map(|value| value & !15)
@@ -842,6 +848,53 @@ pub fn plan_installed_interrupt_entry_bridge(
         encoding.pointer_memory(&mut bytes, root_field, 8, true)?;
         encoding.memory(&mut bytes, scratch, snapshot + token_field, 8, false)?;
     }
+    // Capture the 21-word architectural arrival frame in the handler's local
+    // frame: `[rax, rbx, rcx, rdx, rsi, rdi, rbp, r8..r15, error_code, rip,
+    // cs, rflags, rsp, ss]`. Never copy `[IST_TOP - 56]` (`root_ptr`) into
+    // `arrival_frame` and never overwrite `[IST_TOP - 56]`.
+    for (frame_index, hw_register) in ARRIVAL_FRAME_GPRS.into_iter().enumerate() {
+        let push_index = SAVED_GPRS
+            .iter()
+            .position(|&candidate| candidate == hw_register)
+            .ok_or(Error::InvalidInstalledInterruptGeometry)?;
+        let saved_offset = local_bytes
+            .checked_add(
+                u32::try_from((SAVED_GPRS.len() - 1 - push_index) * 8)
+                    .map_err(|_| Error::FrameOverflow)?,
+            )
+            .ok_or(Error::FrameOverflow)?;
+        let dest_offset = arrival_frame
+            .checked_add(u32::try_from(frame_index * 8).map_err(|_| Error::FrameOverflow)?)
+            .ok_or(Error::FrameOverflow)?;
+        encoding.copy_word(&mut bytes, saved_offset, dest_offset, 8)?;
+    }
+    let error_code_dest = arrival_frame
+        .checked_add(15 * 8)
+        .ok_or(Error::FrameOverflow)?;
+    match plan.frame {
+        InstalledInterruptFrame::NoErrorCode => {
+            encoding.constant(&mut bytes, 0)?;
+            encoding.memory(&mut bytes, scratch, error_code_dest, 8, false)?;
+        }
+        InstalledInterruptFrame::ErrorCode => {
+            let error_code_source = root_offset.checked_add(8).ok_or(Error::FrameOverflow)?;
+            encoding.copy_word(&mut bytes, error_code_source, error_code_dest, 8)?;
+        }
+        InstalledInterruptFrame::OpaqueFatal => {
+            return Err(Error::InvalidInstalledInterruptGeometry);
+        }
+    }
+    for word_index in 0..5_u32 {
+        let hw_offset = root_offset
+            .checked_add(16 + word_index * 8)
+            .ok_or(Error::FrameOverflow)?;
+        let dest_offset = arrival_frame
+            .checked_add((16 + word_index) * 8)
+            .ok_or(Error::FrameOverflow)?;
+        encoding.copy_word(&mut bytes, hw_offset, dest_offset, 8)?;
+    }
+    encoding.address(&mut bytes, arrival_frame)?;
+    encoding.pointer_memory(&mut bytes, root::ARRIVAL_FRAME, 8, false)?;
     encoding.distribute_argument(&mut bytes, &transport.destination, snapshot, ack::BYTES)?;
     bytes.push(Op::Call);
     encoding.memory(&mut bytes, address_scratch, saved_root, 8, true)?;

@@ -62,6 +62,11 @@ pub(crate) fn boundary(
                 language_core::static_interrupts::StaticInterruptOperation::FinishCompletion,
             ))
         }
+        CheckedBoundaryExecution::StaticInterruptArrivalFrame => {
+            Some(SealedIntrinsic::StaticInterrupt(
+                language_core::static_interrupts::StaticInterruptOperation::ArrivalFrame,
+            ))
+        }
         CheckedBoundaryExecution::NumericPrimitive => {
             Some(SealedIntrinsic::FloatOperationRequirement)
         }
@@ -366,12 +371,13 @@ pub(super) fn top_level_boundary(
         NominalDeclarationIdentity::new(nominal(typed, sources, symbol, identities).map_err(
             |reason| boundary_error(LoweringRefusalKind::MissingBoundarySourceIdentity, reason),
         )?);
-    // An activation or interrupt context view transports loans between its inputs
+    // An activation or interrupt context/arrival-frame view transports loans between its inputs
     // and result. Publish their region ordinals and the exact callable selected.
     let (parameter_types, result_type) = if matches!(
         execution,
         terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
             | terminal_psi::CheckedBoundaryExecution::StaticInterruptContext
+            | terminal_psi::CheckedBoundaryExecution::StaticInterruptArrivalFrame
     ) {
         (header.parameter_types.clone(), header.result_type.clone())
     } else {

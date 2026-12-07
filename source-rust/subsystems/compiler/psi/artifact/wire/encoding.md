@@ -2038,6 +2038,9 @@ Tag 16 names ByteRun and carries a `u8` operation byte (0 for
 adopts a zero-filled `Granted & Vacant` OS anonymous page extent as a live
 `u8` run or retires a live `u8` run directly back to its full `Granted & Vacant`
 backing extent.
+Tag 17 names StaticInterruptArrivalFrame, with no additional tag payload. It
+borrows the captured 21-word x86-64 hardware arrival frame for an active
+`Pending` interrupt acknowledgement.
 Other tags reject. Earlier formats reject at the header, before any table is
 decoded. Marker 275 retained the structural qualification rows and marker 273's
 machine-contract account of public result lifetimes. It refused formats 271,
