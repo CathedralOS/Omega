@@ -33,6 +33,15 @@ pub(crate) fn copy(
         builder.transport.pointers.push((result.place, pointer));
         return Ok(());
     }
+    if let Some(pointer) = immutable_copy_alias(function, row, builder) {
+        builder.pending_provenance.operations.push(row.operation);
+        builder
+            .pending_provenance
+            .work
+            .extend(row.work.iter().cloned());
+        builder.transport.pointers.push((result.place, pointer));
+        return Ok(());
+    }
     let slot = builder.transport.push_structural_local_slot(
         row.operation,
         result.place,
@@ -253,6 +262,71 @@ fn shared_parameter_alias(
     pointers.next().is_none().then_some(*pointer)
 }
 
+/// A whole-place copy of an immutable plain aggregate reuses the source's
+/// pointer instead of allocating a fresh stack slot and copying its bytes.
+fn immutable_copy_alias(
+    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    row: &LegalizedScalarInstruction,
+    builder: &Builder<'_>,
+) -> Option<VirtualRegisterId> {
+    let LegalizedScalarInstructionKind::StructuralLeafCopy {
+        result,
+        source,
+        byte_offset,
+        shape,
+        indices,
+        path,
+        ..
+    } = &row.kind
+    else {
+        return None;
+    };
+    let whole = matches!(
+        path,
+        operation_operands::structural_stores::StructuralCopyPath::Ordinary(path)
+            if path.is_empty()
+    );
+    if !whole
+        || *byte_offset != 0
+        || shape.byte_size == 0
+        || !indices.is_empty()
+        || !result.claims.is_empty()
+        || !result.qualification_establishments.is_empty()
+        || !matches!(
+            result.multiplicity,
+            terminal_psi::StructuralMultiplicity::Unrestricted
+                | terminal_psi::StructuralMultiplicity::Affine
+        )
+        || super::place_aliasing::is_view_descriptor(function, result.structural_type)
+        || !builder
+            .transport
+            .place_aliasing
+            .is_immutable_result(result.place)
+        || !builder
+            .transport
+            .place_aliasing
+            .is_immutable_source(*source)
+    {
+        return None;
+    }
+    let root =
+        crate::instruction_selection::selection::reference_input::root_type(function, *source)?;
+    if super::place_aliasing::is_view_descriptor(function, root) {
+        return None;
+    }
+    let src_shape = function.geometry().shape(root).ok()?;
+    if src_shape.byte_size < shape.byte_size || src_shape.alignment < shape.alignment {
+        return None;
+    }
+    let mut pointers = builder
+        .transport
+        .pointers
+        .iter()
+        .filter(|(place, _)| *place == *source);
+    let (_, pointer) = pointers.next()?;
+    pointers.next().is_none().then_some(*pointer)
+}
+
 pub(crate) fn reseat(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     row: &LegalizedScalarInstruction,
@@ -303,6 +377,32 @@ pub(crate) fn reseat(
             .pending_provenance
             .work
             .extend(row.work.iter().cloned());
+        return Ok(());
+    }
+    if builder.transport.place_aliasing.is_deferred_store(
+        row.operation,
+        destination.place(),
+        *value,
+    ) {
+        let mut pointers = builder
+            .transport
+            .pointers
+            .iter()
+            .filter(|(place, _)| *place == *value);
+        let (_, pointer) = pointers.next().ok_or_else(invalid)?;
+        if pointers.next().is_some() {
+            return Err(invalid());
+        }
+        let pointer = *pointer;
+        builder.pending_provenance.operations.push(row.operation);
+        builder
+            .pending_provenance
+            .work
+            .extend(row.work.iter().cloned());
+        builder
+            .transport
+            .pointers
+            .push((destination.place(), pointer));
         return Ok(());
     }
     source.structural.as_ref().ok_or(invalid())?;

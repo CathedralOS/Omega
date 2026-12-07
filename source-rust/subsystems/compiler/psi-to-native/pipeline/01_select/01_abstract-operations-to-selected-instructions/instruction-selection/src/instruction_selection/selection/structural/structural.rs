@@ -100,6 +100,7 @@ pub(crate) struct Transport {
     pub memory: Vec<SelectedMemoryAccess>,
     pub settlements: Vec<SelectedBoundarySettlement>,
     pub(crate) owned_copies: Vec<OwnedCopy>,
+    pub(crate) place_aliasing: aggregates::place_aliasing::PlaceAliasingFacts,
 }
 
 /// A whole copy of an owned block parameter into a fresh slot, which

@@ -27,7 +27,19 @@ pub(crate) fn argument(
         }
         target_vocabulary::TargetStructuralArgumentSource::Placement(_) => None,
         _ => return Err(SelectedInstructionError::custody()),
-    };
+    }
+    .filter(|slot| {
+        builder
+            .transport
+            .local_slots
+            .iter()
+            .any(|home| home.id == *slot)
+            || !builder
+                .transport
+                .pointers
+                .iter()
+                .any(|(owner, _)| *owner == place)
+    });
     if empty_aggregate_placement(&target.destination) && target.shape == target.destination.shape {
         return Ok(Vec::new());
     }

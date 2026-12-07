@@ -1,0 +1,1255 @@
+//! Conservative immutable aggregate place aliasing for Stage 05 instruction selection.
+//!
+//! Straight-line wrapper records (`Lanes { values: v }`), whole-place leaf copies
+//! of immutable aggregates, and single-overwrite structural locals (`mutable v;
+//! asm { op v, ... }; return Lanes { values: v }`) frequently copy identical bytes
+//! across multiple consecutive stack slots. When neither the source nor destination
+//! place can be mutated after the copy, Stage 05 aliases the destination place's
+//! pointer directly to the source pointer instead of allocating a new stack slot
+//! and copying bytes.
+
+use crate::instruction_selection::native_geometry::NativeFunction;
+use legalized_operations::{
+    LegalizedScalarArgument, LegalizedScalarCall, LegalizedScalarInstruction,
+    LegalizedScalarInstructionKind as Kind, LegalizedScalarTerminator,
+};
+use semantic_vocabulary::{OperationId, PlaceId, StructuralTypeId};
+use terminal_psi::{
+    RecordFieldValue, StructuralAccess, StructuralMultiplicity, StructuralOperationResult,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DeferredLocalAlias {
+    dest: PlaceId,
+    establish_op: OperationId,
+    store_op: OperationId,
+    source: PlaceId,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct PlaceAliasingFacts {
+    /// Places that may be mutated, mutably borrowed, carry claims/qualifications,
+    /// or participate in block-parameter/foreign-call/opaque-storage operations.
+    mutated: Vec<PlaceId>,
+    /// Structural locals established in a block whose sole write across the entire
+    /// function is a full-extent `StoreStructuralField` from an immutable
+    /// pointer-backed source in the same block, with no intervening mentions.
+    deferred_locals: Vec<DeferredLocalAlias>,
+}
+
+impl PlaceAliasingFacts {
+    pub(crate) fn analyze(source: &NativeFunction<'_>) -> Self {
+        let mut mutated: Vec<PlaceId> = Vec::new();
+        let mut pointer_backed: Vec<(PlaceId, StructuralTypeId)> = Vec::new();
+        let mut store_counts: Vec<(PlaceId, u32)> = Vec::new();
+        let mut other_mutated: Vec<PlaceId> = Vec::new();
+
+        let mark = |list: &mut Vec<PlaceId>, place: PlaceId| {
+            list.push(place);
+        };
+
+        // 1. Function structural parameters: only `SharedBorrow` parameters are immutable.
+        if let Some(structural) = source.structural.as_ref() {
+            for parameter in &structural.parameters {
+                if parameter.semantic.access == StructuralAccess::SharedBorrow {
+                    pointer_backed
+                        .push((parameter.semantic.place, parameter.semantic.structural_type));
+                } else {
+                    mark(&mut mutated, parameter.semantic.place);
+                    mark(&mut other_mutated, parameter.semantic.place);
+                }
+            }
+        }
+
+        // 2. Block structural parameters may be overwritten by loop backedges.
+        for block in &source.blocks {
+            for parameter in block.structural_parameters.iter() {
+                mark(&mut mutated, parameter.place);
+                mark(&mut other_mutated, parameter.place);
+            }
+        }
+
+        let mark_result_if_restricted =
+            |result: &StructuralOperationResult,
+             mutated: &mut Vec<PlaceId>,
+             other_mutated: &mut Vec<PlaceId>| {
+                if !result.claims.is_empty()
+                    || !result.qualification_establishments.is_empty()
+                    || !matches!(
+                        result.multiplicity,
+                        StructuralMultiplicity::Unrestricted | StructuralMultiplicity::Affine
+                    )
+                {
+                    mutated.push(result.place);
+                    other_mutated.push(result.place);
+                }
+            };
+
+        let mark_call = |call: &LegalizedScalarCall,
+                         mutated: &mut Vec<PlaceId>,
+                         other_mutated: &mut Vec<PlaceId>| {
+            for arg in &call.arguments {
+                if let LegalizedScalarArgument::Structural { semantic, .. } = arg
+                    && semantic.access != StructuralAccess::SharedBorrow
+                {
+                    mutated.push(semantic.place);
+                    other_mutated.push(semantic.place);
+                }
+            }
+            for binding in &call.access_bindings {
+                if let Some(LegalizedScalarArgument::Structural { semantic, .. }) =
+                    call.arguments.get(binding.argument_index as usize)
+                {
+                    mutated.push(semantic.place);
+                    other_mutated.push(semantic.place);
+                }
+            }
+            if let Some(result) = &call.structural_result {
+                mark_result_if_restricted(result, mutated, other_mutated);
+            }
+        };
+
+        let is_shared_reference_type = |ty: StructuralTypeId| -> bool {
+            source.structural.as_ref().is_some_and(|_| {
+                source.geometry().declaration(ty).is_ok_and(|decl| {
+                    matches!(
+                        decl.shape,
+                        terminal_psi::StructuralTypeShape::Reference {
+                            access: StructuralAccess::SharedBorrow,
+                            ..
+                        }
+                    )
+                })
+            })
+        };
+
+        // 3. Scan every instruction and terminator exhaustively.
+        for block in &source.blocks {
+            for row in &block.instructions {
+                match &row.kind {
+                    Kind::PackedIntegerUnary { result, .. }
+                    | Kind::PackedIntegerBinary { result, .. }
+                    | Kind::PackedFloatUnary { result, .. }
+                    | Kind::PackedFloatBinary { result, .. }
+                    | Kind::PackedFloatTernary { result, .. }
+                    | Kind::EstablishRecord { result, .. }
+                    | Kind::EstablishStructuralArray { result, .. }
+                    | Kind::EstablishScalarArray { result, .. }
+                    | Kind::StructuralLeafCopy { result, .. }
+                    | Kind::EstablishZeroedStructural { result, .. }
+                    | Kind::EstablishStructuralLocal { result, .. } => {
+                        pointer_backed.push((result.place, result.structural_type));
+                        mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
+                    }
+                    Kind::EstablishCase { result, .. } => {
+                        mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
+                    }
+                    Kind::StoreStructuralField { destination, .. } => {
+                        let dest = destination.place();
+                        mutated.push(dest);
+                        if let Some((_, count)) = store_counts.iter_mut().find(|(p, _)| *p == dest)
+                        {
+                            *count = count.saturating_add(1);
+                        } else {
+                            store_counts.push((dest, 1));
+                        }
+                    }
+                    Kind::StructuralScalarFieldStore { destination, .. }
+                    | Kind::WriteOnlyPrimitiveStore { destination, .. } => {
+                        mutated.push(destination.place());
+                        other_mutated.push(destination.place());
+                    }
+                    Kind::PrimitiveLocalStore { destination, .. }
+                    | Kind::ByteSequenceStore { destination, .. } => {
+                        mutated.push(*destination);
+                        other_mutated.push(*destination);
+                    }
+                    Kind::EstablishPrimitiveLocal { result, .. } => {
+                        mutated.push(result.place);
+                        other_mutated.push(result.place);
+                    }
+                    Kind::StructuralByteSequenceFieldStore { destination, .. }
+                    | Kind::StructuralByteViewFieldStore { destination, .. }
+                    | Kind::StructuralByteSequenceFieldByteStore { destination, .. }
+                    | Kind::ByteSequenceWrite { destination, .. }
+                    | Kind::ElementViewWrite { destination, .. } => {
+                        mutated.push(destination.place);
+                        other_mutated.push(destination.place);
+                    }
+                    Kind::EstablishReference {
+                        result,
+                        source: src,
+                        ..
+                    } => {
+                        mutated.push(result.place);
+                        other_mutated.push(result.place);
+                        if !is_shared_reference_type(result.structural_type) {
+                            mutated.push(src.place);
+                            other_mutated.push(src.place);
+                        }
+                    }
+                    Kind::EstablishAccessReference {
+                        result,
+                        source: src,
+                        ..
+                    }
+                    | Kind::ElementViewFixedArray {
+                        result,
+                        source: src,
+                        ..
+                    }
+                    | Kind::UpgradeMutability {
+                        result,
+                        source: src,
+                        ..
+                    }
+                    | Kind::ByteSequenceSubslice {
+                        result,
+                        source: src,
+                        ..
+                    }
+                    | Kind::ElementViewSubslice {
+                        result,
+                        source: src,
+                        ..
+                    }
+                    | Kind::SplitActivationClaim {
+                        result,
+                        source: src,
+                        ..
+                    }
+                    | Kind::SplitRun {
+                        result,
+                        source: src,
+                        ..
+                    }
+                    | Kind::InitializeByteRun {
+                        result,
+                        source: src,
+                        ..
+                    }
+                    | Kind::EstablishRunSlice {
+                        result,
+                        source: src,
+                        ..
+                    } => {
+                        mutated.push(result.place);
+                        other_mutated.push(result.place);
+                        mutated.push(src.place);
+                        other_mutated.push(src.place);
+                    }
+                    Kind::EstablishElementView {
+                        result,
+                        destination,
+                        source: src,
+                        ..
+                    } => {
+                        mutated.push(result.place);
+                        other_mutated.push(result.place);
+                        mutated.push(*destination);
+                        other_mutated.push(*destination);
+                        mutated.push(src.place);
+                        other_mutated.push(src.place);
+                    }
+                    Kind::BorrowAt { result, .. }
+                    | Kind::EstablishActivationClaim { result, .. }
+                    | Kind::EstablishNativeCodeLayout { result, .. }
+                    | Kind::HostedReadByte { result, .. }
+                    | Kind::IeeeFloatClassify { result, .. }
+                    | Kind::EstablishByteSequenceConcatenation { result, .. } => {
+                        mutated.push(result.place);
+                        other_mutated.push(result.place);
+                    }
+                    Kind::MergeActivationClaim {
+                        result,
+                        lower,
+                        upper,
+                        ..
+                    } => {
+                        for place in [result.place, lower.place, upper.place] {
+                            mutated.push(place);
+                            other_mutated.push(place);
+                        }
+                    }
+                    Kind::MergeRun {
+                        result,
+                        left,
+                        right,
+                        ..
+                    } => {
+                        for place in [result.place, left.place, right.place] {
+                            mutated.push(place);
+                            other_mutated.push(place);
+                        }
+                    }
+                    Kind::ReleaseActivationClaim { source: src, .. } => {
+                        mutated.push(src.place);
+                        other_mutated.push(src.place);
+                    }
+                    Kind::ReleaseReference { source: src, .. }
+                    | Kind::ObserveStorageLocation { source: src, .. }
+                    | Kind::GlobalDescriptorTable { source: src, .. }
+                    | Kind::FxState { source: src, .. } => {
+                        mutated.push(*src);
+                        other_mutated.push(*src);
+                    }
+                    Kind::DecomposeStructuralValue { subject } => {
+                        mutated.push(subject.place);
+                        other_mutated.push(subject.place);
+                    }
+                    Kind::EstablishTrivialAffineLocal { place, .. }
+                    | Kind::EstablishByteSequenceLiteral {
+                        destination: place, ..
+                    } => {
+                        mutated.push(place.id);
+                        other_mutated.push(place.id);
+                    }
+                    Kind::InstallStaticInterrupt {
+                        arguments, calls, ..
+                    } => {
+                        for arg in arguments {
+                            mutated.push(arg.place);
+                            other_mutated.push(arg.place);
+                        }
+                        for call in calls {
+                            mark_call(call, &mut mutated, &mut other_mutated);
+                        }
+                    }
+                    Kind::StaticInterrupt { token, result, .. } => {
+                        mutated.push(token.place);
+                        other_mutated.push(token.place);
+                        if let Some(res) = result {
+                            mutated.push(res.place);
+                            other_mutated.push(res.place);
+                        }
+                    }
+                    Kind::AccessLifecycle {
+                        operands, result, ..
+                    } => {
+                        mutated.push(result.place);
+                        other_mutated.push(result.place);
+                        use operation_operands::access_lifecycles::AccessLifecycleOperands;
+                        match operands {
+                            AccessLifecycleOperands::Relocate {
+                                source,
+                                destination,
+                                source_profile,
+                                destination_profile,
+                            } => {
+                                for place in [
+                                    source.place,
+                                    destination.place,
+                                    source_profile.place,
+                                    destination_profile.place,
+                                ] {
+                                    mutated.push(place);
+                                    other_mutated.push(place);
+                                }
+                            }
+                            AccessLifecycleOperands::Initialize {
+                                storage,
+                                value,
+                                profile,
+                            } => {
+                                for place in [storage.place, value.place, profile.place] {
+                                    mutated.push(place);
+                                    other_mutated.push(place);
+                                }
+                            }
+                            AccessLifecycleOperands::MoveOut { storage, profile }
+                            | AccessLifecycleOperands::View { storage, profile } => {
+                                for place in [storage.place, profile.place] {
+                                    mutated.push(place);
+                                    other_mutated.push(place);
+                                }
+                            }
+                        }
+                    }
+                    Kind::ActivateTaskRegister {
+                        gdt,
+                        task_state,
+                        scratch,
+                        ..
+                    } => {
+                        for place in [gdt.place, task_state.place, scratch.place] {
+                            mutated.push(place);
+                            other_mutated.push(place);
+                        }
+                    }
+                    Kind::ReloadSegmentDescriptors { gdt, scratch, .. } => {
+                        for place in [gdt.place, scratch.place] {
+                            mutated.push(place);
+                            other_mutated.push(place);
+                        }
+                    }
+                    Kind::AccessorScalarAccess { location, .. } => {
+                        mutated.push(location.place);
+                        other_mutated.push(location.place);
+                    }
+                    Kind::AtomicAccess {
+                        location, outcome, ..
+                    } => {
+                        mutated.push(location.place);
+                        other_mutated.push(location.place);
+                        if let Some((res, _)) = outcome {
+                            mutated.push(res.place);
+                            other_mutated.push(res.place);
+                        }
+                    }
+                    Kind::Call(call) => {
+                        mark_call(call, &mut mutated, &mut other_mutated);
+                    }
+                    Kind::NormalizedForeignCall(call) => {
+                        for arg in &call.structural_arguments {
+                            mutated.push(arg.place);
+                            other_mutated.push(arg.place);
+                        }
+                    }
+                    // Pure reads and scalar-only instructions never mutate any place.
+                    Kind::PrimitiveScalarRead { .. }
+                    | Kind::StructuralScalarFieldRead { .. }
+                    | Kind::StructuralByteSequenceFieldRead { .. }
+                    | Kind::StructuralByteSequenceFieldLength { .. }
+                    | Kind::StructuralCaseMembership { .. }
+                    | Kind::ByteSequenceRead { .. }
+                    | Kind::ByteSequenceLength { .. }
+                    | Kind::ByteSequencePredicate { .. }
+                    | Kind::ByteSequenceEqual { .. }
+                    | Kind::ElementViewRead { .. }
+                    | Kind::ElementViewLength { .. }
+                    | Kind::ProgramImageAddress { .. }
+                    | Kind::MachineAddress { .. }
+                    | Kind::ReadSegmentSelector { .. }
+                    | Kind::ReadTaskRegister { .. }
+                    | Kind::RegisterAccess { .. }
+                    | Kind::PortWrite { .. }
+                    | Kind::AtomicFence { .. }
+                    | Kind::SelectMachine { .. }
+                    | Kind::FloatResultPolicy { .. }
+                    | Kind::IeeeFloatCompare { .. }
+                    | Kind::NearestIeeeFloatArithmetic { .. }
+                    | Kind::HostedWriteByteI32 { .. }
+                    | Kind::BoundarySettlement(_)
+                    | Kind::Constant(_)
+                    | Kind::BooleanNot { .. }
+                    | Kind::IntegerWiden { .. }
+                    | Kind::ScalarRepresentationView { .. }
+                    | Kind::IntegerExactCast { .. }
+                    | Kind::SaturatingBinary { .. }
+                    | Kind::TrappingBinary { .. }
+                    | Kind::TrappingConvert { .. }
+                    | Kind::WrappingRemainder { .. }
+                    | Kind::WrappingDivide { .. }
+                    | Kind::WrappingAdd { .. }
+                    | Kind::WrappingSubtract { .. }
+                    | Kind::WrappingMultiply { .. }
+                    | Kind::WrappingShiftLeft { .. }
+                    | Kind::WrappingShiftRight { .. }
+                    | Kind::ExactShiftLeft { .. }
+                    | Kind::ExactShiftRight { .. }
+                    | Kind::ExactBinary { .. }
+                    | Kind::BitwiseAnd { .. }
+                    | Kind::BitwiseOr { .. }
+                    | Kind::BitwiseXor { .. }
+                    | Kind::BitwiseNot { .. }
+                    | Kind::Compare { .. } => {}
+                }
+            }
+
+            let mark_bindings =
+                |bindings: &[legalized_operations::LegalizedStructuralBinding],
+                 mutated: &mut Vec<PlaceId>,
+                 other_mutated: &mut Vec<PlaceId>| {
+                    for binding in bindings {
+                        mutated.push(binding.semantic.argument.place);
+                        other_mutated.push(binding.semantic.argument.place);
+                        mutated.push(binding.semantic.parameter);
+                        other_mutated.push(binding.semantic.parameter);
+                    }
+                };
+
+            match &block.terminator {
+                LegalizedScalarTerminator::InvokeNoNormal { call, .. } => {
+                    mark_call(call, &mut mutated, &mut other_mutated);
+                }
+                LegalizedScalarTerminator::ReturnCleanup { calls, .. } => {
+                    for (_, call) in calls {
+                        mark_call(call, &mut mutated, &mut other_mutated);
+                    }
+                }
+                LegalizedScalarTerminator::ExternalCompletion {
+                    structural_arguments,
+                    ..
+                } => {
+                    for arg in structural_arguments {
+                        if arg.access != StructuralAccess::SharedBorrow {
+                            mutated.push(arg.place);
+                            other_mutated.push(arg.place);
+                        }
+                    }
+                }
+                LegalizedScalarTerminator::Jump { successor, .. } => {
+                    mark_bindings(
+                        &successor.structural_bindings,
+                        &mut mutated,
+                        &mut other_mutated,
+                    );
+                }
+                LegalizedScalarTerminator::Conditional {
+                    when_true,
+                    when_false,
+                    ..
+                } => {
+                    mark_bindings(
+                        &when_true.structural_bindings,
+                        &mut mutated,
+                        &mut other_mutated,
+                    );
+                    mark_bindings(
+                        &when_false.structural_bindings,
+                        &mut mutated,
+                        &mut other_mutated,
+                    );
+                }
+                LegalizedScalarTerminator::StructuralCase { cases, .. } => {
+                    for case in cases {
+                        mark_bindings(&case.structural_bindings, &mut mutated, &mut other_mutated);
+                        for (_, call) in &case.cleanup_calls {
+                            mark_call(call, &mut mutated, &mut other_mutated);
+                        }
+                    }
+                }
+                LegalizedScalarTerminator::EliminateEmpty { .. }
+                | LegalizedScalarTerminator::Crash { .. }
+                | LegalizedScalarTerminator::PrivilegeExit { .. }
+                | LegalizedScalarTerminator::Return(_) => {}
+            }
+        }
+
+        mutated.sort_unstable();
+        mutated.dedup();
+        other_mutated.sort_unstable();
+        other_mutated.dedup();
+        pointer_backed.sort_unstable_by_key(|(place, _)| *place);
+        pointer_backed.dedup_by_key(|(place, _)| *place);
+
+        // 4. Count incoming CFG edges so deferred-local scans can follow
+        //    single-predecessor unconditional jumps (`EstablishZeroedStructural`
+        //    followed by a straight-line jump into the sole `StoreStructuralField`).
+        let block_count = source.blocks.len();
+        let block_pos = |id: semantic_vocabulary::BlockId| -> Option<usize> {
+            source.blocks.iter().position(|block| block.id == id)
+        };
+        let mut pred_counts = vec![0u32; block_count];
+        for block in &source.blocks {
+            let mut bump = |target: semantic_vocabulary::BlockId| {
+                if let Some(pos) = block_pos(target) {
+                    pred_counts[pos] = pred_counts[pos].saturating_add(1);
+                }
+            };
+            match &block.terminator {
+                LegalizedScalarTerminator::Jump { successor, .. } => bump(successor.target),
+                LegalizedScalarTerminator::Conditional {
+                    when_true,
+                    when_false,
+                    ..
+                } => {
+                    bump(when_true.target);
+                    bump(when_false.target);
+                }
+                LegalizedScalarTerminator::StructuralCase { cases, .. } => {
+                    for case in cases {
+                        bump(case.target);
+                    }
+                }
+                LegalizedScalarTerminator::EliminateEmpty { .. }
+                | LegalizedScalarTerminator::InvokeNoNormal { .. }
+                | LegalizedScalarTerminator::ExternalCompletion { .. }
+                | LegalizedScalarTerminator::Crash { .. }
+                | LegalizedScalarTerminator::PrivilegeExit { .. }
+                | LegalizedScalarTerminator::Return(_)
+                | LegalizedScalarTerminator::ReturnCleanup { .. } => {}
+            }
+        }
+
+        // 5. Identify single-overwrite structural locals eligible for deferred aliasing.
+        let mut deferred_locals = Vec::new();
+        for (start_block, block) in source.blocks.iter().enumerate() {
+            for (i, row) in block.instructions.iter().enumerate() {
+                let (result, dest_shape) = match &row.kind {
+                    Kind::EstablishStructuralLocal { result, shape }
+                    | Kind::EstablishZeroedStructural { result, shape } => (result, *shape),
+                    _ => continue,
+                };
+                let dest = result.place;
+                if dest_shape.byte_size == 0
+                    || !result.claims.is_empty()
+                    || !result.qualification_establishments.is_empty()
+                    || !matches!(
+                        result.multiplicity,
+                        StructuralMultiplicity::Unrestricted | StructuralMultiplicity::Affine
+                    )
+                    || is_view_descriptor(source, result.structural_type)
+                    || other_mutated.binary_search(&dest).is_ok()
+                {
+                    continue;
+                }
+                if !store_counts
+                    .iter()
+                    .any(|&(p, count)| p == dest && count == 1)
+                {
+                    continue;
+                }
+                // Walk straight-line single-predecessor blocks after `(start_block, i)`
+                // until the sole `StoreStructuralField` of `dest` or an intervening mention.
+                let mut found = None;
+                let mut cur_block = start_block;
+                let mut start_idx = i + 1;
+                let mut visited = vec![false; block_count];
+                visited[start_block] = true;
+                'walk: loop {
+                    for later in &source.blocks[cur_block].instructions[start_idx..] {
+                        if let Kind::StoreStructuralField {
+                            destination,
+                            path,
+                            field,
+                            value,
+                            byte_offset,
+                            shape: store_shape,
+                            indices,
+                        } = &later.kind
+                            && destination.place() == dest
+                        {
+                            let src_shape_ok = source.structural.is_some()
+                                && source
+                                    .geometry()
+                                    .declaration(destination.structural_type())
+                                    .is_ok()
+                                && pointer_backed
+                                    .binary_search_by_key(value, |(place, _)| *place)
+                                    .ok()
+                                    .map(|idx| pointer_backed[idx].1)
+                                    .and_then(|src_ty| source.geometry().shape(src_ty).ok())
+                                    .is_some_and(|src_shape| {
+                                        src_shape.byte_size >= dest_shape.byte_size
+                                            && src_shape.alignment >= dest_shape.alignment
+                                    });
+                            if matches!(
+                                destination,
+                                operation_operands::structural_stores::StructuralWindowRoot::OwnedResult { .. }
+                            ) && path.is_empty()
+                                && field.is_none()
+                                && indices.is_empty()
+                                && *byte_offset == 0
+                                && store_shape.byte_size == dest_shape.byte_size
+                                && store_shape.alignment >= dest_shape.alignment
+                                && *value != dest
+                                && mutated.binary_search(value).is_err()
+                                && src_shape_ok
+                            {
+                                found = Some((later.operation, *value));
+                            }
+                            break 'walk;
+                        }
+                        if instruction_mentions_place(later, dest) {
+                            break 'walk;
+                        }
+                    }
+                    let LegalizedScalarTerminator::Jump { successor, .. } =
+                        &source.blocks[cur_block].terminator
+                    else {
+                        break 'walk;
+                    };
+                    if !successor.structural_bindings.is_empty()
+                        || !successor.cleanup_calls.is_empty()
+                    {
+                        break 'walk;
+                    }
+                    let Some(next_block) = block_pos(successor.target) else {
+                        break 'walk;
+                    };
+                    if pred_counts[next_block] != 1
+                        || visited[next_block]
+                        || source.blocks[next_block].id == source.entry_block
+                        || !source.blocks[next_block].structural_parameters.is_empty()
+                    {
+                        break 'walk;
+                    }
+                    visited[next_block] = true;
+                    cur_block = next_block;
+                    start_idx = 0;
+                }
+                if let Some((store_op, src)) = found {
+                    deferred_locals.push(DeferredLocalAlias {
+                        dest,
+                        establish_op: row.operation,
+                        store_op,
+                        source: src,
+                    });
+                }
+            }
+        }
+        deferred_locals.sort_unstable_by_key(|entry| entry.dest);
+
+        Self {
+            mutated,
+            deferred_locals,
+        }
+    }
+
+    pub(crate) fn is_immutable_result(&self, place: PlaceId) -> bool {
+        self.mutated.binary_search(&place).is_err()
+    }
+
+    pub(crate) fn is_immutable_source(&self, place: PlaceId) -> bool {
+        self.mutated.binary_search(&place).is_err()
+            || self
+                .deferred_locals
+                .binary_search_by_key(&place, |entry| entry.dest)
+                .is_ok()
+    }
+
+    pub(crate) fn is_deferred_establish(&self, op: OperationId, place: PlaceId) -> bool {
+        self.deferred_locals
+            .binary_search_by_key(&place, |entry| entry.dest)
+            .is_ok_and(|idx| self.deferred_locals[idx].establish_op == op)
+    }
+
+    pub(crate) fn is_deferred_store(&self, op: OperationId, dest: PlaceId, src: PlaceId) -> bool {
+        self.deferred_locals
+            .binary_search_by_key(&dest, |entry| entry.dest)
+            .is_ok_and(|idx| {
+                let entry = self.deferred_locals[idx];
+                entry.store_op == op && entry.source == src
+            })
+    }
+}
+
+pub(crate) fn is_view_descriptor(source: &NativeFunction<'_>, ty: StructuralTypeId) -> bool {
+    source.structural.as_ref().is_some_and(|_| {
+        source
+            .geometry()
+            .declaration(ty)
+            .is_ok_and(|decl| decl.shape.is_view_descriptor())
+    })
+}
+
+fn instruction_mentions_place(row: &LegalizedScalarInstruction, target: PlaceId) -> bool {
+    match &row.kind {
+        Kind::PackedIntegerUnary { source, result, .. }
+        | Kind::PackedFloatUnary { source, result, .. } => {
+            source.place == target || result.place == target
+        }
+        Kind::PackedIntegerBinary {
+            left,
+            right,
+            result,
+            ..
+        }
+        | Kind::PackedFloatBinary {
+            left,
+            right,
+            result,
+            ..
+        } => left.place == target || right.place == target || result.place == target,
+        Kind::PackedFloatTernary {
+            a, b, c, result, ..
+        } => a.place == target || b.place == target || c.place == target || result.place == target,
+        Kind::EstablishRecord { result, fields, .. }
+        | Kind::EstablishCase { result, fields, .. } => {
+            result.place == target
+                || fields.iter().any(|field| match &field.value {
+                    RecordFieldValue::Structural(arg) => arg.place == target,
+                    _ => false,
+                })
+        }
+        Kind::EstablishStructuralArray {
+            result, elements, ..
+        } => result.place == target || elements.iter().any(|arg| arg.place == target),
+        Kind::EstablishScalarArray { result, .. }
+        | Kind::EstablishZeroedStructural { result, .. }
+        | Kind::EstablishStructuralLocal { result, .. }
+        | Kind::EstablishPrimitiveLocal { result, .. } => result.place == target,
+        Kind::StructuralLeafCopy { result, source, .. } => {
+            result.place == target || *source == target
+        }
+        Kind::StoreStructuralField {
+            destination, value, ..
+        } => destination.place() == target || *value == target,
+        Kind::PrimitiveScalarRead { source, .. }
+        | Kind::StructuralCaseMembership { source, .. } => *source == target,
+        Kind::StructuralScalarFieldRead { source, .. }
+        | Kind::StructuralByteSequenceFieldRead { source, .. }
+        | Kind::StructuralByteSequenceFieldLength { source, .. }
+        | Kind::ByteSequenceRead { source, .. }
+        | Kind::ByteSequenceLength { source, .. }
+        | Kind::ElementViewRead { source, .. }
+        | Kind::ElementViewLength { source, .. } => source.place == target,
+        // Scalar-only instructions never touch structural places.
+        Kind::Constant(_)
+        | Kind::BooleanNot { .. }
+        | Kind::IntegerWiden { .. }
+        | Kind::ScalarRepresentationView { .. }
+        | Kind::IntegerExactCast { .. }
+        | Kind::SaturatingBinary { .. }
+        | Kind::TrappingBinary { .. }
+        | Kind::TrappingConvert { .. }
+        | Kind::WrappingRemainder { .. }
+        | Kind::WrappingDivide { .. }
+        | Kind::WrappingAdd { .. }
+        | Kind::WrappingSubtract { .. }
+        | Kind::WrappingMultiply { .. }
+        | Kind::WrappingShiftLeft { .. }
+        | Kind::WrappingShiftRight { .. }
+        | Kind::ExactShiftLeft { .. }
+        | Kind::ExactShiftRight { .. }
+        | Kind::ExactBinary { .. }
+        | Kind::BitwiseAnd { .. }
+        | Kind::BitwiseOr { .. }
+        | Kind::BitwiseXor { .. }
+        | Kind::BitwiseNot { .. }
+        | Kind::Compare { .. }
+        | Kind::IeeeFloatCompare { .. }
+        | Kind::NearestIeeeFloatArithmetic { .. }
+        | Kind::FloatResultPolicy { .. } => false,
+        // Any other instruction conservatively stops intervening-mention scans.
+        _ => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PlaceAliasingFacts;
+    use crate::instruction_selection::native_geometry::{NativeFunction, NativeGeometries};
+    use calling_conventions::{
+        CallSignature, CallingPolicy, ValueClass, ValueShape, evaluate_call_plan,
+    };
+    use legalized_operations::{
+        LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
+        LegalizedScalarInstructionKind as Kind, LegalizedScalarReturn, LegalizedScalarReturnValue,
+        LegalizedScalarSuccessor, LegalizedScalarTerminator, LegalizedStructuralBinding,
+        LegalizedStructuralContract,
+    };
+    use operation_evidence::provenance::EffectLink;
+    use operation_operands::structural_stores::{StructuralCopyPath, StructuralWindowRoot};
+    use operation_operands::values::AbstractStructuralBinding;
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IntegerSign, IntegerType, MachineId, OperationId, PlaceId, ScalarType,
+        StructuralTypeId,
+    };
+    use std::sync::Arc;
+    use target::NativeTarget;
+    use terminal_psi::{
+        ArrayExtent, StructuralAccess, StructuralArgument, StructuralMultiplicity,
+        StructuralOperationResult, StructuralParameterDeclaration, StructuralTypeDeclaration,
+        StructuralTypeShape, TerminalIdentityTableBuilder,
+    };
+
+    fn test_types(
+        elem_ty: StructuralTypeId,
+        arr_ty: StructuralTypeId,
+    ) -> Vec<StructuralTypeDeclaration> {
+        let mut names = TerminalIdentityTableBuilder::default();
+        let i32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 32).unwrap());
+        vec![
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: elem_ty,
+                identity: names.intern("i32"),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::PrimitiveScalar(i32_scalar),
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: arr_ty,
+                identity: names.intern("[i32; 4]"),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::FixedArray {
+                    element: elem_ty,
+                    length: ArrayExtent::Literal(4),
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+        ]
+    }
+
+    fn test_result(
+        place: PlaceId,
+        ty: StructuralTypeId,
+        multiplicity: StructuralMultiplicity,
+    ) -> StructuralOperationResult {
+        StructuralOperationResult {
+            place,
+            structural_type: ty,
+            multiplicity,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+            qualification_establishments: Vec::new(),
+            claims: Vec::new(),
+        }
+    }
+
+    fn test_instruction(op: u64, kind: Kind) -> LegalizedScalarInstruction {
+        LegalizedScalarInstruction {
+            operation: OperationId::new(op).unwrap(),
+            result: None,
+            kind,
+            work: Vec::new(),
+            effect: EffectLink {
+                input: op,
+                output: op + 1,
+            },
+            ownership: Vec::new(),
+        }
+    }
+
+    fn test_shape() -> ValueShape {
+        ValueShape {
+            byte_size: 16,
+            alignment: 4,
+            class: ValueClass::IntegerAggregate,
+        }
+    }
+
+    fn analyze_blocks(
+        elem_ty: StructuralTypeId,
+        arr_ty: StructuralTypeId,
+        blocks: Vec<LegalizedScalarBlock>,
+    ) -> PlaceAliasingFacts {
+        let entry_block = blocks[0].id;
+        let call_plan = evaluate_call_plan(
+            CallingPolicy::native_for_target(NativeTarget::host()),
+            &CallSignature {
+                parameters: Vec::new(),
+                result: None,
+            },
+        )
+        .unwrap();
+        let function = LegalizedScalarFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan,
+            parameters: Vec::new(),
+            entry_block,
+            structural: Some(LegalizedStructuralContract {
+                result: None,
+                structural_types: test_types(elem_ty, arr_ty).into(),
+                parameters: Vec::new(),
+                structural_places: Vec::new(),
+                entry_claims: Vec::new(),
+                published_service_ceiling: Vec::new(),
+            }),
+            blocks,
+        };
+        let geometries = NativeGeometries::new(
+            std::iter::once(function.native_layout_inputs()),
+            NativeTarget::host(),
+        )
+        .unwrap();
+        let (decl, inputs) = function.native_layout_inputs();
+        let source = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
+        PlaceAliasingFacts::analyze(&source)
+    }
+
+    fn ret_unit(edge: u64) -> LegalizedScalarTerminator {
+        LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+            edge: EdgeId::new(edge).unwrap(),
+            value: LegalizedScalarReturnValue::Unit,
+            work: Vec::new(),
+            effect: EffectLink {
+                input: edge,
+                output: edge + 1,
+            },
+            ownership: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn deferred_local_aliases_across_single_predecessor_jump() {
+        let elem_ty = StructuralTypeId::new(1).unwrap();
+        let ty = StructuralTypeId::new(2).unwrap();
+        let dest = PlaceId::new(1).unwrap();
+        let src = PlaceId::new(2).unwrap();
+        let shape = test_shape();
+        let b1 = BlockId::new(1).unwrap();
+        let b2 = BlockId::new(2).unwrap();
+        let dest_res = test_result(dest, ty, StructuralMultiplicity::Affine);
+        let facts = analyze_blocks(
+            elem_ty,
+            ty,
+            vec![
+                LegalizedScalarBlock {
+                    id: b1,
+                    parameters: Vec::new(),
+                    structural_parameters: Arc::from([]),
+                    instructions: vec![
+                        test_instruction(
+                            1,
+                            Kind::EstablishZeroedStructural {
+                                result: dest_res.clone(),
+                                shape,
+                            },
+                        ),
+                        test_instruction(
+                            2,
+                            Kind::EstablishZeroedStructural {
+                                result: test_result(src, ty, StructuralMultiplicity::Affine),
+                                shape,
+                            },
+                        ),
+                    ],
+                    terminator: LegalizedScalarTerminator::Jump {
+                        successor: LegalizedScalarSuccessor {
+                            edge: EdgeId::new(1).unwrap(),
+                            target: b2,
+                            bindings: Vec::new(),
+                            work: Vec::new(),
+                            structural_bindings: Vec::new(),
+                            cleanup_calls: Vec::new(),
+                        },
+                        effect: EffectLink {
+                            input: 3,
+                            output: 4,
+                        },
+                        ownership: Vec::new(),
+                    },
+                },
+                LegalizedScalarBlock {
+                    id: b2,
+                    parameters: Vec::new(),
+                    structural_parameters: Arc::from([]),
+                    instructions: vec![test_instruction(
+                        3,
+                        Kind::StoreStructuralField {
+                            destination: StructuralWindowRoot::OwnedResult {
+                                producer: OperationId::new(1).unwrap(),
+                                result: dest_res,
+                            },
+                            path: Vec::new(),
+                            field: None,
+                            value: src,
+                            byte_offset: 0,
+                            shape,
+                            indices: Vec::new(),
+                        },
+                    )],
+                    terminator: ret_unit(2),
+                },
+            ],
+        );
+        assert!(facts.is_deferred_establish(OperationId::new(1).unwrap(), dest));
+        assert!(facts.is_deferred_store(OperationId::new(3).unwrap(), dest, src));
+        assert!(facts.is_immutable_source(dest));
+        assert!(facts.is_immutable_result(src));
+    }
+
+    #[test]
+    fn deferred_local_rejects_second_store_or_intervening_read() {
+        let elem_ty = StructuralTypeId::new(1).unwrap();
+        let ty = StructuralTypeId::new(2).unwrap();
+        let dest = PlaceId::new(1).unwrap();
+        let src = PlaceId::new(2).unwrap();
+        let copy = PlaceId::new(3).unwrap();
+        let shape = test_shape();
+        let b1 = BlockId::new(1).unwrap();
+        let dest_res = test_result(dest, ty, StructuralMultiplicity::Affine);
+        let store_row = |op: u64| {
+            test_instruction(
+                op,
+                Kind::StoreStructuralField {
+                    destination: StructuralWindowRoot::OwnedResult {
+                        producer: OperationId::new(1).unwrap(),
+                        result: dest_res.clone(),
+                    },
+                    path: Vec::new(),
+                    field: None,
+                    value: src,
+                    byte_offset: 0,
+                    shape,
+                    indices: Vec::new(),
+                },
+            )
+        };
+
+        // Case 1: two stores to the same local must not defer.
+        let two_stores = analyze_blocks(
+            elem_ty,
+            ty,
+            vec![LegalizedScalarBlock {
+                id: b1,
+                parameters: Vec::new(),
+                structural_parameters: Arc::from([]),
+                instructions: vec![
+                    test_instruction(
+                        1,
+                        Kind::EstablishZeroedStructural {
+                            result: dest_res.clone(),
+                            shape,
+                        },
+                    ),
+                    test_instruction(
+                        2,
+                        Kind::EstablishZeroedStructural {
+                            result: test_result(src, ty, StructuralMultiplicity::Affine),
+                            shape,
+                        },
+                    ),
+                    store_row(3),
+                    store_row(4),
+                ],
+                terminator: ret_unit(1),
+            }],
+        );
+        assert!(!two_stores.is_deferred_establish(OperationId::new(1).unwrap(), dest));
+        assert!(!two_stores.is_immutable_source(dest));
+
+        // Case 2: an intervening read before the sole store observes the zeroed bytes.
+        let intervening = analyze_blocks(
+            elem_ty,
+            ty,
+            vec![LegalizedScalarBlock {
+                id: b1,
+                parameters: Vec::new(),
+                structural_parameters: Arc::from([]),
+                instructions: vec![
+                    test_instruction(
+                        1,
+                        Kind::EstablishZeroedStructural {
+                            result: dest_res.clone(),
+                            shape,
+                        },
+                    ),
+                    test_instruction(
+                        2,
+                        Kind::EstablishZeroedStructural {
+                            result: test_result(src, ty, StructuralMultiplicity::Affine),
+                            shape,
+                        },
+                    ),
+                    test_instruction(
+                        3,
+                        Kind::StructuralLeafCopy {
+                            result: test_result(copy, ty, StructuralMultiplicity::Unrestricted),
+                            source: dest,
+                            byte_offset: 0,
+                            shape,
+                            indices: Vec::new(),
+                            path: StructuralCopyPath::Ordinary(Vec::new()),
+                        },
+                    ),
+                    store_row(4),
+                ],
+                terminator: ret_unit(1),
+            }],
+        );
+        assert!(!intervening.is_deferred_establish(OperationId::new(1).unwrap(), dest));
+        assert!(!intervening.is_immutable_source(dest));
+    }
+
+    #[test]
+    fn linear_and_block_parameter_places_never_alias() {
+        let elem_ty = StructuralTypeId::new(1).unwrap();
+        let ty = StructuralTypeId::new(2).unwrap();
+        let linear = PlaceId::new(1).unwrap();
+        let passed = PlaceId::new(2).unwrap();
+        let param = PlaceId::new(3).unwrap();
+        let shape = test_shape();
+        let b1 = BlockId::new(1).unwrap();
+        let b2 = BlockId::new(2).unwrap();
+        let facts = analyze_blocks(
+            elem_ty,
+            ty,
+            vec![
+                LegalizedScalarBlock {
+                    id: b1,
+                    parameters: Vec::new(),
+                    structural_parameters: Arc::from([]),
+                    instructions: vec![
+                        test_instruction(
+                            1,
+                            Kind::EstablishZeroedStructural {
+                                result: test_result(linear, ty, StructuralMultiplicity::Linear),
+                                shape,
+                            },
+                        ),
+                        test_instruction(
+                            2,
+                            Kind::EstablishZeroedStructural {
+                                result: test_result(
+                                    passed,
+                                    ty,
+                                    StructuralMultiplicity::Unrestricted,
+                                ),
+                                shape,
+                            },
+                        ),
+                    ],
+                    terminator: LegalizedScalarTerminator::Jump {
+                        successor: LegalizedScalarSuccessor {
+                            edge: EdgeId::new(1).unwrap(),
+                            target: b2,
+                            bindings: Vec::new(),
+                            work: Vec::new(),
+                            structural_bindings: vec![LegalizedStructuralBinding {
+                                semantic: AbstractStructuralBinding {
+                                    parameter: param,
+                                    argument: StructuralArgument {
+                                        place: passed,
+                                        access: StructuralAccess::SharedBorrow,
+                                        path: Vec::new(),
+                                    },
+                                },
+                                indices: Vec::new(),
+                            }],
+                            cleanup_calls: Vec::new(),
+                        },
+                        effect: EffectLink {
+                            input: 3,
+                            output: 4,
+                        },
+                        ownership: Vec::new(),
+                    },
+                },
+                LegalizedScalarBlock {
+                    id: b2,
+                    parameters: Vec::new(),
+                    structural_parameters: Arc::from([StructuralParameterDeclaration {
+                        position: 0,
+                        place: param,
+                        structural_type: ty,
+                        access: StructuralAccess::SharedBorrow,
+                        multiplicity: StructuralMultiplicity::Unrestricted,
+                        qualifications: Vec::new(),
+                        projected_qualifications: Vec::new(),
+                        additional_input_qualifications: Vec::new(),
+                    }]),
+                    instructions: Vec::new(),
+                    terminator: ret_unit(2),
+                },
+            ],
+        );
+        assert!(!facts.is_immutable_result(linear));
+        assert!(!facts.is_immutable_source(linear));
+        assert!(!facts.is_immutable_result(passed));
+        assert!(!facts.is_immutable_source(passed));
+        assert!(!facts.is_immutable_result(param));
+        assert!(!facts.is_immutable_source(param));
+    }
+}
