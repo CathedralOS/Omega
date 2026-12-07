@@ -49,7 +49,9 @@ public const FIXUP_A64_B19: u8  = 6; // Intra-machine `b.cond`/`cbz`/`cbnz` to B
 
 public const COND_EQ: u32 = 0;
 public const COND_NE: u32 = 1;
+public const COND_HS: u32 = 2;  // Unsigned >=
 public const COND_LO: u32 = 3;  // Unsigned <
+public const COND_HI: u32 = 8;  // Unsigned >
 public const COND_LS: u32 = 9;  // Unsigned <=
 public const COND_LT: u32 = 11; // Signed <
 public const COND_LE: u32 = 13; // Signed <=
@@ -1652,6 +1654,15 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             }
         }
     }
+    machine swap_cmp_cond_a64(cond: u32) -> u32 terminates? {
+        transition cond {
+            11 -> COND_GT, // COND_LT -> COND_GT
+            13 -> COND_GE, // COND_LE -> COND_GE
+            3  -> COND_HI, // COND_LO -> COND_HI
+            9  -> COND_HS, // COND_LS -> COND_HS
+            _  -> cond     // COND_EQ / COND_NE unchanged
+        }
+    }
     machine emit_cmp(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, cond: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
         transition |ra|::is_fused_cmp(plan, inst.dst) {
             true -> true, // Fused into adjacent OP_BRANCH!
@@ -1660,8 +1671,12 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         machine do_c(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, cond: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
             let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
             let rd: u32 = match dr != |ra|::REG_NONE { true -> (dr as u32), _ -> REG_X16 };
-            emit_cmp_pair_a64(ir, plan, pc, inst.arg0, inst.arg1, out)
-                && emit_word(out, enc_cset(rd, cond))
+            let swap: bool = !|ra|::is_const_imm(plan, inst.arg1) && |ra|::is_const_imm(plan, inst.arg0);
+            let lhs: u64 = match swap { true -> inst.arg1, _ -> inst.arg0 };
+            let rhs: u64 = match swap { true -> inst.arg0, _ -> inst.arg1 };
+            let fcond: u32 = match swap { true -> swap_cmp_cond_a64(cond), _ -> cond };
+            emit_cmp_pair_a64(ir, plan, pc, lhs, rhs, out)
+                && emit_word(out, enc_cset(rd, fcond))
                 && match dr != |ra|::REG_NONE { true -> true, _ -> a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }
         }
     }
@@ -1723,8 +1738,12 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
                 9  -> COND_EQ,
                 _  -> COND_NE
             };
-            emit_cmp_pair_a64(ir, plan, pc, ci.arg0, ci.arg1, out)
-                && emit_bcond_targets(cur_blk, cond, t_blk, f_blk, out)
+            let swap: bool = !|ra|::is_const_imm(plan, ci.arg1) && |ra|::is_const_imm(plan, ci.arg0);
+            let lhs: u64 = match swap { true -> ci.arg1, _ -> ci.arg0 };
+            let rhs: u64 = match swap { true -> ci.arg0, _ -> ci.arg1 };
+            let fcond: u32 = match swap { true -> swap_cmp_cond_a64(cond), _ -> cond };
+            emit_cmp_pair_a64(ir, plan, pc, lhs, rhs, out)
+                && emit_bcond_targets(cur_blk, fcond, t_blk, f_blk, out)
         }
         machine emit_bcond_targets(cur_blk: u64, cond: u32, t_blk: u64, f_blk: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
             transition {
