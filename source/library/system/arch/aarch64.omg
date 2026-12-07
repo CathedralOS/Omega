@@ -1,0 +1,477 @@
+use {omega}/language/core/float/float.omg as flt;
+use {omega}/language/core/numeric/numeric_conversion.omg as convert;
+
+// Safe Arm ACLE / `core::arch::aarch64`-parity NEON SIMD library over checked
+// Layer 0 `asm` instructions plus standard ACLE register views, multi-vector
+// structure carriers (`ld3`/`st3`/`ld4`/`st4`), and checked-slice memory
+// bridges.
+
+public data Uint8x8 {
+    lanes: [u8; 8];
+}
+
+public data Uint8x16 {
+    lanes: [u8; 16];
+}
+
+public data Int16x8 {
+    lanes: [i16; 8];
+}
+
+public data Uint32x4 {
+    lanes: [u32; 4];
+}
+
+public data Int32x4 {
+    lanes: [i32; 4];
+}
+
+public data Float32x4 {
+    lanes: [f32; 4];
+}
+
+// Multi-vector planar structure carriers matching `uint8x16x3_t` and `uint8x16x4_t`.
+public data Uint8x16x3 {
+    v0: Uint8x16;
+    v1: Uint8x16;
+    v2: Uint8x16;
+}
+
+public data Uint8x16x4 {
+    v0: Uint8x16;
+    v1: Uint8x16;
+    v2: Uint8x16;
+    v3: Uint8x16;
+}
+
+// --- Constructors, combine/split, and reinterpret views ---
+
+public machine vdupq_n_u8(value: u8) -> Uint8x16 {
+    Uint8x16 {
+        lanes: [
+            value, value, value, value, value, value, value, value,
+            value, value, value, value, value, value, value, value
+        ]
+    }
+}
+
+public machine vdupq_n_s16(value: i16) -> Int16x8 {
+    Int16x8 { lanes: [value, value, value, value, value, value, value, value] }
+}
+
+public machine vdupq_n_u32(value: u32) -> Uint32x4 {
+    Uint32x4 { lanes: [value, value, value, value] }
+}
+
+public machine vdupq_n_s32(value: i32) -> Int32x4 {
+    Int32x4 { lanes: [value, value, value, value] }
+}
+
+public machine vdupq_n_f32(value: f32) -> Float32x4 {
+    Float32x4 { lanes: [value, value, value, value] }
+}
+
+public machine vcombine_u8(low: @Uint8x8, high: @Uint8x8) -> Uint8x16 {
+    mutable out: [u8; 16];
+    asm { vconcat_u8x8 out, low.lanes, high.lanes }
+    Uint8x16 { lanes: out }
+}
+
+public machine vget_low_u8(a: @Uint8x16) -> Uint8x8 {
+    Uint8x8 {
+        lanes: [
+            a.lanes[0], a.lanes[1], a.lanes[2], a.lanes[3],
+            a.lanes[4], a.lanes[5], a.lanes[6], a.lanes[7]
+        ]
+    }
+}
+
+public machine vget_high_u8(a: @Uint8x16) -> Uint8x8 {
+    Uint8x8 {
+        lanes: [
+            a.lanes[8], a.lanes[9], a.lanes[10], a.lanes[11],
+            a.lanes[12], a.lanes[13], a.lanes[14], a.lanes[15]
+        ]
+    }
+}
+
+public machine vreinterpretq_u32_u8(a: @Uint8x16) -> Uint32x4 {
+    mutable out: [u32; 4];
+    asm { vload_le_u32x4 out, a.lanes }
+    Uint32x4 { lanes: out }
+}
+
+public machine vreinterpretq_u8_u32(a: @Uint32x4) -> Uint8x16 {
+    Uint8x16 {
+        lanes: [
+            (a.lanes[0] & 255u32) as u8, ((a.lanes[0] >> 8u32) & 255u32) as u8, ((a.lanes[0] >> 16u32) & 255u32) as u8, (a.lanes[0] >> 24u32) as u8,
+            (a.lanes[1] & 255u32) as u8, ((a.lanes[1] >> 8u32) & 255u32) as u8, ((a.lanes[1] >> 16u32) & 255u32) as u8, (a.lanes[1] >> 24u32) as u8,
+            (a.lanes[2] & 255u32) as u8, ((a.lanes[2] >> 8u32) & 255u32) as u8, ((a.lanes[2] >> 16u32) & 255u32) as u8, (a.lanes[2] >> 24u32) as u8,
+            (a.lanes[3] & 255u32) as u8, ((a.lanes[3] >> 8u32) & 255u32) as u8, ((a.lanes[3] >> 16u32) & 255u32) as u8, (a.lanes[3] >> 24u32) as u8
+        ]
+    }
+}
+
+public machine vreinterpretq_f32_u32(a: @Uint32x4) -> Float32x4 {
+    Float32x4 {
+        lanes: [
+            |flt|::from_bits(a.lanes[0]),
+            |flt|::from_bits(a.lanes[1]),
+            |flt|::from_bits(a.lanes[2]),
+            |flt|::from_bits(a.lanes[3])
+        ]
+    }
+}
+
+public machine vreinterpretq_u32_f32(a: @Float32x4) -> Uint32x4 {
+    Uint32x4 {
+        lanes: [
+            |flt|::to_bits(a.lanes[0]),
+            |flt|::to_bits(a.lanes[1]),
+            |flt|::to_bits(a.lanes[2]),
+            |flt|::to_bits(a.lanes[3])
+        ]
+    }
+}
+
+public machine vreinterpretq_s32_u32(a: @Uint32x4) -> Int32x4 {
+    Int32x4 {
+        lanes: [
+            |convert|::narrow_u32_to_i32_wrapping(a.lanes[0]),
+            |convert|::narrow_u32_to_i32_wrapping(a.lanes[1]),
+            |convert|::narrow_u32_to_i32_wrapping(a.lanes[2]),
+            |convert|::narrow_u32_to_i32_wrapping(a.lanes[3])
+        ]
+    }
+}
+
+public machine vreinterpretq_u32_s32(a: @Int32x4) -> Uint32x4 {
+    Uint32x4 {
+        lanes: [
+            |convert|::narrow_i32_to_u32_wrapping(a.lanes[0]),
+            |convert|::narrow_i32_to_u32_wrapping(a.lanes[1]),
+            |convert|::narrow_i32_to_u32_wrapping(a.lanes[2]),
+            |convert|::narrow_i32_to_u32_wrapping(a.lanes[3])
+        ]
+    }
+}
+
+// --- Safe checked-slice loads and stores (including NEON ld3/st3/ld4/st4) ---
+
+public machine vld1q_u8(source: @[u8], offset: u64) -> Uint8x16
+requires source.length >= 16u64 && offset <= source.length - 16u64 {
+    Uint8x16 {
+        lanes: [
+            source[offset], source[offset + 1u64], source[offset + 2u64], source[offset + 3u64],
+            source[offset + 4u64], source[offset + 5u64], source[offset + 6u64], source[offset + 7u64],
+            source[offset + 8u64], source[offset + 9u64], source[offset + 10u64], source[offset + 11u64],
+            source[offset + 12u64], source[offset + 13u64], source[offset + 14u64], source[offset + 15u64]
+        ]
+    }
+}
+
+public machine vst1q_u8(destination: @mutable [u8], offset: u64, value: @Uint8x16)
+requires destination.length >= 16u64 && offset <= destination.length - 16u64 {
+    destination[offset] = value.lanes[0];
+    destination[offset + 1u64] = value.lanes[1];
+    destination[offset + 2u64] = value.lanes[2];
+    destination[offset + 3u64] = value.lanes[3];
+    destination[offset + 4u64] = value.lanes[4];
+    destination[offset + 5u64] = value.lanes[5];
+    destination[offset + 6u64] = value.lanes[6];
+    destination[offset + 7u64] = value.lanes[7];
+    destination[offset + 8u64] = value.lanes[8];
+    destination[offset + 9u64] = value.lanes[9];
+    destination[offset + 10u64] = value.lanes[10];
+    destination[offset + 11u64] = value.lanes[11];
+    destination[offset + 12u64] = value.lanes[12];
+    destination[offset + 13u64] = value.lanes[13];
+    destination[offset + 14u64] = value.lanes[14];
+    destination[offset + 15u64] = value.lanes[15];
+}
+
+public machine vld1q_f32(source: @[f32], offset: u64) -> Float32x4
+requires source.length >= 4u64 && offset <= source.length - 4u64 {
+    Float32x4 {
+        lanes: [
+            source[offset],
+            source[offset + 1u64],
+            source[offset + 2u64],
+            source[offset + 3u64]
+        ]
+    }
+}
+
+public machine vst1q_f32(destination: @mutable [f32], offset: u64, value: @Float32x4)
+requires destination.length >= 4u64 && offset <= destination.length - 4u64 {
+    destination[offset] = value.lanes[0];
+    destination[offset + 1u64] = value.lanes[1];
+    destination[offset + 2u64] = value.lanes[2];
+    destination[offset + 3u64] = value.lanes[3];
+}
+
+public machine vld3q_u8(source: @[u8; 48]) -> Uint8x16x3 {
+    mutable planar: [u8; 48];
+    asm { vdeinterleave3_u8x16 planar, source }
+    Uint8x16x3 {
+        v0: Uint8x16 {
+            lanes: [
+                planar[0], planar[1], planar[2], planar[3], planar[4], planar[5], planar[6], planar[7],
+                planar[8], planar[9], planar[10], planar[11], planar[12], planar[13], planar[14], planar[15]
+            ]
+        },
+        v1: Uint8x16 {
+            lanes: [
+                planar[16], planar[17], planar[18], planar[19], planar[20], planar[21], planar[22], planar[23],
+                planar[24], planar[25], planar[26], planar[27], planar[28], planar[29], planar[30], planar[31]
+            ]
+        },
+        v2: Uint8x16 {
+            lanes: [
+                planar[32], planar[33], planar[34], planar[35], planar[36], planar[37], planar[38], planar[39],
+                planar[40], planar[41], planar[42], planar[43], planar[44], planar[45], planar[46], planar[47]
+            ]
+        }
+    }
+}
+
+public machine vst3q_u8(destination: @mutable [u8; 48], value: @Uint8x16x3) {
+    let planar: [u8; 48] = [
+        value.v0.lanes[0], value.v0.lanes[1], value.v0.lanes[2], value.v0.lanes[3],
+        value.v0.lanes[4], value.v0.lanes[5], value.v0.lanes[6], value.v0.lanes[7],
+        value.v0.lanes[8], value.v0.lanes[9], value.v0.lanes[10], value.v0.lanes[11],
+        value.v0.lanes[12], value.v0.lanes[13], value.v0.lanes[14], value.v0.lanes[15],
+        value.v1.lanes[0], value.v1.lanes[1], value.v1.lanes[2], value.v1.lanes[3],
+        value.v1.lanes[4], value.v1.lanes[5], value.v1.lanes[6], value.v1.lanes[7],
+        value.v1.lanes[8], value.v1.lanes[9], value.v1.lanes[10], value.v1.lanes[11],
+        value.v1.lanes[12], value.v1.lanes[13], value.v1.lanes[14], value.v1.lanes[15],
+        value.v2.lanes[0], value.v2.lanes[1], value.v2.lanes[2], value.v2.lanes[3],
+        value.v2.lanes[4], value.v2.lanes[5], value.v2.lanes[6], value.v2.lanes[7],
+        value.v2.lanes[8], value.v2.lanes[9], value.v2.lanes[10], value.v2.lanes[11],
+        value.v2.lanes[12], value.v2.lanes[13], value.v2.lanes[14], value.v2.lanes[15]
+    ];
+    asm { vinterleave3_u8x16 $destination, planar }
+}
+
+public machine vld4q_u8(source: @[u8; 64]) -> Uint8x16x4 {
+    mutable planar: [u8; 64];
+    asm { vdeinterleave4_u8x16 planar, source }
+    Uint8x16x4 {
+        v0: Uint8x16 {
+            lanes: [
+                planar[0], planar[1], planar[2], planar[3], planar[4], planar[5], planar[6], planar[7],
+                planar[8], planar[9], planar[10], planar[11], planar[12], planar[13], planar[14], planar[15]
+            ]
+        },
+        v1: Uint8x16 {
+            lanes: [
+                planar[16], planar[17], planar[18], planar[19], planar[20], planar[21], planar[22], planar[23],
+                planar[24], planar[25], planar[26], planar[27], planar[28], planar[29], planar[30], planar[31]
+            ]
+        },
+        v2: Uint8x16 {
+            lanes: [
+                planar[32], planar[33], planar[34], planar[35], planar[36], planar[37], planar[38], planar[39],
+                planar[40], planar[41], planar[42], planar[43], planar[44], planar[45], planar[46], planar[47]
+            ]
+        },
+        v3: Uint8x16 {
+            lanes: [
+                planar[48], planar[49], planar[50], planar[51], planar[52], planar[53], planar[54], planar[55],
+                planar[56], planar[57], planar[58], planar[59], planar[60], planar[61], planar[62], planar[63]
+            ]
+        }
+    }
+}
+
+public machine vst4q_u8(destination: @mutable [u8; 64], value: @Uint8x16x4) {
+    let planar: [u8; 64] = [
+        value.v0.lanes[0], value.v0.lanes[1], value.v0.lanes[2], value.v0.lanes[3],
+        value.v0.lanes[4], value.v0.lanes[5], value.v0.lanes[6], value.v0.lanes[7],
+        value.v0.lanes[8], value.v0.lanes[9], value.v0.lanes[10], value.v0.lanes[11],
+        value.v0.lanes[12], value.v0.lanes[13], value.v0.lanes[14], value.v0.lanes[15],
+        value.v1.lanes[0], value.v1.lanes[1], value.v1.lanes[2], value.v1.lanes[3],
+        value.v1.lanes[4], value.v1.lanes[5], value.v1.lanes[6], value.v1.lanes[7],
+        value.v1.lanes[8], value.v1.lanes[9], value.v1.lanes[10], value.v1.lanes[11],
+        value.v1.lanes[12], value.v1.lanes[13], value.v1.lanes[14], value.v1.lanes[15],
+        value.v2.lanes[0], value.v2.lanes[1], value.v2.lanes[2], value.v2.lanes[3],
+        value.v2.lanes[4], value.v2.lanes[5], value.v2.lanes[6], value.v2.lanes[7],
+        value.v2.lanes[8], value.v2.lanes[9], value.v2.lanes[10], value.v2.lanes[11],
+        value.v2.lanes[12], value.v2.lanes[13], value.v2.lanes[14], value.v2.lanes[15],
+        value.v3.lanes[0], value.v3.lanes[1], value.v3.lanes[2], value.v3.lanes[3],
+        value.v3.lanes[4], value.v3.lanes[5], value.v3.lanes[6], value.v3.lanes[7],
+        value.v3.lanes[8], value.v3.lanes[9], value.v3.lanes[10], value.v3.lanes[11],
+        value.v3.lanes[12], value.v3.lanes[13], value.v3.lanes[14], value.v3.lanes[15]
+    ];
+    asm { vinterleave4_u8x16 $destination, planar }
+}
+
+// --- NEON 8-bit ops ---
+
+public machine vaddq_u8(a: @Uint8x16, b: @Uint8x16) -> Uint8x16 {
+    mutable out: [u8; 16];
+    asm { vpaddb out, a.lanes, b.lanes }
+    Uint8x16 { lanes: out }
+}
+
+public machine vceqq_u8(a: @Uint8x16, b: @Uint8x16) -> Uint8x16 {
+    mutable out: [u8; 16];
+    asm { vpcmpeqb out, a.lanes, b.lanes }
+    Uint8x16 { lanes: out }
+}
+
+public machine vandq_u8(a: @Uint8x16, b: @Uint8x16) -> Uint8x16 {
+    mutable out: [u8; 16];
+    asm { vpand_u8x16 out, a.lanes, b.lanes }
+    Uint8x16 { lanes: out }
+}
+
+public machine vorrq_u8(a: @Uint8x16, b: @Uint8x16) -> Uint8x16 {
+    mutable out: [u8; 16];
+    asm { vpor out, a.lanes, b.lanes }
+    Uint8x16 { lanes: out }
+}
+
+public machine veorq_u8(a: @Uint8x16, b: @Uint8x16) -> Uint8x16 {
+    mutable out: [u8; 16];
+    asm { vpxor out, a.lanes, b.lanes }
+    Uint8x16 { lanes: out }
+}
+
+public machine vqtbl1q_u8(table: @Uint8x16, indices: @Uint8x16) -> Uint8x16 {
+    mutable out: [u8; 16];
+    asm { vpshufb out, table.lanes, indices.lanes }
+    Uint8x16 { lanes: out }
+}
+
+// --- NEON 16-bit ops ---
+
+public machine vaddq_s16(a: @Int16x8, b: @Int16x8) -> Int16x8 {
+    mutable out: [i16; 8];
+    asm { vpaddw out, a.lanes, b.lanes }
+    Int16x8 { lanes: out }
+}
+
+public machine vsubq_s16(a: @Int16x8, b: @Int16x8) -> Int16x8 {
+    mutable out: [i16; 8];
+    asm { vpsubw out, a.lanes, b.lanes }
+    Int16x8 { lanes: out }
+}
+
+public machine vmulq_s16(a: @Int16x8, b: @Int16x8) -> Int16x8 {
+    mutable out: [i16; 8];
+    asm { vpmullw out, a.lanes, b.lanes }
+    Int16x8 { lanes: out }
+}
+
+public machine vabsq_s16(a: @Int16x8) -> Int16x8 {
+    mutable out: [i16; 8];
+    asm { vpabsw out, a.lanes }
+    Int16x8 { lanes: out }
+}
+
+public machine vabdq_s16(a: @Int16x8, b: @Int16x8) -> Int16x8 {
+    mutable out: [i16; 8];
+    asm { vpabsdiffw out, a.lanes, b.lanes }
+    Int16x8 { lanes: out }
+}
+
+public machine vminq_s16(a: @Int16x8, b: @Int16x8) -> Int16x8 {
+    mutable out: [i16; 8];
+    asm { vpminsw out, a.lanes, b.lanes }
+    Int16x8 { lanes: out }
+}
+
+public machine vcgtq_s16(a: @Int16x8, b: @Int16x8) -> Int16x8 {
+    mutable out: [i16; 8];
+    asm { vpcmpgtw out, a.lanes, b.lanes }
+    Int16x8 { lanes: out }
+}
+
+public machine vshrq_n_s16<const Count: u64>(a: @Int16x8) -> Int16x8
+requires Count < 16u64 {
+    mutable out: [i16; 8];
+    asm { vpsraw out, a.lanes, Count }
+    Int16x8 { lanes: out }
+}
+
+// --- NEON 32-bit, DotProd, and rounding shifts ---
+
+public machine vaddq_u32(a: @Uint32x4, b: @Uint32x4) -> Uint32x4 {
+    mutable out: [u32; 4];
+    asm { vpaddd out, a.lanes, b.lanes }
+    Uint32x4 { lanes: out }
+}
+
+public machine vaddq_s32(a: @Int32x4, b: @Int32x4) -> Int32x4 {
+    mutable out: [i32; 4];
+    asm { vpaddd_i32 out, a.lanes, b.lanes }
+    Int32x4 { lanes: out }
+}
+
+public machine vsubq_s32(a: @Int32x4, b: @Int32x4) -> Int32x4 {
+    mutable out: [i32; 4];
+    asm { vpsubd_i32 out, a.lanes, b.lanes }
+    Int32x4 { lanes: out }
+}
+
+public machine vmulq_s32(a: @Int32x4, b: @Int32x4) -> Int32x4 {
+    mutable out: [i32; 4];
+    asm { vpmulld out, a.lanes, b.lanes }
+    Int32x4 { lanes: out }
+}
+
+public machine vshrq_n_s32<const Count: u64>(a: @Int32x4) -> Int32x4
+requires Count < 32u64 {
+    mutable out: [i32; 4];
+    asm { vpsrad out, a.lanes, Count }
+    Int32x4 { lanes: out }
+}
+
+public machine vrshrq_n_s32<const Count: u64>(a: @Int32x4) -> Int32x4
+requires Count < 32u64 {
+    mutable out: [i32; 4];
+    asm { vsrshrd out, a.lanes, Count }
+    Int32x4 { lanes: out }
+}
+
+public machine vdotq_u32(acc: @Uint32x4, a: @Uint8x16, b: @Uint8x16) -> Uint32x4 {
+    mutable prod: [u32; 4];
+    mutable out: [u32; 4];
+    asm { vudot prod, a.lanes, b.lanes }
+    asm { vpaddd out, acc.lanes, prod }
+    Uint32x4 { lanes: out }
+}
+
+// --- NEON float & PMULL ---
+
+public machine vaddq_f32(a: @Float32x4, b: @Float32x4) -> Float32x4 {
+    mutable out: [f32; 4];
+    asm { vaddps out, a.lanes, b.lanes }
+    Float32x4 { lanes: out }
+}
+
+public machine vsubq_f32(a: @Float32x4, b: @Float32x4) -> Float32x4 {
+    mutable out: [f32; 4];
+    asm { vsubps out, a.lanes, b.lanes }
+    Float32x4 { lanes: out }
+}
+
+public machine vmulq_f32(a: @Float32x4, b: @Float32x4) -> Float32x4 {
+    mutable out: [f32; 4];
+    asm { vmulps out, a.lanes, b.lanes }
+    Float32x4 { lanes: out }
+}
+
+// Arm ACLE operand order: acc + a * b with single rounding.
+public machine vfmaq_f32(acc: @Float32x4, a: @Float32x4, b: @Float32x4) -> Float32x4 {
+    mutable out: [f32; 4];
+    asm { vfmaddps out, a.lanes, b.lanes, acc.lanes }
+    Float32x4 { lanes: out }
+}
+
+public machine vmull_fold_p64(acc: @Uint8x16, k: @Uint8x16) -> Uint8x16 {
+    mutable out: [u8; 16];
+    asm { vclmul_step out, acc.lanes, k.lanes }
+    Uint8x16 { lanes: out }
+}
