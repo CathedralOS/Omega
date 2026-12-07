@@ -3,6 +3,8 @@ use semantic_vocabulary::{Proposition, ScalarTerm, ScalarType, ValueId};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 type Conditions = FlatIdMap<ValueId, bool>;
+type PositionSet = HashSet<DescriptorPosition, arena::BuildIndexHasher>;
+type PositionMap<T> = HashMap<DescriptorPosition, T, arena::BuildIndexHasher>;
 
 pub(crate) struct Reachability {
     positions: BTreeSet<DescriptorPosition>,
@@ -122,7 +124,7 @@ pub(crate) fn reaches_entry_with_incoming(
     machine: &DescriptorMachine,
     incoming: &IncomingFlow,
     query: DescriptorPosition,
-    known_reaches_entry: &mut HashSet<DescriptorPosition>,
+    known_reaches_entry: &mut PositionSet,
 ) -> Option<bool> {
     QueryFlow {
         flow: &machine.flow,
@@ -189,14 +191,14 @@ impl QueryFlow<'_> {
         entry: DescriptorPosition,
         incoming: &IncomingFlow,
         query: DescriptorPosition,
-        known_reaches_entry: &mut HashSet<DescriptorPosition>,
+        known_reaches_entry: &mut PositionSet,
     ) -> Option<bool> {
         self.flow.get(&query)?;
         if query == entry || known_reaches_entry.contains(&query) {
             return Some(true);
         }
         if self.predicates.is_empty() {
-            let mut visited = HashSet::new();
+            let mut visited = PositionSet::default();
             visited.insert(query);
             let mut pending = VecDeque::from([query]);
             let mut remaining = 65_536usize;
@@ -214,9 +216,10 @@ impl QueryFlow<'_> {
             }
             return Some(false);
         }
-        let mut conditions: HashMap<DescriptorPosition, Conditions> =
-            HashMap::from([(query, Conditions::new())]);
-        let mut in_queue: HashSet<DescriptorPosition> = HashSet::from([query]);
+        let mut conditions = PositionMap::default();
+        conditions.insert(query, Conditions::new());
+        let mut in_queue = PositionSet::default();
+        in_queue.insert(query);
         let mut pending = VecDeque::from([query]);
         let mut remaining = 65_536usize;
         while let Some(destination) = pending.pop_front() {

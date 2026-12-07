@@ -1165,6 +1165,20 @@ fn compute_slot_inventory_template(
     Some(result)
 }
 
+fn slot_inventory_template_indexed<'t>(
+    kind: DescriptorSlotKind,
+    scope: DescriptorStorageScope,
+    types: &'t crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+    structural_type: StructuralTypeId,
+) -> Option<&'t crate::descriptor_lifetimes::locations::SlotInventoryTemplate> {
+    let key = kind.slot_inventory_key(scope)?;
+    let position = types.unique_position(structural_type)?;
+    types
+        .slot_inventory_cell(position, key)
+        .get_or_init(|| compute_slot_inventory_template(kind, scope, types, structural_type))
+        .as_ref()
+}
+
 fn slot_inventory_indexed(
     kind: DescriptorSlotKind,
     scope: DescriptorStorageScope,
@@ -1172,12 +1186,7 @@ fn slot_inventory_indexed(
     root: PlaceId,
     structural_type: StructuralTypeId,
 ) -> Option<DescriptorSlotInventory> {
-    let key = kind.slot_inventory_key(scope)?;
-    let position = types.unique_position(structural_type)?;
-    let template = types
-        .slot_inventory_cell(position, key)
-        .get_or_init(|| compute_slot_inventory_template(kind, scope, types, structural_type))
-        .as_ref()?;
+    let template = slot_inventory_template_indexed(kind, scope, types, structural_type)?;
     Some(DescriptorSlotInventory {
         slots: template
             .slots
@@ -1321,6 +1330,38 @@ impl DescriptorSlotKind {
             .then_some(inventory.slots)
     }
 
+    pub(crate) fn entry_inventory_template_indexed<'t>(
+        self,
+        types: &'t crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+        machine: &DescriptorMachine,
+        root: PlaceId,
+    ) -> Option<&'t crate::descriptor_lifetimes::locations::SlotInventoryTemplate> {
+        let structural_type = *machine.place_types.get(&root)?;
+        let shared_input = matches!(
+            machine.place_definition(root)?,
+            DescriptorDefinition::Parameter {
+                access: StructuralAccess::SharedBorrow,
+                ..
+            }
+        );
+        let scope = if self.tracks_references() {
+            DescriptorStorageScope::Owned
+        } else {
+            DescriptorStorageScope::Reachable
+        };
+        let template = slot_inventory_template_indexed(self, scope, types, structural_type)?;
+        if shared_input
+            || template
+                .unknown_contents
+                .iter()
+                .all(|(_, kind)| *kind != UnknownContentsKind::SymbolicArray)
+        {
+            Some(template)
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn entry_inventory_indexed(
         self,
         types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
@@ -1351,7 +1392,7 @@ impl DescriptorSlotKind {
     pub fn borrows_inline_storage_indexed(
         self,
         types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
-        place: PlaceId,
+        _place: PlaceId,
         structural_type: StructuralTypeId,
     ) -> bool {
         let erased_lifetime_aggregate = self == Self::BorrowedStorage
@@ -1364,12 +1405,14 @@ impl DescriptorSlotKind {
                             | StructuralTypeShape::Mixed { .. }
                     )
             });
-        self.owned_inventory_indexed(types, place, structural_type)
-            .is_some_and(|inventory| {
+        slot_inventory_template_indexed(self, DescriptorStorageScope::Owned, types, structural_type)
+            .is_some_and(|template| {
                 erased_lifetime_aggregate
-                    || !inventory
-                        .into_observations()
-                        .any(|slot| slot.path.is_empty())
+                    || (!template.slots.iter().any(Vec::is_empty)
+                        && !template
+                            .unknown_contents
+                            .iter()
+                            .any(|(path, _)| path.is_empty()))
             })
     }
 
@@ -1404,19 +1447,27 @@ impl DescriptorSlotKind {
             runtime_structural_path_tip(types, structural_type, path)?;
         }
         let mut overwritten = Vec::new();
-        let inventory = self.owned_inventory_indexed(types, root, structural_type)?;
-        if inventory
+        let template = slot_inventory_template_indexed(
+            self,
+            DescriptorStorageScope::Owned,
+            types,
+            structural_type,
+        )?;
+        if template
             .unknown_contents
             .iter()
-            .any(|packet| packet.kind != UnknownContentsKind::Value)
+            .any(|(_, kind)| *kind != UnknownContentsKind::Value)
         {
             return None;
         }
-        for slot in inventory.into_observations() {
-            let carrier = slot
-                .path
+        for slot_path in template
+            .slots
+            .iter()
+            .chain(template.unknown_contents.iter().map(|(path, _)| path))
+        {
+            let carrier = slot_path
                 .strip_suffix(&[DescriptorPathSegment::UnknownContents])
-                .unwrap_or(&slot.path);
+                .unwrap_or(slot_path);
             let resident = types.descriptor_path(structural_type, carrier)?;
             let mut overlaps = true;
             for (position, selected) in destination.iter().enumerate() {
@@ -1437,12 +1488,17 @@ impl DescriptorSlotKind {
                     break;
                 }
             }
-            if overlaps
-                && !transfers
+            if overlaps {
+                let slot = DescriptorLocation {
+                    root,
+                    path: slot_path.clone(),
+                };
+                if !transfers
                     .iter()
                     .any(|transfer| transfer.destination.selects_inline_slot(&slot))
-            {
-                overwritten.push(slot);
+                {
+                    overwritten.push(slot);
+                }
             }
         }
         Some(overwritten)

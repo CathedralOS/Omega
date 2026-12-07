@@ -16,7 +16,7 @@ use super::*;
 use semantic_vocabulary::{ScalarTerm, StructuralFieldId};
 
 pub(crate) use native_borrows::{
-    CapturedBacking, captured_storage_source, captured_storage_source_indexed, residence_rules,
+    CapturedBacking, captured_storage_source_indexed, residence_rules,
 };
 
 #[derive(Clone, Copy)]

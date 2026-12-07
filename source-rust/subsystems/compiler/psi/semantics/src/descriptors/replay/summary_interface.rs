@@ -33,7 +33,7 @@ impl Replay<'_> {
             }
         }
         let mut pending = vec![machine.id];
-        let mut visited = std::collections::HashSet::new();
+        let mut visited = std::collections::HashSet::<_, arena::BuildIndexHasher>::default();
         while let Some(identity) = pending.pop() {
             if !visited.insert(identity) {
                 continue;

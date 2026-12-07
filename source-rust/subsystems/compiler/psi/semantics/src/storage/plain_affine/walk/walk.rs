@@ -694,7 +694,7 @@ pub(super) fn walk(
         let graph = reference_graph
             .find(machine.id)
             .ok_or(Error::malformed("reference storage lost its machine graph"))?;
-        reference_backing_uses(machine, types, graph, references, reference_candidates)?
+        reference_backing_uses(machine, graph, references, reference_candidates)?
     } else {
         Default::default()
     };
