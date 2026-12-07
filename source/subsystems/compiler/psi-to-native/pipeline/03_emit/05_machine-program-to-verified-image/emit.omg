@@ -4836,6 +4836,180 @@ machine emit_float_binop_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out
     }
 }
 
+// Register-aware OP_FNEG (93): IEEE sign-bit XOR preserving NaN payload (rcx clobber declared in regalloc_plan).
+machine emit_fneg_plan(plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, bty: u16) -> bool terminates? {
+    let is_f64: bool = bty == |fir|::TY_F64;
+    let sbit: u64 = match is_f64 { true -> 9223372036854775808u64, _ -> 2147483648u64 };
+    let dr: u8 = |ra|::get_val_reg(plan, ins.dst);
+    let r0: u8 = |ra|::get_val_reg(plan, ins.arg0);
+    let ok_ld: bool = match r0 != |ra|::REG_NONE {
+        true -> x64_movq_gpr_xmm(out, 0, r0),
+        _ -> match vb <= 16777216 && ins.arg0 > 0 && ins.arg0 <= |fir|::MAX_VALS { true -> emit_rbp_byte(out, 139, val_off(vb, ins.arg0)), _ -> false }
+    };
+    let ok_xor: bool = ok_ld
+        && push_u8(out, 72) && push_u8(out, 185) && push_u64_le(out, sbit) // mov rcx, sbit
+        && push_u8(out, 72) && push_u8(out, 49) && push_u8(out, 200);      // xor rax, rcx
+    ok_xor && match dr != |ra|::REG_NONE {
+        true -> x64_movq_xmm_gpr(out, dr, 0),
+        _ -> match vb <= 16777216 && ins.dst > 0 && ins.dst <= |fir|::MAX_VALS { true -> emit_rbp_byte(out, 137, val_off(vb, ins.dst)), _ -> false }
+    }
+}
+
+// Register-aware OP_FCMP (95): NaN-safe ucomiss/ucomisd (rcx clobber declared in regalloc_plan).
+machine emit_fcmp_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool terminates? {
+    transition vb <= 16777216 && ins.dst > 0 && ins.dst <= |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 <= |fir|::MAX_VALS {
+        true -> do_fc_p(prog, ir, plan, out, vb, ins),
+        _ -> false
+    }
+    machine do_fc_p(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool
+    requires vb <= 16777216, ins.dst <= |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS, ins.arg1 <= |fir|::MAX_VALS terminates? {
+        let is_f64: bool = |fir|::strip_domains(prog, ir.vals[ins.arg0].type_id) == |fir|::TY_F64;
+        let dr: u8 = |ra|::get_val_reg(plan, ins.dst);
+        let r0: u8 = |ra|::get_val_reg(plan, ins.arg0);
+        let r1: u8 = |ra|::get_val_reg(plan, ins.arg1);
+        let x0: u8 = match r0 != |ra|::REG_NONE { true -> r0, _ -> 5 };
+        let ok_l0: bool = match r0 != |ra|::REG_NONE { true -> true, _ -> x64_load_val_xmm(ir, plan, out, vb, ins.arg0, 5, is_f64) };
+        let cmp_ok: bool = ok_l0
+            && (match is_f64 { true -> push_u8(out, 102), _ -> true })
+            && match r1 != |ra|::REG_NONE {
+                true -> (push_u8(out, 15) && push_u8(out, 46) && push_u8(out, x64_modrm_rr(x0, r1))),
+                _ -> (push_u8(out, 15) && push_u8(out, 46) && push_u8(out, 133 | (x64_reg_lo(x0) << 3)) && push_u32_le(out, neg_disp32(val_off(vb, ins.arg1) as u32)))
+            };
+        let set_ok: bool = match ins.imm {
+            0 -> push_u8(out, 15) && push_u8(out, 148) && push_u8(out, 192)
+                 && push_u8(out, 15) && push_u8(out, 155) && push_u8(out, 193)
+                 && push_u8(out, 32) && push_u8(out, 200),
+            1 -> push_u8(out, 15) && push_u8(out, 149) && push_u8(out, 192)
+                 && push_u8(out, 15) && push_u8(out, 154) && push_u8(out, 193)
+                 && push_u8(out, 8) && push_u8(out, 200),
+            2 -> push_u8(out, 15) && push_u8(out, 146) && push_u8(out, 192)
+                 && push_u8(out, 15) && push_u8(out, 155) && push_u8(out, 193)
+                 && push_u8(out, 32) && push_u8(out, 200),
+            3 -> push_u8(out, 15) && push_u8(out, 150) && push_u8(out, 192)
+                 && push_u8(out, 15) && push_u8(out, 155) && push_u8(out, 193)
+                 && push_u8(out, 32) && push_u8(out, 200),
+            4 -> push_u8(out, 15) && push_u8(out, 151) && push_u8(out, 192),
+            _ -> push_u8(out, 15) && push_u8(out, 147) && push_u8(out, 192)
+                 && push_u8(out, 15) && push_u8(out, 155) && push_u8(out, 193)
+                 && push_u8(out, 32) && push_u8(out, 200)
+        };
+        cmp_ok && set_ok
+            && push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 182) && push_u8(out, 192) // movzx rax, al
+            && match dr != |ra|::REG_NONE {
+                true -> x64_mov_rr(out, dr, 0),
+                _ -> x64_store_gpr_val(plan, out, vb, 0, ins.dst)
+            }
+    }
+}
+
+// Register-aware OP_FCVT (96): cvtss2sd, cvtsd2ss, cvtsi2ss/sd, cvttss2si/sd, to_bits/from_bits.
+machine emit_fcvt_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, dst_ty: u16) -> bool terminates? {
+    transition vb <= 16777216 && ins.dst > 0 && ins.dst <= |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS {
+        true -> do_cvt_p(prog, ir, plan, out, vb, ins, dst_ty),
+        _ -> false
+    }
+    machine do_cvt_p(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, dst_ty: u16) -> bool
+    requires vb <= 16777216, ins.dst <= |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS terminates? {
+        let kind: u64 = ins.imm >> 4;
+        let src_ty: u16 = |fir|::strip_domains(prog, ir.vals[ins.arg0].type_id);
+        let src_f64: bool = src_ty == |fir|::TY_F64;
+        let dst_f64: bool = dst_ty == |fir|::TY_F64;
+        let dr: u8 = |ra|::get_val_reg(plan, ins.dst);
+        let r0: u8 = |ra|::get_val_reg(plan, ins.arg0);
+        transition kind {
+            0 -> do_f2f(ir, plan, out, vb, ins, src_ty == dst_ty, dst_f64, dr, r0),
+            1 -> do_i2f(ir, plan, out, vb, ins, dst_f64, dr, r0),
+            2 -> do_f2i(ir, plan, out, vb, ins, src_f64, dr, r0),
+            _ -> do_bits(ir, plan, out, vb, ins, |ra|::is_scalar_float_type(src_ty), |ra|::is_scalar_float_type(dst_ty), dr, r0)
+        }
+    }
+    machine do_f2f(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, same_ty: bool, dst_f64: bool, dr: u8, r0: u8) -> bool
+    requires vb <= 16777216, ins.dst <= |fir|::MAX_VALS, ins.arg0 <= |fir|::MAX_VALS terminates? {
+        let target: u8 = match dr != |ra|::REG_NONE { true -> dr, _ -> 5 };
+        let st_pfx: u8 = match dst_f64 { true -> 242, _ -> 243 };
+        let cvt_pfx: u8 = match dst_f64 { true -> 243, _ -> 242 }; // F3 0F 5A cvtss2sd / F2 0F 5A cvtsd2ss
+        let core: bool = match same_ty {
+            true -> x64_load_val_xmm(ir, plan, out, vb, ins.arg0, target, dst_f64),
+            _ -> match r0 != |ra|::REG_NONE {
+                true -> (push_u8(out, cvt_pfx) && push_u8(out, 15) && push_u8(out, 90) && push_u8(out, x64_modrm_rr(target, r0))),
+                _ -> x64_sse_rbp_reg(out, cvt_pfx, 90, target, val_off(vb, ins.arg0))
+            }
+        };
+        core && match dr != |ra|::REG_NONE {
+            true -> true,
+            _ -> x64_sse_rbp_reg(out, st_pfx, 17, 5, val_off(vb, ins.dst))
+        }
+    }
+    machine do_i2f(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, dst_f64: bool, dr: u8, r0: u8) -> bool
+    requires vb <= 16777216, ins.dst <= |fir|::MAX_VALS terminates? {
+        let target: u8 = match dr != |ra|::REG_NONE { true -> dr, _ -> 5 };
+        let pfx: u8 = match dst_f64 { true -> 242, _ -> 243 };
+        let g0: u8 = match r0 != |ra|::REG_NONE { true -> r0, _ -> 0 };
+        let ok_l: bool = match r0 != |ra|::REG_NONE { true -> true, _ -> x64_load_val_gpr(ir, plan, out, vb, ins.arg0, 0) };
+        ok_l && push_u8(out, pfx) && push_u8(out, x64_rex_w(target, g0)) && push_u8(out, 15) && push_u8(out, 42) && push_u8(out, x64_modrm_rr(target, g0))
+            && match dr != |ra|::REG_NONE {
+                true -> true,
+                _ -> x64_sse_rbp_reg(out, pfx, 17, 5, val_off(vb, ins.dst))
+            }
+    }
+    machine do_f2i(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, src_f64: bool, dr: u8, r0: u8) -> bool
+    requires vb <= 16777216, ins.dst <= |fir|::MAX_VALS terminates? {
+        let target: u8 = match dr != |ra|::REG_NONE { true -> dr, _ -> 0 };
+        let pfx: u8 = match src_f64 { true -> 242, _ -> 243 };
+        let x0: u8 = match r0 != |ra|::REG_NONE { true -> r0, _ -> 5 };
+        let ok_l: bool = match r0 != |ra|::REG_NONE { true -> true, _ -> x64_load_val_xmm(ir, plan, out, vb, ins.arg0, 5, src_f64) };
+        ok_l && push_u8(out, pfx) && push_u8(out, x64_rex_w(target, x0)) && push_u8(out, 15) && push_u8(out, 44) && push_u8(out, x64_modrm_rr(target, x0))
+            && match dr != |ra|::REG_NONE {
+                true -> true,
+                _ -> x64_store_gpr_val(plan, out, vb, 0, ins.dst)
+            }
+    }
+    machine do_bits(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, src_fp: bool, dst_fp: bool, dr: u8, r0: u8) -> bool
+    requires vb <= 16777216, ins.dst <= |fir|::MAX_VALS, ins.arg0 <= |fir|::MAX_VALS terminates? {
+        let ok_ld: bool = match src_fp {
+            true -> match r0 != |ra|::REG_NONE {
+                true -> x64_movq_gpr_xmm(out, 0, r0),
+                _ -> emit_rbp_byte(out, 139, val_off(vb, ins.arg0))
+            },
+            _ -> x64_load_val_gpr(ir, plan, out, vb, ins.arg0, 0)
+        };
+        ok_ld && match dst_fp {
+            true -> match dr != |ra|::REG_NONE {
+                true -> x64_movq_xmm_gpr(out, dr, 0),
+                _ -> emit_rbp_byte(out, 137, val_off(vb, ins.dst))
+            },
+            _ -> match dr != |ra|::REG_NONE {
+                true -> x64_mov_rr(out, dr, 0),
+                _ -> x64_store_gpr_val(plan, out, vb, 0, ins.dst)
+            }
+        }
+    }
+}
+
+// Register-aware OP_FCLASS (97): is_nan / is_finite via ucomiss/ucomisd x0, x0.
+machine emit_fclass_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool terminates? {
+    transition vb <= 16777216 && ins.dst > 0 && ins.dst <= |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS {
+        true -> do_fcl_p(prog, ir, plan, out, vb, ins),
+        _ -> false
+    }
+    machine do_fcl_p(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool
+    requires vb <= 16777216, ins.dst <= |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS terminates? {
+        let is_f64: bool = |fir|::strip_domains(prog, ir.vals[ins.arg0].type_id) == |fir|::TY_F64;
+        let dr: u8 = |ra|::get_val_reg(plan, ins.dst);
+        let r0: u8 = |ra|::get_val_reg(plan, ins.arg0);
+        let x0: u8 = match r0 != |ra|::REG_NONE { true -> r0, _ -> 5 };
+        let ok_l: bool = match r0 != |ra|::REG_NONE { true -> true, _ -> x64_load_val_xmm(ir, plan, out, vb, ins.arg0, 5, is_f64) };
+        ok_l && (match is_f64 { true -> push_u8(out, 102), _ -> true })
+            && push_u8(out, 15) && push_u8(out, 46) && push_u8(out, x64_modrm_rr(x0, x0)) // ucomiss/sd x0, x0
+            && push_u8(out, 15) && push_u8(out, match ins.imm == 0 { true -> 154, _ -> 155 }) && push_u8(out, 192) // setp / setnp al
+            && push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 182) && push_u8(out, 192) // movzx rax, al
+            && match dr != |ra|::REG_NONE {
+                true -> x64_mov_rr(out, dr, 0),
+                _ -> x64_store_gpr_val(plan, out, vb, 0, ins.dst)
+            }
+    }
+}
+
 // Register-aware non-self OP_CALL (parallel-copies scalar reg args, preserves stack/agg/slice ABI!).
 machine emit_call_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, abi: u8, call_sret_off: u64, out: @mutable OutputBuffer) -> bool terminates? {
     let first_a: u64 = ins.arg1;
@@ -6697,11 +6871,11 @@ machine emit_simd_packed_mem(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb:
             90 -> match ins.imm == 0 { true -> emit_float_binop_plan(ir, plan, out, vb, ins, bty), _ -> emit_float_binop(out, vb, ins, bty) }, // OP_FSUB
             91 -> match ins.imm == 0 { true -> emit_float_binop_plan(ir, plan, out, vb, ins, bty), _ -> emit_float_binop(out, vb, ins, bty) }, // OP_FMUL
             92 -> match ins.imm == 0 { true -> emit_float_binop_plan(ir, plan, out, vb, ins, bty), _ -> emit_float_binop(out, vb, ins, bty) }, // OP_FDIV
-            93 -> emit_fneg(out, vb, ins, bty),                   // OP_FNEG
+            93 -> emit_fneg_plan(plan, out, vb, ins, bty),        // OP_FNEG
             94 -> emit_ffma(out, vb, ins, bty),                   // OP_FFMA
-            95 -> emit_fcmp(prog, ir, out, vb, ins),              // OP_FCMP
-            96 -> emit_fcvt(prog, ir, out, vb, ins, bty),         // OP_FCVT
-            97 -> emit_fclass(prog, ir, out, vb, ins),            // OP_FCLASS
+            95 -> emit_fcmp_plan(prog, ir, plan, out, vb, ins),   // OP_FCMP
+            96 -> emit_fcvt_plan(prog, ir, plan, out, vb, ins, bty), // OP_FCVT
+            97 -> emit_fclass_plan(prog, ir, plan, out, vb, ins), // OP_FCLASS
             98 -> emit_simd_op(ir, out, vb, ins),                 // OP_SIMD_SPLAT
             99 -> emit_simd_op(ir, out, vb, ins),                 // OP_SIMD_LOAD
             100 -> emit_simd_op(ir, out, vb, ins),                // OP_SIMD_STORE
