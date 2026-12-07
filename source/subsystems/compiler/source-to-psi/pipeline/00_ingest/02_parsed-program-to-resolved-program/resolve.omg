@@ -1,11 +1,13 @@
 /*
 Stage 00_ingest/02_parsed-program-to-resolved-program:
-Funnel neck that validates the indexed whole-program declaration headers and
-resolves identifier/call nodes in a per-machine frozen `BodyAst` into the
+Funnel neck that validates the indexed whole-program declaration headers,
+builds growable `u32`-indexed `ProgramView` hash tables (`arena_slab.omg`),
+and resolves identifier/call nodes in a per-machine frozen `BodyAst` into the
 additive `BodySymbols` side-table (`0 = HANDLE_NONE`, zero AST copy).
 */
 
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use representations/ingest.omg as ing;
 
@@ -52,6 +54,59 @@ machine find_decl_by_span(src: @[u8], prog: @|arena|::ProgramArena, start: u64, 
     }
 }
 
+// Populate a growable `u32`-indexed `ProgramView` hash table from `ProgramArena`
+// declarations so body symbol resolution runs in O(1) without a fixed `did < 512` ceiling.
+public machine index_program_into_view(
+    src: @[u8],
+    prog: @|arena|::ProgramArena,
+    view: @mutable |slab|::ProgramView,
+    decl_kinds: @mutable [u8],
+    decl_hashes: @mutable [u64],
+    buckets: @mutable [u32]
+) -> bool terminates? {
+    transition !prog.ok || !view.ok {
+        true -> false,
+        _ -> walk(src, prog, view, decl_kinds, decl_hashes, buckets, 1)
+    }
+
+    machine walk(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        view: @mutable |slab|::ProgramView,
+        decl_kinds: @mutable [u8],
+        decl_hashes: @mutable [u64],
+        buckets: @mutable [u32],
+        did: u64
+    ) -> bool terminates? {
+        transition view.ok && did <= prog.decl_count && did < |arena|::MAX_DECLS {
+            true -> step(src, prog, view, decl_kinds, decl_hashes, buckets, did),
+            _ -> view.ok
+        }
+    }
+
+    machine step(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        view: @mutable |slab|::ProgramView,
+        decl_kinds: @mutable [u8],
+        decl_hashes: @mutable [u64],
+        buckets: @mutable [u32],
+        did: u64
+    ) -> bool
+    requires did < |arena|::MAX_DECLS terminates? {
+        let d: |arena|::Decl = prog.decls[did];
+        let h: u64 = match d.name_len == 0 {
+            true -> d.name_start,
+            _ -> |arena|::fnv1a_span(src, d.name_start, d.name_len)
+        };
+        let pushed: u32 = |slab|::prog_view_push_decl(view, decl_kinds, decl_hashes, buckets, d.kind, h);
+        transition pushed > 0 {
+            true -> walk(src, prog, view, decl_kinds, decl_hashes, buckets, did + 1),
+            _ -> false
+        }
+    }
+}
+
 // Validate a parsed `ProgramArena` at the 00_ingest/02 funnel neck.
 public machine resolve_parsed_program(prog: @|arena|::ProgramArena) -> |ing|::ResolvedProgramSummary terminates? {
     transition !prog.ok {
@@ -71,6 +126,88 @@ public machine resolve_parsed_program(prog: @|arena|::ProgramArena) -> |ing|::Re
             resolved_expr_syms: 0,
             unresolved_expr_syms: 0
         }
+    }
+}
+
+// O(1) `u32`-indexed symbol resolution over a growable `ProgramView` (no fixed
+// `did < 512` ceiling and no O(N) linear scan per identifier/call node).
+public machine resolve_body_symbols_indexed(
+    src: @[u8],
+    view: @|slab|::ProgramView,
+    decl_hashes: @[u64],
+    buckets: @[u32],
+    ast: @|pir|::BodyAst,
+    syms: @mutable |pir|::BodySymbols
+) -> |ing|::ResolvedProgramSummary terminates? {
+    |pir|::body_symbols_reset(syms, ast.expr_count, ast.ty_count);
+    transition !view.ok || !ast.ok {
+        true -> {
+            syms.ok = false;
+            |ing|::ResolvedProgramSummary {
+                ok: false,
+                err_code: |ing|::INGEST_ERR_PARSE,
+                file_count: 0,
+                decl_count: view.decl_count,
+                resolved_expr_syms: 0,
+                unresolved_expr_syms: 0
+            }
+        },
+        _ -> walk(src, view, decl_hashes, buckets, ast, syms, 1, 0, 0)
+    }
+
+    machine walk(
+        src: @[u8],
+        view: @|slab|::ProgramView,
+        decl_hashes: @[u64],
+        buckets: @[u32],
+        ast: @|pir|::BodyAst,
+        syms: @mutable |pir|::BodySymbols,
+        i: u32,
+        resolved: u32,
+        unresolved: u32
+    ) -> |ing|::ResolvedProgramSummary terminates? {
+        transition i <= ast.expr_count && i < 1024 {
+            true -> step(src, view, decl_hashes, buckets, ast, syms, i, resolved, unresolved),
+            _ -> |ing|::ResolvedProgramSummary {
+                ok: syms.ok,
+                err_code: |ing|::INGEST_OK,
+                file_count: 0,
+                decl_count: view.decl_count,
+                resolved_expr_syms: resolved,
+                unresolved_expr_syms: unresolved
+            }
+        }
+    }
+
+    machine step(
+        src: @[u8],
+        view: @|slab|::ProgramView,
+        decl_hashes: @[u64],
+        buckets: @[u32],
+        ast: @|pir|::BodyAst,
+        syms: @mutable |pir|::BodySymbols,
+        i: u32,
+        resolved: u32,
+        unresolved: u32
+    ) -> |ing|::ResolvedProgramSummary
+    requires i < 1024 terminates? {
+        let node: |pir|::AstExprNode = ast.exprs[i as u64];
+        let is_sym_node: bool = node.kind == |ing|::AST_EXPR_IDENT || node.kind == |ing|::AST_EXPR_CALL;
+        let sp: |pir|::ByteSpan = ast.expr_spans[i as u64];
+        let did: u32 = match is_sym_node {
+            true -> {
+                let h: u64 = |arena|::fnv1a_span(src, sp.start_byte as u64, sp.len as u64);
+                |slab|::prog_view_lookup_hash(view, decl_hashes, buckets, h)
+            },
+            _ -> 0
+        };
+        match did > 0 {
+            true -> { _ = |pir|::body_symbols_set_expr(syms, |pir|::ExprId { raw: i }, |pir|::SymbolId { raw: did }); },
+            _ -> {}
+        };
+        let n_res: u32 = match is_sym_node && did > 0 && resolved < 4294967295u32 { true -> resolved + 1, _ -> resolved };
+        let n_unr: u32 = match is_sym_node && did == 0 && unresolved < 4294967295u32 { true -> unresolved + 1, _ -> unresolved };
+        walk(src, view, decl_hashes, buckets, ast, syms, i + 1, n_res, n_unr)
     }
 }
 

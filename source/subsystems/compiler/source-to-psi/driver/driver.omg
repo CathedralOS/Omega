@@ -2,6 +2,7 @@
 // the same body selection, lowering and checks before consuming the result.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use representations/ingest.omg as ing;
 use representations/analyze.omg as an;
@@ -22,6 +23,41 @@ use pipeline/03_check/02_checked-psi-to-published-psi/publish.omg as pub_psi;
 
 public machine count_source_tokens(src: @[u8]) -> u32 terminates? {
     |cur00|::cursor_drain_count(src, 0, src.length).tokens_yielded
+}
+
+public machine resolve_body_with_view_stats(
+    src: @[u8],
+    prog: @|arena|::ProgramArena,
+    view: @mutable |slab|::ProgramView,
+    decl_kinds: @mutable [u8],
+    decl_hashes: @mutable [u64],
+    buckets: @mutable [u32],
+    ast: @|pir|::BodyAst,
+    syms: @mutable |pir|::BodySymbols,
+    stats: @mutable |pir|::PipelineStats
+) -> |ing|::ResolvedProgramSummary terminates? {
+    let idx_ok: bool = |res02|::index_program_into_view(src, prog, view, decl_kinds, decl_hashes, buckets);
+    transition !idx_ok {
+        true -> |ing|::ResolvedProgramSummary {
+            ok: false,
+            err_code: |ing|::INGEST_ERR_PARSE,
+            file_count: 0,
+            decl_count: view.decl_count,
+            resolved_expr_syms: 0,
+            unresolved_expr_syms: 0
+        },
+        _ -> {
+            let res: |ing|::ResolvedProgramSummary = |res02|::resolve_body_symbols_indexed(src, view, decl_hashes, buckets, ast, syms);
+            stats.decls_count = view.decl_count;
+            let bytes_used: u64 = ((view.decl_cap as u64) * 9) + ((view.bucket_cap as u64) * 4);
+            stats.alloc_bytes = |pir|::sat_add_u64(stats.alloc_bytes, bytes_used);
+            match stats.alloc_bytes > stats.peak_bytes {
+                true -> { stats.peak_bytes = stats.alloc_bytes; },
+                _ -> {}
+            };
+            res
+        }
+    }
 }
 
 public machine ingest_source_with_stats(
