@@ -98,9 +98,11 @@ public data SpecCliPlan [copy] {
     verify: bool;
     timings: bool;
     stats: bool;
+    no_opt: bool;
     dump_mask: u32;
     verbose: bool;
     disable_optimization: bool;
+    explicit_disable_opt: bool;
     disable_opt_mask: u64;
     validator_mask: u64;
     keep: bool;
@@ -326,6 +328,26 @@ requires idx < 32 terminates? {
     }
 }
 
+machine arg_span_is_psi(av: @CliArgv, s: u64, l: u64) -> bool terminates? {
+    transition l >= 4 && s <= 2048 && l <= 2048 - s {
+        true -> calc_psi(av, s, l),
+        _ -> false
+    }
+    machine calc_psi(av: @CliArgv, s: u64, l: u64) -> bool
+    requires l >= 4, s <= 2048, l <= 2048 - s terminates? {
+        let e: u64 = s + (l - 4);
+        chk_psi(av, e)
+    }
+    machine chk_psi(av: @CliArgv, e: u64) -> bool
+    requires e <= 2044 terminates? {
+        let b0: u8 = av.buf[e];
+        let b1: u8 = av.buf[e + 1] | 32;
+        let b2: u8 = av.buf[e + 2] | 32;
+        let b3: u8 = av.buf[e + 3] | 32;
+        b0 == 46 && b1 == 112 && b2 == 115 && b3 == 105
+    }
+}
+
 public machine reset_spec_cli_plan(p: @mutable SpecCliPlan) terminates? {
     p.exit_code = EXIT_COMPLETE;
     p.cmd = SCMD_NONE;
@@ -338,9 +360,11 @@ public machine reset_spec_cli_plan(p: @mutable SpecCliPlan) terminates? {
     p.verify = false;
     p.timings = false;
     p.stats = false;
+    p.no_opt = false;
     p.dump_mask = |pir|::DUMP_NONE;
     p.verbose = false;
     p.disable_optimization = false;
+    p.explicit_disable_opt = false;
     p.disable_opt_mask = 0;
     p.validator_mask = 0;
     p.keep = false;
@@ -421,7 +445,7 @@ requires i < 32 terminates? {
     }
     machine parse_dopt(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8 terminates? {
         transition ni >= av.argc || ni >= 32 || arg_starts_with_dash(av, ni) {
-            true -> { p.disable_optimization = true; p.disable_opt_mask = |popt|::OPT_ALL_MASK; 1 },
+            true -> { p.disable_optimization = true; p.explicit_disable_opt = true; p.disable_opt_mask = |popt|::OPT_ALL_MASK; 1 },
             _ -> do_dopt(av, ni, p)
         }
     }
@@ -429,8 +453,8 @@ requires i < 32 terminates? {
     requires ni < 32 terminates? {
         let bit: u64 = |popt|::psi_opt_pass_bit_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64);
         transition {
-            bit != 0 -> { p.disable_opt_mask = p.disable_opt_mask | bit; 2 },
-            arg_looks_like_source_or_psi(av, ni) -> { p.disable_optimization = true; p.disable_opt_mask = |popt|::OPT_ALL_MASK; 1 },
+            bit != 0 -> { p.explicit_disable_opt = true; p.disable_opt_mask = p.disable_opt_mask | bit; 2 },
+            arg_looks_like_source_or_psi(av, ni) -> { p.disable_optimization = true; p.explicit_disable_opt = true; p.disable_opt_mask = |popt|::OPT_ALL_MASK; 1 },
             _ -> 255
         }
     }
@@ -727,17 +751,35 @@ requires i < 32 terminates? {
     let f_dopt: [u8; 14] = "--dump-psi-opt";
     let f_dpub: [u8; 16] = "--dump-published";
     transition {
-        arg_eq(av, i, @f_sts[..])  -> { p.stats = true; 1 },
-        arg_eq(av, i, @f_nopt[..]) -> { p.disable_optimization = true; p.disable_opt_mask = |popt|::OPT_ALL_MASK; 1 },
-        arg_eq(av, i, @f_dast[..]) -> { p.dump_mask = p.dump_mask | |pir|::DUMP_AST; 1 },
-        arg_eq(av, i, @f_dsym[..]) -> { p.dump_mask = p.dump_mask | |pir|::DUMP_SYMBOLS; 1 },
-        arg_eq(av, i, @f_dty[..])  -> { p.dump_mask = p.dump_mask | |pir|::DUMP_TYPES; 1 },
-        arg_eq(av, i, @f_dspc[..]) -> { p.dump_mask = p.dump_mask | |pir|::DUMP_SPECS; 1 },
-        arg_eq(av, i, @f_dpsi[..]) -> { p.dump_mask = p.dump_mask | |pir|::DUMP_PSI; 1 },
-        arg_eq(av, i, @f_dchk[..]) -> { p.dump_mask = p.dump_mask | |pir|::DUMP_CHECKED; 1 },
-        arg_eq(av, i, @f_dopt[..]) -> { p.dump_mask = p.dump_mask | |pir|::DUMP_PSI_OPT; 1 },
-        arg_eq(av, i, @f_dpub[..]) -> { p.dump_mask = p.dump_mask | |pir|::DUMP_PUBLISHED; 1 },
+        arg_eq(av, i, @f_sts[..])  -> set_stats(p),
+        arg_eq(av, i, @f_nopt[..]) -> set_no_opt(p),
+        arg_eq(av, i, @f_dast[..]) -> set_dump_bit(p, |pir|::DUMP_AST),
+        arg_eq(av, i, @f_dsym[..]) -> set_dump_bit(p, |pir|::DUMP_SYMBOLS),
+        arg_eq(av, i, @f_dty[..])  -> set_dump_bit(p, |pir|::DUMP_TYPES),
+        arg_eq(av, i, @f_dspc[..]) -> set_dump_bit(p, |pir|::DUMP_SPECS),
+        arg_eq(av, i, @f_dpsi[..]) -> set_dump_bit(p, |pir|::DUMP_PSI),
+        arg_eq(av, i, @f_dchk[..]) -> set_dump_bit(p, |pir|::DUMP_CHECKED),
+        arg_eq(av, i, @f_dopt[..]) -> set_dump_bit(p, |pir|::DUMP_PSI_OPT),
+        arg_eq(av, i, @f_dpub[..]) -> set_dump_bit(p, |pir|::DUMP_PUBLISHED),
         _ -> 0
+    }
+    machine set_stats(p: @mutable SpecCliPlan) -> u8 terminates? {
+        transition p.stats {
+            true -> 255,
+            _ -> { p.stats = true; 1 }
+        }
+    }
+    machine set_no_opt(p: @mutable SpecCliPlan) -> u8 terminates? {
+        transition p.no_opt {
+            true -> 255,
+            _ -> { p.no_opt = true; p.disable_optimization = true; p.disable_opt_mask = |popt|::OPT_ALL_MASK; 1 }
+        }
+    }
+    machine set_dump_bit(p: @mutable SpecCliPlan, bit: u32) -> u8 terminates? {
+        transition (p.dump_mask & bit) != 0 {
+            true -> 255,
+            _ -> { p.dump_mask = p.dump_mask | bit; 1 }
+        }
     }
 }
 
@@ -820,7 +862,25 @@ machine route_command(av: @CliArgv, p: @mutable SpecCliPlan) -> u64 terminates? 
     }
 }
 
-machine validate_plan_constraints(p: @mutable SpecCliPlan) terminates? {
+machine saved_psi_has_disallowed_flag(p: @SpecCliPlan) -> bool terminates? {
+    transition {
+        p.stats -> true,
+        p.no_opt -> true,
+        p.dump_mask != |pir|::DUMP_NONE -> true,
+        p.disable_optimization -> true,
+        p.explicit_disable_opt -> true,
+        p.timings -> true,
+        p.floor_only -> true,
+        p.verify -> true,
+        p.emit_psi -> true,
+        p.report_len > 0 -> true,
+        p.validator_mask != 0 -> true,
+        p.grants != GRANT_NONE -> true,
+        _ -> false
+    }
+}
+
+machine validate_plan_constraints(av: @CliArgv, p: @mutable SpecCliPlan) terminates? {
     let bad_net: bool = (p.has_network_peer || p.network_max_datagram > 0) && ((p.grants & GRANT_NETWORK) == 0);
     let bad_prog: bool = (p.has_program_binding || p.program_read_count > 0 || p.program_write_count > 0 || p.program_timeout_ms > 0)
         && ((p.grants & GRANT_PROGRAM_LAUNCH) == 0);
@@ -828,10 +888,21 @@ machine validate_plan_constraints(p: @mutable SpecCliPlan) terminates? {
     let bad_rev: bool = p.cmd == SCMD_PKG_AUDIT && p.pkg_rev_len > 0 && p.pkg_kind == PKG_KIND_NONE;
     let bad_rw: bool = p.cmd == SCMD_SOURCE_REWRITE;
     let bad_multi_out: bool = count_target_mask(p.target_mask) > 1 && p.output_len > 0;
-    match bad_net || bad_prog || bad_audit || bad_rev || bad_rw || bad_multi_out {
-        true -> { p.exit_code = EXIT_USAGE_ERROR; },
+    let bad_opt_conflict: bool = p.no_opt && p.explicit_disable_opt;
+    let saved_psi: bool = (p.cmd == SCMD_BUILD || p.cmd == SCMD_CHECK)
+        && arg_span_is_psi(av, p.input_start as u64, p.input_len as u64);
+    let bad_saved_psi: bool = saved_psi && saved_psi_has_disallowed_flag(p);
+    transition {
+        bad_net -> { p.exit_code = EXIT_USAGE_ERROR; },
+        bad_prog -> { p.exit_code = EXIT_USAGE_ERROR; },
+        bad_audit -> { p.exit_code = EXIT_USAGE_ERROR; },
+        bad_rev -> { p.exit_code = EXIT_USAGE_ERROR; },
+        bad_rw -> { p.exit_code = EXIT_USAGE_ERROR; },
+        bad_multi_out -> { p.exit_code = EXIT_USAGE_ERROR; },
+        bad_opt_conflict -> { p.exit_code = EXIT_USAGE_ERROR; },
+        bad_saved_psi -> { p.exit_code = EXIT_USAGE_ERROR; },
         _ -> {}
-    };
+    }
 }
 
 public machine parse_spec_cli(av: @CliArgv, p: @mutable SpecCliPlan) -> u8 terminates? {
@@ -844,7 +915,7 @@ public machine parse_spec_cli(av: @CliArgv, p: @mutable SpecCliPlan) -> u8 termi
     machine walk(av: @CliArgv, i: u64, after_dd: bool, p: @mutable SpecCliPlan) -> u8 terminates? {
         transition i < av.argc && i < 32 {
             true -> step(av, i, after_dd, p),
-            _ -> finish(p)
+            _ -> finish(av, p)
         }
     }
     machine step(av: @CliArgv, i: u64, after_dd: bool, p: @mutable SpecCliPlan) -> u8
@@ -907,8 +978,8 @@ public machine parse_spec_cli(av: @CliArgv, p: @mutable SpecCliPlan) -> u8 termi
             _ -> walk(av, i + (step_n as u64), false, p)
         }
     }
-    machine finish(p: @mutable SpecCliPlan) -> u8 terminates? {
-        validate_plan_constraints(p);
+    machine finish(av: @CliArgv, p: @mutable SpecCliPlan) -> u8 terminates? {
+        validate_plan_constraints(av, p);
         p.exit_code
     }
 }

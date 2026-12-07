@@ -766,6 +766,107 @@ machine test_side_tables_leaf() -> bool terminates? {
         && thr >= 900 && thr <= 1100
 }
 
+machine test_pipeline_debug_negatives(av: @mutable |cspec|::CliArgv) -> bool terminates? {
+    let c_chk: [u8; 5]  = "check";
+    let c_bld: [u8; 5]  = "build";
+    let f_sts: [u8; 7]  = "--stats";
+    let f_nopt: [u8; 8] = "--no-opt";
+    let f_dopt: [u8; 22] = "--disable-optimization";
+    let f_dpsi: [u8; 10] = "--dump-psi";
+    let f_dpub: [u8; 16] = "--dump-published";
+    let f_bdir: [u8; 11] = "--build-dir";
+    let d_out: [u8; 3]  = "out";
+    let inp_src: [u8; 8] = "main.omg";
+    let inp_psi: [u8; 11] = "product.psi";
+    mutable p: |cspec|::SpecCliPlan;
+
+    // Duplicate --stats -> EXIT_USAGE_ERROR (64)
+    |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, @c_chk[..]);
+    _ = |cspec|::argv_push(av, @f_sts[..]);
+    _ = |cspec|::argv_push(av, @f_sts[..]);
+    _ = |cspec|::argv_push(av, @inp_src[..]);
+    let dup_sts: u8 = |cspec|::parse_spec_cli(av, @mutable p);
+
+    // Duplicate --no-opt -> EXIT_USAGE_ERROR (64)
+    |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, @c_chk[..]);
+    _ = |cspec|::argv_push(av, @f_nopt[..]);
+    _ = |cspec|::argv_push(av, @f_nopt[..]);
+    _ = |cspec|::argv_push(av, @inp_src[..]);
+    let dup_nopt: u8 = |cspec|::parse_spec_cli(av, @mutable p);
+
+    // Duplicate --dump-psi and --dump-published -> EXIT_USAGE_ERROR (64)
+    |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, @c_chk[..]);
+    _ = |cspec|::argv_push(av, @f_dpsi[..]);
+    _ = |cspec|::argv_push(av, @f_dpsi[..]);
+    _ = |cspec|::argv_push(av, @inp_src[..]);
+    let dup_dpsi: u8 = |cspec|::parse_spec_cli(av, @mutable p);
+
+    |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, @c_chk[..]);
+    _ = |cspec|::argv_push(av, @f_dpub[..]);
+    _ = |cspec|::argv_push(av, @f_dpub[..]);
+    _ = |cspec|::argv_push(av, @inp_src[..]);
+    let dup_dpub: u8 = |cspec|::parse_spec_cli(av, @mutable p);
+
+    // Conflict: --no-opt + --disable-optimization in both orders -> 64
+    |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, @c_chk[..]);
+    _ = |cspec|::argv_push(av, @f_nopt[..]);
+    _ = |cspec|::argv_push(av, @f_dopt[..]);
+    _ = |cspec|::argv_push(av, @inp_src[..]);
+    let conf1: u8 = |cspec|::parse_spec_cli(av, @mutable p);
+
+    |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, @c_chk[..]);
+    _ = |cspec|::argv_push(av, @f_dopt[..]);
+    _ = |cspec|::argv_push(av, @f_nopt[..]);
+    _ = |cspec|::argv_push(av, @inp_src[..]);
+    let conf2: u8 = |cspec|::parse_spec_cli(av, @mutable p);
+
+    // Saved .psi compilation: rejects --stats / --no-opt / --dump-psi / --dump-published, accepts --build-dir
+    |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, @c_bld[..]);
+    _ = |cspec|::argv_push(av, @f_sts[..]);
+    _ = |cspec|::argv_push(av, @inp_psi[..]);
+    let psi_sts: u8 = |cspec|::parse_spec_cli(av, @mutable p);
+
+    |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, @c_bld[..]);
+    _ = |cspec|::argv_push(av, @f_nopt[..]);
+    _ = |cspec|::argv_push(av, @inp_psi[..]);
+    let psi_nopt: u8 = |cspec|::parse_spec_cli(av, @mutable p);
+
+    |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, @c_bld[..]);
+    _ = |cspec|::argv_push(av, @f_dpsi[..]);
+    _ = |cspec|::argv_push(av, @inp_psi[..]);
+    let psi_dpsi: u8 = |cspec|::parse_spec_cli(av, @mutable p);
+
+    |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, @c_bld[..]);
+    _ = |cspec|::argv_push(av, @f_bdir[..]);
+    _ = |cspec|::argv_push(av, @d_out[..]);
+    _ = |cspec|::argv_push(av, @inp_psi[..]);
+    let psi_ok: u8 = |cspec|::parse_spec_cli(av, @mutable p);
+
+    transition {
+        dup_sts != 64 -> false,
+        dup_nopt != 64 -> false,
+        dup_dpsi != 64 -> false,
+        dup_dpub != 64 -> false,
+        conf1 != 64 -> false,
+        conf2 != 64 -> false,
+        psi_sts != 64 -> false,
+        psi_nopt != 64 -> false,
+        psi_dpsi != 64 -> false,
+        psi_ok != 0 -> false,
+        _ -> true
+    }
+}
+
 machine test_pipeline_debug_cli(av: @mutable |cspec|::CliArgv) -> bool terminates? {
     |cspec|::argv_reset(av);
     let c0: [u8; 5]  = "check";
@@ -806,8 +907,9 @@ machine test_pipeline_debug_cli(av: @mutable |cspec|::CliArgv) -> bool terminate
     mutable bad_plan: |cspec|::SpecCliPlan;
     let neg_rc: u8 = |cspec|::parse_spec_cli(av, @mutable bad_plan);
 
-    ok_rc == 0 && plan.stats && plan.disable_optimization
-        && plan.dump_mask == all_dumps && neg_rc == 64
+    ok_rc == 0 && plan.stats && plan.no_opt && plan.disable_optimization
+        && !plan.explicit_disable_opt && plan.dump_mask == all_dumps && neg_rc == 64
+        && test_pipeline_debug_negatives(av)
 }
 
 // --- Public Layer 20 Diagnostic Entry Point (returns 0 on 10/10 pass, or 1..10 failing group) ---
