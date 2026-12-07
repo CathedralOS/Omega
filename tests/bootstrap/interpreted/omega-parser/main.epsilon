@@ -837,6 +837,7 @@ machine Main::main(@mutable self) {
     assert self.parser.transition_statements[0].acknowledgements == 3;
     self.check_acknowledged_transition_calls();
     self.check_generic_satisfies_clauses();
+    self.check_specialized_struct_literals();
     self.parser.parse_view("machine p(){machine self(){}}");
     self.check_syntax_refused(20, 24);
     self.parser.parse_view("machine p(){machine 7(){}}");
@@ -3513,5 +3514,43 @@ machine Main::check_generic_satisfies_clause(
             OmegaTypeReferenceKind::Applied -> return
             _ -> self.console.exit_process(1)
         }
+    }
+}
+
+machine Main::check_specialized_struct_literals(@mutable self) {
+    let source: @[u8] = "machine m<T>() { let b: Bounds<T> = wrap(Outer::<T> { inner: Result::<T, u8>::Ok { value: 1 } }); Bounds::<T> { minimum: 0, maximum: 0 } }";
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.struct_literal_count == 3;
+    self.check_specialized_struct_literal(source, 0, "Ok", 1);
+    self.check_specialized_struct_literal(source, 1, "Outer", 1);
+    self.check_specialized_struct_literal(source, 2, "Bounds", 2);
+
+    self.parser.parse_view("machine p() { Pair { a: 1 } }");
+    self.check_complete();
+    assert self.parser.struct_literal_count == 1;
+    assert self.parser.struct_literals[0].owner_type == -1;
+
+    self.parser.parse_view("machine m<T>() { blocks? Bounds::<T> { minimum: 0 } }");
+    self.check_syntax_refused(17, 38);
+    self.parser.parse_view("machine m<T>() { blocks? Result::<T, u8>::Ok { value: 1 } }");
+    self.check_syntax_refused(17, 46);
+}
+
+machine Main::check_specialized_struct_literal(
+    @mutable self,
+    source: @[u8],
+    index: i32,
+    expected_name: @[u8],
+    expected_fields: i32
+) {
+    let literal: OmegaStructLiteralSyntax = self.parser.struct_literals[index];
+    assert literal.owner_type >= 0;
+    assert literal.type_member_count == 1;
+    assert literal.field_count == expected_fields;
+    self.check_span(source, self.parser.members[literal.first_type_member], expected_name);
+    transition self.parser.type_references[literal.owner_type].kind {
+        OmegaTypeReferenceKind::Applied -> return
+        _ -> self.console.exit_process(1)
     }
 }

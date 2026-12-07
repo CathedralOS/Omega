@@ -1181,6 +1181,7 @@ data OmegaStructLiteralFieldSyntax {
 }
 
 data OmegaStructLiteralSyntax {
+    owner_type: i32;
     first_type_member: i32;
     type_member_count: i32;
     first_field: i32;
@@ -1452,6 +1453,7 @@ data OmegaPendingStructLiteralField {
 }
 data OmegaStructLiteralParseFrame {
     consumer: OmegaExpressionConsumer;
+    owner_type: i32;
     first_type_member: i32;
     type_member_count: i32;
     start: i32;
@@ -1883,6 +1885,9 @@ data OmegaParser {
     struct_literal_type_member_count: i32;
     struct_literal_first_field: i32;
     struct_literal_start: i32;
+    struct_literal_owner_type: i32;
+    struct_literal_pending_owner_type: i32;
+    struct_literal_pending_start: i32;
     struct_field_name_start: i32;
     struct_field_name_end: i32;
     struct_field_value: i32;
