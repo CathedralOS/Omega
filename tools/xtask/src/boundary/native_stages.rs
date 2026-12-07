@@ -15,14 +15,12 @@ pub(super) const TARGET_LOWERING: &str =
 pub(super) const INSTRUCTION_SELECTION: &str = native!(
     "/pipeline/01_select/04_abstract-operations-to-selected-instructions/instruction-selection"
 );
+pub(super) const ENCODING_AND_LAYOUT: &str =
+    native!("/pipeline/03_emit/15_objects-to-image/encoding-and-layout");
 const ANALYSES: &str = native!("/representations/selected-instructions/analyses");
-#[cfg(test)]
 const IMAGE: &str = native!("/pipeline/03_emit/15_objects-to-image/image");
-#[cfg(test)]
 const IMAGE_ELF: &str = native!("/pipeline/03_emit/15_objects-to-image/image-elf");
-#[cfg(test)]
 const IMAGE_MACHO: &str = native!("/pipeline/03_emit/15_objects-to-image/image-macho");
-#[cfg(test)]
 const IMAGE_PE: &str = native!("/pipeline/03_emit/15_objects-to-image/image-pe");
 pub(super) const IMAGE_EMISSION: &str =
     native!("/pipeline/03_emit/15_objects-to-image/image-emission");
@@ -80,7 +78,7 @@ pub(super) fn scoped_readers() -> Vec<Allowance> {
         TARGET_LOWERING,
         stages[2],
         stages[3],
-        stages[4],
+        ENCODING_AND_LAYOUT,
         IMAGE_EMISSION,
     ] {
         readers.push((OBJECT_REPLAY, dependency));
@@ -116,6 +114,22 @@ pub(super) fn rules() -> Vec<Rule> {
         forbidden: vec![],
         forbidden_packages: vec![TARGET_LOWERING],
         reason: "instruction selection reads the sealed body plan rather than linking target lowering in production",
+        except_package: None,
+        except_owners: vec![],
+        allowed: vec![],
+    });
+    rules.push(Rule {
+        owners: vec![
+            IMAGE,
+            IMAGE_ELF,
+            IMAGE_MACHO,
+            IMAGE_PE,
+            IMAGE_EMISSION,
+            NATIVE_ARTIFACT,
+        ],
+        forbidden: vec![],
+        forbidden_packages: vec![ENCODING_AND_LAYOUT],
+        reason: "image emission reads published object representations rather than linking encoding-and-layout in production",
         except_package: None,
         except_owners: vec![],
         allowed: vec![],
@@ -182,7 +196,7 @@ pub(super) fn rules() -> Vec<Rule> {
         except_package: Some(ENCODED_BODY),
         except_owners: vec![],
         allowed: vec![Allowance {
-            owner: stages[4],
+            owner: ENCODING_AND_LAYOUT,
             dependency: ENCODED_BODY_ISSUER,
         }],
     });
@@ -194,7 +208,7 @@ pub(super) fn rules() -> Vec<Rule> {
         except_package: Some(PLACED_BODY),
         except_owners: vec![],
         allowed: vec![Allowance {
-            owner: stages[4],
+            owner: ENCODING_AND_LAYOUT,
             dependency: PLACED_BODY_ISSUER,
         }],
     });
@@ -206,7 +220,7 @@ pub(super) fn rules() -> Vec<Rule> {
         except_package: Some(PUBLISHED_OBJECT),
         except_owners: vec![],
         allowed: vec![Allowance {
-            owner: stages[4],
+            owner: ENCODING_AND_LAYOUT,
             dependency: PUBLISHED_OBJECT_ISSUER,
         }],
     });
@@ -427,7 +441,7 @@ mod tests {
                 workspace_root: "/repo".into(),
                 packages: vec![pkg(
                     "reader",
-                    NATIVE_STAGES[4],
+                    ENCODING_AND_LAYOUT,
                     &[("dependency", dependency, kind)],
                 )],
             };
@@ -435,8 +449,7 @@ mod tests {
             assert_eq!(
                 violations.is_empty(),
                 permitted,
-                "{} -> {dependency} ({kind:?}): {violations:?}",
-                NATIVE_STAGES[4]
+                "{ENCODING_AND_LAYOUT} -> {dependency} ({kind:?}): {violations:?}",
             );
         }
     }
@@ -444,11 +457,11 @@ mod tests {
     #[test]
     fn encoded_body_issuer_stays_confined_to_stage_12_and_encoded_body() {
         for (owner, dependency, permitted) in [
-            (NATIVE_STAGES[5], ENCODED_BODY, true),
-            (NATIVE_STAGES[5], NATIVE_STAGES[4], false),
-            (NATIVE_STAGES[5], ENCODED_BODY_ISSUER, false),
+            (IMAGE_EMISSION, ENCODED_BODY, true),
+            (IMAGE_EMISSION, ENCODING_AND_LAYOUT, false),
+            (IMAGE_EMISSION, ENCODED_BODY_ISSUER, false),
             (DRIVER, ENCODED_BODY_ISSUER, false),
-            (NATIVE_STAGES[4], ENCODED_BODY_ISSUER, true),
+            (ENCODING_AND_LAYOUT, ENCODED_BODY_ISSUER, true),
             (ENCODED_BODY, ENCODED_BODY_ISSUER, true),
         ] {
             let metadata = Metadata {
@@ -468,9 +481,9 @@ mod tests {
     fn placed_body_issuer_stays_confined_to_stage_12_and_placed_body() {
         for (owner, dependency, permitted) in [
             (DRIVER, PLACED_BODY_ISSUER, false),
-            (OBJECT_REPLAY, NATIVE_STAGES[4], true),
+            (OBJECT_REPLAY, ENCODING_AND_LAYOUT, true),
             (OBJECT_REPLAY, PLACED_BODY_ISSUER, false),
-            (NATIVE_STAGES[4], PLACED_BODY_ISSUER, true),
+            (ENCODING_AND_LAYOUT, PLACED_BODY_ISSUER, true),
             (PLACED_BODY, PLACED_BODY_ISSUER, true),
         ] {
             let metadata = Metadata {
@@ -500,7 +513,7 @@ mod tests {
             for (dependency, permitted) in [
                 (native_object, true),
                 (PUBLISHED_OBJECT, true),
-                (NATIVE_STAGES[4], false),
+                (ENCODING_AND_LAYOUT, false),
                 (PUBLISHED_OBJECT_ISSUER, false),
             ] {
                 let metadata = Metadata {
@@ -517,9 +530,9 @@ mod tests {
         }
         for (owner, dependency, permitted) in [
             (DRIVER, PUBLISHED_OBJECT_ISSUER, false),
-            (OBJECT_REPLAY, NATIVE_STAGES[4], true),
+            (OBJECT_REPLAY, ENCODING_AND_LAYOUT, true),
             (OBJECT_REPLAY, PUBLISHED_OBJECT_ISSUER, false),
-            (NATIVE_STAGES[4], PUBLISHED_OBJECT_ISSUER, true),
+            (ENCODING_AND_LAYOUT, PUBLISHED_OBJECT_ISSUER, true),
             (PUBLISHED_OBJECT, PUBLISHED_OBJECT_ISSUER, true),
         ] {
             let metadata = Metadata {

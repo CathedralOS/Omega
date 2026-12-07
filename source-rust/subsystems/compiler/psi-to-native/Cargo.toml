@@ -43,7 +43,7 @@ installation-conditions = { path = "verification/installation-admission/conditio
 encoded-body = { path = "representations/machine-code/encoded" }
 encoding-admission = { path = "representations/machine-code/encoding-admission" }
 published-object = { path = "representations/object-file/published" }
-placement = { package = "selected-form-encoding-to-resolved-layout", path = "pipeline/03_emit/12_selected-form-encoding-to-resolved-layout" }
+placement = { package = "selected-form-encoding-to-resolved-layout", path = "pipeline/03_emit/15_objects-to-image/encoding-and-layout" }
 calling-conventions = { path = "targets/calling-conventions" }
 boundary-applications = { path = "representations/operation-evidence/boundary-applications" }
 diagnostics = { path = "../../../foundation/diagnostics" }
@@ -71,7 +71,7 @@ isa-aarch64 = { path = "targets/isa-aarch64" }
 isa-x86_64 = { path = "targets/isa-x86_64" }
 instruction-selection = { package = "target-operations-to-selected-instructions", path = "pipeline/01_select/04_abstract-operations-to-selected-instructions/instruction-selection", features = ["test-support"] }
 native-compiler = { path = ".", features = ["test-support"] }
-placement = { package = "selected-form-encoding-to-resolved-layout", path = "pipeline/03_emit/12_selected-form-encoding-to-resolved-layout", features = ["test-support"] }
+placement = { package = "selected-form-encoding-to-resolved-layout", path = "pipeline/03_emit/15_objects-to-image/encoding-and-layout", features = ["test-support"] }
 provider-realization = { package = "admitted-native-inputs-to-target-bound-program", path = "pipeline/00_admit/01_admitted-native-inputs-to-target-bound-program", features = ["test-support"] }
 target-lowering = { package = "abstract-operations-to-target-operations", path = "pipeline/01_select/04_abstract-operations-to-selected-instructions/target-lowering", features = ["test-support"] }
 native-object = { path = "representations/object-file" }
