@@ -583,6 +583,18 @@ public machine enc_str_q(rt: u32, rn: u32, byte_off: u32) -> u32 terminates? {
     let scaled: u32 = (byte_off >> 4) & 4095;
     (base | ((scaled << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rt & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
+// LDR Dt, [Xn, #byte_off] (0xFD400000 | ((byte_off >> 3) << 10) | (rn << 5) | rt)
+public machine enc_ldr_d_uimm(rt: u32, rn: u32, byte_off: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 4248829952u32 as + |numeric_policy|::Wrapping; // 0xFD400000
+    let scaled: u32 = (byte_off >> 3) & 4095;
+    (base | ((scaled << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rt & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
+}
+// STR Dt, [Xn, #byte_off] (0xFD000000 | ((byte_off >> 3) << 10) | (rn << 5) | rt)
+public machine enc_str_d_uimm(rt: u32, rn: u32, byte_off: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 4244635648u32 as + |numeric_policy|::Wrapping; // 0xFD000000
+    let scaled: u32 = (byte_off >> 3) & 4095;
+    (base | ((scaled << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rt & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
+}
 public machine enc_dup_v4s(rd: u32, rn: u32) -> u32 terminates? {
     let base: u32 in |numeric_policy|::Wrapping = 1308888064u32 as + |numeric_policy|::Wrapping; // 0x4E040C00
     (base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
@@ -939,20 +951,24 @@ machine emit_parallel_copy_fp_a64(pc: @mutable A64ParCopy, out: @mutable |emit|:
     }
 }
 
-// Save/restore callee-saved x19..x28 at `[sp + cs_base + slot * 8]`.
+// Save/restore callee-saved x19..x28 and scalar FP d8..d15 at `[sp + cs_base + slot * 8]`.
 machine emit_callee_saved_a64(plan: @|ra|::RegAllocPlan, cs_base: u64, is_restore: bool, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
-    transition plan.callee_saved_count == 0 {
+    transition plan.callee_saved_count == 0 && plan.callee_saved_fp_count == 0 {
         true -> true,
-        _ -> match cs_base <= 16384 { true -> walk(plan, cs_base, is_restore, 0, 0, out), _ -> false }
+        _ -> match cs_base <= 16384 && plan.callee_saved_count <= 32 {
+            true -> (walk_gpr(plan, cs_base, is_restore, 0, 0, out)
+                && walk_fp(plan, cs_base + (plan.callee_saved_count as u64) * 8, is_restore, 0, 0, out)),
+            _ -> false
+        }
     }
-    machine walk(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    machine walk_gpr(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, out: @mutable |emit|::OutputBuffer) -> bool
     requires base <= 16384 terminates? {
         transition i < 10 && slot < 12 {
-            true -> step(plan, base, is_r, i, slot, out),
+            true -> step_gpr(plan, base, is_r, i, slot, out),
             _ -> true
         }
     }
-    machine step(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    machine step_gpr(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, out: @mutable |emit|::OutputBuffer) -> bool
     requires base <= 16384, i < 10, slot < 12 terminates? {
         let r: u8 = |ra|::callee_pool_reg(|ra|::ARCH_A64, i);
         let used: bool = r != |ra|::REG_NONE && (plan.callee_saved_mask & |ra|::bit_u32(r)) != 0;
@@ -962,7 +978,26 @@ machine emit_callee_saved_a64(plan: @|ra|::RegAllocPlan, cs_base: u64, is_restor
             _ -> true
         };
         let ns: u64 = match used { true -> (slot + 1), _ -> slot };
-        transition ok { true -> walk(plan, base, is_r, i + 1, ns, out), _ -> false }
+        transition ok { true -> walk_gpr(plan, base, is_r, i + 1, ns, out), _ -> false }
+    }
+    machine walk_fp(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    requires base <= 16640 terminates? {
+        transition i < 8 && slot < 8 {
+            true -> step_fp(plan, base, is_r, i, slot, out),
+            _ -> true
+        }
+    }
+    machine step_fp(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    requires base <= 16640, i < 8, slot < 8 terminates? {
+        let r: u8 = |ra|::fp_callee_pool_reg(|ra|::ARCH_A64, i);
+        let used: bool = r != |ra|::REG_NONE && (plan.callee_saved_fp_mask & |ra|::bit_u32(r)) != 0;
+        let off: u32 = (base + slot * 8) as u32;
+        let ok: bool = match used {
+            true -> emit_word(out, match is_r { true -> enc_ldr_d_uimm(r as u32, REG_SP, off), _ -> enc_str_d_uimm(r as u32, REG_SP, off) }),
+            _ -> true
+        };
+        let ns: u64 = match used { true -> (slot + 1), _ -> slot };
+        transition ok { true -> walk_fp(plan, base, is_r, i + 1, ns, out), _ -> false }
     }
 }
 
@@ -2642,7 +2677,8 @@ public machine emit_arm64_with_ready_plan(
         let did: u64 = ir.decl_id;
         let _rec: bool = record_decl(out, did, start_off);
         let cs_base: u64 = (ir.place_count + ir.val_count) * 8;
-        let raw_frame: u64 = cs_base + (plan.callee_saved_count as u64) * 8 + 16;
+        let total_cs: u64 = (plan.callee_saved_count as u64) + (plan.callee_saved_fp_count as u64);
+        let raw_frame: u64 = cs_base + total_cs * 8 + 16;
         let frame_bytes: u64 = |fir|::align_up(raw_frame, 16);
         let ok_pro: bool = match plan.is_leaf_frameless != 0 {
             true -> setup_params(ir, plan, out),
@@ -2851,11 +2887,12 @@ public machine emit_arm64_append_debug(
         mutable plan: |ra|::RegAllocPlan;
         |ra|::plan_regalloc(prog, ir, |ra|::ARCH_A64, false, @mutable plan);
         let cs_base: u64 = (ir.place_count + ir.val_count) * 8;
-        let raw_frame: u64 = cs_base + (plan.callee_saved_count as u64) * 8 + 16;
+        let total_cs: u64 = (plan.callee_saved_count as u64) + (plan.callee_saved_fp_count as u64);
+        let raw_frame: u64 = cs_base + total_cs * 8 + 16;
         let frame_bytes: u64 = |fir|::align_up(raw_frame, 16);
         let is_leaf: u8 = plan.is_leaf_frameless;
         let sub_sz: u16 = match frame_bytes <= 4095 { true -> 4, _ -> 20 };
-        let prol_sz: u16 = match is_leaf != 0 { true -> 0, _ -> (8 + sub_sz + (plan.callee_saved_count as u16) * 4) };
+        let prol_sz: u16 = match is_leaf != 0 { true -> 0, _ -> (8 + sub_sz + (total_cs as u16) * 4) };
         let alloc_sz: u32 = match is_leaf != 0 { true -> 0, _ -> ((frame_bytes & 4294967295) as u32) };
         let freg: u8 = match is_leaf != 0 { true -> |ud|::FRAME_REG_NONE, _ -> |ud|::FRAME_REG_A64_FP };
         let ok_u: bool = |ud|::record_unwind_fn(
