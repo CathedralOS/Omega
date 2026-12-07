@@ -250,3 +250,38 @@ def deployments():
         wire, roots, bstart = pkg_build_case(body, extra_units=eu, extra_paths=ep,
                                              left_uses=lu, app_uses=au, app_extra=ae)
         yield name, wire, roots, b'\0' + struct.pack('<II', 2, bstart)
+
+    # File-selected core numeric_policy domains (|numeric_policy|::Wrapping and
+    # |numeric_policy|::Trapping) resolve only to core/numeric/numeric_policy.omg.
+    policy_core = b'public domain<T> T::Wrapping; public domain<T> T::Trapping;'
+    policy_entry = (
+        b'use {left}/one.omg; use {right}/two.omg; '
+        b'use {omega}/language/core/numeric/numeric_policy.omg; '
+        b'public machine entry_start()->u8 { '
+        b'let a: u64 in |numeric_policy|::Wrapping = (|one|::one() as u64) as + |numeric_policy|::Wrapping; '
+        b'let b: u64 = ((a + 1) - 1) as - |numeric_policy|::Wrapping; '
+        b'transition b == 42 { true -> |two|::two(42), _ -> |two|::two(0) } }'
+    )
+    units_ok = [(0, policy_entry), (1, b'public machine one()->u8 {42}'),
+                (2, b'public machine two(value:u8)->u8 {value}'), (3, policy_core)]
+    files_ok = [(0, 'build.omg', prelude + left + right + b'}'),
+                (1, 'build.omg', b'machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:"left"};}'),
+                (2, 'build.omg', b'machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:"right"};}'),
+                (3, 'defaults/build.omg', default)]
+    wire, _, _, _ = encode(PACKAGES, EDGES, units_ok, 0, b'entry_start',
+                           paths=['main.omg', 'one.omg', 'two.omg', 'numeric/numeric_policy.omg'],
+                           build_sources=files_ok, build_entries=[(i, i) for i in range(len(PACKAGES))])
+    yield 'file-selected-numeric-policy-wrapping', wire, ROOTS, 42
+
+    bad_policy_entry = (
+        b'use {left}/one.omg; use {right}/two.omg; '
+        b'public machine entry_start()->u8 { '
+        b'let b: u64 = (((|one|::one() as u64) as + |one|::Wrapping) as - |one|::Wrapping); '
+        b'transition b == 42 { true -> |two|::two(42), _ -> |two|::two(0) } }'
+    )
+    units_bad = [(0, bad_policy_entry), (1, b'public machine one()->u8 {42}'),
+                 (2, b'public machine two(value:u8)->u8 {value}')]
+    wire, _, _, rows = encode(PACKAGES, EDGES, units_bad, 0, b'entry_start',
+                              paths=['main.omg', 'one.omg', 'two.omg'],
+                              build_sources=files_ok, build_entries=[(i, i) for i in range(len(PACKAGES))])
+    yield 'non-core-numeric-policy-refused', wire, ROOTS, b'\0' + struct.pack('<II', 2, rows[0][1] + bad_policy_entry.rindex(b'|one|::Wrapping'))
