@@ -14,6 +14,5 @@ Use the [sample loop](AGENTS.md#the-sample-loop) for a repair. Find Rust owners 
 
 - **SELFHOST-SAMPLE-VERDICTS.** Close the remaining source-checking disagreements between the Omega-written compiler and the Rust sample gate (baseline [audit #8468](https://github.com/CathedralOS/Omega/pull/8468)), verifying each valid partner and its negative rejection reason:
   - Form contract arithmetic from independent guards in either written order (`10u16 / v > 0 && v != 0` alongside `v != 0 && 10u16 / v > 0`), keeping a rejection control for circular or missing evidence.
-  - Preserve input paths containing spaces in [cli_live.omg](source/application/cli_live.omg) by reading [indexed process arguments](source/library/system/arguments.omg) instead of splitting a reconstructed command line.
 
 - **PACKAGES-UPDATE-TIMEOUT.** Fix why `packages update` exceeds the 1,800-second timeout on [pump_network_operating_point](samples/programs/scientific/pump_network_operating_point), then pass its full Linux x86-64 gate against its frozen cases.
