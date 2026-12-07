@@ -445,11 +445,22 @@ impl DescriptorSlotKind {
         place: PlaceId,
         structural_type: StructuralTypeId,
     ) -> bool {
+        let erased_lifetime_aggregate = self == Self::BorrowedStorage
+            && find_structural_type(types, structural_type).is_some_and(|declaration| {
+                declaration.has_erased_lifetimes
+                    && matches!(
+                        declaration.shape,
+                        StructuralTypeShape::Record { .. }
+                            | StructuralTypeShape::Sum { .. }
+                            | StructuralTypeShape::Mixed { .. }
+                    )
+            });
         self.owned_inventory(types, place, structural_type)
             .is_some_and(|inventory| {
-                !inventory
-                    .into_observations()
-                    .any(|slot| slot.path.is_empty())
+                erased_lifetime_aggregate
+                    || !inventory
+                        .into_observations()
+                        .any(|slot| slot.path.is_empty())
             })
     }
 
@@ -1343,11 +1354,22 @@ impl DescriptorSlotKind {
         place: PlaceId,
         structural_type: StructuralTypeId,
     ) -> bool {
+        let erased_lifetime_aggregate = self == Self::BorrowedStorage
+            && types.find(structural_type).is_some_and(|declaration| {
+                declaration.has_erased_lifetimes
+                    && matches!(
+                        declaration.shape,
+                        StructuralTypeShape::Record { .. }
+                            | StructuralTypeShape::Sum { .. }
+                            | StructuralTypeShape::Mixed { .. }
+                    )
+            });
         self.owned_inventory_indexed(types, place, structural_type)
             .is_some_and(|inventory| {
-                !inventory
-                    .into_observations()
-                    .any(|slot| slot.path.is_empty())
+                erased_lifetime_aggregate
+                    || !inventory
+                        .into_observations()
+                        .any(|slot| slot.path.is_empty())
             })
     }
 

@@ -43,6 +43,30 @@ impl FlowAdapter<'_> {
         {
             self.record_case_constructor(position, *result_case, result?)?;
         }
+        // A locally constructed record or sum with erased lifetimes carries no
+        // hidden outer borrow beyond its runtime fields (copied into child
+        // slots below). Originate the outer retainer slot as `Empty`, matching
+        // `EstablishZeroedStructural`.
+        if matches!(
+            operation.kind,
+            OperationKind::EstablishRecord { .. }
+                | OperationKind::EstablishScalarCase { .. }
+                | OperationKind::EstablishStructuralCase { .. }
+        ) && self.slot_kind == DescriptorSlotKind::BorrowedStorage
+            && let Some(result) = result
+            && self
+                .zeroed_cases
+                .types()
+                .find(result.structural_type)
+                .is_some_and(|declaration| {
+                    declaration.has_erased_lifetimes && !declaration.shape.is_borrowed_descriptor()
+                })
+        {
+            self.graph.originations.entry(position).or_default().push((
+                DescriptorLocation::whole(result.place),
+                DescriptorCallOrigin::Empty,
+            ));
+        }
 
         match &operation.kind {
             OperationKind::DecomposeStructuralValue { subject } => {

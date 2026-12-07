@@ -346,3 +346,63 @@ machine entry() crashes? Trap {
         .expect_err("buf is still exclusively borrowed by slice across fill_all");
     assert!(refusal.contains("ChangeWhileBorrowed"), "{refusal}");
 }
+
+#[test]
+fn a_mutable_slice_of_lifetime_bearing_elements_keeps_its_descriptor_across_element_calls() {
+    let program = r#"
+data Item<'a> {
+    tag: u8;
+}
+
+machine set_tag<'a>(item: @mutable Item<'a>, next: u8) {
+    item.tag = next;
+}
+
+machine update_all<'a>(items: @mutable [Item<'a>], tag_bytes: @'a [u8]) {
+    let total: u64 = items.length;
+    transition { _ -> walk(items, tag_bytes, 0u64, total) }
+    machine walk(items: @mutable [Item<'a>], tag_bytes: @'a [u8], pos: u64, remaining: u64)
+        terminates by remaining
+    {
+        transition remaining > 0u64 && pos < items.length && pos < tag_bytes.length {
+            true -> step(items, tag_bytes, pos, remaining),
+            false -> done()
+        }
+    }
+    machine step(items: @mutable [Item<'a>], tag_bytes: @'a [u8], pos: u64, remaining: u64)
+        requires remaining > 0u64 && pos < items.length && pos < tag_bytes.length
+        terminates by remaining
+    {
+        set_tag(@mutable items[pos], tag_bytes[pos]);
+        transition { _ -> walk(items, tag_bytes, pos + 1u64, remaining - 1u64) }
+    }
+    machine done() {}
+}
+
+machine entry() crashes? Trap {
+    let tags: [u8; 2] = [7u8, 9u8];
+    mutable items: [Item; 2] = [Item { tag: 1u8 }, Item { tag: 2u8 }];
+    let view: @mutable [Item] = @mutable items[0..2];
+    let tag_view: @[u8] = @tags[0..2];
+    update_all(view, tag_view);
+    MID_WRITE
+    set_tag(@mutable view[0u64], tag_view[1u64]);
+    transition items[0].tag == 9u8 && items[1].tag == 9u8 {
+        true -> ok(),
+        _ -> bad()
+    }
+    machine ok() {}
+    machine bad() crashes? Trap { crash Trap; }
+}"#;
+    let positive = program.replace("MID_WRITE", "");
+    assert_eq!(
+        crate::tests::stored_references::run(&positive),
+        Ok(terminal_interpreter::TerminalExecutionStatus::Complete(
+            terminal_interpreter::TerminalExecutionResult::Unit
+        ))
+    );
+    let negative = program.replace("MID_WRITE", "items[0].tag = 55u8;");
+    let refusal = crate::tests::stored_references::run(&negative)
+        .expect_err("items is still exclusively borrowed by view across update_all");
+    assert!(refusal.contains("ChangeWhileBorrowed"), "{refusal}");
+}

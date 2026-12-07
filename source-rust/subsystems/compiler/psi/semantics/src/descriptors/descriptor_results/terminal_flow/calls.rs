@@ -382,7 +382,12 @@ impl FlowAdapter<'_> {
                 result,
                 selector,
             )?;
-            if call.arguments.iter().any(Option::is_none) {
+            // Replay (`states.rs`) and invocation flow (`flow_preparation.rs`)
+            // apply the callee summary whenever every argument has a contents
+            // query, including runtime-indexed borrows like `@mutable view[i]`.
+            // Fall back to opaque call occupancy only when an argument lacks a
+            // contents query.
+            if call.argument_contents.iter().any(Option::is_none) {
                 self.mark_opaque_call_occupancy(
                     step,
                     position,
@@ -812,37 +817,61 @@ impl FlowAdapter<'_> {
             if actual.access == StructuralAccess::SharedBorrow {
                 continue;
             }
-            // A borrowed view formal (`@mutable [T]`) lends only the elements
-            // behind the view, not the caller's view descriptor slot itself
+            let root_type = *self.graph.place_types.get(&actual.place)?;
+            let is_borrowed_view_shape = |ty: StructuralTypeId| {
+                indexed.find(ty).is_some_and(|decl| {
+                    matches!(
+                        decl.shape,
+                        StructuralTypeShape::ByteSequence(
+                            terminal_psi::ByteSequenceCarrier::BorrowedView { access: None }
+                                | terminal_psi::ByteSequenceCarrier::BoundedView {
+                                    access: None,
+                                    ..
+                                }
+                        ) | StructuralTypeShape::ElementView { access: None, .. }
+                    )
+                })
+            };
+            let indexes_behind_view =
+                actual.path.iter().enumerate().any(|(path_index, segment)| {
+                    matches!(
+                        segment,
+                        terminal_psi::StructuralPathSegment::RuntimeIndex { .. }
+                            | terminal_psi::StructuralPathSegment::FixedIndex(_)
+                    ) && crate::runtime_structural_path_tip(
+                        indexed,
+                        root_type,
+                        &actual.path[..path_index],
+                    )
+                    .is_some_and(|prefix| {
+                        matches!(
+                            prefix.shape,
+                            StructuralTypeShape::ElementView { .. }
+                                | StructuralTypeShape::ByteSequence(_)
+                        )
+                    })
+                });
+            // A borrowed view formal (`@mutable [T]`) or an element borrowed
+            // behind a view (`@mutable view[i]`) lends only the elements
+            // behind the view, never the caller's view descriptor slot itself
             // (matching `DescriptorSlotKind::writable_inventory_indexed`).
             // Writes to descriptors inside those elements are already recorded
             // by `may_write_indirect_contents_indexed` above.
             if actual.access != StructuralAccess::Owned
-                && self.slot_kind.tracks_views()
-                && formals.get(index).is_some_and(|formal| {
-                    formal.access == actual.access
-                        && indexed.find(formal.structural_type).is_some_and(|ty| {
-                            matches!(
-                                ty.shape,
-                                StructuralTypeShape::ByteSequence(
-                                    terminal_psi::ByteSequenceCarrier::BorrowedView {
-                                        access: None
-                                    } | terminal_psi::ByteSequenceCarrier::BoundedView {
-                                        access: None,
-                                        ..
-                                    }
-                                ) | StructuralTypeShape::ElementView { access: None, .. }
-                            )
-                        })
-                })
+                && (indexes_behind_view
+                    || (self.slot_kind.tracks_views()
+                        && (is_borrowed_view_shape(root_type)
+                            || (actual.path.is_empty()
+                                && formals.get(index).is_some_and(|formal| {
+                                    formal.access == actual.access
+                                        && is_borrowed_view_shape(formal.structural_type)
+                                })))))
             {
                 continue;
             }
-            let slots = self.slot_kind.slots_indexed(
-                indexed,
-                actual.place,
-                *self.graph.place_types.get(&actual.place)?,
-            )?;
+            let slots = self
+                .slot_kind
+                .slots_indexed(indexed, actual.place, root_type)?;
             // A borrowed argument reaches only storage at or below its own
             // path. When that path has no exact location, such as an
             // element at a runtime index, its longest located prefix still

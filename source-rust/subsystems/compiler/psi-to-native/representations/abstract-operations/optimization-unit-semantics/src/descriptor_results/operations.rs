@@ -1080,6 +1080,19 @@ where
         fields: &[terminal_psi::RecordFieldInitializer],
         step: &mut DescriptorFlowStep,
     ) -> Option<()> {
+        if self.slot_kind == kernel::DescriptorSlotKind::BorrowedStorage
+            && self
+                .type_index
+                .find(result.structural_type)
+                .is_some_and(|declaration| {
+                    declaration.has_erased_lifetimes && !declaration.shape.is_borrowed_descriptor()
+                })
+        {
+            self.graph.originations.entry(position).or_default().push((
+                DescriptorLocation::whole(result.place),
+                kernel::DescriptorCallOrigin::Empty,
+            ));
+        }
         if let O::EstablishCase { result_case, .. } = operation {
             let shape = &self
                 .types
