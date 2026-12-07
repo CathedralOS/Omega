@@ -2369,7 +2369,14 @@ machine parse_machine_decl(st: @mutable CompilerState) terminates? {
     emit_u8(st, OP_RET);
 }
 
-machine set_machine_defined(st: @mutable CompilerState, idx: u64, addr: u64, nparams: u64)
+machine set_machine_defined(st: @mutable CompilerState, idx: u64, addr: u64, nparams: u64) {
+    transition idx < MAX_MACHINES {
+        true -> set_machine_defined_ok(st, idx, addr, nparams),
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+}
+
+machine set_machine_defined_ok(st: @mutable CompilerState, idx: u64, addr: u64, nparams: u64)
 requires idx < MAX_MACHINES
 {
     st.m_addr[idx] = addr;
