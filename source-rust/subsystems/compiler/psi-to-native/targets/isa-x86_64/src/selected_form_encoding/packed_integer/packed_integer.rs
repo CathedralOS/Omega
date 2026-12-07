@@ -8,7 +8,6 @@ use super::{
 use selected_instructions::PackedShuffleFastPattern as Fast;
 use x86_64_encoding::packed_integer::Instruction as Insn;
 
-mod avx2_dot;
 mod avx2_vector256;
 mod planar_u8;
 mod width_changes;
@@ -2133,16 +2132,6 @@ pub(super) fn encode(
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    if matches!(
-        kind,
-        Kind::PackedDot1F32x8
-            | Kind::PackedDot1F32x64
-            | Kind::PackedDot4F32x1024x2048
-            | Kind::PackedStepUpF32x64
-            | Kind::PackedSincDot2F32x8
-    ) {
-        return avx2_dot::encode(physical, kind, alternative, operands);
-    }
     if avx2_vector256::handles(kind) {
         return avx2_vector256::encode(physical, kind, alternative, operands);
     }
@@ -2158,16 +2147,6 @@ pub(super) fn validate(
     operands: &[RegisterViewId],
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    if matches!(
-        kind,
-        Kind::PackedDot1F32x8
-            | Kind::PackedDot1F32x64
-            | Kind::PackedDot4F32x1024x2048
-            | Kind::PackedStepUpF32x64
-            | Kind::PackedSincDot2F32x8
-    ) {
-        return avx2_dot::validate(physical, kind, alternative, operands, bytes);
-    }
     if avx2_vector256::handles(kind) {
         return avx2_vector256::validate(physical, kind, alternative, operands, bytes);
     }

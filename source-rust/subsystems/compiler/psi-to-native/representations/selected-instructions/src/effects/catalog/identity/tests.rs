@@ -219,9 +219,6 @@ fn keys() -> SelectedConstraintKeys {
             packed_deinterleave4_u8x16_mem_to_regs: Some(instruction(1036)),
             packed_interleave4_u8x16_regs_to_mem: Some(instruction(1037)),
             packed_interleave4_u8x8_regs_to_mem: Some(instruction(1038)),
-            packed_dot1_f32x8: Some(instruction(1039)),
-            packed_dot1_f32x64: Some(instruction(1040)),
-            packed_dot4_f32x1024x2048: Some(instruction(1041)),
             scalar_float_binary_reg: Some(instruction(1042)),
             scalar_float_unary_reg: Some(instruction(1043)),
             scalar_float_compare_reg: Some(instruction(1044)),
@@ -235,8 +232,6 @@ fn keys() -> SelectedConstraintKeys {
             packed_mul_f32x8_reg: Some(instruction(1052)),
             packed_fma_f32x8_reg: Some(instruction(1053)),
             packed_hsum_f32x8_to_f32_reg: Some(instruction(1054)),
-            packed_stepup_f32x64: Some(instruction(1055)),
-            packed_sincdot2_f32x8: Some(instruction(1056)),
             packed_sub_u8x16: Some(instruction(1100)),
             packed_min_u8x16: Some(instruction(1101)),
             packed_max_u8x16: Some(instruction(1102)),
@@ -950,7 +945,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 337] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 332] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1187,9 +1182,6 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 337] = [
         MachineAlternativeFamily::PackedInterleave4U8x8RegsToMem,
         399,
     ),
-    (MachineAlternativeFamily::PackedDot1F32x8, 400),
-    (MachineAlternativeFamily::PackedDot1F32x64, 401),
-    (MachineAlternativeFamily::PackedDot4F32x1024x2048, 402),
     (MachineAlternativeFamily::ScalarFloatBinaryReg, 403),
     (MachineAlternativeFamily::ScalarFloatUnaryReg, 404),
     (MachineAlternativeFamily::ScalarFloatCompareReg, 405),
@@ -1203,8 +1195,6 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 337] = [
     (MachineAlternativeFamily::PackedMulF32x8Reg, 413),
     (MachineAlternativeFamily::PackedFmaF32x8Reg, 414),
     (MachineAlternativeFamily::PackedHsumF32x8ToF32Reg, 415),
-    (MachineAlternativeFamily::PackedStepUpF32x64, 416),
-    (MachineAlternativeFamily::PackedSincDot2F32x8, 417),
     (MachineAlternativeFamily::PackedToGpr64, 418),
     (MachineAlternativeFamily::PackedHighToGpr64, 460),
     (MachineAlternativeFamily::Float64ToVector128, 427),

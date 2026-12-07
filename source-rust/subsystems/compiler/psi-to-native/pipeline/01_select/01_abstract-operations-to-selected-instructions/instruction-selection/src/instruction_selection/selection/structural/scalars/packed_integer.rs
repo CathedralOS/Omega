@@ -704,24 +704,6 @@ pub(crate) fn emit(
                         .ok_or_else(invalid)?,
                     (16, 16),
                 ),
-                semantic_vocabulary::PackedFloatBinaryOperation::Dot1F32x8 => (
-                    SelectedInstructionKind::PackedDot1F32x8,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_dot1_f32x8
-                        .ok_or_else(invalid)?,
-                    (32, 32),
-                ),
-                semantic_vocabulary::PackedFloatBinaryOperation::StepUpF32x64 => (
-                    SelectedInstructionKind::PackedStepUpF32x64,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_stepup_f32x64
-                        .ok_or_else(invalid)?,
-                    (260, 8),
-                ),
                 semantic_vocabulary::PackedFloatBinaryOperation::AddF32x8
                 | semantic_vocabulary::PackedFloatBinaryOperation::SubF32x8
                 | semantic_vocabulary::PackedFloatBinaryOperation::MulF32x8 => {
@@ -758,33 +740,6 @@ pub(crate) fn emit(
                         .packed_fma_f32x4
                         .ok_or_else(invalid)?,
                     vec![(a, 16), (b, 16), (c, 16)],
-                ),
-                semantic_vocabulary::PackedFloatTernaryOperation::Dot1F32x64 => (
-                    SelectedInstructionKind::PackedDot1F32x64,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_dot1_f32x64
-                        .ok_or_else(invalid)?,
-                    vec![(a, 256), (b, 512), (c, 8)],
-                ),
-                semantic_vocabulary::PackedFloatTernaryOperation::Dot4F32x1024x2048 => (
-                    SelectedInstructionKind::PackedDot4F32x1024x2048,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_dot4_f32x1024x2048
-                        .ok_or_else(invalid)?,
-                    vec![(a, 4096), (b, 8192), (c, 16)],
-                ),
-                semantic_vocabulary::PackedFloatTernaryOperation::SincDot2F32x8 => (
-                    SelectedInstructionKind::PackedSincDot2F32x8,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_sincdot2_f32x8
-                        .ok_or_else(invalid)?,
-                    vec![(a, 16384), (b, 8224), (c, 8)],
                 ),
                 semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x8 => {
                     unreachable!("handled by emit_f32x8")
@@ -983,11 +938,7 @@ pub(crate) fn emit(
     operands.push(destination);
     let scratch_count = match kind {
         SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. }
-        | SelectedInstructionKind::PackedMovemaskU8x16
-        | SelectedInstructionKind::PackedDot1F32x64 => 1,
-        SelectedInstructionKind::PackedSincDot2F32x8 => 2,
-        SelectedInstructionKind::PackedDot4F32x1024x2048 => 3,
-        SelectedInstructionKind::PackedStepUpF32x64 => 4,
+        | SelectedInstructionKind::PackedMovemaskU8x16 => 1,
         _ => 0,
     };
     for _ in 0..scratch_count {

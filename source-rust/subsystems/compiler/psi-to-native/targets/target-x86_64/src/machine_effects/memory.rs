@@ -56,11 +56,6 @@ macro_rules! declared_semantics {
             | Semantic::PackedSubF32x4
             | Semantic::PackedMulF32x4
             | Semantic::PackedFmaF32x4
-            | Semantic::PackedDot1F32x8
-            | Semantic::PackedDot1F32x64
-            | Semantic::PackedDot4F32x1024x2048
-            | Semantic::PackedStepUpF32x64
-            | Semantic::PackedSincDot2F32x8
             | Semantic::PackedAbsDiffI16x8
             | Semantic::PackedMulHighRoundScaleI16x8
             | Semantic::PackedMulI16x8
@@ -234,18 +229,6 @@ pub(super) fn declaration(
                 crate::encoder_resolved(15, Some(22))
             },
         ),
-        Semantic::PackedDot1F32x8 => (
-            MachineMemoryEffect::PackedBinary16BytesV1,
-            MachineTrapBehavior::MayArchitecturalFaultV1,
-            vec![0, 1, 2],
-            vec![],
-            MachineEncodedMemoryEffect::PackedBinary16BytesV1 {
-                left_pointer_operand: 0,
-                right_pointer_operand: 1,
-                destination_pointer_operand: 2,
-            },
-            crate::encoder_resolved(34, Some(52)),
-        ),
         Semantic::PackedFmaF32x4 => (
             MachineMemoryEffect::PackedTernary16BytesV1,
             MachineTrapBehavior::MayArchitecturalFaultV1,
@@ -258,57 +241,6 @@ pub(super) fn declaration(
                 destination_pointer_operand: 3,
             },
             crate::encoder_resolved(21, Some(30)),
-        ),
-        Semantic::PackedDot1F32x64 => (
-            MachineMemoryEffect::PackedTernary16BytesV1,
-            MachineTrapBehavior::MayArchitecturalFaultV1,
-            vec![0, 1, 2, 3],
-            vec![4],
-            MachineEncodedMemoryEffect::PackedTernary16BytesV1 {
-                a_pointer_operand: 0,
-                b_pointer_operand: 1,
-                c_pointer_operand: 2,
-                destination_pointer_operand: 3,
-            },
-            crate::encoder_resolved(180, Some(300)),
-        ),
-        Semantic::PackedDot4F32x1024x2048 => (
-            MachineMemoryEffect::PackedTernary16BytesV1,
-            MachineTrapBehavior::MayArchitecturalFaultV1,
-            vec![0, 1, 2, 3],
-            vec![4, 5, 6],
-            MachineEncodedMemoryEffect::PackedTernary16BytesV1 {
-                a_pointer_operand: 0,
-                b_pointer_operand: 1,
-                c_pointer_operand: 2,
-                destination_pointer_operand: 3,
-            },
-            crate::encoder_resolved(240, Some(420)),
-        ),
-        Semantic::PackedStepUpF32x64 => (
-            MachineMemoryEffect::PackedBinary16BytesV1,
-            MachineTrapBehavior::MayArchitecturalFaultV1,
-            vec![0, 1, 2],
-            vec![3, 4, 5, 6],
-            MachineEncodedMemoryEffect::PackedBinary16BytesV1 {
-                left_pointer_operand: 0,
-                right_pointer_operand: 1,
-                destination_pointer_operand: 2,
-            },
-            crate::encoder_resolved(300, Some(680)),
-        ),
-        Semantic::PackedSincDot2F32x8 => (
-            MachineMemoryEffect::PackedTernary16BytesV1,
-            MachineTrapBehavior::MayArchitecturalFaultV1,
-            vec![0, 1, 2, 3],
-            vec![4, 5],
-            MachineEncodedMemoryEffect::PackedTernary16BytesV1 {
-                a_pointer_operand: 0,
-                b_pointer_operand: 1,
-                c_pointer_operand: 2,
-                destination_pointer_operand: 3,
-            },
-            crate::encoder_resolved(140, Some(240)),
         ),
         Semantic::PackedShuffleI16x8 => (
             MachineMemoryEffect::PackedBinary16BytesV1,

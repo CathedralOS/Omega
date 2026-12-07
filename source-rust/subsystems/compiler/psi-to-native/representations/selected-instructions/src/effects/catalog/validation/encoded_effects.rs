@@ -281,8 +281,6 @@ pub(super) fn validate_encoded_effects(
             | MachineSemanticKind::PackedAddF32x4
             | MachineSemanticKind::PackedSubF32x4
             | MachineSemanticKind::PackedMulF32x4
-            | MachineSemanticKind::PackedDot1F32x8
-            | MachineSemanticKind::PackedStepUpF32x64
             | MachineSemanticKind::PackedAbsDiffI16x8
             | MachineSemanticKind::PackedMulI16x8
             | MachineSemanticKind::PackedTblU8x16
@@ -323,21 +321,16 @@ pub(super) fn validate_encoded_effects(
     {
         return Err(());
     }
-    if matches!(
-        declaration.semantic,
-        MachineSemanticKind::PackedFmaF32x4
-            | MachineSemanticKind::PackedDot1F32x64
-            | MachineSemanticKind::PackedDot4F32x1024x2048
-            | MachineSemanticKind::PackedSincDot2F32x8
-    ) && (declaration.memory != crate::MachineMemoryEffect::PackedTernary16BytesV1
-        || !matches!(
-            encoded.memory,
-            MachineEncodedMemoryEffect::PackedTernary16BytesV1 { .. }
-        )
-        || declaration.call != crate::MachineCallEffect::NoneV1
-        || !constraint.implicit_uses.is_empty()
-        || !constraint.implicit_defs.is_empty()
-        || constraint.clobbers.is_empty())
+    if matches!(declaration.semantic, MachineSemanticKind::PackedFmaF32x4)
+        && (declaration.memory != crate::MachineMemoryEffect::PackedTernary16BytesV1
+            || !matches!(
+                encoded.memory,
+                MachineEncodedMemoryEffect::PackedTernary16BytesV1 { .. }
+            )
+            || declaration.call != crate::MachineCallEffect::NoneV1
+            || !constraint.implicit_uses.is_empty()
+            || !constraint.implicit_defs.is_empty()
+            || constraint.clobbers.is_empty())
     {
         return Err(());
     }

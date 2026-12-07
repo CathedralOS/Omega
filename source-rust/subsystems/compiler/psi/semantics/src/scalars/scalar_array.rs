@@ -270,7 +270,7 @@ pub fn packed_float_binary_operand_type<'types>(
     operation: semantic_vocabulary::PackedFloatBinaryOperation,
     role: PackedFloatRole,
 ) -> Option<ScalarType> {
-    use semantic_vocabulary::{IntegerSign, PackedFloatBinaryOperation::*};
+    use semantic_vocabulary::PackedFloatBinaryOperation::*;
     match (operation, role) {
         (
             AddF32x4 | SubF32x4 | MulF32x4 | DivF32x4,
@@ -284,19 +284,6 @@ pub fn packed_float_binary_operand_type<'types>(
             AddF32x8 | SubF32x8 | MulF32x8,
             PackedFloatRole::FirstInput | PackedFloatRole::SecondInput | PackedFloatRole::Result,
         ) => plain_f32_array_type(types, root, 8).map(ScalarType::IeeeFloat),
-        (Dot1F32x8, PackedFloatRole::FirstInput | PackedFloatRole::SecondInput) => {
-            plain_f32_array_type(types, root, 8).map(ScalarType::IeeeFloat)
-        }
-        (Dot1F32x8, PackedFloatRole::Result) => {
-            plain_f32_array_type(types, root, 1).map(ScalarType::IeeeFloat)
-        }
-        (StepUpF32x64, PackedFloatRole::FirstInput | PackedFloatRole::Result) => {
-            plain_f32_array_type(types, root, 65).map(ScalarType::IeeeFloat)
-        }
-        (StepUpF32x64, PackedFloatRole::SecondInput) => {
-            packed_array_lane_type(types, root, IntegerSign::Unsigned, 64, 1)
-                .map(ScalarType::Integer)
-        }
         (_, PackedFloatRole::ThirdInput) => None,
     }
 }
@@ -307,49 +294,10 @@ pub fn packed_float_ternary_operand_type<'types>(
     operation: semantic_vocabulary::PackedFloatTernaryOperation,
     role: PackedFloatRole,
 ) -> Option<ScalarType> {
-    use semantic_vocabulary::{IntegerSign, PackedFloatTernaryOperation::*};
+    use semantic_vocabulary::PackedFloatTernaryOperation::*;
     match (operation, role) {
         (FmaF32x4, _) => plain_f32_array_type(types, root, 4).map(ScalarType::IeeeFloat),
         (FmaF32x8, _) => plain_f32_array_type(types, root, 8).map(ScalarType::IeeeFloat),
-        (Dot1F32x64, PackedFloatRole::FirstInput) => {
-            plain_f32_array_type(types, root, 64).map(ScalarType::IeeeFloat)
-        }
-        (Dot1F32x64, PackedFloatRole::SecondInput) => {
-            plain_f32_array_type(types, root, 128).map(ScalarType::IeeeFloat)
-        }
-        (Dot1F32x64, PackedFloatRole::ThirdInput) => {
-            packed_array_lane_type(types, root, IntegerSign::Unsigned, 64, 1)
-                .map(ScalarType::Integer)
-        }
-        (Dot1F32x64, PackedFloatRole::Result) => {
-            plain_f32_array_type(types, root, 1).map(ScalarType::IeeeFloat)
-        }
-        (Dot4F32x1024x2048, PackedFloatRole::FirstInput) => {
-            plain_f32_array_type(types, root, 1024).map(ScalarType::IeeeFloat)
-        }
-        (Dot4F32x1024x2048, PackedFloatRole::SecondInput) => {
-            plain_f32_array_type(types, root, 2048).map(ScalarType::IeeeFloat)
-        }
-        (Dot4F32x1024x2048, PackedFloatRole::ThirdInput) => {
-            packed_array_lane_type(types, root, IntegerSign::Unsigned, 64, 2)
-                .map(ScalarType::Integer)
-        }
-        (Dot4F32x1024x2048, PackedFloatRole::Result) => {
-            plain_f32_array_type(types, root, 4).map(ScalarType::IeeeFloat)
-        }
-        (SincDot2F32x8, PackedFloatRole::FirstInput) => {
-            plain_f32_array_type(types, root, 4096).map(ScalarType::IeeeFloat)
-        }
-        (SincDot2F32x8, PackedFloatRole::SecondInput) => {
-            plain_f32_array_type(types, root, 2056).map(ScalarType::IeeeFloat)
-        }
-        (SincDot2F32x8, PackedFloatRole::ThirdInput) => {
-            packed_array_lane_type(types, root, IntegerSign::Unsigned, 64, 1)
-                .map(ScalarType::Integer)
-        }
-        (SincDot2F32x8, PackedFloatRole::Result) => {
-            plain_f32_array_type(types, root, 2).map(ScalarType::IeeeFloat)
-        }
     }
 }
 
