@@ -233,7 +233,7 @@ requires use_idx < |lex|::TOK_CAP terminates? {
             let k_uns: [u8; 10] = "unsafe.omg";
             let k_acc: [u8; 10] = "access.omg";
             let k_atm: [u8; 10] = "atomic.omg";
-            let ok_f: bool = saw_dot && nlen <= 256 && stem_s <= stem_e && |arena|::is_logical_filename(@norm[..], 0, nlen);
+            let ok_f: bool = !has_triv && saw_dot && nlen <= 256 && stem_s <= stem_e && |arena|::is_logical_filename(@norm[..], 0, nlen);
             let sk: u8 = match ok_f {
                 true -> match nlen >= 14 && nlen <= 256 && span_eq_lit(@norm[..], nlen - 14, 14, @k_fnd[..]) {
                     true -> 1,
@@ -308,8 +308,8 @@ requires use_idx < |lex|::TOK_CAP terminates? {
         let rel_l: u64 = match rel_e >= rel_s { true -> rel_e - rel_s, _ -> 0 };
         mutable norm: [u8; 256];
         let nr: NormUsePath = normalize_use_path(src, ts, rel_start_tok, last_tok, @mutable norm);
-        let raw_ok: bool = !nr.ok && rel_l >= 256 && |arena|::is_logical_filename(src, rel_s, rel_l);
-        let path_ok: bool = p_end >= p_start && (nr.ok || raw_ok);
+        let raw_ok: bool = !nr.ok && !nr.has_trivia && rel_l >= 256 && |arena|::is_logical_filename(src, rel_s, rel_l);
+        let path_ok: bool = p_end >= p_start && !nr.has_trivia && (nr.ok || raw_ok);
         let st_s: u64 = match nr.ok { true -> nr.stem_s, _ -> match rel_e >= 4 && rel_s <= rel_e - 4 && rel_e - 4 < 2000000000 && rel_e <= src.length { true -> filename_stem_start(src, rel_s, rel_e - 4), _ -> 0 } };
         let st_e: u64 = match nr.ok { true -> nr.stem_e, _ -> match rel_e >= 4 { true -> rel_e - 4, _ -> 0 } };
         transition path_ok && st_s <= st_e && st_e < 2000000000 && st_e <= src.length {

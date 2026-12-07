@@ -634,6 +634,12 @@ public machine sm_make(neg: u8, mag: u64) -> SmInt terminates? {
 }
 
 
+public machine const_inst_sm(ins: |fir|::Inst) -> SmInt terminates? {
+    let neg: u8 = match ins.arg0 != 0 { true -> 1, _ -> 0 };
+    sm_make(neg, ins.imm)
+}
+
+
 public machine sm_le(a: SmInt, b: SmInt) -> bool terminates? {
     transition {
         a.neg == 1 && b.neg == 0 -> true,
@@ -1712,12 +1718,14 @@ public machine decompose_add_const(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v
         let a_di: u64 = ir.vals[a].def_inst;
         let b_lit: bool = b_di > 0 && b_di < 1024 && ir.insts[b_di].op == |fir|::OP_CONST_INT;
         let a_lit: bool = a_di > 0 && a_di < 1024 && ir.insts[a_di].op == |fir|::OP_CONST_INT;
-        let b_const: bool = b_lit || (cs.val_known[b] == 1 && cs.val_lo_neg[b] == 0 && cs.val_hi_neg[b] == 0 && cs.val_lo[b] == cs.val_hi[b]);
-        let a_const: bool = a_lit || (cs.val_known[a] == 1 && cs.val_lo_neg[a] == 0 && cs.val_hi_neg[a] == 0 && cs.val_lo[a] == cs.val_hi[a]);
-        let bc: u64 = match b_lit && b_di < 1024 { true -> ir.insts[b_di].imm, _ -> cs.val_lo[b] };
-        let ac: u64 = match a_lit && a_di < 1024 { true -> ir.insts[a_di].imm, _ -> cs.val_lo[a] };
-        let nb: SmOpt = sm_add_checked(acc, SmInt { neg: 0, mag: bc });
-        let na: SmOpt = sm_add_checked(acc, SmInt { neg: 0, mag: ac });
+        let b_cs_c: bool = cs.val_known[b] == 1 && cs.val_lo_neg[b] == cs.val_hi_neg[b] && cs.val_lo[b] == cs.val_hi[b];
+        let a_cs_c: bool = cs.val_known[a] == 1 && cs.val_lo_neg[a] == cs.val_hi_neg[a] && cs.val_lo[a] == cs.val_hi[a];
+        let b_const: bool = b_lit || b_cs_c;
+        let a_const: bool = a_lit || a_cs_c;
+        let b_sm: SmInt = match b_lit && b_di < 1024 { true -> const_inst_sm(ir.insts[b_di]), _ -> sm_make(cs.val_lo_neg[b], cs.val_lo[b]) };
+        let a_sm: SmInt = match a_lit && a_di < 1024 { true -> const_inst_sm(ir.insts[a_di]), _ -> sm_make(cs.val_lo_neg[a], cs.val_lo[a]) };
+        let nb: SmOpt = sm_add_checked(acc, b_sm);
+        let na: SmOpt = sm_add_checked(acc, a_sm);
         transition {
             b_const && nb.ok -> walk(ir, cs, a, nb.val, depth + 1),
             a_const && na.ok -> walk(ir, cs, b, na.val, depth + 1),
@@ -1728,9 +1736,10 @@ public machine decompose_add_const(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v
     requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS, depth < 4 terminates? {
         let b_di: u64 = ir.vals[b].def_inst;
         let b_lit: bool = b_di > 0 && b_di < 1024 && ir.insts[b_di].op == |fir|::OP_CONST_INT;
-        let b_const: bool = b_lit || (cs.val_known[b] == 1 && cs.val_lo_neg[b] == 0 && cs.val_hi_neg[b] == 0 && cs.val_lo[b] == cs.val_hi[b]);
-        let bc: u64 = match b_lit && b_di < 1024 { true -> ir.insts[b_di].imm, _ -> cs.val_lo[b] };
-        let nb: SmOpt = sm_sub_checked(acc, SmInt { neg: 0, mag: bc });
+        let b_cs_c: bool = cs.val_known[b] == 1 && cs.val_lo_neg[b] == cs.val_hi_neg[b] && cs.val_lo[b] == cs.val_hi[b];
+        let b_const: bool = b_lit || b_cs_c;
+        let b_sm: SmInt = match b_lit && b_di < 1024 { true -> const_inst_sm(ir.insts[b_di]), _ -> sm_make(cs.val_lo_neg[b], cs.val_lo[b]) };
+        let nb: SmOpt = sm_sub_checked(acc, b_sm);
         transition b_const && nb.ok {
             true -> walk(ir, cs, a, nb.val, depth + 1),
             _ -> DecomposedOff { base: v, off: acc }
@@ -4150,19 +4159,19 @@ public machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs
             let b_ok: bool = cs.val_known[b] == 1 || b_rd;
             let la: SmInt = match cs.val_known[a] == 1 {
                 true -> SmInt { neg: cs.val_lo_neg[a], mag: cs.val_lo[a] },
-                _ -> match a_imm_c { true -> SmInt { neg: 0, mag: ir.insts[da].imm }, _ -> SmInt { neg: 0, mag: 0 } }
+                _ -> match a_imm_c { true -> const_inst_sm(ir.insts[da]), _ -> SmInt { neg: 0, mag: 0 } }
             };
             let ha: SmInt = match cs.val_known[a] == 1 {
                 true -> SmInt { neg: cs.val_hi_neg[a], mag: cs.val_hi[a] },
-                _ -> match a_imm_c { true -> SmInt { neg: 0, mag: ir.insts[da].imm }, _ -> SmInt { neg: 0, mag: 0 } }
+                _ -> match a_imm_c { true -> const_inst_sm(ir.insts[da]), _ -> SmInt { neg: 0, mag: 0 } }
             };
             let lb: SmInt = match cs.val_known[b] == 1 {
                 true -> SmInt { neg: cs.val_lo_neg[b], mag: cs.val_lo[b] },
-                _ -> match b_imm_c { true -> SmInt { neg: 0, mag: ir.insts[db].imm }, _ -> SmInt { neg: 0, mag: 0 } }
+                _ -> match b_imm_c { true -> const_inst_sm(ir.insts[db]), _ -> SmInt { neg: 0, mag: 0 } }
             };
             let hb: SmInt = match cs.val_known[b] == 1 {
                 true -> SmInt { neg: cs.val_hi_neg[b], mag: cs.val_hi[b] },
-                _ -> match b_imm_c { true -> SmInt { neg: 0, mag: ir.insts[db].imm }, _ -> SmInt { neg: 0, mag: 0 } }
+                _ -> match b_imm_c { true -> const_inst_sm(ir.insts[db]), _ -> SmInt { neg: 0, mag: 0 } }
             };
             let a_c: bool = (cs.val_known[a] == 1 && sm_eq(la, ha)) || a_imm_c;
             let b_c: bool = (cs.val_known[b] == 1 && sm_eq(lb, hb)) || b_imm_c;
@@ -4605,7 +4614,10 @@ public machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs
                 && ir.insts[di].arg0 > 0 && ir.insts[di].arg0 < 1024
                 && ir.insts[di].arg1 > 0 && ir.insts[di].arg1 < 1024;
             transition {
-                is_c && di < |fir|::MAX_INSTS -> set_v(v, SmInt { neg: 0, mag: ir.insts[di].imm }, SmInt { neg: 0, mag: ir.insts[di].imm }, cs),
+                is_c && di < |fir|::MAX_INSTS -> {
+                    let cv: SmInt = const_inst_sm(ir.insts[di]);
+                    set_v(v, cv, cv, cs);
+                },
                 is_rd && di < |fir|::MAX_INSTS && ir.insts[di].arg0 < 128 -> init_from_place(ir, v, ir.insts[di].arg0, 0, ty, cs),
                 is_frd && di < |fir|::MAX_INSTS && ir.insts[di].arg0 < 128 && ir.insts[di].arg1 < 128 -> init_from_place(ir, v, ir.insts[di].arg0, ir.insts[di].arg1, ty, cs),
                 is_sl && di < |fir|::MAX_INSTS && ir.insts[di].arg0 < 128 -> init_from_sl(v, ir.insts[di].arg0, ty, cs),
@@ -4650,7 +4662,7 @@ public machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs
                     true -> SmInt { neg: cs.val_hi_neg[x], mag: cs.val_hi[x] },
                     _ -> SmInt { neg: cs.val_lo_neg[x], mag: cs.val_lo[x] }
                 } },
-                xdi > 0 && xdi < 1024 && ir.insts[xdi].op == |fir|::OP_CONST_INT -> SmOpt { ok: true, val: SmInt { neg: 0, mag: ir.insts[xdi].imm } },
+                xdi > 0 && xdi < 1024 && ir.insts[xdi].op == |fir|::OP_CONST_INT -> SmOpt { ok: true, val: const_inst_sm(ir.insts[xdi]) },
                 xdi > 0 && xdi < 1024 && ir.insts[xdi].op == |fir|::OP_READ -> read_place_bound(ir, cs, ir.insts[xdi].arg0, is_hi),
                 _ -> SmOpt { ok: false, val: SmInt { neg: 0, mag: 0 } }
             }
@@ -4841,8 +4853,8 @@ public machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs
     requires x < 1024, y < 1024 terminates? {
         let y_di: u64 = ir.vals[y].def_inst;
         let x_di: u64 = ir.vals[x].def_inst;
-        let ly: u64 = match cs.val_known[y] == 1 { true -> cs.val_lo[y], _ -> match y_di > 0 && y_di < 1024 && ir.insts[y_di].op == |fir|::OP_CONST_INT { true -> ir.insts[y_di].imm, _ -> 0 } };
-        let lx: u64 = match cs.val_known[x] == 1 { true -> cs.val_lo[x], _ -> match x_di > 0 && x_di < 1024 && ir.insts[x_di].op == |fir|::OP_CONST_INT { true -> ir.insts[x_di].imm, _ -> 0 } };
+        let ly: u64 = match cs.val_known[y] == 1 { true -> cs.val_lo[y], _ -> match y_di > 0 && y_di < 1024 && ir.insts[y_di].op == |fir|::OP_CONST_INT && ir.insts[y_di].arg0 == 0 { true -> ir.insts[y_di].imm, _ -> 0 } };
+        let lx: u64 = match cs.val_known[x] == 1 { true -> cs.val_lo[x], _ -> match x_di > 0 && x_di < 1024 && ir.insts[x_di].op == |fir|::OP_CONST_INT && ir.insts[x_di].arg0 == 0 { true -> ir.insts[x_di].imm, _ -> 0 } };
         let bx: u64 = match ly <= bound { true -> bound - ly, _ -> bound };
         let by: u64 = match lx <= bound { true -> bound - lx, _ -> bound };
         set_le_hi(ir, x, SmInt { neg: 0, mag: bx }, cs);
@@ -4990,7 +5002,7 @@ public machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs
         transition {
             cs.val_known[k] == 1 && sm_eq(lo, hi) -> SmOpt { ok: true, val: lo },
             di > 0 && di < |fir|::MAX_INSTS && ir.insts[di].op == |fir|::OP_CONST_INT
-                -> SmOpt { ok: true, val: SmInt { neg: 0, mag: ir.insts[di].imm } },
+                -> SmOpt { ok: true, val: const_inst_sm(ir.insts[di]) },
             _ -> SmOpt { ok: false, val: SmInt { neg: 0, mag: 0 } }
         }
     }

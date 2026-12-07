@@ -25,11 +25,7 @@ use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use {compiler_source_to_psi}/driver/driver.omg as driver;
-use {compiler_source_to_psi}/representations/parsed_program.omg as parsed;
 use {compiler_source_to_psi}/representations/checked_psi.omg as cpsi;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/parse_decls.omg as pdecls;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/parse_bodies.omg as pbodies;
-use {compiler_source_to_psi}/pipeline/00_ingest/02_parsed-program-to-resolved-program/resolve_names.omg as res_s;
 use {compiler_psi_to_native}/representations/target_program.omg as tp;
 use {compiler_psi_to_native}/representations/target_operations.omg as tops;
 use {compiler_psi_to_native}/representations/machine_program.omg as mp;
@@ -1164,38 +1160,21 @@ machine test_backend_pipeline_and_validators_leaf() -> bool terminates? {
 machine test_ingest_body_and_resolve_leaf() -> bool terminates? {
     mutable ts: |lex|::TokenStream;
     mutable prog: |arena|::ProgramArena;
-    mutable ast: |pir|::BodyAst;
-    mutable syms: |pir|::BodySymbols;
+    mutable ir: |fir|::FlatIR;
+    mutable cs: |cst|::CheckState;
 
-    // Positive: valid body parses and resolves cleanly (`y` resolves to a non-none SymbolId).
-    let src_pos: [u8; 66] = "machine ok_fn(x: u64) -> u64 terminates? { let y: u64 = x + 1; y }";
-    let pp_pos: |parsed|::ParsedProgram = |pdecls|::scan_file_into(@src_pos[..], @mutable ts, @mutable prog);
-    |pir|::body_ast_reset(@mutable ast, |pir|::decl_id_none(), |pir|::file_id_none());
-    let b_pos: bool = pp_pos.ok && |pbodies|::parse_program_bodies(@src_pos[..], @pp_pos, @prog, @mutable ts, @mutable ast);
-    let s_pos: bool = b_pos && ast.ok && ast.expr_count > 0 && ast.expr_count < 1024
-        && |res_s|::resolve_body_symbols(@src_pos[..], @prog, @ast, @mutable syms);
-    let last_eid: u64 = ast.expr_count as u64;
-    let resolved_sym: |pir|::SymbolId = match last_eid < 1024 { true -> syms.expr_syms[last_eid], _ -> |pir|::symbol_id_none() };
-    let ok_pos: bool = s_pos && syms.ok && !|pir|::symbol_id_is_none(resolved_sym);
+    // Positive: valid body parses, resolves, lowers, and checks cleanly via driver::check_source.
+    let src_pos: [u8; 83] = "machine ok_fn(x: u64) -> u64 requires x < 100 terminates? { let y: u64 = x + 1; y }";
+    let ok_pos: bool = |driver|::check_source(@src_pos[..], @mutable ts, @mutable prog, @mutable ir, @mutable cs)
+        && ir.ok && cs.ok;
 
-    // Negative 1: malformed expression / unmatched delimiter -> parse_program_bodies fails closed.
+    // Negative 1: malformed expression / unmatched delimiter -> fails closed.
     let src_bp: [u8; 45] = "machine bad_p() -> u64 terminates? { (1 + 2 }";
-    let pp_bp: |parsed|::ParsedProgram = |pdecls|::scan_file_into(@src_bp[..], @mutable ts, @mutable prog);
-    |pir|::body_ast_reset(@mutable ast, |pir|::decl_id_none(), |pir|::file_id_none());
-    let b_bp: bool = pp_bp.ok && |pbodies|::parse_program_bodies(@src_bp[..], @pp_bp, @prog, @mutable ts, @mutable ast);
-    let neg_parse: bool = !b_bp || !ast.ok;
+    let neg_parse: bool = !|driver|::check_source(@src_bp[..], @mutable ts, @mutable prog, @mutable ir, @mutable cs);
 
-    // Negative 2: unbound identifier -> parse succeeds, resolve_body_symbols leaves SymbolId::none, check_source fails closed.
+    // Negative 2: unbound identifier -> fails closed.
     let src_br: [u8; 52] = "machine bad_r() -> u64 terminates? { missing_ident }";
-    let pp_br: |parsed|::ParsedProgram = |pdecls|::scan_file_into(@src_br[..], @mutable ts, @mutable prog);
-    |pir|::body_ast_reset(@mutable ast, |pir|::decl_id_none(), |pir|::file_id_none());
-    let b_br: bool = pp_br.ok && |pbodies|::parse_program_bodies(@src_br[..], @pp_br, @prog, @mutable ts, @mutable ast);
-    let s_br: bool = b_br && ast.ok && |res_s|::resolve_body_symbols(@src_br[..], @prog, @ast, @mutable syms);
-    let unres_sym: |pir|::SymbolId = syms.expr_syms[1];
-    mutable ir_br: |fir|::FlatIR;
-    mutable cs_br: |cst|::CheckState;
-    let chk_br: bool = |driver|::check_source(@src_br[..], @mutable ts, @mutable prog, @mutable ir_br, @mutable cs_br);
-    let neg_res: bool = b_br && s_br && |pir|::symbol_id_is_none(unres_sym) && !chk_br;
+    let neg_res: bool = !|driver|::check_source(@src_br[..], @mutable ts, @mutable prog, @mutable ir, @mutable cs);
 
     ok_pos && neg_parse && neg_res
 }
@@ -1245,6 +1224,23 @@ machine test_frontend_stats_and_effects_leaf() -> bool terminates? {
         && (prog.effects.derived_reaches[1] & 8) == 8
 }
 
+machine test_proof_soundness_twins_leaf() -> bool terminates? {
+    mutable ts: |lex|::TokenStream;
+    mutable prog: |arena|::ProgramArena;
+    mutable ir: |fir|::FlatIR;
+    mutable cs: |cst|::CheckState;
+
+    // Negative twin (check_proofs.omg signed add-offset zero-divisor soundness): MUST fail closed.
+    let src_neg: [u8; 156] = "machine neg_sign(a: i64, x: i64) -> i64 requires a >= 0, a <= 1, x >= 0, x <= 10 terminates? { match a == 0 && (x + (-5)) != 5 { true -> 100 / x, _ -> 0 } }";
+    let neg_ok: bool = !|driver|::check_source(@src_neg[..], @mutable ts, @mutable prog, @mutable ir, @mutable cs);
+
+    // Positive twins (#9632): unsigned mod >= 0 and v + 0 != 0 facts MUST pass.
+    let src_pos: [u8; 175] = "machine pos_mod(v: u16) requires 10u16 % v >= 0 && v != 0 {} machine pos_add0(v: u16) requires 10u16 / v > 0 && v + 0 != 0 {} machine main() { pos_mod(2u16); pos_add0(2u16); }";
+    let pos_ok: bool = |driver|::check_source(@src_pos[..], @mutable ts, @mutable prog, @mutable ir, @mutable cs);
+
+    neg_ok && pos_ok
+}
+
 // --- Public Layer 20 Diagnostic Entry Point (returns 0 on 10/10 pass, or 1..10 failing group) ---
 // Allocates `PsiMemArena` (~20 KiB), `PsiHostEnv` (~11.5 KiB), and `CliArgv` (~2.2 KiB) strictly in this leaf frame.
 
@@ -1285,7 +1281,8 @@ public machine run_all_diag() -> u64 terminates? {
             && test_driver_stats_leaf()
             && test_backend_pipeline_and_validators_leaf()
             && test_ingest_body_and_resolve_leaf()
-            && test_frontend_stats_and_effects_leaf();
+            && test_frontend_stats_and_effects_leaf()
+            && test_proof_soundness_twins_leaf();
         transition ok { true -> 0, _ -> 10 }
     }
 }

@@ -325,7 +325,7 @@ machine opt_pass_cfg_cleanup_buf(ir: @mutable |fir|::FlatIR, stats: @mutable |cp
     machine step_sc(ir: @|fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], idx: u64)
     requires idx < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
-        match ins.op == |fir|::OP_CONST_INT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS {
+        match ins.op == |fir|::OP_CONST_INT && ins.arg0 == 0 && ins.dst > 0 && ins.dst < |fir|::MAX_VALS {
             true -> set_c(ic, cv, ins.dst, ins.imm),
             _ -> {}
         };
@@ -533,7 +533,7 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable |cpsi|::Ps
     machine handle_inst(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable |cpsi|::PsiOptStats, idx: u64, ins: |fir|::Inst)
     requires idx < |fir|::MAX_INSTS terminates? {
         transition {
-            ins.op == |fir|::OP_CONST_INT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS -> record_c(ic, cv, ins.dst, ins.imm),
+            ins.op == |fir|::OP_CONST_INT && ins.arg0 == 0 && ins.dst > 0 && ins.dst < |fir|::MAX_VALS -> record_c(ic, cv, ins.dst, ins.imm),
             ins.op == |fir|::OP_LOG_NOT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < 512 -> try_un_not(ir, ic, cv, stats, idx, ins),
             ins.op == |fir|::OP_BRANCH && ins.arg0 > 0 && ins.arg0 < 512 -> try_br(ir, ic, cv, stats, idx, ins),
             ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512 && is_unsigned_scalar(ins.type_id) -> try_bin(ir, ic, cv, stats, idx, ins),

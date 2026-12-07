@@ -676,9 +676,30 @@ public machine resolve_domain_list_mask_in_file(src: @[u8], prog: @|arena|::Prog
             _ -> file
         };
         let bit: u8 = lookup_domain_bit_in_file(src, prog, carrier, name.name_s, name.name_l, target);
-        transition bit >= 4 && bit < 64 && file > 0 && file < 64 && target > 0 && target < 64 {
-            true -> visible(prog, carrier, file, target, bit),
+        let is_policy_builtin: bool = bit > 0 && bit < 4;
+        let is_finite_builtin: bool = bit == |arena|::DOM_BIT_FINITE;
+        transition {
+            is_policy_builtin && (!name.is_qual || (target > 0 && target < 64) || is_numeric_policy_import(src, prog, file, name.alias_s, name.alias_l)) -> bit,
+            is_finite_builtin && (!name.is_qual || (target > 0 && target < 64)) -> bit,
+            !is_policy_builtin && !is_finite_builtin && bit >= 4 && bit < 64 && file > 0 && file < 64 && target > 0 && target < 64 -> visible(prog, carrier, file, target, bit),
             _ -> 0
+        }
+        machine is_numeric_policy_import(src: @[u8], prog: @|arena|::ProgramArena, file: u64, alias_s: u64, alias_l: u64) -> bool terminates? {
+            let imp: u64 = |arena|::find_file_import(src, prog, file, alias_s, alias_l);
+            transition imp > 0 && imp < 128 {
+                true -> chk_np(src, prog, imp),
+                _ -> false
+            }
+            machine chk_np(src: @[u8], prog: @|arena|::ProgramArena, imp: u64) -> bool
+            requires imp < 128 terminates? {
+                let rs: u64 = prog.mods.imp_root_start[imp];
+                let rl: u64 = prog.mods.imp_root_len[imp];
+                let rel_s: u64 = match prog.mods.imp_rel_len[imp] > 0 { true -> prog.mods.imp_rel_start[imp], _ -> prog.imports[imp].path_start };
+                let rel_l: u64 = match prog.mods.imp_rel_len[imp] > 0 { true -> prog.mods.imp_rel_len[imp], _ -> prog.imports[imp].path_len };
+                let want_root: [u8; 5] = "omega";
+                let want_rel: [u8; 47] = "language/core/numeric_policy/numeric_policy.omg";
+                span_eq_lit_ir(src, rs, rl, @want_root[..]) && span_eq_lit_ir(src, rel_s, rel_l, @want_rel[..])
+            }
         }
     }
     machine visible(prog: @|arena|::ProgramArena, carrier: u16, file: u64, target: u64, bit: u8) -> u8

@@ -836,7 +836,7 @@ machine report_err_compiler_fail(
             true -> ir.err_kind,
             _ -> match prog.err_kind != 0 {
                 true -> prog.err_kind,
-                _ -> match check_lex { true -> 6, _ -> 0 }
+                _ -> match !cs.ok || !ir.ok || !prog.ok || check_lex { true -> 6, _ -> 0 }
             }
         }
     };
