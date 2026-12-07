@@ -241,20 +241,24 @@ pub(crate) fn route_named_implementation_calls(
     if !headers_rewalked && work.is_empty() && !has_new_contracts {
         return;
     }
-    let implementation_rows = program
-        .conformances
-        .iter()
-        .map(|conformance| {
-            (
-                conformance.symbol,
+    let mut implementation_rows: arena::HandleKeyMap<
+        SymbolHandle,
+        Vec<(DiagnosticName, SymbolHandle)>,
+    > = arena::HandleKeyMap::with_capacity_and_hasher(
+        program.conformances.len(),
+        Default::default(),
+    );
+    for conformance in &program.conformances {
+        implementation_rows
+            .entry(conformance.symbol)
+            .or_insert_with(|| {
                 conformance
                     .rows
                     .iter()
                     .map(|row| (row.requirement_name.clone(), row.requirement))
-                    .collect::<Vec<_>>(),
-            )
-        })
-        .collect::<Vec<_>>();
+                    .collect()
+            });
+    }
     let mut select_requirement = |site: &super::body_calls::CallSite<'_>| {
         named_implementation_requirement(&implementation_rows, site)
     };
@@ -263,9 +267,11 @@ pub(crate) fn route_named_implementation_calls(
     } else {
         first_signature_contract
     };
+    let mut walk = super::body_calls::CallRetargetWalk::default();
     super::body_calls::retarget_signature_contract_calls(
         program,
         contract_start,
+        &mut walk,
         &mut select_requirement,
     );
     let machines = program
@@ -279,6 +285,7 @@ pub(crate) fn route_named_implementation_calls(
             program,
             machine,
             work.contains(machine),
+            &mut walk,
             &mut select_requirement,
         );
     }
@@ -445,15 +452,13 @@ pub(crate) fn bind_named_implementation_values(
 }
 
 fn named_implementation_requirement(
-    implementation_rows: &[(SymbolHandle, Vec<(DiagnosticName, SymbolHandle)>)],
+    implementation_rows: &arena::HandleKeyMap<SymbolHandle, Vec<(DiagnosticName, SymbolHandle)>>,
     site: &super::body_calls::CallSite<'_>,
 ) -> Option<SymbolHandle> {
     if !site.receiver_symbol.is_valid() {
         return None;
     }
-    let (_, rows) = implementation_rows
-        .iter()
-        .find(|(conformance, _)| *conformance == site.receiver_symbol)?;
+    let rows = implementation_rows.get(&site.receiver_symbol)?;
     Some(
         named_requirement(
             rows.iter().map(|(name, requirement)| (name, *requirement)),
@@ -532,7 +537,7 @@ pub(crate) fn route_conformance_requirement_calls(
             conformance_routing_plans(program, conformance, &conformance.rows, &trait_catalog)
         })
         .map(|plan| (plan.machine, plan))
-        .collect::<std::collections::HashMap<_, _>>();
+        .collect::<arena::HandleKeyMap<_, _>>();
     let bodies = program
         .machines
         .iter()
@@ -544,27 +549,34 @@ pub(crate) fn route_conformance_requirement_calls(
         .collect::<Vec<_>>();
 
     let mut hidden_calls = Vec::new();
+    let mut walk = super::body_calls::CallRetargetWalk::default();
     for (machine, plan) in bodies {
-        retarget_machine_calls(program, machine, work.contains(machine), &mut |site| {
-            let routed = plan.binding(site).map(|binding| binding.selected);
-            if routed.is_none()
-                && !site.requirement_application.is_valid()
-                && !site.target_symbol.is_valid()
-                && site.local_receiver
-                && let Some(scope) = &plan.default_body
-                && scope
-                    .hidden_names
-                    .iter()
-                    .any(|hidden| hidden.as_str() == site.member.as_str())
-            {
-                hidden_calls.push((
-                    scope.declaring_trait,
-                    scope.implementation.clone(),
-                    site.member.clone(),
-                ));
-            }
-            routed
-        });
+        retarget_machine_calls(
+            program,
+            machine,
+            work.contains(machine),
+            &mut walk,
+            &mut |site| {
+                let routed = plan.binding(site).map(|binding| binding.selected);
+                if routed.is_none()
+                    && !site.requirement_application.is_valid()
+                    && !site.target_symbol.is_valid()
+                    && site.local_receiver
+                    && let Some(scope) = &plan.default_body
+                    && scope
+                        .hidden_names
+                        .iter()
+                        .any(|hidden| hidden.as_str() == site.member.as_str())
+                {
+                    hidden_calls.push((
+                        scope.declaring_trait,
+                        scope.implementation.clone(),
+                        site.member.clone(),
+                    ));
+                }
+                routed
+            },
+        );
     }
     let diagnostics = hidden_calls
     .into_iter()
