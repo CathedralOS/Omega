@@ -3407,9 +3407,24 @@ public machine verify_sync_model_mirror() -> bool reaches none terminates? {{
     cfg.edges[1] = MaskedCfgEdge {{ from: 1, to: 2, must_unmask: false, consumed_wake_edge: false }};
     cfg.edges[2] = MaskedCfgEdge {{ from: 1, to: 1, must_unmask: false, consumed_wake_edge: true }};
     cfg.edges[3] = MaskedCfgEdge {{ from: 2, to: 1, must_unmask: true, consumed_wake_edge: false }};
+    mutable lg: LockGraph;
+    lg.node_count = 2;
+    lg.edge_count = 1;
+    lg.edges[0] = LockEdge {{ before: 0, after: 1 }};
+    mutable ws: WaitSystem;
+    ws.participant_count = 2;
+    ws.wait_count = 2;
+    ws.write_count = 1;
+    ws.initial_write_count = 1;
+    ws.initial_writes[0] = MustWrite {{ participant: 0, cell: 1, effect: good_wake }};
+    ws.waits[0] = WaitObligation {{ participant: 0, cell: 1, predicate: claim_pred }};
+    ws.writes[0] = MustWrite {{ participant: 0, cell: 2, effect: WriteEffect {{ kind: EFF_STORE_CONST, value: 1 }} }};
+    ws.waits[1] = WaitObligation {{ participant: 1, cell: 2, predicate: ValuePredicate {{ kind: PRED_EQ, mask: 0, value: 1 }} }};
     write_effect_implies(good_wake, claim_pred)
         && !write_effect_implies(bad_wake, claim_pred)
         && masked_subgraph_is_acyclic(@cfg)
+        && lock_order_is_acyclic(@lg)
+        && wait_system_is_discharged(@ws)
 }}
 "#
     );

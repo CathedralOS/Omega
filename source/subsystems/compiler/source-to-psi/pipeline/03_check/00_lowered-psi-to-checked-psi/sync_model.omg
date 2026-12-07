@@ -273,3 +273,283 @@ terminates? {
         dfs(cfg, color, stack_node, stack_edge, depth + 1)
     }
 }
+
+public data LockEdge [copy] {
+    before: u64;
+    after: u64;
+}
+
+public data LockGraph {
+    node_count: u64;
+    edge_count: u64;
+    edges: [LockEdge; 512];
+}
+
+// Universal lock-order and preemption acyclicity check over a finite dense
+// lock-node table. Rejects self-loops (`before == after`) and multi-node cycles.
+public machine lock_order_is_acyclic(g: @LockGraph) -> bool
+requires g.node_count <= 256, g.edge_count <= 512
+reaches none
+terminates? {
+    mutable cfg: MaskedCfg;
+    cfg.node_count = g.node_count;
+    cfg.edge_count = g.edge_count;
+    mark_reachable(@mutable cfg, 0);
+    transition copy_edges(g, @mutable cfg, 0) {
+        false -> false,
+        true -> masked_subgraph_is_acyclic(@cfg)
+    }
+
+    machine mark_reachable(cfg: @mutable MaskedCfg, i: u64)
+    requires cfg.node_count <= 256, i <= 256
+    reaches none
+    terminates? {
+        transition i >= cfg.node_count {
+            true -> {},
+            false -> mark_one(cfg, i)
+        }
+    }
+
+    machine mark_one(cfg: @mutable MaskedCfg, i: u64)
+    requires cfg.node_count <= 256, i < 256
+    reaches none
+    terminates? {
+        cfg.reachable[i] = true;
+        mark_reachable(cfg, i + 1)
+    }
+
+    machine copy_edges(g: @LockGraph, cfg: @mutable MaskedCfg, i: u64) -> bool
+    requires g.node_count <= 256, g.edge_count <= 512, cfg.edge_count <= 512, i <= 512
+    reaches none
+    terminates? {
+        transition i >= g.edge_count {
+            true -> true,
+            false -> copy_one(g, cfg, i)
+        }
+    }
+
+    machine copy_one(g: @LockGraph, cfg: @mutable MaskedCfg, i: u64) -> bool
+    requires g.node_count <= 256, g.edge_count <= 512, cfg.edge_count <= 512, i < 512
+    reaches none
+    terminates? {
+        let e: LockEdge = g.edges[i];
+        transition e.before == e.after {
+            true -> false,
+            false -> copy_store(g, cfg, i, e)
+        }
+    }
+
+    machine copy_store(g: @LockGraph, cfg: @mutable MaskedCfg, i: u64, e: LockEdge) -> bool
+    requires g.node_count <= 256, g.edge_count <= 512, cfg.edge_count <= 512, i < 512
+    reaches none
+    terminates? {
+        cfg.edges[i] = MaskedCfgEdge {
+            from: e.before,
+            to: e.after,
+            must_unmask: false,
+            consumed_wake_edge: false
+        };
+        copy_edges(g, cfg, i + 1)
+    }
+}
+
+public data WaitObligation [copy] {
+    participant: u64;
+    cell: u64;
+    predicate: ValuePredicate;
+}
+
+public data MustWrite [copy] {
+    participant: u64;
+    cell: u64;
+    effect: WriteEffect;
+}
+
+public data WaitSystem {
+    participant_count: u64;
+    wait_count: u64;
+    write_count: u64;
+    initial_write_count: u64;
+    disqualified: [bool; 64];
+    waits: [WaitObligation; 256];
+    writes: [MustWrite; 256];
+    initial_writes: [MustWrite; 256];
+}
+
+// Monotone fixed-point universal (`forall`) wait discharge:
+// A wait `(cell, pred)` is discharged only by an active Must-write `(cell, eff)`
+// where `write_effect_implies(eff, pred)` holds. A participant enters `unblocked`
+// only when `!disqualified[p]` and ALL of its waits are discharged.
+public machine wait_system_is_discharged(sys: @WaitSystem) -> bool
+requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256
+reaches none
+terminates? {
+    mutable unblocked: [bool; 64];
+    fixpoint(sys, @mutable unblocked, 0);
+    all_waits_satisfied(sys, @unblocked, 0)
+
+    machine wait_is_satisfied(sys: @WaitSystem, unblocked: @[bool; 64], w: WaitObligation) -> bool
+    requires sys.participant_count <= 64, sys.write_count <= 256, sys.initial_write_count <= 256
+    reaches none
+    terminates? {
+        transition check_initial(sys, w, 0) {
+            true -> true,
+            false -> check_participant_writes(sys, unblocked, w, 0)
+        }
+    }
+
+    machine check_initial(sys: @WaitSystem, w: WaitObligation, i: u64) -> bool
+    requires sys.initial_write_count <= 256, i <= 256
+    reaches none
+    terminates? {
+        transition i >= sys.initial_write_count {
+            true -> false,
+            false -> check_initial_one(sys, w, i)
+        }
+    }
+
+    machine check_initial_one(sys: @WaitSystem, w: WaitObligation, i: u64) -> bool
+    requires sys.initial_write_count <= 256, i < 256
+    reaches none
+    terminates? {
+        let mw: MustWrite = sys.initial_writes[i];
+        transition mw.cell == w.cell && write_effect_implies(mw.effect, w.predicate) {
+            true -> true,
+            false -> check_initial(sys, w, i + 1)
+        }
+    }
+
+    machine check_participant_writes(sys: @WaitSystem, unblocked: @[bool; 64], w: WaitObligation, i: u64) -> bool
+    requires sys.participant_count <= 64, sys.write_count <= 256, i <= 256
+    reaches none
+    terminates? {
+        transition i >= sys.write_count {
+            true -> false,
+            false -> check_participant_write_one(sys, unblocked, w, i)
+        }
+    }
+
+    machine check_participant_write_one(sys: @WaitSystem, unblocked: @[bool; 64], w: WaitObligation, i: u64) -> bool
+    requires sys.participant_count <= 64, sys.write_count <= 256, i < 256
+    reaches none
+    terminates? {
+        let mw: MustWrite = sys.writes[i];
+        transition mw.participant < 64
+            && unblocked[mw.participant]
+            && mw.cell == w.cell
+            && write_effect_implies(mw.effect, w.predicate) {
+            true -> true,
+            false -> check_participant_writes(sys, unblocked, w, i + 1)
+        }
+    }
+
+    machine participant_ready(sys: @WaitSystem, unblocked: @[bool; 64], p: u64, i: u64) -> bool
+    requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256, i <= 256
+    reaches none
+    terminates? {
+        transition i >= sys.wait_count {
+            true -> true,
+            false -> participant_ready_one(sys, unblocked, p, i)
+        }
+    }
+
+    machine participant_ready_one(sys: @WaitSystem, unblocked: @[bool; 64], p: u64, i: u64) -> bool
+    requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256, i < 256
+    reaches none
+    terminates? {
+        let w: WaitObligation = sys.waits[i];
+        transition w.participant != p {
+            true -> participant_ready(sys, unblocked, p, i + 1),
+            false -> participant_ready_check(sys, unblocked, p, i, w)
+        }
+    }
+
+    machine participant_ready_check(sys: @WaitSystem, unblocked: @[bool; 64], p: u64, i: u64, w: WaitObligation) -> bool
+    requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256, i < 256
+    reaches none
+    terminates? {
+        transition wait_is_satisfied(sys, unblocked, w) {
+            true -> participant_ready(sys, unblocked, p, i + 1),
+            false -> false
+        }
+    }
+
+    machine step_participants(sys: @WaitSystem, unblocked: @mutable [bool; 64], p: u64, progressed: bool) -> bool
+    requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256, p <= 64
+    reaches none
+    terminates? {
+        transition p >= sys.participant_count {
+            true -> progressed,
+            false -> step_one_participant(sys, unblocked, p, progressed)
+        }
+    }
+
+    machine step_one_participant(sys: @WaitSystem, unblocked: @mutable [bool; 64], p: u64, progressed: bool) -> bool
+    requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256, p < 64
+    reaches none
+    terminates? {
+        transition unblocked[p] || sys.disqualified[p] {
+            true -> step_participants(sys, unblocked, p + 1, progressed),
+            false -> try_unblock(sys, unblocked, p, progressed)
+        }
+    }
+
+    machine try_unblock(sys: @WaitSystem, unblocked: @mutable [bool; 64], p: u64, progressed: bool) -> bool
+    requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256, p < 64
+    reaches none
+    terminates? {
+        transition participant_ready(sys, unblocked, p, 0) {
+            true -> mark_unblocked(sys, unblocked, p),
+            false -> step_participants(sys, unblocked, p + 1, progressed)
+        }
+    }
+
+    machine mark_unblocked(sys: @WaitSystem, unblocked: @mutable [bool; 64], p: u64) -> bool
+    requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256, p < 64
+    reaches none
+    terminates? {
+        unblocked[p] = true;
+        step_participants(sys, unblocked, p + 1, true)
+    }
+
+    machine fixpoint(sys: @WaitSystem, unblocked: @mutable [bool; 64], round: u64)
+    requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256, round <= 64
+    reaches none
+    terminates? {
+        transition round >= sys.participant_count {
+            true -> {},
+            false -> fixpoint_step(sys, unblocked, round)
+        }
+    }
+
+    machine fixpoint_step(sys: @WaitSystem, unblocked: @mutable [bool; 64], round: u64)
+    requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256, round < 64
+    reaches none
+    terminates? {
+        transition step_participants(sys, unblocked, 0, false) {
+            true -> fixpoint(sys, unblocked, round + 1),
+            false -> {}
+        }
+    }
+
+    machine all_waits_satisfied(sys: @WaitSystem, unblocked: @[bool; 64], i: u64) -> bool
+    requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256, i <= 256
+    reaches none
+    terminates? {
+        transition i >= sys.wait_count {
+            true -> true,
+            false -> all_waits_one(sys, unblocked, i)
+        }
+    }
+
+    machine all_waits_one(sys: @WaitSystem, unblocked: @[bool; 64], i: u64) -> bool
+    requires sys.participant_count <= 64, sys.wait_count <= 256, sys.write_count <= 256, sys.initial_write_count <= 256, i < 256
+    reaches none
+    terminates? {
+        let w: WaitObligation = sys.waits[i];
+        transition wait_is_satisfied(sys, unblocked, w) {
+            true -> all_waits_satisfied(sys, unblocked, i + 1),
+            false -> false
+        }
+    }
+}
