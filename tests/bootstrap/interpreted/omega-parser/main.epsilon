@@ -841,6 +841,7 @@ machine Main::main(@mutable self) {
     self.check_recast_and_generic_domain_casts();
     self.check_generic_membership_domains();
     self.check_mathematical_let_definitions();
+    self.check_boundary_implementation_machines();
     self.parser.parse_view("machine p(){machine self(){}}");
     self.check_syntax_refused(20, 24);
     self.parser.parse_view("machine p(){machine 7(){}}");
@@ -3676,4 +3677,23 @@ machine Main::check_math_let_row(
     }
     machine assert_has_body(expr: i32) { assert expr >= 0; }
     machine assert_no_body(expr: i32) { assert expr == -1; }
+}
+
+machine Main::check_boundary_implementation_machines(@mutable self) {
+    self.parser.parse_view("public Native satisfies Entry { boundary machine enter(x: u8) satisfies Entry::enter reaches none; public boundary machine exit(x: u8) reaches none; }");
+    self.check_complete();
+    assert self.parser.implementation_count == 1;
+    assert self.parser.implementations[0].member_count == 2;
+    assert self.parser.owned_machine_count == 2;
+    assert self.parser.owned_machines[0].is_boundary == 1;
+    assert self.parser.owned_machines[0].is_bodyless == 1;
+    assert self.parser.owned_machines[0].is_public == 0;
+    assert self.parser.owned_machines[1].is_boundary == 1;
+    assert self.parser.owned_machines[1].is_bodyless == 1;
+    assert self.parser.owned_machines[1].is_public == 1;
+
+    self.parser.parse_view("public Native satisfies Entry { machine enter(x: u8) reaches none; }");
+    self.check_refused();
+    self.parser.parse_view("public Native satisfies Entry { boundary data X {} }");
+    self.check_refused();
 }
