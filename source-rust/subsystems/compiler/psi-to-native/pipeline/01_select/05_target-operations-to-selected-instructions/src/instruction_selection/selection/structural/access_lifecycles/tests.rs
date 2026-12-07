@@ -220,6 +220,18 @@ pub(crate) fn execute_with_frame(
             SelectedInstructionKind::WrappingShiftRightU64 => {
                 (2, value(0).wrapping_shr(value(1) as u32))
             }
+            SelectedInstructionKind::ShiftLeftI64Immediate { shift } => {
+                (1, value(0).wrapping_shl(u32::from(shift)))
+            }
+            SelectedInstructionKind::ShiftRightU64Immediate { shift } => {
+                (1, value(0).wrapping_shr(u32::from(shift)))
+            }
+            SelectedInstructionKind::ShiftRightI64Immediate { shift } => {
+                (1, ((value(0) as i64).wrapping_shr(u32::from(shift))) as u64)
+            }
+            SelectedInstructionKind::BitwiseAndI64Mask { width } => {
+                (1, value(0) & ((1u64 << u32::from(width)) - 1))
+            }
             SelectedInstructionKind::Store {
                 byte_offset,
                 byte_size,

@@ -160,6 +160,51 @@ pub(crate) fn transport_register(
     )
 }
 
+/// Scale a 64-bit index or count by a constant byte stride or element factor.
+///
+/// Unit stride returns `index_register` directly; power-of-two strides `2^k`
+/// (`1 <= k <= 63`) select `ShiftLeftI64Immediate { shift: k }` instead of
+/// materializing the stride and multiplying.
+pub(crate) fn scale_by_stride(
+    builder: &mut Builder<'_>,
+    place: PlaceId,
+    byte_offset: u32,
+    index_register: VirtualRegisterId,
+    stride: u64,
+    materialize_provenance: SelectedInstructionProvenance,
+    scale_provenance: SelectedInstructionProvenance,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    if stride == 1 {
+        return Ok(index_register);
+    }
+    let scaled = transport_register(builder, place, byte_offset)?;
+    if stride.is_power_of_two() {
+        let shift = stride.trailing_zeros() as u8;
+        if (1..=63).contains(&shift) {
+            builder.emit(
+                SelectedInstructionKind::ShiftLeftI64Immediate { shift },
+                builder.constraints.keys.copy_i64,
+                &[index_register, scaled],
+                scale_provenance,
+            )?;
+            return Ok(scaled);
+        }
+    }
+    let stride_register = transport_register(builder, place, byte_offset)?;
+    builder.emit_materialize_i64(
+        IntegerValue::Unsigned(u128::from(stride)),
+        stride_register,
+        materialize_provenance,
+    )?;
+    builder.emit(
+        SelectedInstructionKind::WrappingMultiplyI64,
+        builder.constraints.keys.multiply_i64,
+        &[index_register, stride_register, scaled],
+        scale_provenance,
+    )?;
+    Ok(scaled)
+}
+
 pub(crate) fn scaled_element_index(
     builder: &mut Builder<'_>,
     place: PlaceId,
@@ -172,18 +217,15 @@ pub(crate) fn scaled_element_index(
     row: &LegalizedScalarInstruction,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let view = builder.transport.element_view(place).copied();
-    let stride_register = transport_register(builder, place, 0)?;
-    let scaled_index = transport_register(builder, place, 0)?;
-    builder.emit_materialize_i64(
-        IntegerValue::Unsigned(u128::from(stride)),
-        stride_register,
-        obligation_provenance(row, &[index, length], &[obligation]),
-    )?;
-    builder.emit(
-        SelectedInstructionKind::WrappingMultiplyI64,
-        builder.constraints.keys.multiply_i64,
-        &[index_register, stride_register, scaled_index],
-        obligation_provenance(row, &[index, length], &[obligation]),
+    let scaled_provenance = obligation_provenance(row, &[index, length], &[obligation]);
+    let scaled_index = scale_by_stride(
+        builder,
+        place,
+        0,
+        index_register,
+        u64::from(stride),
+        scaled_provenance.clone(),
+        scaled_provenance,
     )?;
     let physical_index = if let Some(view) = view {
         let offset = transport_register(builder, place, 0)?;
