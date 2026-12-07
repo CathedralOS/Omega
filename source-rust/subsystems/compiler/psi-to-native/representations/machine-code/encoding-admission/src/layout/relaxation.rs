@@ -202,6 +202,29 @@ pub(super) fn validate_transition(
                     (None, None)
                         if row.bytes == source.bytes && row.alternative == source.alternative => {}
                     (Some(previous), Some(current)) => {
+                        if source.bytes.is_empty() {
+                            let (
+                                machine_code::ResolvedBranchEvidence::Jump(before),
+                                machine_code::ResolvedBranchEvidence::Jump(after),
+                            ) = (previous, current)
+                            else {
+                                return Err(mismatch);
+                            };
+                            if !row.bytes.is_empty()
+                                || row.alternative != source.alternative
+                                || before.source_block != after.source_block
+                                || before.target_edge != after.target_edge
+                                || before.target_block != after.target_block
+                                || before.decoded_effects != after.decoded_effects
+                                || after.byte_displacement != 0
+                                || after.target_offset != row.offset
+                                || offsets.get(&after.target_block) != Some(&row.offset)
+                            {
+                                return Err(mismatch);
+                            }
+                            offset = end;
+                            continue;
+                        }
                         if elide_fallthrough
                             && matches!(previous, machine_code::ResolvedBranchEvidence::Jump(jump)
                                 if before.blocks.get(index + 1).is_some_and(|next| next.block == jump.target_block))

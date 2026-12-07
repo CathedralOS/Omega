@@ -22,9 +22,7 @@ pub(crate) fn patch_branches(
                 let FunctionFragmentBranchEvidence::Jump(jump) = branch.as_mut() else {
                     return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
                 };
-                if architecture != Architecture::X86_64
-                    || block_offsets.get(&jump.target_block) != Some(&row.offset)
-                {
+                if block_offsets.get(&jump.target_block) != Some(&row.offset) {
                     return Err(
                         FunctionFragmentFrameApplicationError::BranchFallthroughMismatch(
                             row.instruction,

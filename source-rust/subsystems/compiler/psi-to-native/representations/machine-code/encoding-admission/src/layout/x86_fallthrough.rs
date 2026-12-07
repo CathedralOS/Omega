@@ -25,8 +25,13 @@ pub fn validate(
         .iter()
         .flat_map(|f| f.blocks.windows(2))
         .filter(|blocks| {
-            matches!(blocks[0].instructions.last().and_then(|r| r.branch.as_deref()),
-            Some(ResolvedBranchEvidence::Jump(jump)) if jump.target_block == blocks[1].block)
+            blocks[0].instructions.last().is_some_and(|r| {
+                !r.bytes.is_empty()
+                    && matches!(
+                        r.branch.as_deref(),
+                        Some(ResolvedBranchEvidence::Jump(jump)) if jump.target_block == blocks[1].block
+                    )
+            })
         })
         .count() as u64;
     let expected = OptimizationWorkUsage {

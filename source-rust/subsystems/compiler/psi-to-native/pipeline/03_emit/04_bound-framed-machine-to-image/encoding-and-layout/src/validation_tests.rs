@@ -82,6 +82,7 @@ mod tests {
             physical,
             offset,
             offsets,
+            &encoding_admission::layout::geometry::BaselineBranchTargets::default(),
             candidate,
             widened,
             encoded,
@@ -708,11 +709,16 @@ mod tests {
             i64::try_from(taken_offset).unwrap() - i64::try_from(branch_offset).unwrap()
         );
         let jump_row = layout.blocks[1].instructions.last().unwrap();
-        assert_eq!(jump_row.bytes.len(), 4);
+        assert!(jump_row.bytes.is_empty());
+        let Some(ResolvedBranchEvidence::Jump(jump_evidence)) = jump_row.branch.as_deref() else {
+            panic!("elided fallthrough jump must retain jump evidence")
+        };
         assert_eq!(
-            u32::from_le_bytes(jump_row.bytes[..4].try_into().unwrap()) & 0xfc00_0000,
-            0x1400_0000
+            jump_evidence.target_block,
+            selected_instructions::SelectedBlockId(2)
         );
+        assert_eq!(jump_evidence.target_offset, jump_row.offset);
+        assert_eq!(jump_evidence.byte_displacement, 0);
     }
 
     #[test]
@@ -750,5 +756,89 @@ mod tests {
         assert_eq!(row.bytes.len(), 4);
         let word = u32::from_le_bytes(row.bytes[..4].try_into().unwrap());
         assert_eq!(word & 0xff00_001f, 0x5400_0001);
+    }
+
+    #[test]
+    fn baseline_threads_past_zero_body_jump_trampolines_and_elides_fallthrough_jumps() {
+        // Block 0: branch(taken -> trampoline 3, fallthrough -> block 1)
+        // Block 1: CopyI64 + jump(-> trampoline 4)
+        // Block 2: return
+        // Block 3: empty jump(-> block 2) (zero-body trampoline)
+        // Block 4: empty jump(-> block 2) (zero-body trampoline)
+        // Emission order is [0, 1, 2, 3, 4], so:
+        // - block 0's taken edge threads 3 -> 2
+        // - block 1's jump threads 4 -> 2, which is immediately next, so block 1's jump elides to 0 bytes.
+        let selected = function_from_blocks(vec![
+            block(0, branch(0, 3, 1)),
+            block_with(
+                1,
+                vec![instruction(10, SelectedInstructionKind::CopyI64)],
+                jump(1, 4),
+            ),
+            block(2, returned(2)),
+            block(3, jump(3, 2)),
+            block(4, jump(4, 2)),
+        ]);
+        let layout = produce_and_admit(&selected);
+
+        let Some(ResolvedBranchEvidence::Conditional(b0)) =
+            layout.blocks[0].instructions[0].branch.as_deref()
+        else {
+            panic!("expected conditional branch in block 0");
+        };
+        assert_eq!(
+            b0.when_taken_block,
+            selected_instructions::SelectedBlockId(2)
+        );
+        assert_eq!(b0.when_taken_offset, layout.blocks[2].offset);
+
+        let b1_jump = layout.blocks[1].instructions.last().unwrap();
+        assert!(b1_jump.bytes.is_empty());
+        let Some(ResolvedBranchEvidence::Jump(b1)) = b1_jump.branch.as_deref() else {
+            panic!("expected elided jump in block 1");
+        };
+        assert_eq!(b1.target_block, selected_instructions::SelectedBlockId(2));
+        assert_eq!(b1.target_offset, layout.blocks[2].offset);
+        assert_eq!(b1.byte_displacement, 0);
+    }
+
+    #[test]
+    fn baseline_keeps_non_empty_and_cyclic_jump_blocks_unthreaded() {
+        // Block 0: branch(taken -> block 2 (has 4-byte CopyI64 before jump to 3), fallthrough -> block 1)
+        // Block 1: jump -> block 4 (enters 2-block empty jump cycle 4 <-> 5)
+        // Block 2: CopyI64 + jump -> block 3
+        // Block 3: return
+        // Block 4: jump -> block 5
+        // Block 5: jump -> block 4
+        let selected = function_from_blocks(vec![
+            block(0, branch(0, 2, 1)),
+            block(1, jump(1, 4)),
+            block_with(
+                2,
+                vec![instruction(20, SelectedInstructionKind::CopyI64)],
+                jump(2, 3),
+            ),
+            block(3, returned(3)),
+            block(4, jump(4, 5)),
+            block(5, jump(5, 4)),
+        ]);
+        let layout = produce_and_admit(&selected);
+
+        let Some(ResolvedBranchEvidence::Conditional(b0)) =
+            layout.blocks[0].instructions[0].branch.as_deref()
+        else {
+            panic!("expected conditional branch in block 0");
+        };
+        assert_eq!(
+            b0.when_taken_block,
+            selected_instructions::SelectedBlockId(2)
+        );
+
+        let b1_jump = layout.blocks[1].instructions.last().unwrap();
+        assert_eq!(b1_jump.bytes.len(), 4);
+        let Some(ResolvedBranchEvidence::Jump(b1)) = b1_jump.branch.as_deref() else {
+            panic!("expected jump in block 1");
+        };
+        assert_eq!(b1.target_block, selected_instructions::SelectedBlockId(4));
     }
 }

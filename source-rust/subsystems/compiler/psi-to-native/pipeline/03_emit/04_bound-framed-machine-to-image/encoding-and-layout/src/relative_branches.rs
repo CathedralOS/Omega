@@ -209,8 +209,7 @@ pub(super) fn validate_branch_row(
             .get(candidate.instruction)
             .map(|forms| &forms.baseline)
             .ok_or(RelativeBranchError::BranchBytes(candidate.instruction))?;
-        return if architecture == Architecture::X86_64
-            && candidate.alternative == form.alternative
+        return if candidate.alternative == form.alternative
             && candidate.alternative.family == MachineAlternativeFamily::Jump
             && source.source_block == placed.source_block
             && source.target_edge == placed.target_edge

@@ -31,7 +31,7 @@ pub(super) fn elide(
             let Some(ResolvedBranchEvidence::Jump(jump)) = row.branch.as_deref() else {
                 continue;
             };
-            if jump.target_block != next {
+            if row.bytes.is_empty() || jump.target_block != next {
                 continue;
             }
             usage.candidates += 1;
