@@ -814,10 +814,7 @@ fn coordinates(
     let policy_nominal = |policy: numerics::arithmetic::ArithmeticDomain| {
         compound(
             NameForm::Nominal,
-            [
-                bare(OwnerForm::Toolchain),
-                atom(Label::Path, &format!("numeric_policy::{}", policy.name())),
-            ],
+            [bare(OwnerForm::Toolchain), atom(Label::Path, policy.name())],
         )
     };
     let qualify = |carrier: String, carrier_arg: String| match policy {
