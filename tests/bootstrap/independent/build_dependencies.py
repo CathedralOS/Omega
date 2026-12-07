@@ -159,8 +159,24 @@ def deployments():
     wire, roots, _ = with_extra([(3, unsupported_dep)], ['extra.omg'])
     yield 'unreferenced-core-skipped', wire, roots, 42
     wire, roots, rows = with_extra([(1, broken_unit)], ['extra.omg'],
-                                   left_source=b'use extra.omg; public machine one()->u8 {42}')
+                                   left_source=b'use extra.omg; public machine one()->u8 {|extra|::wrong()}')
     yield 'demanded-dependency-checked', wire, roots, b'\0' + struct.pack('<II', 1, rows[3][1] + broken_unit.index(b'true'))
+    mixed_dep = (
+        b'public domain<T> T::CustomPolicy; '
+        b'trait HelperTrait { machine tag() -> u8; } '
+        b'public data Scoped<\'a> { ptr: @\'a u8; } '
+        b'public machine generic_helper<T>(x: T) -> T { x } '
+        b'public machine unused_broken()->u8 { true } '
+        b'public machine one()->u8 { 42 }'
+    )
+    wire, roots, _ = with_extra([], [], left_source=mixed_dep)
+    yield 'unreferenced-dependency-declarations-deferred', wire, roots, 42
+    wire, roots, rows = with_extra([(1, b'public machine unsupported_dep()->u8 stack 64 bytes { 1 }')], ['extra.omg'],
+                                   left_source=b'use extra.omg; public machine one()->u8 {|extra|::unsupported_dep()}')
+    yield 'demanded-unsupported-dependency-refused', wire, roots, b'\0' + struct.pack('<II', 2, rows[3][1] + b'public machine unsupported_dep()->u8 '.index(b'public') + len(b'public machine unsupported_dep()->u8 '))
+    subject_trait = b'trait SubjectTrait { machine tag() -> u8; }'
+    wire, roots, rows = with_extra([(0, subject_trait)], ['unused.omg'])
+    yield 'unused-subject-trait-refused', wire, roots, b'\0' + struct.pack('<II', 2, rows[3][1])
     wire, roots, rows = with_extra([(0, broken_unit)], ['unused.omg'])
     yield 'unused-subject-checked', wire, roots, b'\0' + struct.pack('<II', 1, rows[3][1] + broken_unit.index(b'true'))
     wire, roots, rows = with_extra([(1, b'\x00')], ['extra.omg'], build_uses=b'use {left}/extra.omg;')

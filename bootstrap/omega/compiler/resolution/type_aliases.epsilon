@@ -1,11 +1,27 @@
 // Resolve each target in the file that declares the alias. A forwarded alias
 // is a link to a declaration, so following the link never reopens an import.
 machine OmegaScalarCompiler::resolve_type_aliases(@mutable self, source: @[u8]) -> i32 {
-    transition self.parser.type_alias_count > 0 { true -> header(0) _ -> return 1 }
+    transition self.parser.type_alias_count > 0 { true -> clear(0) _ -> return 1 }
+    machine clear(index: i32) {
+        transition index < self.parser.type_alias_count {
+            true -> zero(index)
+            _ -> header(0)
+        }
+    }
+    machine zero(index: i32) {
+        self.alias_carriers[index] = 0;
+        transition true { true -> clear(index + 1) }
+    }
     machine header(index: i32) {
         transition index < self.parser.type_alias_count {
-            true -> locate(index, self.declaration_name(OmegaDeclarationKind::Alias, index))
+            true -> header_demanded(index)
             _ -> expand(0)
+        }
+    }
+    machine header_demanded(index: i32) {
+        transition self.demand.aliases[index] {
+            1 -> locate(index, self.declaration_name(OmegaDeclarationKind::Alias, index))
+            _ -> header(index + 1)
         }
     }
     machine locate(index: i32, name: OmegaRelativeSpan) {
@@ -79,10 +95,21 @@ machine OmegaScalarCompiler::resolve_type_aliases(@mutable self, source: @[u8]) 
         transition true { true -> header(index + 1) }
     }
     machine expand(index: i32) {
-        transition index < self.parser.type_alias_count { true -> walk(index, index) _ -> ready() }
+        transition index < self.parser.type_alias_count { true -> expand_demanded(index) _ -> ready() }
+    }
+    machine expand_demanded(index: i32) {
+        transition self.demand.aliases[index] {
+            1 -> walk(index, index)
+            _ -> expand(index + 1)
+        }
     }
     machine walk(first: i32, index: i32) {
-        let carrier: i32 = self.alias_carriers[index];
+        transition self.demand.aliases[index] {
+            1 -> walk_carrier(first, index, self.alias_carriers[index])
+            _ -> unsupported(self.declaration_name(OmegaDeclarationKind::Alias, index).start)
+        }
+    }
+    machine walk_carrier(first: i32, index: i32, carrier: i32) {
         transition carrier > 0 { true -> publish(first, first, carrier) _ -> visit(first, index, carrier) }
     }
     machine visit(first: i32, index: i32, carrier: i32) {

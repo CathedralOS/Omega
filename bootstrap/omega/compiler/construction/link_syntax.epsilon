@@ -116,7 +116,7 @@ machine OmegaParser::link_indexed_syntax(@mutable self, headers: OmegaParser, lo
     machine consts(index: i32) {
         transition index < local.const_count {
             true -> consts_row(index)
-            _ -> states(0)
+            _ -> boundary_machines(0)
         }
     }
     machine consts_row(index: i32) {
@@ -124,6 +124,28 @@ machine OmegaParser::link_indexed_syntax(@mutable self, headers: OmegaParser, lo
         self.consts[slot] = local.consts[index];
         self.consts[slot].first_parameter = local.consts[index].first_parameter + first.parameter_count;
         transition true { true -> consts(index + 1) }
+    }
+    machine boundary_machines(index: i32) {
+        transition index < local.boundary_machine_count {
+            true -> boundary_machines_row(index)
+            _ -> implementations(0)
+        }
+    }
+    machine boundary_machines_row(index: i32) {
+        let slot: i32 = first.boundary_machine_count + index;
+        self.boundary_machines[slot] = local.boundary_machines[index];
+        transition true { true -> boundary_machines(index + 1) }
+    }
+    machine implementations(index: i32) {
+        transition index < local.implementation_count {
+            true -> implementations_row(index)
+            _ -> states(0)
+        }
+    }
+    machine implementations_row(index: i32) {
+        let slot: i32 = first.implementation_count + index;
+        self.implementations[slot] = local.implementations[index];
+        transition true { true -> implementations(index + 1) }
     }
     machine states(index: i32) {
         transition index < local.machine_state_count { true -> states_row(index) _ -> signatures(0) }
@@ -149,6 +171,8 @@ machine OmegaParser::link_indexed_syntax(@mutable self, headers: OmegaParser, lo
             OmegaRootKind::BoundaryTrait -> root_offset(index, first.service_count)
             OmegaRootKind::Const -> root_offset(index, first.const_count)
             OmegaRootKind::TypeAlias -> root_offset(index, first.alias_count)
+            OmegaRootKind::BoundaryMachine -> root_offset(index, first.boundary_machine_count)
+            OmegaRootKind::Implementation -> root_offset(index, first.implementation_count)
             _ -> roots(index + 1)
         }
     }
@@ -167,6 +191,8 @@ machine OmegaParser::link_indexed_syntax(@mutable self, headers: OmegaParser, lo
         self.boundary_trait_count = local.boundary_trait_count + first.service_count;
         self.type_alias_count = local.type_alias_count + first.alias_count;
         self.const_count = local.const_count + first.const_count;
+        self.boundary_machine_count = local.boundary_machine_count + first.boundary_machine_count;
+        self.implementation_count = local.implementation_count + first.implementation_count;
     }
 }
 
@@ -184,4 +210,6 @@ machine OmegaParser::restore_construction_headers(@mutable self, headers: OmegaP
     self.boundary_traits = headers.boundary_traits;
     self.type_aliases = headers.type_aliases;
     self.consts = headers.consts;
+    self.boundary_machines = headers.boundary_machines;
+    self.implementations = headers.implementations;
 }

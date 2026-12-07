@@ -57,7 +57,8 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
         }
     }
     machine generic_service(index: i32, row: OmegaBoundaryTraitSyntax) {
-        transition (self.build.checking_scope == 1) &&
+        transition ((self.build.checking_scope == 1) ||
+            (self.is_subject_unit(self.parser.sources.unit_at(row.name.start)) == 0)) &&
             (self.core_file_name(source, row.name, "process/process_exit.omg", "ProcessExit") == 0) &&
             ((row.is_public == 0) || (self.package_root_name(source, row.name, 2, "Console") == 0)) {
             true -> name(index, row.name)
@@ -105,7 +106,8 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
         transition generic >= 0 { true -> generic_requirement(index, row, generic) _ -> operation_service(index, row) }
     }
     machine generic_requirement(index: i32, row: OmegaBoundaryTraitSyntax, generic: i32) {
-        transition (self.build.checking_scope == 1) &&
+        transition ((self.build.checking_scope == 1) ||
+            (self.is_subject_unit(self.parser.sources.unit_at(row.name.start)) == 0)) &&
             (self.core_file_name(source, row.name, "process/process_exit.omg", "ProcessExit") == 0) &&
             ((row.is_public == 0) || (self.package_root_name(source, row.name, 2, "Console") == 0)) {
             true -> name(index, row.name)
@@ -190,7 +192,8 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
         }
     }
     machine defer_if_build_scope(index: i32, row: OmegaBoundaryTraitSyntax) {
-        transition (self.build.checking_scope == 1) &&
+        transition ((self.build.checking_scope == 1) ||
+            (self.is_subject_unit(self.parser.sources.unit_at(row.name.start)) == 0)) &&
             (self.core_file_name(source, row.name, "process/process_exit.omg", "ProcessExit") == 0) &&
             ((row.is_public == 0) || (self.package_root_name(source, row.name, 2, "Console") == 0)) {
             true -> reset_and_name(index, row.name)
@@ -253,7 +256,8 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
 // Default-domain evidence belongs to the selected data declaration. Only a
 // fieldless record with the single literal predicate false is covered here.
 machine OmegaScalarCompiler::empty_record(@mutable self, row: OmegaDataSyntax) -> i32 {
-    transition (row.case_count == 0) && (row.field_count == 0) && (row.requirement_count == 1) {
+    transition (row.case_count == 0) && (row.field_count == 0) && (row.requirement_count == 1) &&
+        (self.parser.requirements[row.first_requirement].expression >= 0) {
         true -> literal(self.parser.expressions[self.parser.requirements[row.first_requirement].expression])
         _ -> return 0
     }
@@ -699,7 +703,7 @@ machine OmegaScalarCompiler::terminal_declaration_coordinate(
     machine primitive(start: i32) {
         transition (self.exit_primitive >= 0) &&
             (self.resolve_declaration(source, start, name.end, OmegaDeclarationKind::BoundaryMachine) == self.exit_primitive) {
-            true -> located(self.parser.owned_machines[self.parser.boundary_machines[self.exit_primitive]].start)
+            true -> located(self.exit_primitive_start)
             _ -> return -1
         }
     }

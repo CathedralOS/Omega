@@ -186,12 +186,15 @@ data OmegaScalarCompiler {
     slice_ranges: [OmegaSliceRange; 16384];
     slice_subranges: [OmegaSliceSubrange; 16384];
     construction: OmegaConstructionDirectory;
+    demand: OmegaDeclarationDemand;
     names: OmegaDeclarationIndex;
     entry_unit: i32;
     byte_observations: [OmegaByteObservation; 4096];
     exit_service: i32;
     exit_result: i32;
     exit_primitive: i32;
+    exit_primitive_start: i32;
+    exit_provider_machine: i32;
     stdin_service: i32;
     stdout_service: i32;
     console_service: i32;
@@ -1103,8 +1106,9 @@ machine OmegaScalarCompiler::first_non_policy_domain(@mutable self, source: @[u8
         }
     }
     machine check(index: i32) {
-        transition self.core_policy_domain(source, index) {
-            1 -> scan(index + 1)
+        transition (self.core_policy_domain(source, index) == 1) ||
+            (self.is_subject_unit(self.parser.sources.unit_at(self.parser.domains[index].keyword_start)) == 0) {
+            true -> scan(index + 1)
             _ -> return index
         }
     }
@@ -1656,8 +1660,14 @@ machine OmegaScalarCompiler::expression_type(
     machine global_call(call: OmegaCallExpressionSyntax) {
         let callee: i32 = self.resolve_call_machine(source, call);
         transition callee >= 0 {
-            true -> return self.state_types[self.parser.machine_items[callee].first_state]
+            true -> demanded_global_call(callee)
             _ -> io_call_type(call)
+        }
+    }
+    machine demanded_global_call(callee: i32) {
+        transition self.demand.machines[callee] {
+            1 -> return self.state_types[self.parser.machine_items[callee].first_state]
+            _ -> return -1
         }
     }
     machine io_call_type(call: OmegaCallExpressionSyntax) {
@@ -2143,8 +2153,14 @@ machine OmegaScalarCompiler::check_value(
     machine global_target(call: OmegaCallExpressionSyntax) {
         let callee: i32 = self.resolve_call_machine(source, call);
         transition callee >= 0 {
-            true -> declared_call(call, self.parser.machine_items[callee].first_state)
+            true -> demanded_global_target(call, callee)
             _ -> unresolved_call(call)
+        }
+    }
+    machine demanded_global_target(call: OmegaCallExpressionSyntax, callee: i32) {
+        transition self.demand.machines[callee] {
+            1 -> declared_call(call, self.parser.machine_items[callee].first_state)
+            _ -> unsupported(call.start)
         }
     }
     machine unresolved_call(call: OmegaCallExpressionSyntax) {
@@ -3292,8 +3308,14 @@ machine OmegaScalarCompiler::check_transition_target(
     machine outside_owner(row: OmegaTransitionStatementSyntax) {
         let callee: i32 = self.resolve_machine(source, row.target.start, row.target.end);
         transition callee >= 0 {
-            true -> signature(row, self.parser.machine_items[callee].first_state)
+            true -> demanded_outside(row, callee)
             _ -> reject(row.target.start)
+        }
+    }
+    machine demanded_outside(row: OmegaTransitionStatementSyntax, callee: i32) {
+        transition self.demand.machines[callee] {
+            1 -> signature(row, self.parser.machine_items[callee].first_state)
+            _ -> unsupported(row.target.start)
         }
     }
     machine signature(row: OmegaTransitionStatementSyntax, target: i32) {
@@ -4205,6 +4227,8 @@ machine OmegaScalarCompiler::compile_prepared_set(@mutable self, source: @[u8], 
 machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], entry_unit: i32, entry: @[u8]) {
     self.exit_service = -1;
     self.exit_primitive = -1;
+    self.exit_primitive_start = 0;
+    self.exit_provider_machine = -1;
     self.exit_result = -1;
     self.stdin_service = -1;
     self.stdout_service = -1;
@@ -4283,13 +4307,38 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine check_known_roots() {
-        transition (self.parser.root_count == self.parser.machine_count + self.parser.data_count + self.parser.use_count +
-            self.parser.boundary_trait_count + self.parser.implementation_count + self.parser.boundary_machine_count +
-            self.parser.const_count + self.parser.type_alias_count + self.parser.domain_count) &&
-            (self.parser.machine_count > 0) && (self.entry_unit >= 0) &&
+        transition (self.parser.machine_count > 0) && (self.entry_unit >= 0) &&
             (self.entry_unit < self.parser.sources.unit_count) {
-            true -> imports()
+            true -> check_root_kinds()
             _ -> non_machine_root(0)
+        }
+    }
+    machine check_root_kinds() {
+        transition self.parser.root_count == self.parser.machine_count + self.parser.data_count + self.parser.use_count +
+            self.parser.boundary_trait_count + self.parser.implementation_count + self.parser.boundary_machine_count +
+            self.parser.const_count + self.parser.type_alias_count + self.parser.domain_count {
+            true -> imports()
+            _ -> check_extra_roots(0)
+        }
+    }
+    machine check_extra_roots(index: i32) {
+        transition index < self.parser.root_count {
+            true -> extra_root_kind(index)
+            _ -> imports()
+        }
+    }
+    machine extra_root_kind(index: i32) {
+        transition self.parser.roots[index].kind {
+            OmegaRootKind::InstructionEffect -> subject_unsupported_root(index, self.parser.callable_signatures[self.parser.roots[index].item_index].start)
+            OmegaRootKind::TraitRefinement -> subject_unsupported_root(index, self.parser.refinements[self.parser.roots[index].item_index].start)
+            OmegaRootKind::Trait -> subject_unsupported_root(index, self.parser.ordinary_traits[self.parser.roots[index].item_index].keyword.start)
+            _ -> check_extra_roots(index + 1)
+        }
+    }
+    machine subject_unsupported_root(index: i32, start: i32) {
+        transition self.is_subject_unit(self.parser.sources.unit_at(start)) {
+            1 -> incomplete(4, start)
+            _ -> check_extra_roots(index + 1)
         }
     }
     machine imports() {
@@ -4306,6 +4355,12 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine terminal_suppliers() {
         transition self.check_terminal_suppliers(source) {
+            1 -> discover_demand()
+            _ -> return
+        }
+    }
+    machine discover_demand() {
+        transition self.discover_declaration_demand(source) {
             1 -> aliases()
             _ -> return
         }
@@ -4363,20 +4418,51 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine data_names(index: i32) {
         transition index < self.parser.data_count {
-            true -> data_name(index, self.parser.data_items[index].name)
+            true -> data_demanded(index)
             _ -> data_lifetimes()
         }
     }
+    machine data_demanded(index: i32) {
+        transition self.demand.types[index] {
+            1 -> data_name(index, self.declaration_name(OmegaDeclarationKind::Data, index))
+            _ -> data_names(index + 1)
+        }
+    }
     machine data_lifetimes() {
-        transition self.parser.first_scoped_data_type < 0 {
+        transition (self.construction.active == 0) && (self.parser.first_scoped_data_type < 0) {
             true -> layouts(0)
             _ -> check_lifetime_fields()
         }
     }
     machine check_lifetime_fields() {
         transition self.check_data_lifetimes(source) {
-            1 -> incomplete(4, self.parser.first_scoped_data_type)
+            1 -> check_scoped_demanded_data(0)
             _ -> return
+        }
+    }
+    machine check_scoped_demanded_data(index: i32) {
+        transition index < self.parser.data_count {
+            true -> scoped_demanded_item(index)
+            _ -> layouts(0)
+        }
+    }
+    machine scoped_demanded_item(index: i32) {
+        transition self.demand.types[index] {
+            1 -> scoped_demanded_row(index, self.parser.data_items[index])
+            _ -> check_scoped_demanded_data(index + 1)
+        }
+    }
+    machine scoped_demanded_row(index: i32, row: OmegaDataSyntax) {
+        transition (row.static_parameter_count > 0) || (row.lifetime_count > 0) {
+            true -> incomplete(4, row.start)
+            _ -> scoped_demanded_span(index, row)
+        }
+    }
+    machine scoped_demanded_span(index: i32, row: OmegaDataSyntax) {
+        transition (self.construction.active == 0) && (self.parser.first_scoped_data_type >= row.start) &&
+            (self.parser.first_scoped_data_type < row.end) {
+            true -> incomplete(4, self.parser.first_scoped_data_type)
+            _ -> check_scoped_demanded_data(index + 1)
         }
     }
     machine data_name(index: i32, name: OmegaRelativeSpan) {
@@ -4404,20 +4490,25 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine finish_data_name(index: i32) {
-        transition (self.construction.active == 1) &&
-            (index + 1 == self.construction.units[self.parser.unit_index + 1].data_count) {
-            true -> retain_field_types(index)
+        transition self.construction.active {
+            1 -> retain_field_types(index)
             _ -> data_names(index + 1)
         }
     }
     machine retain_field_types(index: i32) {
-        self.retain_construction_field_types(source, self.parser.unit_index);
+        self.retain_construction_data_fields(source, index);
         transition true { true -> data_names(index + 1) }
     }
     machine layouts(index: i32) {
         transition index < self.parser.data_count {
-            true -> layout(index)
+            true -> layout_demanded(index)
             _ -> reset_machine_layouts(0)
+        }
+    }
+    machine layout_demanded(index: i32) {
+        transition self.demand.types[index] {
+            1 -> layout(index)
+            _ -> layouts(index + 1)
         }
     }
     machine layout(index: i32) {
@@ -4447,6 +4538,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine reset_state_node(index: i32) {
+        self.state_owners[index] = -1;
         self.dynamic_frames = self.dynamic_frames | self.state_may_diverge(index);
         self.reach_clauses[index] = -1;
         self.reach_counts[index] = 0;
@@ -4504,8 +4596,14 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     // overload family and falsely reject its arity before coverage is known.
     machine check_declarations(index: i32) {
         transition index < self.parser.machine_count {
-            true -> declaration_unit(index)
+            true -> declaration_demanded(index)
             _ -> check_interfaces()
+        }
+    }
+    machine declaration_demanded(index: i32) {
+        transition self.demand.machines[index] {
+            1 -> declaration_unit(index)
+            _ -> check_declarations(index + 1)
         }
     }
     machine declaration_unit(index: i32) {
@@ -4519,7 +4617,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine unit_imports(unit: i32) {
         transition unit < self.parser.sources.unit_count {
             true -> unit_import_demanded(unit)
-            _ -> aliases()
+            _ -> terminal_suppliers()
         }
     }
     machine unit_import_demanded(unit: i32) {
@@ -4549,8 +4647,14 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine check_entry_bounds(state_index: i32) {
         transition state_index < self.program_state_count() {
-            true -> decode_entry_bounds(state_index)
+            true -> entry_bound_demanded(state_index)
             _ -> signatures_ready()
+        }
+    }
+    machine entry_bound_demanded(state_index: i32) {
+        transition self.state_owners[state_index] >= 0 {
+            true -> decode_entry_bounds(state_index)
+            _ -> check_entry_bounds(state_index + 1)
         }
     }
     machine signatures_ready() {
@@ -4606,8 +4710,14 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine next_machine(index: i32) {
         transition index < self.parser.machine_count {
-            true -> begin_states(index)
+            true -> check_machine_demanded(index)
             _ -> check_entry()
+        }
+    }
+    machine check_machine_demanded(index: i32) {
+        transition self.demand.machines[index] {
+            1 -> begin_states(index)
+            _ -> check_machine(index + 1)
         }
     }
 
@@ -4741,10 +4851,9 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     // Structural identity ignores parameter spelling. Differing arity or an
     // unimplemented operand type denotes an unsupported overload family.
     machine duplicate_arity(index: i32, previous: i32, coordinate: i32) {
-        transition self.state_parameter_count(
-            self.parser.machine_items[index].first_state) ==
-            self.state_parameter_count(
-            self.parser.machine_items[previous].first_state) {
+        transition (self.demand.machines[previous] == 1) &&
+            (self.state_parameter_count(self.parser.machine_items[index].first_state) ==
+            self.state_parameter_count(self.parser.machine_items[previous].first_state)) {
             true -> duplicate_parameter(index, previous, 0, coordinate)
             _ -> incomplete(4, coordinate)
         }
@@ -5448,8 +5557,14 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine check_state_bounds(index: i32) {
         transition index < self.program_state_count() {
-            true -> check_state_bound(index)
+            true -> check_state_demanded(index)
             _ -> check_machine_block_bounds(0)
+        }
+    }
+    machine check_state_demanded(index: i32) {
+        transition self.state_owners[index] >= 0 {
+            true -> check_state_bound(index)
+            _ -> check_state_bounds(index + 1)
         }
     }
     machine check_state_bound(index: i32) {
@@ -5492,8 +5607,14 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     // route that would need path-proof discharges remains outside this slice.
     machine check_machine_block_bounds(index: i32) {
         transition index < self.parser.machine_count {
-            true -> check_block_bound(index)
+            true -> check_block_demanded(index)
             _ -> checked_graph()
+        }
+    }
+    machine check_block_demanded(index: i32) {
+        transition self.demand.machines[index] {
+            1 -> check_block_bound(index)
+            _ -> check_machine_block_bounds(index + 1)
         }
     }
     machine checked_graph() {
@@ -5516,8 +5637,14 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     // top-level body exactly as the state contract specifies.
     machine labels(index: i32) {
         transition index < self.program_state_count() {
-            true -> label(index)
+            true -> label_demanded(index)
             _ -> machine_entry_labels(0)
+        }
+    }
+    machine label_demanded(index: i32) {
+        transition self.state_owners[index] >= 0 {
+            true -> label(index)
+            _ -> labels(index + 1)
         }
     }
 
@@ -5532,8 +5659,14 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
 
     machine machine_entry_labels(index: i32) {
         transition index < self.parser.machine_count {
-            true -> machine_entry_label(index)
+            true -> machine_entry_label_demanded(index)
             _ -> adapter()
+        }
+    }
+    machine machine_entry_label_demanded(index: i32) {
+        transition self.demand.machines[index] {
+            1 -> machine_entry_label(index)
+            _ -> machine_entry_labels(index + 1)
         }
     }
 
@@ -5592,8 +5725,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine start_unit_demanded(unit: i32) {
-        transition self.parser.sources.unit_included(unit) {
-            1 -> start_unit_bodies(unit)
+        transition (self.parser.sources.unit_included(unit) == 1) && (self.unit_has_demanded_machines(unit) == 1) {
+            true -> start_unit_bodies(unit)
             _ -> start_unit(unit + 1)
         }
     }
@@ -5644,8 +5777,14 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine next_emitted_machine(index: i32) {
         transition index < self.parser.machine_count {
-            true -> emit_first_state(index)
+            true -> emit_machine_demanded(index)
             _ -> finalize()
+        }
+    }
+    machine emit_machine_demanded(index: i32) {
+        transition self.demand.machines[index] {
+            1 -> emit_first_state(index)
+            _ -> emit_machine(index + 1)
         }
     }
 
@@ -6619,11 +6758,17 @@ machine OmegaScalarCompiler::payload_free_sum(@mutable self, index: i32) -> i32 
 // authority before any storage is allocated or emitted. Each admitted default
 // predicate is also proved for zero, so zero storage establishes these values.
 machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i32) -> i32 {
-    transition self.data_layouts[index] {
-        OmegaDataLayoutStatus::Known -> return 1
-        OmegaDataLayoutStatus::Unbound -> return 1
-        OmegaDataLayoutStatus::Visiting -> unsupported()
-        _ -> shape()
+    transition self.demand.types[index] {
+        1 -> status_check()
+        _ -> unsupported()
+    }
+    machine status_check() {
+        transition self.data_layouts[index] {
+            OmegaDataLayoutStatus::Known -> return 1
+            OmegaDataLayoutStatus::Unbound -> return 1
+            OmegaDataLayoutStatus::Visiting -> unsupported()
+            _ -> shape()
+        }
     }
     machine shape() {
         let row: OmegaDataSyntax = self.parser.data_items[index];
@@ -9300,7 +9445,10 @@ machine OmegaScalarCompiler::check_consts(@mutable self, source: @[u8]) -> i32 {
         self.const_lows[index] = 0;
         self.const_highs[index] = 0;
         self.const_carriers[index] = -1;
-        transition true { true -> carrier(index, self.const_owner(index)) }
+        transition self.demand.consts[index] {
+            1 -> carrier(index, self.const_owner(index))
+            _ -> reset(index + 1)
+        }
     }
     machine carrier(index: i32, scope: OmegaRelativeSpan) {
         transition scope.start == scope.end {
@@ -9315,8 +9463,14 @@ machine OmegaScalarCompiler::check_consts(@mutable self, source: @[u8]) -> i32 {
     }
     machine names(index: i32) {
         transition index < self.parser.const_count {
-            true -> owner(index, self.declaration_name(OmegaDeclarationKind::Const, index), self.const_owner(index))
+            true -> name_demanded(index)
             _ -> evaluate(0, self.parser.unit_index)
+        }
+    }
+    machine name_demanded(index: i32) {
+        transition self.demand.consts[index] {
+            1 -> owner(index, self.declaration_name(OmegaDeclarationKind::Const, index), self.const_owner(index))
+            _ -> names(index + 1)
         }
     }
     machine owner(index: i32, name: OmegaRelativeSpan, scope: OmegaRelativeSpan) {
@@ -9363,8 +9517,14 @@ machine OmegaScalarCompiler::check_consts(@mutable self, source: @[u8]) -> i32 {
     // in its own file because its remaining expression rows are local.
     machine evaluate(index: i32, resume_unit: i32) {
         transition index < self.parser.const_count {
-            true -> eval_one(index, resume_unit)
+            true -> eval_demanded(index, resume_unit)
             _ -> finish(resume_unit)
+        }
+    }
+    machine eval_demanded(index: i32, resume_unit: i32) {
+        transition self.demand.consts[index] {
+            1 -> eval_one(index, resume_unit)
+            _ -> evaluate(index + 1, resume_unit)
         }
     }
     machine eval_one(index: i32, resume_unit: i32) {

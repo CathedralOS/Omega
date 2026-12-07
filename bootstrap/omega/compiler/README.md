@@ -227,9 +227,9 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 2,000,193 bytes with SHA-256
-`4ff6aff24ea30f09b7e361d4f07d28f85733f9ad945823a50ba52c94d6f1d1fe`.
-The manifest itself is 12,656 bytes, SHA-256
+The manifest materializes 2,057,397 bytes with SHA-256
+`0f02cb2cf71b8634d3cde53ddca516d3e041964246b8f0a987e72ccbc4c58e6e`.
+The manifest itself is 12,839 bytes, SHA-256
 `e0c1a327f0497110469dda9cb34589ff8caae499ee9d1edef2be1c2a34a1558f`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.

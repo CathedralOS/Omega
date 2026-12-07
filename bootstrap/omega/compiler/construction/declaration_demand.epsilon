@@ -1,0 +1,847 @@
+// Declaration-level semantic demand closure under
+// wiki/spec/build/validation_subjects.md.
+// Every declaration in the subject package is demanded unconditionally, along
+// with host-contract data types and any dependency declaration transitively
+// referenced by a demanded declaration. Unreferenced dependency declarations
+// stay in name resolution (so deferral never hides collisions or overloads)
+// while skipping body/layout/signature checks and Alpha emission.
+data OmegaDeclarationDemand {
+    machines: [i32; 4096];
+    types: [i32; 4096];
+    consts: [i32; 4096];
+    aliases: [i32; 4096];
+    // Queue entries encode group * 4096 + index:
+    // 0 = Machine, 1 = Data, 2 = Const, 3 = Alias.
+    queue: [i32; 16384];
+    head: i32;
+    tail: i32;
+    expr_stack: [i32; 2048];
+    expr_top: i32;
+    type_stack: [i32; 512];
+    type_top: i32;
+}
+
+machine OmegaScalarCompiler::is_subject_unit(@mutable self, unit: i32) -> i32 {
+    transition (self.entry_unit >= 0) && (self.entry_unit < self.parser.sources.unit_count) &&
+        (unit >= 0) && (unit < self.parser.sources.unit_count) {
+        true -> return self.parser.sources.units[unit].package == self.parser.sources.units[self.entry_unit].package
+        _ -> return 1
+    }
+}
+
+machine OmegaScalarCompiler::declaration_unit(@mutable self, kind: OmegaDeclarationKind, index: i32) -> i32 {
+    transition self.construction.active {
+        1 -> staged()
+        _ -> pooled()
+    }
+    machine staged() {
+        transition kind {
+            OmegaDeclarationKind::Machine -> return self.construction.machines[index].unit
+            OmegaDeclarationKind::Data -> return self.construction.types[index].unit
+            OmegaDeclarationKind::Service -> return self.construction.services[index].unit
+            OmegaDeclarationKind::Const -> return self.construction.consts[index].unit
+            OmegaDeclarationKind::Alias -> return self.construction.aliases[index].unit
+            OmegaDeclarationKind::BoundaryMachine -> return self.construction.boundary_machines[index].unit
+            OmegaDeclarationKind::Implementation -> return self.construction.implementations[index].unit
+        }
+    }
+    machine pooled() {
+        transition kind {
+            OmegaDeclarationKind::Machine -> return self.parser.sources.unit_at(self.parser.machine_items[index].start)
+            OmegaDeclarationKind::Data -> return self.parser.sources.unit_at(self.parser.data_items[index].start)
+            OmegaDeclarationKind::Service -> return self.parser.sources.unit_at(self.parser.boundary_traits[index].boundary_keyword.start)
+            OmegaDeclarationKind::Const -> return self.parser.sources.unit_at(self.parser.consts[index].start)
+            OmegaDeclarationKind::Alias -> return self.parser.sources.unit_at(self.parser.type_aliases[index].start)
+            OmegaDeclarationKind::BoundaryMachine -> return self.parser.sources.unit_at(
+                self.parser.owned_machines[self.parser.boundary_machines[index]].start)
+            OmegaDeclarationKind::Implementation -> return self.parser.sources.unit_at(self.parser.implementations[index].start)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::unit_has_demanded_machines(@mutable self, unit: i32) -> i32 {
+    transition true { true -> scan(self.construction.units[unit].machine_count, self.construction.units[unit + 1].machine_count) }
+    machine scan(index: i32, limit: i32) {
+        transition index < limit {
+            true -> check(index, limit)
+            _ -> return 0
+        }
+    }
+    machine check(index: i32, limit: i32) {
+        transition self.demand.machines[index] {
+            1 -> return 1
+            _ -> scan(index + 1, limit)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::demand_machine(@mutable self, index: i32) {
+    transition (index >= 0) && (index < self.parser.machine_count) &&
+        (self.demand.machines[index] == 0) && (self.demand.tail < 16384) {
+        true -> add()
+        _ -> return
+    }
+    machine add() {
+        self.demand.machines[index] = 1;
+        self.demand.queue[self.demand.tail] = index;
+        self.demand.tail = self.demand.tail + 1;
+    }
+}
+
+machine OmegaScalarCompiler::demand_data(@mutable self, index: i32) {
+    transition (index >= 0) && (index < self.parser.data_count) &&
+        (self.demand.types[index] == 0) && (self.demand.tail < 16384) {
+        true -> add()
+        _ -> return
+    }
+    machine add() {
+        self.demand.types[index] = 1;
+        self.demand.queue[self.demand.tail] = 4096 + index;
+        self.demand.tail = self.demand.tail + 1;
+    }
+}
+
+machine OmegaScalarCompiler::demand_const(@mutable self, index: i32) {
+    transition (index >= 0) && (index < self.parser.const_count) &&
+        (self.demand.consts[index] == 0) && (self.demand.tail < 16384) {
+        true -> add()
+        _ -> return
+    }
+    machine add() {
+        self.demand.consts[index] = 1;
+        self.demand.queue[self.demand.tail] = 8192 + index;
+        self.demand.tail = self.demand.tail + 1;
+    }
+}
+
+machine OmegaScalarCompiler::demand_alias(@mutable self, index: i32) {
+    transition (index >= 0) && (index < self.parser.type_alias_count) &&
+        (self.demand.aliases[index] == 0) && (self.demand.tail < 16384) {
+        true -> add()
+        _ -> return
+    }
+    machine add() {
+        self.demand.aliases[index] = 1;
+        self.demand.queue[self.demand.tail] = 12288 + index;
+        self.demand.tail = self.demand.tail + 1;
+    }
+}
+
+machine OmegaScalarCompiler::demand_push_type(@mutable self, type_index: i32) {
+    transition (type_index >= 0) && (type_index < self.parser.type_reference_count) && (self.demand.type_top < 512) {
+        true -> push()
+        _ -> return
+    }
+    machine push() {
+        self.demand.type_stack[self.demand.type_top] = type_index;
+        self.demand.type_top = self.demand.type_top + 1;
+    }
+}
+
+machine OmegaScalarCompiler::demand_push_expr(@mutable self, expr_index: i32) {
+    transition (expr_index >= 0) && (expr_index < self.parser.expression_count) && (self.demand.expr_top < 2048) {
+        true -> push()
+        _ -> return
+    }
+    machine push() {
+        self.demand.expr_stack[self.demand.expr_top] = expr_index;
+        self.demand.expr_top = self.demand.expr_top + 1;
+    }
+}
+
+machine OmegaScalarCompiler::demand_drain_stacks(@mutable self, source: @[u8]) {
+    transition true { true -> step() }
+    machine step() {
+        transition self.demand.type_top > 0 {
+            true -> pop_type()
+            _ -> check_expr()
+        }
+    }
+    machine check_expr() {
+        transition self.demand.expr_top > 0 {
+            true -> pop_expr()
+            _ -> return
+        }
+    }
+    machine pop_type() {
+        self.demand.type_top = self.demand.type_top - 1;
+        let tid: i32 = self.demand.type_stack[self.demand.type_top];
+        transition true { true -> visit_type(self.parser.type_references[tid]) }
+    }
+    machine visit_type(row: OmegaTypeReferenceSyntax) {
+        transition row.kind {
+            OmegaTypeReferenceKind::Named -> type_named(row.payload0, row.payload1)
+            OmegaTypeReferenceKind::NamedWithLifetimes -> type_named(row.payload0, row.payload1)
+            OmegaTypeReferenceKind::Applied -> type_applied(row.payload0, row.payload1)
+            OmegaTypeReferenceKind::AppliedValue -> type_applied_value(row.payload0, row.payload1)
+            OmegaTypeReferenceKind::Constrained -> type_inner(row.payload0)
+            OmegaTypeReferenceKind::Reference -> type_inner(row.payload0)
+            OmegaTypeReferenceKind::Slice -> type_inner(row.payload0)
+            OmegaTypeReferenceKind::FixedArray -> type_array(row)
+            _ -> step()
+        }
+    }
+    machine type_named(start: i32, end: i32) {
+        self.demand_data(self.resolve_data(source, start, end));
+        self.demand_alias(self.resolve_declaration(source, start, end, OmegaDeclarationKind::Alias));
+        transition true { true -> step() }
+    }
+    machine type_applied(ctor: i32, arg: i32) {
+        self.demand_push_type(ctor);
+        self.demand_push_type(arg);
+        transition true { true -> step() }
+    }
+    machine type_applied_value(ctor: i32, arg: i32) {
+        self.demand_push_type(ctor);
+        self.demand_push_expr(arg);
+        transition true { true -> step() }
+    }
+    machine type_inner(inner: i32) {
+        self.demand_push_type(inner);
+        transition true { true -> step() }
+    }
+    machine type_array(row: OmegaTypeReferenceSyntax) {
+        self.demand_push_type(row.payload0);
+        transition (row.payload1 < row.payload2) &&
+            ((source[row.payload1] < '0') || (source[row.payload1] > '9')) {
+            true -> array_const(row.payload1, row.payload2)
+            _ -> step()
+        }
+    }
+    machine array_const(start: i32, end: i32) {
+        self.demand_const(self.resolve_declaration(source, start, end, OmegaDeclarationKind::Const));
+        transition true { true -> step() }
+    }
+    machine pop_expr() {
+        self.demand.expr_top = self.demand.expr_top - 1;
+        let eid: i32 = self.demand.expr_stack[self.demand.expr_top];
+        transition true { true -> visit_expr(self.parser.expressions[eid]) }
+    }
+    machine visit_expr(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Path -> expr_path(row)
+            OmegaExpressionKind::Call -> expr_call(self.parser.call_expressions[row.payload0])
+            OmegaExpressionKind::StructLiteral -> expr_struct(self.parser.struct_literals[row.payload0])
+            OmegaExpressionKind::Binary -> expr_binary(self.parser.binary_expressions[row.payload0])
+            OmegaExpressionKind::PolicyBinary{rule} -> expr_binary(self.parser.binary_expressions[row.payload0])
+            OmegaExpressionKind::Unary -> expr_unary(self.parser.unary_expressions[row.payload0])
+            OmegaExpressionKind::Indexed -> expr_indexed(self.parser.indexed_expressions[row.payload0])
+            OmegaExpressionKind::Range -> expr_range(self.parser.range_expressions[row.payload0])
+            OmegaExpressionKind::Cast -> expr_cast(row.payload0, self.parser.cast_expressions[row.payload0])
+            OmegaExpressionKind::Borrow -> expr_one(row.payload0)
+            OmegaExpressionKind::Membership -> expr_one(row.payload0)
+            OmegaExpressionKind::Projection -> expr_one(row.payload0)
+            OmegaExpressionKind::ValueCall{callee} -> expr_value_call(callee, row.payload0, row.payload1)
+            OmegaExpressionKind::ArrayLiteral -> expr_arg_list(row.payload0, row.payload1)
+            OmegaExpressionKind::AssemblyInstruction -> expr_arg_list(row.payload2, row.payload3)
+            OmegaExpressionKind::TypeExpression -> type_inner(row.payload0)
+            OmegaExpressionKind::Match -> expr_match(row)
+            OmegaExpressionKind::CaseMatch -> expr_match(row)
+            _ -> step()
+        }
+    }
+    machine expr_path(row: OmegaExpressionSyntax) {
+        transition row.path_kind {
+            OmegaPathExpressionKind::Name -> expr_name_path(row)
+            _ -> step()
+        }
+    }
+    machine expr_name_path(row: OmegaExpressionSyntax) {
+        transition (row.payload2 == 0) && (row.payload3 > 0) {
+            true -> expr_name_resolve(row, self.parser.members[row.payload0].start,
+                self.parser.members[row.payload0 + row.payload3 - 1].end)
+            _ -> step()
+        }
+    }
+    machine expr_name_resolve(row: OmegaExpressionSyntax, start: i32, end: i32) {
+        self.demand_const(self.resolve_declaration(source, start, end, OmegaDeclarationKind::Const));
+        transition row.payload3 >= 2 {
+            true -> expr_name_prefix(row, start, self.parser.members[row.payload0 + row.payload3 - 2].end)
+            _ -> step()
+        }
+    }
+    machine expr_name_prefix(row: OmegaExpressionSyntax, start: i32, prefix_end: i32) {
+        let data_idx: i32 = self.resolve_data(source, start, prefix_end);
+        self.demand_data(data_idx);
+        self.demand_alias(self.resolve_declaration(source, start, prefix_end, OmegaDeclarationKind::Alias));
+        transition (data_idx >= 0) && (row.payload3 == 2) {
+            true -> expr_attached_const(data_idx, self.parser.members[row.payload0 + 1])
+            _ -> step()
+        }
+    }
+    machine expr_attached_const(data_idx: i32, member: OmegaRelativeSpan) {
+        let owner_unit: i32 = self.declaration_unit(OmegaDeclarationKind::Data, data_idx);
+        transition true { true -> scan_attached_const(owner_unit, member, 0) }
+    }
+    machine scan_attached_const(owner_unit: i32, member: OmegaRelativeSpan, index: i32) {
+        transition index < self.parser.const_count {
+            true -> check_attached_const(owner_unit, member, index)
+            _ -> step()
+        }
+    }
+    machine check_attached_const(owner_unit: i32, member: OmegaRelativeSpan, index: i32) {
+        let owner_span: OmegaRelativeSpan = self.const_owner(index);
+        transition (owner_span.end > owner_span.start) &&
+            (self.declaration_unit(OmegaDeclarationKind::Const, index) == owner_unit) &&
+            (self.parser.sources.equal_name(source, member, self.declaration_name(OmegaDeclarationKind::Const, index)) == 1) {
+            true -> mark_attached_const(owner_unit, member, index)
+            _ -> scan_attached_const(owner_unit, member, index + 1)
+        }
+    }
+    machine mark_attached_const(owner_unit: i32, member: OmegaRelativeSpan, index: i32) {
+        self.demand_const(index);
+        transition true { true -> scan_attached_const(owner_unit, member, index + 1) }
+    }
+    machine expr_call(call: OmegaCallExpressionSyntax) {
+        self.demand_machine(self.resolve_call_machine(source, call));
+        transition call.has_receiver {
+            1 -> expr_call_receiver(call)
+            _ -> expr_arg_list(call.first_argument, call.argument_count)
+        }
+    }
+    machine expr_call_receiver(call: OmegaCallExpressionSyntax) {
+        self.demand_push_expr(call.receiver);
+        transition true { true -> expr_arg_list(call.first_argument, call.argument_count) }
+    }
+    machine expr_struct(sl: OmegaStructLiteralSyntax) {
+        self.demand_push_type(sl.owner_type);
+        transition sl.type_member_count >= 1 {
+            true -> expr_struct_name(sl, self.parser.members[sl.first_type_member].start,
+                self.parser.members[sl.first_type_member + sl.type_member_count - 1].end)
+            _ -> expr_struct_fields(sl.first_field, sl.field_count)
+        }
+    }
+    machine expr_struct_name(sl: OmegaStructLiteralSyntax, start: i32, end: i32) {
+        self.demand_data(self.resolve_data(source, start, end));
+        self.demand_alias(self.resolve_declaration(source, start, end, OmegaDeclarationKind::Alias));
+        transition sl.type_member_count >= 2 {
+            true -> expr_struct_prefix(sl, start,
+                self.parser.members[sl.first_type_member + sl.type_member_count - 2].end)
+            _ -> expr_struct_fields(sl.first_field, sl.field_count)
+        }
+    }
+    machine expr_struct_prefix(sl: OmegaStructLiteralSyntax, start: i32, prefix_end: i32) {
+        self.demand_data(self.resolve_data(source, start, prefix_end));
+        self.demand_alias(self.resolve_declaration(source, start, prefix_end, OmegaDeclarationKind::Alias));
+        transition true { true -> expr_struct_fields(sl.first_field, sl.field_count) }
+    }
+    machine expr_struct_fields(first: i32, count: i32) {
+        transition count > 0 {
+            true -> expr_struct_field(first, count)
+            _ -> step()
+        }
+    }
+    machine expr_struct_field(slot: i32, remaining: i32) {
+        self.demand_push_expr(self.parser.struct_literal_fields[slot].value);
+        transition true { true -> expr_struct_fields(slot + 1, remaining - 1) }
+    }
+    machine expr_binary(b: OmegaBinaryExpressionSyntax) {
+        self.demand_push_expr(b.left);
+        self.demand_push_expr(b.right);
+        transition true { true -> step() }
+    }
+    machine expr_unary(u: OmegaUnaryExpressionSyntax) {
+        self.demand_push_expr(u.operand);
+        transition true { true -> step() }
+    }
+    machine expr_indexed(ix: OmegaIndexedExpressionSyntax) {
+        self.demand_push_expr(ix.base);
+        self.demand_push_expr(ix.index);
+        transition true { true -> step() }
+    }
+    machine expr_range(rg: OmegaRangeExpressionSyntax) {
+        transition rg.has_start {
+            1 -> range_start(rg)
+            _ -> range_end(rg)
+        }
+    }
+    machine range_start(rg: OmegaRangeExpressionSyntax) {
+        self.demand_push_expr(rg.start);
+        transition true { true -> range_end(rg) }
+    }
+    machine range_end(rg: OmegaRangeExpressionSyntax) {
+        transition rg.has_end {
+            1 -> expr_one(rg.end)
+            _ -> step()
+        }
+    }
+    machine expr_cast(last_entry: i32, cs: OmegaCastExpressionSyntax) {
+        self.demand_push_expr(cs.value);
+        transition true { true -> cast_entries(cs.first_entry, last_entry) }
+    }
+    machine cast_entries(cursor: i32, last_entry: i32) {
+        transition cursor <= last_entry {
+            true -> cast_entry(cursor, last_entry, self.parser.cast_expressions[cursor])
+            _ -> step()
+        }
+    }
+    machine cast_entry(cursor: i32, last_entry: i32, entry: OmegaCastExpressionSyntax) {
+        transition entry.kind {
+            OmegaCastKind::Carrier -> cast_carrier(cursor, last_entry, entry.target_type)
+            _ -> cast_entries(cursor + 1, last_entry)
+        }
+    }
+    machine cast_carrier(cursor: i32, last_entry: i32, target_type: i32) {
+        self.demand_push_type(target_type);
+        transition true { true -> cast_entries(cursor + 1, last_entry) }
+    }
+    machine expr_one(child: i32) {
+        self.demand_push_expr(child);
+        transition true { true -> step() }
+    }
+    machine expr_value_call(callee: i32, first: i32, count: i32) {
+        self.demand_push_expr(callee);
+        transition true { true -> expr_arg_list(first, count) }
+    }
+    machine expr_arg_list(first: i32, count: i32) {
+        transition count > 0 {
+            true -> expr_arg(first, count)
+            _ -> step()
+        }
+    }
+    machine expr_arg(slot: i32, remaining: i32) {
+        self.demand_push_expr(self.parser.call_arguments[slot]);
+        transition true { true -> expr_arg_list(slot + 1, remaining - 1) }
+    }
+    machine expr_match(row: OmegaExpressionSyntax) {
+        self.demand_push_expr(row.payload2);
+        self.demand_push_expr(row.payload1);
+        transition true { true -> expr_match_arm(row.payload0) }
+    }
+    machine expr_match_arm(arm: i32) {
+        transition arm >= 0 {
+            true -> visit_match_arm(self.parser.match_arms[arm])
+            _ -> step()
+        }
+    }
+    machine visit_match_arm(ma: OmegaValueMatchArm) {
+        self.demand_pattern(source, ma.pattern);
+        self.demand_push_expr(ma.condition);
+        self.demand_push_expr(ma.value);
+        transition true { true -> expr_match_arm(ma.next_arm) }
+    }
+}
+
+machine OmegaScalarCompiler::demand_pattern(@mutable self, source: @[u8], pat: OmegaPatternSyntax) {
+    transition pat.kind {
+        OmegaTransitionGuardKind::Integer -> pattern_expr()
+        OmegaTransitionGuardKind::Predicate -> pattern_expr()
+        OmegaTransitionGuardKind::Path -> pattern_path()
+        OmegaTransitionGuardKind::Destructure -> pattern_path()
+        _ -> return
+    }
+    machine pattern_expr() { self.demand_push_expr(pat.expression); }
+    machine pattern_path() {
+        transition pat.path_member_count >= 2 {
+            true -> pattern_owner(self.parser.members[pat.first_path_member].start,
+                self.parser.members[pat.first_path_member + pat.path_member_count - 2].end)
+            _ -> fields(pat.first_pattern_field, pat.pattern_field_count)
+        }
+    }
+    machine pattern_owner(start: i32, end: i32) {
+        self.demand_data(self.resolve_data(source, start, end));
+        self.demand_alias(self.resolve_declaration(source, start, end, OmegaDeclarationKind::Alias));
+        transition true { true -> fields(pat.first_pattern_field, pat.pattern_field_count) }
+    }
+    machine fields(first: i32, count: i32) {
+        transition count > 0 {
+            true -> field(first, count, self.parser.transition_pattern_fields[first])
+            _ -> return
+        }
+    }
+    machine field(slot: i32, remaining: i32, row: OmegaTransitionPatternFieldSyntax) {
+        transition row.kind {
+            OmegaTransitionPatternFieldKind::Match -> field_value(slot, remaining, row.value)
+            _ -> fields(slot + 1, remaining - 1)
+        }
+    }
+    machine field_value(slot: i32, remaining: i32, value: i32) {
+        self.demand_push_expr(value);
+        transition true { true -> fields(slot + 1, remaining - 1) }
+    }
+}
+
+machine OmegaScalarCompiler::demand_statement(@mutable self, source: @[u8], stmt: OmegaStatementSyntax) {
+    transition stmt.kind {
+        OmegaStatementKind::Call -> call_stmt(self.parser.call_statements[stmt.item_index])
+        OmegaStatementKind::Assignment -> assign_stmt(self.parser.assignment_statements[stmt.item_index])
+        OmegaStatementKind::LocalData -> local_stmt(self.parser.local_data_statements[stmt.item_index])
+        OmegaStatementKind::Transition -> transition_stmt(self.parser.transition_statements[stmt.item_index])
+        OmegaStatementKind::Expression -> expr_stmt(stmt.item_index)
+        OmegaStatementKind::Discard -> expr_stmt(stmt.item_index)
+        OmegaStatementKind::ArmResult -> expr_stmt(stmt.item_index)
+        OmegaStatementKind::MatchTest -> expr_stmt(stmt.item_index)
+        OmegaStatementKind::Assembly -> expr_stmt(stmt.item_index)
+        _ -> return
+    }
+    machine call_stmt(row: OmegaCallStatementSyntax) {
+        self.demand_push_type(row.owner_type);
+        transition (row.owner_type < 0) && (row.receiver_starts_at_self == 0) &&
+            (row.receiver_member_count + 1 == row.name_member_count) {
+            true -> call_target(row)
+            _ -> call_args(row.first_argument, row.argument_count)
+        }
+    }
+    machine call_target(row: OmegaCallStatementSyntax) {
+        let target: OmegaRelativeSpan = self.parser.members[row.target_member];
+        transition row.receiver_member_count > 0 {
+            true -> call_qualified(row, self.parser.members[row.first_receiver_member].start, target.end)
+            _ -> call_qualified(row, target.start, target.end)
+        }
+    }
+    machine call_qualified(row: OmegaCallStatementSyntax, start: i32, end: i32) {
+        self.demand_machine(self.resolve_machine(source, start, end));
+        transition true { true -> call_args(row.first_argument, row.argument_count) }
+    }
+    machine call_args(first: i32, count: i32) {
+        transition count > 0 {
+            true -> call_arg(first, count)
+            _ -> drain()
+        }
+    }
+    machine call_arg(slot: i32, remaining: i32) {
+        self.demand_push_expr(self.parser.call_arguments[slot]);
+        transition true { true -> call_args(slot + 1, remaining - 1) }
+    }
+    machine assign_stmt(row: OmegaAssignmentStatementSyntax) {
+        self.demand_push_expr(row.target);
+        self.demand_push_expr(row.value);
+        transition true { true -> drain() }
+    }
+    machine local_stmt(row: OmegaLocalDataStatementSyntax) {
+        self.demand_push_type(row.type_reference);
+        transition row.has_initial_value {
+            1 -> local_init(row)
+            _ -> local_role(row)
+        }
+    }
+    machine local_init(row: OmegaLocalDataStatementSyntax) {
+        self.demand_push_expr(row.initial_value);
+        transition true { true -> local_role(row) }
+    }
+    machine local_role(row: OmegaLocalDataStatementSyntax) {
+        transition row.role {
+            OmegaLocalBindingRole::Subject{pattern} -> local_pattern(pattern)
+            _ -> drain()
+        }
+    }
+    machine local_pattern(pattern: OmegaPatternSyntax) {
+        self.demand_pattern(source, pattern);
+        transition true { true -> drain() }
+    }
+    machine transition_stmt(row: OmegaTransitionStatementSyntax) {
+        self.demand_pattern(source, row.guard);
+        transition row.has_subject {
+            1 -> transition_subject(row)
+            _ -> transition_target(row)
+        }
+    }
+    machine transition_subject(row: OmegaTransitionStatementSyntax) {
+        self.demand_push_expr(row.subject);
+        transition true { true -> transition_target(row) }
+    }
+    machine transition_target(row: OmegaTransitionStatementSyntax) {
+        transition row.target_kind {
+            OmegaTransitionTargetKind::Machine -> transition_machine(row)
+            OmegaTransitionTargetKind::Result -> transition_result(row.result_expression)
+            OmegaTransitionTargetKind::Terminal -> call_args(row.first_argument, row.argument_count)
+            _ -> drain()
+        }
+    }
+    machine transition_machine(row: OmegaTransitionStatementSyntax) {
+        self.demand_machine(self.resolve_machine(source, row.target.start, row.target.end));
+        transition true { true -> call_args(row.first_argument, row.argument_count) }
+    }
+    machine transition_result(expr: i32) {
+        self.demand_push_expr(expr);
+        transition true { true -> drain() }
+    }
+    machine expr_stmt(expr: i32) {
+        self.demand_push_expr(expr);
+        transition true { true -> drain() }
+    }
+    machine drain() { self.demand_drain_stacks(source); }
+}
+
+machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: @[u8]) -> i32 {
+    self.demand.head = 0;
+    self.demand.tail = 0;
+    self.demand.expr_top = 0;
+    self.demand.type_top = 0;
+    transition true { true -> clear_machines(0) }
+    machine clear_machines(index: i32) {
+        transition index < self.parser.machine_count {
+            true -> zero_machine(index)
+            _ -> clear_data(0)
+        }
+    }
+    machine zero_machine(index: i32) {
+        self.demand.machines[index] = 0;
+        transition true { true -> clear_machines(index + 1) }
+    }
+    machine clear_data(index: i32) {
+        transition index < self.parser.data_count {
+            true -> zero_data(index)
+            _ -> clear_consts(0)
+        }
+    }
+    machine zero_data(index: i32) {
+        self.demand.types[index] = 0;
+        transition true { true -> clear_data(index + 1) }
+    }
+    machine clear_consts(index: i32) {
+        transition index < self.parser.const_count {
+            true -> zero_const(index)
+            _ -> clear_aliases(0)
+        }
+    }
+    machine zero_const(index: i32) {
+        self.demand.consts[index] = 0;
+        transition true { true -> clear_consts(index + 1) }
+    }
+    machine clear_aliases(index: i32) {
+        transition index < self.parser.type_alias_count {
+            true -> zero_alias(index)
+            _ -> seed_machines(0)
+        }
+    }
+    machine zero_alias(index: i32) {
+        self.demand.aliases[index] = 0;
+        transition true { true -> clear_aliases(index + 1) }
+    }
+    machine seed_machines(index: i32) {
+        transition index < self.parser.machine_count {
+            true -> check_seed_machine(index)
+            _ -> seed_data(0)
+        }
+    }
+    machine check_seed_machine(index: i32) {
+        transition self.is_subject_unit(self.declaration_unit(OmegaDeclarationKind::Machine, index)) {
+            1 -> add_seed_machine(index)
+            _ -> seed_machines(index + 1)
+        }
+    }
+    machine add_seed_machine(index: i32) {
+        self.demand_machine(index);
+        transition true { true -> seed_machines(index + 1) }
+    }
+    machine seed_data(index: i32) {
+        transition index < self.parser.data_count {
+            true -> check_seed_data(index)
+            _ -> seed_consts(0)
+        }
+    }
+    machine check_seed_data(index: i32) {
+        transition self.is_subject_unit(self.declaration_unit(OmegaDeclarationKind::Data, index)) {
+            1 -> add_seed_data(index)
+            _ -> seed_data(index + 1)
+        }
+    }
+    machine add_seed_data(index: i32) {
+        self.demand_data(index);
+        transition true { true -> seed_data(index + 1) }
+    }
+    machine seed_consts(index: i32) {
+        transition index < self.parser.const_count {
+            true -> check_seed_const(index)
+            _ -> seed_aliases(0)
+        }
+    }
+    machine check_seed_const(index: i32) {
+        transition self.is_subject_unit(self.declaration_unit(OmegaDeclarationKind::Const, index)) {
+            1 -> add_seed_const(index)
+            _ -> seed_consts(index + 1)
+        }
+    }
+    machine add_seed_const(index: i32) {
+        self.demand_const(index);
+        transition true { true -> seed_consts(index + 1) }
+    }
+    machine seed_aliases(index: i32) {
+        transition index < self.parser.type_alias_count {
+            true -> check_seed_alias(index)
+            _ -> seed_host()
+        }
+    }
+    machine check_seed_alias(index: i32) {
+        transition self.is_subject_unit(self.declaration_unit(OmegaDeclarationKind::Alias, index)) {
+            1 -> add_seed_alias(index)
+            _ -> seed_aliases(index + 1)
+        }
+    }
+    machine add_seed_alias(index: i32) {
+        self.demand_alias(index);
+        transition true { true -> seed_aliases(index + 1) }
+    }
+    machine seed_host() {
+        self.demand_data(self.exit_result);
+        self.demand_data(self.console_byte_read);
+        self.demand_machine(self.exit_provider_machine);
+        transition true { true -> pop() }
+    }
+    machine pop() {
+        transition self.demand.head < self.demand.tail {
+            true -> dispatch(self.demand.queue[self.demand.head])
+            _ -> return 1
+        }
+    }
+    machine dispatch(item: i32) {
+        self.demand.head = self.demand.head + 1;
+        let group: i32 = item / 4096;
+        let index: i32 = item - group * 4096;
+        transition group {
+            0 -> load_machine(index)
+            1 -> load_data(index)
+            2 -> load_const(index)
+            _ -> load_alias(index)
+        }
+    }
+    machine load_machine(index: i32) {
+        transition self.select_construction_unit(source, self.declaration_unit(OmegaDeclarationKind::Machine, index)) {
+            1 -> machine_clauses(index, self.parser.machine_items[index].first_clause,
+                self.parser.machine_items[index].first_clause + self.parser.machine_items[index].clause_count)
+            _ -> return 0
+        }
+    }
+    machine machine_clauses(index: i32, cursor: i32, limit: i32) {
+        transition cursor < limit {
+            true -> machine_clause(index, cursor, limit, self.parser.machine_clauses[cursor])
+            _ -> machine_states(index, self.parser.machine_items[index].first_state,
+                self.parser.machine_items[index].first_state + self.parser.machine_items[index].state_count)
+        }
+    }
+    machine machine_clause(index: i32, cursor: i32, limit: i32, cl: OmegaMachineClauseSyntax) {
+        self.demand_push_expr(cl.subject_expression);
+        self.demand_push_type(cl.trait_type);
+        self.demand_drain_stacks(source);
+        transition true { true -> machine_clauses(index, cursor + 1, limit) }
+    }
+    machine machine_states(index: i32, state_idx: i32, limit: i32) {
+        transition state_idx < limit {
+            true -> state_params(index, state_idx, limit, self.parser.machine_states[self.local_state_row(state_idx)], 0)
+            _ -> pop()
+        }
+    }
+    machine state_params(index: i32, state_idx: i32, limit: i32, st: OmegaMachineStateSyntax, offset: i32) {
+        transition offset < st.parameter_count {
+            true -> state_param(index, state_idx, limit, st, offset)
+            _ -> state_return(index, state_idx, limit, st)
+        }
+    }
+    machine state_param(index: i32, state_idx: i32, limit: i32, st: OmegaMachineStateSyntax, offset: i32) {
+        let row_idx: i32 = self.parameter_syntax_row(st.first_parameter + offset);
+        self.demand_push_type(self.parser.machine_parameters[row_idx].type_reference);
+        self.demand_drain_stacks(source);
+        transition true { true -> state_params(index, state_idx, limit, st, offset + 1) }
+    }
+    machine state_return(index: i32, state_idx: i32, limit: i32, st: OmegaMachineStateSyntax) {
+        transition st.has_return_type {
+            1 -> push_return(index, state_idx, limit, st)
+            _ -> state_reqs(index, state_idx, limit, st, 0)
+        }
+    }
+    machine push_return(index: i32, state_idx: i32, limit: i32, st: OmegaMachineStateSyntax) {
+        self.demand_push_type(st.return_type);
+        self.demand_drain_stacks(source);
+        transition true { true -> state_reqs(index, state_idx, limit, st, 0) }
+    }
+    machine state_reqs(index: i32, state_idx: i32, limit: i32, st: OmegaMachineStateSyntax, offset: i32) {
+        transition offset < st.requirement_count {
+            true -> state_req(index, state_idx, limit, st, offset)
+            _ -> state_stmts(index, state_idx, limit, st, 0)
+        }
+    }
+    machine state_req(index: i32, state_idx: i32, limit: i32, st: OmegaMachineStateSyntax, offset: i32) {
+        self.demand_push_expr(self.parser.requirements[st.first_requirement + offset].expression);
+        self.demand_drain_stacks(source);
+        transition true { true -> state_reqs(index, state_idx, limit, st, offset + 1) }
+    }
+    machine state_stmts(index: i32, state_idx: i32, limit: i32, st: OmegaMachineStateSyntax, offset: i32) {
+        transition offset < st.statement_count {
+            true -> state_stmt(index, state_idx, limit, st, offset)
+            _ -> machine_states(index, state_idx + 1, limit)
+        }
+    }
+    machine state_stmt(index: i32, state_idx: i32, limit: i32, st: OmegaMachineStateSyntax, offset: i32) {
+        self.demand_statement(source, self.parser.statements[st.first_statement + offset]);
+        transition true { true -> state_stmts(index, state_idx, limit, st, offset + 1) }
+    }
+    machine load_data(index: i32) {
+        transition self.select_construction_unit(source, self.declaration_unit(OmegaDeclarationKind::Data, index)) {
+            1 -> data_fields(index, self.parser.data_items[index], 0)
+            _ -> return 0
+        }
+    }
+    machine data_fields(index: i32, row: OmegaDataSyntax, offset: i32) {
+        transition offset < row.field_count {
+            true -> data_field(index, row, offset)
+            _ -> data_cases(index, row, 0)
+        }
+    }
+    machine data_field(index: i32, row: OmegaDataSyntax, offset: i32) {
+        self.demand_push_type(self.parser.data_fields[row.first_field + offset].type_reference);
+        self.demand_drain_stacks(source);
+        transition true { true -> data_fields(index, row, offset + 1) }
+    }
+    machine data_cases(index: i32, row: OmegaDataSyntax, offset: i32) {
+        transition offset < row.case_count {
+            true -> data_case_payloads(index, row, offset, self.parser.data_cases[row.first_case + offset], 0)
+            _ -> data_reqs(index, row, 0)
+        }
+    }
+    machine data_case_payloads(index: i32, row: OmegaDataSyntax, offset: i32, c: OmegaDataCaseSyntax, p: i32) {
+        transition p < c.payload_field_count {
+            true -> data_case_payload(index, row, offset, c, p)
+            _ -> data_cases(index, row, offset + 1)
+        }
+    }
+    machine data_case_payload(index: i32, row: OmegaDataSyntax, offset: i32, c: OmegaDataCaseSyntax, p: i32) {
+        self.demand_push_type(self.parser.data_payload_fields[c.first_payload_field + p].type_reference);
+        self.demand_drain_stacks(source);
+        transition true { true -> data_case_payloads(index, row, offset, c, p + 1) }
+    }
+    machine data_reqs(index: i32, row: OmegaDataSyntax, offset: i32) {
+        transition offset < row.requirement_count {
+            true -> data_req(index, row, offset)
+            _ -> pop()
+        }
+    }
+    machine data_req(index: i32, row: OmegaDataSyntax, offset: i32) {
+        self.demand_push_expr(self.parser.requirements[row.first_requirement + offset].expression);
+        self.demand_drain_stacks(source);
+        transition true { true -> data_reqs(index, row, offset + 1) }
+    }
+    machine load_const(index: i32) {
+        transition self.select_construction_unit(source, self.declaration_unit(OmegaDeclarationKind::Const, index)) {
+            1 -> const_body(self.parser.consts[index])
+            _ -> return 0
+        }
+    }
+    machine const_body(row: OmegaConstSyntax) {
+        transition row.owner.end > row.owner.start {
+            true -> const_owner_data(row)
+            _ -> const_exprs(row)
+        }
+    }
+    machine const_owner_data(row: OmegaConstSyntax) {
+        self.demand_data(self.resolve_data(source, row.owner.start, row.owner.end));
+        transition true { true -> const_exprs(row) }
+    }
+    machine const_exprs(row: OmegaConstSyntax) {
+        self.demand_push_type(row.type_reference);
+        self.demand_push_expr(row.value_expression);
+        self.demand_drain_stacks(source);
+        transition true { true -> pop() }
+    }
+    machine load_alias(index: i32) {
+        transition self.select_construction_unit(source, self.declaration_unit(OmegaDeclarationKind::Alias, index)) {
+            1 -> alias_body(self.parser.type_aliases[index])
+            _ -> return 0
+        }
+    }
+    machine alias_body(row: OmegaTypeAliasSyntax) {
+        self.demand_push_type(row.target);
+        self.demand_drain_stacks(source);
+        transition true { true -> pop() }
+    }
+}
