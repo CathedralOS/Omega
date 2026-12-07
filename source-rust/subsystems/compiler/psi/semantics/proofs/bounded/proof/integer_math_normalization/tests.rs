@@ -415,18 +415,18 @@ fn a_closed_math_relation_restates_as_the_fixed_relation_it_lifts_from() {
     let derived = node(
         Proposition::IntegerMathLessOrEqual(math(160), math(0)),
         ProofRule::IntegerLessOrEqualTransitivity {
-            left_less_or_equal_middle: Box::new(node(
+            left_less_or_equal_middle: std::sync::Arc::new(node(
                 Proposition::IntegerMathLessOrEqual(math(160), math(224)),
                 closed(),
             )),
-            middle_less_or_equal_right: Box::new(node(
+            middle_less_or_equal_right: std::sync::Arc::new(node(
                 Proposition::IntegerMathLessOrEqual(math(224), math(0)),
                 ProofRule::IntegerOrderSubstitution {
-                    relation: Box::new(node(
+                    relation: std::sync::Arc::new(node(
                         Proposition::IntegerMathLessOrEqual(math(224), math(224)),
                         closed(),
                     )),
-                    equality: Box::new(node(
+                    equality: std::sync::Arc::new(node(
                         Proposition::IntegerMathEqual(math(0), math(224)),
                         ProofRule::Assumption { index: 0 },
                     )),
@@ -444,7 +444,11 @@ fn a_closed_math_relation_restates_as_the_fixed_relation_it_lifts_from() {
         let proof = node(
             goal.clone(),
             ProofRule::ImplicationIntroduction {
-                body: Box::new(crate::restate_integer_relation(claimed, derived.clone(), 1)),
+                body: std::sync::Arc::new(crate::restate_integer_relation(
+                    claimed,
+                    derived.clone(),
+                    1,
+                )),
             },
         );
         check_certificate(&context, &goal, &[], &[], &proof)

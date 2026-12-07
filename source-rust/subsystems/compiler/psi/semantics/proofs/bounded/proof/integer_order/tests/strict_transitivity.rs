@@ -27,8 +27,8 @@ fn fixture(
     let proof = ProofNode {
         conclusion: order(1, 3, true),
         rule: ProofRule::IntegerStrictOrderTransitivity {
-            left_to_middle: Box::new(assumption_proof(premises[0].clone(), 0)),
-            middle_to_right: Box::new(semantic_axiom_proof(premises[1].clone(), 0)),
+            left_to_middle: std::sync::Arc::new(assumption_proof(premises[0].clone(), 0)),
+            middle_to_right: std::sync::Arc::new(semantic_axiom_proof(premises[1].clone(), 0)),
         },
     };
     (context, premises, proof)
@@ -68,7 +68,7 @@ fn nonstrict_chains_and_endpoint_or_domain_drift_reject() {
             match mutation {
                 "middle" => {
                     premises[1] = premises[0].clone();
-                    middle_to_right.conclusion = premises[1].clone();
+                    std::sync::Arc::make_mut(middle_to_right).conclusion = premises[1].clone();
                 }
                 "left" => proof.conclusion = premises[1].clone(),
                 "right" => proof.conclusion = premises[0].clone(),
@@ -84,7 +84,10 @@ fn nonstrict_chains_and_endpoint_or_domain_drift_reject() {
                     };
                 }
                 "mixed domain" => proof.conclusion = other.conclusion,
-                "false child" => left_to_middle.rule = ProofRule::SemanticAxiom { index: 0 },
+                "false child" => {
+                    std::sync::Arc::make_mut(left_to_middle).rule =
+                        ProofRule::SemanticAxiom { index: 0 };
+                }
                 _ => unreachable!(),
             }
             assert!(
@@ -156,8 +159,8 @@ fn order_composition_preserves_scalar_carriers_without_arithmetic_conversion() {
         let proof = ProofNode {
             conclusion: Proposition::LessThan(value(1), value(3)),
             rule: ProofRule::IntegerStrictOrderTransitivity {
-                left_to_middle: Box::new(assumption_proof(premises[0].clone(), 0)),
-                middle_to_right: Box::new(assumption_proof(premises[1].clone(), 1)),
+                left_to_middle: std::sync::Arc::new(assumption_proof(premises[0].clone(), 0)),
+                middle_to_right: std::sync::Arc::new(assumption_proof(premises[1].clone(), 1)),
             },
         };
         check_certificate(&context, &proof.conclusion, &premises, &[], &proof).unwrap();

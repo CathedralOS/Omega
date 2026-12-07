@@ -53,8 +53,8 @@ impl<'a> Prover<'a> {
             return Some(node(
                 goal.clone(),
                 ProofRule::EqualityTransitivity {
-                    left_equals_middle: Box::new(left),
-                    middle_equals_right: Box::new(right),
+                    left_equals_middle: Arc::new(left),
+                    middle_equals_right: Arc::new(right),
                 },
             ));
         }
@@ -112,16 +112,16 @@ impl<'a> Prover<'a> {
                 known = node(
                     *conclusion.clone(),
                     ProofRule::ImplicationElimination {
-                        implication: Box::new(known),
-                        premise: Box::new(premise),
+                        implication: Arc::new(known),
+                        premise: Arc::new(premise),
                     },
                 );
             }
             return Some(node(
                 goal.clone(),
                 ProofRule::ImplicationElimination {
-                    implication: Box::new(proof),
-                    premise: Box::new(known),
+                    implication: Arc::new(proof),
+                    premise: Arc::new(known),
                 },
             ));
         }
@@ -285,13 +285,13 @@ impl<'a> Prover<'a> {
                 let truth = node(
                     comparison,
                     ProofRule::PredicateDenotation {
-                        premise: Box::new(equality),
+                        premise: Arc::new(equality),
                     },
                 );
                 Ok(node(
                     goal.clone(),
                     ProofRule::PredicateDenotation {
-                        premise: Box::new(truth),
+                        premise: Arc::new(truth),
                     },
                 ))
             }
@@ -321,7 +321,7 @@ impl<'a> Prover<'a> {
                         return Ok(node(
                             goal.clone(),
                             ProofRule::ConjunctionIntroduction(
-                                proofs.into_iter().map(Option::unwrap).collect(),
+                                proofs.into_iter().map(|p| Arc::new(p.unwrap())).collect(),
                             ),
                         ));
                     }
@@ -356,7 +356,7 @@ impl<'a> Prover<'a> {
                     return Ok(node(
                         goal.clone(),
                         ProofRule::ConjunctionIntroduction(
-                            proofs.into_iter().map(Option::unwrap).collect(),
+                            proofs.into_iter().map(|p| Arc::new(p.unwrap())).collect(),
                         ),
                     ));
                 }
@@ -367,7 +367,7 @@ impl<'a> Prover<'a> {
                 let mut proofs = Vec::with_capacity(parts.len());
                 for part in parts {
                     match self.prove(part) {
-                        Ok(proof) => proofs.push(proof),
+                        Ok(proof) => proofs.push(Arc::new(proof)),
                         Err(reason) => {
                             self.remaining_case_combinations = before;
                             return Err(reason);
@@ -391,7 +391,7 @@ impl<'a> Prover<'a> {
                             return Ok(node(
                                 goal.clone(),
                                 ProofRule::DisjunctionIntroduction {
-                                    disjunct: Box::new(disjunct),
+                                    disjunct: Arc::new(disjunct),
                                     index,
                                 },
                             ));
@@ -728,8 +728,8 @@ impl<'a> Prover<'a> {
             let result = node(
                 conclusion,
                 ProofRule::ImplicationElimination {
-                    implication: Box::new(self.facts[index].proof(&self.facts)),
-                    premise: Box::new(premise),
+                    implication: Arc::new(self.facts[index].proof(&self.facts)),
+                    premise: Arc::new(premise),
                 },
             );
             if result.conclusion == *goal {

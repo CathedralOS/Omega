@@ -183,7 +183,7 @@ impl<'a> Prover<'a> {
         let discrete = node(
             lifted,
             ProofRule::IntegerOrderDiscreteness {
-                relation: Box::new(strict),
+                relation: Arc::new(strict),
             },
         );
         // Substituting the bound for itself changes nothing; the rule lets
@@ -196,8 +196,8 @@ impl<'a> Prover<'a> {
         let carrier = node(
             unfolded,
             ProofRule::IntegerOrderSubstitution {
-                relation: Box::new(discrete),
-                equality: Box::new(unchanged),
+                relation: Arc::new(discrete),
+                equality: Arc::new(unchanged),
                 endpoint: 1,
             },
         );
@@ -326,14 +326,14 @@ impl<'a> Prover<'a> {
                     .map(|proof| proof.conclusion.clone())
                     .collect(),
             ),
-            ProofRule::ConjunctionIntroduction(proofs),
+            ProofRule::ConjunctionIntroduction(proofs.into_iter().map(Arc::new).collect()),
         );
         Some(node(
             conclusion,
             ProofRule::IntegerSubtractAntitone {
-                smaller: Box::new(smaller_equation.clone()),
-                larger: Box::new(larger_equation.clone()),
-                order: Box::new(order),
+                smaller: Arc::new(smaller_equation.clone()),
+                larger: Arc::new(larger_equation.clone()),
+                order: Arc::new(order),
             },
         ))
     }
@@ -484,8 +484,8 @@ impl<'a> Prover<'a> {
                             node(
                                 conclusion,
                                 ProofRule::IntegerAddOrder {
-                                    sum: Box::new(self.facts[index].proof(&self.facts)),
-                                    positive: Box::new(positive),
+                                    sum: Arc::new(self.facts[index].proof(&self.facts)),
+                                    positive: Arc::new(positive),
                                 },
                             ),
                             true,
@@ -516,8 +516,8 @@ impl<'a> Prover<'a> {
                             node(
                                 conclusion,
                                 ProofRule::IntegerSubtractOrder {
-                                    difference: Box::new(self.facts[index].proof(&self.facts)),
-                                    positive: Box::new(positive),
+                                    difference: Arc::new(self.facts[index].proof(&self.facts)),
+                                    positive: Arc::new(positive),
                                 },
                             ),
                             true,
@@ -752,8 +752,8 @@ impl<'a> Prover<'a> {
         let math_nonneg = node(
             embedded_nonneg,
             ProofRule::IntegerOrderSubstitution {
-                relation: Box::new(nonnegative),
-                equality: Box::new(zero_refl),
+                relation: Arc::new(nonnegative),
+                equality: Arc::new(zero_refl),
                 endpoint: 0,
             },
         );
@@ -764,7 +764,7 @@ impl<'a> Prover<'a> {
         let translated = node(
             Proposition::IntegerMathLessOrEqual(translated_left.clone(), translated_right.clone()),
             ProofRule::IntegerMathOrderTranslation {
-                relation: Box::new(math_nonneg),
+                relation: Arc::new(math_nonneg),
                 addend: smaller_math.clone(),
             },
         );
@@ -772,8 +772,8 @@ impl<'a> Prover<'a> {
         let after_left = node(
             Proposition::IntegerMathLessOrEqual(smaller_math, translated_right.clone()),
             ProofRule::IntegerOrderSubstitution {
-                relation: Box::new(translated),
-                equality: Box::new(left_eq),
+                relation: Arc::new(translated),
+                equality: Arc::new(left_eq),
                 endpoint: 0,
             },
         );
@@ -781,8 +781,8 @@ impl<'a> Prover<'a> {
         Some(node(
             goal,
             ProofRule::IntegerOrderSubstitution {
-                relation: Box::new(after_left),
-                equality: Box::new(right_eq),
+                relation: Arc::new(after_left),
+                equality: Arc::new(right_eq),
                 endpoint: 1,
             },
         ))
@@ -807,8 +807,8 @@ impl<'a> Prover<'a> {
                 return Some(node(
                     Proposition::LessThan(branch.clone(), sum.clone()),
                     ProofRule::IntegerAddOrder {
-                        sum: Box::new(sum_eq),
-                        positive: Box::new(positive),
+                        sum: Arc::new(sum_eq),
+                        positive: Arc::new(positive),
                     },
                 ));
             }
@@ -819,16 +819,16 @@ impl<'a> Prover<'a> {
             let uncommuted_order = node(
                 Proposition::LessThan(branch.clone(), commuted.clone()),
                 ProofRule::IntegerAddOrder {
-                    sum: Box::new(commuted_refl),
-                    positive: Box::new(positive),
+                    sum: Arc::new(commuted_refl),
+                    positive: Arc::new(positive),
                 },
             );
             let commuted_eq = self.closed(Proposition::Equal(commuted, sum.clone()))?;
             return Some(node(
                 Proposition::LessThan(branch.clone(), sum.clone()),
                 ProofRule::IntegerOrderSubstitution {
-                    relation: Box::new(uncommuted_order),
-                    equality: Box::new(commuted_eq),
+                    relation: Arc::new(uncommuted_order),
+                    equality: Arc::new(commuted_eq),
                     endpoint: 1,
                 },
             ));
@@ -934,8 +934,8 @@ impl<'a> Prover<'a> {
             node(
                 Proposition::LessThan(term.clone(), left.as_ref().clone()),
                 ProofRule::IntegerSubtractOrder {
-                    difference: Box::new(diff_eq),
-                    positive: Box::new(positive),
+                    difference: Arc::new(diff_eq),
+                    positive: Arc::new(positive),
                 },
             )
         } else {

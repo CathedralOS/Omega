@@ -11,7 +11,7 @@ fn fixture(scalar_type: ScalarType) -> (PropositionContext, Proposition, ProofNo
     let proof = ProofNode {
         conclusion: Proposition::Equal(value(1), value(256)),
         rule: ProofRule::EqualitySymmetry {
-            equality: Box::new(ProofNode {
+            equality: std::sync::Arc::new(ProofNode {
                 conclusion: premise.clone(),
                 rule: ProofRule::SemanticAxiom { index: 0 },
             }),
@@ -26,6 +26,7 @@ fn scalar_symmetry_does_not_turn_a_different_relation_into_equality() {
     let ProofRule::EqualitySymmetry { equality } = &mut proof.rule else {
         unreachable!()
     };
+    let equality = std::sync::Arc::make_mut(equality);
     equality.conclusion = Proposition::Truth;
     equality.rule = ProofRule::Primitive(proof_admission::PrimitiveJudgment::Truth);
     assert!(check_certificate(&context, &proof.conclusion, &[], &[], &proof).is_err());

@@ -13,7 +13,7 @@ fn combine_premises(mut premises: Vec<ProofNode>) -> ProofNode {
             let conclusions = premises.iter().map(|p| p.conclusion.clone()).collect();
             node(
                 Proposition::Conjunction(conclusions),
-                ProofRule::ConjunctionIntroduction(premises),
+                ProofRule::ConjunctionIntroduction(premises.into_iter().map(Arc::new).collect()),
             )
         }
     }
@@ -97,8 +97,8 @@ impl Prover<'_> {
                 return Some(node(
                     goal.clone(),
                     ProofRule::ImplicationElimination {
-                        implication: Box::new(imp_proof),
-                        premise: Box::new(premise),
+                        implication: Arc::new(imp_proof),
+                        premise: Arc::new(premise),
                     },
                 ));
             }

@@ -257,7 +257,7 @@ fn cast_and_axiom_chains_certify_zero_remainder_and_record_provisional_rule() {
         let proof = ProofNode {
             conclusion: goal.clone(),
             rule: ProofRule::IntegerAffineBound {
-                root_bound: Box::new(truth()),
+                root_bound: std::sync::Arc::new(truth()),
                 witness: witness.clone(),
             },
         };
@@ -312,13 +312,15 @@ fn cast_and_axiom_chains_certify_zero_remainder_and_record_provisional_rule() {
         .collect();
     let conjunction = ProofNode {
         conclusion: Proposition::Conjunction(required.clone()),
-        rule: ProofRule::ConjunctionIntroduction(children),
+        rule: ProofRule::ConjunctionIntroduction(
+            children.into_iter().map(std::sync::Arc::new).collect(),
+        ),
     };
     let goal = Proposition::LessOrEqual(unfolded_remainder, zero);
     let proof = ProofNode {
         conclusion: goal.clone(),
         rule: ProofRule::IntegerAffineBound {
-            root_bound: Box::new(conjunction),
+            root_bound: std::sync::Arc::new(conjunction),
             witness: inline_witness.clone(),
         },
     };
@@ -334,7 +336,7 @@ fn cast_and_axiom_chains_certify_zero_remainder_and_record_provisional_rule() {
     let forged = ProofNode {
         conclusion: goal.clone(),
         rule: ProofRule::IntegerAffineBound {
-            root_bound: Box::new(truth()),
+            root_bound: std::sync::Arc::new(truth()),
             witness: inline_witness,
         },
     };
@@ -478,13 +480,13 @@ fn aligned_sum_uses_both_addends_and_the_completed_exact_addition() {
     let certificate = |parts: &[Proposition]| ProofNode {
         conclusion: goal.clone(),
         rule: ProofRule::IntegerAffineBound {
-            root_bound: Box::new(ProofNode {
+            root_bound: std::sync::Arc::new(ProofNode {
                 conclusion: Proposition::Conjunction(parts.to_vec()),
                 rule: ProofRule::ConjunctionIntroduction(
                     parts
                         .iter()
                         .enumerate()
-                        .map(|(i, p)| assumption(p.clone(), i))
+                        .map(|(i, p)| std::sync::Arc::new(assumption(p.clone(), i)))
                         .collect(),
                 ),
             }),
@@ -565,10 +567,10 @@ fn a_product_can_use_either_divisible_factor() {
             conclusion: goal.clone(),
             rule: ProofRule::IntegerAffineBound {
                 witness: witness.clone(),
-                root_bound: Box::new(ProofNode {
+                root_bound: std::sync::Arc::new(ProofNode {
                     conclusion: Proposition::Disjunction(factors.to_vec()),
                     rule: ProofRule::DisjunctionIntroduction {
-                        disjunct: Box::new(assumption(factor.clone(), 0)),
+                        disjunct: std::sync::Arc::new(assumption(factor.clone(), 0)),
                         index,
                     },
                 }),
@@ -652,7 +654,7 @@ fn mathematical_equality_premises_certify_zero_remainder_and_refuse_odd_and_unus
         let proof = ProofNode {
             conclusion: goal.clone(),
             rule: ProofRule::IntegerAffineBound {
-                root_bound: Box::new(assumption(direct_premise.clone(), 0)),
+                root_bound: std::sync::Arc::new(assumption(direct_premise.clone(), 0)),
                 witness: witness.clone(),
             },
         };
@@ -681,11 +683,11 @@ fn mathematical_equality_premises_certify_zero_remainder_and_refuse_odd_and_unus
     let chain_proof = ProofNode {
         conclusion: chain_goal.clone(),
         rule: ProofRule::IntegerAffineBound {
-            root_bound: Box::new(ProofNode {
+            root_bound: std::sync::Arc::new(ProofNode {
                 conclusion: Proposition::Conjunction(chain.to_vec()),
                 rule: ProofRule::ConjunctionIntroduction(vec![
-                    assumption(chain[0].clone(), 0),
-                    assumption(chain[1].clone(), 1),
+                    std::sync::Arc::new(assumption(chain[0].clone(), 0)),
+                    std::sync::Arc::new(assumption(chain[1].clone(), 1)),
                 ]),
             }),
             witness: witness.clone(),
@@ -705,7 +707,7 @@ fn mathematical_equality_premises_certify_zero_remainder_and_refuse_odd_and_unus
     let odd_proof = ProofNode {
         conclusion: goal.clone(),
         rule: ProofRule::IntegerAffineBound {
-            root_bound: Box::new(assumption(odd_premise.clone(), 0)),
+            root_bound: std::sync::Arc::new(assumption(odd_premise.clone(), 0)),
             witness: witness.clone(),
         },
     };
@@ -730,11 +732,11 @@ fn mathematical_equality_premises_certify_zero_remainder_and_refuse_odd_and_unus
     let unused_proof = ProofNode {
         conclusion: goal.clone(),
         rule: ProofRule::IntegerAffineBound {
-            root_bound: Box::new(ProofNode {
+            root_bound: std::sync::Arc::new(ProofNode {
                 conclusion: Proposition::Conjunction(both.to_vec()),
                 rule: ProofRule::ConjunctionIntroduction(vec![
-                    assumption(both[0].clone(), 0),
-                    assumption(both[1].clone(), 1),
+                    std::sync::Arc::new(assumption(both[0].clone(), 0)),
+                    std::sync::Arc::new(assumption(both[1].clone(), 1)),
                 ]),
             }),
             witness,

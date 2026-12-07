@@ -197,7 +197,7 @@ fn certificate(goal: Proposition, premises: &[Proposition]) -> ProofNode {
                 .iter()
                 .cloned()
                 .enumerate()
-                .map(|(index, premise)| assume(premise, index))
+                .map(|(index, premise)| std::sync::Arc::new(assume(premise, index)))
                 .collect(),
         ),
     }
@@ -262,7 +262,7 @@ fn ordered_certificates_keep_actual_premises_and_reject_changed_subjects() {
     let ProofRule::IeeeFloatOrderChain(children) = &mut with_axiom.rule else {
         unreachable!()
     };
-    children[1].rule = ProofRule::SemanticAxiom { index: 0 };
+    std::sync::Arc::make_mut(&mut children[1]).rule = ProofRule::SemanticAxiom { index: 0 };
     let accepted = accept_certificate(
         &context,
         &goal,
@@ -292,7 +292,7 @@ fn ordered_certificates_keep_actual_premises_and_reject_changed_subjects() {
         let ProofRule::IeeeFloatOrderChain(children) = &mut forged.rule else {
             unreachable!()
         };
-        children[changed].rule = ProofRule::Assumption { index: 99 };
+        std::sync::Arc::make_mut(&mut children[changed]).rule = ProofRule::Assumption { index: 99 };
         assert!(
             accept_certificate(&context, &goal, &premises, &[], &forged).is_err(),
             "every child must be independently checked"

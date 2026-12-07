@@ -87,7 +87,7 @@ impl TermEncoding for CertificateTable {
             ProofRule::IeeeFloatOrderChain(children)
             | ProofRule::FloatMeaningNormalization(children)
             | ProofRule::ConjunctionIntroduction(children) => {
-                premises.extend(children.iter());
+                premises.extend(children.iter().map(std::sync::Arc::as_ref));
             }
             ProofRule::ConjunctionElimination { conjunction, .. } => {
                 premises.push(conjunction);
@@ -100,7 +100,7 @@ impl TermEncoding for CertificateTable {
                 branches,
             } => {
                 premises.push(disjunction);
-                premises.extend(branches.iter());
+                premises.extend(branches.iter().map(std::sync::Arc::as_ref));
             }
             ProofRule::ImplicationIntroduction { body } => {
                 premises.push(body);
@@ -444,15 +444,15 @@ fn one<P: From<ProofNode>>(mut children: Vec<ProofNode>) -> P {
         .expect("the table reader checked one child")
         .into()
 }
-fn two(children: Vec<ProofNode>) -> (Box<ProofNode>, Box<ProofNode>) {
+fn two(children: Vec<ProofNode>) -> (std::sync::Arc<ProofNode>, std::sync::Arc<ProofNode>) {
     let mut children = children.into_iter();
     (
-        Box::new(
+        std::sync::Arc::new(
             children
                 .next()
                 .expect("the table reader checked two children"),
         ),
-        Box::new(
+        std::sync::Arc::new(
             children
                 .next()
                 .expect("the table reader checked two children"),
@@ -503,7 +503,9 @@ fn read_proof_row(
         }
         5 => {
             let count = crate::wire::bounded_count(reader, 4)?;
-            read_node(reader, children, count, R::ConjunctionIntroduction)
+            read_node(reader, children, count, |children| {
+                R::ConjunctionIntroduction(children.into_iter().map(std::sync::Arc::new).collect())
+            })
         }
         6 => {
             let conjunct = read_index(reader)?;
@@ -527,8 +529,8 @@ fn read_proof_row(
             read_node(reader, children, total, |children| {
                 let mut children = children.into_iter();
                 R::DisjunctionElimination {
-                    disjunction: Box::new(children.next().expect("checked child count")),
-                    branches: children.collect(),
+                    disjunction: std::sync::Arc::new(children.next().expect("checked child count")),
+                    branches: children.map(std::sync::Arc::new).collect(),
                 }
             })
         }
@@ -588,9 +590,9 @@ fn read_proof_row(
         19 => read_node(reader, children, 3, |children| {
             let mut children = children.into_iter();
             R::IntegerSubtractAntitone {
-                smaller: Box::new(children.next().expect("checked child count")),
-                larger: Box::new(children.next().expect("checked child count")),
-                order: Box::new(children.next().expect("checked child count")),
+                smaller: std::sync::Arc::new(children.next().expect("checked child count")),
+                larger: std::sync::Arc::new(children.next().expect("checked child count")),
+                order: std::sync::Arc::new(children.next().expect("checked child count")),
             }
         }),
         20 => read_node(reader, children, 2, |children| {
@@ -688,11 +690,17 @@ fn read_proof_row(
         }),
         29 => {
             let count = crate::wire::bounded_count(reader, 4)?;
-            read_node(reader, children, count, R::IeeeFloatOrderChain)
+            read_node(reader, children, count, |children| {
+                R::IeeeFloatOrderChain(children.into_iter().map(std::sync::Arc::new).collect())
+            })
         }
         30 => {
             let count = crate::wire::bounded_count(reader, 4)?;
-            read_node(reader, children, count, R::FloatMeaningNormalization)
+            read_node(reader, children, count, |children| {
+                R::FloatMeaningNormalization(
+                    children.into_iter().map(std::sync::Arc::new).collect(),
+                )
+            })
         }
         // The flag selects the one-premise form or the form that also
         // transports a separately checked computed goal.
@@ -705,8 +713,8 @@ fn read_proof_row(
             read_node(reader, children, total, |children| {
                 let mut children = children.into_iter();
                 R::FloatIntegerConversion {
-                    premise: Box::new(children.next().expect("checked child count")),
-                    computed: children.next().map(Box::new),
+                    premise: std::sync::Arc::new(children.next().expect("checked child count")),
+                    computed: children.next().map(std::sync::Arc::new),
                 }
             })
         }
@@ -729,6 +737,7 @@ mod tests {
     use crate::wire::Reader;
     use psi_declaration_encoding::terms::table::decode_term_table;
     use semantic_vocabulary::Proposition;
+    use std::sync::Arc;
     use terminal_psi::{PrimitiveJudgment, ProofNode, ProofRule};
 
     const ONE_MIB_STACK: usize = 1024 * 1024;
@@ -747,7 +756,7 @@ mod tests {
                     proof = ProofNode {
                         conclusion: Proposition::Truth,
                         rule: ProofRule::IntegerOrderWeakening {
-                            relation: Box::new(proof),
+                            relation: Arc::new(proof),
                         },
                     };
                 }

@@ -740,7 +740,7 @@ impl Denotation {
     pub(super) fn float_meaning_normalization_evidence(
         &mut self,
         conclusion: &Proposition,
-        premises: &[ProofNode],
+        premises: &[std::sync::Arc<ProofNode>],
         premise_evs: &[TermHandle],
     ) -> Result<TermHandle, BoundedDenotationError> {
         let Proposition::DeclarationIdentity(goal_clause) = conclusion else {

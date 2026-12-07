@@ -15,7 +15,7 @@ pub(crate) fn derive(
         let conversion = ProofNode {
             conclusion: goal.clone(),
             rule: ProofRule::IntegerOrderDiscreteness {
-                relation: Box::new(ProofNode {
+                relation: std::sync::Arc::new(ProofNode {
                     conclusion: premise.conclusion.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 }),
@@ -33,7 +33,7 @@ pub(crate) fn derive(
             return Some(ProofNode {
                 conclusion: goal.clone(),
                 rule: ProofRule::IntegerOrderDiscreteness {
-                    relation: Box::new(premise.clone()),
+                    relation: std::sync::Arc::new(premise.clone()),
                 },
             });
         }
@@ -73,7 +73,7 @@ pub(crate) fn derive(
     relation = ProofNode {
         conclusion: Proposition::IntegerMathLessOrEqual(translated_left, translated_right),
         rule: ProofRule::IntegerMathOrderTranslation {
-            relation: Box::new(relation),
+            relation: std::sync::Arc::new(relation),
             addend,
         },
     };
@@ -81,8 +81,8 @@ pub(crate) fn derive(
     Some(ProofNode {
         conclusion: goal.clone(),
         rule: ProofRule::IntegerLessOrEqualTransitivity {
-            left_less_or_equal_middle: Box::new(relation),
-            middle_less_or_equal_right: Box::new(upper),
+            left_less_or_equal_middle: std::sync::Arc::new(relation),
+            middle_less_or_equal_right: std::sync::Arc::new(upper),
         },
     })
 }
@@ -117,8 +117,8 @@ fn replace_endpoint(
     Some(ProofNode {
         conclusion,
         rule: ProofRule::IntegerOrderSubstitution {
-            relation: Box::new(relation),
-            equality: Box::new(equality),
+            relation: std::sync::Arc::new(relation),
+            equality: std::sync::Arc::new(equality),
             endpoint,
         },
     })

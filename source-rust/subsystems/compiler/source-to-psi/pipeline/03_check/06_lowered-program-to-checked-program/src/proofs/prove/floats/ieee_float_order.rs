@@ -9,6 +9,7 @@ use super::super::{
 };
 use semantic_vocabulary::{IeeeFloatComparisonKind, IeeeFloatFormat};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 
 struct Order<'a> {
     left: &'a ScalarTerm,
@@ -171,11 +172,11 @@ impl Prover<'_> {
             .rev()
             .flat_map(|steps| steps.iter())
             .map(|step| match step {
-                Step::Fact(index) => self.facts[*index].proof(&self.facts),
-                Step::Closed(proposition) => primitive(
+                Step::Fact(index) => self.facts[*index].proof_arc(&self.facts),
+                Step::Closed(proposition) => Arc::new(primitive(
                     proposition.clone(),
                     PrimitiveJudgment::ClosedIeeeFloatRelation,
-                ),
+                )),
             })
             .collect();
         node(goal.clone(), ProofRule::IeeeFloatOrderChain(premises))
@@ -247,8 +248,8 @@ impl Prover<'_> {
                 let absurd = node(
                     Proposition::Falsehood,
                     ProofRule::ImplicationElimination {
-                        implication: Box::new(self.facts[index].proof(&self.facts)),
-                        premise: Box::new(premise),
+                        implication: Arc::new(self.facts[index].proof(&self.facts)),
+                        premise: Arc::new(premise),
                     },
                 );
                 return Some(ex_falso(absurd, goal));
@@ -281,14 +282,14 @@ impl Prover<'_> {
                             conclusion: Box::new(Proposition::Falsehood),
                         },
                         ProofRule::PredicateDenotation {
-                            premise: Box::new(self.facts[index].proof(&self.facts)),
+                            premise: Arc::new(self.facts[index].proof(&self.facts)),
                         },
                     );
                     let absurd = node(
                         Proposition::Falsehood,
                         ProofRule::ImplicationElimination {
-                            implication: Box::new(negation),
-                            premise: Box::new(premise),
+                            implication: Arc::new(negation),
+                            premise: Arc::new(premise),
                         },
                     );
                     return Some(ex_falso(absurd, goal));
@@ -326,11 +327,11 @@ impl Prover<'_> {
                     let absurd = node(
                         Proposition::Falsehood,
                         ProofRule::ImplicationElimination {
-                            implication: Box::new(primitive(
+                            implication: Arc::new(primitive(
                                 negation,
                                 PrimitiveJudgment::ClosedIeeeFloatRelation,
                             )),
-                            premise: Box::new(premise),
+                            premise: Arc::new(premise),
                         },
                     );
                     return Some(ex_falso(absurd, goal));
@@ -533,11 +534,11 @@ impl Prover<'_> {
             .into_iter()
             .rev()
             .map(|step| match step {
-                Step::Fact(index) => self.facts[*index].proof(&self.facts),
-                Step::Closed(proposition) => primitive(
+                Step::Fact(index) => self.facts[*index].proof_arc(&self.facts),
+                Step::Closed(proposition) => Arc::new(primitive(
                     proposition.clone(),
                     PrimitiveJudgment::ClosedIeeeFloatRelation,
-                ),
+                )),
             })
             .collect();
         Some(node(goal.clone(), ProofRule::IeeeFloatOrderChain(premises)))

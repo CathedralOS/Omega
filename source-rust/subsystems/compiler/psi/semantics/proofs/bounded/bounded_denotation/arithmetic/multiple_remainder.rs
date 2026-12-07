@@ -1904,7 +1904,7 @@ mod tests {
         let proof = ProofNode {
             conclusion: goal.clone(),
             rule: ProofRule::IntegerAffineBound {
-                root_bound: Box::new(ProofNode {
+                root_bound: std::sync::Arc::new(ProofNode {
                     conclusion: disj.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 }),
@@ -1951,7 +1951,7 @@ mod tests {
         let bad_proof = ProofNode {
             conclusion: bad_goal.clone(),
             rule: ProofRule::IntegerAffineBound {
-                root_bound: Box::new(ProofNode {
+                root_bound: std::sync::Arc::new(ProofNode {
                     conclusion: Proposition::Truth,
                     rule: ProofRule::Primitive(crate::PrimitiveJudgment::Truth),
                 }),

@@ -89,11 +89,13 @@ fn related(integer: IntegerType, nonnegative: ProofNode, positive: ProofNode) ->
     ProofNode {
         conclusion: conclusion(integer),
         rule: ProofRule::IntegerAffineBound {
-            root_bound: Box::new(ProofNode {
+            root_bound: std::sync::Arc::new(ProofNode {
                 conclusion: Proposition::Conjunction(
                     parts.iter().map(|part| part.conclusion.clone()).collect(),
                 ),
-                rule: ProofRule::ConjunctionIntroduction(parts),
+                rule: ProofRule::ConjunctionIntroduction(
+                    parts.into_iter().map(std::sync::Arc::new).collect(),
+                ),
             }),
             witness: witness(integer),
         },
@@ -233,14 +235,14 @@ fn whole_certificates_are_accepted_exactly_where_both_premises_are_provable() {
                 let divisor_premise = ProofNode {
                     conclusion: positive(integer, DIVISOR),
                     rule: ProofRule::IntegerStrictOrderTransitivity {
-                        left_to_middle: Box::new(ProofNode {
+                        left_to_middle: std::sync::Arc::new(ProofNode {
                             conclusion: Proposition::LessThan(
                                 literal(integer, 0),
                                 literal(integer, d),
                             ),
                             rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
                         }),
-                        middle_to_right: Box::new(assumption(facts[2].clone(), 2)),
+                        middle_to_right: std::sync::Arc::new(assumption(facts[2].clone(), 2)),
                     },
                 };
                 let proof = related(integer, assumption(facts[0].clone(), 0), divisor_premise);
@@ -427,7 +429,7 @@ fn a_missing_weaker_or_misdirected_premise_is_refused() {
         let proof = ProofNode {
             conclusion: conclusion(integer),
             rule: ProofRule::IntegerAffineBound {
-                root_bound: Box::new(root_bound),
+                root_bound: std::sync::Arc::new(root_bound),
                 witness: witness(integer),
             },
         };

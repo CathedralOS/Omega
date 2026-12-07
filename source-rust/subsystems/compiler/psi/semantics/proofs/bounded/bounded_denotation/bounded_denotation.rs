@@ -595,14 +595,14 @@ fn required_integer_theory_tier(
             ProofRule::ConjunctionIntroduction(items)
             | ProofRule::IeeeFloatOrderChain(items)
             | ProofRule::FloatMeaningNormalization(items) => {
-                nodes.extend(items.iter());
+                nodes.extend(items.iter().map(std::sync::Arc::as_ref));
             }
             ProofRule::DisjunctionElimination {
                 disjunction,
                 branches,
             } => {
                 nodes.push(disjunction);
-                nodes.extend(branches.iter());
+                nodes.extend(branches.iter().map(std::sync::Arc::as_ref));
             }
             ProofRule::ImplicationElimination {
                 implication,

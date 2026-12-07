@@ -529,7 +529,7 @@ fn project_proof(
     if let Proposition::Conjunction(needed) = target {
         let mut proofs = Vec::with_capacity(needed.len());
         for part in needed {
-            proofs.push(project_proof(node, part)?);
+            proofs.push(std::sync::Arc::new(project_proof(node, part)?));
         }
         return Some(ProofNode {
             conclusion: target.clone(),

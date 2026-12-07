@@ -92,13 +92,13 @@ pub(crate) mod nodes {
         ClosedFloatIntegerRelation,
     }
 
-    #[derive(Debug)]
+    #[derive(Debug, Clone)]
     pub struct ProofNode {
         pub conclusion: Proposition,
         pub rule: ProofRule,
     }
 
-    #[derive(Debug)]
+    #[derive(Debug, Clone)]
     pub enum ProofRule {
         /// Exact integer representability, including complete-carrier
         /// embedding. Provisional until derived in the mathematical core.
@@ -110,15 +110,15 @@ pub(crate) mod nodes {
         /// conditions. Alternatively, finite nonzero IEEE equality
         /// transports a separately checked computed goal.
         FloatIntegerConversion {
-            premise: Box<ProofNode>,
-            computed: Option<Box<ProofNode>>,
+            premise: std::sync::Arc<ProofNode>,
+            computed: Option<std::sync::Arc<ProofNode>>,
         },
         ValueEqualityTransport {
             premise: std::sync::Arc<ProofNode>,
             equalities: Vec<std::sync::Arc<ProofNode>>,
         },
         PredicateDenotation {
-            premise: Box<ProofNode>,
+            premise: std::sync::Arc<ProofNode>,
         },
         Primitive(PrimitiveJudgment),
         SemanticAxiom {
@@ -127,94 +127,94 @@ pub(crate) mod nodes {
         Assumption {
             index: usize,
         },
-        ConjunctionIntroduction(Vec<ProofNode>),
+        ConjunctionIntroduction(Vec<std::sync::Arc<ProofNode>>),
         ConjunctionElimination {
             /// Each projection is a separate logical use of this proof.
             conjunction: std::sync::Arc<ProofNode>,
             conjunct: usize,
         },
         DisjunctionIntroduction {
-            disjunct: Box<ProofNode>,
+            disjunct: std::sync::Arc<ProofNode>,
             index: usize,
         },
         DisjunctionElimination {
-            disjunction: Box<ProofNode>,
-            branches: Vec<ProofNode>,
+            disjunction: std::sync::Arc<ProofNode>,
+            branches: Vec<std::sync::Arc<ProofNode>>,
         },
         ImplicationIntroduction {
-            body: Box<ProofNode>,
+            body: std::sync::Arc<ProofNode>,
         },
         ImplicationElimination {
-            implication: Box<ProofNode>,
-            premise: Box<ProofNode>,
+            implication: std::sync::Arc<ProofNode>,
+            premise: std::sync::Arc<ProofNode>,
         },
         EqualityTransitivity {
-            left_equals_middle: Box<ProofNode>,
-            middle_equals_right: Box<ProofNode>,
+            left_equals_middle: std::sync::Arc<ProofNode>,
+            middle_equals_right: std::sync::Arc<ProofNode>,
         },
         EqualitySymmetry {
-            equality: Box<ProofNode>,
+            equality: std::sync::Arc<ProofNode>,
         },
         IntegerOrderWeakening {
-            relation: Box<ProofNode>,
+            relation: std::sync::Arc<ProofNode>,
         },
         IntegerOrderDiscreteness {
-            relation: Box<ProofNode>,
+            relation: std::sync::Arc<ProofNode>,
         },
         IntegerMathOrderTranslation {
-            relation: Box<ProofNode>,
+            relation: std::sync::Arc<ProofNode>,
             addend: IntegerMathTerm,
         },
         IntegerMultiplyOrder {
-            nonnegative: Box<ProofNode>,
-            relation: Box<ProofNode>,
+            nonnegative: std::sync::Arc<ProofNode>,
+            relation: std::sync::Arc<ProofNode>,
         },
         IntegerOrderAntisymmetry {
-            forward: Box<ProofNode>,
-            backward: Box<ProofNode>,
+            forward: std::sync::Arc<ProofNode>,
+            backward: std::sync::Arc<ProofNode>,
         },
         IntegerSubtractOrder {
-            difference: Box<ProofNode>,
-            positive: Box<ProofNode>,
+            difference: std::sync::Arc<ProofNode>,
+            positive: std::sync::Arc<ProofNode>,
         },
         IntegerAddOrder {
-            sum: Box<ProofNode>,
-            positive: Box<ProofNode>,
+            sum: std::sync::Arc<ProofNode>,
+            positive: std::sync::Arc<ProofNode>,
         },
         IntegerSubtractAntitone {
-            smaller: Box<ProofNode>,
-            larger: Box<ProofNode>,
-            order: Box<ProofNode>,
+            smaller: std::sync::Arc<ProofNode>,
+            larger: std::sync::Arc<ProofNode>,
+            order: std::sync::Arc<ProofNode>,
         },
         IntegerLessOrEqualTransitivity {
-            left_less_or_equal_middle: Box<ProofNode>,
-            middle_less_or_equal_right: Box<ProofNode>,
+            left_less_or_equal_middle: std::sync::Arc<ProofNode>,
+            middle_less_or_equal_right: std::sync::Arc<ProofNode>,
         },
         IntegerStrictOrderTransitivity {
-            left_to_middle: Box<ProofNode>,
-            middle_to_right: Box<ProofNode>,
+            left_to_middle: std::sync::Arc<ProofNode>,
+            middle_to_right: std::sync::Arc<ProofNode>,
         },
         IntegerOrderSubstitution {
-            relation: Box<ProofNode>,
-            equality: Box<ProofNode>,
+            relation: std::sync::Arc<ProofNode>,
+            equality: std::sync::Arc<ProofNode>,
             endpoint: usize,
         },
         IntegerAffineBound {
-            root_bound: Box<ProofNode>,
+            root_bound: std::sync::Arc<ProofNode>,
             witness: IntegerAffineWitness,
         },
         IntegerExactAddDefinitionBound {
-            left_bound: Box<ProofNode>,
-            right_bound: Box<ProofNode>,
+            left_bound: std::sync::Arc<ProofNode>,
+            right_bound: std::sync::Arc<ProofNode>,
             definition_axiom: usize,
         },
         IntegerExactSubtractDefinitionBound {
-            left_bound: Box<ProofNode>,
-            right_bound: Box<ProofNode>,
+            left_bound: std::sync::Arc<ProofNode>,
+            right_bound: std::sync::Arc<ProofNode>,
             definition_axiom: usize,
         },
         IntegerCastBound {
-            root_bound: Box<ProofNode>,
+            root_bound: std::sync::Arc<ProofNode>,
             witness: IntegerCastChainWitness,
         },
         IntegerCorrelatedForbiddenRoots {
@@ -224,14 +224,14 @@ pub(crate) mod nodes {
         /// parameter width's range endpoints are powers of two of the
         /// width, and its declared lower bound orders them.
         IntegerPowerOfTwoOrder {
-            order: Box<ProofNode>,
+            order: std::sync::Arc<ProofNode>,
         },
         /// Compose nonempty positive IEEE order premises. Ordered truth
         /// excludes NaN; unordered complements are not order premises.
-        IeeeFloatOrderChain(Vec<ProofNode>),
+        IeeeFloatOrderChain(Vec<std::sync::Arc<ProofNode>>),
         /// Normalize meaning equations from independently checked cited
         /// equations, closed catalog evaluation and exact widening reversal.
-        FloatMeaningNormalization(Vec<ProofNode>),
+        FloatMeaningNormalization(Vec<std::sync::Arc<ProofNode>>),
     }
 }
 pub(crate) mod witnesses {

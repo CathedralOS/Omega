@@ -1144,17 +1144,17 @@ mod tests {
         let proof_lo = ProofNode {
             conclusion: goal_lo.clone(),
             rule: ProofRule::IntegerAffineBound {
-                root_bound: Box::new(ProofNode {
+                root_bound: std::sync::Arc::new(ProofNode {
                     conclusion: Proposition::Conjunction(vec![p_lo.clone(), p_hi.clone()]),
                     rule: ProofRule::ConjunctionIntroduction(vec![
-                        ProofNode {
+                        std::sync::Arc::new(ProofNode {
                             conclusion: p_lo.clone(),
                             rule: ProofRule::Assumption { index: 0 },
-                        },
-                        ProofNode {
+                        }),
+                        std::sync::Arc::new(ProofNode {
                             conclusion: p_hi.clone(),
                             rule: ProofRule::Assumption { index: 1 },
-                        },
+                        }),
                     ]),
                 }),
                 witness: IntegerAffineWitness {
@@ -1190,17 +1190,17 @@ mod tests {
         let proof_hi = ProofNode {
             conclusion: goal_hi.clone(),
             rule: ProofRule::IntegerAffineBound {
-                root_bound: Box::new(ProofNode {
+                root_bound: std::sync::Arc::new(ProofNode {
                     conclusion: Proposition::Conjunction(vec![p_hi.clone(), p_lo.clone()]),
                     rule: ProofRule::ConjunctionIntroduction(vec![
-                        ProofNode {
+                        std::sync::Arc::new(ProofNode {
                             conclusion: p_hi.clone(),
                             rule: ProofRule::Assumption { index: 1 },
-                        },
-                        ProofNode {
+                        }),
+                        std::sync::Arc::new(ProofNode {
                             conclusion: p_lo.clone(),
                             rule: ProofRule::Assumption { index: 0 },
-                        },
+                        }),
                     ]),
                 }),
                 witness: IntegerAffineWitness {
@@ -1252,17 +1252,17 @@ mod tests {
         let proof_or = ProofNode {
             conclusion: goal_or.clone(),
             rule: ProofRule::IntegerAffineBound {
-                root_bound: Box::new(ProofNode {
+                root_bound: std::sync::Arc::new(ProofNode {
                     conclusion: Proposition::Conjunction(vec![p_hi2.clone(), p_lo2.clone()]),
                     rule: ProofRule::ConjunctionIntroduction(vec![
-                        ProofNode {
+                        std::sync::Arc::new(ProofNode {
                             conclusion: p_hi2.clone(),
                             rule: ProofRule::Assumption { index: 0 },
-                        },
-                        ProofNode {
+                        }),
+                        std::sync::Arc::new(ProofNode {
                             conclusion: p_lo2.clone(),
                             rule: ProofRule::Assumption { index: 1 },
-                        },
+                        }),
                     ]),
                 }),
                 witness: IntegerAffineWitness {

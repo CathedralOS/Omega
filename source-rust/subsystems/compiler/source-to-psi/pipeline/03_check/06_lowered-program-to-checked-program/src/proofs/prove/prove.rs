@@ -537,23 +537,23 @@ impl MathematicalOrderTranslation {
         let translated = node(
             self.translated_conclusion,
             ProofRule::IntegerMathOrderTranslation {
-                relation: Box::new(relation),
+                relation: Arc::new(relation),
                 addend: self.addend,
             },
         );
         let after_left = node(
             self.left_substituted_conclusion,
             ProofRule::IntegerOrderSubstitution {
-                relation: Box::new(translated),
-                equality: Box::new(self.left_equality),
+                relation: Arc::new(translated),
+                equality: Arc::new(self.left_equality),
                 endpoint: 0,
             },
         );
         node(
             self.goal,
             ProofRule::IntegerOrderSubstitution {
-                relation: Box::new(after_left),
-                equality: Box::new(self.right_equality),
+                relation: Arc::new(after_left),
+                equality: Arc::new(self.right_equality),
                 endpoint: 1,
             },
         )
@@ -1052,16 +1052,16 @@ fn chain(first: ProofNode, second: ProofNode) -> Result<ProofNode, Unproven> {
         node(
             Proposition::LessThan(left, right),
             ProofRule::IntegerStrictOrderTransitivity {
-                left_to_middle: Box::new(first),
-                middle_to_right: Box::new(second),
+                left_to_middle: Arc::new(first),
+                middle_to_right: Arc::new(second),
             },
         )
     } else {
         node(
             Proposition::LessOrEqual(left, right),
             ProofRule::IntegerLessOrEqualTransitivity {
-                left_less_or_equal_middle: Box::new(first),
-                middle_less_or_equal_right: Box::new(second),
+                left_less_or_equal_middle: Arc::new(first),
+                middle_less_or_equal_right: Arc::new(second),
             },
         )
     })
@@ -1079,7 +1079,7 @@ fn translate(proof: ProofNode, addend: IntegerMathTerm) -> Option<ProofNode> {
     Some(node(
         conclusion,
         ProofRule::IntegerMathOrderTranslation {
-            relation: Box::new(proof),
+            relation: Arc::new(proof),
             addend,
         },
     ))
@@ -1105,16 +1105,16 @@ fn chain_math(first: ProofNode, second: ProofNode) -> Option<ProofNode> {
         (
             Proposition::IntegerMathLessThan(low.clone(), high.clone()),
             ProofRule::IntegerStrictOrderTransitivity {
-                left_to_middle: Box::new(first),
-                middle_to_right: Box::new(second),
+                left_to_middle: Arc::new(first),
+                middle_to_right: Arc::new(second),
             },
         )
     } else {
         (
             Proposition::IntegerMathLessOrEqual(low.clone(), high.clone()),
             ProofRule::IntegerLessOrEqualTransitivity {
-                left_less_or_equal_middle: Box::new(first),
-                middle_less_or_equal_right: Box::new(second),
+                left_less_or_equal_middle: Arc::new(first),
+                middle_less_or_equal_right: Arc::new(second),
             },
         )
     };
@@ -1132,7 +1132,7 @@ fn weaken(relation: ProofNode) -> Result<ProofNode, Unproven> {
     Ok(node(
         conclusion,
         ProofRule::IntegerOrderWeakening {
-            relation: Box::new(relation),
+            relation: Arc::new(relation),
         },
     ))
 }
@@ -1146,7 +1146,7 @@ fn flip(equality: ProofNode) -> Result<ProofNode, Unproven> {
     Ok(node(
         conclusion,
         ProofRule::EqualitySymmetry {
-            equality: Box::new(equality),
+            equality: Arc::new(equality),
         },
     ))
 }
@@ -1161,7 +1161,7 @@ fn ex_falso(absurd: ProofNode, goal: &Proposition) -> ProofNode {
     let both = node(
         Proposition::Conjunction(vec![Proposition::Falsehood, goal.clone()]),
         ProofRule::PredicateDenotation {
-            premise: Box::new(absurd),
+            premise: Arc::new(absurd),
         },
     );
     node(

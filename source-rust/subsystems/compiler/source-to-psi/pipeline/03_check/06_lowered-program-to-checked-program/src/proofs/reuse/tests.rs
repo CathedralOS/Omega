@@ -203,10 +203,10 @@ mod ieee_transport_tests {
             };
             let proof = ProofNode {
                 conclusion: ordered.clone(),
-                rule: ProofRule::IeeeFloatOrderChain(vec![ProofNode {
+                rule: ProofRule::IeeeFloatOrderChain(vec![std::sync::Arc::new(ProofNode {
                     conclusion: ordered,
                     rule: ProofRule::Assumption { index: 0 },
-                }]),
+                })]),
             };
             let moved = transport.certificate(&proof).unwrap();
             let ProofRule::IeeeFloatOrderChain(children) = &moved.rule else {
@@ -316,11 +316,11 @@ mod meaning_unification_tests {
         let proof = ProofNode {
             conclusion: goal.clone(),
             rule: ProofRule::FloatIntegerConversion {
-                premise: Box::new(ProofNode {
+                premise: std::sync::Arc::new(ProofNode {
                     conclusion: equation.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 }),
-                computed: Some(Box::new(ProofNode {
+                computed: Some(std::sync::Arc::new(ProofNode {
                     conclusion: proof_admission::float_integer_conversion_substitution(
                         &context, &goal, &equation,
                     )
@@ -361,7 +361,7 @@ mod meaning_unification_tests {
         let proof = ProofNode {
             conclusion: precondition,
             rule: ProofRule::FloatIntegerConversion {
-                premise: Box::new(ProofNode {
+                premise: std::sync::Arc::new(ProofNode {
                     conclusion: goal,
                     rule: ProofRule::Assumption { index: 0 },
                 }),
@@ -453,10 +453,10 @@ mod meaning_unification_tests {
         );
         let proof = ProofNode {
             conclusion: goal,
-            rule: ProofRule::FloatMeaningNormalization(vec![ProofNode {
+            rule: ProofRule::FloatMeaningNormalization(vec![std::sync::Arc::new(ProofNode {
                 conclusion: equation,
                 rule: ProofRule::Assumption { index: 0 },
-            }]),
+            })]),
         };
         let transport = Transport {
             scalar_type: &Some,

@@ -34,7 +34,7 @@ fn a_strict_bound_moves_one_literal_endpoint_inward() {
             let proof = ProofNode {
                 conclusion: goal.clone(),
                 rule: ProofRule::IntegerOrderDiscreteness {
-                    relation: Box::new(semantic_axiom_proof(premise.clone(), 0)),
+                    relation: std::sync::Arc::new(semantic_axiom_proof(premise.clone(), 0)),
                 },
             };
             check_certificate(&context, &goal, &[], from_ref(&premise), &proof).unwrap();
@@ -84,7 +84,7 @@ fn the_open_mathematical_form_reaches_the_core_and_rejects_a_wrong_endpoint() {
     let proof = ProofNode {
         conclusion: goal.clone(),
         rule: ProofRule::IntegerOrderDiscreteness {
-            relation: Box::new(semantic_axiom_proof(premise.clone(), 0)),
+            relation: std::sync::Arc::new(semantic_axiom_proof(premise.clone(), 0)),
         },
     };
     let accepted = accept_certificate(&context, &goal, &[], from_ref(&premise), &proof).unwrap();
@@ -151,7 +151,7 @@ fn wide_adjacent_bounds_recheck_in_both_directions() {
                 let proof = ProofNode {
                     conclusion: goal.clone(),
                     rule: ProofRule::IntegerOrderDiscreteness {
-                        relation: Box::new(semantic_axiom_proof(premise.clone(), 0)),
+                        relation: std::sync::Arc::new(semantic_axiom_proof(premise.clone(), 0)),
                     },
                 };
                 accept_certificate(&context, goal, &[], from_ref(premise), &proof).unwrap();

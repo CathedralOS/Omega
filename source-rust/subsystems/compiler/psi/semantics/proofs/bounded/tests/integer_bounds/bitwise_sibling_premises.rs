@@ -76,7 +76,7 @@ fn certificate(
     ProofNode {
         conclusion,
         rule: ProofRule::IntegerAffineBound {
-            root_bound: Box::new(root_bound),
+            root_bound: std::sync::Arc::new(root_bound),
             witness: IntegerAffineWitness {
                 root: value(X),
                 target: value(Z),

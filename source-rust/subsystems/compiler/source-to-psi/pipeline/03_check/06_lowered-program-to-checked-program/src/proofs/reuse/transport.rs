@@ -465,14 +465,6 @@ impl Transport<'_> {
         })
     }
 
-    pub(super) fn boxed_node(
-        &self,
-        node: &ProofNode,
-        shared: &mut std::collections::HashMap<usize, std::sync::Arc<ProofNode>>,
-    ) -> Result<Box<ProofNode>, Option<Refusal>> {
-        self.node(node, shared).map(Box::new)
-    }
-
     pub(super) fn shared_node(
         &self,
         node: &std::sync::Arc<ProofNode>,
@@ -487,14 +479,14 @@ impl Transport<'_> {
         Ok(built)
     }
 
-    pub(super) fn nodes(
+    pub(super) fn shared_nodes(
         &self,
-        children: &[ProofNode],
+        children: &[std::sync::Arc<ProofNode>],
         shared: &mut std::collections::HashMap<usize, std::sync::Arc<ProofNode>>,
-    ) -> Result<Vec<ProofNode>, Option<Refusal>> {
+    ) -> Result<Vec<std::sync::Arc<ProofNode>>, Option<Refusal>> {
         children
             .iter()
-            .map(|child| self.node(child, shared))
+            .map(|child| self.shared_node(child, shared))
             .collect()
     }
 
@@ -529,33 +521,30 @@ impl Transport<'_> {
                 equalities,
             } => ProofRule::ValueEqualityTransport {
                 premise: self.shared_node(premise, shared)?,
-                equalities: equalities
-                    .iter()
-                    .map(|equality| self.shared_node(equality, shared))
-                    .collect::<Result<Vec<_>, _>>()?,
+                equalities: self.shared_nodes(equalities, shared)?,
             },
             ProofRule::PredicateDenotation { premise } => ProofRule::PredicateDenotation {
-                premise: self.boxed_node(premise, shared)?,
+                premise: self.shared_node(premise, shared)?,
             },
             ProofRule::ConjunctionIntroduction(parts) => {
-                ProofRule::ConjunctionIntroduction(self.nodes(parts, shared)?)
+                ProofRule::ConjunctionIntroduction(self.shared_nodes(parts, shared)?)
             }
             ProofRule::IeeeFloatOrderChain(parts) => {
-                ProofRule::IeeeFloatOrderChain(self.nodes(parts, shared)?)
+                ProofRule::IeeeFloatOrderChain(self.shared_nodes(parts, shared)?)
             }
             ProofRule::IntegerFloatExact => ProofRule::IntegerFloatExact,
             ProofRule::StructuralCaseExhaustion => ProofRule::StructuralCaseExhaustion,
             ProofRule::FloatIntegerConversion { premise, computed } => {
                 ProofRule::FloatIntegerConversion {
-                    premise: self.boxed_node(premise, shared)?,
+                    premise: self.shared_node(premise, shared)?,
                     computed: match computed {
-                        Some(proof) => Some(self.boxed_node(proof, shared)?),
+                        Some(proof) => Some(self.shared_node(proof, shared)?),
                         None => None,
                     },
                 }
             }
             ProofRule::FloatMeaningNormalization(parts) => {
-                ProofRule::FloatMeaningNormalization(self.nodes(parts, shared)?)
+                ProofRule::FloatMeaningNormalization(self.shared_nodes(parts, shared)?)
             }
             ProofRule::ConjunctionElimination {
                 conjunction,
@@ -566,7 +555,7 @@ impl Transport<'_> {
             },
             ProofRule::DisjunctionIntroduction { disjunct, index } => {
                 ProofRule::DisjunctionIntroduction {
-                    disjunct: self.boxed_node(disjunct, shared)?,
+                    disjunct: self.shared_node(disjunct, shared)?,
                     index: *index,
                 }
             }
@@ -574,43 +563,43 @@ impl Transport<'_> {
                 disjunction,
                 branches,
             } => ProofRule::DisjunctionElimination {
-                disjunction: self.boxed_node(disjunction, shared)?,
-                branches: self.nodes(branches, shared)?,
+                disjunction: self.shared_node(disjunction, shared)?,
+                branches: self.shared_nodes(branches, shared)?,
             },
             ProofRule::ImplicationIntroduction { body } => ProofRule::ImplicationIntroduction {
-                body: self.boxed_node(body, shared)?,
+                body: self.shared_node(body, shared)?,
             },
             ProofRule::ImplicationElimination {
                 implication,
                 premise,
             } => ProofRule::ImplicationElimination {
-                implication: self.boxed_node(implication, shared)?,
-                premise: self.boxed_node(premise, shared)?,
+                implication: self.shared_node(implication, shared)?,
+                premise: self.shared_node(premise, shared)?,
             },
             ProofRule::EqualityTransitivity {
                 left_equals_middle,
                 middle_equals_right,
             } => ProofRule::EqualityTransitivity {
-                left_equals_middle: self.boxed_node(left_equals_middle, shared)?,
-                middle_equals_right: self.boxed_node(middle_equals_right, shared)?,
+                left_equals_middle: self.shared_node(left_equals_middle, shared)?,
+                middle_equals_right: self.shared_node(middle_equals_right, shared)?,
             },
             ProofRule::EqualitySymmetry { equality } => ProofRule::EqualitySymmetry {
-                equality: self.boxed_node(equality, shared)?,
+                equality: self.shared_node(equality, shared)?,
             },
             ProofRule::IntegerOrderWeakening { relation } => ProofRule::IntegerOrderWeakening {
-                relation: self.boxed_node(relation, shared)?,
+                relation: self.shared_node(relation, shared)?,
             },
             ProofRule::IntegerOrderDiscreteness { relation } => {
                 ProofRule::IntegerOrderDiscreteness {
-                    relation: self.boxed_node(relation, shared)?,
+                    relation: self.shared_node(relation, shared)?,
                 }
             }
             ProofRule::IntegerPowerOfTwoOrder { order } => ProofRule::IntegerPowerOfTwoOrder {
-                order: self.boxed_node(order, shared)?,
+                order: self.shared_node(order, shared)?,
             },
             ProofRule::IntegerMathOrderTranslation { relation, addend } => {
                 ProofRule::IntegerMathOrderTranslation {
-                    relation: self.boxed_node(relation, shared)?,
+                    relation: self.shared_node(relation, shared)?,
                     addend: self.math(addend).ok_or(None)?,
                 }
             }
@@ -618,63 +607,63 @@ impl Transport<'_> {
                 nonnegative,
                 relation,
             } => ProofRule::IntegerMultiplyOrder {
-                nonnegative: self.boxed_node(nonnegative, shared)?,
-                relation: self.boxed_node(relation, shared)?,
+                nonnegative: self.shared_node(nonnegative, shared)?,
+                relation: self.shared_node(relation, shared)?,
             },
             ProofRule::IntegerOrderAntisymmetry { forward, backward } => {
                 ProofRule::IntegerOrderAntisymmetry {
-                    forward: self.boxed_node(forward, shared)?,
-                    backward: self.boxed_node(backward, shared)?,
+                    forward: self.shared_node(forward, shared)?,
+                    backward: self.shared_node(backward, shared)?,
                 }
             }
             ProofRule::IntegerSubtractOrder {
                 difference,
                 positive,
             } => ProofRule::IntegerSubtractOrder {
-                difference: self.boxed_node(difference, shared)?,
-                positive: self.boxed_node(positive, shared)?,
+                difference: self.shared_node(difference, shared)?,
+                positive: self.shared_node(positive, shared)?,
             },
             ProofRule::IntegerAddOrder { sum, positive } => ProofRule::IntegerAddOrder {
-                sum: self.boxed_node(sum, shared)?,
-                positive: self.boxed_node(positive, shared)?,
+                sum: self.shared_node(sum, shared)?,
+                positive: self.shared_node(positive, shared)?,
             },
             ProofRule::IntegerSubtractAntitone {
                 smaller,
                 larger,
                 order,
             } => ProofRule::IntegerSubtractAntitone {
-                smaller: self.boxed_node(smaller, shared)?,
-                larger: self.boxed_node(larger, shared)?,
-                order: self.boxed_node(order, shared)?,
+                smaller: self.shared_node(smaller, shared)?,
+                larger: self.shared_node(larger, shared)?,
+                order: self.shared_node(order, shared)?,
             },
             ProofRule::IntegerLessOrEqualTransitivity {
                 left_less_or_equal_middle,
                 middle_less_or_equal_right,
             } => ProofRule::IntegerLessOrEqualTransitivity {
-                left_less_or_equal_middle: self.boxed_node(left_less_or_equal_middle, shared)?,
-                middle_less_or_equal_right: self.boxed_node(middle_less_or_equal_right, shared)?,
+                left_less_or_equal_middle: self.shared_node(left_less_or_equal_middle, shared)?,
+                middle_less_or_equal_right: self.shared_node(middle_less_or_equal_right, shared)?,
             },
             ProofRule::IntegerStrictOrderTransitivity {
                 left_to_middle,
                 middle_to_right,
             } => ProofRule::IntegerStrictOrderTransitivity {
-                left_to_middle: self.boxed_node(left_to_middle, shared)?,
-                middle_to_right: self.boxed_node(middle_to_right, shared)?,
+                left_to_middle: self.shared_node(left_to_middle, shared)?,
+                middle_to_right: self.shared_node(middle_to_right, shared)?,
             },
             ProofRule::IntegerOrderSubstitution {
                 relation,
                 equality,
                 endpoint,
             } => ProofRule::IntegerOrderSubstitution {
-                relation: self.boxed_node(relation, shared)?,
-                equality: self.boxed_node(equality, shared)?,
+                relation: self.shared_node(relation, shared)?,
+                equality: self.shared_node(equality, shared)?,
                 endpoint: *endpoint,
             },
             ProofRule::IntegerAffineBound {
                 root_bound,
                 witness,
             } => ProofRule::IntegerAffineBound {
-                root_bound: self.boxed_node(root_bound, shared)?,
+                root_bound: self.shared_node(root_bound, shared)?,
                 witness: IntegerAffineWitness {
                     root: self.term(&witness.root).ok_or(None)?,
                     target: self.term(&witness.target).ok_or(None)?,
@@ -698,8 +687,8 @@ impl Transport<'_> {
                 right_bound,
                 definition_axiom,
             } => ProofRule::IntegerExactAddDefinitionBound {
-                left_bound: self.boxed_node(left_bound, shared)?,
-                right_bound: self.boxed_node(right_bound, shared)?,
+                left_bound: self.shared_node(left_bound, shared)?,
+                right_bound: self.shared_node(right_bound, shared)?,
                 definition_axiom: self.cited_axiom(*definition_axiom)?,
             },
             ProofRule::IntegerExactSubtractDefinitionBound {
@@ -707,8 +696,8 @@ impl Transport<'_> {
                 right_bound,
                 definition_axiom,
             } => ProofRule::IntegerExactSubtractDefinitionBound {
-                left_bound: self.boxed_node(left_bound, shared)?,
-                right_bound: self.boxed_node(right_bound, shared)?,
+                left_bound: self.shared_node(left_bound, shared)?,
+                right_bound: self.shared_node(right_bound, shared)?,
                 definition_axiom: self.cited_axiom(*definition_axiom)?,
             },
             ProofRule::IntegerCastBound { .. }

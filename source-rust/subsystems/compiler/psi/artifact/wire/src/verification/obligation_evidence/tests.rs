@@ -45,7 +45,10 @@ fn a_changed_part_no_longer_matches_its_fingerprint() {
     let mut certificate = sealed;
     certificate.certificate.proof = ProofNode {
         conclusion: Proposition::Truth,
-        rule: ProofRule::ConjunctionIntroduction(vec![truth(), truth()]),
+        rule: ProofRule::ConjunctionIntroduction(vec![
+            std::sync::Arc::new(truth()),
+            std::sync::Arc::new(truth()),
+        ]),
     };
     assert!(!certificate.intact().unwrap());
 }
@@ -82,7 +85,7 @@ fn ordered_rule_fingerprints_cover_each_child_order_and_family() {
     };
     let mut encodings = Vec::new();
     for meaning in [false, true] {
-        let children = vec![leaf(0), leaf(1)];
+        let children = vec![std::sync::Arc::new(leaf(0)), std::sync::Arc::new(leaf(1))];
         let proof = ProofNode {
             conclusion: Proposition::Truth,
             rule: if meaning {
@@ -100,7 +103,8 @@ fn ordered_rule_fingerprints_cover_each_child_order_and_family() {
             else {
                 unreachable!()
             };
-            children[position].rule = ProofRule::Assumption { index: 7 };
+            std::sync::Arc::make_mut(&mut children[position]).rule =
+                ProofRule::Assumption { index: 7 };
             assert_ne!(canonical_certificate_bytes(&changed).unwrap(), original);
         }
         let mut reversed = proof.clone();
@@ -167,7 +171,7 @@ fn integer_float_exact_fingerprint_keeps_source_target_and_rule() {
 #[test]
 fn integer_conversion_fingerprint_keeps_each_premise_and_form() {
     let leaf = |index| {
-        Box::new(ProofNode {
+        std::sync::Arc::new(ProofNode {
             conclusion: Proposition::Truth,
             rule: ProofRule::Assumption { index },
         })
@@ -203,7 +207,7 @@ fn a_deep_certificate_encodes_without_host_stack_recursion() {
             proof = ProofNode {
                 conclusion: Proposition::Truth,
                 rule: ProofRule::EqualitySymmetry {
-                    equality: Box::new(proof),
+                    equality: std::sync::Arc::new(proof),
                 },
             };
         }
@@ -225,12 +229,14 @@ fn shared_conjunctions_publish_every_citation_of_the_whole_premise() {
     let projections = children
         .into_iter()
         .enumerate()
-        .map(|(conjunct, conclusion)| ProofNode {
-            conclusion,
-            rule: ProofRule::ConjunctionElimination {
-                conjunction: premise.clone(),
-                conjunct,
-            },
+        .map(|(conjunct, conclusion)| {
+            std::sync::Arc::new(ProofNode {
+                conclusion,
+                rule: ProofRule::ConjunctionElimination {
+                    conjunction: premise.clone(),
+                    conjunct,
+                },
+            })
         })
         .collect();
     let proof = ProofNode {
@@ -361,11 +367,11 @@ fn complete_certificate_rules_and_witness_fields_round_trip() {
             },
         ],
     };
-    let child = || Box::new(truth());
+    let child = || std::sync::Arc::new(truth());
     let rules = vec![
         ProofRule::ValueEqualityTransport {
-            premise: truth().into(),
-            equalities: vec![truth().into(), truth().into()],
+            premise: child(),
+            equalities: vec![child(), child()],
         },
         ProofRule::PredicateDenotation { premise: child() },
         ProofRule::Primitive(PrimitiveJudgment::Truth),
@@ -376,9 +382,9 @@ fn complete_certificate_rules_and_witness_fields_round_trip() {
         ProofRule::Primitive(PrimitiveJudgment::ClosedFloatIntegerRelation),
         ProofRule::SemanticAxiom { index: 9 },
         ProofRule::Assumption { index: 11 },
-        ProofRule::ConjunctionIntroduction(vec![truth(), truth()]),
+        ProofRule::ConjunctionIntroduction(vec![child(), child()]),
         ProofRule::ConjunctionElimination {
-            conjunction: truth().into(),
+            conjunction: child(),
             conjunct: 1,
         },
         ProofRule::DisjunctionIntroduction {
@@ -387,7 +393,7 @@ fn complete_certificate_rules_and_witness_fields_round_trip() {
         },
         ProofRule::DisjunctionElimination {
             disjunction: child(),
-            branches: vec![truth(), truth()],
+            branches: vec![child(), child()],
         },
         ProofRule::ImplicationIntroduction { body: child() },
         ProofRule::ImplicationElimination {
@@ -473,8 +479,8 @@ fn complete_certificate_rules_and_witness_fields_round_trip() {
             },
         },
         ProofRule::IntegerPowerOfTwoOrder { order: child() },
-        ProofRule::IeeeFloatOrderChain(vec![truth(), truth()]),
-        ProofRule::FloatMeaningNormalization(vec![truth(), truth()]),
+        ProofRule::IeeeFloatOrderChain(vec![child(), child()]),
+        ProofRule::FloatMeaningNormalization(vec![child(), child()]),
         ProofRule::FloatIntegerConversion {
             premise: child(),
             computed: None,
@@ -512,7 +518,7 @@ fn certificate_decoder_rejects_marker_and_noncanonical_child_references() {
     let mut bytes = encoded_envelope(&envelope(ProofNode {
         conclusion: Proposition::Truth,
         rule: ProofRule::ImplicationIntroduction {
-            body: Box::new(truth()),
+            body: std::sync::Arc::new(truth()),
         },
     }));
     bytes[8..10].copy_from_slice(&0_u16.to_le_bytes());
@@ -520,7 +526,7 @@ fn certificate_decoder_rejects_marker_and_noncanonical_child_references() {
     let mut bytes = encoded_envelope(&envelope(ProofNode {
         conclusion: Proposition::Truth,
         rule: ProofRule::ImplicationIntroduction {
-            body: Box::new(truth()),
+            body: std::sync::Arc::new(truth()),
         },
     }));
     let last = bytes.len() - 4;
@@ -531,7 +537,10 @@ fn certificate_decoder_rejects_marker_and_noncanonical_child_references() {
     ));
     let mut bytes = encoded_envelope(&envelope(ProofNode {
         conclusion: Proposition::Truth,
-        rule: ProofRule::ConjunctionIntroduction(vec![truth(), truth()]),
+        rule: ProofRule::ConjunctionIntroduction(vec![
+            std::sync::Arc::new(truth()),
+            std::sync::Arc::new(truth()),
+        ]),
     }));
     let last = bytes.len() - 4;
     bytes[last..].copy_from_slice(&0_u32.to_le_bytes());

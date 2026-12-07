@@ -782,8 +782,8 @@ impl Prover<'_> {
                         node(
                             order(&original, reverse),
                             ProofRule::IntegerOrderSubstitution {
-                                relation: Box::new(relation),
-                                equality: Box::new(equality.clone()),
+                                relation: Arc::new(relation),
+                                equality: Arc::new(equality.clone()),
                                 endpoint: side ^ reverse,
                             },
                         )
@@ -869,8 +869,8 @@ impl Prover<'_> {
                         let substituted = node(
                             sub_goal,
                             ProofRule::IntegerOrderSubstitution {
-                                relation: Box::new(isolated),
-                                equality: Box::new(equality.clone()),
+                                relation: Arc::new(isolated),
+                                equality: Arc::new(equality.clone()),
                                 endpoint,
                             },
                         );
@@ -916,8 +916,8 @@ impl Prover<'_> {
         let proof = node(
             transported,
             ProofRule::IntegerOrderAntisymmetry {
-                forward: Box::new(forward),
-                backward: Box::new(backward),
+                forward: Arc::new(forward),
+                backward: Arc::new(backward),
             },
         );
         Some(wrap_transport(self, proof))
@@ -1082,16 +1082,16 @@ impl Prover<'_> {
                 node(
                     transported.clone(),
                     ProofRule::IntegerOrderAntisymmetry {
-                        forward: Box::new(restated(forward, scalar_left, scalar_right)),
-                        backward: Box::new(restated(backward, scalar_right, scalar_left)),
+                        forward: Arc::new(restated(forward, scalar_left, scalar_right)),
+                        backward: Arc::new(restated(backward, scalar_right, scalar_left)),
                     },
                 )
             }
             _ => node(
                 transported.clone(),
                 ProofRule::IntegerOrderAntisymmetry {
-                    forward: Box::new(forward),
-                    backward: Box::new(backward),
+                    forward: Arc::new(forward),
+                    backward: Arc::new(backward),
                 },
             ),
         };
@@ -1162,8 +1162,8 @@ impl Prover<'_> {
                             return Some(node(
                                 goal.clone(),
                                 ProofRule::IntegerOrderSubstitution {
-                                    relation: Box::new(self.facts[index].proof(&self.facts)),
-                                    equality: Box::new(equality),
+                                    relation: Arc::new(self.facts[index].proof(&self.facts)),
+                                    equality: Arc::new(equality),
                                     endpoint,
                                 },
                             ));
@@ -1377,8 +1377,8 @@ impl Prover<'_> {
             let relation = node(
                 order(low, high),
                 ProofRule::IntegerOrderSubstitution {
-                    relation: Box::new(reflexive),
-                    equality: Box::new(proof.clone()),
+                    relation: Arc::new(reflexive),
+                    equality: Arc::new(proof.clone()),
                     endpoint,
                 },
             );
@@ -1394,8 +1394,8 @@ impl Prover<'_> {
                 node(
                     order(&product(low), &product(high)),
                     ProofRule::IntegerMultiplyOrder {
-                        nonnegative: Box::new(nonnegative),
-                        relation: Box::new(relation),
+                        nonnegative: Arc::new(nonnegative),
+                        relation: Arc::new(relation),
                     },
                 )
             };
@@ -1746,8 +1746,8 @@ impl Prover<'_> {
                 let step = node(
                     Proposition::IntegerMathLessOrEqual(mul_zero.clone(), scaled_prod.clone()),
                     ProofRule::IntegerMultiplyOrder {
-                        nonnegative: Box::new(coeff_nonneg),
-                        relation: Box::new(atom_nonneg),
+                        nonnegative: Arc::new(coeff_nonneg),
+                        relation: Arc::new(atom_nonneg),
                     },
                 );
                 let into =

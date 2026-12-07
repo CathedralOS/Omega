@@ -143,19 +143,19 @@ pub fn restate_integer_relation(
     ProofNode {
         conclusion: goal.clone(),
         rule: ProofRule::ImplicationElimination {
-            implication: Box::new(ProofNode {
+            implication: std::sync::Arc::new(ProofNode {
                 conclusion: Proposition::Implication {
                     premise: Box::new(proof.conclusion.clone()),
                     conclusion: Box::new(goal.clone()),
                 },
                 rule: ProofRule::ImplicationIntroduction {
-                    body: Box::new(ProofNode {
+                    body: std::sync::Arc::new(ProofNode {
                         conclusion: goal,
                         rule: ProofRule::Assumption { index: assumptions },
                     }),
                 },
             }),
-            premise: Box::new(proof),
+            premise: std::sync::Arc::new(proof),
         },
     }
 }

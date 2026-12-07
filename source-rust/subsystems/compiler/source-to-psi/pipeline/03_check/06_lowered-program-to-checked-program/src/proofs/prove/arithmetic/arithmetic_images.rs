@@ -52,7 +52,7 @@ impl<'a> Prover<'a> {
                         return Some(node(
                             goal,
                             ProofRule::IntegerAffineBound {
-                                root_bound: Box::new(relation),
+                                root_bound: Arc::new(relation),
                                 witness,
                             },
                         ));
@@ -206,8 +206,8 @@ impl<'a> Prover<'a> {
                 Ok(node(
                     conclusion,
                     ProofRule::IntegerOrderSubstitution {
-                        relation: Box::new(image),
-                        equality: Box::new(equality.clone()),
+                        relation: Arc::new(image),
+                        equality: Arc::new(equality.clone()),
                         endpoint,
                     },
                 ))
@@ -239,7 +239,7 @@ impl<'a> Prover<'a> {
                 node(
                     conclusion,
                     ProofRule::IntegerMathOrderTranslation {
-                        relation: Box::new(inner_bound),
+                        relation: Arc::new(inner_bound),
                         addend: (**addend).clone(),
                     },
                 ),
@@ -551,7 +551,7 @@ impl<'a> Prover<'a> {
                         premise = node(
                             order.clone(),
                             ProofRule::IntegerOrderWeakening {
-                                relation: Box::new(premise),
+                                relation: Arc::new(premise),
                             },
                         );
                     }
@@ -582,15 +582,15 @@ impl<'a> Prover<'a> {
                     let image = node(
                         conclusion,
                         ProofRule::IntegerAffineBound {
-                            root_bound: Box::new(premise),
+                            root_bound: Arc::new(premise),
                             witness: witness.clone(),
                         },
                     );
                     let candidate = node(
                         goal,
                         ProofRule::IntegerOrderSubstitution {
-                            relation: Box::new(image),
-                            equality: Box::new(equality),
+                            relation: Arc::new(image),
+                            equality: Arc::new(equality),
                             endpoint,
                         },
                     );
@@ -720,8 +720,8 @@ impl<'a> Prover<'a> {
         Ok(node(
             goal,
             ProofRule::IntegerLessOrEqualTransitivity {
-                left_less_or_equal_middle: Box::new(first_step),
-                middle_less_or_equal_right: Box::new(second_step),
+                left_less_or_equal_middle: Arc::new(first_step),
+                middle_less_or_equal_right: Arc::new(second_step),
             },
         ))
     }

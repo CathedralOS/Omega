@@ -706,7 +706,7 @@ mod bound_fact_index {
         let expected = node(
             assumptions[2].clone(),
             ProofRule::IntegerOrderDiscreteness {
-                relation: Box::new(node(
+                relation: Arc::new(node(
                     assumptions[1].clone(),
                     ProofRule::Assumption { index: 1 },
                 )),
@@ -737,7 +737,7 @@ mod bound_fact_index {
         let expected = node(
             goal.clone(),
             ProofRule::IntegerOrderDiscreteness {
-                relation: Box::new(node(raw_tie[1].clone(), ProofRule::Assumption { index: 1 })),
+                relation: Arc::new(node(raw_tie[1].clone(), ProofRule::Assumption { index: 1 })),
             },
         );
         assert_eq!(bound.proof, expected);
@@ -2703,9 +2703,9 @@ fn compound_constant_offsets_tighten_literal_and_chained_bounds_without_poisonin
             &node(
                 Proposition::LessOrEqual(add(&index, &lit(1)), lit(3)),
                 ProofRule::IntegerOrderDiscreteness {
-                    relation: Box::new(node(
+                    relation: Arc::new(node(
                         assumptions[0].clone(),
-                        ProofRule::Assumption { index: 0 }
+                        ProofRule::Assumption { index: 0 },
                     )),
                 },
             )

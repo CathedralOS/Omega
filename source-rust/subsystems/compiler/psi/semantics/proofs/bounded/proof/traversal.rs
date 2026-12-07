@@ -10,10 +10,9 @@ use super::{
 enum Action<'proof> {
     Enter(&'proof ProofNode),
     Post(&'proof ProofNode),
-    Children(&'proof [ProofNode]),
-    SharedChildren(&'proof [Arc<ProofNode>]),
-    Cases(&'proof ProofNode, &'proof [ProofNode]),
-    Branches(&'proof [Proposition], &'proof [ProofNode]),
+    Children(&'proof [Arc<ProofNode>]),
+    Cases(&'proof ProofNode, &'proof [Arc<ProofNode>]),
+    Branches(&'proof [Proposition], &'proof [Arc<ProofNode>]),
     PushAssumption(&'proof Proposition),
     PopAssumption,
 }
@@ -98,12 +97,6 @@ pub(super) fn check_node(
             Action::Children(children) => {
                 if let Some((first, remaining)) = children.split_first() {
                     pending.push(Action::Children(remaining));
-                    pending.push(Action::Enter(first));
-                }
-            }
-            Action::SharedChildren(children) => {
-                if let Some((first, remaining)) = children.split_first() {
-                    pending.push(Action::SharedChildren(remaining));
                     pending.push(Action::Enter(first));
                 }
             }
@@ -222,7 +215,7 @@ fn schedule_children<'proof>(
             premise,
             equalities,
         } => {
-            pending.push(Action::SharedChildren(equalities));
+            pending.push(Action::Children(equalities));
             pending.push(Action::Enter(premise));
         }
         ProofRule::IntegerMultiplyOrder {

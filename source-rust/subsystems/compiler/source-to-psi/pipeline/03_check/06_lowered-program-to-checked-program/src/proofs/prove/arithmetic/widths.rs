@@ -348,7 +348,7 @@ impl Prover<'_> {
                     bounds.push(node(
                         order(low, high),
                         ProofRule::IntegerOrderWeakening {
-                            relation: Box::new(oriented),
+                            relation: Arc::new(oriented),
                         },
                     ));
                 }
@@ -373,7 +373,7 @@ impl Prover<'_> {
                         bounds.push(node(
                             conclusion,
                             ProofRule::IntegerCastBound {
-                                root_bound: Box::new(root),
+                                root_bound: Arc::new(root),
                                 witness: proof_admission::IntegerCastChainWitness {
                                     root: operand.as_ref().clone(),
                                     target: subject.clone(),
@@ -631,7 +631,7 @@ impl Prover<'_> {
                         other.clone(),
                     ),
                     ProofRule::IntegerOrderDiscreteness {
-                        relation: Box::new(relation),
+                        relation: Arc::new(relation),
                     },
                 );
                 let lowered = translate(chain_math(stepped, endpoint)?, literal(-1))?;
@@ -650,7 +650,7 @@ impl Prover<'_> {
                         value.clone(),
                     ),
                     ProofRule::IntegerOrderDiscreteness {
-                        relation: Box::new(relation),
+                        relation: Arc::new(relation),
                     },
                 );
                 chain_math(translate(endpoint, one)?, stepped)
@@ -693,8 +693,8 @@ impl Prover<'_> {
         Some(node(
             order(lift(&left), lift(&right)),
             ProofRule::IntegerLessOrEqualTransitivity {
-                left_less_or_equal_middle: Box::new(proof),
-                middle_less_or_equal_right: Box::new(reflexive),
+                left_less_or_equal_middle: Arc::new(proof),
+                middle_less_or_equal_right: Arc::new(reflexive),
             },
         ))
     }
@@ -866,7 +866,7 @@ impl Prover<'_> {
         Some(node(
             order(power(low), power(high)),
             ProofRule::IntegerPowerOfTwoOrder {
-                order: Box::new(premise),
+                order: Arc::new(premise),
             },
         ))
     }

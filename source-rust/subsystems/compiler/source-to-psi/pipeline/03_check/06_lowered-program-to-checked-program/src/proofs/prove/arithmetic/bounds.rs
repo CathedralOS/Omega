@@ -908,9 +908,9 @@ impl<'a> Prover<'a> {
                     Direction::Lower => chain(bridge, branch.proof).ok()?,
                 }
             };
-            branches.push(branch_proof);
+            branches.push(Arc::new(branch_proof));
         }
-        let disjunction = Box::new(self.facts[index].proof(&self.facts));
+        let disjunction = self.facts[index].proof_arc(&self.facts);
         Some(Bound {
             literal: worst,
             proof: node(
@@ -1719,7 +1719,7 @@ fn finish_order_bound(
         proof: node(
             conclusion,
             ProofRule::IntegerOrderDiscreteness {
-                relation: Box::new(proof),
+                relation: Arc::new(proof),
             },
         ),
     })

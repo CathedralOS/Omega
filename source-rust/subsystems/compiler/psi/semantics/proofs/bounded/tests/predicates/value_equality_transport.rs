@@ -166,7 +166,7 @@ fn guarded_or_unoriented_equations_are_not_definitions() {
         vec![ProofNode {
             conclusion: equality,
             rule: ProofRule::EqualitySymmetry {
-                equality: Box::new(ProofNode {
+                equality: std::sync::Arc::new(ProofNode {
                     conclusion: reversed.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 }),
@@ -640,7 +640,7 @@ fn float_meaning_applications_transport_across_float_and_integer_equalities() {
                 conclusion: prem_zero,
                 rule: ProofRule::DisjunctionIntroduction {
                     index: 0,
-                    disjunct: Box::new(ProofNode {
+                    disjunct: std::sync::Arc::new(ProofNode {
                         conclusion: eq_zero_cmp.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
@@ -676,7 +676,7 @@ fn float_meaning_applications_transport_across_float_and_integer_equalities() {
                 conclusion: prem_value,
                 rule: ProofRule::DisjunctionIntroduction {
                     index: 2,
-                    disjunct: Box::new(truth()),
+                    disjunct: std::sync::Arc::new(truth()),
                 },
             }),
             equalities: vec![Arc::new(ProofNode {

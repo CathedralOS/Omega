@@ -104,11 +104,13 @@ fn bounded(
     ProofNode {
         conclusion,
         rule: ProofRule::IntegerAffineBound {
-            root_bound: Box::new(ProofNode {
+            root_bound: std::sync::Arc::new(ProofNode {
                 conclusion: Proposition::Conjunction(
                     parts.iter().map(|part| part.conclusion.clone()).collect(),
                 ),
-                rule: ProofRule::ConjunctionIntroduction(parts),
+                rule: ProofRule::ConjunctionIntroduction(
+                    parts.into_iter().map(std::sync::Arc::new).collect(),
+                ),
             }),
             witness: witness(integer),
         },
@@ -356,7 +358,7 @@ fn one_bound_alone_still_takes_the_one_endpoint_step() {
     let proof = ProofNode {
         conclusion: at_most(integer, RESULT, 63),
         rule: ProofRule::IntegerAffineBound {
-            root_bound: Box::new(assumption(facts[0].clone(), 0)),
+            root_bound: std::sync::Arc::new(assumption(facts[0].clone(), 0)),
             witness: witness(integer),
         },
     };
@@ -447,11 +449,13 @@ fn the_operation_itself_can_be_the_target_with_no_definition() {
                 let proof = ProofNode {
                     conclusion,
                     rule: ProofRule::IntegerAffineBound {
-                        root_bound: Box::new(ProofNode {
+                        root_bound: std::sync::Arc::new(ProofNode {
                             conclusion: Proposition::Conjunction(
                                 parts.iter().map(|part| part.conclusion.clone()).collect(),
                             ),
-                            rule: ProofRule::ConjunctionIntroduction(parts),
+                            rule: ProofRule::ConjunctionIntroduction(
+                                parts.into_iter().map(std::sync::Arc::new).collect(),
+                            ),
                         }),
                         witness: direct(target.clone()),
                     },

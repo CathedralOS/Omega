@@ -72,14 +72,14 @@ fn eliminate(goal: Proposition, bound: u64, lower: usize, upper: usize) -> Proof
     let closed = ProofNode {
         conclusion: Proposition::LessThan(literal(3), literal(bound)),
         rule: ProofRule::IntegerStrictOrderTransitivity {
-            left_to_middle: Box::new(assumption(lower_bound(), lower)),
-            middle_to_right: Box::new(assumption(upper_bound(bound), upper)),
+            left_to_middle: std::sync::Arc::new(assumption(lower_bound(), lower)),
+            middle_to_right: std::sync::Arc::new(assumption(upper_bound(bound), upper)),
         },
     };
     let widened = ProofNode {
         conclusion: Proposition::Conjunction(vec![Proposition::Falsehood, goal.clone()]),
         rule: ProofRule::PredicateDenotation {
-            premise: Box::new(closed),
+            premise: std::sync::Arc::new(closed),
         },
     };
     ProofNode {
@@ -144,7 +144,7 @@ fn a_branch_assumption_closes_only_its_own_implication() {
     let proof = ProofNode {
         conclusion: scoped.clone(),
         rule: ProofRule::ImplicationIntroduction {
-            body: Box::new(eliminate(goal(), 3, 0, 1)),
+            body: std::sync::Arc::new(eliminate(goal(), 3, 0, 1)),
         },
     };
     let premises = [lower_bound()];

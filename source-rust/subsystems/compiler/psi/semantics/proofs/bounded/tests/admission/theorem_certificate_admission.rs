@@ -86,7 +86,7 @@ fn symmetry_certificate() -> ProofNode {
     ProofNode {
         conclusion: equal(2, 1),
         rule: ProofRule::EqualitySymmetry {
-            equality: Box::new(cite(0, equal(1, 2))),
+            equality: std::sync::Arc::new(cite(0, equal(1, 2))),
         },
     }
 }

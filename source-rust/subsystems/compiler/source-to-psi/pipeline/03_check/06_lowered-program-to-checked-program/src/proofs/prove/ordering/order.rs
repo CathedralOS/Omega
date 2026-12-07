@@ -17,8 +17,8 @@ impl<'a> Prover<'a> {
         Some(node(
             goal.clone(),
             ProofRule::IntegerOrderSubstitution {
-                relation: Box::new(proof),
-                equality: Box::new(unchanged),
+                relation: Arc::new(proof),
+                equality: Arc::new(unchanged),
                 endpoint: 0,
             },
         ))
@@ -74,7 +74,7 @@ impl<'a> Prover<'a> {
                 let discrete = node(
                     Proposition::IntegerMathLessOrEqual(successor, high),
                     ProofRule::IntegerOrderDiscreteness {
-                        relation: Box::new(strict),
+                        relation: Arc::new(strict),
                     },
                 );
                 let translated = translate(discrete, addend.as_ref().clone())?;
@@ -82,8 +82,8 @@ impl<'a> Prover<'a> {
                 return Some(node(
                     Proposition::IntegerMathLessThan(sum.clone(), limit.clone()),
                     ProofRule::IntegerStrictOrderTransitivity {
-                        left_to_middle: Box::new(first),
-                        middle_to_right: Box::new(remaining),
+                        left_to_middle: Arc::new(first),
+                        middle_to_right: Arc::new(remaining),
                     },
                 ));
             }
@@ -171,8 +171,8 @@ impl<'a> Prover<'a> {
         let proof = node(
             unfolded,
             ProofRule::IntegerOrderSubstitution {
-                relation: Box::new(relation),
-                equality: Box::new(unchanged),
+                relation: Arc::new(relation),
+                equality: Arc::new(unchanged),
                 endpoint,
             },
         );
@@ -280,8 +280,8 @@ impl<'a> Prover<'a> {
                 Some(node(
                     goal.clone(),
                     ProofRule::IntegerStrictOrderTransitivity {
-                        left_to_middle: Box::new(at_most),
-                        middle_to_right: Box::new(step_strict),
+                        left_to_middle: Arc::new(at_most),
+                        middle_to_right: Arc::new(step_strict),
                     },
                 ))
             }
@@ -429,8 +429,8 @@ impl<'a> Prover<'a> {
                 node(
                     Proposition::IntegerMathLessOrEqual(l, r),
                     ProofRule::IntegerMultiplyOrder {
-                        nonnegative: Box::new(nonneg),
-                        relation: Box::new(rel),
+                        nonnegative: Arc::new(nonneg),
+                        relation: Arc::new(rel),
                     },
                 )
             };
@@ -554,7 +554,7 @@ impl<'a> Prover<'a> {
                     IntegerMathTerm::embed(remaining)?,
                 ),
                 ProofRule::IntegerOrderDiscreteness {
-                    relation: Box::new(strict),
+                    relation: Arc::new(strict),
                 },
             );
             let successor = IntegerMathTerm::Add(Box::new(sum.clone()), Box::new(one));
@@ -570,8 +570,8 @@ impl<'a> Prover<'a> {
             return Some(node(
                 mathematical.clone(),
                 ProofRule::IntegerStrictOrderTransitivity {
-                    left_to_middle: Box::new(below_successor),
-                    middle_to_right: Box::new(at_most),
+                    left_to_middle: Arc::new(below_successor),
+                    middle_to_right: Arc::new(at_most),
                 },
             ));
         }
@@ -650,7 +650,7 @@ impl<'a> Prover<'a> {
                 return Some(node(
                     goal.clone(),
                     ProofRule::IntegerCastBound {
-                        root_bound: Box::new(premise),
+                        root_bound: Arc::new(premise),
                         witness,
                     },
                 ));
@@ -1044,16 +1044,16 @@ impl<'a> Prover<'a> {
         let step = node(
             Proposition::IntegerMathLessOrEqual(left.clone(), right_expanded),
             ProofRule::IntegerOrderSubstitution {
-                relation: Box::new(expanded_order),
-                equality: Box::new(left_eq),
+                relation: Arc::new(expanded_order),
+                equality: Arc::new(left_eq),
                 endpoint: 0,
             },
         );
         Some(node(
             goal.clone(),
             ProofRule::IntegerOrderSubstitution {
-                relation: Box::new(step),
-                equality: Box::new(right_eq),
+                relation: Arc::new(step),
+                equality: Arc::new(right_eq),
                 endpoint: 1,
             },
         ))
