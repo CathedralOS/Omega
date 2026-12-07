@@ -76,6 +76,38 @@ pub enum Instruction {
         destination_xmm: u8,
         source_xmm: u8,
     },
+    AddBytesUnsignedSaturating {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    SubBytesUnsignedSaturating {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    AddBytesSignedSaturating {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    SubBytesSignedSaturating {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    AddWordsSignedSaturating {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    SubWordsSignedSaturating {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    AddWordsUnsignedSaturating {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    SubWordsUnsignedSaturating {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
     CompareGreaterWordsSigned {
         destination_xmm: u8,
         source_xmm: u8,
@@ -304,6 +336,46 @@ pub enum Instruction {
         right_xmm: u8,
     },
     Vpmaxsw {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpaddusb {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpsubusb {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpaddsb {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpsubsb {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpaddsw {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpsubsw {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpaddusw {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpsubusw {
         destination_xmm: u8,
         left_xmm: u8,
         right_xmm: u8,
@@ -821,6 +893,46 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => reg_bin(1, 0xee, destination_xmm, left_xmm, right_xmm),
+            Self::Vpaddusb {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xdc, destination_xmm, left_xmm, right_xmm),
+            Self::Vpsubusb {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xd8, destination_xmm, left_xmm, right_xmm),
+            Self::Vpaddsb {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xec, destination_xmm, left_xmm, right_xmm),
+            Self::Vpsubsb {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xe8, destination_xmm, left_xmm, right_xmm),
+            Self::Vpaddsw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xed, destination_xmm, left_xmm, right_xmm),
+            Self::Vpsubsw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xe9, destination_xmm, left_xmm, right_xmm),
+            Self::Vpaddusw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xdd, destination_xmm, left_xmm, right_xmm),
+            Self::Vpsubusw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xd9, destination_xmm, left_xmm, right_xmm),
             Self::Vpcmpgtw {
                 destination_xmm,
                 left_xmm,
@@ -1747,6 +1859,70 @@ impl Instruction {
                     },
                     after_modrm,
                 ),
+                (1, 1, false, 0xdc) => (
+                    Self::Vpaddusb {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xd8) => (
+                    Self::Vpsubusb {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xec) => (
+                    Self::Vpaddsb {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xe8) => (
+                    Self::Vpsubsb {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xed) => (
+                    Self::Vpaddsw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xe9) => (
+                    Self::Vpsubsw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xdd) => (
+                    Self::Vpaddusw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xd9) => (
+                    Self::Vpsubusw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
                 (1, 1, false, 0x65) => (
                     Self::Vpcmpgtw {
                         destination_xmm: reg,
@@ -2371,6 +2547,38 @@ impl Instruction {
                 destination_xmm,
                 source_xmm,
             } => (0x66, 0xee, destination_xmm, source_xmm, true, None),
+            Self::AddBytesUnsignedSaturating {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0xdc, destination_xmm, source_xmm, true, None),
+            Self::SubBytesUnsignedSaturating {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0xd8, destination_xmm, source_xmm, true, None),
+            Self::AddBytesSignedSaturating {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0xec, destination_xmm, source_xmm, true, None),
+            Self::SubBytesSignedSaturating {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0xe8, destination_xmm, source_xmm, true, None),
+            Self::AddWordsSignedSaturating {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0xed, destination_xmm, source_xmm, true, None),
+            Self::SubWordsSignedSaturating {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0xe9, destination_xmm, source_xmm, true, None),
+            Self::AddWordsUnsignedSaturating {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0xdd, destination_xmm, source_xmm, true, None),
+            Self::SubWordsUnsignedSaturating {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0xd9, destination_xmm, source_xmm, true, None),
             Self::CompareGreaterWordsSigned {
                 destination_xmm,
                 source_xmm,
@@ -2687,6 +2895,62 @@ impl Instruction {
                 )),
                 0xee => Some((
                     Self::MaxWordsSigned {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0xdc => Some((
+                    Self::AddBytesUnsignedSaturating {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0xd8 => Some((
+                    Self::SubBytesUnsignedSaturating {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0xec => Some((
+                    Self::AddBytesSignedSaturating {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0xe8 => Some((
+                    Self::SubBytesSignedSaturating {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0xed => Some((
+                    Self::AddWordsSignedSaturating {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0xe9 => Some((
+                    Self::SubWordsSignedSaturating {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0xdd => Some((
+                    Self::AddWordsUnsignedSaturating {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0xd9 => Some((
+                    Self::SubWordsUnsignedSaturating {
                         destination_xmm: reg,
                         source_xmm: rm,
                     },

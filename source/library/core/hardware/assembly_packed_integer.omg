@@ -442,3 +442,43 @@ reaches none
 public machine vpsubd<'left, 'right>(left: @'left [u32; 4], right: @'right [u32; 4]) -> [u32; 4]
 reaches none
 ;
+
+// 8-bit unsigned lanes saturate to [0, 255] under addition.
+public machine vpaddusb<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
+reaches none
+;
+
+// 8-bit unsigned lanes saturate to [0, 255] under subtraction.
+public machine vpsubusb<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
+reaches none
+;
+
+// 8-bit signed lanes (encoded in u8 bytes) saturate to [-128, 127] under addition.
+public machine vpaddsb<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
+reaches none
+;
+
+// 8-bit signed lanes (encoded in u8 bytes) saturate to [-128, 127] under subtraction.
+public machine vpsubsb<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
+reaches none
+;
+
+// 16-bit signed lanes saturate to [-32768, 32767] under addition.
+public machine vpaddsw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
+reaches none
+;
+
+// 16-bit signed lanes saturate to [-32768, 32767] under subtraction.
+public machine vpsubsw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
+reaches none
+;
+
+// 16-bit unsigned lanes (encoded in i16 lanes) saturate to [0, 65535] under addition.
+public machine vpaddusw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
+reaches none
+;
+
+// 16-bit unsigned lanes (encoded in i16 lanes) saturate to [0, 65535] under subtraction.
+public machine vpsubusw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
+reaches none
+;

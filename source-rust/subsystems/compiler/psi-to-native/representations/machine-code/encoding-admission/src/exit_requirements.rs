@@ -949,6 +949,14 @@ fn validate_non_return_effects(
             | SelectedInstructionKind::PackedSubU64x2
             | SelectedInstructionKind::PackedMaxI16x8
             | SelectedInstructionKind::PackedCmpEqI16x8
+            | SelectedInstructionKind::PackedSaturatingAddU8x16
+            | SelectedInstructionKind::PackedSaturatingSubU8x16
+            | SelectedInstructionKind::PackedSaturatingAddI8x16
+            | SelectedInstructionKind::PackedSaturatingSubI8x16
+            | SelectedInstructionKind::PackedSaturatingAddI16x8
+            | SelectedInstructionKind::PackedSaturatingSubI16x8
+            | SelectedInstructionKind::PackedSaturatingAddU16x8
+            | SelectedInstructionKind::PackedSaturatingSubU16x8
             | SelectedInstructionKind::PackedMulI32x4
             | SelectedInstructionKind::PackedSubI32x4
             | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
@@ -1527,6 +1535,14 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedSubU64x2
                 | SelectedInstructionKind::PackedMaxI16x8
                 | SelectedInstructionKind::PackedCmpEqI16x8
+                | SelectedInstructionKind::PackedSaturatingAddU8x16
+                | SelectedInstructionKind::PackedSaturatingSubU8x16
+                | SelectedInstructionKind::PackedSaturatingAddI8x16
+                | SelectedInstructionKind::PackedSaturatingSubI8x16
+                | SelectedInstructionKind::PackedSaturatingAddI16x8
+                | SelectedInstructionKind::PackedSaturatingSubI16x8
+                | SelectedInstructionKind::PackedSaturatingAddU16x8
+                | SelectedInstructionKind::PackedSaturatingSubU16x8
                 | SelectedInstructionKind::PackedMulI32x4
                 | SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. }
                 | SelectedInstructionKind::PackedShiftLeftU32x4 { .. }

@@ -61,6 +61,14 @@ use crate::register_model::{
     X86_64_PACKED_PACK_I32X4_PAIR_TO_I16X8_SATURATING,
     X86_64_PACKED_PACK_I32X4_PAIR_TO_I16X8_SATURATING_REG,
     X86_64_PACKED_ROUNDING_SHIFT_RIGHT_I32X4, X86_64_PACKED_ROUNDING_SHIFT_RIGHT_I32X4_REG,
+    X86_64_PACKED_SATURATING_ADD_I8X16, X86_64_PACKED_SATURATING_ADD_I8X16_REG,
+    X86_64_PACKED_SATURATING_ADD_I16X8, X86_64_PACKED_SATURATING_ADD_I16X8_REG,
+    X86_64_PACKED_SATURATING_ADD_U8X16, X86_64_PACKED_SATURATING_ADD_U8X16_REG,
+    X86_64_PACKED_SATURATING_ADD_U16X8, X86_64_PACKED_SATURATING_ADD_U16X8_REG,
+    X86_64_PACKED_SATURATING_SUB_I8X16, X86_64_PACKED_SATURATING_SUB_I8X16_REG,
+    X86_64_PACKED_SATURATING_SUB_I16X8, X86_64_PACKED_SATURATING_SUB_I16X8_REG,
+    X86_64_PACKED_SATURATING_SUB_U8X16, X86_64_PACKED_SATURATING_SUB_U8X16_REG,
+    X86_64_PACKED_SATURATING_SUB_U16X8, X86_64_PACKED_SATURATING_SUB_U16X8_REG,
     X86_64_PACKED_SHIFT_LEFT_U32X4, X86_64_PACKED_SHIFT_LEFT_U32X4_REG,
     X86_64_PACKED_SHIFT_RIGHT_I16X8, X86_64_PACKED_SHIFT_RIGHT_I16X8_REG,
     X86_64_PACKED_SHIFT_RIGHT_I32X4, X86_64_PACKED_SHIFT_RIGHT_I32X4_REG,
@@ -1493,6 +1501,46 @@ pub fn x86_64_register_constraint_catalog(
             xmm0_xmm1.clone(),
         ),
         (
+            X86_64_PACKED_SATURATING_ADD_U8X16,
+            super::operand_lane(3, 3),
+            xmm0_xmm1.clone(),
+        ),
+        (
+            X86_64_PACKED_SATURATING_SUB_U8X16,
+            super::operand_lane(3, 3),
+            xmm0_xmm1.clone(),
+        ),
+        (
+            X86_64_PACKED_SATURATING_ADD_I8X16,
+            super::operand_lane(3, 3),
+            xmm0_xmm1.clone(),
+        ),
+        (
+            X86_64_PACKED_SATURATING_SUB_I8X16,
+            super::operand_lane(3, 3),
+            xmm0_xmm1.clone(),
+        ),
+        (
+            X86_64_PACKED_SATURATING_ADD_I16X8,
+            super::operand_lane(3, 3),
+            xmm0_xmm1.clone(),
+        ),
+        (
+            X86_64_PACKED_SATURATING_SUB_I16X8,
+            super::operand_lane(3, 3),
+            xmm0_xmm1.clone(),
+        ),
+        (
+            X86_64_PACKED_SATURATING_ADD_U16X8,
+            super::operand_lane(3, 3),
+            xmm0_xmm1.clone(),
+        ),
+        (
+            X86_64_PACKED_SATURATING_SUB_U16X8,
+            super::operand_lane(3, 3),
+            xmm0_xmm1.clone(),
+        ),
+        (
             X86_64_PACKED_CMPGT_I8X16,
             super::operand_lane(3, 3),
             xmm0_xmm1.clone(),
@@ -2009,6 +2057,70 @@ pub fn x86_64_register_constraint_catalog(
         ),
         (
             X86_64_PACKED_CMPEQ_I16X8_REG,
+            vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Use, VECTOR128),
+                allocatable(2, Access::Def, VECTOR128),
+            ],
+        ),
+        (
+            X86_64_PACKED_SATURATING_ADD_U8X16_REG,
+            vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Use, VECTOR128),
+                allocatable(2, Access::Def, VECTOR128),
+            ],
+        ),
+        (
+            X86_64_PACKED_SATURATING_SUB_U8X16_REG,
+            vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Use, VECTOR128),
+                allocatable(2, Access::Def, VECTOR128),
+            ],
+        ),
+        (
+            X86_64_PACKED_SATURATING_ADD_I8X16_REG,
+            vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Use, VECTOR128),
+                allocatable(2, Access::Def, VECTOR128),
+            ],
+        ),
+        (
+            X86_64_PACKED_SATURATING_SUB_I8X16_REG,
+            vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Use, VECTOR128),
+                allocatable(2, Access::Def, VECTOR128),
+            ],
+        ),
+        (
+            X86_64_PACKED_SATURATING_ADD_I16X8_REG,
+            vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Use, VECTOR128),
+                allocatable(2, Access::Def, VECTOR128),
+            ],
+        ),
+        (
+            X86_64_PACKED_SATURATING_SUB_I16X8_REG,
+            vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Use, VECTOR128),
+                allocatable(2, Access::Def, VECTOR128),
+            ],
+        ),
+        (
+            X86_64_PACKED_SATURATING_ADD_U16X8_REG,
+            vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Use, VECTOR128),
+                allocatable(2, Access::Def, VECTOR128),
+            ],
+        ),
+        (
+            X86_64_PACKED_SATURATING_SUB_U16X8_REG,
             vec![
                 allocatable(0, Access::Use, VECTOR128),
                 allocatable(1, Access::Use, VECTOR128),

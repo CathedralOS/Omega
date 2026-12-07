@@ -1331,8 +1331,14 @@ signed 16-bit high multiply over `i16x8` (38), signed 16-bit saturating
 rounding doubling high multiply over `i16x8` (39), wrapping 2-lane 64-bit
 unsigned addition over `u64x2` (40), wrapping 2-lane 64-bit unsigned
 subtraction over `u64x2` (41), signed 16-bit maximum over `i16x8` (42),
-16-bit equality mask over `i16x8` (43), or wrapping 4-lane 32-bit unsigned
-subtraction over `u32x4` (44).
+16-bit equality mask over `i16x8` (43), wrapping 4-lane 32-bit unsigned
+subtraction over `u32x4` (44), unsigned saturating 16-byte addition over
+`u8x16` (45), unsigned saturating 16-byte subtraction over `u8x16` (46),
+signed saturating 16-byte addition over `u8x16` (47), signed saturating
+16-byte subtraction over `u8x16` (48), signed saturating 8-lane 16-bit
+addition over `i16x8` (49), signed saturating 8-lane 16-bit subtraction over
+`i16x8` (50), unsigned saturating 8-lane 16-bit addition over `i16x8` (51),
+or unsigned saturating 8-lane 16-bit subtraction over `i16x8` (52).
 A shuffle encodes eight index bytes in result order. Indices 0 through 7
 select from the left input and indices 8 through 15 select from the right.
 Tag 143 selects arithmetic right shift of `i16x8` (0, followed by a count byte

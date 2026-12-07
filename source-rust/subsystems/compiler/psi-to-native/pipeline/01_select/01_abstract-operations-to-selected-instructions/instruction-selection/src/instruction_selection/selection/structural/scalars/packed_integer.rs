@@ -208,6 +208,70 @@ pub(crate) fn emit(
                         .packed_cmpeq_i16x8
                         .ok_or_else(invalid)?,
                 ),
+                PackedIntegerBinaryOperation::SaturatingAddU8x16 => (
+                    SelectedInstructionKind::PackedSaturatingAddU8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_saturating_add_u8x16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::SaturatingSubU8x16 => (
+                    SelectedInstructionKind::PackedSaturatingSubU8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_saturating_sub_u8x16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::SaturatingAddI8x16 => (
+                    SelectedInstructionKind::PackedSaturatingAddI8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_saturating_add_i8x16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::SaturatingSubI8x16 => (
+                    SelectedInstructionKind::PackedSaturatingSubI8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_saturating_sub_i8x16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::SaturatingAddI16x8 => (
+                    SelectedInstructionKind::PackedSaturatingAddI16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_saturating_add_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::SaturatingSubI16x8 => (
+                    SelectedInstructionKind::PackedSaturatingSubI16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_saturating_sub_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::SaturatingAddU16x8 => (
+                    SelectedInstructionKind::PackedSaturatingAddU16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_saturating_add_u16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::SaturatingSubU16x8 => (
+                    SelectedInstructionKind::PackedSaturatingSubU16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_saturating_sub_u16x8
+                        .ok_or_else(invalid)?,
+                ),
                 PackedIntegerBinaryOperation::ShuffleBytesU8x16 => (
                     SelectedInstructionKind::PackedTblU8x16,
                     builder

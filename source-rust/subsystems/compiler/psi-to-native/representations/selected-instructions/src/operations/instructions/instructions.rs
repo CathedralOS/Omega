@@ -296,6 +296,14 @@ pub enum SelectedInstructionKind {
     PackedSubU64x2,
     PackedMaxI16x8,
     PackedCmpEqI16x8,
+    PackedSaturatingAddU8x16,
+    PackedSaturatingSubU8x16,
+    PackedSaturatingAddI8x16,
+    PackedSaturatingSubI8x16,
+    PackedSaturatingAddI16x8,
+    PackedSaturatingSubI16x8,
+    PackedSaturatingAddU16x8,
+    PackedSaturatingSubU16x8,
     PackedAbsI16x8,
     PackedLoad128 {
         byte_offset: u32,
@@ -399,6 +407,14 @@ pub enum SelectedInstructionKind {
     PackedSubU64x2Reg,
     PackedMaxI16x8Reg,
     PackedCmpEqI16x8Reg,
+    PackedSaturatingAddU8x16Reg,
+    PackedSaturatingSubU8x16Reg,
+    PackedSaturatingAddI8x16Reg,
+    PackedSaturatingSubI8x16Reg,
+    PackedSaturatingAddI16x8Reg,
+    PackedSaturatingSubI16x8Reg,
+    PackedSaturatingAddU16x8Reg,
+    PackedSaturatingSubU16x8Reg,
     PackedAbsI16x8Reg,
     PackedMulAddI32x4Reg,
     PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {
@@ -797,6 +813,14 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedSubU64x2
             | $crate::SelectedInstructionKind::PackedMaxI16x8
             | $crate::SelectedInstructionKind::PackedCmpEqI16x8
+            | $crate::SelectedInstructionKind::PackedSaturatingAddU8x16
+            | $crate::SelectedInstructionKind::PackedSaturatingSubU8x16
+            | $crate::SelectedInstructionKind::PackedSaturatingAddI8x16
+            | $crate::SelectedInstructionKind::PackedSaturatingSubI8x16
+            | $crate::SelectedInstructionKind::PackedSaturatingAddI16x8
+            | $crate::SelectedInstructionKind::PackedSaturatingSubI16x8
+            | $crate::SelectedInstructionKind::PackedSaturatingAddU16x8
+            | $crate::SelectedInstructionKind::PackedSaturatingSubU16x8
             | $crate::SelectedInstructionKind::PackedMulI32x4
             | $crate::SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. }
             | $crate::SelectedInstructionKind::PackedWidenI16x4ToI32x4
@@ -881,6 +905,14 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedSubU64x2Reg
             | $crate::SelectedInstructionKind::PackedMaxI16x8Reg
             | $crate::SelectedInstructionKind::PackedCmpEqI16x8Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingAddU8x16Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingSubU8x16Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingAddI8x16Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingSubI8x16Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingAddI16x8Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingSubI16x8Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingAddU16x8Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingSubU16x8Reg
             | $crate::SelectedInstructionKind::PackedMulI32x4Reg
             | $crate::SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { .. }
             | $crate::SelectedInstructionKind::PackedWidenI16x4ToI32x4Reg

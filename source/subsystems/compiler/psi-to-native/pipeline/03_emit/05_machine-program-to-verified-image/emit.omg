@@ -6575,6 +6575,14 @@ machine emit_simd_packed(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64
             85 -> emit_sse2_rr(out, 238, 193),  // vpmaxsw: pmaxsw xmm0, xmm1 (66 0F EE C1)
             86 -> emit_sse2_rr(out, 117, 193),  // vpcmpeqw: pcmpeqw xmm0, xmm1 (66 0F 75 C1)
             87 -> emit_sse2_rr(out, 250, 193),  // vpsubd: psubd xmm0, xmm1 (66 0F FA C1)
+            88 -> emit_sse2_rr(out, 220, 193),  // vpaddusb: paddusb xmm0, xmm1 (66 0F DC C1)
+            89 -> emit_sse2_rr(out, 216, 193),  // vpsubusb: psubusb xmm0, xmm1 (66 0F D8 C1)
+            90 -> emit_sse2_rr(out, 236, 193),  // vpaddsb: paddsb xmm0, xmm1 (66 0F EC C1)
+            91 -> emit_sse2_rr(out, 232, 193),  // vpsubsb: psubsb xmm0, xmm1 (66 0F E8 C1)
+            92 -> emit_sse2_rr(out, 237, 193),  // vpaddsw: paddsw xmm0, xmm1 (66 0F ED C1)
+            93 -> emit_sse2_rr(out, 233, 193),  // vpsubsw: psubsw xmm0, xmm1 (66 0F E9 C1)
+            94 -> emit_sse2_rr(out, 221, 193),  // vpaddusw: paddusw xmm0, xmm1 (66 0F DD C1)
+            95 -> emit_sse2_rr(out, 217, 193),  // vpsubusw: psubusw xmm0, xmm1 (66 0F D9 C1)
             _ -> false
         }
     }

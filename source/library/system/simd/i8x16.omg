@@ -107,6 +107,30 @@ public machine wrapping_sub(
     from_u8x16(@diff)
 }
 
+public machine saturating_add(
+    left: @|simd|::Lanes<i8, 16>,
+    right: @|simd|::Lanes<i8, 16>
+) -> |simd|::Lanes<i8, 16> {
+    let l: |simd|::Lanes<u8, 16> = to_u8x16(left);
+    let r: |simd|::Lanes<u8, 16> = to_u8x16(right);
+    mutable out: [u8; 16];
+    asm { vpaddsb out, l.values, r.values }
+    let packed: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: out };
+    from_u8x16(@packed)
+}
+
+public machine saturating_sub(
+    left: @|simd|::Lanes<i8, 16>,
+    right: @|simd|::Lanes<i8, 16>
+) -> |simd|::Lanes<i8, 16> {
+    let l: |simd|::Lanes<u8, 16> = to_u8x16(left);
+    let r: |simd|::Lanes<u8, 16> = to_u8x16(right);
+    mutable out: [u8; 16];
+    asm { vpsubsb out, l.values, r.values }
+    let packed: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: out };
+    from_u8x16(@packed)
+}
+
 public machine wrapping_neg(input: @|simd|::Lanes<i8, 16>) -> |simd|::Lanes<i8, 16> {
     let zero: |simd|::Lanes<i8, 16> = splat(0i8);
     wrapping_sub(@zero, input)

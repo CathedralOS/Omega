@@ -126,6 +126,24 @@ public machine wrapping_sub(
     |simd|::Lanes { values: out }
 }
 
+public machine saturating_add(
+    left: @|simd|::Lanes<u8, 16>,
+    right: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16> {
+    mutable out: [u8; 16];
+    asm { vpaddusb out, left.values, right.values }
+    |simd|::Lanes { values: out }
+}
+
+public machine saturating_sub(
+    left: @|simd|::Lanes<u8, 16>,
+    right: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16> {
+    mutable out: [u8; 16];
+    asm { vpsubusb out, left.values, right.values }
+    |simd|::Lanes { values: out }
+}
+
 public machine select(
     m: @|mask|::Mask<u8, 16>,
     when_true: @|simd|::Lanes<u8, 16>,

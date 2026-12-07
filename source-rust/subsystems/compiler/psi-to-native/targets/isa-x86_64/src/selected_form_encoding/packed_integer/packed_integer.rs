@@ -402,6 +402,14 @@ fn spec(
         | Kind::PackedSubU64x2
         | Kind::PackedMaxI16x8
         | Kind::PackedCmpEqI16x8
+        | Kind::PackedSaturatingAddU8x16
+        | Kind::PackedSaturatingSubU8x16
+        | Kind::PackedSaturatingAddI8x16
+        | Kind::PackedSaturatingSubI8x16
+        | Kind::PackedSaturatingAddI16x8
+        | Kind::PackedSaturatingSubI16x8
+        | Kind::PackedSaturatingAddU16x8
+        | Kind::PackedSaturatingSubU16x8
         | Kind::PackedAddU8x16
         | Kind::PackedMinI16x8
         | Kind::PackedCmpGtI16x8
@@ -485,6 +493,62 @@ fn spec(
                 Kind::PackedCmpEqI16x8 => (
                     Family::PackedCmpEqI16x8,
                     Insn::CompareEqualWords {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedSaturatingAddU8x16 => (
+                    Family::PackedSaturatingAddU8x16,
+                    Insn::AddBytesUnsignedSaturating {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedSaturatingSubU8x16 => (
+                    Family::PackedSaturatingSubU8x16,
+                    Insn::SubBytesUnsignedSaturating {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedSaturatingAddI8x16 => (
+                    Family::PackedSaturatingAddI8x16,
+                    Insn::AddBytesSignedSaturating {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedSaturatingSubI8x16 => (
+                    Family::PackedSaturatingSubI8x16,
+                    Insn::SubBytesSignedSaturating {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedSaturatingAddI16x8 => (
+                    Family::PackedSaturatingAddI16x8,
+                    Insn::AddWordsSignedSaturating {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedSaturatingSubI16x8 => (
+                    Family::PackedSaturatingSubI16x8,
+                    Insn::SubWordsSignedSaturating {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedSaturatingAddU16x8 => (
+                    Family::PackedSaturatingAddU16x8,
+                    Insn::AddWordsUnsignedSaturating {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedSaturatingSubU16x8 => (
+                    Family::PackedSaturatingSubU16x8,
+                    Insn::SubWordsUnsignedSaturating {
                         destination_xmm: 0,
                         source_xmm: 1,
                     },
@@ -1721,6 +1785,14 @@ fn spec(
         | Kind::PackedSubU64x2Reg
         | Kind::PackedMaxI16x8Reg
         | Kind::PackedCmpEqI16x8Reg
+        | Kind::PackedSaturatingAddU8x16Reg
+        | Kind::PackedSaturatingSubU8x16Reg
+        | Kind::PackedSaturatingAddI8x16Reg
+        | Kind::PackedSaturatingSubI8x16Reg
+        | Kind::PackedSaturatingAddI16x8Reg
+        | Kind::PackedSaturatingSubI16x8Reg
+        | Kind::PackedSaturatingAddU16x8Reg
+        | Kind::PackedSaturatingSubU16x8Reg
         | Kind::PackedAddU8x16Reg
         | Kind::PackedMinI16x8Reg
         | Kind::PackedCmpGtI16x8Reg
@@ -1761,6 +1833,14 @@ fn spec(
                 Kind::PackedSubU64x2Reg => Family::PackedSubU64x2Reg,
                 Kind::PackedMaxI16x8Reg => Family::PackedMaxI16x8Reg,
                 Kind::PackedCmpEqI16x8Reg => Family::PackedCmpEqI16x8Reg,
+                Kind::PackedSaturatingAddU8x16Reg => Family::PackedSaturatingAddU8x16Reg,
+                Kind::PackedSaturatingSubU8x16Reg => Family::PackedSaturatingSubU8x16Reg,
+                Kind::PackedSaturatingAddI8x16Reg => Family::PackedSaturatingAddI8x16Reg,
+                Kind::PackedSaturatingSubI8x16Reg => Family::PackedSaturatingSubI8x16Reg,
+                Kind::PackedSaturatingAddI16x8Reg => Family::PackedSaturatingAddI16x8Reg,
+                Kind::PackedSaturatingSubI16x8Reg => Family::PackedSaturatingSubI16x8Reg,
+                Kind::PackedSaturatingAddU16x8Reg => Family::PackedSaturatingAddU16x8Reg,
+                Kind::PackedSaturatingSubU16x8Reg => Family::PackedSaturatingSubU16x8Reg,
                 Kind::PackedAddU8x16Reg => Family::PackedAddU8x16Reg,
                 Kind::PackedMinI16x8Reg => Family::PackedMinI16x8Reg,
                 Kind::PackedCmpGtI16x8Reg => Family::PackedCmpGtI16x8Reg,
@@ -1840,6 +1920,46 @@ fn spec(
                     right_xmm: r,
                 },
                 Kind::PackedCmpEqI16x8Reg => Insn::Vpcmpeqw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedSaturatingAddU8x16Reg => Insn::Vpaddusb {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedSaturatingSubU8x16Reg => Insn::Vpsubusb {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedSaturatingAddI8x16Reg => Insn::Vpaddsb {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedSaturatingSubI8x16Reg => Insn::Vpsubsb {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedSaturatingAddI16x8Reg => Insn::Vpaddsw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedSaturatingSubI16x8Reg => Insn::Vpsubsw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedSaturatingAddU16x8Reg => Insn::Vpaddusw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedSaturatingSubU16x8Reg => Insn::Vpsubusw {
                     destination_xmm: d,
                     left_xmm: l,
                     right_xmm: r,

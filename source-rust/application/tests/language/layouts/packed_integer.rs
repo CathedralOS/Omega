@@ -3392,3 +3392,165 @@ public machine main() crashes? Trap {
         }
     }
 }
+
+#[test]
+fn hardware_saturating_128bit_integer_ops_match_psi_and_native() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/mask.omg as mask;
+use {system}/simd/u8x16.omg as u8x16;
+use {system}/simd/i8x16.omg as i8x16;
+use {system}/simd/i16x8.omg as i16x8;
+use {system}/simd/u16x8.omg as u16x8;
+use {system}/arch/x86_64.omg as x86;
+use {system}/arch/aarch64.omg as arm;
+
+public machine main() crashes? Trap {
+    // 1. u8x16 saturating add/sub (vpaddusb / vpsubusb) + chained reg promotion
+    let u8a: |simd|::Lanes<u8, 16> = |u8x16|::load(@[
+        250u8, 10u8, 0u8, 255u8, 100u8, 200u8, 5u8, 128u8,
+        1u8, 254u8, 127u8, 50u8, 0u8, 255u8, 42u8, 99u8
+    ]);
+    let u8b: |simd|::Lanes<u8, 16> = |u8x16|::load(@[
+        20u8, 30u8, 1u8, 1u8, 100u8, 100u8, 10u8, 128u8,
+        2u8, 2u8, 1u8, 50u8, 0u8, 255u8, 10u8, 100u8
+    ]);
+    let u8_add: |simd|::Lanes<u8, 16> = |u8x16|::saturating_add(@u8a, @u8b);
+    let u8_sub: |simd|::Lanes<u8, 16> = |u8x16|::saturating_sub(@u8a, @u8b);
+    let u8_chain: |simd|::Lanes<u8, 16> = |u8x16|::saturating_sub(@u8_add, @u8b);
+    let ok_u8: bool =
+        u8_add.values[0] == 255u8 && u8_add.values[1] == 40u8 && u8_add.values[4] == 200u8
+        && u8_add.values[5] == 255u8 && u8_add.values[7] == 255u8
+        && u8_sub.values[0] == 230u8 && u8_sub.values[1] == 0u8 && u8_sub.values[2] == 0u8
+        && u8_sub.values[3] == 254u8 && u8_sub.values[6] == 0u8 && u8_sub.values[11] == 0u8
+        && u8_chain.values[1] == 10u8 && u8_chain.values[4] == 100u8;
+
+    // 2. i8x16 saturating add/sub (vpaddsb / vpsubsb) + signed clamp extremes
+    let i8a: |simd|::Lanes<i8, 16> = |i8x16|::load(@[
+        120i8, -120i8, 127i8, -128i8, 10i8, -10i8, 0i8, 50i8,
+        -50i8, 100i8, -100i8, 1i8, -1i8, 64i8, -64i8, 127i8
+    ]);
+    let i8b: |simd|::Lanes<i8, 16> = |i8x16|::load(@[
+        20i8, -20i8, 1i8, -1i8, 25i8, 25i8, 0i8, -100i8,
+        100i8, 100i8, -100i8, 127i8, -128i8, 64i8, -65i8, -128i8
+    ]);
+    let i8_add: |simd|::Lanes<i8, 16> = |i8x16|::saturating_add(@i8a, @i8b);
+    let i8_sub: |simd|::Lanes<i8, 16> = |i8x16|::saturating_sub(@i8a, @i8b);
+    let ok_i8: bool =
+        i8_add.values[0] == 127i8 && i8_add.values[1] == -128i8
+        && i8_add.values[2] == 127i8 && i8_add.values[3] == -128i8
+        && i8_add.values[4] == 35i8 && i8_add.values[5] == 15i8
+        && i8_sub.values[0] == 100i8 && i8_sub.values[7] == 127i8
+        && i8_sub.values[8] == -128i8 && i8_sub.values[15] == 127i8;
+
+    // 3. i16x8 saturating add/sub (vpaddsw / vpsubsw)
+    let i16a: |simd|::Lanes<i16, 8> = |i16x8|::load(@[
+        32000i16, -32000i16, 32767i16, -32768i16, 100i16, -100i16, 20000i16, -20000i16
+    ]);
+    let i16b: |simd|::Lanes<i16, 8> = |i16x8|::load(@[
+        2000i16, -2000i16, 1i16, -1i16, 50i16, 50i16, -20000i16, 20000i16
+    ]);
+    let i16_add: |simd|::Lanes<i16, 8> = |i16x8|::saturating_add(@i16a, @i16b);
+    let i16_sub: |simd|::Lanes<i16, 8> = |i16x8|::saturating_sub(@i16a, @i16b);
+    let i16_chain: |simd|::Lanes<i16, 8> = |i16x8|::saturating_sub(@i16_add, @i16b);
+    let ok_i16: bool =
+        i16_add.values[0] == 32767i16 && i16_add.values[1] == -32768i16
+        && i16_add.values[2] == 32767i16 && i16_add.values[3] == -32768i16
+        && i16_add.values[4] == 150i16 && i16_sub.values[6] == 32767i16
+        && i16_sub.values[7] == -32768i16 && i16_chain.values[4] == 100i16;
+
+    // 4. u16x8 saturating add/sub (vpaddusw / vpsubusw) + hardware vpcmpeqw cmp_eq
+    let u16a: |simd|::Lanes<u16, 8> = |u16x8|::load(@[
+        65000u16, 100u16, 0u16, 65535u16, 1000u16, 500u16, 42u16, 30000u16
+    ]);
+    let u16b: |simd|::Lanes<u16, 8> = |u16x8|::load(@[
+        1000u16, 250u16, 1u16, 1u16, 1000u16, 500u16, 42u16, 40000u16
+    ]);
+    let u16_add: |simd|::Lanes<u16, 8> = |u16x8|::saturating_add(@u16a, @u16b);
+    let u16_sub: |simd|::Lanes<u16, 8> = |u16x8|::saturating_sub(@u16a, @u16b);
+    let u16_eq: |mask|::Mask<u16, 8> = |u16x8|::cmp_eq(@u16a, @u16b);
+    // Equal lanes: 4, 5, 6 => 0b0111_0000 = 112
+    let ok_u16: bool =
+        u16_add.values[0] == 65535u16 && u16_add.values[1] == 350u16
+        && u16_add.values[7] == 65535u16 && u16_sub.values[0] == 64000u16
+        && u16_sub.values[1] == 0u16 && u16_sub.values[2] == 0u16
+        && u16_sub.values[4] == 0u16 && |mask|::to_bitmask_u16x8(@u16_eq) == 112u64;
+
+    // 5. Per-architecture x86_64 and aarch64 saturating wrappers
+    let xb_a: |x86|::M128i = |x86|::mm_set1_epi8(-100i8);
+    let xb_b: |x86|::M128i = |x86|::mm_set1_epi8(-50i8);
+    let x_adds_u8: |x86|::M128i = |x86|::mm_adds_epu8(@xb_a, @xb_b);
+    let x_subs_u8: |x86|::M128i = |x86|::mm_subs_epu8(@xb_a, @xb_b);
+    let x_adds_i8: |x86|::M128i = |x86|::mm_adds_epi8(@xb_a, @xb_b);
+    let x_subs_i8: |x86|::M128i = |x86|::mm_subs_epi8(@xb_a, @xb_b);
+
+    let xw_a: |x86|::M128i = |x86|::mm_set1_epi16(30000i16);
+    let xw_b: |x86|::M128i = |x86|::mm_set1_epi16(10000i16);
+    let x_adds_i16: |x86|::M128i = |x86|::mm_adds_epi16(@xw_a, @xw_b);
+    let x_subs_i16: |x86|::M128i = |x86|::mm_subs_epi16(@xw_b, @xw_a);
+    let x_adds_u16: |x86|::M128i = |x86|::mm_adds_epu16(@xw_a, @xw_b);
+    let x_subs_u16: |x86|::M128i = |x86|::mm_subs_epu16(@xw_b, @xw_a);
+
+    let au8a: |arm|::Uint8x16 = |arm|::vdupq_n_u8(200u8);
+    let au8b: |arm|::Uint8x16 = |arm|::vdupq_n_u8(100u8);
+    let a_qadd_u8: |arm|::Uint8x16 = |arm|::vqaddq_u8(@au8a, @au8b);
+    let a_qsub_u8: |arm|::Uint8x16 = |arm|::vqsubq_u8(@au8b, @au8a);
+
+    let as8a: |arm|::Int8x16 = |arm|::vdupq_n_s8(-100i8);
+    let as8b: |arm|::Int8x16 = |arm|::vdupq_n_s8(-50i8);
+    let a_qadd_s8: |arm|::Int8x16 = |arm|::vqaddq_s8(@as8a, @as8b);
+    let a_qsub_s8: |arm|::Int8x16 = |arm|::vqsubq_s8(@as8a, @as8b);
+
+    let as16a: |arm|::Int16x8 = |arm|::vdupq_n_s16(30000i16);
+    let as16b: |arm|::Int16x8 = |arm|::vdupq_n_s16(10000i16);
+    let a_qadd_s16: |arm|::Int16x8 = |arm|::vqaddq_s16(@as16a, @as16b);
+    let a_qsub_s16: |arm|::Int16x8 = |arm|::vqsubq_s16(@as16b, @as16a);
+
+    let au16a: |arm|::Uint16x8 = |arm|::vdupq_n_u16(50000u16);
+    let au16b: |arm|::Uint16x8 = |arm|::vdupq_n_u16(30000u16);
+    let a_qadd_u16: |arm|::Uint16x8 = |arm|::vqaddq_u16(@au16a, @au16b);
+    let a_qsub_u16: |arm|::Uint16x8 = |arm|::vqsubq_u16(@au16b, @au16a);
+
+    let ok_arch: bool =
+        x_adds_u8.bytes[0] == 255u8 && x_subs_u8.bytes[0] == 0u8
+        && x_adds_i8.bytes[0] == 128u8 && x_subs_i8.bytes[0] == 206u8
+        && x_adds_i16.bytes[0] == 255u8 && x_adds_i16.bytes[1] == 127u8
+        && x_subs_i16.bytes[0] == 224u8 && x_subs_i16.bytes[1] == 177u8
+        && x_adds_u16.bytes[0] == 64u8 && x_adds_u16.bytes[1] == 156u8
+        && x_subs_u16.bytes[0] == 0u8 && x_subs_u16.bytes[1] == 0u8
+        && a_qadd_u8.lanes[0] == 255u8 && a_qsub_u8.lanes[0] == 0u8
+        && a_qadd_s8.lanes[0] == -128i8 && a_qsub_s8.lanes[0] == -50i8
+        && a_qadd_s16.lanes[0] == 32767i16 && a_qsub_s16.lanes[0] == -20000i16
+        && a_qadd_u16.lanes[0] == 65535u16 && a_qsub_u16.lanes[0] == 0u16;
+
+    let ok: bool = ok_u8 && ok_i8 && ok_i16 && ok_u16 && ok_arch;
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}

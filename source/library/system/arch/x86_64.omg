@@ -341,6 +341,30 @@ public machine mm_sub_epi8(a: @M128i, b: @M128i) -> M128i {
     M128i { bytes: out }
 }
 
+public machine mm_adds_epu8(a: @M128i, b: @M128i) -> M128i {
+    mutable out: [u8; 16];
+    asm { vpaddusb out, a.bytes, b.bytes }
+    M128i { bytes: out }
+}
+
+public machine mm_subs_epu8(a: @M128i, b: @M128i) -> M128i {
+    mutable out: [u8; 16];
+    asm { vpsubusb out, a.bytes, b.bytes }
+    M128i { bytes: out }
+}
+
+public machine mm_adds_epi8(a: @M128i, b: @M128i) -> M128i {
+    mutable out: [u8; 16];
+    asm { vpaddsb out, a.bytes, b.bytes }
+    M128i { bytes: out }
+}
+
+public machine mm_subs_epi8(a: @M128i, b: @M128i) -> M128i {
+    mutable out: [u8; 16];
+    asm { vpsubsb out, a.bytes, b.bytes }
+    M128i { bytes: out }
+}
+
 public machine mm_min_epu8(a: @M128i, b: @M128i) -> M128i {
     mutable out: [u8; 16];
     asm { vpminub out, a.bytes, b.bytes }
@@ -422,6 +446,38 @@ public machine mm_sub_epi16(a: @M128i, b: @M128i) -> M128i {
     let lb: [i16; 8] = m128i_to_i16x8(b);
     mutable out: [i16; 8];
     asm { vpsubw out, la, lb }
+    i16x8_to_m128i(@out)
+}
+
+public machine mm_adds_epi16(a: @M128i, b: @M128i) -> M128i {
+    let la: [i16; 8] = m128i_to_i16x8(a);
+    let lb: [i16; 8] = m128i_to_i16x8(b);
+    mutable out: [i16; 8];
+    asm { vpaddsw out, la, lb }
+    i16x8_to_m128i(@out)
+}
+
+public machine mm_subs_epi16(a: @M128i, b: @M128i) -> M128i {
+    let la: [i16; 8] = m128i_to_i16x8(a);
+    let lb: [i16; 8] = m128i_to_i16x8(b);
+    mutable out: [i16; 8];
+    asm { vpsubsw out, la, lb }
+    i16x8_to_m128i(@out)
+}
+
+public machine mm_adds_epu16(a: @M128i, b: @M128i) -> M128i {
+    let la: [i16; 8] = m128i_to_i16x8(a);
+    let lb: [i16; 8] = m128i_to_i16x8(b);
+    mutable out: [i16; 8];
+    asm { vpaddusw out, la, lb }
+    i16x8_to_m128i(@out)
+}
+
+public machine mm_subs_epu16(a: @M128i, b: @M128i) -> M128i {
+    let la: [i16; 8] = m128i_to_i16x8(a);
+    let lb: [i16; 8] = m128i_to_i16x8(b);
+    mutable out: [i16; 8];
+    asm { vpsubusw out, la, lb }
     i16x8_to_m128i(@out)
 }
 

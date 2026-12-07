@@ -657,6 +657,30 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedSubU64x2 => MachineSemanticKind::PackedSubU64x2,
         SelectedInstructionKind::PackedMaxI16x8 => MachineSemanticKind::PackedMaxI16x8,
         SelectedInstructionKind::PackedCmpEqI16x8 => MachineSemanticKind::PackedCmpEqI16x8,
+        SelectedInstructionKind::PackedSaturatingAddU8x16 => {
+            MachineSemanticKind::PackedSaturatingAddU8x16
+        }
+        SelectedInstructionKind::PackedSaturatingSubU8x16 => {
+            MachineSemanticKind::PackedSaturatingSubU8x16
+        }
+        SelectedInstructionKind::PackedSaturatingAddI8x16 => {
+            MachineSemanticKind::PackedSaturatingAddI8x16
+        }
+        SelectedInstructionKind::PackedSaturatingSubI8x16 => {
+            MachineSemanticKind::PackedSaturatingSubI8x16
+        }
+        SelectedInstructionKind::PackedSaturatingAddI16x8 => {
+            MachineSemanticKind::PackedSaturatingAddI16x8
+        }
+        SelectedInstructionKind::PackedSaturatingSubI16x8 => {
+            MachineSemanticKind::PackedSaturatingSubI16x8
+        }
+        SelectedInstructionKind::PackedSaturatingAddU16x8 => {
+            MachineSemanticKind::PackedSaturatingAddU16x8
+        }
+        SelectedInstructionKind::PackedSaturatingSubU16x8 => {
+            MachineSemanticKind::PackedSaturatingSubU16x8
+        }
         SelectedInstructionKind::PackedMulI32x4 => MachineSemanticKind::PackedMulI32x4,
         SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. } => {
             MachineSemanticKind::PackedShiftRightArithmeticI32x4
@@ -820,6 +844,30 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedSubU64x2Reg => MachineSemanticKind::PackedSubU64x2Reg,
         SelectedInstructionKind::PackedMaxI16x8Reg => MachineSemanticKind::PackedMaxI16x8Reg,
         SelectedInstructionKind::PackedCmpEqI16x8Reg => MachineSemanticKind::PackedCmpEqI16x8Reg,
+        SelectedInstructionKind::PackedSaturatingAddU8x16Reg => {
+            MachineSemanticKind::PackedSaturatingAddU8x16Reg
+        }
+        SelectedInstructionKind::PackedSaturatingSubU8x16Reg => {
+            MachineSemanticKind::PackedSaturatingSubU8x16Reg
+        }
+        SelectedInstructionKind::PackedSaturatingAddI8x16Reg => {
+            MachineSemanticKind::PackedSaturatingAddI8x16Reg
+        }
+        SelectedInstructionKind::PackedSaturatingSubI8x16Reg => {
+            MachineSemanticKind::PackedSaturatingSubI8x16Reg
+        }
+        SelectedInstructionKind::PackedSaturatingAddI16x8Reg => {
+            MachineSemanticKind::PackedSaturatingAddI16x8Reg
+        }
+        SelectedInstructionKind::PackedSaturatingSubI16x8Reg => {
+            MachineSemanticKind::PackedSaturatingSubI16x8Reg
+        }
+        SelectedInstructionKind::PackedSaturatingAddU16x8Reg => {
+            MachineSemanticKind::PackedSaturatingAddU16x8Reg
+        }
+        SelectedInstructionKind::PackedSaturatingSubU16x8Reg => {
+            MachineSemanticKind::PackedSaturatingSubU16x8Reg
+        }
         SelectedInstructionKind::PackedMulI32x4Reg => MachineSemanticKind::PackedMulI32x4Reg,
         SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { .. } => {
             MachineSemanticKind::PackedShiftRightArithmeticI32x4Reg

@@ -46,6 +46,14 @@ pub enum PackedIntegerBinaryOperation {
     MaxI16x8,
     CmpEqI16x8,
     WrappingSubU32x4,
+    SaturatingAddU8x16,
+    SaturatingSubU8x16,
+    SaturatingAddI8x16,
+    SaturatingSubI8x16,
+    SaturatingAddI16x8,
+    SaturatingSubI16x8,
+    SaturatingAddU16x8,
+    SaturatingSubU16x8,
 }
 
 /// One read-only packed array produces a fresh fixed array.
