@@ -257,26 +257,20 @@ impl Program<'_> {
                     )
                     .expect("u64 is a carrier"),
                 );
+                let index_origin =
+                    SourceOrigin::of(self.typed.expression_table.source_span(indexed.index));
                 let folded = self
                     .typed
                     .closed_integer_expression_value_in(indexed.index, scope.owner);
                 let selector = match (extent, folded) {
                     (terminal_semantics::CollectionExtent::Fixed(length), Some(selected)) => {
-                        if matches!(
-                            self.typed.expression_table.expression(indexed.index),
-                            ExpressionNode::Binary(_)
-                        ) {
-                            self.clause_term(
-                                id,
-                                scope,
-                                indexed.index,
-                                ClauseUse::Scalar(Some(count)),
-                            )?
+                        let (_, index_type) = self
+                            .clause_term(id, scope, indexed.index, ClauseUse::Scalar(Some(count)))?
                             .scalar(id)?;
-                        }
+                        Self::require_plain_fixed_integer_index(id, index_origin, index_type)?;
                         let position = selected.to_u64().filter(|position| *position < length).ok_or_else(|| reject(
                             id,
-                            SourceOrigin::of(self.typed.expression_table.source_span(indexed.index)),
+                            index_origin,
                             format!("contract array index {selected} is outside its fixed extent {length}"),
                         ))?;
                         CanonicalStructuralPathSegment::FixedIndex(position).into()
@@ -288,9 +282,10 @@ impl Program<'_> {
                         | terminal_semantics::CollectionExtent::StoredLength,
                         _,
                     ) => {
-                        let (index, _) = self
+                        let (index, index_type) = self
                             .clause_term(id, scope, indexed.index, ClauseUse::Scalar(Some(count)))?
                             .scalar(id)?;
+                        Self::require_plain_fixed_integer_index(id, index_origin, index_type)?;
                         ScalarReadProjection::Index(Box::new(index))
                     }
                     (terminal_semantics::CollectionExtent::LiveLength { .. }, _) => {
