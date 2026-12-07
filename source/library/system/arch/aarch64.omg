@@ -30,6 +30,10 @@ public data Float32x4 {
     lanes: [f32; 4];
 }
 
+public data Float64x2 {
+    lanes: [f64; 2];
+}
+
 // Multi-vector planar structure carriers matching `uint8x16x3_t` and `uint8x16x4_t`.
 public data Uint8x16x3 {
     v0: Uint8x16;
@@ -69,6 +73,10 @@ public machine vdupq_n_s32(value: i32) -> Int32x4 {
 
 public machine vdupq_n_f32(value: f32) -> Float32x4 {
     Float32x4 { lanes: [value, value, value, value] }
+}
+
+public machine vdupq_n_f64(value: f64) -> Float64x2 {
+    Float64x2 { lanes: [value, value] }
 }
 
 public machine vcombine_u8(low: @Uint8x8, high: @Uint8x8) -> Uint8x16 {
@@ -208,6 +216,17 @@ requires destination.length >= 4u64 && offset <= destination.length - 4u64 {
     destination[offset + 1u64] = value.lanes[1];
     destination[offset + 2u64] = value.lanes[2];
     destination[offset + 3u64] = value.lanes[3];
+}
+
+public machine vld1q_f64(source: @[f64], offset: u64) -> Float64x2
+requires source.length >= 2u64 && offset <= source.length - 2u64 {
+    Float64x2 { lanes: [source[offset], source[offset + 1u64]] }
+}
+
+public machine vst1q_f64(destination: @mutable [f64], offset: u64, value: @Float64x2)
+requires destination.length >= 2u64 && offset <= destination.length - 2u64 {
+    destination[offset] = value.lanes[0];
+    destination[offset + 1u64] = value.lanes[1];
 }
 
 public machine vld3q_u8(source: @[u8; 48]) -> Uint8x16x3 {
@@ -498,6 +517,36 @@ public machine vmulq_f32(a: @Float32x4, b: @Float32x4) -> Float32x4 {
     mutable out: [f32; 4];
     asm { vmulps out, a.lanes, b.lanes }
     Float32x4 { lanes: out }
+}
+
+public machine vdivq_f32(a: @Float32x4, b: @Float32x4) -> Float32x4 {
+    mutable out: [f32; 4];
+    asm { vdivps out, a.lanes, b.lanes }
+    Float32x4 { lanes: out }
+}
+
+public machine vaddq_f64(a: @Float64x2, b: @Float64x2) -> Float64x2 {
+    mutable out: [f64; 2];
+    asm { vaddpd out, a.lanes, b.lanes }
+    Float64x2 { lanes: out }
+}
+
+public machine vsubq_f64(a: @Float64x2, b: @Float64x2) -> Float64x2 {
+    mutable out: [f64; 2];
+    asm { vsubpd out, a.lanes, b.lanes }
+    Float64x2 { lanes: out }
+}
+
+public machine vmulq_f64(a: @Float64x2, b: @Float64x2) -> Float64x2 {
+    mutable out: [f64; 2];
+    asm { vmulpd out, a.lanes, b.lanes }
+    Float64x2 { lanes: out }
+}
+
+public machine vdivq_f64(a: @Float64x2, b: @Float64x2) -> Float64x2 {
+    mutable out: [f64; 2];
+    asm { vdivpd out, a.lanes, b.lanes }
+    Float64x2 { lanes: out }
 }
 
 // Arm ACLE operand order: acc + a * b with single rounding.

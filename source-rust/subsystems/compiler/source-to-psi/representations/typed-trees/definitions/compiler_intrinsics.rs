@@ -748,6 +748,7 @@ fn packed_integer_header(
     let u32_atom =
         symbols::BuiltinTypeAtom::Integer(numerics::integer_carrier::FixedInteger::unsigned(32));
     let f32_atom = symbols::BuiltinTypeAtom::F32;
+    let f64_atom = symbols::BuiltinTypeAtom::F64;
     let u64_atom = symbols::BuiltinTypeAtom::U64;
     let i32_atom =
         symbols::BuiltinTypeAtom::Integer(numerics::integer_carrier::FixedInteger::signed(32));
@@ -802,7 +803,12 @@ fn packed_integer_header(
             PackedIntegerPrimitive::AddF32x4
             | PackedIntegerPrimitive::SubF32x4
             | PackedIntegerPrimitive::MulF32x4
+            | PackedIntegerPrimitive::DivF32x4
             | PackedIntegerPrimitive::FmaF32x4 => (f32_atom, 4),
+            PackedIntegerPrimitive::AddF64x2
+            | PackedIntegerPrimitive::SubF64x2
+            | PackedIntegerPrimitive::MulF64x2
+            | PackedIntegerPrimitive::DivF64x2 => (f64_atom, 2),
             PackedIntegerPrimitive::Dot1F32x8
             | PackedIntegerPrimitive::AddF32x8
             | PackedIntegerPrimitive::SubF32x8
@@ -867,8 +873,13 @@ fn packed_integer_header(
             PackedIntegerPrimitive::AddF32x4
             | PackedIntegerPrimitive::SubF32x4
             | PackedIntegerPrimitive::MulF32x4
+            | PackedIntegerPrimitive::DivF32x4
             | PackedIntegerPrimitive::FmaF32x4
             | PackedIntegerPrimitive::Dot4F32x1024x2048 => (f32_atom, 4),
+            PackedIntegerPrimitive::AddF64x2
+            | PackedIntegerPrimitive::SubF64x2
+            | PackedIntegerPrimitive::MulF64x2
+            | PackedIntegerPrimitive::DivF64x2 => (f64_atom, 2),
             PackedIntegerPrimitive::AddF32x8
             | PackedIntegerPrimitive::SubF32x8
             | PackedIntegerPrimitive::MulF32x8

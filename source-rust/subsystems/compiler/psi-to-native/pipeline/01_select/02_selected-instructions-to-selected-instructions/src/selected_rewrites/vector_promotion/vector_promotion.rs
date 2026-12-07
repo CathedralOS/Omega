@@ -148,6 +148,11 @@ struct PackedRegKeys {
     max_u8x16_reg: Option<RegisterConstraintKey>,
     cmpeq_u32x4_reg: Option<RegisterConstraintKey>,
     cmpgt_i32x4_reg: Option<RegisterConstraintKey>,
+    div_f32x4_reg: Option<RegisterConstraintKey>,
+    add_f64x2_reg: Option<RegisterConstraintKey>,
+    sub_f64x2_reg: Option<RegisterConstraintKey>,
+    mul_f64x2_reg: Option<RegisterConstraintKey>,
+    div_f64x2_reg: Option<RegisterConstraintKey>,
     mul_i32x4_reg: Option<RegisterConstraintKey>,
     shift_right_i32x4_reg: Option<RegisterConstraintKey>,
     widen_i16x4_to_i32x4_reg: Option<RegisterConstraintKey>,
@@ -224,6 +229,11 @@ impl PackedRegKeys {
             max_u8x16_reg: keys.packed_max_u8x16_reg,
             cmpeq_u32x4_reg: keys.packed_cmpeq_u32x4_reg,
             cmpgt_i32x4_reg: keys.packed_cmpgt_i32x4_reg,
+            div_f32x4_reg: keys.packed_div_f32x4_reg,
+            add_f64x2_reg: keys.packed_add_f64x2_reg,
+            sub_f64x2_reg: keys.packed_sub_f64x2_reg,
+            mul_f64x2_reg: keys.packed_mul_f64x2_reg,
+            div_f64x2_reg: keys.packed_div_f64x2_reg,
             mul_i32x4_reg: keys.packed_mul_i32x4_reg,
             shift_right_i32x4_reg: keys.packed_shift_right_i32x4_reg,
             widen_i16x4_to_i32x4_reg: keys.packed_widen_i16x4_to_i32x4_reg,
@@ -417,6 +427,11 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         | SelectedInstructionKind::PackedMaxU8x16
         | SelectedInstructionKind::PackedCmpEqU32x4
         | SelectedInstructionKind::PackedCmpGtI32x4
+        | SelectedInstructionKind::PackedDivF32x4
+        | SelectedInstructionKind::PackedAddF64x2
+        | SelectedInstructionKind::PackedSubF64x2
+        | SelectedInstructionKind::PackedMulF64x2
+        | SelectedInstructionKind::PackedDivF64x2
         | SelectedInstructionKind::PackedMulI32x4
         | SelectedInstructionKind::PackedSubI32x4
         | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating

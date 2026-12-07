@@ -2235,6 +2235,11 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             73 -> emit_word(out, enc_neon_rrr(1847616512u32, vd, vn, vm)), // vpmaxub: umax.16b (0x6e206400)
             74 -> emit_word(out, enc_neon_rrr(1856015360u32, vd, vn, vm)), // vpcmpeqd: cmeq.4s (0x6ea08c00)
             75 -> emit_word(out, enc_neon_rrr(1319121920u32, vd, vn, vm)), // vpcmpgtd: cmgt.4s (0x4ea03400)
+            76 -> emit_word(out, enc_neon_rrr(1847655424u32, vd, vn, vm)), // vdivps: fdiv.4s (0x6e20fc00)
+            77 -> emit_word(out, enc_neon_rrr(1314968576u32, vd, vn, vm)), // vaddpd: fadd.2d (0x4e60d400)
+            78 -> emit_word(out, enc_neon_rrr(1323357184u32, vd, vn, vm)), // vsubpd: fsub.2d (0x4ee0d400)
+            79 -> emit_word(out, enc_neon_rrr(1851841536u32, vd, vn, vm)), // vmulpd: fmul.2d (0x6e60dc00)
+            80 -> emit_word(out, enc_neon_rrr(1851849728u32, vd, vn, vm)), // vdivpd: fdiv.2d (0x6e60fc00)
             _ -> false
         }
     }

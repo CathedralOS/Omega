@@ -443,6 +443,31 @@ pub enum Instruction {
         left_xmm: u8,
         right_xmm: u8,
     },
+    Vdivps {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vaddpd {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vsubpd {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vmulpd {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vdivpd {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
     VmovapsReg {
         destination_xmm: u8,
         source_xmm: u8,
@@ -993,6 +1018,31 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => reg_bin(0, 0x59, destination_xmm, left_xmm, right_xmm),
+            Self::Vdivps {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(0, 0x5e, destination_xmm, left_xmm, right_xmm),
+            Self::Vaddpd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x58, destination_xmm, left_xmm, right_xmm),
+            Self::Vsubpd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x5c, destination_xmm, left_xmm, right_xmm),
+            Self::Vmulpd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x59, destination_xmm, left_xmm, right_xmm),
+            Self::Vdivpd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x5e, destination_xmm, left_xmm, right_xmm),
             Self::VmovapsReg {
                 destination_xmm,
                 source_xmm,
@@ -1392,6 +1442,46 @@ impl Instruction {
                 ),
                 (1, 0, false, 0x59) => (
                     Self::Vmulps {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 0, false, 0x5e) => (
+                    Self::Vdivps {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x58) => (
+                    Self::Vaddpd {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x5c) => (
+                    Self::Vsubpd {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x59) => (
+                    Self::Vmulpd {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x5e) => (
+                    Self::Vdivpd {
                         destination_xmm: reg,
                         left_xmm: vvvv,
                         right_xmm: rm,
@@ -3149,6 +3239,31 @@ mod tests {
                         destination_xmm: r0,
                         left_xmm: r1,
                         right_xmm: (r0 + 11) & 15,
+                    },
+                    Vdivps {
+                        destination_xmm: r0,
+                        left_xmm: r1,
+                        right_xmm: (r0 + 1) & 15,
+                    },
+                    Vaddpd {
+                        destination_xmm: r0,
+                        left_xmm: r1,
+                        right_xmm: (r0 + 2) & 15,
+                    },
+                    Vsubpd {
+                        destination_xmm: r0,
+                        left_xmm: r1,
+                        right_xmm: (r0 + 4) & 15,
+                    },
+                    Vmulpd {
+                        destination_xmm: r0,
+                        left_xmm: r1,
+                        right_xmm: (r0 + 6) & 15,
+                    },
+                    Vdivpd {
+                        destination_xmm: r0,
+                        left_xmm: r1,
+                        right_xmm: (r0 + 8) & 15,
                     },
                 ] {
                     let mut bytes = Vec::new();

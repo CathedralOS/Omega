@@ -190,6 +190,31 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         unary(ShiftLeftU32x4 { count: 31 }),
         unary(ShiftRightLogicalU32x4 { count: 0 }),
         unary(LoadLeU32x4),
+        OperationKind::PackedFloatBinary {
+            operation: semantic_vocabulary::PackedFloatBinaryOperation::DivF32x4,
+            left: operand.clone(),
+            right: operand.clone(),
+        },
+        OperationKind::PackedFloatBinary {
+            operation: semantic_vocabulary::PackedFloatBinaryOperation::AddF64x2,
+            left: operand.clone(),
+            right: operand.clone(),
+        },
+        OperationKind::PackedFloatBinary {
+            operation: semantic_vocabulary::PackedFloatBinaryOperation::SubF64x2,
+            left: operand.clone(),
+            right: operand.clone(),
+        },
+        OperationKind::PackedFloatBinary {
+            operation: semantic_vocabulary::PackedFloatBinaryOperation::MulF64x2,
+            left: operand.clone(),
+            right: operand.clone(),
+        },
+        OperationKind::PackedFloatBinary {
+            operation: semantic_vocabulary::PackedFloatBinaryOperation::DivF64x2,
+            left: operand.clone(),
+            right: operand.clone(),
+        },
     ] {
         let encoded = bytes(kind.clone());
         assert_eq!(

@@ -174,9 +174,10 @@ pub enum PackedFloatRole {
     Result,
 }
 
-fn plain_f32_array_type<'types>(
+fn plain_float_array_type<'types>(
     types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
     root: StructuralTypeId,
+    expected_format: semantic_vocabulary::IeeeFloatFormat,
     expected_lanes: u64,
 ) -> Option<semantic_vocabulary::IeeeFloatFormat> {
     let array = crate::structural_declaration(types.clone(), root)?;
@@ -202,7 +203,33 @@ fn plain_f32_array_type<'types>(
             && ty.quotient_carrier.is_none()
             && ty.nominal_cleanup.is_none()
     });
-    (plain && format == semantic_vocabulary::IeeeFloatFormat::Binary32).then_some(format)
+    (plain && format == expected_format).then_some(format)
+}
+
+fn plain_f32_array_type<'types>(
+    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    root: StructuralTypeId,
+    expected_lanes: u64,
+) -> Option<semantic_vocabulary::IeeeFloatFormat> {
+    plain_float_array_type(
+        types,
+        root,
+        semantic_vocabulary::IeeeFloatFormat::Binary32,
+        expected_lanes,
+    )
+}
+
+fn plain_f64_array_type<'types>(
+    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    root: StructuralTypeId,
+    expected_lanes: u64,
+) -> Option<semantic_vocabulary::IeeeFloatFormat> {
+    plain_float_array_type(
+        types,
+        root,
+        semantic_vocabulary::IeeeFloatFormat::Binary64,
+        expected_lanes,
+    )
 }
 
 pub fn packed_float_array_type<'types>(
@@ -238,9 +265,13 @@ pub fn packed_float_binary_operand_type<'types>(
     use semantic_vocabulary::{IntegerSign, PackedFloatBinaryOperation::*};
     match (operation, role) {
         (
-            AddF32x4 | SubF32x4 | MulF32x4,
+            AddF32x4 | SubF32x4 | MulF32x4 | DivF32x4,
             PackedFloatRole::FirstInput | PackedFloatRole::SecondInput | PackedFloatRole::Result,
         ) => plain_f32_array_type(types, root, 4).map(ScalarType::IeeeFloat),
+        (
+            AddF64x2 | SubF64x2 | MulF64x2 | DivF64x2,
+            PackedFloatRole::FirstInput | PackedFloatRole::SecondInput | PackedFloatRole::Result,
+        ) => plain_f64_array_type(types, root, 2).map(ScalarType::IeeeFloat),
         (
             AddF32x8 | SubF32x8 | MulF32x8,
             PackedFloatRole::FirstInput | PackedFloatRole::SecondInput | PackedFloatRole::Result,

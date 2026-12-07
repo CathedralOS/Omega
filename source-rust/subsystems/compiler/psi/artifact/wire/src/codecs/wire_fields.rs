@@ -464,6 +464,11 @@ impl Field<semantic_vocabulary::PackedFloatBinaryOperation> for PackedFloatBinar
             SubF32x8 => writer.u8(5),
             MulF32x8 => writer.u8(6),
             StepUpF32x64 => writer.u8(7),
+            DivF32x4 => writer.u8(8),
+            AddF64x2 => writer.u8(9),
+            SubF64x2 => writer.u8(10),
+            MulF64x2 => writer.u8(11),
+            DivF64x2 => writer.u8(12),
         }
         Ok(())
     }
@@ -480,6 +485,11 @@ impl Field<semantic_vocabulary::PackedFloatBinaryOperation> for PackedFloatBinar
             5 => SubF32x8,
             6 => MulF32x8,
             7 => StepUpF32x64,
+            8 => DivF32x4,
+            9 => AddF64x2,
+            10 => SubF64x2,
+            11 => MulF64x2,
+            12 => DivF64x2,
             tag => return Err(CodecError::InvalidTag("PackedFloatBinaryOperation", tag)),
         })
     }

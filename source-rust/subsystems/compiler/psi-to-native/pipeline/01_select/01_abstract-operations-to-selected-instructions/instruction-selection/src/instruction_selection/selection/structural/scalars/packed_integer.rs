@@ -643,6 +643,51 @@ pub(crate) fn emit(
                         .ok_or_else(invalid)?,
                     (16, 16),
                 ),
+                semantic_vocabulary::PackedFloatBinaryOperation::DivF32x4 => (
+                    SelectedInstructionKind::PackedDivF32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_div_f32x4
+                        .ok_or_else(invalid)?,
+                    (16, 16),
+                ),
+                semantic_vocabulary::PackedFloatBinaryOperation::AddF64x2 => (
+                    SelectedInstructionKind::PackedAddF64x2,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_add_f64x2
+                        .ok_or_else(invalid)?,
+                    (16, 16),
+                ),
+                semantic_vocabulary::PackedFloatBinaryOperation::SubF64x2 => (
+                    SelectedInstructionKind::PackedSubF64x2,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_sub_f64x2
+                        .ok_or_else(invalid)?,
+                    (16, 16),
+                ),
+                semantic_vocabulary::PackedFloatBinaryOperation::MulF64x2 => (
+                    SelectedInstructionKind::PackedMulF64x2,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_mul_f64x2
+                        .ok_or_else(invalid)?,
+                    (16, 16),
+                ),
+                semantic_vocabulary::PackedFloatBinaryOperation::DivF64x2 => (
+                    SelectedInstructionKind::PackedDivF64x2,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_div_f64x2
+                        .ok_or_else(invalid)?,
+                    (16, 16),
+                ),
                 semantic_vocabulary::PackedFloatBinaryOperation::Dot1F32x8 => (
                     SelectedInstructionKind::PackedDot1F32x8,
                     builder

@@ -415,3 +415,25 @@ reaches none
 public machine vpcmpgtd<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i32; 4]
 reaches none
 ;
+
+// IEEE-754 binary32 4-lane packed division.
+public machine vdivps<'left, 'right>(left: @'left [f32; 4], right: @'right [f32; 4]) -> [f32; 4]
+reaches none
+;
+
+// IEEE-754 binary64 2-lane packed arithmetic.
+public machine vaddpd<'left, 'right>(left: @'left [f64; 2], right: @'right [f64; 2]) -> [f64; 2]
+reaches none
+;
+
+public machine vsubpd<'left, 'right>(left: @'left [f64; 2], right: @'right [f64; 2]) -> [f64; 2]
+reaches none
+;
+
+public machine vmulpd<'left, 'right>(left: @'left [f64; 2], right: @'right [f64; 2]) -> [f64; 2]
+reaches none
+;
+
+public machine vdivpd<'left, 'right>(left: @'left [f64; 2], right: @'right [f64; 2]) -> [f64; 2]
+reaches none
+;

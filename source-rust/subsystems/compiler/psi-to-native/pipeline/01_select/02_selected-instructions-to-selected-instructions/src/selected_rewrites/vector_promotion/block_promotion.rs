@@ -1657,6 +1657,11 @@ impl<'a> BlockCtx<'a> {
             | SelectedInstructionKind::PackedMaxU8x16
             | SelectedInstructionKind::PackedCmpEqU32x4
             | SelectedInstructionKind::PackedCmpGtI32x4
+            | SelectedInstructionKind::PackedDivF32x4
+            | SelectedInstructionKind::PackedAddF64x2
+            | SelectedInstructionKind::PackedSubF64x2
+            | SelectedInstructionKind::PackedMulF64x2
+            | SelectedInstructionKind::PackedDivF64x2
             | SelectedInstructionKind::PackedMulI32x4
             | SelectedInstructionKind::PackedSubI32x4
             | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
@@ -1818,6 +1823,36 @@ impl<'a> BlockCtx<'a> {
                         SelectedInstructionKind::PackedCmpGtI32x4Reg,
                         self.packed_keys
                             .cmpgt_i32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedDivF32x4 => (
+                        SelectedInstructionKind::PackedDivF32x4Reg,
+                        self.packed_keys
+                            .div_f32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedAddF64x2 => (
+                        SelectedInstructionKind::PackedAddF64x2Reg,
+                        self.packed_keys
+                            .add_f64x2_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedSubF64x2 => (
+                        SelectedInstructionKind::PackedSubF64x2Reg,
+                        self.packed_keys
+                            .sub_f64x2_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedMulF64x2 => (
+                        SelectedInstructionKind::PackedMulF64x2Reg,
+                        self.packed_keys
+                            .mul_f64x2_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedDivF64x2 => (
+                        SelectedInstructionKind::PackedDivF64x2Reg,
+                        self.packed_keys
+                            .div_f64x2_reg
                             .ok_or_else(StructuralRewriteError::custody)?,
                     ),
                     SelectedInstructionKind::PackedMulI32x4 => (

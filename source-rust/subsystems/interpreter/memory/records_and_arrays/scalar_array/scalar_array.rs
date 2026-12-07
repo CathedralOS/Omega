@@ -573,6 +573,38 @@ impl TerminalExecution<'_> {
         v.try_into().map_err(|_| malformed())
     }
 
+    fn packed_input_f64_lanes(
+        &self,
+        source: &StructuralArgument,
+        valid_type: impl FnOnce(StructuralTypeId) -> Option<semantic_vocabulary::ScalarType>,
+    ) -> Result<[f64; 2], TerminalInterpretError> {
+        if source.access != StructuralAccess::SharedBorrow {
+            return Err(malformed());
+        }
+        let root = self.live_structural_type(source.place)?;
+        let source_type = crate::engine::custody::resolve_structural_path_type(
+            &self.structural_types(),
+            root,
+            &source.path,
+        )?;
+        valid_type(source_type).ok_or(malformed())?;
+        let snapshot = self.scalar_array_snapshot(source, source_type)?;
+        let actual = snapshot.elements();
+        if actual.len() != 2 {
+            return Err(malformed());
+        }
+        let mut lanes = [0.0_f64; 2];
+        for (lane, value) in lanes.iter_mut().zip(actual) {
+            let TerminalScalarValue::IeeeFloat(semantic_vocabulary::IeeeFloatValue::Binary64(bits)) =
+                *value
+            else {
+                return Err(malformed());
+            };
+            *lane = f64::from_bits(bits);
+        }
+        Ok(lanes)
+    }
+
     fn packed_input_i64_lanes<const N: usize>(
         &self,
         source: &StructuralArgument,
@@ -627,6 +659,60 @@ impl TerminalExecution<'_> {
         {
             return Err(malformed());
         }
+        if let OperationKind::PackedFloatBinary {
+            operation:
+                op @ (PackedFloatBinaryOperation::AddF64x2
+                | PackedFloatBinaryOperation::SubF64x2
+                | PackedFloatBinaryOperation::MulF64x2
+                | PackedFloatBinaryOperation::DivF64x2),
+            left,
+            right,
+        } = &operation.kind
+        {
+            terminal_semantics::packed_float_binary_operand_type(
+                self.structural_types().values(),
+                result.structural_type,
+                *op,
+                PackedFloatRole::Result,
+            )
+            .ok_or(malformed())?;
+            let l = self.packed_input_f64_lanes(left, |ty| {
+                terminal_semantics::packed_float_binary_operand_type(
+                    self.structural_types().values(),
+                    ty,
+                    *op,
+                    PackedFloatRole::FirstInput,
+                )
+            })?;
+            let r = self.packed_input_f64_lanes(right, |ty| {
+                terminal_semantics::packed_float_binary_operand_type(
+                    self.structural_types().values(),
+                    ty,
+                    *op,
+                    PackedFloatRole::SecondInput,
+                )
+            })?;
+            let out_vals = [0usize, 1].map(|i| match op {
+                PackedFloatBinaryOperation::AddF64x2 => l[i] + r[i],
+                PackedFloatBinaryOperation::SubF64x2 => l[i] - r[i],
+                PackedFloatBinaryOperation::MulF64x2 => l[i] * r[i],
+                PackedFloatBinaryOperation::DivF64x2 => l[i] / r[i],
+                _ => unreachable!(),
+            });
+            let elements = out_vals.into_iter().map(|v| {
+                Ok(TerminalScalarValue::IeeeFloat(
+                    semantic_vocabulary::IeeeFloatValue::Binary64(v.to_bits()),
+                ))
+            });
+            let snapshot = TerminalScalarArrayValue::collect(
+                result.structural_type,
+                Vec::new(),
+                2,
+                elements,
+                self.account.as_ref(),
+            )?;
+            return self.scalar_array_values.publish(result.place, snapshot);
+        }
         let out_vals: Vec<f32> = match &operation.kind {
             OperationKind::PackedFloatBinary {
                 operation: op,
@@ -641,9 +727,14 @@ impl TerminalExecution<'_> {
                 )
                 .ok_or(malformed())?;
                 match op {
+                    PackedFloatBinaryOperation::AddF64x2
+                    | PackedFloatBinaryOperation::SubF64x2
+                    | PackedFloatBinaryOperation::MulF64x2
+                    | PackedFloatBinaryOperation::DivF64x2 => unreachable!(),
                     PackedFloatBinaryOperation::AddF32x4
                     | PackedFloatBinaryOperation::SubF32x4
-                    | PackedFloatBinaryOperation::MulF32x4 => {
+                    | PackedFloatBinaryOperation::MulF32x4
+                    | PackedFloatBinaryOperation::DivF32x4 => {
                         let l = self.packed_input_f32_lanes(left)?;
                         let r = self.packed_input_f32_lanes(right)?;
                         let mut out = Vec::with_capacity(4);
@@ -652,6 +743,7 @@ impl TerminalExecution<'_> {
                                 PackedFloatBinaryOperation::AddF32x4 => l[i] + r[i],
                                 PackedFloatBinaryOperation::SubF32x4 => l[i] - r[i],
                                 PackedFloatBinaryOperation::MulF32x4 => l[i] * r[i],
+                                PackedFloatBinaryOperation::DivF32x4 => l[i] / r[i],
                                 _ => unreachable!(),
                             });
                         }
