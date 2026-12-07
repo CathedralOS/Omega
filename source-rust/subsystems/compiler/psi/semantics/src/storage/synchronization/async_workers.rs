@@ -71,7 +71,7 @@ pub(super) fn async_mutating_callback_fields(
             _ => ty,
         };
         let mut mutations = Vec::new();
-        for &(param_idx, ref path, unblocked) in &mutated_fields {
+        for &(param_idx, ref path, reach) in &mutated_fields {
             let Some(formal) = cb_machine.structural_parameters.get(param_idx) else {
                 continue;
             };
@@ -92,23 +92,29 @@ pub(super) fn async_mutating_callback_fields(
             if matching_actuals.len() != 1 {
                 continue;
             }
-            let blocked_on = if unblocked {
-                None
-            } else {
-                // Fail closed if the callback blocks on a different parameter
-                // whose writes we cannot match against `arg_index`.
-                if blocked_wait_fields.iter().any(|(p, _)| *p != param_idx) {
-                    continue;
+            let blocked_on = match reach {
+                ReachState::EntryMust => None,
+                ReachState::WaitGated => {
+                    // Fail closed if the callback blocks on a different parameter
+                    // whose writes we cannot match against `arg_index`.
+                    if blocked_wait_fields.iter().any(|(p, _)| *p != param_idx) {
+                        continue;
+                    }
+                    let mut wait_paths: Vec<Vec<terminal_psi::StructuralPathSegment>> =
+                        blocked_wait_fields
+                            .iter()
+                            .filter(|(p, _)| *p == param_idx)
+                            .map(|(_, wp)| wp.clone())
+                            .collect();
+                    wait_paths.sort();
+                    wait_paths.dedup();
+                    Some(wait_paths)
                 }
-                let mut wait_paths: Vec<Vec<terminal_psi::StructuralPathSegment>> =
-                    blocked_wait_fields
-                        .iter()
-                        .filter(|(p, _)| *p == param_idx)
-                        .map(|(_, wp)| wp.clone())
-                        .collect();
-                wait_paths.sort();
-                wait_paths.dedup();
-                Some(wait_paths)
+                // Conditional writes outside an unconditionally entered wait loop
+                // carry an empty wait list so they fail closed unless
+                // `LockOrderSummary::guaranteed_writes` proves every return path
+                // writes the field.
+                ReachState::Conditional => Some(Vec::new()),
             };
             for arg_index in matching_actuals {
                 if let Some(existing) = mutations.iter_mut().find(|m: &&mut AsyncMutation| {
@@ -344,11 +350,28 @@ fn op_may_block(
     false
 }
 
-fn reachable_and_unblocked_blocks(
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum ReachState {
+    /// Reached only past a conditional branch or trapping op before entering any
+    /// blocking region. Never backs a wait on its own; only
+    /// `LockOrderSummary::guaranteed_writes` can prove all return paths write it.
+    Conditional,
+    /// Reached inside a blocking cycle or post-blocking region entered
+    /// unconditionally from the callback entry prefix (such as a worker pool's
+    /// dispatch loop). Admitted only when the caller guarantees writes to every
+    /// observed wait field.
+    WaitGated,
+    /// Unconditionally executed on the straight-line, non-blocking, non-trapping
+    /// entry prefix before any branch or cycle.
+    EntryMust,
+}
+
+fn block_reach_states(
     module: &TerminalModule,
     machine: &TerminalMachine,
     boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
-) -> (Facts<BlockId, ()>, Facts<BlockId, ()>) {
+    caller_state: ReachState,
+) -> (Facts<BlockId, ()>, Facts<BlockId, ReachState>) {
     let mut reachable = Facts::<BlockId, ()>::default();
     let mut stack = vec![machine.entry];
     while let Some(id) = stack.pop() {
@@ -363,6 +386,13 @@ fn reachable_and_unblocked_blocks(
             }
         }
     }
+    let mut states = Facts::<BlockId, ReachState>::default();
+    if caller_state != ReachState::EntryMust {
+        for (id, _) in reachable.entries() {
+            states.insert(*id, caller_state);
+        }
+        return (reachable, states);
+    }
     let mut cycle_blocks = Facts::<BlockId, ()>::default();
     if let Ok(cycles) = crate::control_graph::control_cycle_members(machine) {
         for scc in cycles {
@@ -373,59 +403,112 @@ fn reachable_and_unblocked_blocks(
     }
     // Strict Must entry prefix: only blocks unconditionally executed on EVERY
     // path from `machine.entry` before any multi-arm branch, control cycle,
-    // blocking call, or trapping operation. Conditional branches are excluded
-    // here; terminating machines that write on every arm are admitted via
-    // `LockOrderSummary::guaranteed_writes` (Must-lattice intersection).
-    let mut unblocked = Facts::<BlockId, ()>::default();
+    // blocking call, or trapping operation. When the prefix enters a control
+    // cycle or passes a blocking call (without a preceding trap or branch),
+    // blocks reachable from that point enter `WaitGated`. Blocks reached only
+    // past a pre-wait multi-arm branch or trap remain `Conditional`.
+    let mut wait_gated_seeds = Vec::new();
     let mut current = Some(machine.entry);
     while let Some(id) = current {
-        if cycle_blocks.get(&id).is_some() || unblocked.insert(id, ()).is_some() {
+        if cycle_blocks.get(&id).is_some() {
+            wait_gated_seeds.push(id);
             break;
         }
+        if states.get(&id).is_some() {
+            break;
+        }
+        states.insert(id, ReachState::EntryMust);
         let Some(block) = machine.block(&id) else {
             break;
         };
-        if block.operations.iter().any(|op| {
-            op_may_block(module, op, boundary)
-                || matches!(op.kind, OperationKind::TrappingInteger { .. })
-        }) {
-            break;
+        let mut exit_state = ReachState::EntryMust;
+        for op in &block.operations {
+            if matches!(op.kind, OperationKind::TrappingInteger { .. }) {
+                if exit_state == ReachState::EntryMust {
+                    exit_state = ReachState::Conditional;
+                }
+                break;
+            }
+            if op_may_block(module, op, boundary) {
+                exit_state = ReachState::WaitGated;
+                break;
+            }
         }
-        current = match &block.terminator {
-            Terminator::Jump { target, .. } if cycle_blocks.get(target).is_none() => Some(*target),
-            _ => None,
-        };
+        match exit_state {
+            ReachState::EntryMust => {
+                current = match &block.terminator {
+                    Terminator::Jump { target, .. } => {
+                        if cycle_blocks.get(target).is_some() {
+                            wait_gated_seeds.push(*target);
+                            None
+                        } else {
+                            Some(*target)
+                        }
+                    }
+                    _ => None,
+                };
+            }
+            ReachState::WaitGated => {
+                for (_, target) in block.terminator.successor_edges() {
+                    if states.get(&target).is_none() {
+                        wait_gated_seeds.push(target);
+                    }
+                }
+                break;
+            }
+            ReachState::Conditional => break,
+        }
     }
-    (reachable, unblocked)
+    while let Some(id) = wait_gated_seeds.pop() {
+        if states.get(&id).is_some() {
+            continue;
+        }
+        states.insert(id, ReachState::WaitGated);
+        if let Some(block) = machine.block(&id) {
+            for (_, target) in block.terminator.successor_edges() {
+                if states.get(&target).is_none() {
+                    wait_gated_seeds.push(target);
+                }
+            }
+        }
+    }
+    for (id, _) in reachable.entries() {
+        if states.get(id).is_none() {
+            states.insert(*id, ReachState::Conditional);
+        }
+    }
+    (reachable, states)
 }
 
 /// Returns `(mutated_fields, blocked_wait_fields)`:
-/// - `mutated_fields`: `(param_idx, field_path, unblocked)` triples for entry
+/// - `mutated_fields`: `(param_idx, field_path, reach)` triples for entry
 ///   structural parameters of `entry` on which `entry` (or a reachable `Local`
 ///   callee) performs a reachable non-load atomic write/RMW.
 /// - `blocked_wait_fields`: `(param_idx, field_path)` pairs atomically observed
-///   inside blocking cycles or blocking callees of `entry`.
+///   inside unconditionally entered blocking cycles or post-blocking regions of
+///   `entry`.
 fn mutated_atomic_fields(
     module: &TerminalModule,
     entry: &TerminalMachine,
     boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
 ) -> (
-    Vec<(usize, Vec<terminal_psi::StructuralPathSegment>, bool)>,
+    Vec<(usize, Vec<terminal_psi::StructuralPathSegment>, ReachState)>,
     Vec<ParamPath>,
 ) {
-    let mut visited = Facts::<(MachineId, bool), Vec<(usize, Vec<ParamPath>)>>::default();
+    let mut visited = Facts::<(MachineId, ReachState), Vec<(usize, Vec<ParamPath>)>>::default();
     let initial_map: Vec<(usize, Vec<ParamPath>)> = (0..entry.structural_parameters.len())
         .map(|i| (i, vec![(i, Vec::new())]))
         .collect();
-    let mut worklist: Vec<(MachineId, bool, Vec<(usize, Vec<ParamPath>)>)> =
-        vec![(entry.id, true, initial_map)];
-    let mut mutated: Vec<(usize, Vec<terminal_psi::StructuralPathSegment>, bool)> = Vec::new();
+    let mut worklist: Vec<(MachineId, ReachState, Vec<(usize, Vec<ParamPath>)>)> =
+        vec![(entry.id, ReachState::EntryMust, initial_map)];
+    let mut mutated: Vec<(usize, Vec<terminal_psi::StructuralPathSegment>, ReachState)> =
+        Vec::new();
     let mut blocked_wait_fields: Vec<ParamPath> = Vec::new();
-    while let Some((machine_id, caller_unblocked, param_map)) = worklist.pop() {
+    while let Some((machine_id, caller_state, param_map)) = worklist.pop() {
         if param_map.is_empty() {
             continue;
         }
-        let seen = visited.get_or_insert_with((machine_id, caller_unblocked), Vec::new);
+        let seen = visited.get_or_insert_with((machine_id, caller_state), Vec::new);
         let mut new_origins = false;
         for (callee_p, roots) in &param_map {
             if let Some((_, existing)) = seen.iter_mut().find(|(p, _)| p == callee_p) {
@@ -447,8 +530,7 @@ fn mutated_atomic_fields(
         let Some(machine) = module.machine(machine_id) else {
             continue;
         };
-        let (reachable, unblocked_blocks) =
-            reachable_and_unblocked_blocks(module, machine, boundary);
+        let (reachable, block_states) = block_reach_states(module, machine, boundary, caller_state);
         let mut place_origin: Facts<PlaceId, Vec<ParamPath>> = Facts::default();
         for (callee_p, roots) in &active_map {
             if let Some(formal) = machine.structural_parameters.get(*callee_p) {
@@ -551,7 +633,7 @@ fn mutated_atomic_fields(
         }
         let mut queue_call = |callee: TargetMachineCallable,
                               args: &[StructuralArgument],
-                              call_unblocked: bool| {
+                              call_state: ReachState| {
             if let Some(SelectedCall::Local(callee_id)) = SelectedCall::resolve(callee, boundary)
                 && let Some(callee) = module.machine(callee_id)
             {
@@ -571,15 +653,25 @@ fn mutated_atomic_fields(
                     }
                 }
                 if !callee_params.is_empty() {
-                    // A non-`Terminates` callee that is not part of a call-graph cycle
-                    // still executes its entry prefix before reaching any internal loop
-                    // or blocking call; `reachable_and_unblocked_blocks` excludes every
-                    // cycle and post-blocking block inside the callee itself.
-                    let callee_unblocked = call_unblocked
-                        && (callee.contract.termination
-                            == semantic_vocabulary::Termination::Terminates
-                            || !is_in_call_cycle(module, callee_id, boundary));
-                    worklist.push((callee_id, callee_unblocked, callee_params));
+                    // A non-`Terminates` callee outside any call-graph cycle
+                    // keeps its `EntryMust` entry prefix while its internal
+                    // cycles and post-blocking blocks transition to `WaitGated`.
+                    // A callee inside a call-graph cycle enters `WaitGated`
+                    // directly when reached from `EntryMust`.
+                    let callee_state = match call_state {
+                        ReachState::EntryMust => {
+                            if callee.contract.termination
+                                == semantic_vocabulary::Termination::Terminates
+                                || !is_in_call_cycle(module, callee_id, boundary)
+                            {
+                                ReachState::EntryMust
+                            } else {
+                                ReachState::WaitGated
+                            }
+                        }
+                        other => other,
+                    };
+                    worklist.push((callee_id, callee_state, callee_params));
                 }
             }
         };
@@ -587,7 +679,10 @@ fn mutated_atomic_fields(
             if reachable.get(&block.id).is_none() {
                 continue;
             }
-            let mut op_unblocked = caller_unblocked && unblocked_blocks.get(&block.id).is_some();
+            let mut op_state = block_states
+                .get(&block.id)
+                .copied()
+                .unwrap_or(ReachState::Conditional);
             let mut block_scalars: Facts<semantic_vocabulary::ValueId, super::Scalar> =
                 Facts::default();
             for op in &block.operations {
@@ -633,13 +728,13 @@ fn mutated_atomic_fields(
                                 .iter_mut()
                                 .find(|(ep, epath, _)| ep == p && *epath == full_path)
                             {
-                                existing.2 |= op_unblocked;
+                                existing.2 = existing.2.max(op_state);
                             } else {
-                                mutated.push((*p, full_path, op_unblocked));
+                                mutated.push((*p, full_path, op_state));
                             }
                         }
                     }
-                    if !op_unblocked
+                    if op_state == ReachState::WaitGated
                         && matches!(
                             event,
                             AtomicAccessEvent::Load { .. }
@@ -659,14 +754,18 @@ fn mutated_atomic_fields(
                     }
                 }
                 if let Some(call) = op.declared_invocation() {
-                    queue_call(call.callee, call.structural_arguments, op_unblocked);
+                    queue_call(call.callee, call.structural_arguments, op_state);
                 }
-                if op_may_block(module, op, boundary) {
-                    op_unblocked = false;
+                if matches!(op.kind, OperationKind::TrappingInteger { .. }) {
+                    if op_state == ReachState::EntryMust {
+                        op_state = ReachState::Conditional;
+                    }
+                } else if op_state == ReachState::EntryMust && op_may_block(module, op, boundary) {
+                    op_state = ReachState::WaitGated;
                 }
             }
             if let Some((_, call)) = block.terminator.declared_invocation() {
-                queue_call(call.callee, call.structural_arguments, op_unblocked);
+                queue_call(call.callee, call.structural_arguments, op_state);
             }
         }
     }
@@ -924,12 +1023,12 @@ mod tests {
 
         let acyclic = non_terminating_wrapper_module(false);
         let (mutated, waits) = mutated_atomic_fields(&acyclic, &acyclic.machines[0], &no_boundary);
-        assert_eq!(mutated, vec![(0, vec![field(1)], true)]);
+        assert_eq!(mutated, vec![(0, vec![field(1)], ReachState::EntryMust)]);
         assert_eq!(waits, vec![(0, vec![field(2)])]);
 
         let cyclic = non_terminating_wrapper_module(true);
         let (mutated, waits) = mutated_atomic_fields(&cyclic, &cyclic.machines[0], &no_boundary);
-        assert_eq!(mutated, vec![(0, vec![field(1)], false)]);
+        assert_eq!(mutated, vec![(0, vec![field(1)], ReachState::WaitGated)]);
         assert_eq!(waits, vec![(0, vec![field(2)])]);
     }
 
@@ -1049,8 +1148,290 @@ mod tests {
         let mut module = TerminalModule::for_entry(entry_id);
         module.machines = vec![machine];
         let no_boundary = |_: BoundaryMachineId| None;
-        let (mutated, _) = mutated_atomic_fields(&module, &module.machines[0], &no_boundary);
-        // Conditional write is reachable (May), never an unblocked Must-write.
-        assert_eq!(mutated, vec![(0, vec![field(1)], false)]);
+        let (mutated, waits) = mutated_atomic_fields(&module, &module.machines[0], &no_boundary);
+        // Conditional write is reachable (May), never an EntryMust or WaitGated write.
+        assert_eq!(mutated, vec![(0, vec![field(1)], ReachState::Conditional)]);
+        assert!(waits.is_empty());
+    }
+
+    #[test]
+    fn conditional_branch_with_load_or_wait_loop_stays_conditional_with_empty_waits() {
+        let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let field = |n| StructuralPathSegment::Field(TerminalIdentityIndex(n));
+        let entry_id = MachineId::new(1).unwrap();
+        let p_entry = PlaceId::new(1).unwrap();
+        let b_entry = BlockId::new(1).unwrap();
+        let b_loop = BlockId::new(2).unwrap();
+        let b_skip = BlockId::new(3).unwrap();
+        let v_cond = ValueId::new(1).unwrap();
+        let v_one = ValueId::new(2).unwrap();
+        let v_loaded = ValueId::new(3).unwrap();
+
+        let entry_block = Block::plain(
+            b_entry,
+            vec![ValueDeclaration {
+                id: v_cond,
+                scalar_type: ScalarType::Boolean,
+                qualifications: Default::default(),
+            }],
+            Terminator::Conditional {
+                condition: v_cond,
+                when_true: terminal_psi::SuccessorEdge {
+                    edge: EdgeId::new(1).unwrap(),
+                    target: b_loop,
+                    arguments: Vec::new(),
+                    erased_arguments: Vec::new(),
+                    erased_proof_arguments: Vec::new(),
+                    structural_arguments: Vec::new(),
+                    cleanup_actions: Vec::new(),
+                },
+                when_false: terminal_psi::SuccessorEdge {
+                    edge: EdgeId::new(2).unwrap(),
+                    target: b_skip,
+                    arguments: Vec::new(),
+                    erased_arguments: Vec::new(),
+                    erased_proof_arguments: Vec::new(),
+                    structural_arguments: Vec::new(),
+                    cleanup_actions: Vec::new(),
+                },
+            },
+        );
+        // Even a spin cycle guarded by a pre-wait conditional branch must stay
+        // `Conditional` with no recorded wait fields so it cannot back a caller wait.
+        let mut loop_block = Block::plain(
+            b_loop,
+            Vec::new(),
+            Terminator::Jump {
+                edge: EdgeId::new(3).unwrap(),
+                target: b_loop,
+                arguments: Vec::new(),
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                structural_arguments: Vec::new(),
+                cleanup_actions: Vec::new(),
+            },
+        );
+        loop_block.operations.push(Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Scalar(ValueDeclaration {
+                id: v_loaded,
+                scalar_type: ScalarType::Integer(u64_ty),
+                qualifications: Default::default(),
+            }),
+            OperationKind::AtomicAccess {
+                place: p_entry,
+                path: vec![field(2)],
+                event: AtomicAccessEvent::Load {
+                    ordering: MemoryOrdering::Receive,
+                },
+                resident_obligation: None,
+            },
+        ));
+        loop_block.operations.push(Operation::unsuspended(
+            OperationId::new(2).unwrap(),
+            OperationResult::Scalar(ValueDeclaration {
+                id: v_one,
+                scalar_type: ScalarType::Integer(u64_ty),
+                qualifications: Default::default(),
+            }),
+            OperationKind::IntegerConstant {
+                value: IntegerValue::Unsigned(1),
+            },
+        ));
+        loop_block.operations.push(Operation::unsuspended(
+            OperationId::new(3).unwrap(),
+            OperationResult::Unit,
+            OperationKind::AtomicAccess {
+                place: p_entry,
+                path: vec![field(1)],
+                event: AtomicAccessEvent::Store {
+                    value: v_one,
+                    ordering: MemoryOrdering::Publish,
+                },
+                resident_obligation: None,
+            },
+        ));
+        let skip_block = Block::plain(
+            b_skip,
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: EdgeId::new(4).unwrap(),
+                cleanup_actions: Vec::new(),
+            },
+        );
+
+        let mut contract = MachineContract::empty(ContractId::new(1).unwrap());
+        contract.termination = Termination::NoGuarantee;
+        contract.result = TerminalMachineResult::Unit;
+        contract.structural_parameters = vec![StructuralParameterDeclaration {
+            place: p_entry,
+            position: 0,
+            structural_type: StructuralTypeId::new(1).unwrap(),
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::SharedBorrow,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        }];
+        let machine = TerminalMachine {
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            id: entry_id,
+            attachment: None,
+            ranked_scc: None,
+            structural_places: vec![StructuralPlaceDeclaration {
+                id: p_entry,
+                kind: StructuralPlaceKind::Parameter { position: 0 },
+            }],
+            block_entry_claims: Vec::new(),
+            call_formations: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: b_entry,
+            blocks: vec![entry_block, loop_block, skip_block],
+            contract,
+        };
+        let mut module = TerminalModule::for_entry(entry_id);
+        module.machines = vec![machine];
+        let no_boundary = |_: BoundaryMachineId| None;
+        let (mutated, waits) = mutated_atomic_fields(&module, &module.machines[0], &no_boundary);
+        assert_eq!(mutated, vec![(0, vec![field(1)], ReachState::Conditional)]);
+        assert!(waits.is_empty());
+    }
+
+    #[test]
+    fn unconditionally_entered_wait_loop_records_wait_gated_mutation_and_entry_must_write() {
+        let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let field = |n| StructuralPathSegment::Field(TerminalIdentityIndex(n));
+        let entry_id = MachineId::new(1).unwrap();
+        let p_entry = PlaceId::new(1).unwrap();
+        let b_start = BlockId::new(1).unwrap();
+        let b_loop = BlockId::new(2).unwrap();
+        let v_one = ValueId::new(1).unwrap();
+        let v_loaded = ValueId::new(2).unwrap();
+
+        let mut start_block = Block::plain(
+            b_start,
+            Vec::new(),
+            Terminator::Jump {
+                edge: EdgeId::new(1).unwrap(),
+                target: b_loop,
+                arguments: Vec::new(),
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                structural_arguments: Vec::new(),
+                cleanup_actions: Vec::new(),
+            },
+        );
+        start_block.operations.push(Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Scalar(ValueDeclaration {
+                id: v_one,
+                scalar_type: ScalarType::Integer(u64_ty),
+                qualifications: Default::default(),
+            }),
+            OperationKind::IntegerConstant {
+                value: IntegerValue::Unsigned(1),
+            },
+        ));
+        start_block.operations.push(Operation::unsuspended(
+            OperationId::new(2).unwrap(),
+            OperationResult::Unit,
+            OperationKind::AtomicAccess {
+                place: p_entry,
+                path: vec![field(1)],
+                event: AtomicAccessEvent::Store {
+                    value: v_one,
+                    ordering: MemoryOrdering::Publish,
+                },
+                resident_obligation: None,
+            },
+        ));
+        let mut loop_block = Block::plain(
+            b_loop,
+            Vec::new(),
+            Terminator::Jump {
+                edge: EdgeId::new(2).unwrap(),
+                target: b_loop,
+                arguments: Vec::new(),
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                structural_arguments: Vec::new(),
+                cleanup_actions: Vec::new(),
+            },
+        );
+        loop_block.operations.push(Operation::unsuspended(
+            OperationId::new(3).unwrap(),
+            OperationResult::Scalar(ValueDeclaration {
+                id: v_loaded,
+                scalar_type: ScalarType::Integer(u64_ty),
+                qualifications: Default::default(),
+            }),
+            OperationKind::AtomicAccess {
+                place: p_entry,
+                path: vec![field(2)],
+                event: AtomicAccessEvent::Load {
+                    ordering: MemoryOrdering::Receive,
+                },
+                resident_obligation: None,
+            },
+        ));
+        loop_block.operations.push(Operation::unsuspended(
+            OperationId::new(4).unwrap(),
+            OperationResult::Unit,
+            OperationKind::AtomicAccess {
+                place: p_entry,
+                path: vec![field(3)],
+                event: AtomicAccessEvent::Store {
+                    value: v_one,
+                    ordering: MemoryOrdering::Publish,
+                },
+                resident_obligation: None,
+            },
+        ));
+
+        let mut contract = MachineContract::empty(ContractId::new(1).unwrap());
+        contract.termination = Termination::NoGuarantee;
+        contract.result = TerminalMachineResult::Unit;
+        contract.structural_parameters = vec![StructuralParameterDeclaration {
+            place: p_entry,
+            position: 0,
+            structural_type: StructuralTypeId::new(1).unwrap(),
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::SharedBorrow,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        }];
+        let machine = TerminalMachine {
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            id: entry_id,
+            attachment: None,
+            ranked_scc: None,
+            structural_places: vec![StructuralPlaceDeclaration {
+                id: p_entry,
+                kind: StructuralPlaceKind::Parameter { position: 0 },
+            }],
+            block_entry_claims: Vec::new(),
+            call_formations: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: b_start,
+            blocks: vec![start_block, loop_block],
+            contract,
+        };
+        let mut module = TerminalModule::for_entry(entry_id);
+        module.machines = vec![machine];
+        let no_boundary = |_: BoundaryMachineId| None;
+        let (mutated, waits) = mutated_atomic_fields(&module, &module.machines[0], &no_boundary);
+        assert_eq!(
+            mutated,
+            vec![
+                (0, vec![field(1)], ReachState::EntryMust),
+                (0, vec![field(3)], ReachState::WaitGated),
+            ]
+        );
+        assert_eq!(waits, vec![(0, vec![field(2)])]);
     }
 }
