@@ -960,3 +960,106 @@ fn natural_and_scc_loop_depth_avoids_state_machine_inflation() {
     let irred_depths = compute_natural_and_scc_loop_depths(3, &irred_adj, &irred_preds, None);
     assert_eq!(irred_depths, vec![0, 1, 1]);
 }
+
+#[test]
+fn cold_headroom_ranks_highest_degree_and_skips_loop_and_zero_relief_registers() {
+    use super::selection::select_cold_headroom_candidates;
+    use super::{BatchFunctionIndex, FunctionRoster};
+    use selected_instructions::{
+        BlockPointDomain, LiveRangeFragment, VirtualLiveRange, VirtualOccurrence,
+    };
+
+    let make_range = |id: u32, block: u32, start: u32, end: u32| VirtualLiveRange {
+        virtual_register: VirtualRegisterId(id),
+        class: RegisterClassId(0),
+        occurrences: vec![VirtualOccurrence {
+            position: LivenessPosition(start),
+            point: LiveRangePoint(start),
+            instruction: SelectedInstructionId(id),
+            operand: 0,
+            access: register_model::RegisterOperandAccess::Def,
+        }],
+        fixed_constraints: Vec::new(),
+        fragments: vec![LiveRangeFragment {
+            block: SelectedBlockId(block),
+            start: LiveRangePoint(start),
+            end: LiveRangePoint(end),
+        }],
+        edge_connectors: Vec::new(),
+    };
+    // Unsorted interference pairs exercise BatchFunctionIndex's per-row sort path.
+    // v0 is the failed domain; v1 has degree 4 (cold), v2 has degree 2 (cold),
+    // v3 is a zero-relief 1-step temp, v4 has loop uses in block 1 (depth 1).
+    let ranges = FunctionLiveRanges {
+        machine: MachineId::new(1).unwrap(),
+        block_domains: vec![
+            BlockPointDomain {
+                block: SelectedBlockId(0),
+                source_block: semantic_vocabulary::BlockId::new(1).unwrap(),
+                start: LiveRangePoint(0),
+                end: LiveRangePoint(20),
+            },
+            BlockPointDomain {
+                block: SelectedBlockId(1),
+                source_block: semantic_vocabulary::BlockId::new(2).unwrap(),
+                start: LiveRangePoint(20),
+                end: LiveRangePoint(40),
+            },
+        ],
+        virtual_registers: vec![
+            make_range(0, 0, 0, 15),
+            make_range(1, 0, 0, 10),
+            make_range(2, 0, 0, 18),
+            make_range(3, 0, 4, 5),
+            make_range(4, 1, 20, 35),
+            make_range(5, 0, 0, 12),
+            make_range(6, 0, 0, 12),
+        ],
+        architectural_units: Vec::new(),
+        interference: vec![
+            VirtualInterference {
+                lower: VirtualRegisterId(0),
+                higher: VirtualRegisterId(4),
+            },
+            VirtualInterference {
+                lower: VirtualRegisterId(0),
+                higher: VirtualRegisterId(1),
+            },
+            VirtualInterference {
+                lower: VirtualRegisterId(0),
+                higher: VirtualRegisterId(3),
+            },
+            VirtualInterference {
+                lower: VirtualRegisterId(0),
+                higher: VirtualRegisterId(2),
+            },
+            VirtualInterference {
+                lower: VirtualRegisterId(1),
+                higher: VirtualRegisterId(6),
+            },
+            VirtualInterference {
+                lower: VirtualRegisterId(1),
+                higher: VirtualRegisterId(5),
+            },
+            VirtualInterference {
+                lower: VirtualRegisterId(1),
+                higher: VirtualRegisterId(2),
+            },
+        ]
+        .into(),
+        tied_pairs: Vec::new(),
+        edge_transfers: Vec::new(),
+        copy_affinities: Vec::new(),
+        early_clobbers: Vec::new(),
+    };
+    let depths = [0u32, 1u32];
+    let index = BatchFunctionIndex::with_function_and_depths(&ranges, None, Some(&depths));
+    let domain = FailedDomain::in_function_indexed(0, &ranges, &index, VirtualRegisterId(0));
+    let mut roster = FunctionRoster::new(0, (0..=6).map(|id| (0, VirtualRegisterId(id))).collect());
+    roster.remove_register(VirtualRegisterId(0));
+    let picked = select_cold_headroom_candidates(&domain, &roster, 4);
+    assert_eq!(
+        picked,
+        vec![(0, VirtualRegisterId(1)), (0, VirtualRegisterId(2))]
+    );
+}

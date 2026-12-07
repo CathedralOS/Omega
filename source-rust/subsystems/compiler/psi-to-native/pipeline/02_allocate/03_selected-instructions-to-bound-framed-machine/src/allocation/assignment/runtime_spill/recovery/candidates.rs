@@ -715,22 +715,35 @@ impl BatchFunctionIndex {
         let mut cursors = neighbor_offsets.clone();
         let mut neighbor_targets =
             vec![VirtualRegisterId(0); neighbor_offsets[max_reg_id + 1] as usize];
+        let mut row_unsorted = vec![false; max_reg_id + 1];
+        let mut any_row_unsorted = false;
         for pair in &ranges.interference {
             let l_idx = pair.lower.0 as usize;
             let h_idx = pair.higher.0 as usize;
-            let lc = &mut cursors[l_idx];
-            neighbor_targets[*lc as usize] = pair.higher;
-            *lc += 1;
-            let hc = &mut cursors[h_idx];
-            neighbor_targets[*hc as usize] = pair.lower;
-            *hc += 1;
+            let l_pos = cursors[l_idx] as usize;
+            if l_pos > neighbor_offsets[l_idx] as usize && neighbor_targets[l_pos - 1] > pair.higher
+            {
+                row_unsorted[l_idx] = true;
+                any_row_unsorted = true;
+            }
+            neighbor_targets[l_pos] = pair.higher;
+            cursors[l_idx] = (l_pos + 1) as u32;
+            let h_pos = cursors[h_idx] as usize;
+            if h_pos > neighbor_offsets[h_idx] as usize && neighbor_targets[h_pos - 1] > pair.lower
+            {
+                row_unsorted[h_idx] = true;
+                any_row_unsorted = true;
+            }
+            neighbor_targets[h_pos] = pair.lower;
+            cursors[h_idx] = (h_pos + 1) as u32;
         }
-        for reg_idx in 0..=max_reg_id {
-            let start = neighbor_offsets[reg_idx] as usize;
-            let end = neighbor_offsets[reg_idx + 1] as usize;
-            let slice = &mut neighbor_targets[start..end];
-            if slice.len() > 1 && slice.windows(2).any(|w| w[0] > w[1]) {
-                slice.sort_unstable();
+        if any_row_unsorted {
+            for reg_idx in 0..=max_reg_id {
+                if row_unsorted[reg_idx] {
+                    let start = neighbor_offsets[reg_idx] as usize;
+                    let end = neighbor_offsets[reg_idx + 1] as usize;
+                    neighbor_targets[start..end].sort_unstable();
+                }
             }
         }
         let depths = match cached_depths {

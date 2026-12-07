@@ -13,7 +13,7 @@ pub(crate) use selection::FailedDomain;
 use selection::candidate_position;
 use selection::{
     FunctionRoster, admissible_rematerialization_indexed, admissible_split_indexed,
-    select_roster_candidate, step_dominance,
+    select_cold_headroom_candidates, select_roster_candidate, step_dominance,
 };
 #[cfg(test)]
 pub(crate) use single_function::recover_single_function;
