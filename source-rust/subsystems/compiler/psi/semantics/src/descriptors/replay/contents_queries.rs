@@ -958,7 +958,7 @@ impl Replay<'_> {
                 if projection.window.is_some() {
                     let (backing_path, byte_recast) = projection
                         .captured_window_reference_backing(
-                            self.types.iter(),
+                            &*self.type_index,
                             base_type,
                             reference,
                             None,
@@ -982,7 +982,7 @@ impl Replay<'_> {
                     return None;
                 }
                 if !crate::reference_source_projection_compatible(
-                    self.types.iter(),
+                    &*self.type_index,
                     base_type,
                     &raw_path,
                     reference,
@@ -1012,7 +1012,7 @@ impl Replay<'_> {
                         self.parameter(machine, source).map(|(_, access, _)| access);
                     let (backing_path, byte_recast) = projection
                         .captured_window_reference_backing(
-                            self.types.iter(),
+                            &*self.type_index,
                             root,
                             reference,
                             direct_view_access,
@@ -1026,9 +1026,7 @@ impl Replay<'_> {
                         referent,
                         suffix,
                     )?;
-                    if direct_view_access.is_some()
-                        && steps.is_empty()
-                        && crate::descriptor_results::is_descriptor(self.types.iter(), root)
+                    if direct_view_access.is_some() && steps.is_empty() && self.is_descriptor(root)
                     {
                         return Some(BTreeSet::from([DescriptorPayloadTarget::Incoming(
                             DescriptorContentsQuery::from_location(&DescriptorLocation::whole(
@@ -1063,7 +1061,7 @@ impl Replay<'_> {
                     .validate_captured_storage_address(|at| machine.flow.contains_key(&at))
                     .ok()??;
                 if !crate::reference_source_projection_compatible(
-                    self.types.iter(),
+                    &*self.type_index,
                     root,
                     &raw_path,
                     reference,

@@ -1,4 +1,3 @@
-use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{
     IntegerSign, IntegerType, IntegerValue, Proposition, ScalarTerm, ScalarType, StructuralTypeId,
     ValueId,
@@ -69,15 +68,15 @@ pub fn representation_element_layout<'a>(
 }
 
 pub fn representation_byte_extent<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     collection: StructuralTypeId,
 ) -> Option<u64> {
-    let row = exactly_one(types.clone(), |row| row.id == collection)?;
+    let row = types.unique(collection)?;
     representation_shape_byte_extent(types, &row.shape)
 }
 
 fn representation_shape_byte_extent<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     shape: &StructuralTypeShape,
 ) -> Option<u64> {
     match shape {
@@ -85,7 +84,7 @@ fn representation_shape_byte_extent<'a>(
             element,
             length: terminal_psi::ArrayExtent::Literal(length),
         } => {
-            let element = exactly_one(types, |row| row.id == *element)?;
+            let element = types.unique(*element)?;
             matches!(element.shape, StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer)) if !integer.is_address() && integer.sign() == IntegerSign::Unsigned && integer.bits()==Some(8)).then_some(*length)
         }
         StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {

@@ -2,15 +2,15 @@ use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::{StructuralTypeDeclaration, StructuralTypeShape};
 
 pub(crate) fn structural_declaration<'types>(
-    mut types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     id: StructuralTypeId,
 ) -> Option<&'types StructuralTypeDeclaration> {
-    types.find(|declaration| declaration.id == id)
+    types.find_declaration(id)
 }
 
 pub(crate) fn structural_shape<'types>(
-    mut types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     id: StructuralTypeId,
 ) -> Option<&'types StructuralTypeShape> {
-    Some(&types.find(|declaration| declaration.id == id)?.shape)
+    Some(&types.find_declaration(id)?.shape)
 }

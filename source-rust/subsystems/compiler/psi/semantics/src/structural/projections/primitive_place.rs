@@ -58,7 +58,7 @@ pub fn primitive_projection_type<'a>(
 }
 
 pub fn primitive_projection_declaration<'a>(
-    declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    declarations: impl StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Option<StructuralTypeId> {
@@ -77,12 +77,9 @@ pub fn primitive_projection_declaration<'a>(
         ProjectionTip::ByteElement => {}
     }
     let scalar = primitive_projection_type(declarations.clone(), root, path)?;
-    let mut matching = declarations.filter(|declaration| {
-        declaration.shape == StructuralTypeShape::PrimitiveScalar(scalar)
-            && declaration.scalar_restriction.is_none()
-    });
-    let declaration = matching.next()?;
-    matching.next().is_none().then_some(declaration.id)
+    declarations
+        .leaf_declaration(&StructuralFieldType::Scalar(scalar))
+        .map(|declaration| declaration.id)
 }
 
 pub fn primitive_projection_restriction<'a>(
@@ -108,7 +105,7 @@ pub fn primitive_projection_restriction<'a>(
 }
 
 pub fn borrowed_primitive_projection_declaration<'a>(
-    declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    declarations: impl StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
     expected: Option<StructuralTypeId>,
@@ -158,12 +155,9 @@ pub fn borrowed_primitive_projection_declaration<'a>(
             && expected.scalar_restriction.is_none())
         .then_some(expected.id);
     }
-    let mut matching = declarations.filter(|declaration| {
-        declaration.shape == StructuralTypeShape::PrimitiveScalar(scalar)
-            && declaration.scalar_restriction.is_none()
-    });
-    let declaration = matching.next()?;
-    matching.next().is_none().then_some(declaration.id)
+    declarations
+        .leaf_declaration(&StructuralFieldType::Scalar(scalar))
+        .map(|declaration| declaration.id)
 }
 
 pub fn primitive_read_projection_type<'a>(
@@ -423,6 +417,10 @@ pub fn runtime_structural_path_tip<'a>(
 /// the full declaration list (accepting only unique IDs), so an index such as
 /// `StructuralTypeIndex` speeds up walks without changing results.
 pub trait StructuralDeclarations<'a>: Clone {
+    /// The first declaration with this identity.
+    fn find_declaration(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
+        self.unique(id)
+    }
     /// The one declaration with this identity; none when it is absent or
     /// declared twice.
     fn unique(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration>;
@@ -448,6 +446,10 @@ impl<'a, I> StructuralDeclarations<'a> for I
 where
     I: Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
 {
+    fn find_declaration(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
+        self.clone().find(|row| row.id == id)
+    }
+
     fn unique(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
         exactly_one(self.clone(), |row| row.id == id)
     }
@@ -488,6 +490,10 @@ where
     I: Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
     F: Fn(StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> + Clone,
 {
+    fn find_declaration(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
+        (self.declaration)(id)
+    }
+
     fn unique(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
         (self.declaration)(id)
     }

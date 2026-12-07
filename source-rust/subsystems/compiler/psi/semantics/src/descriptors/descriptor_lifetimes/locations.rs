@@ -408,6 +408,10 @@ impl<'a> StructuralTypeIndex<'a> {
 // handing it that row alone, found by the index, gives its answer over the
 // whole list. A leaf reader only ever accepts a primitive or byte carrier.
 impl<'a> crate::StructuralDeclarations<'a> for &StructuralTypeIndex<'a> {
+    fn find_declaration(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
+        StructuralTypeIndex::find(self, id)
+    }
+
     fn unique(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
         StructuralTypeIndex::unique(self, id)
     }
