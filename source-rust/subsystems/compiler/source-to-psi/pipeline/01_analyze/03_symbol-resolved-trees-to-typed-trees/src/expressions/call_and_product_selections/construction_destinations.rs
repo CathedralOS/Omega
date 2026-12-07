@@ -26,7 +26,7 @@ pub(crate) fn prepare(
     expression_frontier: usize,
     machine_frontier: usize,
     completed_machines: &[SymbolHandle],
-) -> Result<Vec<TypeReferenceHandle>, Diagnostic> {
+) -> Result<CastDestinations, Diagnostic> {
     let mut cohort =
         crate::lowerer::TypingCohort::for_machines(machine_frontier, completed_machines);
     cohort.typed_expressions = expression_frontier;
@@ -40,7 +40,7 @@ pub(crate) fn prepare_in_cohort(
     cohort: &crate::lowerer::TypingCohort<'_>,
     owners: &mut CohortOperandOwners,
     final_pass: bool,
-) -> Result<Vec<TypeReferenceHandle>, Diagnostic> {
+) -> Result<CastDestinations, Diagnostic> {
     let mut completed = cohort
         .completed_machines
         .iter()
@@ -69,7 +69,7 @@ fn prepare_inner(
     completed: &[(u32, u32)],
     owners: &mut CohortOperandOwners,
     final_pass: bool,
-) -> Result<Vec<TypeReferenceHandle>, Diagnostic> {
+) -> Result<CastDestinations, Diagnostic> {
     let mut destinations = Vec::<(ExpressionHandle, TypeReferenceHandle, SymbolHandle)>::new();
     let mut mathematical_destinations = Vec::new();
     let mut calls = Vec::new();
@@ -476,10 +476,9 @@ fn prepare_inner(
             }
             // Land explicit destinations first so nested constructors inherit their field type.
             for value in constructors {
-                let position = value.arena_index() as usize;
                 if receiving
                     .contexts
-                    .get(position)
+                    .get(value)
                     .is_some_and(|contexts| !contexts.known.is_empty())
                 {
                     continue;
@@ -532,7 +531,7 @@ fn prepare_inner(
                 receiving.mutated_expressions,
             )
         } else {
-            (Vec::new(), Vec::new(), Vec::new())
+            (CastDestinations::default(), Vec::new(), Vec::new())
         };
     owners.propagate_expressions(program, mutated_expressions);
     owners.sync_applications(program);
@@ -1038,6 +1037,141 @@ pub(crate) fn array_literal_destination(
     None
 }
 
+const SPARSE_LINEAR_SCAN_LIMIT: usize = 16;
+
+/// Sparse map keyed by `ExpressionHandle::arena_index()` whose memory scales
+/// with the expressions touched by a single cohort rather than the program's
+/// highest arena slot index.
+#[derive(Debug)]
+struct SparseExpressionTable<V> {
+    entries: Vec<(u32, V)>,
+    /// Power-of-two open-addressed index storing `entry_index + 1`, or `0` for empty.
+    buckets: Vec<u32>,
+}
+
+impl<V> Default for SparseExpressionTable<V> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            buckets: Vec::new(),
+        }
+    }
+}
+
+impl<V> SparseExpressionTable<V> {
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    #[inline]
+    fn hash_key(key: u32) -> usize {
+        key.wrapping_mul(0x9e37_79b1) as usize
+    }
+
+    fn find_slot(&self, key: u32) -> Option<usize> {
+        if self.buckets.is_empty() {
+            return self.entries.iter().position(|(k, _)| *k == key);
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = Self::hash_key(key) & mask;
+        loop {
+            let entry = self.buckets[slot];
+            if entry == 0 {
+                return None;
+            }
+            let index = (entry - 1) as usize;
+            if self.entries[index].0 == key {
+                return Some(index);
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn rehash(&mut self, min_buckets: usize) {
+        let len = min_buckets.next_power_of_two().max(32);
+        self.buckets.clear();
+        self.buckets.resize(len, 0);
+        let mask = len - 1;
+        for (index, (key, _)) in self.entries.iter().enumerate() {
+            let mut slot = Self::hash_key(*key) & mask;
+            while self.buckets[slot] != 0 {
+                slot = (slot + 1) & mask;
+            }
+            self.buckets[slot] = (index + 1) as u32;
+        }
+    }
+
+    fn insert_bucket(&mut self, key: u32, index: usize) {
+        if self.buckets.is_empty() {
+            if self.entries.len() > SPARSE_LINEAR_SCAN_LIMIT {
+                self.rehash(self.entries.len() * 2);
+            }
+            return;
+        }
+        if self.entries.len() * 4 > self.buckets.len() * 3 {
+            self.rehash(self.buckets.len() * 2);
+            return;
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = Self::hash_key(key) & mask;
+        while self.buckets[slot] != 0 {
+            slot = (slot + 1) & mask;
+        }
+        self.buckets[slot] = (index + 1) as u32;
+    }
+
+    fn get(&self, expression: ExpressionHandle) -> Option<&V> {
+        let index = self.find_slot(expression.arena_index())?;
+        Some(&self.entries[index].1)
+    }
+
+    fn insert(&mut self, expression: ExpressionHandle, value: V) {
+        let key = expression.arena_index();
+        if let Some(index) = self.find_slot(key) {
+            self.entries[index].1 = value;
+            return;
+        }
+        let index = self.entries.len();
+        self.entries.push((key, value));
+        self.insert_bucket(key, index);
+    }
+
+    fn entry_or_default(&mut self, expression: ExpressionHandle) -> &mut V
+    where
+        V: Default,
+    {
+        let key = expression.arena_index();
+        if let Some(index) = self.find_slot(key) {
+            return &mut self.entries[index].1;
+        }
+        let index = self.entries.len();
+        self.entries.push((key, V::default()));
+        self.insert_bucket(key, index);
+        &mut self.entries[index].1
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct CastDestinations(SparseExpressionTable<TypeReferenceHandle>);
+
+impl CastDestinations {
+    pub(crate) fn get(&self, expression: ExpressionHandle) -> Option<TypeReferenceHandle> {
+        self.0
+            .get(expression)
+            .copied()
+            .filter(|destination| destination.is_valid())
+    }
+
+    pub(crate) fn insert(
+        &mut self,
+        expression: ExpressionHandle,
+        destination: TypeReferenceHandle,
+    ) {
+        self.0.insert(expression, destination);
+    }
+}
+
 #[derive(Default)]
 struct ReceivingContexts {
     pending: bool,
@@ -1046,8 +1180,8 @@ struct ReceivingContexts {
 
 struct DestinationPreparation<'a> {
     calls: crate::declarations::constructor_applications::CallResultSelections<'a>,
-    cast_destinations: Vec<TypeReferenceHandle>,
-    contexts: Vec<ReceivingContexts>,
+    cast_destinations: CastDestinations,
+    contexts: SparseExpressionTable<ReceivingContexts>,
     unselected: Vec<ExpressionHandle>,
     mutated_expressions: Vec<ExpressionHandle>,
 }
@@ -1061,8 +1195,8 @@ impl<'a> DestinationPreparation<'a> {
             calls: crate::declarations::constructor_applications::CallResultSelections::new(
                 source, owners,
             ),
-            cast_destinations: Vec::new(),
-            contexts: Vec::new(),
+            cast_destinations: CastDestinations::default(),
+            contexts: SparseExpressionTable::default(),
             unselected: Vec::new(),
             mutated_expressions: Vec::new(),
         }
@@ -1071,8 +1205,8 @@ impl<'a> DestinationPreparation<'a> {
         use crate::source_state::references::{TypedReferences, visit_expression};
         struct Pending<'a> {
             program: &'a TypedTrees,
-            contexts: &'a mut Vec<ReceivingContexts>,
-            seen: Vec<bool>,
+            contexts: &'a mut SparseExpressionTable<ReceivingContexts>,
+            seen: arena::HandleSet<ExpressionNode>,
         }
         impl Extend<SymbolHandle> for Pending<'_> {
             fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, _: T) {}
@@ -1082,19 +1216,11 @@ impl<'a> DestinationPreparation<'a> {
                 false
             }
             fn expression(&mut self, value: ExpressionHandle) -> bool {
-                let index = value.arena_index() as usize;
-                if self.seen.len() <= index {
-                    self.seen.resize(index + 1, false);
-                }
-                if std::mem::replace(&mut self.seen[index], true) {
+                if !self.seen.insert(value) {
                     return false;
                 }
                 if self.program.expression_table.call_node(value).is_some() {
-                    if self.contexts.len() <= index {
-                        self.contexts
-                            .resize_with(index + 1, ReceivingContexts::default);
-                    }
-                    self.contexts[index].pending = true;
+                    self.contexts.entry_or_default(value).pending = true;
                 }
                 true
             }
@@ -1102,7 +1228,7 @@ impl<'a> DestinationPreparation<'a> {
         let mut pending = Pending {
             program,
             contexts: &mut self.contexts,
-            seen: Vec::new(),
+            seen: arena::HandleSet::new(),
         };
         for root in roots {
             visit_expression(program, &mut pending, *root);
@@ -1123,11 +1249,7 @@ impl<'a> DestinationPreparation<'a> {
             {
                 continue;
             }
-            if self
-                .cast_destinations
-                .get(outermost.arena_index() as usize)
-                .is_some_and(|destination| destination.is_valid())
-            {
+            if self.cast_destinations.get(outermost).is_some() {
                 continue;
             }
             let Some(operand) =
@@ -1140,7 +1262,7 @@ impl<'a> DestinationPreparation<'a> {
             }
             if self
                 .contexts
-                .get(operand.arena_index() as usize)
+                .get(operand)
                 .is_some_and(|contexts| contexts.pending || !contexts.known.is_empty())
             {
                 continue;
@@ -1170,7 +1292,7 @@ impl<'a> DestinationPreparation<'a> {
         for value in calls {
             if !self
                 .contexts
-                .get(value.arena_index() as usize)
+                .get(*value)
                 .is_some_and(|contexts| contexts.pending || !contexts.known.is_empty())
             {
                 self.calls
@@ -1206,21 +1328,17 @@ impl<'a> DestinationPreparation<'a> {
             .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect));
         }
         // Deduplicate by `(destination, lifetime_owner)` so each context walks descendants once.
-        let position = value.arena_index() as usize;
         if self
             .contexts
-            .get(position)
+            .get(value)
             .is_some_and(|contexts| contexts.known.contains(&(destination, lifetime_owner)))
         {
             return Ok(true);
         }
         let landed = self.land_destination(program, value, destination, lifetime_owner)?;
         if landed {
-            if self.contexts.len() <= position {
-                self.contexts
-                    .resize_with(position + 1, ReceivingContexts::default);
-            }
-            self.contexts[position]
+            self.contexts
+                .entry_or_default(value)
                 .known
                 .push((destination, lifetime_owner));
         }
@@ -1287,13 +1405,7 @@ impl<'a> DestinationPreparation<'a> {
             .cast_node(value)
             .is_some_and(|cast| cast.form.entry().is_some())
         {
-            // Index directly by dense expression handle for O(1) cast lookup.
-            let index = value.arena_index() as usize;
-            if self.cast_destinations.len() <= index {
-                self.cast_destinations
-                    .resize(index + 1, TypeReferenceHandle::invalid());
-            }
-            self.cast_destinations[index] = destination;
+            self.cast_destinations.insert(value, destination);
             let (operand, before) = crate::types::domain_cast_accounting::call_operand_destination(
                 self.calls.source(),
                 program,
