@@ -69,33 +69,60 @@ pub(super) fn attach_projected_alias_expressions(
             // author's token selected, or refuses copies that disagree.
             let span = table.source_span(expression);
             let partition = table.compiler_selection_partition(expression);
-            let mut selections = program
-                .authored_declaration_selections()
-                .at_source_span(span)
-                .filter(|selection| {
-                    selection.kind() == Kind::Operator
-                        && selection.compiler_partition() == partition
-                });
-            if let (Some(selection), None) = (selections.next(), selections.next()) {
-                operators.push((expression, selection.occurrence_id()));
+            let lookup_operator = |selected_partition| {
+                let mut selections = program
+                    .authored_declaration_selections()
+                    .at_source_span(span)
+                    .filter(|selection| {
+                        selection.kind() == Kind::Operator
+                            && selection.compiler_partition() == selected_partition
+                    });
+                match (selections.next(), selections.next()) {
+                    (None, _) => None,
+                    (Some(selection), None) => Some(Some(selection.occurrence_id())),
+                    (Some(_), Some(_)) => Some(None),
+                }
+            };
+            // An alias expanded inside a compiler-partitioned body (such as a
+            // synthesized default trait member) carries that body's partition,
+            // while an operator authored on the alias's own RHS lives in the
+            // unpartitioned (`None`) alias declaration.
+            let found = lookup_operator(partition)
+                .or_else(|| partition.and_then(|_| lookup_operator(None)));
+            if let Some(Some(occurrence)) = found {
+                operators.push((expression, occurrence));
             }
             continue;
         }
         let ExpressionNode::Call(call) = table.expression(expression) else {
             continue;
         };
-        if call.target_symbol.is_valid()
-            && let Some(source) = existing_occurrence(
+        if call.target_symbol.is_valid() {
+            let partition = table.compiler_selection_partition(expression);
+            let source = match existing_occurrence(
                 program,
                 call.target.source_span(),
                 Kind::Call,
                 None,
-                table.compiler_selection_partition(expression),
+                partition,
                 CandidateTarget::Resolved(call.target_symbol),
-            )?
-            && source.target().as_resolved().is_some()
-        {
-            expressions.push((expression, source.exposure()));
+            )? {
+                Some(source) => Some(source),
+                None if partition.is_some() => existing_occurrence(
+                    program,
+                    call.target.source_span(),
+                    Kind::Call,
+                    None,
+                    None,
+                    CandidateTarget::Resolved(call.target_symbol),
+                )?,
+                None => None,
+            };
+            if let Some(source) = source
+                && source.target().as_resolved().is_some()
+            {
+                expressions.push((expression, source.exposure()));
+            }
         }
     }
     for (expression, occurrence) in operators {
@@ -229,14 +256,29 @@ pub(super) fn finalize_expression_groups(
 
     for group in groups {
         let retained = if origin == ExpressionOrigin::AliasExpansion || group.kind == Kind::Call {
-            existing_occurrence(
+            match existing_occurrence(
                 program,
                 group.source_span,
                 group.kind,
                 Some(group.exposure),
                 group.compiler_partition,
                 group.target,
-            )?
+            )? {
+                Some(row) => Some(row),
+                None if origin == ExpressionOrigin::AliasExpansion
+                    && group.compiler_partition.is_some() =>
+                {
+                    existing_occurrence(
+                        program,
+                        group.source_span,
+                        group.kind,
+                        Some(group.exposure),
+                        None,
+                        group.target,
+                    )?
+                }
+                None => None,
+            }
         } else {
             None
         };

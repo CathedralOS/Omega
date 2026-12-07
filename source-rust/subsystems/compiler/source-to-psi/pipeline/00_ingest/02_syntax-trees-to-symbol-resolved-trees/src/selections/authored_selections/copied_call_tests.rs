@@ -542,3 +542,149 @@ fn copied_static_callable_entries_keep_their_selected_applications() {
         .is_err()
     );
 }
+
+#[test]
+fn projected_alias_operator_in_default_trait_member_reuses_unpartitioned_selection() {
+    use crate::declaration_selection::{
+        AuthoredDeclarationSelectionExposure as Exposure,
+        AuthoredDeclarationSelectionLateBinding as LateBinding,
+    };
+
+    let text = r#"
+public const Bias: u64 = 1u64;
+public data Padded<const Count: u64> = [u8; Count + Bias];
+public trait Forward<Value> {
+    machine forward<const Count: u64>(value: Value) -> Value { value }
+}
+public Selected<const Count: u64> satisfies Forward<Padded<Count>> {}
+"#;
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let source = sources
+        .add("buffers/buffers.omg".into(), text.into())
+        .source_id;
+    let tokens = crate::frontend_fixture::Lexer::new(text)
+        .tokenize()
+        .unwrap();
+    let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
+    let mut program = resolve(ResolutionRequest {
+        syntax,
+        sources: Some(Arc::new(sources)),
+        top_level_bindings: Vec::new(),
+        retained_base: None,
+    })
+    .unwrap();
+
+    let binaries = program
+        .tables
+        .bodies
+        .expressions
+        .iter_expressions()
+        .filter_map(|(handle, node)| matches!(node, ExpressionNode::Binary(_)).then_some(handle))
+        .collect::<Vec<_>>();
+    assert!(
+        binaries.len() >= 2,
+        "expected both authored and alias-expanded copies of `Count + Bias`"
+    );
+
+    let partitioned = binaries
+        .iter()
+        .copied()
+        .filter(|&handle| {
+            program
+                .tables
+                .bodies
+                .expressions
+                .compiler_selection_partition(handle)
+                .is_some()
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        !partitioned.is_empty(),
+        "default trait member copy of `Count + Bias` should carry a compiler partition"
+    );
+
+    let unpartitioned_span = program
+        .tables
+        .bodies
+        .expressions
+        .source_span(partitioned[0]);
+    let expected_occurrence = program
+        .authored_declaration_selections()
+        .at_source_span(unpartitioned_span)
+        .find(|selection| {
+            selection.kind() == Kind::Operator && selection.compiler_partition().is_none()
+        })
+        .expect("alias RHS `+` has an unpartitioned operator selection")
+        .occurrence_id();
+
+    for handle in &binaries {
+        let attached = program
+            .tables
+            .bodies
+            .expressions
+            .authored_selection_occurrences(*handle)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            attached,
+            vec![expected_occurrence],
+            "every projected copy of `Count + Bias` must attach the alias RHS operator occurrence"
+        );
+    }
+
+    // Negative twin: if the compiler partition itself has an ambiguous pair of
+    // operator selections at that span, `attach_projected_alias_expressions`
+    // must fail closed rather than falling back to the unpartitioned entry.
+    let partition = program
+        .tables
+        .bodies
+        .expressions
+        .compiler_selection_partition(partitioned[0])
+        .unwrap();
+    let dummy = program.tables.bodies.expressions.insert(
+        program
+            .tables
+            .bodies
+            .expressions
+            .expression(partitioned[0])
+            .clone(),
+    );
+    program
+        .tables
+        .bodies
+        .expressions
+        .set_source_span(dummy, unpartitioned_span);
+    program
+        .tables
+        .bodies
+        .expressions
+        .set_compiler_selection_partition(dummy, partition);
+    program
+        .record_late_bound_authored_declaration_selection_in_partition(
+            unpartitioned_span,
+            Exposure::PrivateImplementation,
+            Kind::Operator,
+            Some(partition),
+            LateBinding::CheckedOperator,
+        )
+        .unwrap();
+    program
+        .record_late_bound_authored_declaration_selection_in_partition(
+            unpartitioned_span,
+            Exposure::PublicInterface,
+            Kind::Operator,
+            Some(partition),
+            LateBinding::CheckedOperator,
+        )
+        .unwrap();
+    super::attach_projected_alias_expressions(&mut program, &[dummy], 0).unwrap();
+    assert_eq!(
+        program
+            .tables
+            .bodies
+            .expressions
+            .authored_selection_occurrences(dummy)
+            .count(),
+        0,
+        "ambiguous selections in the expression's own partition must not fall back to None"
+    );
+}
