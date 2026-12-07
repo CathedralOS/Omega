@@ -1414,7 +1414,7 @@ fn an_open_record_call_requires_its_actual_source_owner() {
         .static_machine_application_mut(application)
         .lexical_owner = callee;
     let refusal = crate::lowering::elaborate_generic(&source, entry).unwrap_err();
-    assert_eq!(refusal.reason, RefusalReason::Unsupported);
+    assert_eq!(refusal.reason, RefusalReason::ForeignIdentity);
     assert!(
         refusal
             .detail
@@ -2444,7 +2444,7 @@ fn a_forwarded_partition_refuses_another_calls_source_application() {
         .static_machine_application_mut(application)
         .lexical_owner = callee;
     let refused = crate::lowering::elaborate_alternatives(&source, entry).unwrap_err();
-    assert_eq!(refused.reason, RefusalReason::Unsupported);
+    assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
     assert!(
         refused
             .detail
