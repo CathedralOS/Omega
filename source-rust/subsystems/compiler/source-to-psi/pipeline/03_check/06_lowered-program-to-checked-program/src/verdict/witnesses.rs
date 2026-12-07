@@ -423,42 +423,47 @@ pub(super) fn examine_generic_forms(
             .flat_map(|(declaration, form)| examine_one(declaration, form, activity, further))
             .collect();
     }
-    // Clone later inputs until earlier searches charge the shared budget; rerun
-    // only speculative results invalidated by a budget change.
+    // Start the largest generic forms first across one work-stealing pass so
+    // heavy templates overlap instead of stalling behind batch barriers, then
+    // restore declaration order for budget accounting, refusals, and verdicts.
     use rayon::prelude::*;
+    let mut scheduled: Vec<_> = forms.into_iter().enumerate().collect();
+    scheduled.sort_by_cached_key(|(_, form)| {
+        std::cmp::Reverse(form.forms.as_ref().map_or(0, |forms| {
+            forms
+                .iter()
+                .flat_map(|elaboration| elaboration.module.machines.iter())
+                .map(|machine| machine.blocks.len())
+                .sum::<usize>()
+        }))
+    });
+    let mut results: Vec<_> = scheduled
+        .into_par_iter()
+        .with_max_len(1)
+        .map(|(declaration, form)| {
+            let retry = (declaration != 0).then(|| form.clone());
+            let mut search = activity.continuation();
+            let mut refusals = Vec::new();
+            let result = examine_one(declaration, form, &mut search, &mut refusals);
+            (declaration, retry, result, search, refusals)
+        })
+        .collect();
+    results.sort_unstable_by_key(|(declaration, ..)| *declaration);
     let mut examined = Vec::new();
-    let mut forms = forms.into_iter().enumerate();
-    while forms.len() != 0 {
-        let batch: Vec<_> = forms
-            .by_ref()
-            .take(worker_budget::current_workers())
-            .collect();
-        let results: Vec<_> = batch
-            .into_par_iter()
-            .enumerate()
-            .map(|(position, (declaration, form))| {
-                let retry = (position != 0).then(|| form.clone());
-                let mut search = activity.continuation();
-                let mut refusals = Vec::new();
-                let result = examine_one(declaration, form, &mut search, &mut refusals);
-                (declaration, retry, result, search, refusals)
-            })
-            .collect();
-        let mut stale = false;
-        for (declaration, retry, result, mut search, refusals) in results {
-            activity.record_continuation_work(&mut search);
-            if stale {
-                examined.extend(examine_one(
-                    declaration,
-                    retry.expect("later declaration in batch"),
-                    activity,
-                    further,
-                ));
-            } else {
-                stale = activity.finish_continuation(search);
-                further.extend(refusals);
-                examined.extend(result);
-            }
+    let mut stale = false;
+    for (declaration, retry, result, mut search, refusals) in results {
+        activity.record_continuation_work(&mut search);
+        if stale {
+            examined.extend(examine_one(
+                declaration,
+                retry.expect("later declaration in generic forms"),
+                activity,
+                further,
+            ));
+        } else {
+            stale = activity.finish_continuation(search);
+            further.extend(refusals);
+            examined.extend(result);
         }
     }
     examined
