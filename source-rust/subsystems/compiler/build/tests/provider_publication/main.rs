@@ -135,10 +135,71 @@ fn run_project_build_with_sources(
     .unwrap();
     let mut services = ProductQueries { root: &acquired };
     let mut returned = project_build::interpret(prepared, &mut services).unwrap();
+    let mut acquisitions = project.source_acquisitions().unwrap();
+    let acquired = acquisitions.retain_root(acquired).unwrap();
     let declaration = acquired.declare_build(returned.returned()).unwrap();
     let subject = declaration.identity();
-    let ExecutedSourceResolution::Complete(graph) = declaration.resolve().unwrap() else {
-        panic!("fixture Build unexpectedly requested a dependency");
+    let mut next = declaration.resolve().unwrap();
+    let mut dependency_ordinal = 0;
+    let graph = loop {
+        match next {
+            ExecutedSourceResolution::Complete(graph) => break graph,
+            ExecutedSourceResolution::Request(pending) => {
+                let package_manager::resolution::source::AcquiredSourceSelection::Source(source) =
+                    acquisitions
+                        .acquire_issued(
+                            &acquired,
+                            returned.returned().requests(),
+                            build_declarations::DependencyPurpose::Product,
+                            dependency_ordinal,
+                        )
+                        .unwrap()
+                else {
+                    panic!("unexpected workspace dependency");
+                };
+                dependency_ordinal += 1;
+                match pending.select(source).unwrap() {
+                    package_manager::resolution::source::BuildSourceAcquisition::Reused(
+                        _,
+                        resolved,
+                    ) => {
+                        next = resolved;
+                    }
+                    package_manager::resolution::source::BuildSourceAcquisition::Execute(
+                        dependency,
+                    ) => {
+                        let dep_entry = dependency.entry_path();
+                        let dep_prepared = project_build::prepare(
+                            PlanningRequest {
+                                root: &dep_entry,
+                                sources: PlanningSources::Captured(dependency.source_capture()),
+                                execution: BuildExecutionInputs::default(),
+                                artifact_only: false,
+                            },
+                            Default::default(),
+                            Default::default(),
+                        )
+                        .unwrap();
+                        let dep_stage = project_build::interpret(
+                            dep_prepared,
+                            &mut ProductQueries {
+                                root: dependency.acquired_source(),
+                            },
+                        )
+                        .unwrap();
+                        let dep_declaration = dependency
+                            .acquired_source()
+                            .declare_build(dep_stage.returned())
+                            .unwrap();
+                        let (_, resolved) = dependency.complete_declared(&dep_declaration).unwrap();
+                        next = resolved;
+                    }
+                    package_manager::resolution::source::BuildSourceAcquisition::Workspace {
+                        ..
+                    } => panic!("unexpected workspace dependency"),
+                }
+            }
+        }
     };
     let inputs = graph
         .join_source_result(subject, &mut returned.source_result().unwrap())
