@@ -558,10 +558,11 @@ impl<'t> Program<'t> {
         if self.readiness.is_empty() {
             return Ok(Vec::new());
         }
-        let sources = source_admission::source_identity::toolchain_source_identities(
-            self.typed.symbols.source_files(),
-        )
-        .map_err(|_| {
+        let sources = self
+            .typed
+            .symbols
+            .toolchain_source_identities()
+            .map_err(|_| {
             foreign(
                 caller,
                 "an awaited requirement has a toolchain source with no exact identity",
@@ -578,7 +579,7 @@ impl<'t> Program<'t> {
                     .ok_or("an awaited requirement lost its service row")?;
                 crate::declare::nominal(
                     self.typed,
-                    &sources,
+                    sources,
                     scope.declaration.symbol,
                     &mut identities,
                 )

@@ -26,10 +26,10 @@ pub(crate) fn provider_candidates(
     if supplied.is_empty() {
         return Ok(Vec::new());
     }
-    let sources = source_admission::source_identity::toolchain_source_identities(
-        typed.symbols.source_files(),
-    )
-    .map_err(|_| "a provider toolchain source has no exact identity")?;
+    let sources = typed
+        .symbols
+        .toolchain_source_identities()
+        .map_err(|_| "a provider toolchain source has no exact identity")?;
     let source_key = |provider: SymbolHandle, requirement: SymbolHandle| {
         (
             provider.arena_index(),
@@ -94,7 +94,7 @@ pub(crate) fn provider_candidates(
             }
             let provider_declaration = NominalDeclarationIdentity::new(nominal(
                 typed,
-                &sources,
+                sources,
                 row.provider,
                 &mut identities,
             )?);

@@ -676,21 +676,21 @@ pub(crate) fn declare<'a, 'b>(
                 "byte domain repeats its source and carrier declaration",
             ));
         }
-        let sources = source_admission::source_identity::toolchain_source_identities(
-            typed.symbols.source_files(),
-        )
-        .or_else(|error| {
-            if identities.is_invocation_scoped() {
-                Ok(Vec::new())
-            } else {
-                Err(error)
-            }
-        })
-        .map_err(|detail| {
-            foreign_identity(entry, format!("byte domain source identity: {detail}"))
-        })?;
+        let sources = typed
+            .symbols
+            .toolchain_source_identities()
+            .or_else(|error| {
+                if identities.is_invocation_scoped() {
+                    Ok(&[][..])
+                } else {
+                    Err(error)
+                }
+            })
+            .map_err(|detail| {
+                foreign_identity(entry, format!("byte domain source identity: {detail}"))
+            })?;
         let declaration =
-            crate::qualifications::domain_identity(typed, &sources, source.source, &mut identities)
+            crate::qualifications::domain_identity(typed, sources, source.source, &mut identities)
                 .map_err(unavailable)?;
         let semantic_domain = match semantic_domains
             .iter()

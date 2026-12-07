@@ -163,10 +163,7 @@ pub(crate) fn boundary(
             "boundary declaration has no published crash ceiling",
         ));
     }
-    let sources = source_admission::source_identity::toolchain_source_identities(
-        typed.symbols.source_files(),
-    )
-    .map_err(|_| {
+    let sources = typed.symbols.toolchain_source_identities().map_err(|_| {
         boundary_error(
             LoweringRefusalKind::MissingBoundarySourceIdentity,
             "a boundary toolchain source has no exact identity",
@@ -175,7 +172,7 @@ pub(crate) fn boundary(
     let service_declaration = service_declaration_commitment(typed, owner)?;
     let (owner, source, method_arguments) = trait_requirement(
         typed,
-        &sources,
+        sources,
         requirement,
         signature,
         published,
@@ -359,17 +356,14 @@ pub(super) fn top_level_boundary(
             [false; 2],
         )
     };
-    let sources = source_admission::source_identity::toolchain_source_identities(
-        typed.symbols.source_files(),
-    )
-    .map_err(|_| {
+    let sources = typed.symbols.toolchain_source_identities().map_err(|_| {
         boundary_error(
             LoweringRefusalKind::MissingBoundarySourceIdentity,
             "primitive source has no exact identity",
         )
     })?;
     let owner =
-        NominalDeclarationIdentity::new(nominal(typed, &sources, symbol, identities).map_err(
+        NominalDeclarationIdentity::new(nominal(typed, sources, symbol, identities).map_err(
             |reason| boundary_error(LoweringRefusalKind::MissingBoundarySourceIdentity, reason),
         )?);
     // An activation or interrupt context view transports loans between its inputs
@@ -400,7 +394,7 @@ pub(super) fn top_level_boundary(
     };
     let contract = declaration_contract_commitment(
         typed,
-        &sources,
+        sources,
         structural_types,
         None,
         identities,
@@ -433,7 +427,7 @@ pub(super) fn top_level_boundary(
     let source = CheckedMachineDeclaration {
         machine: owner.clone(),
         state: NominalDeclarationIdentity::new(
-            nominal(typed, &sources, entry, identities).map_err(|reason| {
+            nominal(typed, sources, entry, identities).map_err(|reason| {
                 boundary_error(LoweringRefusalKind::MissingBoundarySourceIdentity, reason)
             })?,
         ),

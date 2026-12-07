@@ -116,10 +116,7 @@ impl TypedTrees {
         &self,
         declaration: &str,
     ) -> Option<symbols::SymbolHandle> {
-        let sources = source_admission::source_identity::toolchain_source_identities(
-            self.symbols.source_files(),
-        )
-        .ok()?;
+        let sources = self.symbols.toolchain_source_identities().ok()?;
         let mut selected = self
             .machines()
             .iter()
@@ -134,7 +131,7 @@ impl TypedTrees {
                         &argument,
                         crate::source_state::static_applications::StaticMachineApplicationHandle::invalid(),
                         None,
-                        &sources,
+                        sources,
                     )
                     .ok()?
                     == DecodedCanonicalConstValue::StaticCallable {
@@ -426,15 +423,11 @@ fn integer_value(
     ))
 }
 
-// Hash toolchain source files once on demand when checking callable fields.
-type ToolchainSources = std::cell::OnceCell<Result<Vec<(source_text::SourceId, [u8; 32])>, String>>;
-
 fn matches_materialized(
     program: &TypedTrees,
     declared_type: TypeReferenceHandle,
     mut expression: crate::source_state::expression::ExpressionHandle,
     value: &DecodedCanonicalConstValue,
-    sources: &ToolchainSources,
 ) -> bool {
     let Some((carrier, domains)) = declared_domain_qualifications(program, declared_type) else {
         return false;
@@ -463,11 +456,7 @@ fn matches_materialized(
             ExpressionNode::MachineValue(actual),
             expected @ DecodedCanonicalConstValue::StaticCallable { .. },
         ) => {
-            let Ok(sources) = sources.get_or_init(|| {
-                source_admission::source_identity::toolchain_source_identities(
-                    program.symbols.source_files(),
-                )
-            }) else {
+            let Ok(sources) = program.symbols.toolchain_source_identities() else {
                 return false;
             };
             program.normalized_type_identity(actual.type_reference)
@@ -520,7 +509,7 @@ fn matches_materialized(
                 && program.closed_fixed_array_length(underlying) == Some(values.len())
                 && expressions.len() == values.len()
                 && expressions.iter().zip(values).all(|(expression, value)| {
-                    matches_materialized(program, *element_type, *expression, value, sources)
+                    matches_materialized(program, *element_type, *expression, value)
                 })
         }
         (ExpressionNode::StructLiteral(actual), value) => {
@@ -530,11 +519,7 @@ fn matches_materialized(
                     .record_fields(actual.type_symbol)
                     .is_some()
             {
-                let Ok(sources) = sources.get_or_init(|| {
-                    source_admission::source_identity::toolchain_source_identities(
-                        program.symbols.source_files(),
-                    )
-                }) else {
+                let Ok(sources) = program.symbols.toolchain_source_identities() else {
                     return false;
                 };
                 let literal_fields = program.expression_table.struct_fields(actual.fields);
@@ -620,7 +605,6 @@ fn matches_materialized(
                         program.data_payload_fields(case).iter().map(Some),
                         expressions,
                         fields,
-                        sources,
                     )
             } else {
                 actual.case_symbol.is_none()
@@ -633,7 +617,6 @@ fn matches_materialized(
                             .map(|member| member.as_field()),
                         expressions,
                         fields,
-                        sources,
                     )
             }
         }
@@ -646,7 +629,6 @@ fn matches_fields<'a>(
     declared: impl ExactSizeIterator<Item = Option<&'a DataField>>,
     expressions: &[TableStructLiteralField],
     fields: &[(String, DecodedCanonicalConstValue)],
-    sources: &ToolchainSources,
 ) -> bool {
     declared.len() == fields.len()
         && expressions.len() == fields.len()
@@ -663,7 +645,6 @@ fn matches_fields<'a>(
                             field.type_reference,
                             expression.value,
                             value,
-                            sources,
                         )
                 })
             })
@@ -676,8 +657,7 @@ impl TypedTrees {
         expression: crate::source_state::expression::ExpressionHandle,
         value: &DecodedCanonicalConstValue,
     ) -> bool {
-        let sources = ToolchainSources::new();
-        matches_materialized(self, carrier, expression, value, &sources)
+        matches_materialized(self, carrier, expression, value)
     }
 
     /// Returns the declared domains on a constant type, innermost first

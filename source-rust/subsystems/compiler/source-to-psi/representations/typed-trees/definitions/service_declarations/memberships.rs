@@ -2,8 +2,6 @@
 //! and which domain the result must carry. Each projected field or case keeps
 //! its declared member identity before the compiler assigns runtime IDs.
 
-use std::cell::OnceCell;
-
 use arena::HandleSpan;
 use service_surface::{
     ServiceDomainMembership, ServiceMembershipProjection, ServiceMembershipSubject,
@@ -18,15 +16,11 @@ use crate::source_state::trait_definition::AppliedTraitScope;
 
 pub(super) struct ServiceMemberships<'program> {
     program: &'program TypedTrees,
-    sources: OnceCell<Result<Vec<(source_text::SourceId, [u8; 32])>, &'static str>>,
 }
 
 impl<'program> ServiceMemberships<'program> {
     pub(super) fn new(program: &'program TypedTrees) -> Self {
-        Self {
-            program,
-            sources: OnceCell::new(),
-        }
+        Self { program }
     }
 
     pub(super) fn collect(
@@ -71,16 +65,10 @@ impl<'program> ServiceMemberships<'program> {
                 if !definition.requires_result_membership() {
                     continue;
                 }
-                let sources = self
-                    .sources
-                    .get_or_init(|| {
-                        source_admission::source_identity::toolchain_source_identities(
-                            program.symbols.source_files(),
-                        )
-                        .map_err(|_| "method membership lost its exact toolchain source identities")
-                    })
-                    .as_ref()
-                    .map_err(|reason| *reason)?;
+                let sources = program
+                    .symbols
+                    .toolchain_source_identities()
+                    .map_err(|_| "method membership lost its exact toolchain source identities")?;
                 let (substitutions, starts) = scope.map_or((&[][..], &[][..]), |scope| {
                     (
                         scope.substitutions.as_slice(),

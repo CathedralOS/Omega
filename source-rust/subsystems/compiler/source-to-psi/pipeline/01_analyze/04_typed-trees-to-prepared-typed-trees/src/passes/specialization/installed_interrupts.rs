@@ -44,12 +44,12 @@ pub(super) fn prepare_registrar(
         .expression_table
         .static_machine_application(installer.application)
         .lexical_owner;
-    let sources = source_admission::source_identity::toolchain_source_identities(
-        program.symbols.source_files(),
-    )
-    .map_err(unserved)?;
+    let sources = program
+        .symbols
+        .toolchain_source_identities()
+        .map_err(unserved)?;
     let timer_slot = program
-        .private_callback_slot_selection(&request.timer_slot, caller, &sources)
+        .private_callback_slot_selection(&request.timer_slot, caller, sources)
         .map_err(unserved)?;
     let mut requirement = &request.registrar;
     let receiver = request

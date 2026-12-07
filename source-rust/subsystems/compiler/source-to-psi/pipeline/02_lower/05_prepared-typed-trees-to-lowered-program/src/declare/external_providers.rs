@@ -108,15 +108,12 @@ impl ExternalProviderNamespace {
                     let typed = typed_source.ok_or_else(|| {
                         foreign("native provider owner lost its immutable source declaration table")
                     })?;
-                    let sources = source_admission::source_identity::toolchain_source_identities(
-                        typed.symbols.source_files(),
-                    )
-                    .map_err(|_| {
+                    let sources = typed.symbols.toolchain_source_identities().map_err(|_| {
                         foreign("native provider owner lost its exact toolchain source identities")
                     })?;
                     let declaration = crate::declare::nominal(
                         typed,
-                        &sources,
+                        sources,
                         owner.nominal,
                         &mut qualifications.identities,
                     )

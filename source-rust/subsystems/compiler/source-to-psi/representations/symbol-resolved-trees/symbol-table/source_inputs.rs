@@ -33,15 +33,33 @@ pub trait InvocationSourceConsent: Send + Sync {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceMap {
     files: Vec<SourceFile>,
     bundled_files: Vec<Option<AdmittedBundledFile>>, // Recognized once per file at admission; parallel to `files`.
+    toolchain_digests: Vec<Option<Result<[u8; 32], String>>>, // Computed once per toolchain file at admission; parallel to `files`.
+    selected_toolchain_identities: Result<Vec<(SourceId, [u8; 32])>, String>, // Selected toolchain identities in `SourceId` order.
     selection: SourceSelection,
     source_rejoins: Vec<(SourceId, SourceId)>, // Producer-issued correspondence when an anonymous Build capture becomes a Product instance.
     product_dependencies: BTreeMap<PackageKeyIdentity, BTreeMap<String, PackageKeyIdentity>>, // Authorized `DependencyPurpose::Product` alias edges by requester.
     query_dependencies: Option<(PathBuf, BTreeMap<String, PackageKeyIdentity>)>, // Invocation-local routing before Build has a final declaration owner.
     returned_product: Option<ReturnedBuildProduct>,
+}
+
+impl Default for SourceMap {
+    fn default() -> Self {
+        Self {
+            files: Vec::new(),
+            bundled_files: Vec::new(),
+            toolchain_digests: Vec::new(),
+            selected_toolchain_identities: Ok(Vec::new()),
+            selection: SourceSelection::default(),
+            source_rejoins: Vec::new(),
+            product_dependencies: BTreeMap::new(),
+            query_dependencies: None,
+            returned_product: None,
+        }
+    }
 }
 
 impl Record for SourceMap {
@@ -67,11 +85,16 @@ impl Record for SourceMap {
             let query_dependencies =
                 Option::<(PathBuf, BTreeMap<String, PackageKeyIdentity>)>::read(input)?;
             let returned_product = Option::<ReturnedBuildProduct>::read(input)?;
-            // Re-verify bundled files against embedded compiler bytes on decode.
+            // Re-verify bundled files and toolchain digests against admitted bytes on decode.
             let bundled_files = files.iter().map(recognize_bundled_file).collect();
+            let toolchain_digests: Vec<_> = files.iter().map(admit_toolchain_digest).collect();
+            let selected_toolchain_identities =
+                build_selected_toolchain_identities(&files, &toolchain_digests, &selection);
             Ok(Self {
                 files,
                 bundled_files,
+                toolchain_digests,
+                selected_toolchain_identities,
                 selection,
                 source_rejoins,
                 product_dependencies,
@@ -96,6 +119,30 @@ fn recognize_bundled_file(file: &SourceFile) -> Option<AdmittedBundledFile> {
             crate::source_symbols::recognize_build_companion_file(file)
                 .map(AdmittedBundledFile::BuildCompanion)
         })
+}
+
+fn admit_toolchain_digest(file: &SourceFile) -> Option<Result<[u8; 32], String>> {
+    file.origin
+        .is_toolchain()
+        .then(|| source_admission::source_identity::toolchain_source_identity_digest(file))
+}
+
+fn build_selected_toolchain_identities(
+    files: &[SourceFile],
+    digests: &[Option<Result<[u8; 32], String>>],
+    selection: &SourceSelection,
+) -> Result<Vec<(SourceId, [u8; 32])>, String> {
+    let mut identities = Vec::new();
+    for (file, digest) in files.iter().zip(digests) {
+        if !selection.includes(file.source_id) {
+            continue;
+        }
+        if let Some(digest) = digest {
+            identities.push((file.source_id, digest.clone()?));
+        }
+    }
+    identities.sort_by_key(|(source_id, _)| source_id.0);
+    Ok(identities)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
@@ -136,6 +183,8 @@ impl SourceCatalogue {
         SourceMap {
             files: self.backing.files.clone(),
             bundled_files: self.backing.bundled_files.clone(),
+            toolchain_digests: self.backing.toolchain_digests.clone(),
+            selected_toolchain_identities: Ok(Vec::new()),
             selection: SourceSelection::Explicit(vec![false; self.backing.files.len()]),
             source_rejoins: Vec::new(),
             product_dependencies: BTreeMap::new(),
@@ -254,9 +303,15 @@ impl SourceCatalogue {
         selection
             .bundled_files
             .extend_from_slice(&self.backing.bundled_files[previous_length..]);
+        selection
+            .toolchain_digests
+            .extend_from_slice(&self.backing.toolchain_digests[previous_length..]);
         if let SourceSelection::Explicit(selected) = &mut selection.selection {
             selected.resize(self.backing.files.len(), false);
             selected[admitted.0] = true;
+        }
+        if selection.toolchain_digests[admitted.0].is_some() {
+            selection.refresh_selected_toolchain_identities();
         }
         &selection.files[admitted.0]
     }
@@ -274,10 +329,16 @@ impl SourceSelection {
 impl SourceMap {
     pub fn from_files(files: Vec<SourceFile>) -> Self {
         let bundled_files = files.iter().map(recognize_bundled_file).collect();
+        let toolchain_digests: Vec<_> = files.iter().map(admit_toolchain_digest).collect();
+        let selection = SourceSelection::All;
+        let selected_toolchain_identities =
+            build_selected_toolchain_identities(&files, &toolchain_digests, &selection);
         Self {
             files,
             bundled_files,
-            selection: SourceSelection::All,
+            toolchain_digests,
+            selected_toolchain_identities,
+            selection,
             source_rejoins: Vec::new(),
             product_dependencies: BTreeMap::new(),
             query_dependencies: None,
@@ -372,6 +433,7 @@ impl SourceMap {
                 .map(|file| self.source_is_selected(file.source_id) && keep(file))
                 .collect(),
         );
+        self.refresh_selected_toolchain_identities();
     }
 
     pub fn same_product_dependency_scope(
@@ -421,8 +483,13 @@ impl SourceMap {
                 && file.dependency_scope == dependency_scope
         });
         if let Some(position) = retained {
-            if let SourceSelection::Explicit(selected) = &mut self.selection {
+            if let SourceSelection::Explicit(selected) = &mut self.selection
+                && !selected[position]
+            {
                 selected[position] = true;
+                if self.toolchain_digests[position].is_some() {
+                    self.refresh_selected_toolchain_identities();
+                }
             }
             return &self.files[position];
         }
@@ -716,10 +783,31 @@ impl SourceMap {
             source: source.into(),
         };
         let bundled = recognize_bundled_file(&file);
+        let digest = admit_toolchain_digest(&file);
+        let source_id = file.source_id;
         self.files.push(file);
         self.bundled_files.push(bundled);
+        self.toolchain_digests.push(digest.clone());
         if let SourceSelection::Explicit(selected) = &mut self.selection {
             selected.push(true);
+        }
+        if let Some(digest) = digest {
+            match (&mut self.selected_toolchain_identities, digest) {
+                (Ok(identities), Ok(hash)) => {
+                    if identities
+                        .last()
+                        .is_none_or(|(last_id, _)| last_id.0 <= source_id.0)
+                    {
+                        identities.push((source_id, hash));
+                    } else {
+                        self.refresh_selected_toolchain_identities();
+                    }
+                }
+                (Ok(_), Err(error)) => {
+                    self.selected_toolchain_identities = Err(error);
+                }
+                (Err(_), _) => {}
+            }
         }
 
         self.files
@@ -851,6 +939,42 @@ impl SourceMap {
         self.files
             .iter()
             .filter(|file| self.selection.includes(file.source_id))
+    }
+
+    fn refresh_selected_toolchain_identities(&mut self) {
+        self.selected_toolchain_identities = build_selected_toolchain_identities(
+            &self.files,
+            &self.toolchain_digests,
+            &self.selection,
+        );
+    }
+
+    /// Admitted toolchain revision digest for one source file in this map.
+    pub fn toolchain_source_identity_digest(
+        &self,
+        source_id: SourceId,
+    ) -> Result<[u8; 32], String> {
+        let file = self
+            .files
+            .get(source_id.0)
+            .ok_or_else(|| format!("source `{}` is absent from the source map", source_id.0))?;
+        match self
+            .toolchain_digests
+            .get(source_id.0)
+            .and_then(Option::as_ref)
+        {
+            Some(digest) => digest.clone(),
+            None => source_admission::source_identity::toolchain_source_identity_digest(file),
+        }
+    }
+
+    /// Sorted `(SourceId, [u8; 32])` toolchain identity table for all currently
+    /// selected toolchain files in this map, computed once at admission.
+    pub fn toolchain_source_identities(&self) -> Result<&[(SourceId, [u8; 32])], String> {
+        match &self.selected_toolchain_identities {
+            Ok(entries) => Ok(entries.as_slice()),
+            Err(error) => Err(error.clone()),
+        }
     }
 
     pub fn text_at(&self, source_span: SourceSpan) -> &str {
@@ -1592,5 +1716,115 @@ mod identity_tests {
             captured.build_companion_file(unowned),
             Some(BuildCompanionFile::SystemFilesystem)
         );
+    }
+
+    #[test]
+    fn admitted_toolchain_source_identities_match_fresh_digests_across_selection_and_decode() {
+        let mut sources = SourceMap::default();
+        let first = sources
+            .add_with_metadata(
+                PathBuf::from("/compiler/core/first.omg"),
+                "machine first() {}".to_owned(),
+                PathBuf::from("/compiler/core"),
+                None,
+                SourceOrigin::Toolchain,
+            )
+            .source_id;
+        let user = sources
+            .add_with_metadata(
+                PathBuf::from("/workspace/app/main.omg"),
+                "machine main() {}".to_owned(),
+                PathBuf::from("/workspace/app"),
+                source_provenance::PackageKeyIdentity::from_digest([3; 32]),
+                SourceOrigin::User,
+            )
+            .source_id;
+        let second = sources
+            .add_with_metadata(
+                PathBuf::from("/compiler/core/second.omg"),
+                "machine second() {}".to_owned(),
+                PathBuf::from("/compiler/core"),
+                None,
+                SourceOrigin::ToolchainContract,
+            )
+            .source_id;
+
+        let fresh = source_admission::source_identity::toolchain_source_identities(
+            sources.selected_files(),
+        )
+        .unwrap();
+        let unqueried_clone = sources.clone();
+        assert_eq!(
+            sources.toolchain_source_identities().unwrap(),
+            fresh.as_slice()
+        );
+        assert_eq!(sources, unqueried_clone);
+        assert_eq!(
+            sources.toolchain_source_identity_digest(first).unwrap(),
+            fresh[0].1
+        );
+        assert_eq!(
+            sources.toolchain_source_identity_digest(second).unwrap(),
+            fresh[1].1
+        );
+        assert!(sources.toolchain_source_identity_digest(user).is_err());
+
+        // Selection mutations invalidate the cached table while preserving exact digests.
+        sources.retain_selected_sources(|file| file.source_id != second);
+        let retained_fresh = source_admission::source_identity::toolchain_source_identities(
+            sources.selected_files(),
+        )
+        .unwrap();
+        assert_eq!(
+            sources.toolchain_source_identities().unwrap(),
+            retained_fresh.as_slice()
+        );
+        assert_eq!(retained_fresh.len(), 1);
+        assert_eq!(retained_fresh[0].0, first);
+
+        // Adding a new toolchain source invalidates the cached table.
+        let third = sources
+            .add_with_metadata(
+                PathBuf::from("/compiler/core/third.omg"),
+                "machine third() {}".to_owned(),
+                PathBuf::from("/compiler/core"),
+                None,
+                SourceOrigin::ToolchainLibrary,
+            )
+            .source_id;
+        let grown_fresh = source_admission::source_identity::toolchain_source_identities(
+            sources.selected_files(),
+        )
+        .unwrap();
+        assert_eq!(
+            sources.toolchain_source_identities().unwrap(),
+            grown_fresh.as_slice()
+        );
+        assert_eq!(grown_fresh.len(), 2);
+        assert_eq!(grown_fresh[1].0, third);
+
+        // Record round-trip restores an equal map with identical cached results.
+        let limits = record_storage::RecordLimits::default();
+        let bytes = record_storage::encode(&sources, limits).unwrap();
+        let restored: SourceMap = record_storage::decode(&bytes, limits).unwrap();
+        assert_eq!(restored, sources);
+        assert_eq!(
+            restored.toolchain_source_identities().unwrap(),
+            grown_fresh.as_slice()
+        );
+
+        // Negative twin: a malformed toolchain source outside its root still refuses.
+        let mut malformed = SourceMap::default();
+        let bad = malformed
+            .add_with_metadata(
+                PathBuf::from("/elsewhere/bad.omg"),
+                "machine bad() {}".to_owned(),
+                PathBuf::from("/compiler/core"),
+                None,
+                SourceOrigin::Toolchain,
+            )
+            .source_id;
+        assert!(malformed.toolchain_source_identity_digest(bad).is_err());
+        assert!(malformed.toolchain_source_identities().is_err());
     }
 }

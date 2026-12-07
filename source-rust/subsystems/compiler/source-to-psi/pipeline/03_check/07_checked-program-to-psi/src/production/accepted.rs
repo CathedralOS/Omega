@@ -689,12 +689,12 @@ impl AcceptedTerminalSource {
             .ok_or_else(|| {
                 refuse("Build backing must name an implementation in its supplied package")
             })?;
-        let toolchain = source_admission::source_identity::toolchain_source_identities(
-            source.symbols.source_files(),
-        )
-        .map_err(|_| refuse("Build backing has no exact toolchain source identity"))?;
+        let toolchain = source
+            .symbols
+            .toolchain_source_identities()
+            .map_err(|_| refuse("Build backing has no exact toolchain source identity"))?;
         let identity = source
-            .exact_owner_nominal_identity(symbol, &toolchain)
+            .exact_owner_nominal_identity(symbol, toolchain)
             .and_then(|id| source.type_identity_text(id))
             .ok_or_else(|| refuse("Build backing has no exact declaration owner"))?;
         Ok(crate::BuildProviderDeclaration {
@@ -728,13 +728,13 @@ impl AcceptedTerminalSource {
             source, selected,
         )
         .ok_or_else(|| refuse("Build backing has no complete checked requirement application"))?;
-        let sources = source_admission::source_identity::toolchain_source_identities(
-            source.symbols.source_files(),
-        )
-        .map_err(|_| refuse("Build backing has a toolchain source with no exact identity"))?;
+        let sources = source
+            .symbols
+            .toolchain_source_identities()
+            .map_err(|_| refuse("Build backing has a toolchain source with no exact identity"))?;
         let nominal = |symbol| {
             source
-                .exact_owner_nominal_identity(symbol, &sources)
+                .exact_owner_nominal_identity(symbol, sources)
                 .and_then(|identity| source.type_identity_text(identity))
                 .filter(|text| !text.is_empty())
                 .ok_or_else(|| refuse("Build provider declaration lost its exact portable owner"))
