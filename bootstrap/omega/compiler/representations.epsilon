@@ -1200,8 +1200,8 @@ data OmegaStructLiteralSyntax {
 // payload2 is the start of its explicit carrier suffix, or zero when anonymous. String
 // payload0/payload1 retain the authored token span and payload2 its decoded
 // byte length. Membership uses payload0 for the value expression, payload1/
-// payload2 for the domain path-member span, and payload3/payload4 for the exact
-// contextual `in` span. StructLiteral, Binary, Indexed, Range, Call, Cast, and
+// payload2 for the domain path-member span, payload3/payload4 for the exact
+// contextual `in` span, and payload5 for `application + 1` (0 when plain). StructLiteral, Binary, Indexed, Range, Call, Cast, and
 // Unary payload0 select their dedicated rows. Borrow uses payload0 for its
 // operand, payload1 for access (0 shared, 1 mutable, 2 write-only), and
 // payload2/payload3 for the complete operator span; payload4/payload5 are zero.
@@ -1919,6 +1919,8 @@ data OmegaParser {
     expression_pending_operator_start: i32;
     expression_pending_operator_end: i32;
     membership_domain_active: i32;
+    membership_domain_application: i32;
+    membership_domain_end: i32;
     membership_subject: i32;
     membership_prefix: OmegaMembershipPrefix;
     match_frames: [OmegaMatchExpressionFrame; 128];

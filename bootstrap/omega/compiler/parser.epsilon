@@ -647,6 +647,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     self.expression_pending_operator_start = 0;
     self.expression_pending_operator_end = 0;
     self.membership_domain_active = 0;
+    self.membership_domain_application = -1;
+    self.membership_domain_end = 0;
     self.match_depth = 0;
     self.active_arm_scope = -1;
     self.status = OmegaParserStatus::Parsing;
@@ -687,6 +689,7 @@ data OmegaApplicationOwner {
     case DomainConstraint;
     case DomainDeclaration;
     case CastDomain;
+    case MembershipDomain;
 }
 
 // Both productions use the same token and type grammar. A speculative type
@@ -5146,6 +5149,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.argument_name_member_count = 1;
         self.argument_path_kind = OmegaPathExpressionKind::Name;
         self.membership_domain_active = 1;
+        self.membership_domain_application = -1;
+        self.membership_domain_end = 0;
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(101) }
     }
@@ -5568,8 +5573,19 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine membership_domain_tail_punctuation() {
         transition self.scan.punctuation {
             OmegaPunctuationKind::ColonColon -> next_membership_domain_member()
+            OmegaPunctuationKind::Less -> membership_domain_application_or_end()
             OmegaPunctuationKind::Ampersand -> retain_membership_expression(2)
             OmegaPunctuationKind::Pipe -> retain_membership_expression(2)
+            _ -> retain_membership_expression(0)
+        }
+    }
+
+    machine membership_domain_application_or_end() {
+        transition self.membership_domain_application < 0 {
+            true -> parse_named_application(
+                self.members[self.argument_first_path_member].start,
+                OmegaApplicationOwner::MembershipDomain
+            )
             _ -> retain_membership_expression(0)
         }
     }
@@ -5615,12 +5631,21 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             self.expression_pending_operator_start;
         node.payload4 =
             self.expression_pending_operator_end;
-        node.payload5 = 0;
+        node.payload5 = self.membership_domain_application + 1;
         self.expressions[self.expression_count] = node;
         self.expression_frame_values[self.expression_frame_value_count - 1] =
             self.expression_count;
-        self.expression_frame_value_ends[self.expression_frame_value_count - 1] =
-            self.members[self.member_count - 1].end;
+        transition self.membership_domain_application >= 0 {
+            true -> set_membership_end(continuation, self.membership_domain_end)
+            _ -> set_membership_end(
+                continuation,
+                self.members[self.argument_first_path_member + self.argument_path_member_count - 1].end
+            )
+        }
+    }
+
+    machine set_membership_end(continuation: i32, domain_end: i32) {
+        self.expression_frame_value_ends[self.expression_frame_value_count - 1] = domain_end;
         self.expression_count = self.expression_count + 1;
         transition self.membership_prefix {
             OmegaMembershipPrefix::First -> finish_membership_term(continuation)
@@ -5644,6 +5669,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine finish_membership_term(continuation: i32) {
         self.membership_domain_active = 0;
+    self.membership_domain_application = -1;
+    self.membership_domain_end = 0;
         transition continuation {
             0 -> membership_expression_tail()
             1 -> primary_expression_end_at_view_end()
@@ -14147,7 +14174,13 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             OmegaApplicationOwner::Reach{index} -> reach_application(index, trial.type_root, trial.type_end)
             OmegaApplicationOwner::DomainDeclaration -> declared_application(trial.type_root)
             OmegaApplicationOwner::CastDomain -> cast_domain_application_done(trial.type_root, trial.type_end)
+            OmegaApplicationOwner::MembershipDomain -> membership_domain_application_done(trial.type_root, trial.type_end)
         }
+    }
+    machine membership_domain_application_done(root: i32, end: i32) {
+        self.membership_domain_application = root;
+        self.membership_domain_end = end;
+        transition true { true -> membership_domain_tail_token() }
     }
     machine cast_domain_application_done(root: i32, end: i32) {
         self.cast_domain_application = root;
