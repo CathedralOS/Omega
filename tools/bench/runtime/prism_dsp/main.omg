@@ -6,13 +6,13 @@
 // Omega's regression benchmark suite so SIMD library migrations and
 // deprecations are gated against bit-exact checksum parity and zero native
 // throughput regression on both x86-64 and AArch64:
-//   1. CRC-32 4-way CLMUL folding (`u8x16::{clmul_step, bit_xor}`)
-//   2. Adler-32 64B/step dot-product (`u32x4::{udot_u8x16, wrapping_add}`)
+//   1. CRC-32 4-way CLMUL folding (`arch/x86_64::{mm_clmul_fold_si128, mm_xor_si128}`)
+//   2. Adler-32 64B/step dot-product (`arch/aarch64::{vdotq_u32, vaddq_u32}`)
 //   3. PNG Up + branchless RGBA Paeth (`u8x16::wrapping_add`, `i16x8::{widen_u8x4,
 //      abs_diff, min, gt_mask, bit_and, bit_and_not, saturating_narrow_u8x4}`)
 //   4. RGB24->RGBA8 byte-shuffle + planar 3/4-channel deinterleave/interleave
-//      (`u8x16::{shuffle_bytes, bit_or, deinterleave3_u8x16, interleave3_u8x16,
-//      deinterleave4_u8x16, interleave4_u8x16}`)
+//      (`u8x16::{shuffle_bytes, bit_or}`, `arch/aarch64::{vld3q_u8_planar,
+//      vst3q_u8_planar, vld4q_u8_planar, vst4q_u8_planar}`)
 //   5. Video 4x4/8x8 integer transform + transpose (`i16x8`, `i32x4`,
 //      `transpose::transpose4x4_pair`)
 //   6. Audio 4-accumulator polyphase FIR (`f32x4::{fma, add, sub, mul}`)
@@ -22,6 +22,8 @@ use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/float/float.omg as flt;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {system}/arch/aarch64.omg as aarch64;
+use {system}/arch/x86_64.omg as x86_64;
 use {system}/arguments.omg as args_svc;
 use {system}/console.omg as console;
 use {system}/simd/f32x4.omg as f32x4;
@@ -29,7 +31,6 @@ use {system}/simd/i16x8.omg as i16x8;
 use {system}/simd/i32x4.omg as i32x4;
 use {system}/simd/simd.omg as simd;
 use {system}/simd/transpose.omg as transpose;
-use {system}/simd/u32x4.omg as u32x4;
 use {system}/simd/u8x16.omg as u8x16;
 use {system}/time.omg as time;
 use {system}/time_host.omg as time_host;
@@ -69,6 +70,20 @@ requires buf.length >= 16 && buf.length <= 1024 && off <= buf.length - 16
 terminates? {
     let chunk: @[u8; 16] = @buf[off..(off + 16)] as @[u8; 16];
     |u8x16|::load(chunk)
+}
+
+machine load_m128i_at(buf: @[u8], off: u64) -> |x86_64|::M128i
+requires buf.length >= 16 && buf.length <= 1024 && off <= buf.length - 16
+terminates? {
+    let chunk: @[u8; 16] = @buf[off..(off + 16)] as @[u8; 16];
+    |x86_64|::mm_load_si128(chunk)
+}
+
+machine load_neon_u8x16_at(buf: @[u8], off: u64) -> |aarch64|::Uint8x16
+requires buf.length >= 16 && buf.length <= 1024 && off <= buf.length - 16
+terminates? {
+    let chunk: @[u8; 16] = @buf[off..(off + 16)] as @[u8; 16];
+    |aarch64|::vld1q_u8_array(chunk)
 }
 
 machine store_u8x16_at(buf: @mutable [u8], off: u64, v: @|simd|::Lanes<u8, 16>)
@@ -204,28 +219,28 @@ machine crc32_clmul_pass(st: @mutable PrismState) terminates? {
         0x00u8, 0x70u8, 0x7eu8, 0xcbu8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
         0x00u8, 0x80u8, 0xd8u8, 0xaeu8, 0x01u8, 0x00u8, 0x00u8, 0x00u8
     ];
-    let k64: |simd|::Lanes<u8, 16> = |u8x16|::load(@k64_raw);
-    let k16: |simd|::Lanes<u8, 16> = |u8x16|::load(@k16_raw);
-    let a0: |simd|::Lanes<u8, 16> = |u8x16|::load(@st.crc_acc);
+    let k64: |x86_64|::M128i = |x86_64|::mm_load_si128(@k64_raw);
+    let k16: |x86_64|::M128i = |x86_64|::mm_load_si128(@k16_raw);
+    let a0: |x86_64|::M128i = |x86_64|::mm_load_si128(@st.crc_acc);
     let buf: @[u8] = @st.bytes[..];
-    let b0: |simd|::Lanes<u8, 16> = load_u8x16_at(buf, 0);
-    let b1: |simd|::Lanes<u8, 16> = load_u8x16_at(buf, 16);
-    let b2: |simd|::Lanes<u8, 16> = load_u8x16_at(buf, 32);
-    let b3: |simd|::Lanes<u8, 16> = load_u8x16_at(buf, 48);
-    let x0: |simd|::Lanes<u8, 16> = |u8x16|::bit_xor(@a0, @b0);
-    let final_acc: |simd|::Lanes<u8, 16> = fold_loop(buf, 64, x0, b1, b2, b3, @k64, @k16);
-    |u8x16|::store(@mutable st.crc_acc, @final_acc);
+    let b0: |x86_64|::M128i = load_m128i_at(buf, 0);
+    let b1: |x86_64|::M128i = load_m128i_at(buf, 16);
+    let b2: |x86_64|::M128i = load_m128i_at(buf, 32);
+    let b3: |x86_64|::M128i = load_m128i_at(buf, 48);
+    let x0: |x86_64|::M128i = |x86_64|::mm_xor_si128(@a0, @b0);
+    let final_acc: |x86_64|::M128i = fold_loop(buf, 64, x0, b1, b2, b3, @k64, @k16);
+    |x86_64|::mm_store_si128(@mutable st.crc_acc, @final_acc);
 
     machine fold_loop(
         buf: @[u8],
         off: u64,
-        v0: |simd|::Lanes<u8, 16>,
-        v1: |simd|::Lanes<u8, 16>,
-        v2: |simd|::Lanes<u8, 16>,
-        v3: |simd|::Lanes<u8, 16>,
-        k64: @|simd|::Lanes<u8, 16>,
-        k16: @|simd|::Lanes<u8, 16>
-    ) -> |simd|::Lanes<u8, 16>
+        v0: |x86_64|::M128i,
+        v1: |x86_64|::M128i,
+        v2: |x86_64|::M128i,
+        v3: |x86_64|::M128i,
+        k64: @|x86_64|::M128i,
+        k16: @|x86_64|::M128i
+    ) -> |x86_64|::M128i
     requires buf.length == BUF_BYTES && off <= BUF_BYTES terminates? {
         transition off <= BUF_BYTES - 64 {
             true -> step64(buf, off, @v0, @v1, @v2, @v3, k64, k16),
@@ -236,42 +251,42 @@ machine crc32_clmul_pass(st: @mutable PrismState) terminates? {
     machine step64(
         buf: @[u8],
         off: u64,
-        v0: @|simd|::Lanes<u8, 16>,
-        v1: @|simd|::Lanes<u8, 16>,
-        v2: @|simd|::Lanes<u8, 16>,
-        v3: @|simd|::Lanes<u8, 16>,
-        k64: @|simd|::Lanes<u8, 16>,
-        k16: @|simd|::Lanes<u8, 16>
-    ) -> |simd|::Lanes<u8, 16>
+        v0: @|x86_64|::M128i,
+        v1: @|x86_64|::M128i,
+        v2: @|x86_64|::M128i,
+        v3: @|x86_64|::M128i,
+        k64: @|x86_64|::M128i,
+        k16: @|x86_64|::M128i
+    ) -> |x86_64|::M128i
     requires buf.length == BUF_BYTES && off <= BUF_BYTES - 64 terminates? {
-        let m0: |simd|::Lanes<u8, 16> = load_u8x16_at(buf, off);
-        let m1: |simd|::Lanes<u8, 16> = load_u8x16_at(buf, off + 16);
-        let m2: |simd|::Lanes<u8, 16> = load_u8x16_at(buf, off + 32);
-        let m3: |simd|::Lanes<u8, 16> = load_u8x16_at(buf, off + 48);
-        let c0: |simd|::Lanes<u8, 16> = |u8x16|::clmul_step(v0, k64);
-        let c1: |simd|::Lanes<u8, 16> = |u8x16|::clmul_step(v1, k64);
-        let c2: |simd|::Lanes<u8, 16> = |u8x16|::clmul_step(v2, k64);
-        let c3: |simd|::Lanes<u8, 16> = |u8x16|::clmul_step(v3, k64);
-        let n0: |simd|::Lanes<u8, 16> = |u8x16|::bit_xor(@c0, @m0);
-        let n1: |simd|::Lanes<u8, 16> = |u8x16|::bit_xor(@c1, @m1);
-        let n2: |simd|::Lanes<u8, 16> = |u8x16|::bit_xor(@c2, @m2);
-        let n3: |simd|::Lanes<u8, 16> = |u8x16|::bit_xor(@c3, @m3);
+        let m0: |x86_64|::M128i = load_m128i_at(buf, off);
+        let m1: |x86_64|::M128i = load_m128i_at(buf, off + 16);
+        let m2: |x86_64|::M128i = load_m128i_at(buf, off + 32);
+        let m3: |x86_64|::M128i = load_m128i_at(buf, off + 48);
+        let c0: |x86_64|::M128i = |x86_64|::mm_clmul_fold_si128(v0, k64);
+        let c1: |x86_64|::M128i = |x86_64|::mm_clmul_fold_si128(v1, k64);
+        let c2: |x86_64|::M128i = |x86_64|::mm_clmul_fold_si128(v2, k64);
+        let c3: |x86_64|::M128i = |x86_64|::mm_clmul_fold_si128(v3, k64);
+        let n0: |x86_64|::M128i = |x86_64|::mm_xor_si128(@c0, @m0);
+        let n1: |x86_64|::M128i = |x86_64|::mm_xor_si128(@c1, @m1);
+        let n2: |x86_64|::M128i = |x86_64|::mm_xor_si128(@c2, @m2);
+        let n3: |x86_64|::M128i = |x86_64|::mm_xor_si128(@c3, @m3);
         transition { _ -> fold_loop(buf, off + 64, n0, n1, n2, n3, k64, k16) }
     }
 
     machine reduce4(
-        v0: @|simd|::Lanes<u8, 16>,
-        v1: @|simd|::Lanes<u8, 16>,
-        v2: @|simd|::Lanes<u8, 16>,
-        v3: @|simd|::Lanes<u8, 16>,
-        k16: @|simd|::Lanes<u8, 16>
-    ) -> |simd|::Lanes<u8, 16> terminates? {
-        let f0: |simd|::Lanes<u8, 16> = |u8x16|::clmul_step(v0, k16);
-        let y0: |simd|::Lanes<u8, 16> = |u8x16|::bit_xor(@f0, v1);
-        let f1: |simd|::Lanes<u8, 16> = |u8x16|::clmul_step(@y0, k16);
-        let y1: |simd|::Lanes<u8, 16> = |u8x16|::bit_xor(@f1, v2);
-        let f2: |simd|::Lanes<u8, 16> = |u8x16|::clmul_step(@y1, k16);
-        |u8x16|::bit_xor(@f2, v3)
+        v0: @|x86_64|::M128i,
+        v1: @|x86_64|::M128i,
+        v2: @|x86_64|::M128i,
+        v3: @|x86_64|::M128i,
+        k16: @|x86_64|::M128i
+    ) -> |x86_64|::M128i terminates? {
+        let f0: |x86_64|::M128i = |x86_64|::mm_clmul_fold_si128(v0, k16);
+        let y0: |x86_64|::M128i = |x86_64|::mm_xor_si128(@f0, v1);
+        let f1: |x86_64|::M128i = |x86_64|::mm_clmul_fold_si128(@y0, k16);
+        let y1: |x86_64|::M128i = |x86_64|::mm_xor_si128(@f1, v2);
+        let f2: |x86_64|::M128i = |x86_64|::mm_clmul_fold_si128(@y1, k16);
+        |x86_64|::mm_xor_si128(@f2, v3)
     }
 }
 
@@ -282,21 +297,21 @@ machine adler32_udot_pass(st: @mutable PrismState) terminates? {
     let w1_arr: [u8; 16] = [48u8, 47u8, 46u8, 45u8, 44u8, 43u8, 42u8, 41u8, 40u8, 39u8, 38u8, 37u8, 36u8, 35u8, 34u8, 33u8];
     let w2_arr: [u8; 16] = [32u8, 31u8, 30u8, 29u8, 28u8, 27u8, 26u8, 25u8, 24u8, 23u8, 22u8, 21u8, 20u8, 19u8, 18u8, 17u8];
     let w3_arr: [u8; 16] = [16u8, 15u8, 14u8, 13u8, 12u8, 11u8, 10u8, 9u8, 8u8, 7u8, 6u8, 5u8, 4u8, 3u8, 2u8, 1u8];
-    let ones: |simd|::Lanes<u8, 16> = |u8x16|::load(@ones_arr);
-    let w0: |simd|::Lanes<u8, 16> = |u8x16|::load(@w0_arr);
-    let w1: |simd|::Lanes<u8, 16> = |u8x16|::load(@w1_arr);
-    let w2: |simd|::Lanes<u8, 16> = |u8x16|::load(@w2_arr);
-    let w3: |simd|::Lanes<u8, 16> = |u8x16|::load(@w3_arr);
+    let ones: |aarch64|::Uint8x16 = |aarch64|::vld1q_u8_array(@ones_arr);
+    let w0: |aarch64|::Uint8x16 = |aarch64|::vld1q_u8_array(@w0_arr);
+    let w1: |aarch64|::Uint8x16 = |aarch64|::vld1q_u8_array(@w1_arr);
+    let w2: |aarch64|::Uint8x16 = |aarch64|::vld1q_u8_array(@w2_arr);
+    let w3: |aarch64|::Uint8x16 = |aarch64|::vld1q_u8_array(@w3_arr);
     walk(st, 0, @ones, @w0, @w1, @w2, @w3);
 
     machine walk(
         st: @mutable PrismState,
         off: u64,
-        ones: @|simd|::Lanes<u8, 16>,
-        w0: @|simd|::Lanes<u8, 16>,
-        w1: @|simd|::Lanes<u8, 16>,
-        w2: @|simd|::Lanes<u8, 16>,
-        w3: @|simd|::Lanes<u8, 16>
+        ones: @|aarch64|::Uint8x16,
+        w0: @|aarch64|::Uint8x16,
+        w1: @|aarch64|::Uint8x16,
+        w2: @|aarch64|::Uint8x16,
+        w3: @|aarch64|::Uint8x16
     ) requires off <= BUF_BYTES terminates? {
         transition off <= BUF_BYTES - 64 {
             true -> step(st, off, ones, w0, w1, w2, w3),
@@ -307,38 +322,30 @@ machine adler32_udot_pass(st: @mutable PrismState) terminates? {
     machine step(
         st: @mutable PrismState,
         off: u64,
-        ones: @|simd|::Lanes<u8, 16>,
-        w0: @|simd|::Lanes<u8, 16>,
-        w1: @|simd|::Lanes<u8, 16>,
-        w2: @|simd|::Lanes<u8, 16>,
-        w3: @|simd|::Lanes<u8, 16>
+        ones: @|aarch64|::Uint8x16,
+        w0: @|aarch64|::Uint8x16,
+        w1: @|aarch64|::Uint8x16,
+        w2: @|aarch64|::Uint8x16,
+        w3: @|aarch64|::Uint8x16
     ) requires off <= BUF_BYTES - 64 terminates? {
         let buf: @[u8] = @st.bytes[..];
-        let d0: |simd|::Lanes<u8, 16> = load_u8x16_at(buf, off);
-        let d1: |simd|::Lanes<u8, 16> = load_u8x16_at(buf, off + 16);
-        let d2: |simd|::Lanes<u8, 16> = load_u8x16_at(buf, off + 32);
-        let d3: |simd|::Lanes<u8, 16> = load_u8x16_at(buf, off + 48);
-        let vs1: |simd|::Lanes<u32, 4> = |u32x4|::load(@st.adler_s1);
-        let vs2: |simd|::Lanes<u32, 4> = |u32x4|::load(@st.adler_s2);
-        let s0: |simd|::Lanes<u32, 4> = |u32x4|::udot_u8x16(@d0, ones);
-        let s1: |simd|::Lanes<u32, 4> = |u32x4|::udot_u8x16(@d1, ones);
-        let s2: |simd|::Lanes<u32, 4> = |u32x4|::udot_u8x16(@d2, ones);
-        let s3: |simd|::Lanes<u32, 4> = |u32x4|::udot_u8x16(@d3, ones);
-        let s01: |simd|::Lanes<u32, 4> = |u32x4|::wrapping_add(@s0, @s1);
-        let s23: |simd|::Lanes<u32, 4> = |u32x4|::wrapping_add(@s2, @s3);
-        let stot: |simd|::Lanes<u32, 4> = |u32x4|::wrapping_add(@s01, @s23);
-        let next_s1: |simd|::Lanes<u32, 4> = |u32x4|::wrapping_add(@vs1, @stot);
-        let t0: |simd|::Lanes<u32, 4> = |u32x4|::udot_u8x16(@d0, w0);
-        let t1: |simd|::Lanes<u32, 4> = |u32x4|::udot_u8x16(@d1, w1);
-        let t2: |simd|::Lanes<u32, 4> = |u32x4|::udot_u8x16(@d2, w2);
-        let t3: |simd|::Lanes<u32, 4> = |u32x4|::udot_u8x16(@d3, w3);
-        let t01: |simd|::Lanes<u32, 4> = |u32x4|::wrapping_add(@t0, @t1);
-        let t23: |simd|::Lanes<u32, 4> = |u32x4|::wrapping_add(@t2, @t3);
-        let ttot: |simd|::Lanes<u32, 4> = |u32x4|::wrapping_add(@t01, @t23);
-        let next_s2_a: |simd|::Lanes<u32, 4> = |u32x4|::wrapping_add(@vs2, @vs1);
-        let next_s2: |simd|::Lanes<u32, 4> = |u32x4|::wrapping_add(@next_s2_a, @ttot);
-        |u32x4|::store(@mutable st.adler_s1, @next_s1);
-        |u32x4|::store(@mutable st.adler_s2, @next_s2);
+        let d0: |aarch64|::Uint8x16 = load_neon_u8x16_at(buf, off);
+        let d1: |aarch64|::Uint8x16 = load_neon_u8x16_at(buf, off + 16);
+        let d2: |aarch64|::Uint8x16 = load_neon_u8x16_at(buf, off + 32);
+        let d3: |aarch64|::Uint8x16 = load_neon_u8x16_at(buf, off + 48);
+        let vs1: |aarch64|::Uint32x4 = |aarch64|::vld1q_u32_array(@st.adler_s1);
+        let vs2: |aarch64|::Uint32x4 = |aarch64|::vld1q_u32_array(@st.adler_s2);
+        let s1a: |aarch64|::Uint32x4 = |aarch64|::vdotq_u32(@vs1, @d0, ones);
+        let s1b: |aarch64|::Uint32x4 = |aarch64|::vdotq_u32(@s1a, @d1, ones);
+        let s1c: |aarch64|::Uint32x4 = |aarch64|::vdotq_u32(@s1b, @d2, ones);
+        let next_s1: |aarch64|::Uint32x4 = |aarch64|::vdotq_u32(@s1c, @d3, ones);
+        let s2_base: |aarch64|::Uint32x4 = |aarch64|::vaddq_u32(@vs2, @vs1);
+        let s2a: |aarch64|::Uint32x4 = |aarch64|::vdotq_u32(@s2_base, @d0, w0);
+        let s2b: |aarch64|::Uint32x4 = |aarch64|::vdotq_u32(@s2a, @d1, w1);
+        let s2c: |aarch64|::Uint32x4 = |aarch64|::vdotq_u32(@s2b, @d2, w2);
+        let next_s2: |aarch64|::Uint32x4 = |aarch64|::vdotq_u32(@s2c, @d3, w3);
+        |aarch64|::vst1q_u32_array(@mutable st.adler_s1, @next_s1);
+        |aarch64|::vst1q_u32_array(@mutable st.adler_s2, @next_s2);
         transition { _ -> walk(st, off + 64, ones, w0, w1, w2, w3) }
     }
 }
@@ -458,10 +465,10 @@ machine rgb_planar_pass(st: @mutable PrismState) terminates? {
     store_u8x16_at(@mutable st.rgba8[..], 32, @o2);
     store_u8x16_at(@mutable st.rgba8[..], 48, @o3);
 
-    |u8x16|::deinterleave3_u8x16(@st.rgb24, @mutable st.planar48);
-    |u8x16|::interleave3_u8x16(@st.planar48, @mutable st.rgb24);
-    |u8x16|::deinterleave4_u8x16(@st.rgba8, @mutable st.planar64);
-    |u8x16|::interleave4_u8x16(@st.planar64, @mutable st.rgba8);
+    |aarch64|::vld3q_u8_planar(@st.rgb24, @mutable st.planar48);
+    |aarch64|::vst3q_u8_planar(@st.planar48, @mutable st.rgb24);
+    |aarch64|::vld4q_u8_planar(@st.rgba8, @mutable st.planar64);
+    |aarch64|::vst4q_u8_planar(@st.planar64, @mutable st.rgba8);
 }
 
 // Kernel 5: Video 4x4/8x8 integer transform + transpose + i32x4 widening/packing

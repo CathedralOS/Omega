@@ -198,7 +198,15 @@ public machine mm_castsi128_ps(v: @M128i) -> M128 {
     }
 }
 
-// --- Safe checked-slice loads and stores ---
+// --- Safe checked-slice and fixed-array loads and stores ---
+
+public machine mm_load_si128(source: @[u8; 16]) -> M128i {
+    M128i { bytes: $source }
+}
+
+public machine mm_store_si128(destination: @mutable [u8; 16], value: @M128i) {
+    $destination = value.bytes;
+}
 
 public machine mm_loadu_si128(source: @[u8], offset: u64) -> M128i
 requires source.length >= 16u64 && offset <= source.length - 16u64 {

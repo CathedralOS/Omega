@@ -16,12 +16,6 @@ public machine wrapping_add(left: @|simd|::Lanes<u32, 4>, right: @|simd|::Lanes<
     |simd|::Lanes { values: values }
 }
 
-public machine udot_u8x16(left: @|simd|::Lanes<u8, 16>, right: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u32, 4> {
-    mutable values: [u32; 4];
-    asm { vudot values, left.values, right.values }
-    |simd|::Lanes { values: values }
-}
-
 public machine shift_left<const Count: u64>(source: @|simd|::Lanes<u32, 4>) -> |simd|::Lanes<u32, 4>
 requires Count < 32u64 {
     mutable values: [u32; 4];
