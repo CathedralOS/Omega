@@ -2,6 +2,94 @@
 
 use super::*;
 
+/// Dense bitset over topological ranks `0..order.len()` supporting O(1)
+/// insertion/dedup and O(words) `pop_last` without `BTreeSet` node allocations.
+struct PendingRanks {
+    words: Vec<u64>,
+}
+
+impl PendingRanks {
+    fn with_len(len: usize) -> Self {
+        Self {
+            words: vec![0; len.div_ceil(64)],
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, rank: usize) {
+        self.words[rank / 64] |= 1u64 << (rank % 64);
+    }
+
+    #[inline]
+    fn pop_last(&mut self) -> Option<usize> {
+        for word_index in (0..self.words.len()).rev() {
+            let word = self.words[word_index];
+            if word != 0 {
+                let bit = 63 - word.leading_zeros() as usize;
+                self.words[word_index] = word & !(1u64 << bit);
+                return Some(word_index * 64 + bit);
+            }
+        }
+        None
+    }
+}
+
+fn edge_may_have_cleanup_calls(
+    machine: &DescriptorMachine,
+    position: DescriptorPosition,
+    edge: Option<semantic_vocabulary::EdgeId>,
+) -> bool {
+    let Some(edge) = edge else {
+        return false;
+    };
+    let calls = machine.calls_at(position);
+    if calls.is_empty() {
+        return false;
+    }
+    let first = calls.partition_point(|call| {
+        call.owner
+            < DescriptorInvocationOwner::Cleanup {
+                edge,
+                action_ordinal: 0,
+            }
+    });
+    match calls.get(first) {
+        None => false,
+        Some(call) => match call.owner {
+            DescriptorInvocationOwner::Cleanup {
+                edge: owner_edge, ..
+            } => owner_edge == edge,
+            _ => true,
+        },
+    }
+}
+
+/// Returns the single cleanup edge at a normal exit, `Ok(None)` if none exist,
+/// or `Err(())` when more than one distinct cleanup edge is present.
+fn single_exit_cleanup_edge(
+    machine: &DescriptorMachine,
+    position: DescriptorPosition,
+) -> Result<Option<semantic_vocabulary::EdgeId>, ()> {
+    let mut found = None;
+    for call in machine.calls.get(&position).into_iter().flatten().flatten() {
+        if let DescriptorInvocationOwner::Cleanup { edge, .. } = call.owner {
+            if let Some(previous) = found {
+                if previous != edge {
+                    return Err(());
+                }
+            } else {
+                found = Some(edge);
+            }
+        }
+    }
+    Ok(found)
+}
+
+#[inline]
+fn edge_is_passthrough(edge: &descriptor_lifetimes::DescriptorFlowEdge) -> bool {
+    edge.parameters.is_empty() && edge.definitions.is_empty() && edge.bindings.is_empty()
+}
+
 impl<'a> Replay<'a> {
     pub(crate) fn states(&mut self, identity: MachineId, depth: usize) -> Option<Arc<States>> {
         if let Some(cached) = self.snapshots.get(&identity) {
@@ -52,11 +140,9 @@ impl<'a> Replay<'a> {
             "descriptor case graph or invocation owners are incomplete",
         );
         let order = self.validate_graph_cached(machine)?;
-        let normal_exit_positions = machine
-            .normal_exits
-            .iter()
-            .copied()
-            .collect::<BTreeSet<_>>();
+        let mut normal_exit_positions = machine.normal_exits.clone();
+        normal_exit_positions.sort_unstable();
+        normal_exit_positions.dedup();
         for (position, calls) in &machine.calls {
             *failure = incomplete(
                 Some(*position),
@@ -66,12 +152,7 @@ impl<'a> Replay<'a> {
                 continue;
             };
             let step = machine.flow.get(position)?;
-            let normal_exit = normal_exit_positions.contains(position);
-            let edges = step
-                .successors
-                .iter()
-                .filter_map(|edge| edge.edge)
-                .collect::<BTreeSet<_>>();
+            let normal_exit = normal_exit_positions.binary_search(position).is_ok();
             if calls.windows(2).any(|pair| pair[0].owner >= pair[1].owner) {
                 return None;
             }
@@ -96,7 +177,7 @@ impl<'a> Replay<'a> {
                             return None;
                         }
                         exit_edge = Some(edge);
-                    } else if !edges.contains(&edge) {
+                    } else if !step.successors.iter().any(|succ| succ.edge == Some(edge)) {
                         return None;
                     }
                 }
@@ -123,7 +204,8 @@ impl<'a> Replay<'a> {
             .enumerate()
             .map(|(rank, point)| (point, rank))
             .collect();
-        let mut pending = BTreeSet::from([ranks[&machine.entry]]);
+        let mut pending = PendingRanks::with_len(order.len());
+        pending.insert(ranks[&machine.entry]);
         let mut visits = 0usize;
         while let Some(rank) = pending.pop_last() {
             let position = order[rank];
@@ -269,38 +351,33 @@ impl<'a> Replay<'a> {
             {
                 return None;
             }
-            if normal_exit_positions.contains(&position) {
-                let calls = machine
-                    .calls
-                    .get(&position)
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .filter_map(|call| match call.owner {
-                        DescriptorInvocationOwner::Cleanup { edge, .. } => Some(edge),
-                        _ => None,
-                    })
-                    .collect::<BTreeSet<_>>();
-                if calls.len() > 1 {
+            if normal_exit_positions.binary_search(&position).is_ok() {
+                let Ok(exit_edge) = single_exit_cleanup_edge(machine, position) else {
                     return None;
-                }
+                };
                 *failure = incomplete(
                     Some(position),
                     "descriptor normal-exit cleanup state cannot be reconstructed",
                 );
-                let completed = self.apply_cleanup_calls(
-                    machine,
-                    position,
-                    calls.first().copied(),
-                    after.clone(),
-                    &states,
-                    None,
-                    depth,
-                    &case_storage,
-                    &mut invocation_states,
-                )?;
+                let completed = if edge_may_have_cleanup_calls(machine, position, exit_edge) {
+                    self.apply_cleanup_calls(
+                        machine,
+                        position,
+                        exit_edge,
+                        after.clone(),
+                        &states,
+                        None,
+                        depth,
+                        &case_storage,
+                        &mut invocation_states,
+                    )?
+                } else {
+                    after.clone()
+                };
                 normal_exits.insert(position, completed);
             }
+            let successor_count = step.successors.len();
+            let mut remaining_after = Some(after);
             for (ordinal, edge) in step.successors.iter().enumerate() {
                 *failure = incomplete(
                     Some(position),
@@ -330,7 +407,16 @@ impl<'a> Replay<'a> {
                 {
                     continue;
                 }
-                let mut selected = after.clone();
+                let mut selected = if ordinal + 1 == successor_count {
+                    remaining_after
+                        .take()
+                        .expect("last successor takes remaining post-step state")
+                } else {
+                    remaining_after
+                        .as_ref()
+                        .expect("non-last successor borrows post-step state")
+                        .clone()
+                };
                 if let Some((predicate, truth)) = machine
                     .case_successors
                     .get(&position)
@@ -352,22 +438,43 @@ impl<'a> Replay<'a> {
                     Some(position),
                     "descriptor successor cleanup state cannot be reconstructed",
                 );
-                let completed = self.apply_cleanup_calls(
-                    machine,
-                    position,
-                    edge.edge,
-                    selected.clone(),
-                    &states,
-                    None,
-                    depth,
-                    &case_storage,
-                    &mut invocation_states,
-                )?;
-                *failure = incomplete(
-                    Some(position),
-                    "descriptor successor binding cannot be reconstructed",
-                );
-                let carried = {
+                let has_cleanups = edge_may_have_cleanup_calls(machine, position, edge.edge);
+                let carried = if edge_is_passthrough(edge) {
+                    if has_cleanups {
+                        self.apply_cleanup_calls(
+                            machine,
+                            position,
+                            edge.edge,
+                            selected,
+                            &states,
+                            None,
+                            depth,
+                            &case_storage,
+                            &mut invocation_states,
+                        )?
+                    } else {
+                        selected
+                    }
+                } else {
+                    let completed = if has_cleanups {
+                        self.apply_cleanup_calls(
+                            machine,
+                            position,
+                            edge.edge,
+                            selected.clone(),
+                            &states,
+                            None,
+                            depth,
+                            &case_storage,
+                            &mut invocation_states,
+                        )?
+                    } else {
+                        selected.clone()
+                    };
+                    *failure = incomplete(
+                        Some(position),
+                        "descriptor successor binding cannot be reconstructed",
+                    );
                     let reads = DescriptorReadDepth::at(machine, &selected, Some(&states));
                     self.transfer_edge(machine, &selected, &completed, edge, &case_storage, &reads)?
                 };
@@ -434,7 +541,7 @@ impl<'a> Replay<'a> {
         pruned_edges: BTreeMap<(DescriptorPosition, usize), State>,
         depth: usize,
         case_storage: &super::super::case_flow::Storage,
-        normal_exit_positions: &BTreeSet<DescriptorPosition>,
+        normal_exit_positions: &[DescriptorPosition],
         arrivals: &mut States,
         invocation_states: &mut InvocationStates,
     ) -> States {
@@ -442,7 +549,7 @@ impl<'a> Replay<'a> {
             return States::new();
         }
         let mut pruned = States::new();
-        let mut pending = BTreeSet::new();
+        let mut pending = PendingRanks::with_len(order.len());
         for ((position, ordinal), mut selected) in pruned_edges {
             let Some(step) = machine.flow.get(&position) else {
                 continue;
@@ -462,20 +569,45 @@ impl<'a> Replay<'a> {
             {
                 continue;
             }
-            let Some(completed) = self.apply_cleanup_calls(
-                machine,
-                position,
-                edge.edge,
-                selected.clone(),
-                reachable,
-                Some(&pruned),
-                depth,
-                case_storage,
-                invocation_states,
-            ) else {
-                continue;
-            };
-            let carried = {
+            let has_cleanups = edge_may_have_cleanup_calls(machine, position, edge.edge);
+            let carried = if edge_is_passthrough(edge) {
+                if has_cleanups {
+                    let Some(completed) = self.apply_cleanup_calls(
+                        machine,
+                        position,
+                        edge.edge,
+                        selected,
+                        reachable,
+                        Some(&pruned),
+                        depth,
+                        case_storage,
+                        invocation_states,
+                    ) else {
+                        continue;
+                    };
+                    completed
+                } else {
+                    selected
+                }
+            } else {
+                let completed = if has_cleanups {
+                    let Some(completed) = self.apply_cleanup_calls(
+                        machine,
+                        position,
+                        edge.edge,
+                        selected.clone(),
+                        reachable,
+                        Some(&pruned),
+                        depth,
+                        case_storage,
+                        invocation_states,
+                    ) else {
+                        continue;
+                    };
+                    completed
+                } else {
+                    selected.clone()
+                };
                 let reads =
                     DescriptorReadDepth::at_with_fallback(machine, &selected, reachable, &pruned);
                 let Some(carried) =
@@ -618,38 +750,39 @@ impl<'a> Replay<'a> {
             }) {
                 arrivals.insert(position, after.clone());
             }
-            if normal_exit_positions.contains(&position) {
-                let calls = machine
-                    .calls
-                    .get(&position)
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .filter_map(|call| match call.owner {
-                        DescriptorInvocationOwner::Cleanup { edge, .. } => Some(edge),
-                        _ => None,
-                    })
-                    .collect::<BTreeSet<_>>();
-                if calls.len() <= 1 {
-                    let _ = self.apply_cleanup_calls(
-                        machine,
-                        position,
-                        calls.first().copied(),
-                        after.clone(),
-                        reachable,
-                        Some(&pruned),
-                        depth,
-                        case_storage,
-                        invocation_states,
-                    );
-                }
+            if normal_exit_positions.binary_search(&position).is_ok()
+                && let Ok(exit_edge) = single_exit_cleanup_edge(machine, position)
+                && edge_may_have_cleanup_calls(machine, position, exit_edge)
+            {
+                let _ = self.apply_cleanup_calls(
+                    machine,
+                    position,
+                    exit_edge,
+                    after.clone(),
+                    reachable,
+                    Some(&pruned),
+                    depth,
+                    case_storage,
+                    invocation_states,
+                );
             }
+            let successor_count = step.successors.len();
+            let mut remaining_after = Some(after);
             for (ordinal, edge) in step.successors.iter().enumerate() {
                 if reachable.contains_key(&edge.target) || !machine.flow.contains_key(&edge.target)
                 {
                     continue;
                 }
-                let mut selected = after.clone();
+                let mut selected = if ordinal + 1 == successor_count {
+                    remaining_after
+                        .take()
+                        .expect("last successor takes remaining post-step state")
+                } else {
+                    remaining_after
+                        .as_ref()
+                        .expect("non-last successor borrows post-step state")
+                        .clone()
+                };
                 if let Some((predicate, truth)) = machine
                     .case_successors
                     .get(&position)
@@ -679,20 +812,45 @@ impl<'a> Replay<'a> {
                         None => continue,
                     }
                 }
-                let Some(completed) = self.apply_cleanup_calls(
-                    machine,
-                    position,
-                    edge.edge,
-                    selected.clone(),
-                    reachable,
-                    Some(&pruned),
-                    depth,
-                    case_storage,
-                    invocation_states,
-                ) else {
-                    continue;
-                };
-                let carried = {
+                let has_cleanups = edge_may_have_cleanup_calls(machine, position, edge.edge);
+                let carried = if edge_is_passthrough(edge) {
+                    if has_cleanups {
+                        let Some(completed) = self.apply_cleanup_calls(
+                            machine,
+                            position,
+                            edge.edge,
+                            selected,
+                            reachable,
+                            Some(&pruned),
+                            depth,
+                            case_storage,
+                            invocation_states,
+                        ) else {
+                            continue;
+                        };
+                        completed
+                    } else {
+                        selected
+                    }
+                } else {
+                    let completed = if has_cleanups {
+                        let Some(completed) = self.apply_cleanup_calls(
+                            machine,
+                            position,
+                            edge.edge,
+                            selected.clone(),
+                            reachable,
+                            Some(&pruned),
+                            depth,
+                            case_storage,
+                            invocation_states,
+                        ) else {
+                            continue;
+                        };
+                        completed
+                    } else {
+                        selected.clone()
+                    };
                     let reads = DescriptorReadDepth::at_with_fallback(
                         machine, &selected, reachable, &pruned,
                     );
