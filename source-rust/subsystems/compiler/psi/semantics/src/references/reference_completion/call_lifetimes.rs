@@ -48,6 +48,26 @@ impl RetainedCallLoan {
             None,
         )
     }
+
+    /// Indexed equivalent of [`Self::upgraded_view_descriptor`].
+    pub fn upgraded_view_descriptor_indexed(
+        &self,
+        type_index: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+        machine: &terminal_psi::TerminalMachine,
+        argument: &terminal_psi::StructuralArgument,
+    ) -> Option<crate::descriptor_lifetimes::DescriptorLocation> {
+        if !self.upgraded_mutability {
+            return None;
+        }
+        let ty = machine.structural_place_type(argument.place)?;
+        if !crate::runtime_structural_path_tip(type_index, ty, &self.path)?
+            .shape
+            .is_view_descriptor()
+        {
+            return None;
+        }
+        type_index.descriptor_location(argument.place, ty, &self.path, None)
+    }
 }
 
 /// The exact retained region for a bound source beneath `argument`.
@@ -154,6 +174,7 @@ fn indexed_descriptor_lifetime(
 #[allow(clippy::too_many_arguments)]
 fn retain_provider_inputs(
     module: &terminal_psi::TerminalModule,
+    type_index: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     result: &terminal_psi::StructuralOperationResult,
     parameters: &[terminal_psi::StructuralParameterDeclaration],
     arguments: &[terminal_psi::StructuralArgument],
@@ -172,12 +193,9 @@ fn retain_provider_inputs(
             result.structural_type,
             &mut Vec::new(),
             &mut |path, containing_type, slot| {
-                let declared = crate::descriptor_lifetimes::descriptor_location_type(
-                    &module.types.structural_types,
-                    containing_type,
-                    &slot.path,
-                )
-                .and_then(|ty| module.structural_type(ty));
+                let declared = type_index
+                    .descriptor_location_type(containing_type, &slot.path)
+                    .and_then(|ty| type_index.find(ty));
                 if !declared.is_some_and(|row| {
                     row.shape.is_borrowed_descriptor() || row.has_erased_lifetimes
                 }) && borrowed_descriptor_shape(module, containing_type, &slot.path).is_none()
@@ -207,7 +225,7 @@ fn retain_provider_inputs(
                     return Err("returned provider dependency crosses its own call formation");
                 }
                 retain_result_dependencies(
-                    module, parameters, arguments, pending, &lifetime, retained,
+                    type_index, parameters, arguments, pending, &lifetime, retained,
                 )?;
                 Ok::<(), &'static str>(())
             },
@@ -217,7 +235,7 @@ fn retain_provider_inputs(
 }
 
 fn retain_result_dependencies(
-    module: &terminal_psi::TerminalModule,
+    type_index: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     parameters: &[terminal_psi::StructuralParameterDeclaration],
     arguments: &[terminal_psi::StructuralArgument],
     mut pending: Vec<&crate::descriptor_results::DescriptorStoredOrigin>,
@@ -281,20 +299,15 @@ fn retain_result_dependencies(
             // the call did not form a new loan of its storage.
             continue;
         }
-        let formal_type = module
-            .structural_type(formal.structural_type)
+        let formal_type = type_index
+            .find(formal.structural_type)
             .ok_or("returned value dependency has no typed input formal")?;
         if formal_type.shape.is_view_descriptor() {
             // The view carries its original payload loan through
             // descriptor flow; this is not a loan of its storage.
             continue;
         }
-        if stored
-            && !crate::descriptor_results::is_descriptor(
-                module.types.structural_types.iter(),
-                formal.structural_type,
-            )
-        {
+        if stored && !type_index.is_descriptor(formal.structural_type) {
             // A reference held inside an input retains its own
             // original loan through descriptor flow, not a new
             // borrow of the enclosing record's storage.
@@ -403,6 +416,37 @@ fn parameter_accepts_stored_references(
     }
 }
 
+fn parameter_accepts_stored_references_indexed(
+    type_index: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    parameter: &terminal_psi::StructuralParameterDeclaration,
+) -> bool {
+    let mutable_root = matches!(
+        parameter.access,
+        terminal_psi::exclusive_borrow_pair_pattern!()
+    );
+    let Some(decl) = type_index.find(parameter.structural_type) else {
+        return false;
+    };
+    match decl.shape {
+        StructuralTypeShape::ByteSequence(_) => false,
+        StructuralTypeShape::ElementView {
+            element,
+            access: Some(terminal_psi::exclusive_borrow_pair_pattern!()),
+        } => type_index.has_borrowed_storage(element),
+        StructuralTypeShape::ElementView {
+            element,
+            access: None,
+        } => mutable_root && type_index.has_borrowed_storage(element),
+        StructuralTypeShape::ElementView { .. } => false,
+        StructuralTypeShape::Reference {
+            referent,
+            access: terminal_psi::exclusive_borrow_pair_pattern!(),
+        } => type_index.has_borrowed_storage(referent),
+        StructuralTypeShape::Reference { .. } => false,
+        _ => mutable_root && type_index.has_borrowed_storage(parameter.structural_type),
+    }
+}
+
 /// Whether `machine` accepts a writable parameter that can store a reference
 /// or view descriptor into caller-owned storage across return.
 pub fn callee_may_store_references(
@@ -413,6 +457,16 @@ pub fn callee_may_store_references(
         .structural_parameters
         .iter()
         .any(|parameter| parameter_accepts_stored_references(module, parameter))
+}
+
+fn callee_may_store_references_indexed(
+    type_index: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    machine: &terminal_psi::TerminalMachine,
+) -> bool {
+    machine
+        .structural_parameters
+        .iter()
+        .any(|parameter| parameter_accepts_stored_references_indexed(type_index, parameter))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -474,6 +528,7 @@ fn retain_stored_effect_loans(
         let destinations = analysis
             .call_stored_effect_destinations(caller.id, at, operation.id, effect)
             .ok_or_else(|| refuse("stored reference effect has no exact caller destination"))?;
+        let type_index = analysis.type_index();
         for destination in &destinations {
             let lifetime = indexed_descriptor_lifetime(&flow, at, destination, index);
             if lifetime.live.contains(&at) {
@@ -497,7 +552,7 @@ fn retain_stored_effect_loans(
                     } => {
                         let formal = parameters
                             .get(*position)
-                            .and_then(|formal| module.structural_type(formal.structural_type))
+                            .and_then(|formal| type_index.find(formal.structural_type))
                             .ok_or_else(|| refuse("stored reference input has no typed formal"))?;
                         let argument = arguments.get(*position).ok_or_else(|| {
                             refuse("stored reference input has no actual argument")
@@ -540,7 +595,7 @@ fn retain_stored_effect_loans(
                         }
                         let formal = parameters
                             .get(*position)
-                            .and_then(|formal| module.structural_type(formal.structural_type))
+                            .and_then(|formal| type_index.find(formal.structural_type))
                             .ok_or_else(|| refuse("stored view input has no typed formal"))?;
                         let argument = arguments
                             .get(*position)
@@ -570,7 +625,7 @@ fn retain_stored_effect_loans(
                         }
                         let formal = parameters
                             .get(*position)
-                            .and_then(|formal| module.structural_type(formal.structural_type))
+                            .and_then(|formal| type_index.find(formal.structural_type))
                             .ok_or_else(|| refuse("stored view input has no typed formal"))?;
                         let argument = arguments
                             .get(*position)
@@ -600,7 +655,7 @@ fn retain_stored_effect_loans(
                             .collect();
                         if !dependencies.is_empty() {
                             retain_result_dependencies(
-                                module,
+                                type_index,
                                 parameters,
                                 arguments,
                                 dependencies,
@@ -618,7 +673,7 @@ fn retain_stored_effect_loans(
                             .collect();
                         if !dependencies.is_empty() {
                             retain_result_dependencies(
-                                module,
+                                type_index,
                                 parameters,
                                 arguments,
                                 dependencies,
@@ -630,7 +685,7 @@ fn retain_stored_effect_loans(
                     }
                     DescriptorStoredOrigin::OwnerBacking(query) => {
                         retain_result_dependencies(
-                            module,
+                            type_index,
                             parameters,
                             arguments,
                             vec![&query.owner],
@@ -667,7 +722,7 @@ fn reference_call_lifetimes_with_index(
     use super::super::reference_origins::{
         ReferenceCallContract, ReferenceCallOrigin, bind_reference_call_results,
     };
-    use crate::descriptor_lifetimes::{DescriptorLocation, descriptor_location, descriptor_path};
+    use crate::descriptor_lifetimes::DescriptorLocation;
 
     let invocation = operation.declared_invocation();
     let runtime = operation.kind.callable_invocation();
@@ -675,15 +730,17 @@ fn reference_call_lifetimes_with_index(
         return Ok(Vec::new());
     }
     let borrowed_result = operation.result.as_structural().filter(|result| {
-        terminal_psi::structural_type_has_borrowed_storage_by(
-            |id| module.structural_type(id),
-            result.structural_type,
-        )
+        analysis
+            .type_index()
+            .has_borrowed_storage(result.structural_type)
     });
     let stored_effect_callee = invocation.and_then(|call| match call.callee {
-        terminal_psi::TargetMachineCallable::Machine(callee) => module
-            .machine(callee)
-            .filter(|body| !body.blocks.is_empty() && callee_may_store_references(module, body)),
+        terminal_psi::TargetMachineCallable::Machine(callee) => {
+            module.machine(callee).filter(|body| {
+                !body.blocks.is_empty()
+                    && callee_may_store_references_indexed(analysis.type_index(), body)
+            })
+        }
         terminal_psi::TargetMachineCallable::Boundary(_) => None,
     });
     if borrowed_result.is_none() && stored_effect_callee.is_none() {
@@ -746,10 +803,9 @@ fn reference_call_lifetimes_with_index(
         }
         return Ok(retained);
     };
-    let has_reference_contents = terminal_psi::structural_type_contains_reference_by(
-        |id| module.structural_type(id),
-        result.structural_type,
-    );
+    let has_reference_contents = analysis
+        .type_index()
+        .contains_reference(result.structural_type);
     let result_inventory = crate::reference_inventory(
         module.types.structural_types.iter(),
         result.structural_type,
@@ -1011,6 +1067,7 @@ fn reference_call_lifetimes_with_index(
             .cloned()
             .ok_or_else(|| refuse("activation result has no checked return slots"))?,
     };
+    let type_index = analysis.type_index();
     let compute_lifetime =
         |descriptor: &DescriptorLocation| indexed_descriptor_lifetime(&flow, at, descriptor, index);
     for (mapping_index, binding) in bindings.into_iter().enumerate() {
@@ -1054,14 +1111,9 @@ fn reference_call_lifetimes_with_index(
                 "returned reference binding differs from its exact source ordinals",
             ));
         }
-        let descriptor = descriptor_location(
-            &module.types.structural_types,
-            result.place,
-            result.structural_type,
-            &binding.path,
-            None,
-        )
-        .ok_or_else(|| refuse("returned reference has no exact result descriptor path"))?;
+        let descriptor = type_index
+            .descriptor_location(result.place, result.structural_type, &binding.path, None)
+            .ok_or_else(|| refuse("returned reference has no exact result descriptor path"))?;
         let alternatives = binding.sources.len();
         let input_choice = alternatives > 1
             && binding.sources.iter().all(|source| {
@@ -1104,27 +1156,18 @@ fn reference_call_lifetimes_with_index(
                 && caller
                     .structural_place_type(source.place)
                     .is_some_and(|root| {
-                        crate::runtime_structural_path_tip(
-                            module.types.structural_types.iter(),
-                            root,
-                            &source.path,
-                        )
-                        .and_then(|tip| {
-                            super::super::reference_origins::reference_origin_type(
-                                module.types.structural_types.iter(),
-                                tip.id,
-                                &bound.suffix[..bound.suffix.len() - 1],
-                            )
-                        })
-                        .and_then(|carrier| {
-                            crate::structural_declaration(
-                                module.types.structural_types.iter(),
-                                carrier,
-                            )
-                        })
-                        .is_some_and(|row| {
-                            matches!(row.shape, StructuralTypeShape::Reference { .. })
-                        })
+                        crate::runtime_structural_path_tip(type_index, root, &source.path)
+                            .and_then(|tip| {
+                                super::super::reference_origins::reference_origin_type(
+                                    module.types.structural_types.iter(),
+                                    tip.id,
+                                    &bound.suffix[..bound.suffix.len() - 1],
+                                )
+                            })
+                            .and_then(|carrier| type_index.unique(carrier))
+                            .is_some_and(|row| {
+                                matches!(row.shape, StructuralTypeShape::Reference { .. })
+                            })
                     });
             if transfers_existing || (!upgraded_mutability && transfers_element_reference) {
                 // The existing descriptor flow transports that input
@@ -1208,7 +1251,7 @@ fn reference_call_lifetimes_with_index(
                 return Err(refuse("returned contents cross their own call formation"));
             }
             retain_result_dependencies(
-                module,
+                type_index,
                 parameters,
                 arguments,
                 dependencies,
@@ -1223,7 +1266,8 @@ fn reference_call_lifetimes_with_index(
             result.structural_type,
             &mut Vec::new(),
             &mut |path, containing_type, slot| {
-                descriptor_path(&module.types.structural_types, containing_type, &slot.path)
+                type_index
+                    .descriptor_path(containing_type, &slot.path)
                     .ok_or_else(|| refuse("returned view slot has no typed result leaf"))?;
                 let Some(result_shape) = borrowed_descriptor_shape(module, containing_type, &slot.path) else {
                     return Ok(());
@@ -1248,7 +1292,7 @@ fn reference_call_lifetimes_with_index(
                         let formal = &parameters[position];
                         let mut input_path = Vec::new();
                         for step in path {
-                            if crate::runtime_structural_path_tip(module.types.structural_types.iter(), formal.structural_type, &input_path)
+                            if crate::runtime_structural_path_tip(type_index, formal.structural_type, &input_path)
                                 .is_some_and(|row| row.shape.is_view_descriptor())
                             {
                                 break;
@@ -1277,7 +1321,7 @@ fn reference_call_lifetimes_with_index(
                     // the original one, not the argument's storage.
                     let formal = parameters
                         .get(*position)
-                        .and_then(|formal| module.structural_type(formal.structural_type))
+                        .and_then(|formal| type_index.find(formal.structural_type))
                         .ok_or_else(|| refuse("returned view input has no typed formal"))?;
                     if is_view(&formal.shape)
                         || projection
@@ -1314,6 +1358,7 @@ fn reference_call_lifetimes_with_index(
     }
     retain_provider_inputs(
         module,
+        type_index,
         result,
         parameters,
         arguments,

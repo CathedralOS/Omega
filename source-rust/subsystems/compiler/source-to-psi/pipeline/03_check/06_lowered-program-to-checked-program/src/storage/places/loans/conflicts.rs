@@ -647,7 +647,9 @@ impl<'a> super::super::Storage<'a> {
         })?;
         let position = (block, crate::position(before, self.machine)?);
         for leaf in inventory.slots {
-            let path = descriptor_path(self.types, cleanup.structural_type, &leaf.path)
+            let path = self
+                .type_index
+                .descriptor_path(cleanup.structural_type, &leaf.path)
                 .ok_or_else(|| self.foreign(concerns, "cleanup reference access is untyped"))?;
             let mut actual = cleanup.subject.path.clone();
             actual.extend(path);
@@ -752,7 +754,7 @@ impl<'a> super::super::Storage<'a> {
                 self.shape(place, Construct::Machine)?,
                 super::super::Shape::View
             ) || matches!(self.shape(place, Construct::Machine)?, super::super::Shape::Typed(ty)
-                if terminal_semantics::descriptor_results::is_descriptor(self.types.iter(), ty));
+                if self.type_index.is_descriptor(ty));
             if is_view_descriptor {
                 candidates_places.push(place.clone());
             }
@@ -932,7 +934,6 @@ impl<'a> super::super::Storage<'a> {
         concerns: Construct,
     ) -> Checked<terminal_semantics::descriptor_results::DescriptorContentsQuery> {
         use terminal_psi::StructuralTypeShape;
-        use terminal_semantics::descriptor_lifetimes::descriptor_location_type;
         use terminal_semantics::descriptor_results::{
             DescriptorContentsQuery, DescriptorContentsStep,
         };
@@ -945,7 +946,9 @@ impl<'a> super::super::Storage<'a> {
             match segment {
                 DescriptorPathSegment::RuntimeIndex { .. } => {
                     if !static_segments.is_empty() {
-                        tip = descriptor_location_type(self.types, tip, &static_segments)
+                        tip = self
+                            .type_index
+                            .descriptor_location_type(tip, &static_segments)
                             .ok_or_else(|| {
                                 self.foreign(
                                     concerns,

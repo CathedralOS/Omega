@@ -182,14 +182,11 @@ impl<'a> super::super::Storage<'a> {
                 DescriptorContentsStep::Element { .. } => None,
             })
             .collect::<Vec<_>>();
-        terminal_semantics::descriptor_lifetimes::descriptor_location_type(
-            self.types,
-            structural_type,
-            &slot,
-        )
-        .and_then(|slot| self.declaration(slot, Construct::Machine).ok())
-        .is_some_and(|slot| slot.shape.is_view_descriptor())
-        .then_some((descriptor.root, slot))
+        self.type_index
+            .descriptor_location_type(structural_type, &slot)
+            .and_then(|slot| self.declaration(slot, Construct::Machine).ok())
+            .is_some_and(|slot| slot.shape.is_view_descriptor())
+            .then_some((descriptor.root, slot))
     }
 
     /// A write-only argument of a call replaces its holder for the call
@@ -276,7 +273,7 @@ impl<'a> super::super::Storage<'a> {
         let shape = self.shape(raw, concerns)?;
         let is_view = matches!(shape, super::super::Shape::View)
             || matches!(shape, super::super::Shape::Typed(ty)
-                if terminal_semantics::descriptor_results::is_descriptor(self.types.iter(), ty));
+                if self.type_index.is_descriptor(ty));
         if matches!(resource, BorrowedResource::Storage) || !is_view {
             if let Some(position) = element {
                 let prefix = super::super::Lineage {
@@ -1109,7 +1106,7 @@ impl<'a> super::super::Storage<'a> {
                 }
                 let source_access = access;
                 let resource = if narrower
-                    .upgraded_view_descriptor(module, self.lowered, argument)
+                    .upgraded_view_descriptor_indexed(self.type_index, self.lowered, argument)
                     .is_some()
                 {
                     BorrowedResource::ViewPayload

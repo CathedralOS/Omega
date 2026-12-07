@@ -143,7 +143,7 @@ impl<'a> Storage<'a> {
                 let mut path = path.clone();
                 let root = self.root_type(*source, Construct::Operation(operation.id))?;
                 let declaration = terminal_semantics::projected_field_declaration(
-                    self.types.iter(),
+                    self.type_index,
                     root,
                     &path,
                     *field,

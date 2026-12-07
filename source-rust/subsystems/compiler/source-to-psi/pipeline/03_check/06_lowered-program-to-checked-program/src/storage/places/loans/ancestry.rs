@@ -566,7 +566,11 @@ impl<'a> super::super::Storage<'a> {
             .filter(|parameter| parameter.access != StructuralAccess::Owned)
             .filter(|parameter| {
                 terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage
-                    .borrows_inline_storage(self.types, parameter.place, parameter.structural_type)
+                    .borrows_inline_storage_indexed(
+                        self.type_index,
+                        parameter.place,
+                        parameter.structural_type,
+                    )
             })
             .map(|parameter| parameter.place)
             .collect();
@@ -636,7 +640,6 @@ impl<'a> super::super::Storage<'a> {
         prove_index: &mut dyn IndexOracle,
     ) -> Checked<()> {
         use terminal_psi::OperationKind;
-        use terminal_semantics::descriptor_lifetimes::descriptor_location;
 
         for block in &self.lowered.blocks {
             let mut before = ProgramPoint::BlockEntry(block.id);
@@ -675,8 +678,7 @@ impl<'a> super::super::Storage<'a> {
                             continue;
                         };
                         let root_type = self.root_type(*destination, concerns)?;
-                        let Some(raw_dest) = descriptor_location(
-                            self.types,
+                        let Some(raw_dest) = self.type_index.descriptor_location(
                             *destination,
                             root_type,
                             &resolved_path,
@@ -752,8 +754,7 @@ impl<'a> super::super::Storage<'a> {
                         };
                         let dest_root_type = self.root_type(*destination, concerns)?;
                         let src_root_type = self.root_type(value.place, concerns)?;
-                        let Some(raw_dest) = descriptor_location(
-                            self.types,
+                        let Some(raw_dest) = self.type_index.descriptor_location(
                             *destination,
                             dest_root_type,
                             &resolved_dest_path,
@@ -761,8 +762,7 @@ impl<'a> super::super::Storage<'a> {
                         ) else {
                             continue;
                         };
-                        let Some(raw_src) = descriptor_location(
-                            self.types,
+                        let Some(raw_src) = self.type_index.descriptor_location(
                             value.place,
                             src_root_type,
                             &resolved_src_path,
@@ -902,18 +902,15 @@ impl<'a> super::super::Storage<'a> {
         let sites = crate::call_contracts::MachineCalls::new(self.lowered, tables)?;
         let mut claimed = LoanOccurrences::new(tables);
         let mut formed = Vec::new();
-        let returns_reference = self.lowered.result.structural().is_some_and(|result| {
-            terminal_psi::structural_type_contains_reference_by(
-                |id| module.structural_type(id),
-                result.structural_type,
-            )
-        });
+        let returns_reference = self
+            .lowered
+            .result
+            .structural()
+            .is_some_and(|result| self.type_index.contains_reference(result.structural_type));
         let mut flow = if returns_reference
             || self.lowered.structural_parameters.iter().any(|parameter| {
-                terminal_psi::structural_type_has_borrowed_storage_by(
-                    |id| module.structural_type(id),
-                    parameter.structural_type,
-                )
+                self.type_index
+                    .has_borrowed_storage(parameter.structural_type)
             })
             || self.lowered.blocks.iter().any(|block| {
                 block
@@ -1236,10 +1233,8 @@ impl<'a> super::super::Storage<'a> {
         module: &terminal_psi::TerminalModule,
     ) -> Checked<()> {
         let Some(result) = self.lowered.result.structural().filter(|result| {
-            terminal_psi::structural_type_contains_concrete_reference_by(
-                |id| module.structural_type(id),
-                result.structural_type,
-            )
+            self.type_index
+                .contains_concrete_reference(result.structural_type)
         }) else {
             return Ok(());
         };
@@ -1487,13 +1482,11 @@ impl<'a> super::super::Storage<'a> {
         flow: Option<&BTreeMap<DescriptorPosition, DescriptorFlowStep>>,
     ) -> Checked<()> {
         use terminal_semantics::ReferenceCompletionOccurrence;
-        use terminal_semantics::descriptor_lifetimes::descriptor_location;
-        let result = self.lowered.result.structural().filter(|result| {
-            terminal_psi::structural_type_contains_reference_by(
-                |id| module.structural_type(id),
-                result.structural_type,
-            )
-        });
+        let result = self
+            .lowered
+            .result
+            .structural()
+            .filter(|result| self.type_index.contains_reference(result.structural_type));
         if result.is_none() && formed.iter().all(|loan| loan.lifetime.is_none()) {
             return Ok(());
         }
@@ -1550,19 +1543,15 @@ impl<'a> super::super::Storage<'a> {
             let mut returned = Vec::new();
             if let Some((source, result)) = source.zip(result) {
                 for mapping in &result.reference_sources {
-                    let descriptor = descriptor_location(
-                        self.types,
-                        source,
-                        result.structural_type,
-                        &mapping.path,
-                        None,
-                    )
-                    .ok_or_else(|| {
-                        self.foreign(
-                            concerns,
-                            "returned reference has no actual result descriptor",
-                        )
-                    })?;
+                    let descriptor = self
+                        .type_index
+                        .descriptor_location(source, result.structural_type, &mapping.path, None)
+                        .ok_or_else(|| {
+                            self.foreign(
+                                concerns,
+                                "returned reference has no actual result descriptor",
+                            )
+                        })?;
                     // The published mapping covers the whole result. At this
                     // return only an inhabited alternative can carry a loan.
                     let inactive = descriptor.path.iter().enumerate().any(|(index, segment)| {
