@@ -157,6 +157,7 @@ pub(crate) fn declare(
     let static_reach_parameters = &elaboration.static_reach_parameters;
     let declare_machine = |machine: &TerminalMachine,
                            source_signature: Option<&Signature>,
+                           structural_identities: Option<&TerminalIdentityTableBuilder>,
                            identities: &mut TerminalIdentityTableBuilder|
      -> Result<PreparedDeclaration, &'static str> {
         match (
@@ -232,6 +233,8 @@ pub(crate) fn declare(
                     binder_reach
                         .get(machine.id)
                         .ok_or("a machine has no prepared binder reach row")?,
+                    &elaboration.module.types.structural_types,
+                    structural_identities,
                     identities,
                 )?;
                 let Some(summary) = generic else {
@@ -376,7 +379,9 @@ pub(crate) fn declare(
             let declaration = elaboration
                 .module
                 .machine(requirement)
-                .and_then(|machine| declare_machine(machine, Some(signature), &mut identities).ok())
+                .and_then(|machine| {
+                    declare_machine(machine, Some(signature), None, &mut identities).ok()
+                })
                 .and_then(|prepared| match prepared {
                     PreparedDeclaration::Runtime(mut declaration, None) => {
                         declaration.contract = terminal_psi::commit_published_write_frame(
@@ -408,7 +413,8 @@ pub(crate) fn declare(
                     return None;
                 }
                 let mut local_identities = TerminalIdentityTableBuilder::default();
-                let stated = declare_machine(machine, None, &mut local_identities);
+                let stated =
+                    declare_machine(machine, None, Some(&identities), &mut local_identities);
                 Some((machine.id, stated, local_identities))
             })
             .collect();
@@ -441,7 +447,7 @@ pub(crate) fn declare(
             if requirements_list.contains(&machine.id) {
                 continue;
             }
-            let stated = declare_machine(machine, None, &mut identities);
+            let stated = declare_machine(machine, None, None, &mut identities);
             outcomes_list.push((machine.id, stated));
         }
     }
@@ -556,6 +562,7 @@ pub(crate) fn declare(
                     entries: &entries,
                     operational: signature.operational.published([false; 2]),
                 },
+                &elaboration.module.types.structural_types,
                 &mut identities,
             )?;
             contract.declaration = Some(declaration);

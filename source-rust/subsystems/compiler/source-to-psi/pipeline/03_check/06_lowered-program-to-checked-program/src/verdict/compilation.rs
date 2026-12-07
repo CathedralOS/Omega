@@ -160,6 +160,14 @@ fn judge_compilation_with_activity_and_policy(
 }
 
 fn check_root_callees(root: &Elaboration, witness: &Elaboration) -> Checked<()> {
+    let same_proposition = |witness_prop, root_prop| {
+        terminal_psi::types::portable_proposition_digest(&witness.module, witness_prop)
+            .zip(terminal_psi::types::portable_proposition_digest(
+                &root.module,
+                root_prop,
+            ))
+            .is_some_and(|(left, right)| left == right)
+    };
     for link in &witness.root_witness_callees {
         let (requirement, body) = (link.requirement, link.body);
         let matches = witness
@@ -169,13 +177,17 @@ fn check_root_callees(root: &Elaboration, witness: &Elaboration) -> Checked<()> 
             .is_some_and(|(header, concrete)| {
                 header.blocks.is_empty()
                     && header.contract.published_writes.is_none()
-                    && header.contract.requires == concrete.contract.requires
+                    && header.contract.requires.len() == concrete.contract.requires.len()
+                    && header
+                        .contract
+                        .requires
+                        .iter()
+                        .zip(&concrete.contract.requires)
+                        .all(|(left, right)| same_proposition(left, right))
                     && header.contract.ensures.iter().all(|claimed| {
-                        concrete
-                            .contract
-                            .ensures
-                            .iter()
-                            .any(|proved| claimed.proposition == proved.proposition)
+                        concrete.contract.ensures.iter().any(|proved| {
+                            same_proposition(&claimed.proposition, &proved.proposition)
+                        })
                     })
                     && witness.requirements.contains(&requirement)
                     && !concrete.blocks.is_empty()
