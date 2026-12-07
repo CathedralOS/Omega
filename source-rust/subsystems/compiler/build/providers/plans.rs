@@ -108,21 +108,33 @@ pub struct ProviderPlan {
     pub origin_package: String,
 }
 
-fn push_package_identity(
-    rendered: &mut String,
+struct Fnv1aWriter<'a>(&'a mut wire::fnv1a::Fnv1a);
+
+impl std::fmt::Write for Fnv1aWriter<'_> {
+    fn write_str(&mut self, value: &str) -> std::fmt::Result {
+        self.0.bytes(value.as_bytes());
+        Ok(())
+    }
+}
+
+fn write_hex_bytes(hash: &mut wire::fnv1a::Fnv1a, bytes: &[u8]) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    for &byte in bytes {
+        hash.bytes(&[HEX[(byte >> 4) as usize], HEX[(byte & 0x0f) as usize]]);
+    }
+}
+
+fn write_package_identity(
+    hash: &mut wire::fnv1a::Fnv1a,
     label: &str,
     identity: Option<semantic_vocabulary::PackageKeyIdentity>,
 ) {
-    rendered.push('\n');
-    rendered.push_str(label);
-    rendered.push(':');
+    hash.byte(b'\n');
+    hash.bytes(label.as_bytes());
+    hash.byte(b':');
     match identity {
-        Some(identity) => {
-            for byte in identity.digest() {
-                rendered.push_str(&format!("{byte:02x}"));
-            }
-        }
-        None => rendered.push_str("<unbound>"),
+        Some(identity) => write_hex_bytes(hash, &identity.digest()),
+        None => hash.bytes(b"<unbound>"),
     }
 }
 
@@ -275,25 +287,34 @@ impl ProviderPlan {
     }
 
     fn compute_report_fingerprint(&self) -> u64 {
-        let mut rendered = format!(
-            "{}\n{}\n{}\n{}",
-            self.name,
-            self.provider_type,
-            self.target,
+        use std::fmt::Write as _;
+
+        // Stream directly into FNV-1a instead of materializing an intermediate
+        // report string. The emitted byte sequence matches the legacy rendered
+        // layout byte-for-byte so every retained report identity is unchanged.
+        let mut hash = wire::fnv1a::Fnv1a::new();
+        hash.bytes(self.name.as_bytes());
+        hash.byte(b'\n');
+        hash.bytes(self.provider_type.as_bytes());
+        hash.byte(b'\n');
+        hash.bytes(self.target.as_bytes());
+        hash.byte(b'\n');
+        hash.bytes(
             self.schema
                 .identity_text(self.schema.declaration.trait_name)
+                .as_bytes(),
         );
-        push_package_identity(
-            &mut rendered,
+        write_package_identity(
+            &mut hash,
             "provider-type-package",
             self.provider_type_package_identity,
         );
-        push_package_identity(
-            &mut rendered,
+        write_package_identity(
+            &mut hash,
             "schema-package",
             self.schema.declaration.trait_package_identity,
         );
-        push_package_identity(&mut rendered, "package", self.origin_package_identity);
+        write_package_identity(&mut hash, "package", self.origin_package_identity);
         let mut methods: Vec<&ServiceMethod> = self.schema.declaration.methods.iter().collect();
         methods.sort_by(|left, right| {
             left.name
@@ -301,36 +322,57 @@ impl ProviderPlan {
                 .then_with(|| left.requirement_identity.cmp(&right.requirement_identity))
         });
         for method in methods {
-            push_package_identity(
-                &mut rendered,
+            write_package_identity(
+                &mut hash,
                 "requirement-owner-package",
                 method.requirement_owner_package_identity,
             );
-            rendered.push_str(&format!("\ncompletion:{:?}", method.completion));
-            rendered.push_str(&format!(
-                "\nm:{}/{}/{}/{}/services:{}/invokes:{}/suspend:{}/block:{}/same_stack_bytes:{}/terminates:{}",
+            let _ = write!(
+                Fnv1aWriter(&mut hash),
+                "\ncompletion:{:?}",
+                method.completion
+            );
+            let _ = write!(
+                Fnv1aWriter(&mut hash),
+                "\nm:{}/{}/{}/{}/services:",
                 method.name,
                 self.schema.identity_text(method.requirement_identity),
                 method.parameter_count,
                 method.has_result,
-                method.service_reach.join("+"),
-                method
-                    .synchronous_invocations
-                    .iter()
-                    .map(|entry| match entry {
-                        ServiceSynchronousInvocation::Parameter(position) =>
-                            format!("parameter {position}"),
-                        ServiceSynchronousInvocation::ProjectedParameter { parameter, path } =>
-                            format!("parameter {parameter}{}", semantic_vocabulary::display_invocation_path(path)),
-                        ServiceSynchronousInvocation::Service(name) => name.clone(),
-                    })
-                    .collect::<Vec<_>>()
-                    .join("+"),
+            );
+            for (index, service) in method.service_reach.iter().enumerate() {
+                if index > 0 {
+                    hash.byte(b'+');
+                }
+                hash.bytes(service.as_bytes());
+            }
+            hash.bytes(b"/invokes:");
+            for (index, entry) in method.synchronous_invocations.iter().enumerate() {
+                if index > 0 {
+                    hash.byte(b'+');
+                }
+                match entry {
+                    ServiceSynchronousInvocation::Parameter(position) => {
+                        let _ = write!(Fnv1aWriter(&mut hash), "parameter {position}");
+                    }
+                    ServiceSynchronousInvocation::ProjectedParameter { parameter, path } => {
+                        let _ = write!(
+                            Fnv1aWriter(&mut hash),
+                            "parameter {parameter}{}",
+                            semantic_vocabulary::display_invocation_path(path),
+                        );
+                    }
+                    ServiceSynchronousInvocation::Service(name) => hash.bytes(name.as_bytes()),
+                }
+            }
+            let _ = write!(
+                Fnv1aWriter(&mut hash),
+                "/suspend:{}/block:{}/same_stack_bytes:{}/terminates:{}",
                 method.may_suspend,
                 method.may_block,
                 method.admitted_same_stack_bytes,
                 method.terminates_guarantee,
-            ));
+            );
             let mut premises = method.termination_premises.iter().collect::<Vec<_>>();
             premises.sort_by(|left, right| {
                 left.profile
@@ -339,14 +381,21 @@ impl ProviderPlan {
                     .then_with(|| left.subject_projections.cmp(&right.subject_projections))
             });
             for premise in premises {
-                rendered.push_str(&format!(
-                    "\nmt:{}/{}/{}",
-                    premise.profile,
-                    match premise.subject {
-                        ServiceProgressSubject::Parameter(index) => format!("parameter:{index}"),
-                    },
-                    premise.subject_projections.join("::")
-                ));
+                hash.bytes(b"\nmt:");
+                hash.bytes(premise.profile.as_bytes());
+                hash.byte(b'/');
+                match premise.subject {
+                    ServiceProgressSubject::Parameter(index) => {
+                        let _ = write!(Fnv1aWriter(&mut hash), "parameter:{index}");
+                    }
+                }
+                hash.byte(b'/');
+                for (index, projection) in premise.subject_projections.iter().enumerate() {
+                    if index > 0 {
+                        hash.bytes(b"::");
+                    }
+                    hash.bytes(projection.as_bytes());
+                }
                 let mut establishment_routes =
                     premise.establishment_routes.iter().collect::<Vec<_>>();
                 establishment_routes.sort_by(|left, right| {
@@ -357,16 +406,25 @@ impl ProviderPlan {
                     })
                 });
                 for route in establishment_routes {
-                    rendered.push_str(&format!(
-                        "\nmtr:{}/{}",
-                        route.kind.as_str(),
-                        self.schema.identity_text(route.requirement_identity),
-                    ));
+                    hash.bytes(b"\nmtr:");
+                    hash.bytes(route.kind.as_str().as_bytes());
+                    hash.byte(b'/');
+                    hash.bytes(
+                        self.schema
+                            .identity_text(route.requirement_identity)
+                            .as_bytes(),
+                    );
                 }
             }
             for parameter in &method.parameter_type_identities {
-                rendered.push_str("\nmp:");
-                rendered.push_str(self.schema.declaration.identities.text(*parameter));
+                hash.bytes(b"\nmp:");
+                hash.bytes(
+                    self.schema
+                        .declaration
+                        .identities
+                        .text(*parameter)
+                        .as_bytes(),
+                );
             }
             let mut entry_claims = method.entry_claims.iter().collect::<Vec<_>>();
             entry_claims.sort_by(|left, right| {
@@ -376,7 +434,8 @@ impl ProviderPlan {
                     .then_with(|| left.domain.cmp(&right.domain))
             });
             for claim in entry_claims {
-                rendered.push_str(&format!(
+                let _ = write!(
+                    Fnv1aWriter(&mut hash),
                     "\nmc:{}/{}/{}/{}/{}/{}",
                     claim.parameter_index,
                     self.schema
@@ -387,15 +446,16 @@ impl ProviderPlan {
                     claim.predicate_presence.as_str(),
                     claim.authority_flow.as_str(),
                     claim.effective_carry,
-                ));
+                );
             }
             if method.result_type_identity.is_valid() {
-                rendered.push_str("\nmr:");
-                rendered.push_str(
+                hash.bytes(b"\nmr:");
+                hash.bytes(
                     self.schema
                         .declaration
                         .identities
-                        .text(method.result_type_identity),
+                        .text(method.result_type_identity)
+                        .as_bytes(),
                 );
             }
             for membership in &method.domain_memberships {
@@ -403,93 +463,120 @@ impl ProviderPlan {
                 let domain = &membership.domain;
                 match membership.subject {
                     service_surface::ServiceMembershipSubject::Input(index) => {
-                        rendered
-                            .push_str(&format!("\ninput-membership:{index}:{path:?}:{domain:?}"));
+                        let _ = write!(
+                            Fnv1aWriter(&mut hash),
+                            "\ninput-membership:{index}:{path:?}:{domain:?}"
+                        );
                     }
                     service_surface::ServiceMembershipSubject::NormalInput(index) => {
-                        rendered.push_str(&format!(
+                        let _ = write!(
+                            Fnv1aWriter(&mut hash),
                             "\nnormal-input-membership:{index}:{path:?}:{domain:?}"
-                        ));
+                        );
                     }
                     service_surface::ServiceMembershipSubject::NormalResult => {
                         // Existing provider reports committed the original record's Debug spelling.
-                        rendered.push_str(&format!(
+                        let _ = write!(
+                            Fnv1aWriter(&mut hash),
                             "\nnormal-membership:ServiceNormalResultMembership {{ path: {path:?}, domain: {domain:?} }}"
-                        ));
+                        );
                     }
                 }
             }
             let mut result_claims = method.result_claims.iter().collect::<Vec<_>>();
             result_claims.sort_by(|left, right| left.domain.cmp(&right.domain));
             for claim in result_claims {
-                rendered.push_str(&format!("\nmrc:{}/{}", claim.domain, claim.effective_carry));
+                let _ = write!(
+                    Fnv1aWriter(&mut hash),
+                    "\nmrc:{}/{}",
+                    claim.domain,
+                    claim.effective_carry
+                );
             }
             for calling in self
                 .schema
                 .calling_for_requirement(method.requirement_identity)
             {
                 let fingerprint = calling.plan.report_fingerprint;
-                rendered.push_str(&format!("/calling:{:?}:{fingerprint:016x}", calling.abi));
+                let _ = write!(
+                    Fnv1aWriter(&mut hash),
+                    "/calling:{:?}:{fingerprint:016x}",
+                    calling.abi
+                );
             }
         }
         let mut rows: Vec<&ProviderPlanRow> = self.rows.iter().collect();
-        rows.sort_by_cached_key(|row| {
-            (
-                row.method.clone(),
-                self.identities.text(row.requirement_identity).to_owned(),
-            )
+        rows.sort_by(|left, right| {
+            left.method.cmp(&right.method).then_with(|| {
+                self.identities
+                    .text(left.requirement_identity)
+                    .cmp(self.identities.text(right.requirement_identity))
+            })
         });
         for row in rows {
-            let binding_identity = match &row.binding {
-                ProviderBinding::Import { evaluated } => {
-                    let locator = evaluated.locator();
-                    let receipt = evaluated
-                        .receipt()
-                        .identity_digest()
-                        .iter()
-                        .map(|byte| format!("{byte:02x}"))
-                        .collect::<String>();
-                    format!(
-                        "EvaluatedImport:{:016x}/{receipt}",
-                        locator.non_authoritative_compatibility_fingerprint(),
-                    )
-                }
-                ProviderBinding::CompilerIntrinsic { machine, .. } => {
-                    format!("CompilerIntrinsic {{ machine: {machine:?} }}")
-                }
-                ProviderBinding::CheckedAdapter {
-                    machine_identity,
-                    machine_package_identity,
-                } => {
-                    let mut identity =
-                        format!("CheckedAdapter:{}", self.identity_text(*machine_identity));
-                    push_package_identity(
-                        &mut identity,
-                        "checked-adapter-package",
-                        *machine_package_identity,
-                    );
-                    identity
-                }
-                binding => format!("{binding:?}"),
-            };
-            rendered.push_str(&format!(
-                "\nr:{}/{}/declared:{}/calling:{:?}/lifetimes:{:?}/stack:{}/{}",
+            let _ = write!(
+                Fnv1aWriter(&mut hash),
+                "\nr:{}/{}/declared:{}/calling:{:?}/lifetimes:{:?}/stack:{}/",
                 row.method,
                 self.identities.text(row.requirement_identity),
                 self.identities.text(row.declared_requirement_identity),
                 row.calling_signature,
                 row.requirement_lifetime_partition,
                 row.admitted_same_stack_bytes,
-                binding_identity
-            ));
+            );
+            match &row.binding {
+                ProviderBinding::Import { evaluated } => {
+                    let locator = evaluated.locator();
+                    let _ = write!(
+                        Fnv1aWriter(&mut hash),
+                        "EvaluatedImport:{:016x}/",
+                        locator.non_authoritative_compatibility_fingerprint(),
+                    );
+                    write_hex_bytes(&mut hash, &evaluated.receipt().identity_digest());
+                }
+                ProviderBinding::CompilerIntrinsic { machine, .. } => {
+                    let _ = write!(
+                        Fnv1aWriter(&mut hash),
+                        "CompilerIntrinsic {{ machine: {machine:?} }}"
+                    );
+                }
+                ProviderBinding::CheckedAdapter {
+                    machine_identity,
+                    machine_package_identity,
+                } => {
+                    hash.bytes(b"CheckedAdapter:");
+                    hash.bytes(self.identity_text(*machine_identity).as_bytes());
+                    write_package_identity(
+                        &mut hash,
+                        "checked-adapter-package",
+                        *machine_package_identity,
+                    );
+                }
+                binding => {
+                    let _ = write!(Fnv1aWriter(&mut hash), "{binding:?}");
+                }
+            }
         }
-        let mut hash = wire::fnv1a::Fnv1a::new();
-        hash.bytes(rendered.as_bytes());
         hash.bytes(self.schema_identity_digest().as_bytes());
         hash.finish()
     }
 
     pub fn selection_order(&self, other: &ProviderPlan) -> std::cmp::Ordering {
+        self.selection_order_prefix(other)
+            .then_with(|| self.report_fingerprint().cmp(&other.report_fingerprint()))
+    }
+
+    pub(crate) fn selection_order_with_fingerprints(
+        &self,
+        left_fingerprint: u64,
+        other: &ProviderPlan,
+        right_fingerprint: u64,
+    ) -> std::cmp::Ordering {
+        self.selection_order_prefix(other)
+            .then_with(|| left_fingerprint.cmp(&right_fingerprint))
+    }
+
+    fn selection_order_prefix(&self, other: &ProviderPlan) -> std::cmp::Ordering {
         self.name
             .cmp(&other.name)
             .then_with(|| {
@@ -506,7 +593,6 @@ impl ProviderPlan {
                     .trait_package_identity
                     .cmp(&other.schema.declaration.trait_package_identity)
             })
-            .then_with(|| self.report_fingerprint().cmp(&other.report_fingerprint()))
     }
 
     pub fn validate_against_schema(&self) -> Vec<String> {
@@ -1024,5 +1110,81 @@ mod digest_tests {
         let declaration = std::sync::Arc::make_mut(&mut plan.schema.declaration);
         declaration.trait_name = declaration.identities.intern("UpdatedService");
         assert_ne!(plan.schema_identity_digest(), initial_schema);
+    }
+
+    #[test]
+    fn streaming_report_fingerprint_matches_order_independent_contract_and_rows() {
+        use super::{ProviderBinding, ProviderPlanRow, ServiceMethod, ServiceResultClaim};
+
+        let build = |reverse_rows: bool| {
+            let mut plan = ProviderPlan {
+                name: "posix.fs".to_string(),
+                provider_type: "PosixFs".to_string(),
+                target: "macos_arm64".to_string(),
+                origin_package_identity: semantic_vocabulary::PackageKeyIdentity::from_digest(
+                    [0x1a; 32],
+                ),
+                ..ProviderPlan::default()
+            };
+            let declaration = std::sync::Arc::make_mut(&mut plan.schema.declaration);
+            declaration.trait_name = declaration.identities.intern("Fs");
+            let open_req = declaration.identities.intern("Fs::open()");
+            let close_req = declaration.identities.intern("Fs::close()");
+            declaration.methods.push(ServiceMethod {
+                name: "open".to_string(),
+                requirement_identity: open_req,
+                parameter_count: 2,
+                has_result: true,
+                service_reach: vec!["Clock".to_string(), "Fs".to_string()],
+                result_claims: vec![ServiceResultClaim {
+                    domain: "OpenHandle".to_string(),
+                    effective_carry: language_core::CarryPolicy::STRICT,
+                }],
+                ..ServiceMethod::default()
+            });
+            declaration.methods.push(ServiceMethod {
+                name: "close".to_string(),
+                requirement_identity: close_req,
+                parameter_count: 1,
+                has_result: false,
+                ..ServiceMethod::default()
+            });
+            let row_open_req = plan.identities.intern("Fs::open()");
+            let row_close_req = plan.identities.intern("Fs::close()");
+            let adapter_id = plan.identities.intern("PosixFs::close_adapter");
+            let mut rows = vec![
+                ProviderPlanRow {
+                    method: "open".to_string(),
+                    requirement_identity: row_open_req,
+                    declared_requirement_identity: row_open_req,
+                    calling_signature: None,
+                    requirement_lifetime_partition: vec![0, 1],
+                    admitted_same_stack_bytes: 4096,
+                    binding: ProviderBinding::Syscall { number: 5 },
+                },
+                ProviderPlanRow {
+                    method: "close".to_string(),
+                    requirement_identity: row_close_req,
+                    declared_requirement_identity: row_close_req,
+                    calling_signature: None,
+                    requirement_lifetime_partition: Vec::new(),
+                    admitted_same_stack_bytes: 0,
+                    binding: ProviderBinding::CheckedAdapter {
+                        machine_identity: adapter_id,
+                        machine_package_identity: plan.origin_package_identity,
+                    },
+                },
+            ];
+            if reverse_rows {
+                rows.reverse();
+            }
+            plan.rows = rows;
+            plan
+        };
+
+        let forward = build(false);
+        let reversed = build(true);
+        assert_eq!(forward.report_fingerprint(), reversed.report_fingerprint());
+        assert_ne!(forward.report_fingerprint(), 0);
     }
 }

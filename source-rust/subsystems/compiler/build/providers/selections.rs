@@ -37,6 +37,7 @@ pub struct SelectedProviderPlanCandidate {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedProviderPlanFacts {
     plans: Vec<ProviderPlan>,
+    plan_report_fingerprints: Vec<u64>,
     report_fingerprint: u64,
     installation_reach_resolutions: Vec<InstallationReachResolution>,
     specialized_requirement_rows: Vec<SelectedRequirementSpecialization>,
@@ -49,7 +50,8 @@ impl Default for SelectedProviderPlanFacts {
     fn default() -> Self {
         Self {
             plans: Vec::new(),
-            report_fingerprint: selected_plans_report_fingerprint(&[]),
+            plan_report_fingerprints: Vec::new(),
+            report_fingerprint: selected_plan_fingerprints_report_fingerprint(&[]),
             installation_reach_resolutions: Vec::new(),
             specialized_requirement_rows: Vec::new(),
             external_requirement_applications: Vec::new(),
@@ -63,6 +65,7 @@ impl SelectedProviderPlanFacts {
     pub fn recovery_candidate(&self) -> SelectedProviderPlanCandidate {
         let Self {
             plans,
+            plan_report_fingerprints: _,
             report_fingerprint,
             installation_reach_resolutions,
             specialized_requirement_rows,
@@ -81,13 +84,28 @@ impl SelectedProviderPlanFacts {
         }
     }
 
-    pub fn from_selected_plans(mut plans: Vec<ProviderPlan>) -> Result<Self, String> {
-        plans.sort_by(ProviderPlan::selection_order);
+    pub fn from_selected_plans(plans: Vec<ProviderPlan>) -> Result<Self, String> {
+        let mut entries: Vec<(ProviderPlan, u64)> = plans
+            .into_iter()
+            .map(|plan| {
+                let fingerprint = plan.report_fingerprint();
+                (plan, fingerprint)
+            })
+            .collect();
+        entries.sort_by(|(left, left_fp), (right, right_fp)| {
+            left.selection_order_with_fingerprints(*left_fp, right, *right_fp)
+        });
+        let mut plans = Vec::with_capacity(entries.len());
+        let mut plan_report_fingerprints = Vec::with_capacity(entries.len());
+        for (plan, fingerprint) in entries {
+            plans.push(plan);
+            plan_report_fingerprints.push(fingerprint);
+        }
 
         let mut identities = BTreeSet::new();
         let mut boundary_slots = BTreeSet::new();
         let mut previous: Option<&ProviderPlan> = None;
-        for plan in &plans {
+        for (plan, &identity) in plans.iter().zip(&plan_report_fingerprints) {
             if previous.is_some_and(|previous| previous == plan) {
                 return Err(format!(
                     "selected provider plan `{}` appears more than once",
@@ -103,7 +121,6 @@ impl SelectedProviderPlanFacts {
                     errors.join("; ")
                 ));
             }
-            let identity = plan.report_fingerprint();
             if identity == 0 {
                 return Err(format!(
                     "selected provider plan `{}` produced the reserved zero identity",
@@ -139,7 +156,8 @@ impl SelectedProviderPlanFacts {
             }
         }
 
-        let report_fingerprint = selected_plans_report_fingerprint(&plans);
+        let report_fingerprint =
+            selected_plan_fingerprints_report_fingerprint(&plan_report_fingerprints);
         let mut requirement_identities = terminal_psi::TerminalIdentityTableBuilder::default();
         for plan in &plans {
             for row in &plan.rows {
@@ -148,6 +166,7 @@ impl SelectedProviderPlanFacts {
         }
         Ok(Self {
             plans,
+            plan_report_fingerprints,
             report_fingerprint,
             installation_reach_resolutions: Vec::new(),
             specialized_requirement_rows: Vec::new(),
@@ -182,11 +201,7 @@ impl SelectedProviderPlanFacts {
                 plan.name
             ));
         }
-        if self
-            .plans
-            .iter()
-            .any(|existing| existing.report_fingerprint() == identity)
-        {
+        if self.plan_report_fingerprints.contains(&identity) {
             return Err(format!(
                 "toolchain-settled provider plan `{}` collides with a selected plan at identity {identity:#018x}",
                 plan.name
@@ -206,37 +221,58 @@ impl SelectedProviderPlanFacts {
             requirement_identities.intern(plan.identities.text(row.requirement_identity));
         }
         self.identities = requirement_identities.build();
-        self.plans.push(plan);
-        self.plans.sort_by(ProviderPlan::selection_order);
+        let position = self
+            .plans
+            .iter()
+            .zip(&self.plan_report_fingerprints)
+            .position(|(existing, &existing_fp)| {
+                plan.selection_order_with_fingerprints(identity, existing, existing_fp)
+                    == std::cmp::Ordering::Less
+            })
+            .unwrap_or(self.plans.len());
+        self.plans.insert(position, plan);
+        self.plan_report_fingerprints.insert(position, identity);
         self.toolchain_settled_identities.insert(identity);
         self.refresh_report_fingerprint();
         Ok(self)
     }
 
     pub fn is_toolchain_settled(&self, plan: &ProviderPlan) -> bool {
-        self.toolchain_settled_identities
-            .contains(&plan.report_fingerprint())
-            && self.plans.iter().any(|member| member == plan)
+        self.plans
+            .iter()
+            .zip(&self.plan_report_fingerprints)
+            .any(|(member, &fingerprint)| {
+                self.toolchain_settled_identities.contains(&fingerprint) && member == plan
+            })
     }
 
     pub fn plans(&self) -> &[ProviderPlan] {
         &self.plans
     }
 
+    pub fn plans_with_report_fingerprints(&self) -> impl Iterator<Item = (&ProviderPlan, u64)> {
+        self.plans
+            .iter()
+            .zip(self.plan_report_fingerprints.iter().copied())
+    }
+
     pub fn with_direct_boundary_plans(mut self, plans: Vec<ProviderPlan>) -> Result<Self, String> {
         let checked = Self::from_selected_plans(plans)?;
-        for plan in &checked.plans {
-            if self.plans.iter().any(|existing| {
-                existing.report_fingerprint() == plan.report_fingerprint()
-                    || (existing.schema.declaration.trait_package_identity
-                        == plan.schema.declaration.trait_package_identity
-                        && existing
-                            .schema
-                            .identity_text(existing.schema.declaration.trait_name)
-                            == plan
+        for (plan, &plan_fingerprint) in checked.plans.iter().zip(&checked.plan_report_fingerprints)
+        {
+            if self.plans.iter().zip(&self.plan_report_fingerprints).any(
+                |(existing, &existing_fingerprint)| {
+                    existing_fingerprint == plan_fingerprint
+                        || (existing.schema.declaration.trait_package_identity
+                            == plan.schema.declaration.trait_package_identity
+                            && existing
                                 .schema
-                                .identity_text(plan.schema.declaration.trait_name))
-            }) {
+                                .identity_text(existing.schema.declaration.trait_name)
+                                == plan
+                                    .schema
+                                    .identity_text(plan.schema.declaration.trait_name))
+                },
+            ) {
                 return Err(format!(
                     "direct boundary callable `{}` collides with an existing selected plan",
                     plan.name
@@ -250,16 +286,36 @@ impl SelectedProviderPlanFacts {
             }
         }
         self.identities = identities.build();
-        self.plans.extend(checked.plans);
-        self.plans.sort_by(ProviderPlan::selection_order);
+        let mut entries: Vec<(ProviderPlan, u64)> = self
+            .plans
+            .into_iter()
+            .zip(self.plan_report_fingerprints)
+            .chain(
+                checked
+                    .plans
+                    .into_iter()
+                    .zip(checked.plan_report_fingerprints),
+            )
+            .collect();
+        entries.sort_by(|(left, left_fp), (right, right_fp)| {
+            left.selection_order_with_fingerprints(*left_fp, right, *right_fp)
+        });
+        self.plans = Vec::with_capacity(entries.len());
+        self.plan_report_fingerprints = Vec::with_capacity(entries.len());
+        for (plan, fingerprint) in entries {
+            self.plans.push(plan);
+            self.plan_report_fingerprints.push(fingerprint);
+        }
         self.refresh_report_fingerprint();
         Ok(self)
     }
 
     fn plan_by_report_fingerprint(&self, report_fingerprint: u64) -> Option<&ProviderPlan> {
-        self.plans
+        let index = self
+            .plan_report_fingerprints
             .iter()
-            .find(|plan| plan.report_fingerprint() == report_fingerprint)
+            .position(|&fingerprint| fingerprint == report_fingerprint)?;
+        self.plans.get(index)
     }
 
     pub fn plan_by_exact_evidence(
@@ -267,8 +323,12 @@ impl SelectedProviderPlanFacts {
         report_identity: u64,
         exact_plan: &ProviderPlan,
     ) -> Option<&ProviderPlan> {
-        let selected = self.plans.iter().find(|plan| *plan == exact_plan)?;
-        (selected.report_fingerprint() == report_identity).then_some(selected)
+        self.plans
+            .iter()
+            .zip(&self.plan_report_fingerprints)
+            .find_map(|(plan, &fingerprint)| {
+                (fingerprint == report_identity && plan == exact_plan).then_some(plan)
+            })
     }
 
     pub const fn report_fingerprint(&self) -> u64 {
@@ -277,7 +337,7 @@ impl SelectedProviderPlanFacts {
 
     fn refresh_report_fingerprint(&mut self) {
         self.report_fingerprint = selected_closure_report_fingerprint(
-            &self.plans,
+            &self.plan_report_fingerprints,
             &self.installation_reach_resolutions,
             &self.specialized_requirement_rows,
             &self.external_requirement_applications,
@@ -537,18 +597,22 @@ impl SelectedProviderPlanFacts {
 
     pub fn without_checked_specializations(mut self) -> Self {
         self.specialized_requirement_rows.retain(|specialization| {
-            !self.plans.iter().any(|plan| {
-                plan.report_fingerprint() == specialization.provider_plan_report_identity
-                    && plan.rows.iter().any(|row| {
-                        matches!(
-                            row.binding,
-                            crate::plans::ProviderBinding::CheckedAdapter { .. }
-                        ) && Some(plan.identities.text(row.requirement_identity))
-                            == self
-                                .identities
-                                .text(specialization.selected_requirement_identity)
-                    })
-            })
+            !self
+                .plans
+                .iter()
+                .zip(&self.plan_report_fingerprints)
+                .any(|(plan, &fingerprint)| {
+                    fingerprint == specialization.provider_plan_report_identity
+                        && plan.rows.iter().any(|row| {
+                            matches!(
+                                row.binding,
+                                crate::plans::ProviderBinding::CheckedAdapter { .. }
+                            ) && Some(plan.identities.text(row.requirement_identity))
+                                == self
+                                    .identities
+                                    .text(specialization.selected_requirement_identity)
+                        })
+                })
         });
         self.refresh_report_fingerprint();
         self
@@ -616,23 +680,39 @@ impl SelectedProviderPlanFacts {
             })
     }
 
+    pub fn selected_requirement_target<'a>(
+        &'a self,
+        requirement: &'a str,
+    ) -> Option<(&'a str, Option<u64>)> {
+        if let Some(row) = self.specialized_requirement_row(requirement) {
+            return Some((
+                self.identities.text(row.selected_requirement_identity)?,
+                Some(row.provider_plan_report_identity),
+            ));
+        }
+        if let Some(row) = self.external_requirement_application(requirement) {
+            return Some((
+                self.identities.text(row.selected_requirement_identity)?,
+                Some(row.provider_plan_report_identity),
+            ));
+        }
+        Some((requirement, None))
+    }
+
     pub fn selected_row_matches_requirement(
         &self,
         requirement: &str,
         selected_requirement: &str,
         provider_plan_report_identity: u64,
     ) -> bool {
-        if let Some(row) = self.specialized_requirement_row(requirement) {
-            return row.provider_plan_report_identity == provider_plan_report_identity
-                && self.identities.text(row.selected_requirement_identity)
-                    == Some(selected_requirement);
-        }
-        if let Some(row) = self.external_requirement_application(requirement) {
-            return row.provider_plan_report_identity == provider_plan_report_identity
-                && self.identities.text(row.selected_requirement_identity)
-                    == Some(selected_requirement);
-        }
-        requirement == selected_requirement
+        let Some((expected_requirement, expected_plan_identity)) =
+            self.selected_requirement_target(requirement)
+        else {
+            return false;
+        };
+        expected_requirement == selected_requirement
+            && expected_plan_identity
+                .is_none_or(|identity| identity == provider_plan_report_identity)
     }
 
     pub fn selected_requirement_row(
@@ -640,31 +720,20 @@ impl SelectedProviderPlanFacts {
         requirement: &str,
     ) -> Option<(&ProviderPlan, &crate::plans::ProviderPlanRow)> {
         let (target_requirement, target_plan_fingerprint) =
-            if let Some(row) = self.specialized_requirement_row(requirement) {
-                (
-                    self.identities.text(row.selected_requirement_identity)?,
-                    Some(row.provider_plan_report_identity),
-                )
-            } else if let Some(row) = self.external_requirement_application(requirement) {
-                (
-                    self.identities.text(row.selected_requirement_identity)?,
-                    Some(row.provider_plan_report_identity),
-                )
-            } else {
-                (requirement, None)
-            };
-        self.plans.iter().find_map(|plan| {
-            if let Some(expected_fp) = target_plan_fingerprint
-                && plan.report_fingerprint() != expected_fp
-            {
-                return None;
-            }
-            let target_id = plan.identities.id_at(target_requirement)?;
-            plan.rows
-                .iter()
-                .find(|row| row.requirement_identity == target_id)
-                .map(|row| (plan, row))
-        })
+            self.selected_requirement_target(requirement)?;
+        self.plans_with_report_fingerprints()
+            .find_map(|(plan, fingerprint)| {
+                if let Some(expected_fp) = target_plan_fingerprint
+                    && fingerprint != expected_fp
+                {
+                    return None;
+                }
+                let target_id = plan.identities.id_at(target_requirement)?;
+                plan.rows
+                    .iter()
+                    .find(|row| row.requirement_identity == target_id)
+                    .map(|row| (plan, row))
+            })
     }
 
     pub fn external_requirement_applications(&self) -> &[SelectedExternalRequirementApplication] {
@@ -903,14 +972,18 @@ impl SelectedProviderPlanCandidate {
     pub fn validate(self) -> Result<SelectedProviderPlanFacts, String> {
         let mut ordinary = Vec::new();
         let mut toolchain = Vec::new();
-        for plan in &self.plans {
-            if self
-                .toolchain_settled_identities
-                .contains(&plan.report_fingerprint())
-            {
-                toolchain.push(plan.clone());
-            } else {
-                ordinary.push(plan.clone());
+        if self.toolchain_settled_identities.is_empty() {
+            ordinary.extend(self.plans.iter().cloned());
+        } else {
+            for plan in &self.plans {
+                if self
+                    .toolchain_settled_identities
+                    .contains(&plan.report_fingerprint())
+                {
+                    toolchain.push(plan.clone());
+                } else {
+                    ordinary.push(plan.clone());
+                }
             }
         }
         let mut recovered = SelectedProviderPlanFacts::from_selected_plans(ordinary)?;
@@ -976,23 +1049,25 @@ fn identity_text(
     identities.text(index).unwrap_or_default()
 }
 
-fn selected_plans_report_fingerprint(plans: &[ProviderPlan]) -> u64 {
+fn selected_plan_fingerprints_report_fingerprint(plan_fingerprints: &[u64]) -> u64 {
     let mut hash = wire::fnv1a::Fnv1a::new();
-    hash.u64(plans.len() as u64);
-    for plan in plans {
-        hash.u64(plan.report_fingerprint());
+    hash.u64(plan_fingerprints.len() as u64);
+    for &fingerprint in plan_fingerprints {
+        hash.u64(fingerprint);
     }
     hash.finish()
 }
 
 fn selected_closure_report_fingerprint(
-    plans: &[ProviderPlan],
+    plan_fingerprints: &[u64],
     resolutions: &[InstallationReachResolution],
     specialization_rows: &[SelectedRequirementSpecialization],
     external_applications: &[SelectedExternalRequirementApplication],
     identities: &terminal_psi::TerminalIdentityTable,
 ) -> u64 {
-    let mut hash = wire::fnv1a::Fnv1a::resume(selected_plans_report_fingerprint(plans));
+    let mut hash = wire::fnv1a::Fnv1a::resume(selected_plan_fingerprints_report_fingerprint(
+        plan_fingerprints,
+    ));
     for resolution in resolutions {
         hash.bytes(identity_text(identities, resolution.requirement_identity).as_bytes());
         hash.u64(resolution.provider_plan_report_identity);
@@ -1070,7 +1145,7 @@ mod installation_tests {
             selected
                 .resolve_installation_requirement("Requirement::visit", 3)
                 .unwrap_err()
-                .contains("more than one")
+                .contains("multiple plans")
         );
         assert!(
             selected
