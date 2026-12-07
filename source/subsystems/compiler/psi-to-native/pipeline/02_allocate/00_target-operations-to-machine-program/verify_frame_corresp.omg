@@ -213,8 +213,7 @@ machine verify_internal(
     let sret_ok: bool = expected_sret == actual_sret
         && prog_mp.plan.sret_reg == exp_sret_reg
         && prog_mp.frame.sret_reg == exp_sret_reg
-        && (!has_tops || (tops_uses_sret == expected_sret
-            && (!tops_uses_sret || tops_sret_reg == exp_sret_reg || tops_sret_reg == |tops|::ABI_REG_NONE)));
+        && (!has_tops || (tops_uses_sret == expected_sret && tops_sret_reg == exp_sret_reg));
 
     let allowed_cs: u32 = allowed_callee_saved_mask(arch);
     let exp_cs_mask: u32 = prog_mp.plan.callee_saved_mask & allowed_cs;

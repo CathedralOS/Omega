@@ -81,15 +81,15 @@ machine verify_params_match(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, op
 }
 
 machine verify_blocks(ir: @|fir|::FlatIR, ops: @|tops|::TargetOperations) -> bool terminates? {
-    let hdr_ok: bool = (ops.block_count as u64) <= |tops|::TOPS_MAX_BLOCKS
-        && (ops.op_count as u64) <= |tops|::TOPS_MAX_OPS
+    let hdr_ok: bool = (ops.block_count as u64) < |tops|::TOPS_MAX_BLOCKS
+        && (ops.op_count as u64) < |tops|::TOPS_MAX_OPS
         && (ir.block_count == 0 || (ops.block_count as u64) == ir.block_count);
     transition hdr_ok {
-        true -> walk_b(ir, ops, 0),
+        true -> walk_b(ir, ops, 1),
         _    -> false
     }
     machine walk_b(ir: @|fir|::FlatIR, ops: @|tops|::TargetOperations, bi: u64) -> bool terminates? {
-        transition bi < (ops.block_count as u64) && bi < |tops|::TOPS_MAX_BLOCKS {
+        transition bi <= (ops.block_count as u64) && bi < |tops|::TOPS_MAX_BLOCKS {
             true -> step_b(ir, ops, bi),
             _    -> true
         }
@@ -97,12 +97,23 @@ machine verify_blocks(ir: @|fir|::FlatIR, ops: @|tops|::TargetOperations) -> boo
     machine step_b(ir: @|fir|::FlatIR, ops: @|tops|::TargetOperations, bi: u64) -> bool
     requires bi < |tops|::TOPS_MAX_BLOCKS terminates? {
         let b: |tops|::TargetBlock = ops.blocks[bi];
-        let range_ok: bool = (b.first_op as u64) <= |tops|::TOPS_MAX_OPS
-            && (b.op_count as u64) <= |tops|::TOPS_MAX_OPS
-            && b.first_op <= ops.op_count
-            && b.op_count <= ops.op_count - b.first_op;
-        let term_ok: bool = match range_ok && b.op_count > 0 {
-            true -> (b.term_op >= b.first_op && b.term_op < b.first_op + b.op_count && (b.term_op as u64) < |tops|::TOPS_MAX_OPS),
+        let bf: u64 = b.first_op as u64;
+        let bc: u64 = b.op_count as u64;
+        let bt: u64 = b.term_op as u64;
+        let oc: u64 = ops.op_count as u64;
+        let range_ok: bool = match bc == 0 {
+            true -> (bf == 0 && bt == 0),
+            _    -> (
+                bf >= 1
+                && bf <= oc
+                && bf < |tops|::TOPS_MAX_OPS
+                && bc < |tops|::TOPS_MAX_OPS
+                && oc < |tops|::TOPS_MAX_OPS
+                && bc <= (oc - bf) + 1
+            )
+        };
+        let term_ok: bool = match range_ok && bc > 0 {
+            true -> (bt >= bf && bt < bf + bc && bt <= oc && bt < |tops|::TOPS_MAX_OPS),
             _    -> true
         };
         let src_ok: bool = match ir.block_count > 0 {
@@ -117,9 +128,9 @@ machine verify_blocks(ir: @|fir|::FlatIR, ops: @|tops|::TargetOperations) -> boo
 }
 
 machine mark_ops_mapped(ir: @|fir|::FlatIR, ops: @|tops|::TargetOperations, mapped: @mutable [u8; 1024]) -> bool terminates? {
-    walk_o(ir, ops, 0, mapped)
+    walk_o(ir, ops, 1, mapped)
     machine walk_o(ir: @|fir|::FlatIR, ops: @|tops|::TargetOperations, oi: u64, mapped: @mutable [u8; 1024]) -> bool terminates? {
-        transition oi < (ops.op_count as u64) && oi < |tops|::TOPS_MAX_OPS {
+        transition oi <= (ops.op_count as u64) && oi < |tops|::TOPS_MAX_OPS {
             true -> step_o(ir, ops, oi, mapped),
             _    -> true
         }
@@ -133,7 +144,7 @@ machine mark_ops_mapped(ir: @|fir|::FlatIR, ops: @|tops|::TargetOperations, mapp
         }
     }
     machine set_m(ir: @|fir|::FlatIR, ops: @|tops|::TargetOperations, oi: u64, src: u64, mapped: @mutable [u8; 1024]) -> bool
-    requires src < 1024 terminates? {
+    requires oi < |tops|::TOPS_MAX_OPS, src < 1024 terminates? {
         mapped[src] = 1;
         walk_o(ir, ops, oi + 1, mapped)
     }
@@ -166,8 +177,8 @@ public machine verify_target_operation_correspondence(tp_prog: @|tp|::TargetProg
         && ops.abi == tp_prog.abi
         && ops.arch == tp_prog.arch
         && (ops.decl_id as u64) == ir.decl_id
-        && (ops.op_count as u64) <= |tops|::TOPS_MAX_OPS
-        && (ops.block_count as u64) <= |tops|::TOPS_MAX_BLOCKS
+        && (ops.op_count as u64) < |tops|::TOPS_MAX_OPS
+        && (ops.block_count as u64) < |tops|::TOPS_MAX_BLOCKS
         && (ops.param_count as u64) <= |tops|::TOPS_MAX_PARAMS;
     let exp_ret: |tops|::AbiReturnShape = |abilow|::classify_return_shape(prog, ir.decl_id, ir.ret_type, tp_prog.abi);
     let ret_ok: bool = ret_shapes_equal(ops.ret_shape, exp_ret);

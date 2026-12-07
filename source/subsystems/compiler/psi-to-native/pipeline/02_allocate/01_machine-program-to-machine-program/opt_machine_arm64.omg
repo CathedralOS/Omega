@@ -116,11 +116,77 @@ public machine hash_machine_program_arm64(prog_mp: @|mp|::MachineProgram) -> u64
     }
 }
 
-machine a64_is_caller_or_saved(plan: @|mp|::RegAllocPlan, r: u8) -> bool terminates? {
+machine a64_reg_safe_for_coal(plan: @|mp|::RegAllocPlan, r: u8, is_fp: bool, xcall: bool) -> bool terminates? {
     let bit: u32 = match r < 32 { true -> (1u32 << (r as u32)), _ -> 0 };
-    let is_cs: bool = r >= 19 && r <= 28;
+    let is_cs: bool = !is_fp && r >= 19 && r <= 28;
+    let clob_ok: bool = match is_fp {
+        true -> (plan.clobber_mask & 2147483648u32) == 0,
+        _ -> (plan.clobber_mask & bit) == 0
+    };
+    let call_ok: bool = match xcall {
+        true -> (!is_fp && is_cs && (plan.callee_saved_mask & bit) != 0),
+        _ -> (!is_cs || (plan.callee_saved_mask & bit) != 0)
+    };
     // x18 is strictly reserved (Windows ARM64 TEB / Darwin platform register).
-    r != |mp|::REG_NONE && r != 18 && r < 29 && (!is_cs || (plan.callee_saved_mask & bit) != 0)
+    r != |mp|::REG_NONE && (is_fp || (r != 18 && r < 29)) && clob_ok && call_ok
+}
+
+machine a64_crosses_call(plan: @|mp|::RegAllocPlan, s: u16, e: u16) -> bool terminates? {
+    transition {
+        plan.has_call == 0 -> false,
+        plan.call_count >= 16 -> true,
+        _ -> walk(plan, s, e, 0)
+    }
+    machine walk(plan: @|mp|::RegAllocPlan, s: u16, e: u16, i: u64) -> bool terminates? {
+        transition i < (plan.call_count as u64) && i < 16 {
+            true -> step(plan, s, e, i),
+            _ -> false
+        }
+    }
+    machine step(plan: @|mp|::RegAllocPlan, s: u16, e: u16, i: u64) -> bool
+    requires i < 16 terminates? {
+        let cp: u16 = plan.call_pos[i];
+        transition cp > s && cp < e {
+            true -> true,
+            _ -> walk(plan, s, e, i + 1)
+        }
+    }
+}
+
+machine a64_reg_interferes(plan: @|mp|::RegAllocPlan, dst: u64, src: u64, sr: u8, is_fp: bool, start: u16, end_i: u16) -> bool terminates? {
+    chk_places(plan, sr, is_fp, 1) || chk_vals(plan, dst, src, sr, is_fp, start, end_i, 1)
+    machine chk_places(plan: @|mp|::RegAllocPlan, sr: u8, is_fp: bool, pid: u64) -> bool terminates? {
+        transition pid < 128 {
+            true -> step_p(plan, sr, is_fp, pid),
+            _ -> false
+        }
+    }
+    machine step_p(plan: @|mp|::RegAllocPlan, sr: u8, is_fp: bool, pid: u64) -> bool
+    requires pid < 128 terminates? {
+        let p_fp: bool = (plan.place_flags[pid] & |mp|::PF_FLOAT) != 0;
+        transition plan.place_reg[pid] == sr && p_fp == is_fp {
+            true -> true,
+            _ -> chk_places(plan, sr, is_fp, pid + 1)
+        }
+    }
+    machine chk_vals(plan: @|mp|::RegAllocPlan, dst: u64, src: u64, sr: u8, is_fp: bool, start: u16, end_i: u16, vid: u64) -> bool terminates? {
+        transition vid < 1024 {
+            true -> step_v(plan, dst, src, sr, is_fp, start, end_i, vid),
+            _ -> false
+        }
+    }
+    machine step_v(plan: @|mp|::RegAllocPlan, dst: u64, src: u64, sr: u8, is_fp: bool, start: u16, end_i: u16, vid: u64) -> bool
+    requires vid < 1024 terminates? {
+        let v_fp: bool = (plan.val_flags[vid] & |mp|::VF_FLOAT) != 0;
+        let vs: u16 = plan.val_def[vid];
+        let ve: u16 = plan.val_last_use[vid];
+        let ov: bool = vid != dst && vid != src && vs > 0 && plan.val_reg[vid] == sr && v_fp == is_fp
+            && (vs == start || !(ve <= start || end_i <= vs));
+        transition ov {
+            true -> true,
+            _ -> chk_vals(plan, dst, src, sr, is_fp, start, end_i, vid + 1)
+        }
+    }
 }
 
 machine peephole_arm64_pass(
@@ -193,10 +259,36 @@ machine peephole_arm64_pass(
         let sr: u8 = prog_mp.plan.val_reg[src];
         let df: u8 = prog_mp.plan.val_flags[dst];
         let sf: u8 = prog_mp.plan.val_flags[src];
-        let same_cls: bool = ((df & |mp|::VF_FLOAT) == (sf & |mp|::VF_FLOAT)) && ((df & 16u8) == 0);
+        let is_fp: bool = (df & |mp|::VF_FLOAT) != 0;
+        let same_cls: bool = (is_fp == ((sf & |mp|::VF_FLOAT) != 0))
+            && ((df & (|mp|::VF_FUSED_CMP | |mp|::VF_FOLDED_ALL | 16u8)) == 0);
         let dead_src: bool = (prog_mp.plan.val_last_use[src] as u64) == idx;
-        let safe_reg: bool = sr != |mp|::REG_NONE && a64_is_caller_or_saved(@prog_mp.plan, sr);
-        match dr == |mp|::REG_NONE && safe_reg && dead_src && same_cls {
+        let start: u16 = prog_mp.plan.val_def[dst];
+        let end_i: u16 = prog_mp.plan.val_last_use[dst];
+        let live_ok: bool = start > 0 && end_i >= start && (start as u64) == idx;
+        transition dr == |mp|::REG_NONE && sr != |mp|::REG_NONE && live_ok && dead_src && same_cls {
+            true -> try_assign(dst, src, sr, is_fp, start, end_i, prog_mp, stats),
+            _ -> {}
+        }
+    }
+
+    machine try_assign(
+        dst: u64,
+        src: u64,
+        sr: u8,
+        is_fp: bool,
+        start: u16,
+        end_i: u16,
+        prog_mp: @mutable |mp|::MachineProgram,
+        stats: @mutable MachineOptStatsArm64
+    )
+    requires dst < 1024, src < 1024 terminates? {
+        let src_def: u16 = prog_mp.plan.val_def[src];
+        let span_s: u16 = match src_def > 0 && src_def < start { true -> src_def, _ -> start };
+        let xcall: bool = a64_crosses_call(@prog_mp.plan, span_s, end_i);
+        let safe_reg: bool = a64_reg_safe_for_coal(@prog_mp.plan, sr, is_fp, xcall)
+            && !a64_reg_interferes(@prog_mp.plan, dst, src, sr, is_fp, start, end_i);
+        match safe_reg {
             true -> {
                 prog_mp.plan.val_reg[dst] = sr;
                 stats.coalesced_moves = match stats.coalesced_moves < 4294967295u32 {
@@ -261,7 +353,14 @@ machine peephole_arm64_pass(
         let fi: u64 = b.first_inst;
         let ic: u64 = b.inst_count;
         match fi <= 1024 && ic >= 2 && ic <= 1024 && fi + ic <= 1024 {
-            true -> chk_pair(ir, fi + ic - 2, fi + ic - 1, prog_mp, stats),
+            true -> {
+                let p: u64 = fi + ic - 2;
+                let l: u64 = fi + ic - 1;
+                match p < 1024 && l < 1024 {
+                    true -> chk_pair(ir, p, l, prog_mp, stats),
+                    _ -> {}
+                };
+            },
             _ -> {}
         };
         transition { _ -> scan_blocks(ir, bi + 1, prog_mp, stats) }

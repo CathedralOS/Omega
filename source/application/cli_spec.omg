@@ -108,6 +108,7 @@ public data SpecCliPlan [copy] {
     input_is_psi: bool;
     disable_opt_mask: u64;
     validator_mask: u64;
+    every_validator: bool;
     keep: bool;
 
     // Input / output / report / build-dir spans into CliArgv.buf
@@ -378,6 +379,7 @@ public machine reset_spec_cli_plan(p: @mutable SpecCliPlan) terminates? {
     p.input_is_psi = false;
     p.disable_opt_mask = 0;
     p.validator_mask = 0;
+    p.every_validator = false;
     p.keep = false;
     p.input_start = 0; p.input_len = 0;
     p.output_start = 0; p.output_len = 0;
@@ -444,7 +446,7 @@ requires i < 32 terminates? {
         arg_eq(av, i, @f_tim[..])  -> { p.timings = true; 1 },
         arg_eq(av, i, @f_vrb[..]) || arg_eq(av, i, @f_v2[..]) -> { p.verbose = true; 1 },
         arg_eq(av, i, @f_dopt[..]) -> parse_dopt(av, i + 1, p),
-        arg_eq(av, i, @f_eval[..]) -> { p.validator_mask = p.validator_mask | |vimg|::VAL_ALL_BACKEND; 1 },
+        arg_eq(av, i, @f_eval[..]) -> { p.every_validator = true; 1 },
         arg_eq(av, i, @f_val[..])  -> parse_val(av, i + 1, p),
         arg_eq(av, i, @f_keep[..]) -> { p.keep = true; 1 },
         arg_eq(av, i, @f_tgt[..])  -> parse_tgt(av, i + 1, p),
@@ -485,7 +487,10 @@ requires i < 32 terminates? {
     machine do_val(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8
     requires ni < 32 terminates? {
         let bit: u64 = |ov|::parse_validator_name_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64);
-        transition bit != 0 {
+        let stage_mask: u64 = |vimg|::VAL_TARGET_OP_CORRESPONDENCE
+            | |vimg|::VAL_FIXED_FRAME_CORRESPONDENCE
+            | |vimg|::VAL_SELECTED_INST_REWRITE_REPLAY;
+        transition bit != 0 && (bit & stage_mask) != 0 {
             true -> { p.validator_mask = p.validator_mask | bit; 2 },
             _ -> 255
         }
@@ -906,7 +911,7 @@ machine validate_plan_constraints(p: @mutable SpecCliPlan) terminates? {
         && (p.stats || p.no_opt || p.has_disable_optimization || p.disable_optimization
             || p.disable_opt_mask != 0 || p.dump_mask != 0
             || p.cmd == SCMD_CHECK || p.emit_psi || p.floor_only || p.verify
-            || p.timings || p.compare_tests || p.report_len > 0 || p.validator_mask != 0);
+            || p.timings || p.compare_tests || p.report_len > 0 || p.validator_mask != 0 || p.every_validator);
     match bad_net || bad_prog || bad_audit || bad_rev || bad_rw || bad_multi_out || bad_opt_combo || bad_saved_psi {
         true -> { p.exit_code = EXIT_USAGE_ERROR; },
         _ -> {}

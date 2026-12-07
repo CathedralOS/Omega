@@ -588,26 +588,26 @@ requires i < 4088 terminates? {
             requires mslot < |arena|::MAX_MEMBERS terminates? {
                 let tid: u64 = prog.members[mslot].type_id as u64;
                 transition tid > 0 && tid < |arena|::MAX_TYPES {
-                    true -> nb_daa2(src, prog, mono, prov, ts, c, idx_i, pid, arr_off, tid, base, res_ty, pos, ir),
+                    true -> nb_daa2(src, prog, mono, prov, ts, c, idx_i, pid, arr_off, mslot, tid, base, res_ty, pos, ir),
                     _ -> |lres|::err_expr_d(ir, 176, pos)
                 }
             }
             machine nb_daa2(
                 src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |prep|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream,
-                c: u64, idx_i: u64, pid: u64, arr_off: u64, tid: u64, base: u64, res_ty: u16, pos: u64, ir: @mutable |fir|::FlatIR
+                c: u64, idx_i: u64, pid: u64, arr_off: u64, mslot: u64, tid: u64, base: u64, res_ty: u16, pos: u64, ir: @mutable |fir|::FlatIR
             ) -> |lres|::ExprResult
             requires tid < |arena|::MAX_TYPES terminates? {
                 let te: |arena|::TypeEntry = prog.types[tid];
                 let stride: u64 = match te.array_len > 0 { true -> te.byte_size / te.array_len, _ -> 0 };
                 let et_idx: u64 = te.elem_ty as u64;
-                let ety: u16 = match et_idx > 0 && et_idx < |arena|::MAX_TYPES { true -> |lres|::resolve_type_entry_to_fir(prog, et_idx), _ -> |fir|::TY_NONE };
+                let ety: u16 = |lres|::resolve_member_array_elem_fir(src, prog, mslot, 0, et_idx);
                 let idx_r: |lres|::ExprResult = |lexpr|::lower_idx_expr(src, prog, ts, idx_i, base, ir);
                 let after_rb: u64 = match idx_r.next_tok < 4093 { true -> idx_r.next_tok + 1, _ -> 4095 };
                 let hdr_ok: bool = te.kind == |arena|::TYK_ARRAY && ety != |fir|::TY_NONE && te.array_len > 0 && te.array_len <= 16777215
                     && stride > 0 && stride <= 1048575 && arr_off <= 1048575
                     && idx_r.val_id > 0 && idx_r.next_tok < 4093 && |lres|::tok_kind(ts, idx_r.next_tok) == |lex|::TOK_RBRACKET;
                 let is_eq: bool = hdr_ok && after_rb < 4094 && |lres|::tok_kind(ts, after_rb) == |lex|::TOK_EQ;
-                let is_dot: bool = hdr_ok && after_rb < 4093 && |fir|::is_data_type(ety)
+                let is_dot: bool = hdr_ok && after_rb < 4093 && |fir|::is_data_type(|fir|::strip_domains(prog, ety))
                     && |lres|::tok_kind(ts, after_rb) == |lex|::TOK_DOT && |lres|::tok_kind(ts, after_rb + 1) == |lex|::TOK_IDENT;
                 transition {
                     is_eq && after_rb < 4094 && arr_off <= 1048575 && stride <= 1048575 && te.array_len <= 16777215 -> nb_daa_fin(src, prog, mono, prov, ts, c, after_rb + 1, pid, idx_r.val_id, arr_off, stride, te.array_len, ety, base, res_ty, pos, ir),
@@ -1268,19 +1268,19 @@ requires lb_i < 4094 terminates? {
         requires mslot < |arena|::MAX_MEMBERS terminates? {
             let tid: u64 = prog.members[mslot].type_id as u64;
             transition tid > 0 && tid < |arena|::MAX_TYPES {
-                true -> step_fa_arr(src, prog, mono, prov, ts, cur, idx_i, pid, arr_off, tid, pos, base, expected_ty, ir),
+                true -> step_fa_arr(src, prog, mono, prov, ts, cur, idx_i, pid, arr_off, mslot, tid, pos, base, expected_ty, ir),
                 _ -> |lres|::err_expr_d(ir, 177, pos)
             }
         }
         machine step_fa_arr(
             src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |prep|::MonoTable, prov: @|arena|::ProviderTable,
-            ts: @|lex|::TokenStream, cur: u64, idx_i: u64, pid: u64, arr_off: u64, tid: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR
+            ts: @|lex|::TokenStream, cur: u64, idx_i: u64, pid: u64, arr_off: u64, mslot: u64, tid: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR
         ) -> |lres|::ExprResult
         requires tid < |arena|::MAX_TYPES terminates? {
             let te: |arena|::TypeEntry = prog.types[tid];
             let stride: u64 = match te.array_len > 0 { true -> te.byte_size / te.array_len, _ -> 0 };
             let et_idx: u64 = te.elem_ty as u64;
-            let ety: u16 = match et_idx > 0 && et_idx < |arena|::MAX_TYPES { true -> |lres|::resolve_type_entry_to_fir(prog, et_idx), _ -> |fir|::TY_NONE };
+            let ety: u16 = |lres|::resolve_member_array_elem_fir(src, prog, mslot, 0, et_idx);
             let raw_idx: |lres|::ExprResult = |lexpr|::lower_pratt_expr(src, prog, mono, prov, ts, idx_i, base, |fir|::TY_NONE, ir);
             let idx_r: |lres|::ExprResult = |lres|::widen_index_to_u64(raw_idx, pos, ir);
             transition te.kind == |arena|::TYK_ARRAY && ety != |fir|::TY_NONE && te.array_len > 0 && te.array_len <= 16777215
@@ -1297,7 +1297,7 @@ requires lb_i < 4094 terminates? {
         ) -> |lres|::ExprResult
         requires stride <= 1048575, arr_len <= 16777215, arr_off <= 1048575 terminates? {
             let is_eq: bool = after_rb < 4094 && |lres|::tok_kind(ts, after_rb) == |lex|::TOK_EQ;
-            let is_dot: bool = after_rb < 4093 && |fir|::is_data_type(ety)
+            let is_dot: bool = after_rb < 4093 && |fir|::is_data_type(|fir|::strip_domains(prog, ety))
                 && |lres|::tok_kind(ts, after_rb) == |lex|::TOK_DOT && |lres|::tok_kind(ts, after_rb + 1) == |lex|::TOK_IDENT;
             transition {
                 after_rb < 4094 && is_eq -> finish_fa_arr(src, prog, mono, prov, ts, cur, after_rb + 1, pid, idx_v, arr_off, stride, arr_len, ety, pos, base, expected_ty, ir),
@@ -2019,18 +2019,18 @@ requires lb_i < 4094 terminates? {
                         ) -> u64 requires mslot < |arena|::MAX_MEMBERS terminates? {
                             let tid: u64 = prog.members[mslot].type_id as u64;
                             transition tid > 0 && tid < |arena|::MAX_TYPES {
-                                true -> lm_daa2(src, prog, mono, prov, ts, i, idx_i, pid, arr_off, tid, pos, base, ir),
+                                true -> lm_daa2(src, prog, mono, prov, ts, i, idx_i, pid, arr_off, mslot, tid, pos, base, ir),
                                 _ -> 0
                             }
                         }
                         machine lm_daa2(
                             src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |prep|::MonoTable, prov: @|arena|::ProviderTable,
-                            ts: @|lex|::TokenStream, i: u64, idx_i: u64, pid: u64, arr_off: u64, tid: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR
+                            ts: @|lex|::TokenStream, i: u64, idx_i: u64, pid: u64, arr_off: u64, mslot: u64, tid: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR
                         ) -> u64 requires tid < |arena|::MAX_TYPES terminates? {
                             let te: |arena|::TypeEntry = prog.types[tid];
                             let stride: u64 = match te.array_len > 0 { true -> te.byte_size / te.array_len, _ -> 0 };
                             let et_idx: u64 = te.elem_ty as u64;
-                            let ety: u16 = match et_idx > 0 && et_idx < |arena|::MAX_TYPES { true -> |lres|::resolve_type_entry_to_fir(prog, et_idx), _ -> |fir|::TY_NONE };
+                            let ety: u16 = |lres|::resolve_member_array_elem_fir(src, prog, mslot, 0, et_idx);
                             let idx_r: |lres|::ExprResult = |lexpr|::lower_idx_expr(src, prog, ts, idx_i, base, ir);
                             let eq_i: u64 = match idx_r.next_tok < 4093 { true -> idx_r.next_tok + 1, _ -> 4095 };
                             let rhs: |lres|::ExprResult = match te.kind == |arena|::TYK_ARRAY && ety != |fir|::TY_NONE && te.array_len > 0 && te.array_len <= 16777215 && stride > 0 && stride <= 1048575 && arr_off <= 1048575 && idx_r.val_id > 0 && idx_r.next_tok < 4093 && |lres|::tok_kind(ts, idx_r.next_tok) == |lex|::TOK_RBRACKET && |lres|::tok_kind(ts, eq_i) == |lex|::TOK_EQ {
@@ -2097,19 +2097,19 @@ requires lb_i < 4094 terminates? {
                     requires mslot < |arena|::MAX_MEMBERS terminates? {
                         let tid: u64 = prog.members[mslot].type_id as u64;
                         transition tid > 0 && tid < |arena|::MAX_TYPES {
-                            true -> la_daa2(src, prog, mono, prov, ts, cur, idx_i, pid, arr_off, tid, pos, base, ir),
+                            true -> la_daa2(src, prog, mono, prov, ts, cur, idx_i, pid, arr_off, mslot, tid, pos, base, ir),
                             _ -> 0
                         }
                     }
                     machine la_daa2(
                         src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |prep|::MonoTable, prov: @|arena|::ProviderTable,
-                        ts: @|lex|::TokenStream, cur: u64, idx_i: u64, pid: u64, arr_off: u64, tid: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR
+                        ts: @|lex|::TokenStream, cur: u64, idx_i: u64, pid: u64, arr_off: u64, mslot: u64, tid: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR
                     ) -> u64
                     requires tid < |arena|::MAX_TYPES terminates? {
                         let te: |arena|::TypeEntry = prog.types[tid];
                         let stride: u64 = match te.array_len > 0 { true -> te.byte_size / te.array_len, _ -> 0 };
                         let et_idx: u64 = te.elem_ty as u64;
-                        let ety: u16 = match et_idx > 0 && et_idx < |arena|::MAX_TYPES { true -> |lres|::resolve_type_entry_to_fir(prog, et_idx), _ -> |fir|::TY_NONE };
+                        let ety: u16 = |lres|::resolve_member_array_elem_fir(src, prog, mslot, 0, et_idx);
                         let idx_r: |lres|::ExprResult = |lexpr|::lower_idx_expr(src, prog, ts, idx_i, base, ir);
                         let eq_i: u64 = match idx_r.next_tok < 4093 { true -> idx_r.next_tok + 1, _ -> 4095 };
                         let rhs: |lres|::ExprResult = match te.kind == |arena|::TYK_ARRAY && ety != |fir|::TY_NONE && te.array_len > 0 && te.array_len <= 16777215 && stride > 0 && stride <= 1048575 && arr_off <= 1048575 && idx_r.val_id > 0 && idx_r.next_tok < 4093 && |lres|::tok_kind(ts, idx_r.next_tok) == |lex|::TOK_RBRACKET && |lres|::tok_kind(ts, eq_i) == |lex|::TOK_EQ {
@@ -2209,23 +2209,23 @@ requires lb_i < 4094 terminates? {
             requires mslot < |arena|::MAX_MEMBERS terminates? {
                 let tid: u64 = prog.members[mslot].type_id as u64;
                 transition tid > 0 && tid < |arena|::MAX_TYPES {
-                    true -> step_udaa(src, prog, mono, prov, ts, c, idx_i, pid, arr_off, tid, pos, base, ir),
+                    true -> step_udaa(src, prog, mono, prov, ts, c, idx_i, pid, arr_off, mslot, tid, pos, base, ir),
                     _ -> 0
                 }
             }
             machine step_udaa(
                 src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |prep|::MonoTable, prov: @|arena|::ProviderTable,
-                ts: @|lex|::TokenStream, c: u64, idx_i: u64, pid: u64, arr_off: u64, tid: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR
+                ts: @|lex|::TokenStream, c: u64, idx_i: u64, pid: u64, arr_off: u64, mslot: u64, tid: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR
             ) -> u64
             requires tid < |arena|::MAX_TYPES terminates? {
                 let te: |arena|::TypeEntry = prog.types[tid];
                 let stride: u64 = match te.array_len > 0 { true -> te.byte_size / te.array_len, _ -> 0 };
                 let et_idx: u64 = te.elem_ty as u64;
-                let ety: u16 = match et_idx > 0 && et_idx < |arena|::MAX_TYPES { true -> |lres|::resolve_type_entry_to_fir(prog, et_idx), _ -> |fir|::TY_NONE };
+                let ety: u16 = |lres|::resolve_member_array_elem_fir(src, prog, mslot, 0, et_idx);
                 let idx_r: |lres|::ExprResult = |lexpr|::lower_idx_expr(src, prog, ts, idx_i, base, ir);
                 let after_rb: u64 = match idx_r.next_tok < 4093 { true -> idx_r.next_tok + 1, _ -> 4095 };
                 let base_ok: bool = te.kind == |arena|::TYK_ARRAY && ety != |fir|::TY_NONE && te.array_len > 0 && te.array_len <= 16777215 && stride > 0 && stride <= 1048575 && arr_off <= 1048575 && idx_r.val_id > 0 && idx_r.next_tok < 4093 && |lres|::tok_kind(ts, idx_r.next_tok) == |lex|::TOK_RBRACKET;
-                let is_dot: bool = base_ok && after_rb < 4093 && |fir|::is_data_type(ety) && |lres|::tok_kind(ts, after_rb) == |lex|::TOK_DOT && |lexpr|::is_field_name_tok(|lres|::tok_kind(ts, after_rb + 1));
+                let is_dot: bool = base_ok && after_rb < 4093 && |fir|::is_data_type(|fir|::strip_domains(prog, ety)) && |lres|::tok_kind(ts, after_rb) == |lex|::TOK_DOT && |lexpr|::is_field_name_tok(|lres|::tok_kind(ts, after_rb + 1));
                 transition {
                     is_dot && arr_off <= 1048575 && stride <= 1048575 && te.array_len <= 16777215
                         -> step_udaa_sub(src, prog, mono, prov, ts, c, after_rb, pid, idx_r.val_id, arr_off, stride, te.array_len, ety, pos, base, ir),
@@ -3340,7 +3340,7 @@ machine lower_one_field_init(src: @[u8], prog: @mutable |arena|::ProgramArena, m
     requires fi.member_slot < 512 terminates? {
         let tid: u64 = prog.members[fi.member_slot].type_id as u64;
         let end_i: u64 = match tid > 0 && tid < |arena|::MAX_TYPES {
-            true -> fill_arr_lf(src, prog, mono, prov, ts, cur_i, pid, fi.leaf_slot, fi.byte_off, tid, f_pos, base, ir),
+            true -> fill_arr_lf(src, prog, mono, prov, ts, cur_i, pid, fi.leaf_slot, fi.byte_off, fi.member_slot, tid, f_pos, base, ir),
             _ -> 0
         };
         transition end_i > cur_i {
@@ -3350,12 +3350,12 @@ machine lower_one_field_init(src: @[u8], prog: @mutable |arena|::ProgramArena, m
             },
             _ -> 0
         }
-        machine fill_arr_lf(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |prep|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, cur_i: u64, pid: u64, leaf_slot: u64, byte_off: u64, tid: u64, f_pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64
+        machine fill_arr_lf(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |prep|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, cur_i: u64, pid: u64, leaf_slot: u64, byte_off: u64, mslot: u64, tid: u64, f_pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64
         requires tid < |arena|::MAX_TYPES terminates? {
             let te: |arena|::TypeEntry = prog.types[tid];
             let stride: u64 = match te.array_len > 0 { true -> te.byte_size / te.array_len, _ -> 0 };
             let et_idx: u64 = te.elem_ty as u64;
-            let ety: u16 = match et_idx > 0 && et_idx < |arena|::MAX_TYPES { true -> |lres|::resolve_type_entry_to_fir(prog, et_idx), _ -> |fir|::TY_NONE };
+            let ety: u16 = |lres|::resolve_member_array_elem_fir(src, prog, mslot, 0, et_idx);
             transition te.kind == |arena|::TYK_ARRAY && ety != |fir|::TY_NONE && te.array_len > 0 && te.array_len <= 128 && stride > 0 && stride <= 65536 && byte_off <= 4194304 {
                 true -> walk_alf(src, prog, mono, prov, ts, cur_i, 0, te.array_len, stride, ety, pid, leaf_slot, byte_off, f_pos, base, ir),
                 _ -> 0
@@ -4381,17 +4381,18 @@ requires name_i < 4091 terminates? {
     requires mslot < |arena|::MAX_MEMBERS terminates? {
         let tid: u64 = prog.members[mslot].type_id as u64;
         transition tid > 0 && tid < |arena|::MAX_TYPES {
-            true -> eval_daa_idx(src, prog, mono, prov, ts, idx_i, pid, arr_off, tid, n_pos, base, ir),
+            true -> eval_daa_idx(src, prog, mono, prov, ts, idx_i, pid, arr_off, mslot, tid, n_pos, base, ir),
             _ -> |lres|::fail_zero_d(ir, 194, n_pos)
         }
     }
-    machine eval_daa_idx(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |prep|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, idx_i: u64, pid: u64, arr_off: u64, tid: u64, n_pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64
+    machine eval_daa_idx(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |prep|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, idx_i: u64, pid: u64, arr_off: u64, mslot: u64, tid: u64, n_pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64
     requires tid < |arena|::MAX_TYPES terminates? {
         let te: |arena|::TypeEntry = prog.types[tid];
         let raw_stride: u64 = match te.array_len > 0 { true -> te.byte_size / te.array_len, _ -> 0 };
         let et_idx: u64 = te.elem_ty as u64;
-        let ety: u16 = match et_idx > 0 && et_idx < |arena|::MAX_TYPES { true -> |lres|::resolve_type_entry_to_fir(prog, et_idx), _ -> |fir|::TY_NONE };
-        let edid: u64 = match |fir|::is_data_type(ety) { true -> |fir|::data_decl_id(ety), _ -> 0 };
+        let ety: u16 = |lres|::resolve_member_array_elem_fir(src, prog, mslot, 0, et_idx);
+        let base_ety: u16 = |fir|::strip_domains(prog, ety);
+        let edid: u64 = match |fir|::is_data_type(base_ety) { true -> |fir|::data_decl_id(base_ety), _ -> 0 };
         let stride: u64 = match raw_stride > 0 {
             true -> raw_stride,
             _ -> match edid > 0 && edid < 512 { true -> prog.decls[edid].byte_size, _ -> 0 }
@@ -4452,15 +4453,15 @@ requires name_i < 4091 terminates? {
     requires mslot < |arena|::MAX_MEMBERS terminates? {
         let tid: u64 = prog.members[mslot].type_id as u64;
         transition tid > 0 && tid < |arena|::MAX_TYPES {
-            true -> start_af(src, prog, ts, cur_i, pid, leaf_slot, byte_off, tid, is_deref, n_pos, base, ir),
+            true -> start_af(src, prog, ts, cur_i, pid, leaf_slot, byte_off, mslot, tid, is_deref, n_pos, base, ir),
             _ -> |lres|::fail_zero_d(ir, 194, n_pos)
         }
-        machine start_af(src: @[u8], prog: @mutable |arena|::ProgramArena, ts: @|lex|::TokenStream, cur_i: u64, pid: u64, leaf_slot: u64, byte_off: u64, tid: u64, is_deref: bool, n_pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64
+        machine start_af(src: @[u8], prog: @mutable |arena|::ProgramArena, ts: @|lex|::TokenStream, cur_i: u64, pid: u64, leaf_slot: u64, byte_off: u64, mslot: u64, tid: u64, is_deref: bool, n_pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64
         requires tid < |arena|::MAX_TYPES terminates? {
             let te: |arena|::TypeEntry = prog.types[tid];
             let stride: u64 = match te.array_len > 0 { true -> te.byte_size / te.array_len, _ -> 0 };
             let et_idx: u64 = te.elem_ty as u64;
-            let ety: u16 = match et_idx > 0 && et_idx < |arena|::MAX_TYPES { true -> |lres|::resolve_type_entry_to_fir(prog, et_idx), _ -> |fir|::TY_NONE };
+            let ety: u16 = |lres|::resolve_member_array_elem_fir(src, prog, mslot, 0, et_idx);
             let op: u8 = match is_deref { true -> |fir|::OP_DEREF_FIELD_WRITE, _ -> |fir|::OP_FIELD_WRITE };
             transition te.kind == |arena|::TYK_ARRAY && ety != |fir|::TY_NONE && te.array_len > 0 && te.array_len <= 128 && stride > 0 && stride <= 65536 && byte_off <= 4194304 {
                 true -> walk_af(src, prog, ts, cur_i, 0, te.array_len, stride, ety, op, pid, leaf_slot, byte_off, n_pos, base, ir),
@@ -4602,16 +4603,16 @@ requires name_i < 4090 terminates? {
         let tid: u64 = prog.members[mslot].type_id as u64;
         let parsed: |lex|::ParsedInt = |lex|::parse_int_span(src, |lres|::tok_abs_start(ts, k_i, base), |lres|::tok_len(ts, k_i));
         transition tid > 0 && tid < |arena|::MAX_TYPES && parsed.ok {
-            true -> step_ia_sub_arr(src, prog, mono, prov, ts, k_i + 3, pid, idx_v, sub_off, outer_stride, arr_len, tid, parsed.val, pos, base, ir),
+            true -> step_ia_sub_arr(src, prog, mono, prov, ts, k_i + 3, pid, idx_v, sub_off, outer_stride, arr_len, mslot, tid, parsed.val, pos, base, ir),
             _ -> |lres|::fail_zero_d(ir, 195, pos)
         }
     }
-    machine step_ia_sub_arr(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |prep|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, rhs_i: u64, pid: u64, idx_v: u64, sub_off: u64, outer_stride: u64, arr_len: u64, tid: u64, k_val: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64
-    requires outer_stride <= 1048575, arr_len <= 16777215, tid < |arena|::MAX_TYPES terminates? {
+    machine step_ia_sub_arr(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |prep|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, rhs_i: u64, pid: u64, idx_v: u64, sub_off: u64, outer_stride: u64, arr_len: u64, mslot: u64, tid: u64, k_val: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64
+    requires outer_stride <= 1048575, arr_len <= 16777215, mslot < |arena|::MAX_MEMBERS, tid < |arena|::MAX_TYPES terminates? {
         let te: |arena|::TypeEntry = prog.types[tid];
         let in_stride: u64 = match te.array_len > 0 { true -> te.byte_size / te.array_len, _ -> 0 };
         let et_idx: u64 = te.elem_ty as u64;
-        let ety: u16 = match et_idx > 0 && et_idx < |arena|::MAX_TYPES { true -> |lres|::resolve_type_entry_to_fir(prog, et_idx), _ -> |fir|::TY_NONE };
+        let ety: u16 = |lres|::resolve_member_array_elem_fir(src, prog, mslot, 0, et_idx);
         let ok_off: bool = te.kind == |arena|::TYK_ARRAY && ety != |fir|::TY_NONE && k_val < te.array_len && k_val <= 1024 && in_stride <= 1024 && sub_off <= 1048575;
         let total_off: u64 = match ok_off { true -> (sub_off + k_val * in_stride), _ -> 2000000 };
         transition ok_off && total_off <= 1048575 {

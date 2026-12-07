@@ -1301,6 +1301,9 @@ requires i < 4092 terminates? {
     let k: u16 = ts.tokens[i].kind;
     let prev_k: u16 = match i > 1 { true -> ts.tokens[i - 1].kind, _ -> 0 };
     let next_k: u16 = match i + 1 <= ts.count { true -> ts.tokens[i + 1].kind, _ -> 0 };
+    let next2_k: u16 = match i + 2 <= ts.count { true -> ts.tokens[i + 2].kind, _ -> 0 };
+    let num_path_start: bool = (next_k == |lex|::TOK_INT || next_k == |lex|::TOK_FLOAT)
+        && (next2_k == |lex|::TOK_SLASH || next2_k == |lex|::TOK_DOT || next2_k == |lex|::TOK_MINUS);
     k == |lex|::TOK_USE
         && prev_k != |lex|::TOK_MACHINE
         && prev_k != |lex|::TOK_COLON2
@@ -1308,7 +1311,7 @@ requires i < 4092 terminates? {
         && prev_k != |lex|::TOK_CONST
         && prev_k != |lex|::TOK_DATA
         && prev_k != |lex|::TOK_LET
-        && (next_k == |lex|::TOK_LBRACE || next_k == |lex|::TOK_IDENT || next_k == |lex|::TOK_DOT)
+        && (next_k == |lex|::TOK_LBRACE || next_k == |lex|::TOK_IDENT || next_k == |lex|::TOK_DOT || num_path_start)
 }
 
 machine resolve_local_str_let(

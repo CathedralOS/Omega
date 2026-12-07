@@ -584,3 +584,70 @@ public machine machine_program_reset(
     mp.pre_opt_code_hash = 0;
     mp.post_opt_code_hash = 0;
 }
+
+public machine regalloc_plan_copy(src: @RegAllocPlan, dst: @mutable RegAllocPlan) terminates? {
+    dst.callee_saved_mask = src.callee_saved_mask;
+    dst.clobber_mask = src.clobber_mask;
+    dst.callee_saved_count = src.callee_saved_count;
+    dst.backedge_count = src.backedge_count;
+    dst.call_count = src.call_count;
+    dst.param_count = src.param_count;
+    dst.has_call = src.has_call;
+    dst.has_self_tail = src.has_self_tail;
+    dst.has_stack_place = src.has_stack_place;
+    dst.has_spilled_val = src.has_spilled_val;
+    dst.has_stack_param = src.has_stack_param;
+    dst.has_special_frame = src.has_special_frame;
+    dst.is_leaf_frameless = src.is_leaf_frameless;
+    dst.arch = src.arch;
+    dst.self_sret = src.self_sret;
+    dst.sret_reg = src.sret_reg;
+    dst.frame_bytes = src.frame_bytes;
+    walk_copy(src, dst, 0);
+
+    machine walk_copy(src: @RegAllocPlan, dst: @mutable RegAllocPlan, i: u64) terminates? {
+        transition i < 1024 {
+            true -> step_copy(src, dst, i),
+            _ -> {}
+        }
+    }
+
+    machine step_copy(src: @RegAllocPlan, dst: @mutable RegAllocPlan, i: u64)
+    requires i < 1024 terminates? {
+        dst.val_reg[i] = src.val_reg[i];
+        dst.val_flags[i] = src.val_flags[i];
+        dst.val_def[i] = src.val_def[i];
+        dst.val_last_use[i] = src.val_last_use[i];
+        dst.val_use_count[i] = src.val_use_count[i];
+        dst.fold_uses[i] = src.fold_uses[i];
+        match i < 512 {
+            true -> {
+                dst.block_start[i] = src.block_start[i];
+                dst.block_end[i] = src.block_end[i];
+            },
+            _ -> {}
+        };
+        match i < 128 {
+            true -> {
+                dst.place_reg[i] = src.place_reg[i];
+                dst.place_flags[i] = src.place_flags[i];
+                dst.place_first_use[i] = src.place_first_use[i];
+                dst.place_last_use[i] = src.place_last_use[i];
+            },
+            _ -> {}
+        };
+        match i < 16 {
+            true -> { dst.call_pos[i] = src.call_pos[i]; },
+            _ -> {}
+        };
+        match i < 8 {
+            true -> {
+                dst.backedge_src[i] = src.backedge_src[i];
+                dst.backedge_dst[i] = src.backedge_dst[i];
+                dst.param_places[i] = src.param_places[i];
+            },
+            _ -> {}
+        };
+        walk_copy(src, dst, i + 1);
+    }
+}

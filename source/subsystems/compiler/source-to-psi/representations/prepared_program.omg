@@ -269,7 +269,7 @@ public machine prepared_program_from_mono(
             expr_offset: 0,
             expr_len: prep.expr_count,
             coercion_offset: 0,
-            coercion_len: 0,
+            coercion_len: tp.coercion_count,
             const_offset: 0,
             const_len: prep.const_count
         },

@@ -45,7 +45,8 @@ public machine abi_reg_count(abi: u8) -> u64 terminates? {
     }
 }
 
-public machine abi_shadow_bytes(abi: u8) -> u64 terminates? {
+public machine abi_shadow_bytes(abi: u8) -> u64
+ensures result <= 32 terminates? {
     match abi == |tp|::ABI_WIN64 { true -> 32, _ -> 0 }
 }
 
@@ -337,7 +338,7 @@ requires pid < |fir|::MAX_PLACES, cur.reg_k <= 64, cur.fp_k <= 64, cur.stk_k <= 
     let is_fp: bool = is_scalar_float_type(bty);
     let is_agg: bool = |fir|::is_data_type(bty) || bty == |fir|::TY_ARRAY;
     let two_slot: bool = bty == |fir|::TY_SLICE || (is_agg && sz > 8 && sz <= 16);
-    let stk_off: u32 = match cur.stk_k <= STACK_WORDS_LIMIT { true -> ((shadow + cur.stk_k * 8) as u32), _ -> 0 };
+    let stk_off: u32 = match shadow <= 32 && cur.stk_k <= STACK_WORDS_LIMIT { true -> ((shadow + cur.stk_k * 8) as u32), _ -> 0 };
     transition {
         is_er -> |tops|::AbiParamShape {
             place_id: pid32,
@@ -626,8 +627,8 @@ public machine compute_target_ops_hash(ops: @|tops|::TargetOperations) -> u64 te
     let h4: u64 = fnv1a_step(h3, ((ops.param_count as u64) << 32) | (ops.ret_shape.type_id as u64));
     let h5: u64 = fnv1a_step(h4, ((ops.ret_shape.class as u64) << 16) | (ops.ret_shape.phys_reg as u64));
     let hp: u64 = hash_params(ops, 0, h5);
-    let hb: u64 = hash_blocks(ops, 0, hp);
-    hash_ops(ops, 0, hb)
+    let hb: u64 = hash_blocks(ops, 1, hp);
+    hash_ops(ops, 1, hb)
 
     machine hash_params(ops: @|tops|::TargetOperations, i: u64, h: u64) -> u64 terminates? {
         transition i < (ops.param_count as u64) && i < |tops|::TOPS_MAX_PARAMS {
@@ -643,7 +644,7 @@ public machine compute_target_ops_hash(ops: @|tops|::TargetOperations) -> u64 te
         hash_params(ops, i + 1, nh)
     }
     machine hash_blocks(ops: @|tops|::TargetOperations, i: u64, h: u64) -> u64 terminates? {
-        transition i < (ops.block_count as u64) && i < |tops|::TOPS_MAX_BLOCKS {
+        transition i <= (ops.block_count as u64) && i < |tops|::TOPS_MAX_BLOCKS {
             true -> step_b(ops, i, h),
             _    -> h
         }
@@ -656,7 +657,7 @@ public machine compute_target_ops_hash(ops: @|tops|::TargetOperations) -> u64 te
         hash_blocks(ops, i + 1, nh)
     }
     machine hash_ops(ops: @|tops|::TargetOperations, i: u64, h: u64) -> u64 terminates? {
-        transition i < (ops.op_count as u64) && i < |tops|::TOPS_MAX_OPS {
+        transition i <= (ops.op_count as u64) && i < |tops|::TOPS_MAX_OPS {
             true -> step_o(ops, i, h),
             _    -> h
         }

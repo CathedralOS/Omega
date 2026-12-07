@@ -182,14 +182,46 @@ public machine recheck_opt_ir(
     ir: @|fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> u8 terminates? {
+    let pre_reaches: u64 = cs.derived_reaches;
+    let pre_crashes: u8 = cs.derived_crashes;
     let ok: bool = |ccfg|::check_machine(prog, ir, cs);
     transition ok {
-        true -> |cst|::CHK_OK,
+        true -> {
+            restore_preopt_effects(prog, cs, ir.decl_id, pre_reaches, pre_crashes);
+            |cst|::CHK_OK
+        },
         _ -> {
             cs.ok = false;
             cs.err_kind = |cst|::CHK_OPT_DEFECT;
             |cst|::CHK_OPT_DEFECT
         }
+    }
+
+    machine restore_preopt_effects(
+        prog: @mutable |arena|::ProgramArena,
+        cs: @mutable |cst|::CheckState,
+        did: u64,
+        pre_reaches: u64,
+        pre_crashes: u8
+    ) terminates? {
+        cs.derived_reaches = cs.derived_reaches | pre_reaches;
+        cs.derived_crashes = cs.derived_crashes | pre_crashes;
+        transition did > 0 && did < 512 {
+            true -> record_decl_effects(prog, did, pre_reaches, pre_crashes),
+            _ -> {}
+        }
+    }
+
+    machine record_decl_effects(
+        prog: @mutable |arena|::ProgramArena,
+        did: u64,
+        pre_reaches: u64,
+        pre_crashes: u8
+    )
+    requires did < 512 terminates? {
+        prog.effects.dirty = 1;
+        prog.effects.derived_reaches[did] = prog.effects.derived_reaches[did] | pre_reaches;
+        prog.effects.derived_crashes[did] = prog.effects.derived_crashes[did] | pre_crashes;
     }
 }
 
@@ -390,9 +422,22 @@ public machine check_loaded_program_with_stats(
     disable_opt: bool,
     stats: @mutable |pir|::PipelineStats
 ) -> bool terminates? {
-    stats.source_bytes = |pir|::sat_add_u64(stats.source_bytes, src.length);
-    stats.files_count = match prog.file_count <= 4294967295u64 { true -> prog.file_count as u32, _ -> 4294967295u32 };
-    stats.decls_count = match prog.decl_count <= 4294967295u64 { true -> prog.decl_count as u32, _ -> 4294967295u32 };
+    match stats.source_bytes == 0 {
+        true -> { stats.source_bytes = src.length; },
+        _ -> {}
+    };
+    match stats.files_count == 0 {
+        true -> {
+            stats.files_count = match prog.file_count <= 4294967295u64 { true -> prog.file_count as u32, _ -> 4294967295u32 };
+        },
+        _ -> {}
+    };
+    match stats.decls_count == 0 {
+        true -> {
+            stats.decls_count = match prog.decl_count <= 4294967295u64 { true -> prog.decl_count as u32, _ -> 4294967295u32 };
+        },
+        _ -> {}
+    };
     stats.opt_bypassed = stats.opt_bypassed || disable_opt;
     check_program_with_stats(src, true, ts, prog, ir, cs, disable_opt, stats)
 }

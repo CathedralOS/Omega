@@ -32,6 +32,7 @@ const STMT_ASSIGN: u16 = 4;
 const STMT_RETURN: u16 = 5;
 const STMT_TRANSITION: u16 = 6;
 const STMT_MATCH: u16 = 7;
+const STMT_NESTED_MACHINE: u16 = 8;
 
 const EXPR_INT: u16 = 1;
 const EXPR_BOOL: u16 = 2;
@@ -323,7 +324,7 @@ public machine typecheck_body(
     ) -> u16 terminates? {
         transition eid_raw > 0 && eid_raw <= ast.expr_count && (eid_raw as u64) < 1024 && fuel > 0 {
             true -> do_e(src, prog, caller_did, ast, syms, eid_raw, expected, ltbl, tys, fuel),
-            _ -> |fir|::TY_NONE
+            _ -> { tys.ok = false; |fir|::TY_NONE }
         }
     }
 
@@ -418,11 +419,117 @@ public machine typecheck_body(
                     _ -> |fir|::TY_NONE
                 }
             },
-            node.kind == EXPR_BLOCK -> {
-                let _ok: bool = check_stmt(src, prog, caller_did, ast, syms, node.a, expected, ltbl, tys, fuel - 1);
+            node.kind == EXPR_INDEX -> {
+                let _bt: u16 = check_expr(src, prog, caller_did, ast, syms, node.a, |fir|::TY_NONE, ltbl, tys, fuel - 1);
+                let _it: u16 = check_expr(src, prog, caller_did, ast, syms, node.b, |fir|::TY_U64, ltbl, tys, fuel - 1);
                 expected
             },
-            _ -> expected
+            node.kind == EXPR_SLICE -> {
+                let _bt: u16 = check_expr(src, prog, caller_did, ast, syms, node.a, |fir|::TY_NONE, ltbl, tys, fuel - 1);
+                let _rt: u16 = match node.b > 0 { true -> check_expr(src, prog, caller_did, ast, syms, node.b, |fir|::TY_U64, ltbl, tys, fuel - 1), _ -> |fir|::TY_NONE };
+                |fir|::TY_SLICE
+            },
+            node.kind == EXPR_RANGE -> {
+                let _st: u16 = match node.a > 0 { true -> check_expr(src, prog, caller_did, ast, syms, node.a, |fir|::TY_U64, ltbl, tys, fuel - 1), _ -> |fir|::TY_U64 };
+                let _et: u16 = match node.b > 0 { true -> check_expr(src, prog, caller_did, ast, syms, node.b, |fir|::TY_U64, ltbl, tys, fuel - 1), _ -> |fir|::TY_U64 };
+                |fir|::TY_U64
+            },
+            node.kind == EXPR_ARRAY -> {
+                let _cnt_t: u16 = match node.a > 0 { true -> check_expr(src, prog, caller_did, ast, syms, node.a, |fir|::TY_U64, ltbl, tys, fuel - 1), _ -> |fir|::TY_U64 };
+                check_extra_expr_list(src, prog, caller_did, ast, syms, node.extra_start, node.extra_len, |fir|::TY_NONE, ltbl, tys, fuel - 1, 0);
+                |fir|::TY_ARRAY
+            },
+            node.kind == EXPR_STRUCT -> {
+                let st_t: u16 = check_expr(src, prog, caller_did, ast, syms, node.a, expected, ltbl, tys, fuel - 1);
+                check_struct_field_exprs(src, prog, caller_did, ast, syms, node.extra_start, node.extra_len, ltbl, tys, fuel - 1, 0);
+                st_t
+            },
+            node.kind == EXPR_MATCH || node.kind == EXPR_TRANSITION -> {
+                let _sc_t: u16 = match node.a > 0 { true -> check_expr(src, prog, caller_did, ast, syms, node.a, |fir|::TY_NONE, ltbl, tys, fuel - 1), _ -> |fir|::TY_BOOL };
+                check_arm_pairs(src, prog, caller_did, ast, syms, node.extra_start, node.extra_len, expected, ltbl, tys, fuel - 1, 0);
+                expected
+            },
+            node.kind == EXPR_BLOCK -> {
+                let ok_b: bool = check_stmt(src, prog, caller_did, ast, syms, node.a, expected, ltbl, tys, fuel - 1);
+                match !ok_b { true -> { tys.ok = false; }, _ -> {} };
+                expected
+            },
+            _ -> { tys.ok = false; |fir|::TY_NONE }
+        }
+    }
+
+    machine check_extra_expr_list(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        caller_did: u64,
+        ast: @|pir|::BodyAst,
+        syms: @|pir|::BodySymbols,
+        ex_s: u32,
+        ex_l: u32,
+        elem_exp: u16,
+        ltbl: @mutable LocalTypeTable,
+        tys: @mutable |pir|::BodyTypes,
+        fuel: u64,
+        k: u32
+    ) terminates? {
+        let slot: u64 = (ex_s as u64) + 1 + (k as u64);
+        transition fuel > 0 && k < ex_l && (k as u64) < 2048 && slot <= (ast.extra_count as u64) && slot < 2048 {
+            true -> {
+                let _t: u16 = check_expr(src, prog, caller_did, ast, syms, ast.extra[slot], elem_exp, ltbl, tys, fuel);
+                check_extra_expr_list(src, prog, caller_did, ast, syms, ex_s, ex_l, elem_exp, ltbl, tys, fuel, k + 1);
+            },
+            _ -> {}
+        }
+    }
+
+    machine check_struct_field_exprs(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        caller_did: u64,
+        ast: @|pir|::BodyAst,
+        syms: @|pir|::BodySymbols,
+        ex_s: u32,
+        ex_l: u32,
+        ltbl: @mutable LocalTypeTable,
+        tys: @mutable |pir|::BodyTypes,
+        fuel: u64,
+        k: u32
+    ) terminates? {
+        let slot: u64 = (ex_s as u64) + 1 + (k as u64) + 2;
+        transition fuel > 0 && (k as u64) + 2 < (ex_l as u64) && (k as u64) < 2048 && slot <= (ast.extra_count as u64) && slot < 2048 {
+            true -> {
+                let _t: u16 = check_expr(src, prog, caller_did, ast, syms, ast.extra[slot], |fir|::TY_NONE, ltbl, tys, fuel);
+                check_struct_field_exprs(src, prog, caller_did, ast, syms, ex_s, ex_l, ltbl, tys, fuel, k + 3);
+            },
+            _ -> {}
+        }
+    }
+
+    machine check_arm_pairs(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        caller_did: u64,
+        ast: @|pir|::BodyAst,
+        syms: @|pir|::BodySymbols,
+        ex_s: u32,
+        ex_l: u32,
+        arm_exp: u16,
+        ltbl: @mutable LocalTypeTable,
+        tys: @mutable |pir|::BodyTypes,
+        fuel: u64,
+        k: u32
+    ) terminates? {
+        let pslot: u64 = (ex_s as u64) + 1 + (k as u64);
+        let bslot: u64 = pslot + 1;
+        transition fuel > 0 && (k as u64) + 1 < (ex_l as u64) && (k as u64) < 2048 && pslot < 2048 && bslot <= (ast.extra_count as u64) && bslot < 2048 {
+            true -> {
+                let pat_e: u32 = ast.extra[pslot];
+                let body_e: u32 = ast.extra[bslot];
+                let _pt: u16 = match pat_e > 0 { true -> check_expr(src, prog, caller_did, ast, syms, pat_e, |fir|::TY_NONE, ltbl, tys, fuel), _ -> |fir|::TY_BOOL };
+                let _bt: u16 = check_expr(src, prog, caller_did, ast, syms, body_e, arm_exp, ltbl, tys, fuel);
+                check_arm_pairs(src, prog, caller_did, ast, syms, ex_s, ex_l, arm_exp, ltbl, tys, fuel, k + 2);
+            },
+            _ -> {}
         }
     }
 
@@ -513,7 +620,7 @@ public machine typecheck_body(
     ) -> bool terminates? {
         transition sid_raw > 0 && sid_raw <= ast.stmt_count && (sid_raw as u64) < 512 && fuel > 0 {
             true -> do_s(src, prog, caller_did, ast, syms, sid_raw, ret_ty, ltbl, tys, fuel),
-            _ -> true
+            _ -> { tys.ok = false; false }
         }
     }
 
@@ -536,31 +643,33 @@ public machine typecheck_body(
             node.kind == STMT_BLOCK ->
                 check_block_stmts(src, prog, caller_did, ast, syms, node.extra_start, node.extra_len, ret_ty, ltbl, tys, fuel - 1, 0),
             node.kind == STMT_LET -> {
-                let ann_t: u16 = resolve_ty_syntax_id(src, prog, ast, syms, node.a);
-                let init_t: u16 = check_expr(src, prog, caller_did, ast, syms, node.b, ann_t, ltbl, tys, fuel - 1);
+                let ann_t: u16 = match node.a > 0 { true -> resolve_ty_syntax_id(src, prog, ast, syms, node.a), _ -> |fir|::TY_NONE };
+                let init_t: u16 = match node.b > 0 { true -> check_expr(src, prog, caller_did, ast, syms, node.b, ann_t, ltbl, tys, fuel - 1), _ -> ann_t };
                 let final_t: u16 = match ann_t != |fir|::TY_NONE { true -> ann_t, _ -> init_t };
                 ltbl.stmt_types[sidx] = final_t;
-                true
+                tys.ok
             },
             node.kind == STMT_EXPR -> {
                 let exp: u16 = match (node.flags & 1) == 0 { true -> ret_ty, _ -> |fir|::TY_NONE };
                 let _t: u16 = check_expr(src, prog, caller_did, ast, syms, node.a, exp, ltbl, tys, fuel - 1);
-                true
+                tys.ok
             },
             node.kind == STMT_RETURN -> {
-                let _t: u16 = check_expr(src, prog, caller_did, ast, syms, node.a, ret_ty, ltbl, tys, fuel - 1);
-                true
+                let _t: u16 = match node.a > 0 { true -> check_expr(src, prog, caller_did, ast, syms, node.a, ret_ty, ltbl, tys, fuel - 1), _ -> |fir|::TY_UNIT };
+                tys.ok
             },
             node.kind == STMT_ASSIGN -> {
                 let lhs_t: u16 = check_expr(src, prog, caller_did, ast, syms, node.a, |fir|::TY_NONE, ltbl, tys, fuel - 1);
                 let _rhs_t: u16 = check_expr(src, prog, caller_did, ast, syms, node.b, lhs_t, ltbl, tys, fuel - 1);
-                true
+                tys.ok
             },
             node.kind == STMT_MATCH || node.kind == STMT_TRANSITION -> {
-                let _sc_t: u16 = check_expr(src, prog, caller_did, ast, syms, node.a, |fir|::TY_NONE, ltbl, tys, fuel - 1);
-                true
+                let _sc_t: u16 = match node.a > 0 { true -> check_expr(src, prog, caller_did, ast, syms, node.a, |fir|::TY_NONE, ltbl, tys, fuel - 1), _ -> |fir|::TY_BOOL };
+                check_arm_pairs(src, prog, caller_did, ast, syms, node.extra_start, node.extra_len, ret_ty, ltbl, tys, fuel - 1, 0);
+                tys.ok
             },
-            _ -> true
+            node.kind == STMT_NESTED_MACHINE -> true,
+            _ -> { tys.ok = false; false }
         }
     }
 

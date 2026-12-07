@@ -133,6 +133,15 @@ requires rel_s <= stem_end, stem_end < 2000000000, stem_end <= src.length termin
     }
 }
 
+data NormUsePath [copy] {
+    ok: bool;
+    norm_len: u64;
+    stem_s: u64;
+    stem_e: u64;
+    has_trivia: bool;
+    spec_kind: u8;
+}
+
 machine scan_use(src: @[u8], ts: @|lex|::TokenStream, use_idx: u64, prog: @mutable |arena|::ProgramArena) -> u64
 requires use_idx < |lex|::TOK_CAP terminates? {
     let p_start_idx: u64 = use_idx + 1;
@@ -140,7 +149,7 @@ requires use_idx < |lex|::TOK_CAP terminates? {
     transition {
         has_root -> parse_root(src, ts, p_start_idx, prog),
         tok_kind(ts, p_start_idx) != |lex|::TOK_EOF && tok_kind(ts, p_start_idx) != |lex|::TOK_SEMI
-            -> walk(src, ts, p_start_idx, tok_start(ts, p_start_idx), p_start_idx, 0, 0, tok_start(ts, p_start_idx), prog),
+            -> walk(src, ts, p_start_idx, tok_start(ts, p_start_idx), p_start_idx, p_start_idx, 0, 0, tok_start(ts, p_start_idx), prog),
         _ -> fail_zero_kind(prog, |arena|::CHK_IMPORT_INVALID_PATH, ts.tokens[use_idx].start)
     }
 
@@ -155,59 +164,163 @@ requires use_idx < |lex|::TOK_CAP terminates? {
         let r_l: u64 = ts.tokens[lb_i + 1].len;
         let rel_s: u64 = tok_start(ts, rel_i);
         transition ok_r && tok_kind(ts, rel_i) != |lex|::TOK_EOF && tok_kind(ts, rel_i) != |lex|::TOK_SEMI && tok_kind(ts, rel_i) != |lex|::TOK_AS {
-            true -> walk(src, ts, rel_i, p_s, rel_i, r_s, r_l, rel_s, prog),
+            true -> walk(src, ts, rel_i, p_s, rel_i, rel_i, r_s, r_l, rel_s, prog),
             _ -> fail_zero_kind(prog, |arena|::CHK_IMPORT_INVALID_PATH, p_s)
         }
     }
 
-    machine walk(src: @[u8], ts: @|lex|::TokenStream, i: u64, p_start: u64, last_tok: u64, r_s: u64, r_l: u64, rel_s: u64, prog: @mutable |arena|::ProgramArena) -> u64 terminates? {
+    machine walk(src: @[u8], ts: @|lex|::TokenStream, i: u64, p_start: u64, rel_start_tok: u64, last_tok: u64, r_s: u64, r_l: u64, rel_s: u64, prog: @mutable |arena|::ProgramArena) -> u64 terminates? {
         transition i <= ts.count && i < |lex|::TOK_CAP {
-            true -> step(src, ts, i, p_start, last_tok, r_s, r_l, rel_s, prog),
+            true -> step(src, ts, i, p_start, rel_start_tok, last_tok, r_s, r_l, rel_s, prog),
             _ -> fail_zero_kind(prog, |arena|::CHK_IMPORT_INVALID_PATH, p_start)
         }
     }
 
-    machine step(src: @[u8], ts: @|lex|::TokenStream, i: u64, p_start: u64, last_tok: u64, r_s: u64, r_l: u64, rel_s: u64, prog: @mutable |arena|::ProgramArena) -> u64
+    machine step(src: @[u8], ts: @|lex|::TokenStream, i: u64, p_start: u64, rel_start_tok: u64, last_tok: u64, r_s: u64, r_l: u64, rel_s: u64, prog: @mutable |arena|::ProgramArena) -> u64
     requires i < |lex|::TOK_CAP terminates? {
         let k: u16 = ts.tokens[i].kind;
         transition {
-            k == |lex|::TOK_SEMI -> emit_imp(src, i + 1, p_start, tok_end(ts, last_tok), r_s, r_l, rel_s, tok_end(ts, last_tok), 0, 0, prog),
-            k == |lex|::TOK_AS   -> parse_alias(src, ts, i + 1, p_start, tok_end(ts, last_tok), r_s, r_l, rel_s, prog),
+            k == |lex|::TOK_SEMI -> emit_imp(src, ts, i + 1, p_start, tok_end(ts, last_tok), r_s, r_l, rel_s, tok_end(ts, last_tok), rel_start_tok, last_tok, 0, 0, prog),
+            k == |lex|::TOK_AS   -> parse_alias(src, ts, i + 1, p_start, tok_end(ts, last_tok), r_s, r_l, rel_s, rel_start_tok, last_tok, prog),
             k == |lex|::TOK_COLON2 || k == |lex|::TOK_STAR -> fail_zero_kind(prog, |arena|::CHK_IMPORT_INVALID_PATH, ts.tokens[i].start),
-            _                    -> walk(src, ts, i + 1, p_start, i, r_s, r_l, rel_s, prog)
+            _                    -> walk(src, ts, i + 1, p_start, rel_start_tok, i, r_s, r_l, rel_s, prog)
         }
     }
 
-    machine parse_alias(src: @[u8], ts: @|lex|::TokenStream, a_idx: u64, p_start: u64, p_end: u64, r_s: u64, r_l: u64, rel_s: u64, prog: @mutable |arena|::ProgramArena) -> u64 terminates? {
+    machine parse_alias(src: @[u8], ts: @|lex|::TokenStream, a_idx: u64, p_start: u64, p_end: u64, r_s: u64, r_l: u64, rel_s: u64, rel_start_tok: u64, last_tok: u64, prog: @mutable |arena|::ProgramArena) -> u64 terminates? {
         transition a_idx < 4094 && tok_kind(ts, a_idx) == |lex|::TOK_IDENT && tok_kind(ts, a_idx + 1) == |lex|::TOK_SEMI {
-            true -> alias_span(src, ts, a_idx, p_start, p_end, r_s, r_l, rel_s, prog),
+            true -> alias_span(src, ts, a_idx, p_start, p_end, r_s, r_l, rel_s, rel_start_tok, last_tok, prog),
             _ -> fail_zero_kind(prog, |arena|::CHK_IMPORT_INVALID_PATH, tok_start(ts, a_idx))
         }
     }
 
-    machine alias_span(src: @[u8], ts: @|lex|::TokenStream, a_idx: u64, p_start: u64, p_end: u64, r_s: u64, r_l: u64, rel_s: u64, prog: @mutable |arena|::ProgramArena) -> u64
+    machine alias_span(src: @[u8], ts: @|lex|::TokenStream, a_idx: u64, p_start: u64, p_end: u64, r_s: u64, r_l: u64, rel_s: u64, rel_start_tok: u64, last_tok: u64, prog: @mutable |arena|::ProgramArena) -> u64
     requires a_idx < 4094 terminates? {
         let a_s: u64 = tok_start(ts, a_idx);
         let a_e: u64 = tok_end(ts, a_idx);
         transition a_e >= a_s {
-            true -> emit_imp(src, a_idx + 2, p_start, p_end, r_s, r_l, rel_s, p_end, a_s, a_e - a_s, prog),
+            true -> emit_imp(src, ts, a_idx + 2, p_start, p_end, r_s, r_l, rel_s, p_end, rel_start_tok, last_tok, a_s, a_e - a_s, prog),
             _ -> fail_zero_kind(prog, |arena|::CHK_IMPORT_INVALID_PATH, a_s)
         }
     }
 
-    machine emit_imp(src: @[u8], next_i: u64, p_start: u64, p_end: u64, r_s: u64, r_l: u64, rel_s: u64, rel_e: u64, a_s: u64, a_l: u64, prog: @mutable |arena|::ProgramArena) -> u64 terminates? {
+    machine normalize_use_path(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        first_tok: u64,
+        last_tok: u64,
+        norm: @mutable [u8; 256]
+    ) -> NormUsePath terminates? {
+        walk_norm(src, ts, first_tok, last_tok, norm, 0, 0, 0, 0, 0, false, false)
+
+        machine fail_norm() -> NormUsePath terminates? {
+            NormUsePath { ok: false, norm_len: 0, stem_s: 0, stem_e: 0, has_trivia: false, spec_kind: 0 }
+        }
+
+        machine walk_norm(
+            src: @[u8], ts: @|lex|::TokenStream, i: u64, last_tok: u64,
+            norm: @mutable [u8; 256], nlen: u64, comp_len: u64, prev_end: u64,
+            stem_s: u64, stem_e: u64, saw_dot: bool, has_triv: bool
+        ) -> NormUsePath terminates? {
+            transition i <= last_tok && i <= ts.count && i < |lex|::TOK_CAP {
+                true -> step_norm(src, ts, i, last_tok, norm, nlen, comp_len, prev_end, stem_s, stem_e, saw_dot, has_triv),
+                _ -> finish_norm(norm, nlen, stem_s, stem_e, saw_dot, has_triv)
+            }
+        }
+
+        machine finish_norm(norm: @[u8; 256], nlen: u64, stem_s: u64, stem_e: u64, saw_dot: bool, has_triv: bool) -> NormUsePath terminates? {
+            let k_fnd: [u8; 14] = "foundation.omg";
+            let k_uns: [u8; 10] = "unsafe.omg";
+            let k_acc: [u8; 10] = "access.omg";
+            let k_atm: [u8; 10] = "atomic.omg";
+            let ok_f: bool = saw_dot && nlen <= 256 && stem_s <= stem_e && |arena|::is_logical_filename(@norm[..], 0, nlen);
+            let sk: u8 = match ok_f {
+                true -> match nlen >= 14 && nlen <= 256 && span_eq_lit(@norm[..], nlen - 14, 14, @k_fnd[..]) {
+                    true -> 1,
+                    _ -> match nlen >= 10 && nlen <= 256 && span_eq_lit(@norm[..], nlen - 10, 10, @k_uns[..]) {
+                        true -> 2,
+                        _ -> match nlen >= 10 && nlen <= 256 && span_eq_lit(@norm[..], nlen - 10, 10, @k_acc[..]) {
+                            true -> 3,
+                            _ -> match nlen >= 10 && nlen <= 256 && span_eq_lit(@norm[..], nlen - 10, 10, @k_atm[..]) { true -> 4, _ -> 0 }
+                        }
+                    }
+                },
+                _ -> 0
+            };
+            NormUsePath { ok: ok_f, norm_len: nlen, stem_s: stem_s, stem_e: stem_e, has_trivia: has_triv, spec_kind: sk }
+        }
+
+        machine copy_tok_bytes(src: @[u8], ts_s: u64, ts_l: u64, norm: @mutable [u8; 256], nlen: u64, j: u64) -> bool
+        requires ts_l <= 256, nlen <= 256 terminates? {
+            transition j < ts_l && nlen + j < 256 && ts_s <= src.length && j < src.length - ts_s {
+                true -> {
+                    norm[nlen + j] = src[ts_s + j];
+                    copy_tok_bytes(src, ts_s, ts_l, norm, nlen, j + 1)
+                },
+                _ -> (j == ts_l)
+            }
+        }
+
+        machine step_norm(
+            src: @[u8], ts: @|lex|::TokenStream, i: u64, last_tok: u64,
+            norm: @mutable [u8; 256], nlen: u64, comp_len: u64, prev_end: u64,
+            stem_s: u64, stem_e: u64, saw_dot: bool, has_triv: bool
+        ) -> NormUsePath
+        requires i < |lex|::TOK_CAP terminates? {
+            let tok: |lex|::Token = ts.tokens[i];
+            let k: u16 = tok.kind;
+            let gap: bool = prev_end > 0 && tok.start != prev_end;
+            let next_triv: bool = has_triv || gap;
+            let k_omg: [u8; 3] = "omg";
+            transition {
+                k == |lex|::TOK_SLASH && comp_len > 0 && !saw_dot && nlen < 256 -> {
+                    norm[nlen] = 47;
+                    walk_norm(src, ts, i + 1, last_tok, norm, nlen + 1, 0, 0, 0, 0, false, next_triv)
+                },
+                k == |lex|::TOK_DOT && comp_len > 0 && !saw_dot && nlen < 256 -> {
+                    norm[nlen] = 46;
+                    walk_norm(src, ts, i + 1, last_tok, norm, nlen + 1, comp_len, 0, stem_s, stem_e, true, next_triv)
+                },
+                saw_dot -> match i == last_tok && k == |lex|::TOK_IDENT && tok.len == 3 && tok.start <= 1000000000 && span_eq_lit(src, tok.start, 3, @k_omg[..]) && nlen <= 253 {
+                    true -> {
+                        let _okc: bool = copy_tok_bytes(src, tok.start, 3, norm, nlen, 0);
+                        walk_norm(src, ts, i + 1, last_tok, norm, nlen + 3, comp_len, tok.start + 3, stem_s, stem_e, true, next_triv)
+                    },
+                    _ -> fail_norm()
+                },
+                comp_len > 0 && gap -> fail_norm(),
+                tok.len > 0 && tok.len <= 256 && nlen <= 256 && tok.len <= 256 - nlen && tok.start <= 1000000000 && tok.len <= 1000000000 -> {
+                    let okc: bool = copy_tok_bytes(src, tok.start, tok.len, norm, nlen, 0);
+                    let ns_s: u64 = match comp_len == 0 { true -> tok.start, _ -> stem_s };
+                    let ns_e: u64 = tok.start + tok.len;
+                    let ncomp: u64 = match comp_len < 1000000000 - tok.len { true -> comp_len + tok.len, _ -> 1000000000 };
+                    transition okc {
+                        true -> walk_norm(src, ts, i + 1, last_tok, norm, nlen + tok.len, ncomp, ns_e, ns_s, ns_e, false, next_triv),
+                        _ -> fail_norm()
+                    }
+                },
+                _ -> fail_norm()
+            }
+        }
+    }
+
+    machine emit_imp(src: @[u8], ts: @|lex|::TokenStream, next_i: u64, p_start: u64, p_end: u64, r_s: u64, r_l: u64, rel_s: u64, rel_e: u64, rel_start_tok: u64, last_tok: u64, a_s: u64, a_l: u64, prog: @mutable |arena|::ProgramArena) -> u64 terminates? {
         let rel_l: u64 = match rel_e >= rel_s { true -> rel_e - rel_s, _ -> 0 };
-        let path_ok: bool = p_end >= p_start && |arena|::is_logical_filename(src, rel_s, rel_l);
-        transition path_ok && rel_e >= 4 && rel_e < 2000000000 && rel_s <= rel_e - 4 && rel_e <= src.length {
-            true -> check_alias(src, next_i, p_start, p_end - p_start, r_s, r_l, rel_s, rel_l, rel_e - 4, a_s, a_l, prog),
+        mutable norm: [u8; 256];
+        let nr: NormUsePath = normalize_use_path(src, ts, rel_start_tok, last_tok, @mutable norm);
+        let raw_ok: bool = !nr.ok && rel_l >= 256 && |arena|::is_logical_filename(src, rel_s, rel_l);
+        let path_ok: bool = p_end >= p_start && (nr.ok || raw_ok);
+        let st_s: u64 = match nr.ok { true -> nr.stem_s, _ -> match rel_e >= 4 && rel_s <= rel_e - 4 && rel_e - 4 < 2000000000 && rel_e <= src.length { true -> filename_stem_start(src, rel_s, rel_e - 4), _ -> 0 } };
+        let st_e: u64 = match nr.ok { true -> nr.stem_e, _ -> match rel_e >= 4 { true -> rel_e - 4, _ -> 0 } };
+        transition path_ok && st_s <= st_e && st_e < 2000000000 && st_e <= src.length {
+            true -> check_alias(src, next_i, p_start, p_end - p_start, r_s, r_l, rel_s, rel_l, st_s, st_e, nr.spec_kind, a_s, a_l, prog),
             _ -> fail_zero_kind(prog, |arena|::CHK_IMPORT_INVALID_PATH, p_start)
         }
     }
 
-    machine check_alias(src: @[u8], next_i: u64, p_s: u64, p_l: u64, r_s: u64, r_l: u64, rel_s: u64, rel_l: u64, stem_end: u64, a_s: u64, a_l: u64, prog: @mutable |arena|::ProgramArena) -> u64
-    requires rel_s <= stem_end, stem_end < 2000000000, stem_end <= src.length terminates? {
-        let stem_s: u64 = filename_stem_start(src, rel_s, stem_end);
-        let stem_l: u64 = match stem_end >= stem_s { true -> stem_end - stem_s, _ -> 0 };
+    machine check_alias(src: @[u8], next_i: u64, p_s: u64, p_l: u64, r_s: u64, r_l: u64, rel_s: u64, rel_l: u64, stem_s: u64, stem_end: u64, spec_kind: u8, a_s: u64, a_l: u64, prog: @mutable |arena|::ProgramArena) -> u64
+    requires stem_s <= stem_end, stem_end < 2000000000, stem_end <= src.length terminates? {
+        let stem_l: u64 = stem_end - stem_s;
         let eff_s: u64 = match a_l > 0 { true -> a_s, _ -> stem_s };
         let eff_l: u64 = match a_l > 0 { true -> a_l, _ -> stem_l };
         let alias_legal: bool = a_l > 0 || is_legal_alias_ident(src, stem_s, stem_l);
@@ -215,21 +328,21 @@ requires use_idx < |lex|::TOK_CAP terminates? {
         transition {
             !alias_legal -> fail_zero_kind(prog, |arena|::CHK_IMPORT_INVALID_PATH, p_s),
             is_builtin -> fail_zero_kind(prog, |arena|::CHK_IMPORT_BUILTIN_ALIAS, eff_s),
-            _ -> do_push(src, next_i, p_s, p_l, r_s, r_l, rel_s, rel_l, a_s, a_l, eff_s, eff_l, prog)
+            _ -> do_push(src, next_i, p_s, p_l, r_s, r_l, rel_s, rel_l, spec_kind, a_s, a_l, eff_s, eff_l, prog)
         }
     }
 
-    machine do_push(src: @[u8], next_i: u64, p_s: u64, p_l: u64, r_s: u64, r_l: u64, rel_s: u64, rel_l: u64, a_s: u64, a_l: u64, eff_s: u64, eff_l: u64, prog: @mutable |arena|::ProgramArena) -> u64 terminates? {
+    machine do_push(src: @[u8], next_i: u64, p_s: u64, p_l: u64, r_s: u64, r_l: u64, rel_s: u64, rel_l: u64, spec_kind: u8, a_s: u64, a_l: u64, eff_s: u64, eff_l: u64, prog: @mutable |arena|::ProgramArena) -> u64 terminates? {
         let imp: |arena|::Import = |arena|::Import { file_id: 0, path_start: p_s, path_len: p_l, alias_start: a_s, alias_len: a_l };
         let k_fnd: [u8; 14] = "foundation.omg";
         let k_uns: [u8; 10] = "unsafe.omg";
         let k_acc: [u8; 10] = "access.omg";
         let k_atm: [u8; 10] = "atomic.omg";
         let in_b: bool = p_s < 1000000000 && p_l < 1000000000 && p_s <= src.length && p_l <= src.length - p_s;
-        let is_fnd: bool = in_b && p_l >= 14 && span_eq_lit(src, p_s + (p_l - 14), 14, @k_fnd[..]);
-        let is_uns: bool = in_b && p_l >= 10 && span_eq_lit(src, p_s + (p_l - 10), 10, @k_uns[..]);
-        let is_acc: bool = in_b && p_l >= 10 && span_eq_lit(src, p_s + (p_l - 10), 10, @k_acc[..]);
-        let is_atm: bool = in_b && p_l >= 10 && span_eq_lit(src, p_s + (p_l - 10), 10, @k_atm[..]);
+        let is_fnd: bool = spec_kind == 1 || (in_b && p_l >= 14 && span_eq_lit(src, p_s + (p_l - 14), 14, @k_fnd[..]));
+        let is_uns: bool = spec_kind == 2 || (in_b && p_l >= 10 && span_eq_lit(src, p_s + (p_l - 10), 10, @k_uns[..]));
+        let is_acc: bool = spec_kind == 3 || (in_b && p_l >= 10 && span_eq_lit(src, p_s + (p_l - 10), 10, @k_acc[..]));
+        let is_atm: bool = spec_kind == 4 || (in_b && p_l >= 10 && span_eq_lit(src, p_s + (p_l - 10), 10, @k_atm[..]));
         let ok: bool = |arena|::push_import(prog, imp, p_s);
         let imp_id: u64 = prog.import_count;
         match ok {

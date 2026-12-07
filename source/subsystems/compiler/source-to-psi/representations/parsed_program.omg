@@ -264,12 +264,402 @@ public machine span_eq_lit(src: @[u8], start: u64, len: u64, lit: @[u8]) -> bool
     }
 }
 
+machine is_ws_byte(b: u8) -> bool terminates? {
+    b <= 32
+}
+
+machine stream_ws_4(src: @[u8], idx: u64) -> u64
+requires idx <= 999999996, idx + 4 <= src.length ensures result <= 4 terminates? {
+    transition {
+        !is_ws_byte(src[idx]) -> 0,
+        !is_ws_byte(src[idx + 1]) -> 1,
+        !is_ws_byte(src[idx + 2]) -> 2,
+        !is_ws_byte(src[idx + 3]) -> 3,
+        _ -> 4
+    }
+}
+
+machine stream_ws_16(src: @[u8], idx: u64) -> u64
+requires idx <= 999999984, idx + 16 <= src.length ensures result <= 16 terminates? {
+    let n0: u64 = stream_ws_4(src, idx);
+    transition n0 < 4 {
+        true -> n0,
+        _ -> step1(src, idx)
+    }
+    machine step1(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999984, idx + 16 <= src.length ensures result <= 16 terminates? {
+        let n1: u64 = stream_ws_4(src, idx + 4);
+        transition n1 < 4 {
+            true -> 4 + n1,
+            _ -> step2(src, idx)
+        }
+    }
+    machine step2(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999984, idx + 16 <= src.length ensures result <= 16 terminates? {
+        let n2: u64 = stream_ws_4(src, idx + 8);
+        transition n2 < 4 {
+            true -> 8 + n2,
+            _ -> 12 + stream_ws_4(src, idx + 12)
+        }
+    }
+}
+
+machine stream_ws_64(src: @[u8], idx: u64) -> u64
+requires idx <= 999999936, idx + 64 <= src.length ensures result <= 64 terminates? {
+    let n0: u64 = stream_ws_16(src, idx);
+    transition n0 < 16 {
+        true -> n0,
+        _ -> step1(src, idx)
+    }
+    machine step1(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999936, idx + 64 <= src.length ensures result <= 64 terminates? {
+        let n1: u64 = stream_ws_16(src, idx + 16);
+        transition n1 < 16 {
+            true -> 16 + n1,
+            _ -> step2(src, idx)
+        }
+    }
+    machine step2(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999936, idx + 64 <= src.length ensures result <= 64 terminates? {
+        let n2: u64 = stream_ws_16(src, idx + 32);
+        transition n2 < 16 {
+            true -> 32 + n2,
+            _ -> 48 + stream_ws_16(src, idx + 48)
+        }
+    }
+}
+
+machine stream_ws_256(src: @[u8], idx: u64) -> u64
+requires idx <= 999999744, idx + 256 <= src.length ensures result <= 256 terminates? {
+    let n0: u64 = stream_ws_64(src, idx);
+    transition n0 < 64 {
+        true -> n0,
+        _ -> step1(src, idx)
+    }
+    machine step1(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999744, idx + 256 <= src.length ensures result <= 256 terminates? {
+        let n1: u64 = stream_ws_64(src, idx + 64);
+        transition n1 < 64 {
+            true -> 64 + n1,
+            _ -> step2(src, idx)
+        }
+    }
+    machine step2(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999744, idx + 256 <= src.length ensures result <= 256 terminates? {
+        let n2: u64 = stream_ws_64(src, idx + 128);
+        transition n2 < 64 {
+            true -> 128 + n2,
+            _ -> 192 + stream_ws_64(src, idx + 192)
+        }
+    }
+}
+
+machine stream_ws_1024(src: @[u8], idx: u64) -> u64
+requires idx <= 999998976, idx + 1024 <= src.length ensures result <= 1024 terminates? {
+    let n0: u64 = stream_ws_256(src, idx);
+    transition n0 < 256 {
+        true -> n0,
+        _ -> step1(src, idx)
+    }
+    machine step1(src: @[u8], idx: u64) -> u64
+    requires idx <= 999998976, idx + 1024 <= src.length ensures result <= 1024 terminates? {
+        let n1: u64 = stream_ws_256(src, idx + 256);
+        transition n1 < 256 {
+            true -> 256 + n1,
+            _ -> step2(src, idx)
+        }
+    }
+    machine step2(src: @[u8], idx: u64) -> u64
+    requires idx <= 999998976, idx + 1024 <= src.length ensures result <= 1024 terminates? {
+        let n2: u64 = stream_ws_256(src, idx + 512);
+        transition n2 < 256 {
+            true -> 512 + n2,
+            _ -> 768 + stream_ws_256(src, idx + 768)
+        }
+    }
+}
+
+machine is_non_nl_byte(b: u8) -> bool terminates? {
+    b != 10
+}
+
+machine stream_nl_4(src: @[u8], idx: u64) -> u64
+requires idx <= 999999996, idx + 4 <= src.length ensures result <= 4 terminates? {
+    transition {
+        !is_non_nl_byte(src[idx]) -> 0,
+        !is_non_nl_byte(src[idx + 1]) -> 1,
+        !is_non_nl_byte(src[idx + 2]) -> 2,
+        !is_non_nl_byte(src[idx + 3]) -> 3,
+        _ -> 4
+    }
+}
+
+machine stream_nl_16(src: @[u8], idx: u64) -> u64
+requires idx <= 999999984, idx + 16 <= src.length ensures result <= 16 terminates? {
+    let n0: u64 = stream_nl_4(src, idx);
+    transition n0 < 4 {
+        true -> n0,
+        _ -> step1(src, idx)
+    }
+    machine step1(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999984, idx + 16 <= src.length ensures result <= 16 terminates? {
+        let n1: u64 = stream_nl_4(src, idx + 4);
+        transition n1 < 4 {
+            true -> 4 + n1,
+            _ -> step2(src, idx)
+        }
+    }
+    machine step2(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999984, idx + 16 <= src.length ensures result <= 16 terminates? {
+        let n2: u64 = stream_nl_4(src, idx + 8);
+        transition n2 < 4 {
+            true -> 8 + n2,
+            _ -> 12 + stream_nl_4(src, idx + 12)
+        }
+    }
+}
+
+machine stream_nl_64(src: @[u8], idx: u64) -> u64
+requires idx <= 999999936, idx + 64 <= src.length ensures result <= 64 terminates? {
+    let n0: u64 = stream_nl_16(src, idx);
+    transition n0 < 16 {
+        true -> n0,
+        _ -> step1(src, idx)
+    }
+    machine step1(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999936, idx + 64 <= src.length ensures result <= 64 terminates? {
+        let n1: u64 = stream_nl_16(src, idx + 16);
+        transition n1 < 16 {
+            true -> 16 + n1,
+            _ -> step2(src, idx)
+        }
+    }
+    machine step2(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999936, idx + 64 <= src.length ensures result <= 64 terminates? {
+        let n2: u64 = stream_nl_16(src, idx + 32);
+        transition n2 < 16 {
+            true -> 32 + n2,
+            _ -> 48 + stream_nl_16(src, idx + 48)
+        }
+    }
+}
+
+machine stream_nl_256(src: @[u8], idx: u64) -> u64
+requires idx <= 999999744, idx + 256 <= src.length ensures result <= 256 terminates? {
+    let n0: u64 = stream_nl_64(src, idx);
+    transition n0 < 64 {
+        true -> n0,
+        _ -> step1(src, idx)
+    }
+    machine step1(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999744, idx + 256 <= src.length ensures result <= 256 terminates? {
+        let n1: u64 = stream_nl_64(src, idx + 64);
+        transition n1 < 64 {
+            true -> 64 + n1,
+            _ -> step2(src, idx)
+        }
+    }
+    machine step2(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999744, idx + 256 <= src.length ensures result <= 256 terminates? {
+        let n2: u64 = stream_nl_64(src, idx + 128);
+        transition n2 < 64 {
+            true -> 128 + n2,
+            _ -> 192 + stream_nl_64(src, idx + 192)
+        }
+    }
+}
+
+machine stream_nl_1024(src: @[u8], idx: u64) -> u64
+requires idx <= 999998976, idx + 1024 <= src.length ensures result <= 1024 terminates? {
+    let n0: u64 = stream_nl_256(src, idx);
+    transition n0 < 256 {
+        true -> n0,
+        _ -> step1(src, idx)
+    }
+    machine step1(src: @[u8], idx: u64) -> u64
+    requires idx <= 999998976, idx + 1024 <= src.length ensures result <= 1024 terminates? {
+        let n1: u64 = stream_nl_256(src, idx + 256);
+        transition n1 < 256 {
+            true -> 256 + n1,
+            _ -> step2(src, idx)
+        }
+    }
+    machine step2(src: @[u8], idx: u64) -> u64
+    requires idx <= 999998976, idx + 1024 <= src.length ensures result <= 1024 terminates? {
+        let n2: u64 = stream_nl_256(src, idx + 512);
+        transition n2 < 256 {
+            true -> 512 + n2,
+            _ -> 768 + stream_nl_256(src, idx + 768)
+        }
+    }
+}
+
+machine is_non_blk_byte(b: u8) -> bool terminates? {
+    b != 47 && b != 42
+}
+
+machine stream_blk_4(src: @[u8], idx: u64) -> u64
+requires idx <= 999999996, idx + 4 <= src.length ensures result <= 4 terminates? {
+    transition {
+        !is_non_blk_byte(src[idx]) -> 0,
+        !is_non_blk_byte(src[idx + 1]) -> 1,
+        !is_non_blk_byte(src[idx + 2]) -> 2,
+        !is_non_blk_byte(src[idx + 3]) -> 3,
+        _ -> 4
+    }
+}
+
+machine stream_blk_16(src: @[u8], idx: u64) -> u64
+requires idx <= 999999984, idx + 16 <= src.length ensures result <= 16 terminates? {
+    let n0: u64 = stream_blk_4(src, idx);
+    transition n0 < 4 {
+        true -> n0,
+        _ -> step1(src, idx)
+    }
+    machine step1(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999984, idx + 16 <= src.length ensures result <= 16 terminates? {
+        let n1: u64 = stream_blk_4(src, idx + 4);
+        transition n1 < 4 {
+            true -> 4 + n1,
+            _ -> step2(src, idx)
+        }
+    }
+    machine step2(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999984, idx + 16 <= src.length ensures result <= 16 terminates? {
+        let n2: u64 = stream_blk_4(src, idx + 8);
+        transition n2 < 4 {
+            true -> 8 + n2,
+            _ -> 12 + stream_blk_4(src, idx + 12)
+        }
+    }
+}
+
+machine stream_blk_64(src: @[u8], idx: u64) -> u64
+requires idx <= 999999936, idx + 64 <= src.length ensures result <= 64 terminates? {
+    let n0: u64 = stream_blk_16(src, idx);
+    transition n0 < 16 {
+        true -> n0,
+        _ -> step1(src, idx)
+    }
+    machine step1(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999936, idx + 64 <= src.length ensures result <= 64 terminates? {
+        let n1: u64 = stream_blk_16(src, idx + 16);
+        transition n1 < 16 {
+            true -> 16 + n1,
+            _ -> step2(src, idx)
+        }
+    }
+    machine step2(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999936, idx + 64 <= src.length ensures result <= 64 terminates? {
+        let n2: u64 = stream_blk_16(src, idx + 32);
+        transition n2 < 16 {
+            true -> 32 + n2,
+            _ -> 48 + stream_blk_16(src, idx + 48)
+        }
+    }
+}
+
+machine stream_blk_256(src: @[u8], idx: u64) -> u64
+requires idx <= 999999744, idx + 256 <= src.length ensures result <= 256 terminates? {
+    let n0: u64 = stream_blk_64(src, idx);
+    transition n0 < 64 {
+        true -> n0,
+        _ -> step1(src, idx)
+    }
+    machine step1(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999744, idx + 256 <= src.length ensures result <= 256 terminates? {
+        let n1: u64 = stream_blk_64(src, idx + 64);
+        transition n1 < 64 {
+            true -> 64 + n1,
+            _ -> step2(src, idx)
+        }
+    }
+    machine step2(src: @[u8], idx: u64) -> u64
+    requires idx <= 999999744, idx + 256 <= src.length ensures result <= 256 terminates? {
+        let n2: u64 = stream_blk_64(src, idx + 128);
+        transition n2 < 64 {
+            true -> 128 + n2,
+            _ -> 192 + stream_blk_64(src, idx + 192)
+        }
+    }
+}
+
+machine stream_blk_1024(src: @[u8], idx: u64) -> u64
+requires idx <= 999998976, idx + 1024 <= src.length ensures result <= 1024 terminates? {
+    let n0: u64 = stream_blk_256(src, idx);
+    transition n0 < 256 {
+        true -> n0,
+        _ -> step1(src, idx)
+    }
+    machine step1(src: @[u8], idx: u64) -> u64
+    requires idx <= 999998976, idx + 1024 <= src.length ensures result <= 1024 terminates? {
+        let n1: u64 = stream_blk_256(src, idx + 256);
+        transition n1 < 256 {
+            true -> 256 + n1,
+            _ -> step2(src, idx)
+        }
+    }
+    machine step2(src: @[u8], idx: u64) -> u64
+    requires idx <= 999998976, idx + 1024 <= src.length ensures result <= 1024 terminates? {
+        let n2: u64 = stream_blk_256(src, idx + 512);
+        transition n2 < 256 {
+            true -> 512 + n2,
+            _ -> 768 + stream_blk_256(src, idx + 768)
+        }
+    }
+}
+
 public machine trim_span_start(src: @[u8], i: u64, end: u64) -> u64 terminates? {
     walk(src, i, end)
     machine walk(src: @[u8], cur: u64, end: u64) -> u64 terminates? {
-        transition cur < end && cur < src.length {
-            true -> step(src, cur, end),
+        transition {
+            cur <= 999998976 && cur + 1024 <= end && cur + 1024 <= src.length -> step_1024(src, cur, end),
+            cur <= 999999744 && cur + 256 <= end && cur + 256 <= src.length -> step_256(src, cur, end),
+            cur <= 999999936 && cur + 64 <= end && cur + 64 <= src.length -> step_64(src, cur, end),
+            cur <= 999999984 && cur + 16 <= end && cur + 16 <= src.length -> step_16(src, cur, end),
+            cur <= 999999996 && cur + 4 <= end && cur + 4 <= src.length -> step_4(src, cur, end),
+            cur < end && cur < src.length -> step(src, cur, end),
             _ -> cur
+        }
+    }
+    machine step_1024(src: @[u8], cur: u64, end: u64) -> u64
+    requires cur <= 999998976, cur + 1024 <= src.length terminates? {
+        let n: u64 = stream_ws_1024(src, cur);
+        transition n == 1024 {
+            true -> walk(src, cur + 1024, end),
+            _ -> (cur + n)
+        }
+    }
+    machine step_256(src: @[u8], cur: u64, end: u64) -> u64
+    requires cur <= 999999744, cur + 256 <= src.length terminates? {
+        let n: u64 = stream_ws_256(src, cur);
+        transition n == 256 {
+            true -> walk(src, cur + 256, end),
+            _ -> (cur + n)
+        }
+    }
+    machine step_64(src: @[u8], cur: u64, end: u64) -> u64
+    requires cur <= 999999936, cur + 64 <= src.length terminates? {
+        let n: u64 = stream_ws_64(src, cur);
+        transition n == 64 {
+            true -> walk(src, cur + 64, end),
+            _ -> (cur + n)
+        }
+    }
+    machine step_16(src: @[u8], cur: u64, end: u64) -> u64
+    requires cur <= 999999984, cur + 16 <= src.length terminates? {
+        let n: u64 = stream_ws_16(src, cur);
+        transition n == 16 {
+            true -> walk(src, cur + 16, end),
+            _ -> (cur + n)
+        }
+    }
+    machine step_4(src: @[u8], cur: u64, end: u64) -> u64
+    requires cur <= 999999996, cur + 4 <= src.length terminates? {
+        let n: u64 = stream_ws_4(src, cur);
+        transition n == 4 {
+            true -> walk(src, cur + 4, end),
+            _ -> (cur + n)
         }
     }
     machine step(src: @[u8], cur: u64, end: u64) -> u64
@@ -334,17 +724,108 @@ requires end <= src.length terminates? {
     requires cur < end, end <= src.length terminates? {
         let c: u8 = src[cur];
         transition {
-            c <= 32 -> skip_stream_ws_and_comments(src, cur + 1, end, false),
+            c <= 32 -> advance_ws(src, cur, end),
             c == 47 && cur + 1 < end && src[cur + 1] == 47 -> skip_nl(src, cur + 2, end),
             c == 47 && cur + 1 < end && src[cur + 1] == 42 -> skip_blk(src, cur, cur + 2, end, 1),
             _ -> StreamTrivia { next: cur, in_line_comment: false }
         }
     }
+    machine advance_ws(src: @[u8], cur: u64, end: u64) -> StreamTrivia
+    requires cur < end, end <= src.length terminates? {
+        transition {
+            cur <= 999998976 && cur + 1024 <= end -> step_ws_1024(src, cur, end),
+            cur <= 999999744 && cur + 256 <= end -> step_ws_256(src, cur, end),
+            cur <= 999999936 && cur + 64 <= end -> step_ws_64(src, cur, end),
+            cur <= 999999984 && cur + 16 <= end -> step_ws_16(src, cur, end),
+            cur <= 999999996 && cur + 4 <= end -> step_ws_4(src, cur, end),
+            _ -> skip_stream_ws_and_comments(src, cur + 1, end, false)
+        }
+    }
+    machine step_ws_1024(src: @[u8], cur: u64, end: u64) -> StreamTrivia
+    requires cur <= 999998976, cur + 1024 <= end, end <= src.length terminates? {
+        let n: u64 = stream_ws_1024(src, cur);
+        let nxt: u64 = match n > 0 { true -> cur + n, _ -> cur + 1 };
+        skip_stream_ws_and_comments(src, nxt, end, false)
+    }
+    machine step_ws_256(src: @[u8], cur: u64, end: u64) -> StreamTrivia
+    requires cur <= 999999744, cur + 256 <= end, end <= src.length terminates? {
+        let n: u64 = stream_ws_256(src, cur);
+        let nxt: u64 = match n > 0 { true -> cur + n, _ -> cur + 1 };
+        skip_stream_ws_and_comments(src, nxt, end, false)
+    }
+    machine step_ws_64(src: @[u8], cur: u64, end: u64) -> StreamTrivia
+    requires cur <= 999999936, cur + 64 <= end, end <= src.length terminates? {
+        let n: u64 = stream_ws_64(src, cur);
+        let nxt: u64 = match n > 0 { true -> cur + n, _ -> cur + 1 };
+        skip_stream_ws_and_comments(src, nxt, end, false)
+    }
+    machine step_ws_16(src: @[u8], cur: u64, end: u64) -> StreamTrivia
+    requires cur <= 999999984, cur + 16 <= end, end <= src.length terminates? {
+        let n: u64 = stream_ws_16(src, cur);
+        let nxt: u64 = match n > 0 { true -> cur + n, _ -> cur + 1 };
+        skip_stream_ws_and_comments(src, nxt, end, false)
+    }
+    machine step_ws_4(src: @[u8], cur: u64, end: u64) -> StreamTrivia
+    requires cur <= 999999996, cur + 4 <= end, end <= src.length terminates? {
+        let n: u64 = stream_ws_4(src, cur);
+        let nxt: u64 = match n > 0 { true -> cur + n, _ -> cur + 1 };
+        skip_stream_ws_and_comments(src, nxt, end, false)
+    }
     machine skip_nl(src: @[u8], cur: u64, end: u64) -> StreamTrivia
     requires end <= src.length terminates? {
-        transition cur < end {
-            true -> step_nl(src, cur, end),
+        transition {
+            cur <= 999998976 && cur + 1024 <= end -> step_nl_1024(src, cur, end),
+            cur <= 999999744 && cur + 256 <= end -> step_nl_256(src, cur, end),
+            cur <= 999999936 && cur + 64 <= end -> step_nl_64(src, cur, end),
+            cur <= 999999984 && cur + 16 <= end -> step_nl_16(src, cur, end),
+            cur <= 999999996 && cur + 4 <= end -> step_nl_4(src, cur, end),
+            cur < end -> step_nl(src, cur, end),
             _ -> StreamTrivia { next: end, in_line_comment: true }
+        }
+    }
+    machine step_nl_1024(src: @[u8], cur: u64, end: u64) -> StreamTrivia
+    requires cur <= 999998976, cur + 1024 <= end, end <= src.length terminates? {
+        let n: u64 = stream_nl_1024(src, cur);
+        let nxt: u64 = cur + n;
+        transition n < 1024 && nxt < end {
+            true -> skip_stream_ws_and_comments(src, nxt + 1, end, false),
+            _ -> skip_nl(src, nxt, end)
+        }
+    }
+    machine step_nl_256(src: @[u8], cur: u64, end: u64) -> StreamTrivia
+    requires cur <= 999999744, cur + 256 <= end, end <= src.length terminates? {
+        let n: u64 = stream_nl_256(src, cur);
+        let nxt: u64 = cur + n;
+        transition n < 256 && nxt < end {
+            true -> skip_stream_ws_and_comments(src, nxt + 1, end, false),
+            _ -> skip_nl(src, nxt, end)
+        }
+    }
+    machine step_nl_64(src: @[u8], cur: u64, end: u64) -> StreamTrivia
+    requires cur <= 999999936, cur + 64 <= end, end <= src.length terminates? {
+        let n: u64 = stream_nl_64(src, cur);
+        let nxt: u64 = cur + n;
+        transition n < 64 && nxt < end {
+            true -> skip_stream_ws_and_comments(src, nxt + 1, end, false),
+            _ -> skip_nl(src, nxt, end)
+        }
+    }
+    machine step_nl_16(src: @[u8], cur: u64, end: u64) -> StreamTrivia
+    requires cur <= 999999984, cur + 16 <= end, end <= src.length terminates? {
+        let n: u64 = stream_nl_16(src, cur);
+        let nxt: u64 = cur + n;
+        transition n < 16 && nxt < end {
+            true -> skip_stream_ws_and_comments(src, nxt + 1, end, false),
+            _ -> skip_nl(src, nxt, end)
+        }
+    }
+    machine step_nl_4(src: @[u8], cur: u64, end: u64) -> StreamTrivia
+    requires cur <= 999999996, cur + 4 <= end, end <= src.length terminates? {
+        let n: u64 = stream_nl_4(src, cur);
+        let nxt: u64 = cur + n;
+        transition n < 4 && nxt < end {
+            true -> skip_stream_ws_and_comments(src, nxt + 1, end, false),
+            _ -> skip_nl(src, nxt, end)
         }
     }
     machine step_nl(src: @[u8], cur: u64, end: u64) -> StreamTrivia
@@ -356,9 +837,59 @@ requires end <= src.length terminates? {
     }
     machine skip_blk(src: @[u8], open_pos: u64, i: u64, end: u64, cdepth: u64) -> StreamTrivia
     requires end <= src.length terminates? {
-        transition i < end {
-            true -> step_blk(src, open_pos, i, end, cdepth),
+        transition {
+            i <= 999998976 && i + 1024 <= end -> step_blk_1024(src, open_pos, i, end, cdepth),
+            i <= 999999744 && i + 256 <= end -> step_blk_256(src, open_pos, i, end, cdepth),
+            i <= 999999936 && i + 64 <= end -> step_blk_64(src, open_pos, i, end, cdepth),
+            i <= 999999984 && i + 16 <= end -> step_blk_16(src, open_pos, i, end, cdepth),
+            i <= 999999996 && i + 4 <= end -> step_blk_4(src, open_pos, i, end, cdepth),
+            i < end -> step_blk(src, open_pos, i, end, cdepth),
             _ -> StreamTrivia { next: open_pos, in_line_comment: false }
+        }
+    }
+    machine step_blk_1024(src: @[u8], open_pos: u64, i: u64, end: u64, cdepth: u64) -> StreamTrivia
+    requires i <= 999998976, i + 1024 <= end, end <= src.length terminates? {
+        let n: u64 = stream_blk_1024(src, i);
+        let nxt: u64 = i + n;
+        transition n < 1024 && nxt < end {
+            true -> step_blk(src, open_pos, nxt, end, cdepth),
+            _ -> skip_blk(src, open_pos, nxt, end, cdepth)
+        }
+    }
+    machine step_blk_256(src: @[u8], open_pos: u64, i: u64, end: u64, cdepth: u64) -> StreamTrivia
+    requires i <= 999999744, i + 256 <= end, end <= src.length terminates? {
+        let n: u64 = stream_blk_256(src, i);
+        let nxt: u64 = i + n;
+        transition n < 256 && nxt < end {
+            true -> step_blk(src, open_pos, nxt, end, cdepth),
+            _ -> skip_blk(src, open_pos, nxt, end, cdepth)
+        }
+    }
+    machine step_blk_64(src: @[u8], open_pos: u64, i: u64, end: u64, cdepth: u64) -> StreamTrivia
+    requires i <= 999999936, i + 64 <= end, end <= src.length terminates? {
+        let n: u64 = stream_blk_64(src, i);
+        let nxt: u64 = i + n;
+        transition n < 64 && nxt < end {
+            true -> step_blk(src, open_pos, nxt, end, cdepth),
+            _ -> skip_blk(src, open_pos, nxt, end, cdepth)
+        }
+    }
+    machine step_blk_16(src: @[u8], open_pos: u64, i: u64, end: u64, cdepth: u64) -> StreamTrivia
+    requires i <= 999999984, i + 16 <= end, end <= src.length terminates? {
+        let n: u64 = stream_blk_16(src, i);
+        let nxt: u64 = i + n;
+        transition n < 16 && nxt < end {
+            true -> step_blk(src, open_pos, nxt, end, cdepth),
+            _ -> skip_blk(src, open_pos, nxt, end, cdepth)
+        }
+    }
+    machine step_blk_4(src: @[u8], open_pos: u64, i: u64, end: u64, cdepth: u64) -> StreamTrivia
+    requires i <= 999999996, i + 4 <= end, end <= src.length terminates? {
+        let n: u64 = stream_blk_4(src, i);
+        let nxt: u64 = i + n;
+        transition n < 4 && nxt < end {
+            true -> step_blk(src, open_pos, nxt, end, cdepth),
+            _ -> skip_blk(src, open_pos, nxt, end, cdepth)
         }
     }
     machine step_blk(src: @[u8], open_pos: u64, i: u64, end: u64, cdepth: u64) -> StreamTrivia

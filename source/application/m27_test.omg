@@ -25,7 +25,17 @@ use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use {compiler_source_to_psi}/driver/driver.omg as driver;
+use {compiler_source_to_psi}/representations/parsed_program.omg as parsed;
+use {compiler_source_to_psi}/representations/checked_psi.omg as cpsi;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/parse_decls.omg as pdecls;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/parse_bodies.omg as pbodies;
+use {compiler_source_to_psi}/pipeline/00_ingest/02_parsed-program-to-resolved-program/resolve_names.omg as res_s;
+use {compiler_psi_to_native}/representations/target_program.omg as tp;
+use {compiler_psi_to_native}/representations/target_operations.omg as tops;
 use {compiler_psi_to_native}/representations/machine_program.omg as mp;
+use {compiler_psi_to_native}/representations/verified_image.omg as vimg;
+use {compiler_psi_to_native}/pipeline/01_select/01_target-operations-to-target-operations/replay_select_opt.omg as r_sel;
+use {compiler_psi_to_native}/pipeline/02_allocate/00_target-operations-to-machine-program/frame_plan.omg as fp;
 use {compiler_psi_to_native}/driver/driver.omg as native;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {omega_interpreter}/psi_memory.omg as pmem;
@@ -958,6 +968,283 @@ machine test_driver_stats_leaf() -> bool terminates? {
         && st_noopt.opt_bypassed && st_noopt.bodies_optimized == 0
 }
 
+machine prepare_sample_ir_leaf(
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> bool terminates? {
+    mutable ts: |lex|::TokenStream;
+    mutable st: |pir|::PipelineStats = |pir|::pipeline_stats_init();
+    let src: [u8; 40] = "machine main() -> u64 terminates? { 42 }";
+    |driver|::check_source_with_stats(@src[..], @mutable ts, prog, ir, cs, false, @mutable st)
+}
+
+machine verify_compile_body_pipeline_leaf(
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|cst|::CheckState
+) -> bool terminates? {
+    mutable prov: |arena|::ProviderTable;
+    |arena|::reset_providers(@mutable prov, 1);
+    mutable out: |mp|::OutputBuffer;
+    |mp|::reset_output(@mutable out);
+    mutable st: |pir|::PipelineStats = |pir|::pipeline_stats_init();
+    let decl32: u32 = (ir.decl_id & 4294967295u64) as u32;
+    let tp_prog: |tp|::TargetProgram = |native|::admit_target_program(4, prog, @prov, decl32, 0, 0, 0, 0);
+    let ok_pipe: bool = tp_prog.ok
+        && |native|::compile_body_pipeline(@tp_prog, prog, ir, cs, false, @mutable out, @mutable st)
+        && |native|::patch_calls(4, @mutable out);
+    ok_pipe && out.ok && out.len > 0 && st.bodies_emitted == 1 && st.code_bytes > 0
+}
+
+machine read_top_op(t: @|tops|::TargetOperations, idx: u64) -> |tops|::TargetOp
+requires idx < |tops|::TOPS_MAX_OPS terminates? {
+    t.ops[idx]
+}
+
+machine read_top_blk(t: @|tops|::TargetOperations, idx: u64) -> |tops|::TargetBlock
+requires idx < |tops|::TOPS_MAX_BLOCKS terminates? {
+    t.blocks[idx]
+}
+
+machine corrupt_top_op_src(t: @mutable |tops|::TargetOperations, idx: u64, bad_inst: u16)
+requires idx < |tops|::TOPS_MAX_OPS terminates? {
+    mutable op: |tops|::TargetOp = t.ops[idx];
+    op.src_ir_inst = bad_inst;
+    t.ops[idx] = op;
+}
+
+machine verify_backend_validators_leaf(
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|cst|::CheckState
+) -> bool terminates? {
+    mutable prov: |arena|::ProviderTable;
+    |arena|::reset_providers(@mutable prov, 1);
+    let decl32: u32 = (ir.decl_id & 4294967295u64) as u32;
+    let tp_prog: |tp|::TargetProgram = |native|::admit_target_program(4, prog, @prov, decl32, 0, 0, 0, 0);
+    transition tp_prog.ok {
+        true -> run_with_tp(@tp_prog, @prov, prog, ir, cs),
+        _ -> false
+    }
+
+    machine run_with_tp(
+        tp_prog: @|tp|::TargetProgram,
+        prov: @|arena|::ProviderTable,
+        prog: @|arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState
+    ) -> bool terminates? {
+        mutable pre_ops: |tops|::TargetOperations;
+        mutable post_ops: |tops|::TargetOperations;
+        mutable sel_log: |tops|::SelectedReplayLog;
+        mutable prog_mp: |mp|::MachineProgram;
+        mutable empty_inst: |tp|::InstallHandlerTable;
+        mutable empty_prov: |tp|::ProviderAdmissionReq;
+        mutable empty_corr: |tp|::CorrespTable;
+
+        let sel_ok: bool = |native|::select_target_operations(tp_prog, prog, ir, cs, @mutable pre_ops, @mutable sel_log);
+        let op0: |tops|::TargetOp = read_top_op(@pre_ops, 0);
+        let op1: |tops|::TargetOp = read_top_op(@pre_ops, 1);
+        let blk0: |tops|::TargetBlock = read_top_blk(@pre_ops, 0);
+        let slot_inv: bool = sel_ok
+            && pre_ops.op_count >= 1
+            && pre_ops.block_count >= 1
+            && op0.opcode == 0
+            && op0.src_ir_inst == 0
+            && op0.dst == 0
+            && blk0.first_op == 0
+            && blk0.op_count == 0
+            && blk0.term_op == 0
+            && op1.opcode != 0;
+
+        |native|::copy_target_operations(@pre_ops, @mutable post_ops);
+        let p_op0: |tops|::TargetOp = read_top_op(@post_ops, 0);
+        let p_blk0: |tops|::TargetBlock = read_top_blk(@post_ops, 0);
+        let copy_inv: bool = slot_inv
+            && post_ops.op_count == pre_ops.op_count
+            && p_op0.opcode == 0
+            && p_blk0.first_op == 0;
+        let opt_ok: bool = copy_inv
+            && |native|::optimize_selected_operations(@mutable post_ops, @mutable sel_log, false);
+        let r_st: |r_sel|::ReplayResult = |r_sel|::verify_selected_rewrite_replay_status(@pre_ops, @post_ops, @sel_log);
+        let srep: |tops|::SelectedInstructionRewriteReplay = r_st.replay;
+        let rep_inapp: bool = opt_ok
+            && r_st.status == |r_sel|::REPLAY_STATUS_INAPPLICABLE
+            && !srep.ok
+            && srep.err_code == |r_sel|::REPLAY_ERR_INAPPLICABLE;
+
+        let fl_plan: |fp|::FrameLayoutPlan = |native|::allocate_and_frame_machine(prog, ir, @post_ops, @mutable prog_mp);
+        let fl_ok: bool = rep_inapp && fl_plan.ok;
+        let empty_bytes: [u8; 4] = [0, 0, 0, 0];
+        let rep: |vimg|::BackendValidateReport = |native|::run_backend_validators_full(
+            4,
+            |vimg|::VAL_STAGE_ROSTER_ALL,
+            tp_prog,
+            prog,
+            ir,
+            true,
+            @pre_ops,
+            @post_ops,
+            @sel_log,
+            true,
+            @prog_mp,
+            false,
+            @empty_inst,
+            false,
+            @empty_prov,
+            false,
+            @empty_corr,
+            false,
+            @empty_bytes[0..0],
+            0
+        );
+        let pos_val: bool = fl_ok
+            && rep.ok
+            && (rep.passed_mask & |vimg|::VAL_TARGET_OP_CORRESPONDENCE) != 0
+            && (rep.passed_mask & |vimg|::VAL_FIXED_FRAME_CORRESPONDENCE) != 0
+            && (rep.passed_mask & |vimg|::VAL_SELECTED_INST_REWRITE_REPLAY) == 0
+            && (rep.inapplicable_mask & |vimg|::VAL_SELECTED_INST_REWRITE_REPLAY) != 0
+            && rep.failed_mask == 0;
+
+        // Negative 1: corrupt TargetOperations[1].src_ir_inst -> TargetOperationCorrespondence fails.
+        corrupt_top_op_src(@mutable pre_ops, 1, 999);
+        let bad_rep: |vimg|::BackendValidateReport = |native|::run_backend_validators_full(
+            4,
+            |vimg|::VAL_TARGET_OP_CORRESPONDENCE,
+            tp_prog,
+            prog,
+            ir,
+            true,
+            @pre_ops,
+            @post_ops,
+            @sel_log,
+            false,
+            @prog_mp,
+            false,
+            @empty_inst,
+            false,
+            @empty_prov,
+            false,
+            @empty_corr,
+            false,
+            @empty_bytes[0..0],
+            0
+        );
+        let neg_corr: bool = !bad_rep.ok && (bad_rep.failed_mask & |vimg|::VAL_TARGET_OP_CORRESPONDENCE) != 0;
+
+        // Negative 2 & 3: unknown validator name -> VALIDATOR_STATUS_UNKNOWN (64),
+        // and malformed object image -> VALIDATOR_STATUS_FAILED (2).
+        let unk_name: [u8; 14] = "BogusValidator";
+        let unk_sum: |native|::BackendValidatorSummary = |native|::run_backend_validators_named(
+            4, @unk_name[..], false, prog, prov, ir, cs, false, @empty_bytes[0..0], false
+        );
+        let obj_name: [u8; 15] = "PublishedObject";
+        let bad_img: [u8; 8] = "BADIMAGE";
+        let fail_sum: |native|::BackendValidatorSummary = |native|::run_backend_validators_named(
+            4, @obj_name[..], false, prog, prov, ir, cs, false, @bad_img[..], true
+        );
+
+        pos_val && neg_corr
+            && unk_sum.status == |native|::VALIDATOR_STATUS_UNKNOWN
+            && fail_sum.status == |native|::VALIDATOR_STATUS_FAILED
+    }
+}
+
+machine test_backend_pipeline_and_validators_leaf() -> bool terminates? {
+    mutable prog: |arena|::ProgramArena;
+    mutable ir: |fir|::FlatIR;
+    mutable cs: |cst|::CheckState;
+    let ready: bool = prepare_sample_ir_leaf(@mutable prog, @mutable ir, @mutable cs);
+    ready
+        && verify_compile_body_pipeline_leaf(@prog, @ir, @cs)
+        && verify_backend_validators_leaf(@prog, @ir, @cs)
+}
+
+machine test_ingest_body_and_resolve_leaf() -> bool terminates? {
+    mutable ts: |lex|::TokenStream;
+    mutable prog: |arena|::ProgramArena;
+    mutable ast: |pir|::BodyAst;
+    mutable syms: |pir|::BodySymbols;
+
+    // Positive: valid body parses and resolves cleanly (`y` resolves to a non-none SymbolId).
+    let src_pos: [u8; 66] = "machine ok_fn(x: u64) -> u64 terminates? { let y: u64 = x + 1; y }";
+    let pp_pos: |parsed|::ParsedProgram = |pdecls|::scan_file_into(@src_pos[..], @mutable ts, @mutable prog);
+    |pir|::body_ast_reset(@mutable ast, |pir|::decl_id_none(), |pir|::file_id_none());
+    let b_pos: bool = pp_pos.ok && |pbodies|::parse_program_bodies(@src_pos[..], @pp_pos, @prog, @mutable ts, @mutable ast);
+    let s_pos: bool = b_pos && ast.ok && ast.expr_count > 0 && ast.expr_count < 1024
+        && |res_s|::resolve_body_symbols(@src_pos[..], @prog, @ast, @mutable syms);
+    let last_eid: u64 = ast.expr_count as u64;
+    let resolved_sym: |pir|::SymbolId = match last_eid < 1024 { true -> syms.expr_syms[last_eid], _ -> |pir|::symbol_id_none() };
+    let ok_pos: bool = s_pos && syms.ok && !|pir|::symbol_id_is_none(resolved_sym);
+
+    // Negative 1: malformed expression / unmatched delimiter -> parse_program_bodies fails closed.
+    let src_bp: [u8; 45] = "machine bad_p() -> u64 terminates? { (1 + 2 }";
+    let pp_bp: |parsed|::ParsedProgram = |pdecls|::scan_file_into(@src_bp[..], @mutable ts, @mutable prog);
+    |pir|::body_ast_reset(@mutable ast, |pir|::decl_id_none(), |pir|::file_id_none());
+    let b_bp: bool = pp_bp.ok && |pbodies|::parse_program_bodies(@src_bp[..], @pp_bp, @prog, @mutable ts, @mutable ast);
+    let neg_parse: bool = !b_bp || !ast.ok;
+
+    // Negative 2: unbound identifier -> parse succeeds, resolve_body_symbols leaves SymbolId::none, check_source fails closed.
+    let src_br: [u8; 52] = "machine bad_r() -> u64 terminates? { missing_ident }";
+    let pp_br: |parsed|::ParsedProgram = |pdecls|::scan_file_into(@src_br[..], @mutable ts, @mutable prog);
+    |pir|::body_ast_reset(@mutable ast, |pir|::decl_id_none(), |pir|::file_id_none());
+    let b_br: bool = pp_br.ok && |pbodies|::parse_program_bodies(@src_br[..], @pp_br, @prog, @mutable ts, @mutable ast);
+    let s_br: bool = b_br && ast.ok && |res_s|::resolve_body_symbols(@src_br[..], @prog, @ast, @mutable syms);
+    let unres_sym: |pir|::SymbolId = syms.expr_syms[1];
+    mutable ir_br: |fir|::FlatIR;
+    mutable cs_br: |cst|::CheckState;
+    let chk_br: bool = |driver|::check_source(@src_br[..], @mutable ts, @mutable prog, @mutable ir_br, @mutable cs_br);
+    let neg_res: bool = b_br && s_br && |pir|::symbol_id_is_none(unres_sym) && !chk_br;
+
+    ok_pos && neg_parse && neg_res
+}
+
+machine test_frontend_stats_and_effects_leaf() -> bool terminates? {
+    mutable ts: |lex|::TokenStream;
+    mutable prog: |arena|::ProgramArena;
+    mutable ir: |fir|::FlatIR;
+    mutable cs: |cst|::CheckState;
+
+    let src_s: [u8; 40] = "machine main() -> u64 terminates? { 42 }";
+    let scanned: bool = |driver|::scan_and_analyze_source(@src_s[..], @mutable ts, @mutable prog);
+
+    mutable st_pre: |pir|::PipelineStats = |pir|::pipeline_stats_init();
+    st_pre.source_bytes = 777;
+    st_pre.files_count = 3;
+    st_pre.decls_count = 9;
+    let ok_pre: bool = scanned
+        && |driver|::check_loaded_program_with_stats(@src_s[..], @mutable ts, @mutable prog, @mutable ir, @mutable cs, false, @mutable st_pre);
+
+    mutable st_zero: |pir|::PipelineStats = |pir|::pipeline_stats_init();
+    let ok_zero: bool = scanned
+        && |driver|::check_loaded_program_with_stats(@src_s[..], @mutable ts, @mutable prog, @mutable ir, @mutable cs, false, @mutable st_zero);
+
+    let stats_ok: bool = ok_pre
+        && st_pre.source_bytes == 777
+        && st_pre.files_count == 3
+        && st_pre.decls_count == 9
+        && st_pre.bodies_lowered >= 1
+        && st_pre.bodies_checked >= 1
+        && ok_zero
+        && st_zero.source_bytes == 40
+        && st_zero.files_count == 1
+        && st_zero.decls_count == 1;
+
+    // Lower unoptimized IR with dead pure binding, run check_opt_and_publish_ir, then verify recheck_opt_ir preserves derived_reaches.
+    let src_o: [u8; 60] = "machine main() -> u64 terminates? { let a: u64 = 1 + 2; 42 }";
+    mutable st_tmp: |pir|::PipelineStats = |pir|::pipeline_stats_init();
+    let unopt_ok: bool = |driver|::check_source_with_stats(@src_o[..], @mutable ts, @mutable prog, @mutable ir, @mutable cs, true, @mutable st_tmp);
+    let opt_st: |cpsi|::PsiOptStats = |driver|::check_opt_and_publish_ir(@mutable prog, @mutable ir, @mutable cs, |cpsi|::OPT_ALL_CORE, 0);
+    cs.derived_reaches = cs.derived_reaches | 8;
+    let rc_re: u8 = |driver|::recheck_opt_ir(@mutable prog, @ir, @mutable cs);
+
+    stats_ok && unopt_ok && opt_st.ok && opt_st.err_code == |cst|::CHK_OK
+        && rc_re == |cst|::CHK_OK
+        && (cs.derived_reaches & 8) == 8
+        && (prog.effects.derived_reaches[1] & 8) == 8
+}
+
 // --- Public Layer 20 Diagnostic Entry Point (returns 0 on 10/10 pass, or 1..10 failing group) ---
 // Allocates `PsiMemArena` (~20 KiB), `PsiHostEnv` (~11.5 KiB), and `CliArgv` (~2.2 KiB) strictly in this leaf frame.
 
@@ -995,7 +1282,10 @@ public machine run_all_diag() -> u64 terminates? {
             && test_body_ast_leaf()
             && test_side_tables_leaf()
             && test_pipeline_debug_cli(av)
-            && test_driver_stats_leaf();
+            && test_driver_stats_leaf()
+            && test_backend_pipeline_and_validators_leaf()
+            && test_ingest_body_and_resolve_leaf()
+            && test_frontend_stats_and_effects_leaf();
         transition ok { true -> 0, _ -> 10 }
     }
 }

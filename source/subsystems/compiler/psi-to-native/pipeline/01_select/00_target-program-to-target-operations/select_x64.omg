@@ -129,7 +129,7 @@ requires idx > 0, idx < |fir|::MAX_INSTS terminates? {
         imm: const_bits
     };
     let op_slot: u32 = |tops|::target_operations_push_op(out_tops, top);
-    transition (op_slot as u64) < |tops|::TOPS_MAX_OPS {
+    transition op_slot > 0 && (op_slot as u64) < |tops|::TOPS_MAX_OPS {
         true -> record_events(op_slot, idx as u32, ins, out_op, flags, const_bits, erased, fused_cmp, call_sret, is_tail, is_const, simm32_ok, out_log),
         _    -> false
     }
@@ -186,12 +186,13 @@ public machine select_x64_machine(tp_prog: @|tp|::TargetProgram, prog: @|arena|:
         }
     }
     machine run_flat_fallback(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, caller_sret: bool, out_tops: @mutable |tops|::TargetOperations, out_log: @mutable |tops|::SelectedReplayLog) -> bool terminates? {
-        let first_op: u32 = out_tops.op_count;
+        let prev_op: u32 = out_tops.op_count;
         let term_ir: u64 = ir.inst_count;
         let ok_ops: bool = walk_range(prog, ir, abi, caller_sret, 1, term_ir, 1, ir.inst_count, out_tops, out_log);
         let end_op: u32 = out_tops.op_count;
-        let op_cnt: u32 = match end_op >= first_op { true -> (end_op - first_op), _ -> 0 };
-        let term_op: u32 = match op_cnt > 0 && end_op > 0 { true -> (end_op - 1), _ -> first_op };
+        let op_cnt: u32 = match end_op >= prev_op { true -> (end_op - prev_op), _ -> 0 };
+        let first_op: u32 = match op_cnt > 0 && (prev_op as u64) < |tops|::TOPS_MAX_OPS { true -> (prev_op + 1), _ -> 0 };
+        let term_op: u32 = match op_cnt > 0 { true -> end_op, _ -> 0 };
         let b_slot: u64 = match ok_ops {
             true -> (|tops|::target_operations_push_block(out_tops, |tops|::TargetBlock {
                 first_op: first_op,
@@ -199,9 +200,9 @@ public machine select_x64_machine(tp_prog: @|tp|::TargetProgram, prog: @|arena|:
                 term_op: term_op,
                 src_ir_block: 0
             }) as u64),
-            _ -> |tops|::TOPS_MAX_BLOCKS
+            _ -> 0
         };
-        transition ok_ops && b_slot < |tops|::TOPS_MAX_BLOCKS {
+        transition ok_ops && b_slot > 0 && b_slot < |tops|::TOPS_MAX_BLOCKS {
             true -> finalize_ok(out_tops),
             _    -> fail_sel(out_tops, out_log, 3)
         }
@@ -215,11 +216,12 @@ public machine select_x64_machine(tp_prog: @|tp|::TargetProgram, prog: @|arena|:
     machine step_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, caller_sret: bool, blk_id: u64, out_tops: @mutable |tops|::TargetOperations, out_log: @mutable |tops|::SelectedReplayLog) -> bool
     requires blk_id < |fir|::MAX_BLOCKS terminates? {
         let b: |fir|::Block = ir.blocks[blk_id];
-        let first_op: u32 = out_tops.op_count;
+        let prev_op: u32 = out_tops.op_count;
         let ok_ops: bool = walk_range(prog, ir, abi, caller_sret, b.first_inst, b.term_inst, b.first_inst, b.inst_count, out_tops, out_log);
         let end_op: u32 = out_tops.op_count;
-        let op_cnt: u32 = match end_op >= first_op { true -> (end_op - first_op), _ -> 0 };
-        let term_op: u32 = match op_cnt > 0 && end_op > 0 { true -> (end_op - 1), _ -> first_op };
+        let op_cnt: u32 = match end_op >= prev_op { true -> (end_op - prev_op), _ -> 0 };
+        let first_op: u32 = match op_cnt > 0 && (prev_op as u64) < |tops|::TOPS_MAX_OPS { true -> (prev_op + 1), _ -> 0 };
+        let term_op: u32 = match op_cnt > 0 { true -> end_op, _ -> 0 };
         let b_slot: u64 = match ok_ops {
             true -> (|tops|::target_operations_push_block(out_tops, |tops|::TargetBlock {
                 first_op: first_op,
@@ -227,9 +229,9 @@ public machine select_x64_machine(tp_prog: @|tp|::TargetProgram, prog: @|arena|:
                 term_op: term_op,
                 src_ir_block: blk_id as u32
             }) as u64),
-            _ -> |tops|::TOPS_MAX_BLOCKS
+            _ -> 0
         };
-        transition ok_ops && b_slot < |tops|::TOPS_MAX_BLOCKS {
+        transition ok_ops && b_slot > 0 && b_slot < |tops|::TOPS_MAX_BLOCKS {
             true -> walk_blocks(prog, ir, abi, caller_sret, blk_id + 1, out_tops, out_log),
             _    -> fail_sel(out_tops, out_log, 3)
         }

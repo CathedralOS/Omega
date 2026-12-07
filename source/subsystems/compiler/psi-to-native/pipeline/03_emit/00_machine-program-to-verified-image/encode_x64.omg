@@ -2935,20 +2935,39 @@ machine emit_io_call(out: @mutable |mp|::OutputBuffer, vb: u64, ins: |fir|::Inst
     let arg2: u64 = ins.imm >> 8;
     transition {
         vb > 16777216 || ins.arg0 > |fir|::MAX_VALS || ins.arg1 > |fir|::MAX_VALS || ins.dst > |fir|::MAX_VALS -> false,
-        is_con && abi == ABI_SYSV64 -> do_con_io_sysv(out, vb, ins, is_line, is_error),
-        // The remaining operations call Windows imports or fixed PE runtime stubs.
-        abi != ABI_WIN64 -> false,
-        is_con -> do_con_io_win64(out, vb, ins, is_line, is_error),
-        io_kind == |fir|::IO_CMDLINE_READ -> do_cmdline_win64(out, vb, ins),
-        (io_kind == |fir|::IO_FS_OPEN || io_kind == |fir|::IO_FS_CREATE || io_kind == |fir|::IO_FS_CREATE_NEW) && call_sret_off > 8 -> do_fs_open_win64(out, vb, ins, call_sret_off),
-        (io_kind == |fir|::IO_FS_READ || io_kind == |fir|::IO_FS_WRITE) && call_sret_off > 8 -> do_fs_rw_win64(out, vb, ins, call_sret_off),
-        (io_kind == |fir|::IO_FS_READ_AT || io_kind == |fir|::IO_FS_WRITE_AT) && arg2 > 0 && arg2 <= |fir|::MAX_VALS && call_sret_off > 8 -> do_fs_rwat_win64(out, vb, ins, arg2, call_sret_off),
-        io_kind == |fir|::IO_FS_CLOSE && call_sret_off > 0 -> do_fs_close_win64(out, vb, ins, call_sret_off),
-        io_kind == |fir|::IO_FS_REMOVE -> do_fs_remove_win64(out, vb, ins, call_sret_off),
-        io_kind == |fir|::IO_FS_RENAME && call_sret_off > 0 -> do_fs_rename_win64(out, vb, ins, call_sret_off),
-        io_kind == |fir|::IO_FS_METADATA && call_sret_off > 32 -> do_fs_meta_win64(out, vb, ins, call_sret_off),
-        tgt_rva > 0 -> do_io(out, vb, ins, abi, tgt_rva),
+        abi == ABI_SYSV64 -> emit_io_sysv(out, vb, ins, is_con, is_line, is_error, io_kind, arg2, call_sret_off),
+        abi == ABI_WIN64 -> emit_io_win64(out, vb, ins, abi, is_con, is_line, is_error, io_kind, arg2, call_sret_off, tgt_rva),
         _ -> false
+    }
+    machine emit_io_sysv(out: @mutable |mp|::OutputBuffer, vb: u64, ins: |fir|::Inst, is_con: bool, is_line: bool, is_error: bool, io_kind: u64, arg2: u64, call_sret_off: u64) -> bool
+    requires vb <= 16777216, ins.arg0 <= |fir|::MAX_VALS, ins.arg1 <= |fir|::MAX_VALS, ins.dst <= |fir|::MAX_VALS terminates? {
+        transition {
+            is_con -> do_con_io_sysv(out, vb, ins, is_line, is_error),
+            (io_kind == |fir|::IO_FS_OPEN || io_kind == |fir|::IO_FS_CREATE || io_kind == |fir|::IO_FS_CREATE_NEW) && call_sret_off > 8 -> do_fs_open_sysv(out, vb, ins, call_sret_off),
+            (io_kind == |fir|::IO_FS_READ || io_kind == |fir|::IO_FS_WRITE) && call_sret_off > 8 -> do_fs_rw_sysv(out, vb, ins, call_sret_off),
+            (io_kind == |fir|::IO_FS_READ_AT || io_kind == |fir|::IO_FS_WRITE_AT) && arg2 > 0 && arg2 <= |fir|::MAX_VALS && call_sret_off > 8 -> do_fs_rwat_sysv(out, vb, ins, arg2, call_sret_off),
+            io_kind == |fir|::IO_FS_CLOSE && call_sret_off > 0 -> do_fs_close_sysv(out, vb, ins, call_sret_off),
+            io_kind == |fir|::IO_FS_REMOVE -> do_fs_remove_sysv(out, vb, ins, call_sret_off),
+            io_kind == |fir|::IO_FS_RENAME && call_sret_off > 0 -> do_fs_rename_sysv(out, vb, ins, call_sret_off),
+            io_kind == |fir|::IO_FS_METADATA && call_sret_off > 32 -> do_fs_meta_win64(out, vb, ins, call_sret_off),
+            _ -> false
+        }
+    }
+    machine emit_io_win64(out: @mutable |mp|::OutputBuffer, vb: u64, ins: |fir|::Inst, abi: u8, is_con: bool, is_line: bool, is_error: bool, io_kind: u64, arg2: u64, call_sret_off: u64, tgt_rva: u64) -> bool
+    requires vb <= 16777216, ins.arg0 <= |fir|::MAX_VALS, ins.arg1 <= |fir|::MAX_VALS, ins.dst <= |fir|::MAX_VALS terminates? {
+        transition {
+            is_con -> do_con_io_win64(out, vb, ins, is_line, is_error),
+            io_kind == |fir|::IO_CMDLINE_READ -> do_cmdline_win64(out, vb, ins),
+            (io_kind == |fir|::IO_FS_OPEN || io_kind == |fir|::IO_FS_CREATE || io_kind == |fir|::IO_FS_CREATE_NEW) && call_sret_off > 8 -> do_fs_open_win64(out, vb, ins, call_sret_off),
+            (io_kind == |fir|::IO_FS_READ || io_kind == |fir|::IO_FS_WRITE) && call_sret_off > 8 -> do_fs_rw_win64(out, vb, ins, call_sret_off),
+            (io_kind == |fir|::IO_FS_READ_AT || io_kind == |fir|::IO_FS_WRITE_AT) && arg2 > 0 && arg2 <= |fir|::MAX_VALS && call_sret_off > 8 -> do_fs_rwat_win64(out, vb, ins, arg2, call_sret_off),
+            io_kind == |fir|::IO_FS_CLOSE && call_sret_off > 0 -> do_fs_close_win64(out, vb, ins, call_sret_off),
+            io_kind == |fir|::IO_FS_REMOVE -> do_fs_remove_win64(out, vb, ins, call_sret_off),
+            io_kind == |fir|::IO_FS_RENAME && call_sret_off > 0 -> do_fs_rename_win64(out, vb, ins, call_sret_off),
+            io_kind == |fir|::IO_FS_METADATA && call_sret_off > 32 -> do_fs_meta_win64(out, vb, ins, call_sret_off),
+            tgt_rva > 0 && tgt_rva <= 70000 -> do_io(out, vb, ins, abi, tgt_rva),
+            _ -> false
+        }
     }
     machine emit_dll_imp_call(out: @mutable |mp|::OutputBuffer, imp_id: u64) -> bool
     requires imp_id < |mp|::WIN32_IMP_COUNT terminates? {
@@ -3295,6 +3314,236 @@ machine emit_io_call(out: @mutable |mp|::OutputBuffer, vb: u64, ins: |fir|::Inst
             && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 196) && push_u8(out, 48)
             // mov eax, 1; store tag=1 at [rbp - sret_off], return ptr in dst
             && push_u8(out, 184) && push_u32_le(out, 1)
+            && emit_rbp_byte(out, 137, sret_off)
+            && emit_rbp_byte(out, 141, sret_off)
+            && emit_rbp_byte(out, 137, val_off(vb, ins.dst))
+    }
+    machine do_fs_open_sysv(out: @mutable |mp|::OutputBuffer, vb: u64, ins: |fir|::Inst, sret_off: u64) -> bool
+    requires vb <= 16777216, ins.arg0 <= |fir|::MAX_VALS, ins.dst <= |fir|::MAX_VALS, sret_off > 8 terminates? {
+        let is_cr: bool = ins.imm == |fir|::IO_FS_CREATE;
+        let is_cn: bool = ins.imm == |fir|::IO_FS_CREATE_NEW;
+        let flags: u32 = match { is_cn -> 194, is_cr -> 578, _ -> 0 }; // O_RDWR|O_CREAT|O_EXCL / O_RDWR|O_CREAT|O_TRUNC / O_RDONLY
+        ins.arg0 > 0 && ins.dst > 0
+            // sub rsp, 576
+            && push_u8(out, 72) && push_u8(out, 129) && push_u8(out, 236) && push_u32_le(out, 576)
+            // mov rcx, [rbp - arg0]; mov rax, [rcx]; mov rdx, [rcx+8]; lea r8, [rsp+64]; xor rcx, rcx
+            && emit_rbp_rex_byte(out, 72, 139, 141, val_off(vb, ins.arg0))
+            && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 1)
+            && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 81) && push_u8(out, 8)
+            && push_u8(out, 76) && push_u8(out, 141) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 64)
+            && push_u8(out, 72) && push_u8(out, 49) && push_u8(out, 201)
+            // .L: cmp rcx, rdx; jae +22; cmp rcx, 511; jae +13; mov r9b, [rax+rcx]; mov [r8+rcx], r9b; inc rcx; jmp -27
+            && push_u8(out, 72) && push_u8(out, 57) && push_u8(out, 209)
+            && push_u8(out, 115) && push_u8(out, 22)
+            && push_u8(out, 72) && push_u8(out, 129) && push_u8(out, 249) && push_u32_le(out, 511)
+            && push_u8(out, 115) && push_u8(out, 13)
+            && push_u8(out, 68) && push_u8(out, 138) && push_u8(out, 12) && push_u8(out, 8)
+            && push_u8(out, 69) && push_u8(out, 136) && push_u8(out, 12) && push_u8(out, 8)
+            && push_u8(out, 72) && push_u8(out, 255) && push_u8(out, 193)
+            && push_u8(out, 235) && push_u8(out, 229)
+            // .D: mov byte [r8+rcx], 0
+            && push_u8(out, 65) && push_u8(out, 198) && push_u8(out, 4) && push_u8(out, 8) && push_u8(out, 0)
+            // mov rdi, -100; mov rsi, r8; mov edx, flags; mov r10d, 420; mov eax, 257 (SYS_openat); syscall; add rsp, 576
+            && push_u8(out, 72) && push_u8(out, 199) && push_u8(out, 199) && push_u8(out, 156) && push_u8(out, 255) && push_u8(out, 255) && push_u8(out, 255)
+            && push_u8(out, 76) && push_u8(out, 137) && push_u8(out, 198)
+            && push_u8(out, 186) && push_u32_le(out, flags)
+            && push_u8(out, 65) && push_u8(out, 186) && push_u32_le(out, 420)
+            && push_u8(out, 184) && push_u32_le(out, 257)
+            && push_u8(out, 15) && push_u8(out, 5)
+            && push_u8(out, 72) && push_u8(out, 129) && push_u8(out, 196) && push_u32_le(out, 576)
+            // test rax, rax; js +10; mov rdx, rax; mov eax, 1; jmp +15; .err: xor edx, edx; cmp rax, -17; jne +5; mov edx, 3; xor eax, eax
+            && push_u8(out, 72) && push_u8(out, 133) && push_u8(out, 192)
+            && push_u8(out, 120) && push_u8(out, 10)
+            && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 194)
+            && push_u8(out, 184) && push_u32_le(out, 1)
+            && push_u8(out, 235) && push_u8(out, 15)
+            && push_u8(out, 49) && push_u8(out, 210)
+            && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 248) && push_u8(out, 239)
+            && push_u8(out, 117) && push_u8(out, 5)
+            && push_u8(out, 186) && push_u32_le(out, 3)
+            && push_u8(out, 49) && push_u8(out, 192)
+            // store [tag=rax, handle/kind=rdx] at [rbp - sret_off], return ptr in dst
+            && emit_rbp_byte(out, 137, sret_off)
+            && emit_rbp_reg_byte(out, 137, 149, sret_off - 8)
+            && emit_rbp_byte(out, 141, sret_off)
+            && emit_rbp_byte(out, 137, val_off(vb, ins.dst))
+    }
+    machine do_fs_rw_sysv(out: @mutable |mp|::OutputBuffer, vb: u64, ins: |fir|::Inst, sret_off: u64) -> bool
+    requires vb <= 16777216, ins.arg0 <= |fir|::MAX_VALS, ins.arg1 <= |fir|::MAX_VALS, ins.dst <= |fir|::MAX_VALS, sret_off > 8 terminates? {
+        let sys_num: u32 = match ins.imm == |fir|::IO_FS_WRITE { true -> 1, _ -> 0 }; // SYS_write / SYS_read
+        ins.arg0 > 0 && ins.arg1 > 0 && ins.dst > 0
+            // mov rdi, [rbp - arg0]; mov rdi, [rdi]
+            && emit_rbp_rex_byte(out, 72, 139, 189, val_off(vb, ins.arg0))
+            && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 63)
+            // mov rsi, [rbp - arg1]; mov rdx, [rsi+8]; mov rsi, [rsi]
+            && emit_rbp_rex_byte(out, 72, 139, 181, val_off(vb, ins.arg1))
+            && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 86) && push_u8(out, 8)
+            && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 54)
+            // mov eax, sys_num; syscall
+            && push_u8(out, 184) && push_u32_le(out, sys_num)
+            && push_u8(out, 15) && push_u8(out, 5)
+            // test rax, rax; js +10; mov rdx, rax; mov eax, 1; jmp +4; xor edx, edx; xor eax, eax
+            && push_u8(out, 72) && push_u8(out, 133) && push_u8(out, 192)
+            && push_u8(out, 120) && push_u8(out, 10)
+            && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 194)
+            && push_u8(out, 184) && push_u32_le(out, 1)
+            && push_u8(out, 235) && push_u8(out, 4)
+            && push_u8(out, 49) && push_u8(out, 210)
+            && push_u8(out, 49) && push_u8(out, 192)
+            // store [tag=rax, count=rdx] at [rbp - sret_off], return ptr in dst
+            && emit_rbp_byte(out, 137, sret_off)
+            && emit_rbp_reg_byte(out, 137, 149, sret_off - 8)
+            && emit_rbp_byte(out, 141, sret_off)
+            && emit_rbp_byte(out, 137, val_off(vb, ins.dst))
+    }
+    machine do_fs_rwat_sysv(out: @mutable |mp|::OutputBuffer, vb: u64, ins: |fir|::Inst, arg2: u64, sret_off: u64) -> bool
+    requires vb <= 16777216, ins.arg0 <= |fir|::MAX_VALS, ins.arg1 <= |fir|::MAX_VALS, arg2 <= |fir|::MAX_VALS, ins.dst <= |fir|::MAX_VALS, sret_off > 8 terminates? {
+        let sys_num: u32 = match (ins.imm & 255) == |fir|::IO_FS_WRITE_AT { true -> 18, _ -> 17 }; // SYS_pwrite64 / SYS_pread64
+        ins.arg0 > 0 && ins.arg1 > 0 && arg2 > 0 && ins.dst > 0
+            // mov rdi, [rbp - arg0]; mov rdi, [rdi]
+            && emit_rbp_rex_byte(out, 72, 139, 189, val_off(vb, ins.arg0))
+            && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 63)
+            // mov rsi, [rbp - arg1]; mov rdx, [rsi+8]; mov rsi, [rsi]
+            && emit_rbp_rex_byte(out, 72, 139, 181, val_off(vb, ins.arg1))
+            && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 86) && push_u8(out, 8)
+            && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 54)
+            // mov r10, [rbp - arg2]
+            && emit_rbp_rex_byte(out, 76, 139, 149, val_off(vb, arg2))
+            // mov eax, sys_num; syscall
+            && push_u8(out, 184) && push_u32_le(out, sys_num)
+            && push_u8(out, 15) && push_u8(out, 5)
+            // test rax, rax; js +10; mov rdx, rax; mov eax, 1; jmp +4; xor edx, edx; xor eax, eax
+            && push_u8(out, 72) && push_u8(out, 133) && push_u8(out, 192)
+            && push_u8(out, 120) && push_u8(out, 10)
+            && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 194)
+            && push_u8(out, 184) && push_u32_le(out, 1)
+            && push_u8(out, 235) && push_u8(out, 4)
+            && push_u8(out, 49) && push_u8(out, 210)
+            && push_u8(out, 49) && push_u8(out, 192)
+            // store [tag=rax, count=rdx] at [rbp - sret_off], return ptr in dst
+            && emit_rbp_byte(out, 137, sret_off)
+            && emit_rbp_reg_byte(out, 137, 149, sret_off - 8)
+            && emit_rbp_byte(out, 141, sret_off)
+            && emit_rbp_byte(out, 137, val_off(vb, ins.dst))
+    }
+    machine do_fs_close_sysv(out: @mutable |mp|::OutputBuffer, vb: u64, ins: |fir|::Inst, sret_off: u64) -> bool
+    requires vb <= 16777216, ins.arg0 <= |fir|::MAX_VALS, ins.dst <= |fir|::MAX_VALS, sret_off > 0 terminates? {
+        let ok_sys: bool = ins.arg0 > 0 && ins.dst > 0
+            // mov rdi, [rbp - arg0]; mov rdi, [rdi]; mov eax, 3 (SYS_close); syscall
+            && emit_rbp_rex_byte(out, 72, 139, 189, val_off(vb, ins.arg0))
+            && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 63)
+            && push_u8(out, 184) && push_u32_le(out, 3)
+            && push_u8(out, 15) && push_u8(out, 5)
+            // xor edx, edx; test rax, rax; setns al; movzx eax, al
+            && push_u8(out, 49) && push_u8(out, 210)
+            && push_u8(out, 72) && push_u8(out, 133) && push_u8(out, 192)
+            && push_u8(out, 15) && push_u8(out, 153) && push_u8(out, 192)
+            && push_u8(out, 15) && push_u8(out, 182) && push_u8(out, 192);
+        let ok_pl: bool = ok_sys && match sret_off > 8 {
+            true -> emit_rbp_reg_byte(out, 137, 149, sret_off - 8),
+            _ -> true
+        };
+        ok_pl
+            && emit_rbp_byte(out, 137, sret_off)
+            && emit_rbp_byte(out, 141, sret_off)
+            && emit_rbp_byte(out, 137, val_off(vb, ins.dst))
+    }
+    machine do_fs_remove_sysv(out: @mutable |mp|::OutputBuffer, vb: u64, ins: |fir|::Inst, sret_off: u64) -> bool
+    requires vb <= 16777216, ins.arg0 <= |fir|::MAX_VALS, ins.dst <= |fir|::MAX_VALS terminates? {
+        let ok_del: bool = ins.arg0 > 0 && ins.dst > 0
+            && push_u8(out, 72) && push_u8(out, 129) && push_u8(out, 236) && push_u32_le(out, 576)
+            && emit_rbp_rex_byte(out, 72, 139, 141, val_off(vb, ins.arg0))
+            && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 1)
+            && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 81) && push_u8(out, 8)
+            && push_u8(out, 76) && push_u8(out, 141) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 64)
+            && push_u8(out, 72) && push_u8(out, 49) && push_u8(out, 201)
+            && push_u8(out, 72) && push_u8(out, 57) && push_u8(out, 209)
+            && push_u8(out, 115) && push_u8(out, 22)
+            && push_u8(out, 72) && push_u8(out, 129) && push_u8(out, 249) && push_u32_le(out, 511)
+            && push_u8(out, 115) && push_u8(out, 13)
+            && push_u8(out, 68) && push_u8(out, 138) && push_u8(out, 12) && push_u8(out, 8)
+            && push_u8(out, 69) && push_u8(out, 136) && push_u8(out, 12) && push_u8(out, 8)
+            && push_u8(out, 72) && push_u8(out, 255) && push_u8(out, 193)
+            && push_u8(out, 235) && push_u8(out, 229)
+            && push_u8(out, 65) && push_u8(out, 198) && push_u8(out, 4) && push_u8(out, 8) && push_u8(out, 0)
+            // mov rdi, -100; mov rsi, r8; xor edx, edx; mov eax, 263 (SYS_unlinkat); syscall; add rsp, 576
+            && push_u8(out, 72) && push_u8(out, 199) && push_u8(out, 199) && push_u8(out, 156) && push_u8(out, 255) && push_u8(out, 255) && push_u8(out, 255)
+            && push_u8(out, 76) && push_u8(out, 137) && push_u8(out, 198)
+            && push_u8(out, 49) && push_u8(out, 210)
+            && push_u8(out, 184) && push_u32_le(out, 263)
+            && push_u8(out, 15) && push_u8(out, 5)
+            && push_u8(out, 72) && push_u8(out, 129) && push_u8(out, 196) && push_u32_le(out, 576)
+            // xor edx, edx; test rax, rax; setns al; movzx eax, al
+            && push_u8(out, 49) && push_u8(out, 210)
+            && push_u8(out, 72) && push_u8(out, 133) && push_u8(out, 192)
+            && push_u8(out, 15) && push_u8(out, 153) && push_u8(out, 192)
+            && push_u8(out, 15) && push_u8(out, 182) && push_u8(out, 192);
+        let ok_pl: bool = ok_del && match sret_off > 8 {
+            true -> emit_rbp_reg_byte(out, 137, 149, sret_off - 8),
+            _ -> true
+        };
+        ok_pl && match sret_off > 0 {
+            true -> (
+                emit_rbp_byte(out, 137, sret_off)
+                && emit_rbp_byte(out, 141, sret_off)
+                && emit_rbp_byte(out, 137, val_off(vb, ins.dst))
+            ),
+            _ -> emit_rbp_byte(out, 137, val_off(vb, ins.dst))
+        }
+    }
+    machine do_fs_rename_sysv(out: @mutable |mp|::OutputBuffer, vb: u64, ins: |fir|::Inst, sret_off: u64) -> bool
+    requires vb <= 16777216, ins.arg0 <= |fir|::MAX_VALS, ins.arg1 <= |fir|::MAX_VALS, ins.dst <= |fir|::MAX_VALS, sret_off > 0 terminates? {
+        let ok_ren: bool = ins.arg0 > 0 && ins.arg1 > 0 && ins.dst > 0
+            // sub rsp, 1088
+            && push_u8(out, 72) && push_u8(out, 129) && push_u8(out, 236) && push_u32_le(out, 1088)
+            // copy arg0 to [rsp+64]
+            && emit_rbp_rex_byte(out, 72, 139, 141, val_off(vb, ins.arg0))
+            && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 1)
+            && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 81) && push_u8(out, 8)
+            && push_u8(out, 76) && push_u8(out, 141) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 64)
+            && push_u8(out, 72) && push_u8(out, 49) && push_u8(out, 201)
+            && push_u8(out, 72) && push_u8(out, 57) && push_u8(out, 209)
+            && push_u8(out, 115) && push_u8(out, 22)
+            && push_u8(out, 72) && push_u8(out, 129) && push_u8(out, 249) && push_u32_le(out, 511)
+            && push_u8(out, 115) && push_u8(out, 13)
+            && push_u8(out, 68) && push_u8(out, 138) && push_u8(out, 12) && push_u8(out, 8)
+            && push_u8(out, 69) && push_u8(out, 136) && push_u8(out, 12) && push_u8(out, 8)
+            && push_u8(out, 72) && push_u8(out, 255) && push_u8(out, 193)
+            && push_u8(out, 235) && push_u8(out, 229)
+            && push_u8(out, 65) && push_u8(out, 198) && push_u8(out, 4) && push_u8(out, 8) && push_u8(out, 0)
+            // copy arg1 to [rsp+576]
+            && emit_rbp_rex_byte(out, 72, 139, 141, val_off(vb, ins.arg1))
+            && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 1)
+            && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 81) && push_u8(out, 8)
+            && push_u8(out, 76) && push_u8(out, 141) && push_u8(out, 132) && push_u8(out, 36) && push_u32_le(out, 576)
+            && push_u8(out, 72) && push_u8(out, 49) && push_u8(out, 201)
+            && push_u8(out, 72) && push_u8(out, 57) && push_u8(out, 209)
+            && push_u8(out, 115) && push_u8(out, 22)
+            && push_u8(out, 72) && push_u8(out, 129) && push_u8(out, 249) && push_u32_le(out, 511)
+            && push_u8(out, 115) && push_u8(out, 13)
+            && push_u8(out, 68) && push_u8(out, 138) && push_u8(out, 12) && push_u8(out, 8)
+            && push_u8(out, 69) && push_u8(out, 136) && push_u8(out, 12) && push_u8(out, 8)
+            && push_u8(out, 72) && push_u8(out, 255) && push_u8(out, 193)
+            && push_u8(out, 235) && push_u8(out, 229)
+            && push_u8(out, 65) && push_u8(out, 198) && push_u8(out, 4) && push_u8(out, 8) && push_u8(out, 0)
+            // mov rdi, -100; lea rsi, [rsp+64]; mov rdx, -100; lea r10, [rsp+576]; mov eax, 264 (SYS_renameat); syscall; add rsp, 1088
+            && push_u8(out, 72) && push_u8(out, 199) && push_u8(out, 199) && push_u8(out, 156) && push_u8(out, 255) && push_u8(out, 255) && push_u8(out, 255)
+            && push_u8(out, 72) && push_u8(out, 141) && push_u8(out, 116) && push_u8(out, 36) && push_u8(out, 64)
+            && push_u8(out, 72) && push_u8(out, 199) && push_u8(out, 194) && push_u8(out, 156) && push_u8(out, 255) && push_u8(out, 255) && push_u8(out, 255)
+            && push_u8(out, 76) && push_u8(out, 141) && push_u8(out, 148) && push_u8(out, 36) && push_u32_le(out, 576)
+            && push_u8(out, 184) && push_u32_le(out, 264)
+            && push_u8(out, 15) && push_u8(out, 5)
+            && push_u8(out, 72) && push_u8(out, 129) && push_u8(out, 196) && push_u32_le(out, 1088)
+            // xor edx, edx; test rax, rax; setns al; movzx eax, al
+            && push_u8(out, 49) && push_u8(out, 210)
+            && push_u8(out, 72) && push_u8(out, 133) && push_u8(out, 192)
+            && push_u8(out, 15) && push_u8(out, 153) && push_u8(out, 192)
+            && push_u8(out, 15) && push_u8(out, 182) && push_u8(out, 192);
+        let ok_pl: bool = ok_ren && match sret_off > 8 {
+            true -> emit_rbp_reg_byte(out, 137, 149, sret_off - 8),
+            _ -> true
+        };
+        ok_pl
             && emit_rbp_byte(out, 137, sret_off)
             && emit_rbp_byte(out, 141, sret_off)
             && emit_rbp_byte(out, 137, val_off(vb, ins.dst))

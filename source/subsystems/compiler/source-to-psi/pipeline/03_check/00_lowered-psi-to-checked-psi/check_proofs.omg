@@ -4739,7 +4739,43 @@ public machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs
             cs.cur_val_max = match v > cs.cur_val_max { true -> v, _ -> cs.cur_val_max };
         }
     }
+    machine is_zero_val(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, k: u64) -> bool
+    requires k < |fir|::MAX_VALS terminates? {
+        let di: u64 = ir.vals[k].def_inst;
+        let by_cs: bool = cs.val_known[k] == 1 && cs.val_lo_neg[k] == 0 && cs.val_hi_neg[k] == 0 && cs.val_lo[k] == 0 && cs.val_hi[k] == 0;
+        let by_const: bool = di > 0 && di < |fir|::MAX_INSTS && ir.insts[di].op == |fir|::OP_CONST_INT && ir.insts[di].imm == 0;
+        by_cs || by_const
+    }
+    machine unwrap_zero_arith(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64, depth: u64) -> u64
+    requires v < |fir|::MAX_VALS terminates? {
+        let di: u64 = ir.vals[v].def_inst;
+        transition depth < 4 && di > 0 && di < |fir|::MAX_INSTS {
+            true -> step_uz(ir, cs, v, ir.insts[di], depth),
+            _ -> v
+        }
+        machine step_uz(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64, ins: |fir|::Inst, depth: u64) -> u64
+        requires depth < 4 terminates? {
+            let is_add: bool = ins.op == |fir|::OP_ADD_TRAP || ins.op == |fir|::OP_ADD_WRAP;
+            let is_sub: bool = ins.op == |fir|::OP_SUB_TRAP || ins.op == |fir|::OP_SUB_WRAP;
+            let args_ok: bool = ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS;
+            transition {
+                args_ok && (is_add || is_sub) && is_zero_val(ir, cs, ins.arg1) -> unwrap_zero_arith(ir, cs, ins.arg0, depth + 1),
+                args_ok && is_add && is_zero_val(ir, cs, ins.arg0) -> unwrap_zero_arith(ir, cs, ins.arg1, depth + 1),
+                _ -> v
+            }
+        }
+    }
     machine apply(ir: @|fir|::FlatIR, op: u8, a: u64, b: u64, is_true: bool, cs: @mutable |cst|::CheckState)
+    requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS terminates? {
+        apply_pair(ir, op, a, b, is_true, cs);
+        let ua: u64 = unwrap_zero_arith(ir, cs, a, 0);
+        let ub: u64 = unwrap_zero_arith(ir, cs, b, 0);
+        match (ua != a || ub != b) && ua > 0 && ua < |fir|::MAX_VALS && ub > 0 && ub < |fir|::MAX_VALS {
+            true -> apply_pair(ir, op, ua, ub, is_true, cs),
+            _ -> {}
+        };
+    }
+    machine apply_pair(ir: @|fir|::FlatIR, op: u8, a: u64, b: u64, is_true: bool, cs: @mutable |cst|::CheckState)
     requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS terminates? {
         ensure_val_known(ir, a, cs);
         ensure_val_known(ir, b, cs);
@@ -4925,7 +4961,7 @@ public machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs
         let hb_m1: SmOpt = sm_sub_checked(hi_b, one);
         let le_ab: bool = cs.rel_le_count > 0 && has_rel_le(ir, cs, a, b);
         let le_ba: bool = cs.rel_le_count > 0 && has_rel_le(ir, cs, b, a);
-        transition {
+        match {
             (sm_eq(lo_a, hi_a) && sm_eq(lo_b, hi_b) && sm_eq(lo_a, lo_b)) || (le_ab && le_ba) -> set_dead_void(cs),
             sm_eq(lo_b, hi_b) && sm_eq(lo_a, lo_b) && la_p1.ok -> set_gt(ir, a, b, lo_a, la_p1.val, cs),
             sm_eq(lo_b, hi_b) && sm_eq(hi_a, hi_b) && ha_m1.ok -> { record_rel_lt(a, b, cs); set_le_hi(ir, a, ha_m1.val, cs); },
@@ -4936,6 +4972,102 @@ public machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs
             le_ba && ha_m1.ok -> set_lt(ir, b, a, lo_b, hi_b, lo_a, ha_m1.val, cs),
             le_ba -> record_rel_lt(b, a, cs),
             _ -> {}
+        };
+        match sm_eq(lo_b, hi_b) {
+            true -> prop_arith_neq(ir, a, lo_b, cs),
+            _ -> {}
+        };
+        match sm_eq(lo_a, hi_a) {
+            true -> prop_arith_neq(ir, b, lo_a, cs),
+            _ -> {}
+        };
+    }
+    machine singleton_val(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, k: u64) -> SmOpt
+    requires k < |fir|::MAX_VALS terminates? {
+        let di: u64 = ir.vals[k].def_inst;
+        let lo: SmInt = SmInt { neg: cs.val_lo_neg[k], mag: cs.val_lo[k] };
+        let hi: SmInt = SmInt { neg: cs.val_hi_neg[k], mag: cs.val_hi[k] };
+        transition {
+            cs.val_known[k] == 1 && sm_eq(lo, hi) -> SmOpt { ok: true, val: lo },
+            di > 0 && di < |fir|::MAX_INSTS && ir.insts[di].op == |fir|::OP_CONST_INT
+                -> SmOpt { ok: true, val: SmInt { neg: 0, mag: ir.insts[di].imm } },
+            _ -> SmOpt { ok: false, val: SmInt { neg: 0, mag: 0 } }
+        }
+    }
+    machine narrow_neq_const(ir: @|fir|::FlatIR, x: u64, target: SmInt, cs: @mutable |cst|::CheckState)
+    requires x < |fir|::MAX_VALS terminates? {
+        ensure_val_known(ir, x, cs);
+        let lo_x: SmInt = SmInt { neg: cs.val_lo_neg[x], mag: cs.val_lo[x] };
+        let hi_x: SmInt = SmInt { neg: cs.val_hi_neg[x], mag: cs.val_hi[x] };
+        let one: SmInt = SmInt { neg: 0, mag: 1 };
+        let lx_p1: SmOpt = sm_add_checked(lo_x, one);
+        let hx_m1: SmOpt = sm_sub_checked(hi_x, one);
+        transition {
+            sm_eq(lo_x, hi_x) && sm_eq(lo_x, target) -> set_dead_void(cs),
+            sm_eq(lo_x, target) && lx_p1.ok -> set_ge(ir, x, lo_x, lx_p1.val, cs),
+            sm_eq(hi_x, target) && hx_m1.ok -> set_le_hi(ir, x, hx_m1.val, cs),
+            _ -> {}
+        }
+    }
+    machine prop_arith_neq(ir: @|fir|::FlatIR, v: u64, cval: SmInt, cs: @mutable |cst|::CheckState)
+    requires v < |fir|::MAX_VALS terminates? {
+        let di: u64 = ir.vals[v].def_inst;
+        transition di > 0 && di < |fir|::MAX_INSTS {
+            true -> chk_arith_neq(ir, ir.insts[di], cval, cs),
+            _ -> {}
+        }
+        machine chk_arith_neq(ir: @|fir|::FlatIR, ins: |fir|::Inst, cval: SmInt, cs: @mutable |cst|::CheckState) terminates? {
+            let is_add: bool = ins.op == |fir|::OP_ADD_TRAP || ins.op == |fir|::OP_ADD_WRAP;
+            let is_sub: bool = ins.op == |fir|::OP_SUB_TRAP || ins.op == |fir|::OP_SUB_WRAP;
+            let exact_mode: bool = (ins.op == |fir|::OP_ADD_TRAP || ins.op == |fir|::OP_SUB_TRAP)
+                && ins.imm != |fir|::ARITH_WRAP && ins.imm != |fir|::ARITH_SAT;
+            let args_ok: bool = ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS;
+            transition args_ok && (is_add || is_sub) {
+                true -> apply_arith_neq(ir, ins.arg0, ins.arg1, is_add, exact_mode, cval, cs),
+                _ -> {}
+            }
+        }
+        machine apply_arith_neq(ir: @|fir|::FlatIR, x: u64, y: u64, is_add: bool, exact_mode: bool, cval: SmInt, cs: @mutable |cst|::CheckState)
+        requires x < |fir|::MAX_VALS, y < |fir|::MAX_VALS terminates? {
+            let k0: SmOpt = singleton_val(ir, cs, x);
+            let k1: SmOpt = singleton_val(ir, cs, y);
+            let z_rhs: bool = k1.ok && k1.val.neg == 0 && k1.val.mag == 0;
+            let z_lhs: bool = k0.ok && k0.val.neg == 0 && k0.val.mag == 0;
+            let c_zero: bool = cval.neg == 0 && cval.mag == 0;
+            match is_add {
+                true -> {
+                    match k1.ok && (exact_mode || z_rhs) {
+                        true -> {
+                            let t0: SmOpt = sm_sub_checked(cval, k1.val);
+                            match t0.ok { true -> narrow_neq_const(ir, x, t0.val, cs), _ -> {} };
+                        },
+                        _ -> {}
+                    };
+                    match k0.ok && (exact_mode || z_lhs) {
+                        true -> {
+                            let t1: SmOpt = sm_sub_checked(cval, k0.val);
+                            match t1.ok { true -> narrow_neq_const(ir, y, t1.val, cs), _ -> {} };
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {
+                    match k1.ok && (exact_mode || z_rhs) {
+                        true -> {
+                            let t0s: SmOpt = sm_add_checked(cval, k1.val);
+                            match t0s.ok { true -> narrow_neq_const(ir, x, t0s.val, cs), _ -> {} };
+                        },
+                        _ -> {}
+                    };
+                    match k0.ok && (exact_mode || (z_lhs && c_zero)) {
+                        true -> {
+                            let t1s: SmOpt = sm_sub_checked(k0.val, cval);
+                            match t1s.ok { true -> narrow_neq_const(ir, y, t1s.val, cs), _ -> {} };
+                        },
+                        _ -> {}
+                    };
+                }
+            };
         }
     }
     machine set_le_hi(ir: @|fir|::FlatIR, a: u64, cap: SmInt, cs: @mutable |cst|::CheckState)

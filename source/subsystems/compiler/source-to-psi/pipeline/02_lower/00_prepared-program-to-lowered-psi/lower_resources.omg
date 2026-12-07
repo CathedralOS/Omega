@@ -262,13 +262,124 @@ public machine resolve_type_in_file(src: @[u8], prog: @|arena|::ProgramArena, fi
         let be: u64 = match raw_be >= start && raw_be <= in_off { true -> raw_be, _ -> start };
         let bty: u16 = resolve_base_type_in_file(src, prog, fid, start, be - start);
         let mask: u64 = match bty != |fir|::TY_NONE {
-            true -> |fir|::resolve_domain_list_mask(src, prog, bty, in_off + 2, end_pos),
+            true -> |fir|::resolve_domain_list_mask_in_file(src, prog, bty, in_off + 2, end_pos, fid),
             _ -> 0
         };
         transition bty != |fir|::TY_NONE && mask != 0 {
             true -> |fir|::lookup_qual_type(prog, bty, mask),
             _ -> |fir|::TY_NONE
         }
+    }
+}
+public machine member_owner_fid(prog: @|arena|::ProgramArena, slot: u64) -> u64 terminates? {
+    walk(prog, slot, 1)
+    machine walk(prog: @|arena|::ProgramArena, slot: u64, did: u64) -> u64 terminates? {
+        transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
+            true -> step(prog, slot, did),
+            _ -> (prog.mods.active_fid as u64)
+        }
+    }
+    machine step(prog: @|arena|::ProgramArena, slot: u64, did: u64) -> u64
+    requires did < |arena|::MAX_DECLS terminates? {
+        let d: |arena|::Decl = prog.decls[did];
+        let fm: u64 = d.first_member as u64;
+        transition d.kind == |arena|::DECL_DATA && slot >= fm && slot - fm < d.member_count {
+            true -> (d.file_id as u64),
+            _ -> walk(prog, slot, did + 1)
+        }
+    }
+}
+data ArrElemSpan [copy] {
+    start: u64;
+    end: u64;
+    ok: bool;
+}
+machine extract_arr_elem_span(src: @[u8], start: u64, len: u64) -> ArrElemSpan terminates? {
+    transition len > 3 && start <= src.length && len <= src.length - start {
+        true -> strip_outer_in(src, start, start + len),
+        _ -> ArrElemSpan { start: 0, end: 0, ok: false }
+    }
+    machine strip_outer_in(src: @[u8], s: u64, e: u64) -> ArrElemSpan
+    requires s <= e, e <= src.length terminates? {
+        let in_off: u64 = |fir|::find_in_kw_offset(src, s, e - s);
+        let raw_be: u64 = match in_off > s && in_off <= e {
+            true -> trim_span_ws_end(src, s, in_off),
+            _ -> trim_span_ws_end(src, s, e)
+        };
+        let be: u64 = match raw_be >= s && raw_be <= e { true -> raw_be, _ -> s };
+        let raw_bs: u64 = trim_ws_start(src, s, be);
+        let bs: u64 = match raw_bs >= s && raw_bs <= be { true -> raw_bs, _ -> be };
+        transition bs < be && be > 1 && be <= src.length && bs < 1000000000 && bs + 1 < be {
+            true -> check_br(src, bs, be),
+            _ -> ArrElemSpan { start: 0, end: 0, ok: false }
+        }
+        machine check_br(src: @[u8], bs: u64, be: u64) -> ArrElemSpan
+        requires bs < be, be > 1, be <= src.length, bs < 1000000000, bs + 1 < be terminates? {
+            let s1: u64 = bs + 1;
+            let e1: u64 = be - 1;
+            transition src[bs] == 91 && src[e1] == 93 && s1 <= e1 {
+                true -> find_semi(src, s1, e1, s1, 0),
+                _ -> ArrElemSpan { start: 0, end: 0, ok: false }
+            }
+        }
+    }
+    machine trim_ws_start(src: @[u8], s: u64, e: u64) -> u64
+    requires s <= e, e <= src.length terminates? {
+        transition s < e {
+            true -> step_ws(src, s, e),
+            _ -> e
+        }
+        machine step_ws(src: @[u8], s: u64, e: u64) -> u64
+        requires s < e, e <= src.length terminates? {
+            let b: u8 = src[s];
+            transition b == 32 || b == 9 || b == 13 || b == 10 {
+                true -> trim_ws_start(src, s + 1, e),
+                _ -> s
+            }
+        }
+    }
+    machine find_semi(src: @[u8], s: u64, e: u64, i: u64, depth: u64) -> ArrElemSpan
+    requires s <= i, i <= e, e <= src.length terminates? {
+        transition i < e {
+            true -> step_semi(src, s, e, i, depth),
+            _ -> ArrElemSpan { start: 0, end: 0, ok: false }
+        }
+    }
+    machine step_semi(src: @[u8], s: u64, e: u64, i: u64, depth: u64) -> ArrElemSpan
+    requires s <= i, i < e, e <= src.length terminates? {
+        let b: u8 = src[i];
+        transition {
+            depth == 0 && b == 59 -> finish_es(src, s, i),
+            (b == 91 || b == 60 || b == 40) && depth < 16 -> find_semi(src, s, e, i + 1, depth + 1),
+            (b == 93 || b == 62 || b == 41) && depth > 0 -> find_semi(src, s, e, i + 1, depth - 1),
+            _ -> find_semi(src, s, e, i + 1, depth)
+        }
+    }
+    machine finish_es(src: @[u8], s: u64, semi: u64) -> ArrElemSpan
+    requires s <= semi, semi <= src.length terminates? {
+        let raw_ee: u64 = trim_span_ws_end(src, s, semi);
+        let ee: u64 = match raw_ee >= s && raw_ee <= semi { true -> raw_ee, _ -> s };
+        let es: u64 = trim_ws_start(src, s, ee);
+        ArrElemSpan { start: es, end: ee, ok: es < ee }
+    }
+}
+public machine resolve_member_array_elem_fir(src: @[u8], prog: @|arena|::ProgramArena, mslot: u64, owner_fid: u64, et_idx: u64) -> u16 terminates? {
+    let aes: ArrElemSpan = match mslot > 0 && mslot < |arena|::MAX_MEMBERS {
+        true -> extract_arr_elem_span(src, prog.members[mslot].type_start, prog.members[mslot].type_len),
+        _ -> ArrElemSpan { start: 0, end: 0, ok: false }
+    };
+    let fid: u64 = match owner_fid > 0 {
+        true -> owner_fid,
+        _ -> match mslot > 0 && mslot < |arena|::MAX_MEMBERS { true -> member_owner_fid(prog, mslot), _ -> 0 }
+    };
+    let qty: u16 = match aes.ok && aes.end > aes.start {
+        true -> resolve_type_in_file(src, prog, fid, aes.start, aes.end - aes.start),
+        _ -> |fir|::TY_NONE
+    };
+    transition {
+        qty != |fir|::TY_NONE -> qty,
+        et_idx > 0 && et_idx < |arena|::MAX_TYPES -> resolve_type_entry_to_fir(prog, et_idx),
+        _ -> |fir|::TY_NONE
     }
 }
 // Pre-intern domain-qualified data field types into `prog.qual_types[]` so immutable field lookups succeed.
@@ -290,23 +401,36 @@ public machine ensure_data_field_qual_types(src: @[u8], prog: @mutable |arena|::
     machine step(src: @[u8], prog: @mutable |arena|::ProgramArena, slot: u64)
     requires slot < 512 terminates? {
         let m: |arena|::Member = prog.members[slot];
+        let fid: u64 = match m.kind == |arena|::MEMBER_FIELD { true -> member_owner_fid(prog, slot), _ -> 0 };
         let in_off: u64 = match m.kind == |arena|::MEMBER_FIELD && m.type_len >= 6 {
             true -> |fir|::find_in_kw_offset(src, m.type_start, m.type_len),
             _ -> 0
         };
         match in_off > m.type_start && in_off < 1000000000 && m.type_start <= src.length && m.type_len <= src.length - m.type_start && in_off + 2 <= m.type_start + m.type_len {
-            true -> intern_one(src, prog, m.type_start, in_off, m.type_start + m.type_len),
+            true -> intern_one(src, prog, fid, m.type_start, in_off, m.type_start + m.type_len),
+            _ -> {}
+        };
+        let aes: ArrElemSpan = match m.kind == |arena|::MEMBER_FIELD {
+            true -> extract_arr_elem_span(src, m.type_start, m.type_len),
+            _ -> ArrElemSpan { start: 0, end: 0, ok: false }
+        };
+        let e_in: u64 = match aes.ok && aes.end > aes.start && aes.end - aes.start >= 6 {
+            true -> |fir|::find_in_kw_offset(src, aes.start, aes.end - aes.start),
+            _ -> 0
+        };
+        match aes.ok && e_in > aes.start && e_in < 1000000000 && aes.end <= src.length && e_in + 2 <= aes.end {
+            true -> intern_one(src, prog, fid, aes.start, e_in, aes.end),
             _ -> {}
         };
         transition { _ -> walk(src, prog, slot + 1) }
     }
-    machine intern_one(src: @[u8], prog: @mutable |arena|::ProgramArena, start: u64, in_off: u64, end_pos: u64)
+    machine intern_one(src: @[u8], prog: @mutable |arena|::ProgramArena, fid: u64, start: u64, in_off: u64, end_pos: u64)
     requires start < in_off, in_off < 1000000000, in_off + 2 <= end_pos, end_pos <= src.length terminates? {
         let raw_be: u64 = trim_span_ws_end(src, start, in_off);
         let be: u64 = match raw_be >= start && raw_be <= in_off { true -> raw_be, _ -> start };
-        let bty: u16 = resolve_base_type_in_file(src, prog, 0, start, be - start);
+        let bty: u16 = resolve_base_type_in_file(src, prog, fid, start, be - start);
         let mask: u64 = match bty != |fir|::TY_NONE {
-            true -> |fir|::resolve_domain_list_mask(src, prog, bty, in_off + 2, end_pos),
+            true -> |fir|::resolve_domain_list_mask_in_file(src, prog, bty, in_off + 2, end_pos, fid),
             _ -> 0
         };
         let cl: u64 = match bty != |fir|::TY_NONE && mask != 0 {
@@ -1844,7 +1968,7 @@ machine lower_contract_operand(src: @[u8], prog: @|arena|::ProgramArena, ts: @|l
     }
 }
 machine contract_arithmetic_operator(k: u16) -> bool terminates? {
-    k == |lex|::TOK_PLUS || k == |lex|::TOK_MINUS || k == |lex|::TOK_STAR || k == |lex|::TOK_SLASH
+    k == |lex|::TOK_PLUS || k == |lex|::TOK_MINUS || k == |lex|::TOK_STAR || k == |lex|::TOK_SLASH || k == |lex|::TOK_PERCENT
 }
 machine lower_contract_atom(
     src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, base: u64,
@@ -1943,7 +2067,10 @@ machine lower_contract_atom(
                 true -> |fir|::OP_ADD_TRAP,
                 _ -> match k == |lex|::TOK_MINUS {
                     true -> |fir|::OP_SUB_TRAP,
-                    _ -> match k == |lex|::TOK_STAR { true -> |fir|::OP_MUL_TRAP, _ -> |fir|::OP_DIV_TRAP }
+                    _ -> match k == |lex|::TOK_STAR {
+                        true -> |fir|::OP_MUL_TRAP,
+                        _ -> match k == |lex|::TOK_PERCENT { true -> |fir|::OP_MOD_TRAP, _ -> |fir|::OP_DIV_TRAP }
+                    }
                 }
             };
             let vid: u64 = match lhs.val_id > 0 && rhs.val_id > 0 && rhs.type_id == lhs.type_id {
@@ -1989,14 +2116,17 @@ machine lower_contract_arith(
     }
     machine step(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, acc: ExprResult, k: u16, base: u64, subst_did: u64, subst_ca: u64, res_vid: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
     requires acc.next_tok < 4094 terminates? {
-        let is_m: bool = |fir|::is_math_num_type(acc.type_id);
+        let is_m: bool = |fir|::is_math_num_type(acc.type_id) && k != |lex|::TOK_PERCENT;
         let op: u8 = match is_m {
             true -> |fir|::OP_MATH_BINOP,
             _ -> match k == |lex|::TOK_PLUS {
                 true -> |fir|::OP_ADD_TRAP,
                 _ -> match k == |lex|::TOK_MINUS {
                     true -> |fir|::OP_SUB_TRAP,
-                    _ -> match k == |lex|::TOK_STAR { true -> |fir|::OP_MUL_TRAP, _ -> |fir|::OP_DIV_TRAP }
+                    _ -> match k == |lex|::TOK_STAR {
+                        true -> |fir|::OP_MUL_TRAP,
+                        _ -> match k == |lex|::TOK_PERCENT { true -> |fir|::OP_MOD_TRAP, _ -> |fir|::OP_DIV_TRAP }
+                    }
                 }
             }
         };
@@ -2967,7 +3097,7 @@ machine emit_one_contract(
         let k: u16 = ctok_kind(ts, i);
         transition {
             i >= end || i >= 128 -> false,
-            contract_arithmetic_operator(k) -> true,
+            k == |lex|::TOK_SLASH || k == |lex|::TOK_PERCENT -> true,
             _ -> contains_arithmetic(ts, i + 1, end)
         }
     }

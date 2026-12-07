@@ -76,6 +76,7 @@ public data ParseBodyCursor [copy] {
 const OP_UNARY: u8 = 1;
 const OP_BINARY: u8 = 2;
 const OP_LPAREN: u8 = 3;
+const OP_BORROW: u8 = 4;
 
 data PrattOpEntry [copy] {
     kind: u8;
@@ -153,7 +154,7 @@ machine tok_span(ts: @|lex|::TokenStream, i: u64, limit: u64) -> |pir|::ByteSpan
     }
 }
 
-machine skip_matching_delims(
+machine find_matching_close(
     ts: @|lex|::TokenStream,
     start_idx: u64,
     limit: u64,
@@ -174,11 +175,107 @@ machine skip_matching_delims(
         let k: u16 = ts.tokens[i].kind;
         transition {
             k == open_k && depth < 4096 -> walk(ts, i + 1, limit, open_k, close_k, depth + 1, steps + 1),
-            k == close_k && depth == 1 -> (i + 1),
+            k == close_k && depth == 1 -> i,
             k == close_k && depth > 1 -> walk(ts, i + 1, limit, open_k, close_k, depth - 1, steps + 1),
             _ -> walk(ts, i + 1, limit, open_k, close_k, depth, steps + 1)
         }
     }
+}
+
+machine skip_matching_delims(
+    ts: @|lex|::TokenStream,
+    start_idx: u64,
+    limit: u64,
+    open_k: u16,
+    close_k: u16
+) -> u64 terminates? {
+    let close_i: u64 = find_matching_close(ts, start_idx, limit, open_k, close_k);
+    match close_i <= limit {
+        true -> inc_tok(close_i),
+        _ -> inc_tok(limit)
+    }
+}
+
+machine is_struct_lit_brace(ts: @|lex|::TokenStream, lbr: u64, limit: u64) -> bool terminates? {
+    let k0: u16 = tok_kind(ts, lbr, limit);
+    let k1: u16 = tok_kind(ts, inc_tok(lbr), limit);
+    let k2: u16 = tok_kind(ts, add_tok(lbr, 2), limit);
+    k0 == |lex|::TOK_LBRACE && (k1 == |lex|::TOK_RBRACE || (|ts_rep|::ts_is_name_tok(k1) && k2 == |lex|::TOK_COLON))
+}
+
+machine find_top_semi_expr(ts: @|lex|::TokenStream, i: u64, limit: u64, dp: u64, db: u64, dc: u64) -> u64 terminates? {
+    transition i <= limit && i < |lex|::TOK_CAP {
+        true -> step(ts, i, limit, dp, db, dc),
+        _ -> inc_tok(limit)
+    }
+    machine step(ts: @|lex|::TokenStream, i: u64, limit: u64, dp: u64, db: u64, dc: u64) -> u64
+    requires i < |lex|::TOK_CAP terminates? {
+        let k: u16 = ts.tokens[i].kind;
+        transition {
+            k == |lex|::TOK_SEMI && dp == 0 && db == 0 && dc == 0 -> i,
+            k == |lex|::TOK_LPAREN && dp < 4096 -> find_top_semi_expr(ts, i + 1, limit, dp + 1, db, dc),
+            k == |lex|::TOK_RPAREN && dp > 0 -> find_top_semi_expr(ts, i + 1, limit, dp - 1, db, dc),
+            k == |lex|::TOK_LBRACKET && db < 4096 -> find_top_semi_expr(ts, i + 1, limit, dp, db + 1, dc),
+            k == |lex|::TOK_RBRACKET && db > 0 -> find_top_semi_expr(ts, i + 1, limit, dp, db - 1, dc),
+            k == |lex|::TOK_LBRACE && dc < 4096 -> find_top_semi_expr(ts, i + 1, limit, dp, db, dc + 1),
+            k == |lex|::TOK_RBRACE && dc > 0 -> find_top_semi_expr(ts, i + 1, limit, dp, db, dc - 1),
+            _ -> find_top_semi_expr(ts, i + 1, limit, dp, db, dc)
+        }
+    }
+}
+
+machine find_top_dot2(ts: @|lex|::TokenStream, i: u64, limit: u64, dp: u64, db: u64, dc: u64) -> u64 terminates? {
+    transition i <= limit && i < |lex|::TOK_CAP {
+        true -> step(ts, i, limit, dp, db, dc),
+        _ -> inc_tok(limit)
+    }
+    machine step(ts: @|lex|::TokenStream, i: u64, limit: u64, dp: u64, db: u64, dc: u64) -> u64
+    requires i < |lex|::TOK_CAP terminates? {
+        let k: u16 = ts.tokens[i].kind;
+        transition {
+            (k == |lex|::TOK_DOT2 || k == |lex|::TOK_DOT2EQ) && dp == 0 && db == 0 && dc == 0 -> i,
+            k == |lex|::TOK_LPAREN && dp < 4096 -> find_top_dot2(ts, i + 1, limit, dp + 1, db, dc),
+            k == |lex|::TOK_RPAREN && dp > 0 -> find_top_dot2(ts, i + 1, limit, dp - 1, db, dc),
+            k == |lex|::TOK_LBRACKET && db < 4096 -> find_top_dot2(ts, i + 1, limit, dp, db + 1, dc),
+            k == |lex|::TOK_RBRACKET && db > 0 -> find_top_dot2(ts, i + 1, limit, dp, db - 1, dc),
+            k == |lex|::TOK_LBRACE && dc < 4096 -> find_top_dot2(ts, i + 1, limit, dp, db, dc + 1),
+            k == |lex|::TOK_RBRACE && dc > 0 -> find_top_dot2(ts, i + 1, limit, dp, db, dc - 1),
+            _ -> find_top_dot2(ts, i + 1, limit, dp, db, dc)
+        }
+    }
+}
+
+data CommaExprRes [copy] {
+    ok: bool;
+    ex_start: u32;
+    count: u32;
+}
+
+data CommaExprBuf {
+    ids: [u32; 64];
+    count: u64;
+    ok: bool;
+}
+
+data ArmListRes [copy] {
+    ok: bool;
+    ex_start: u32;
+    extra_len: u32;
+}
+
+data ArmBuf {
+    pats: [u32; 64];
+    bodies: [u32; 64];
+    count: u64;
+    ok: bool;
+}
+
+data StructFieldBuf {
+    n_s: [u32; 64];
+    n_l: [u32; 64];
+    vals: [u32; 64];
+    count: u64;
+    ok: bool;
 }
 
 machine is_prim_type_span(src: @[u8], s: u64, l: u64) -> bool terminates? {
@@ -251,7 +348,51 @@ public machine parse_type_syntax_tokens(
 ) -> |pir|::TypeSyntaxId terminates? {
     transition t_start < t_end && t_start < |lex|::TOK_CAP && t_end <= inc_tok(ts.count) {
         true -> build_ty(src, ts, t_start, t_end, ast),
-        _ -> |pir|::body_ast_push_ty(ast, |pir|::AstTypeSyntaxNode { kind: TY_SYN_UNIT, flags: 0, a: 0, b: 0 }, |pir|::ByteSpan { start_byte: 0, len: 0 })
+        _ -> { ast.ok = false; |pir|::type_syntax_id_none() }
+    }
+
+    machine find_top_in_tok(ts: @|lex|::TokenStream, i: u64, e_idx: u64, pd: u64, bd: u64, ad: u64) -> u64 terminates? {
+        transition i < e_idx && i < |lex|::TOK_CAP {
+            true -> step_in(ts, i, e_idx, pd, bd, ad),
+            _ -> e_idx
+        }
+        machine step_in(ts: @|lex|::TokenStream, i: u64, e_idx: u64, pd: u64, bd: u64, ad: u64) -> u64
+        requires i < |lex|::TOK_CAP terminates? {
+            let k: u16 = ts.tokens[i].kind;
+            let top: bool = pd == 0 && bd == 0 && ad == 0;
+            transition {
+                top && k == |lex|::TOK_IN -> i,
+                k == |lex|::TOK_LPAREN && pd < 512 -> find_top_in_tok(ts, inc_tok(i), e_idx, pd + 1, bd, ad),
+                k == |lex|::TOK_RPAREN && pd > 0 -> find_top_in_tok(ts, inc_tok(i), e_idx, pd - 1, bd, ad),
+                k == |lex|::TOK_LBRACKET && bd < 512 -> find_top_in_tok(ts, inc_tok(i), e_idx, pd, bd + 1, ad),
+                k == |lex|::TOK_RBRACKET && bd > 0 -> find_top_in_tok(ts, inc_tok(i), e_idx, pd, bd - 1, ad),
+                k == |lex|::TOK_LT && ad < 512 -> find_top_in_tok(ts, inc_tok(i), e_idx, pd, bd, ad + 1),
+                k == |lex|::TOK_GT && ad > 0 -> find_top_in_tok(ts, inc_tok(i), e_idx, pd, bd, ad - 1),
+                _ -> find_top_in_tok(ts, inc_tok(i), e_idx, pd, bd, ad)
+            }
+        }
+    }
+
+    machine find_top_semi_tok(ts: @|lex|::TokenStream, i: u64, e_idx: u64, pd: u64, bd: u64, ad: u64) -> u64 terminates? {
+        transition i < e_idx && i < |lex|::TOK_CAP {
+            true -> step_s(ts, i, e_idx, pd, bd, ad),
+            _ -> e_idx
+        }
+        machine step_s(ts: @|lex|::TokenStream, i: u64, e_idx: u64, pd: u64, bd: u64, ad: u64) -> u64
+        requires i < |lex|::TOK_CAP terminates? {
+            let k: u16 = ts.tokens[i].kind;
+            let top: bool = pd == 0 && bd == 0 && ad == 0;
+            transition {
+                top && k == |lex|::TOK_SEMI -> i,
+                k == |lex|::TOK_LPAREN && pd < 512 -> find_top_semi_tok(ts, inc_tok(i), e_idx, pd + 1, bd, ad),
+                k == |lex|::TOK_RPAREN && pd > 0 -> find_top_semi_tok(ts, inc_tok(i), e_idx, pd - 1, bd, ad),
+                k == |lex|::TOK_LBRACKET && bd < 512 -> find_top_semi_tok(ts, inc_tok(i), e_idx, pd, bd + 1, ad),
+                k == |lex|::TOK_RBRACKET && bd > 0 -> find_top_semi_tok(ts, inc_tok(i), e_idx, pd, bd - 1, ad),
+                k == |lex|::TOK_LT && ad < 512 -> find_top_semi_tok(ts, inc_tok(i), e_idx, pd, bd, ad + 1),
+                k == |lex|::TOK_GT && ad > 0 -> find_top_semi_tok(ts, inc_tok(i), e_idx, pd, bd, ad - 1),
+                _ -> find_top_semi_tok(ts, inc_tok(i), e_idx, pd, bd, ad)
+            }
+        }
     }
 
     machine build_ty(src: @[u8], ts: @|lex|::TokenStream, s_idx: u64, e_idx: u64, ast: @mutable |pir|::BodyAst) -> |pir|::TypeSyntaxId
@@ -259,12 +400,26 @@ public machine parse_type_syntax_tokens(
         let s_byte: u64 = tok_start(ts, s_idx, e_idx);
         let e_byte: u64 = tok_end(ts, e_idx - 1, e_idx);
         let sp: |pir|::ByteSpan = span_between(s_byte, e_byte);
+        let in_pos: u64 = find_top_in_tok(ts, s_idx, e_idx, 0, 0, 0);
         let k0: u16 = ts.tokens[s_idx].kind;
         transition {
+            in_pos > s_idx && inc_tok(in_pos) < e_idx -> parse_qual_ty(src, ts, s_idx, in_pos, e_idx, sp, ast),
             k0 == |lex|::TOK_AT -> parse_borrow_ty(src, ts, inc_tok(s_idx), e_idx, sp, ast),
             k0 == |lex|::TOK_LBRACKET -> parse_array_ty(src, ts, inc_tok(s_idx), e_idx, sp, ast),
+            k0 == |lex|::TOK_LPAREN && s_idx + 2 == e_idx && tok_kind(ts, inc_tok(s_idx), e_idx) == |lex|::TOK_RPAREN ->
+                |pir|::body_ast_push_ty(ast, |pir|::AstTypeSyntaxNode { kind: TY_SYN_UNIT, flags: 0, a: 0, b: 0 }, sp),
             _ -> parse_named_or_prim(src, ts, s_idx, e_idx, sp, ast)
         }
+    }
+
+    machine parse_qual_ty(src: @[u8], ts: @|lex|::TokenStream, s_idx: u64, in_pos: u64, e_idx: u64, sp: |pir|::ByteSpan, ast: @mutable |pir|::BodyAst) -> |pir|::TypeSyntaxId terminates? {
+        let base_sp: |pir|::ByteSpan = match in_pos > s_idx {
+            true -> span_between(tok_start(ts, s_idx, in_pos), tok_end(ts, in_pos - 1, in_pos)),
+            _ -> sp
+        };
+        let base_id: |pir|::TypeSyntaxId = |pir|::body_ast_push_ty(ast, |pir|::AstTypeSyntaxNode { kind: TY_SYN_NAMED, flags: 0, a: 0, b: 0 }, base_sp);
+        let dom_s: u64 = tok_start(ts, inc_tok(in_pos), e_idx);
+        |pir|::body_ast_push_ty(ast, |pir|::AstTypeSyntaxNode { kind: TY_SYN_QUAL, flags: 0, a: base_id.raw, b: clamp_u32(dom_s) }, sp)
     }
 
     machine parse_borrow_ty(src: @[u8], ts: @|lex|::TokenStream, cur: u64, e_idx: u64, sp: |pir|::ByteSpan, ast: @mutable |pir|::BodyAst) -> |pir|::TypeSyntaxId terminates? {
@@ -275,24 +430,34 @@ public machine parse_type_syntax_tokens(
         let inner_tok: u64 = match b_flag > 0 && inc_tok(after_lt) < e_idx { true -> inc_tok(after_lt), _ -> after_lt };
         let inner_k: u16 = tok_kind(ts, inner_tok, e_idx);
         let is_slice: bool = inner_k == |lex|::TOK_LBRACKET;
+        let last_k: u16 = match e_idx > 0 { true -> tok_kind(ts, e_idx - 1, e_idx), _ -> |lex|::TOK_EOF };
+        let slice_ok: bool = !is_slice || (last_k == |lex|::TOK_RBRACKET && e_idx > inc_tok(inner_tok) + 1);
         let inner_s: u64 = match is_slice && inc_tok(inner_tok) < e_idx { true -> inc_tok(inner_tok), _ -> inner_tok };
         let inner_e: u64 = match is_slice && e_idx > inner_s && e_idx > 0 { true -> e_idx - 1, _ -> e_idx };
-        let inner_sp: |pir|::ByteSpan = match inner_s < inner_e && inner_e > 0 {
-            true -> span_between(tok_start(ts, inner_s, inner_e), tok_end(ts, inner_e - 1, inner_e)),
-            _ -> sp
-        };
-        let inner_id: |pir|::TypeSyntaxId = |pir|::body_ast_push_ty(ast, |pir|::AstTypeSyntaxNode { kind: TY_SYN_NAMED, flags: 0, a: 0, b: 0 }, inner_sp);
-        let syn_k: u16 = match is_slice { true -> TY_SYN_SLICE, _ -> TY_SYN_BORROW };
-        |pir|::body_ast_push_ty(ast, |pir|::AstTypeSyntaxNode { kind: syn_k, flags: b_flag, a: inner_id.raw, b: 0 }, sp)
+        transition slice_ok && inner_s < inner_e && inner_e > 0 {
+            true -> {
+                let inner_sp: |pir|::ByteSpan = span_between(tok_start(ts, inner_s, inner_e), tok_end(ts, inner_e - 1, inner_e));
+                let inner_id: |pir|::TypeSyntaxId = |pir|::body_ast_push_ty(ast, |pir|::AstTypeSyntaxNode { kind: TY_SYN_NAMED, flags: 0, a: 0, b: 0 }, inner_sp);
+                let syn_k: u16 = match is_slice { true -> TY_SYN_SLICE, _ -> TY_SYN_BORROW };
+                |pir|::body_ast_push_ty(ast, |pir|::AstTypeSyntaxNode { kind: syn_k, flags: b_flag, a: inner_id.raw, b: 0 }, sp)
+            },
+            _ -> { ast.ok = false; |pir|::type_syntax_id_none() }
+        }
     }
 
     machine parse_array_ty(src: @[u8], ts: @|lex|::TokenStream, cur: u64, e_idx: u64, sp: |pir|::ByteSpan, ast: @mutable |pir|::BodyAst) -> |pir|::TypeSyntaxId terminates? {
-        let elem_sp: |pir|::ByteSpan = match cur < e_idx {
-            true -> tok_span(ts, cur, e_idx),
-            _ -> sp
-        };
-        let elem_id: |pir|::TypeSyntaxId = |pir|::body_ast_push_ty(ast, |pir|::AstTypeSyntaxNode { kind: TY_SYN_NAMED, flags: 0, a: 0, b: 0 }, elem_sp);
-        |pir|::body_ast_push_ty(ast, |pir|::AstTypeSyntaxNode { kind: TY_SYN_ARRAY, flags: 0, a: elem_id.raw, b: 0 }, sp)
+        let last_k: u16 = match e_idx > 0 { true -> tok_kind(ts, e_idx - 1, e_idx), _ -> |lex|::TOK_EOF };
+        let inner_end: u64 = match e_idx > 0 { true -> e_idx - 1, _ -> 0 };
+        let semi_i: u64 = find_top_semi_tok(ts, cur, inner_end, 0, 0, 0);
+        transition last_k == |lex|::TOK_RBRACKET && cur < semi_i && semi_i < inner_end && inc_tok(semi_i) < inner_end {
+            true -> {
+                let elem_sp: |pir|::ByteSpan = span_between(tok_start(ts, cur, semi_i), tok_end(ts, semi_i - 1, semi_i));
+                let len_s: u64 = tok_start(ts, inc_tok(semi_i), inner_end);
+                let elem_id: |pir|::TypeSyntaxId = |pir|::body_ast_push_ty(ast, |pir|::AstTypeSyntaxNode { kind: TY_SYN_NAMED, flags: 0, a: 0, b: 0 }, elem_sp);
+                |pir|::body_ast_push_ty(ast, |pir|::AstTypeSyntaxNode { kind: TY_SYN_ARRAY, flags: 0, a: elem_id.raw, b: clamp_u32(len_s) }, sp)
+            },
+            _ -> { ast.ok = false; |pir|::type_syntax_id_none() }
+        }
     }
 
     machine parse_named_or_prim(src: @[u8], ts: @|lex|::TokenStream, s_idx: u64, e_idx: u64, sp: |pir|::ByteSpan, ast: @mutable |pir|::BodyAst) -> |pir|::TypeSyntaxId
@@ -300,19 +465,22 @@ public machine parse_type_syntax_tokens(
         let tok: |lex|::Token = ts.tokens[s_idx];
         let is_single: bool = s_idx + 1 == e_idx;
         let is_prim: bool = is_single && tok.kind == |lex|::TOK_IDENT && is_prim_type_span(src, tok.start, tok.len);
-        let k: u16 = match is_prim {
-            true -> TY_SYN_PRIM,
-            _ -> match s_idx + 2 < e_idx && tok_kind(ts, s_idx + 1, e_idx) == |lex|::TOK_LT {
-                true -> TY_SYN_APP,
-                _ -> TY_SYN_NAMED
-            }
-        };
-        |pir|::body_ast_push_ty(ast, |pir|::AstTypeSyntaxNode { kind: k, flags: 0, a: clamp_u32(tok.start), b: clamp_u32(tok.len) }, sp)
+        let is_app: bool = s_idx + 2 < e_idx && tok_kind(ts, s_idx + 1, e_idx) == |lex|::TOK_LT && tok_kind(ts, e_idx - 1, e_idx) == |lex|::TOK_GT;
+        let is_qual_name: bool = (s_idx + 3 == e_idx && tok_kind(ts, s_idx + 1, e_idx) == |lex|::TOK_COLON2)
+            || (s_idx + 5 == e_idx && tok.kind == |lex|::TOK_PIPE && tok_kind(ts, s_idx + 2, e_idx) == |lex|::TOK_PIPE && tok_kind(ts, s_idx + 3, e_idx) == |lex|::TOK_COLON2);
+        transition is_prim || is_app || is_qual_name || (is_single && |ts_rep|::ts_is_name_tok(tok.kind)) {
+            true -> {
+                let k: u16 = match is_prim { true -> TY_SYN_PRIM, _ -> match is_app { true -> TY_SYN_APP, _ -> TY_SYN_NAMED } };
+                |pir|::body_ast_push_ty(ast, |pir|::AstTypeSyntaxNode { kind: k, flags: 0, a: clamp_u32(tok.start), b: clamp_u32(tok.len) }, sp)
+            },
+            _ -> { ast.ok = false; |pir|::type_syntax_id_none() }
+        }
     }
 }
 
 machine bin_bp(k: u16) -> u8 terminates? {
     transition {
+        k == |lex|::TOK_DOT2 || k == |lex|::TOK_DOT2EQ -> 1,
         k == |lex|::TOK_PIPE2 -> 1,
         k == |lex|::TOK_AMP2  -> 2,
         k == |lex|::TOK_EQ2 || k == |lex|::TOK_NEQ -> 3,
@@ -339,6 +507,7 @@ public machine parse_expr_tokens(
     st.op_sp = 0;
     st.val_sp = 0;
     loop_expr(src, ts, cur, ast, @mutable st, 0, fuel)
+}
 
     machine loop_expr(
         src: @[u8],
@@ -349,9 +518,12 @@ public machine parse_expr_tokens(
         expect_op: u8,
         fuel: u64
     ) -> |pir|::ExprId terminates? {
-        transition cur.ok && ast.ok && cur.tok <= cur.limit && fuel > 0 {
-            true -> step_mode(src, ts, cur, ast, st, expect_op, fuel),
-            _ -> finish_expr(st, ast)
+        let err_p: u32 = clamp_u32(tok_start(ts, cur.tok, cur.limit));
+        transition {
+            !cur.ok || !ast.ok -> finish_fail(cur, st, ast, err_p),
+            cur.tok <= cur.limit && fuel == 0 -> finish_fail(cur, st, ast, err_p),
+            cur.tok <= cur.limit && fuel > 0 -> step_mode(src, ts, cur, ast, st, expect_op, fuel),
+            _ -> finish_expr(ts, cur, st, ast)
         }
     }
 
@@ -402,9 +574,21 @@ public machine parse_expr_tokens(
         let vsp: u64 = st.val_sp;
         transition {
             op.kind == OP_UNARY && vsp >= 1 && vsp <= 64 -> red_un(st, ast, op, vsp - 1),
+            op.kind == OP_BORROW && vsp >= 1 && vsp <= 64 -> red_borrow_op(st, ast, op, vsp - 1),
             op.kind == OP_BINARY && vsp >= 2 && vsp <= 64 -> red_bin(st, ast, op, vsp - 2, vsp - 1),
             _ -> false
         }
+    }
+
+    machine red_borrow_op(st: @mutable ExprBuildState, ast: @mutable |pir|::BodyAst, op: PrattOpEntry, vidx: u64) -> bool
+    requires vidx < 64 terminates? {
+        let arg: u32 = st.vals[vidx];
+        let sp: |pir|::ByteSpan = span_of(op.pos as u64, 1);
+        let eid: |pir|::ExprId = |pir|::body_ast_push_expr(ast, |pir|::AstExprNode {
+            kind: EXPR_BORROW, flags: op.tok_kind, a: arg, b: 0, extra_start: 0, extra_len: 0
+        }, sp);
+        st.vals[vidx] = eid.raw;
+        eid.raw > 0
     }
 
     machine red_un(st: @mutable ExprBuildState, ast: @mutable |pir|::BodyAst, op: PrattOpEntry, vidx: u64) -> bool
@@ -423,8 +607,14 @@ public machine parse_expr_tokens(
         let lhs: u32 = st.vals[lidx];
         let rhs: u32 = st.vals[ridx];
         let sp: |pir|::ByteSpan = span_of(op.pos as u64, 1);
+        let is_range: bool = op.tok_kind == |lex|::TOK_DOT2 || op.tok_kind == |lex|::TOK_DOT2EQ;
+        let ek: u16 = match is_range { true -> EXPR_RANGE, _ -> EXPR_BINARY };
+        let fl: u16 = match is_range {
+            true -> match op.tok_kind == |lex|::TOK_DOT2EQ { true -> 1, _ -> 0 },
+            _ -> op.tok_kind
+        };
         let eid: |pir|::ExprId = |pir|::body_ast_push_expr(ast, |pir|::AstExprNode {
-            kind: EXPR_BINARY, flags: op.tok_kind, a: lhs, b: rhs, extra_start: 0, extra_len: 0
+            kind: ek, flags: fl, a: lhs, b: rhs, extra_start: 0, extra_len: 0
         }, sp);
         st.vals[lidx] = eid.raw;
         st.val_sp = lidx + 1;
@@ -465,24 +655,34 @@ public machine parse_expr_tokens(
         let s: u64 = tok_start(ts, i, cur.limit);
         let s32: u32 = clamp_u32(s);
         transition {
-            k == |lex|::TOK_MINUS || k == |lex|::TOK_BANG || k == |lex|::TOK_TILDE -> {
-                let ok_p: bool = push_op(st, PrattOpEntry { kind: OP_UNARY, bp: 11, tok_kind: k, pos: s32 });
-                cur.tok = inc_tok(i);
-                transition ok_p {
-                    true -> loop_expr(src, ts, cur, ast, st, 0, fuel - 1),
-                    _ -> finish_fail(cur, st, ast, s32)
-                }
-            },
-            k == |lex|::TOK_LPAREN -> {
-                let ok_p: bool = push_op(st, PrattOpEntry { kind: OP_LPAREN, bp: 0, tok_kind: k, pos: s32 });
-                cur.tok = inc_tok(i);
-                transition ok_p {
-                    true -> loop_expr(src, ts, cur, ast, st, 0, fuel - 1),
-                    _ -> finish_fail(cur, st, ast, s32)
-                }
-            },
+            k == |lex|::TOK_MINUS || k == |lex|::TOK_BANG || k == |lex|::TOK_TILDE -> push_unary_op(src, ts, cur, ast, st, i, k, s32, fuel),
+            k == |lex|::TOK_LPAREN -> push_lparen_op(src, ts, cur, ast, st, i, k, s32, fuel),
             k == |lex|::TOK_AT -> parse_borrow_expr(src, ts, cur, ast, st, fuel),
             _ -> parse_atom_push(src, ts, cur, ast, st, fuel)
+        }
+        machine push_unary_op(
+            src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            st: @mutable ExprBuildState, i: u64, k: u16, s32: u32, fuel: u64
+        ) -> |pir|::ExprId
+        requires fuel > 0 terminates? {
+            let ok_p: bool = push_op(st, PrattOpEntry { kind: OP_UNARY, bp: 11, tok_kind: k, pos: s32 });
+            cur.tok = inc_tok(i);
+            transition ok_p {
+                true -> loop_expr(src, ts, cur, ast, st, 0, fuel - 1),
+                _ -> finish_fail(cur, st, ast, s32)
+            }
+        }
+        machine push_lparen_op(
+            src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            st: @mutable ExprBuildState, i: u64, k: u16, s32: u32, fuel: u64
+        ) -> |pir|::ExprId
+        requires fuel > 0 terminates? {
+            let ok_p: bool = push_op(st, PrattOpEntry { kind: OP_LPAREN, bp: 0, tok_kind: k, pos: s32 });
+            cur.tok = inc_tok(i);
+            transition ok_p {
+                true -> loop_expr(src, ts, cur, ast, st, 0, fuel - 1),
+                _ -> finish_fail(cur, st, ast, s32)
+            }
         }
     }
 
@@ -498,15 +698,14 @@ public machine parse_expr_tokens(
         let i: u64 = cur.tok;
         let s: u64 = tok_start(ts, i, cur.limit);
         let k1: u16 = tok_kind(ts, inc_tok(i), cur.limit);
-        let bflag: u16 = match k1 == |lex|::TOK_MUTABLE { true -> 1, _ -> match k1 == |lex|::TOK_WRITE { true -> 2, _ -> 0 } };
-        let inner_tok: u64 = match bflag > 0 { true -> add_tok(i, 2), _ -> inc_tok(i) };
+        let after_lt: u64 = match k1 == |lex|::TOK_TICK_IDENT { true -> add_tok(i, 2), _ -> inc_tok(i) };
+        let k2: u16 = tok_kind(ts, after_lt, cur.limit);
+        let bflag: u16 = match k2 == |lex|::TOK_MUTABLE { true -> 1, _ -> match k2 == |lex|::TOK_WRITE { true -> 2, _ -> 0 } };
+        let inner_tok: u64 = match bflag > 0 { true -> inc_tok(after_lt), _ -> after_lt };
+        let ok_p: bool = push_op(st, PrattOpEntry { kind: OP_BORROW, bp: 11, tok_kind: bflag, pos: clamp_u32(s) });
         cur.tok = inner_tok;
-        let inner_id: |pir|::ExprId = parse_expr_tokens(src, ts, cur, ast, fuel - 1);
-        let eid: |pir|::ExprId = |pir|::body_ast_push_expr(ast, |pir|::AstExprNode {
-            kind: EXPR_BORROW, flags: bflag, a: inner_id.raw, b: 0, extra_start: 0, extra_len: 0
-        }, span_of(s, 1));
-        transition push_val(st, eid.raw) {
-            true -> loop_expr(src, ts, cur, ast, st, 1, fuel - 1),
+        transition ok_p {
+            true -> loop_expr(src, ts, cur, ast, st, 0, fuel - 1),
             _ -> finish_fail(cur, st, ast, clamp_u32(s))
         }
     }
@@ -555,6 +754,7 @@ public machine parse_expr_tokens(
                     _ -> finish_fail(cur, st, ast, sp.start_byte)
                 }
             },
+            k == |lex|::TOK_FLOAT -> finish_fail(cur, st, ast, sp.start_byte),
             k == |lex|::TOK_PIPE -> parse_bar_qual_ident(src, ts, cur, ast, st, fuel),
             k == |lex|::TOK_LBRACE -> parse_block_expr_atom(src, ts, cur, ast, st, fuel),
             k == |lex|::TOK_LBRACKET -> parse_array_lit_atom(src, ts, cur, ast, st, fuel),
@@ -562,6 +762,88 @@ public machine parse_expr_tokens(
             k == |lex|::TOK_MATCH || k == |lex|::TOK_TRANSITION -> parse_match_expr_atom(src, ts, cur, ast, st, k, fuel),
             |ts_rep|::ts_is_name_tok(k) -> parse_ident_or_qual(src, ts, cur, ast, st, fuel),
             _ -> finish_fail(cur, st, ast, sp.start_byte)
+        }
+    }
+
+    machine maybe_struct_lit(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        cur: @mutable ParseBodyCursor,
+        ast: @mutable |pir|::BodyAst,
+        st: @mutable ExprBuildState,
+        base_eid: |pir|::ExprId,
+        sp: |pir|::ByteSpan,
+        fuel: u64
+    ) -> |pir|::ExprId
+    requires fuel > 0 terminates? {
+        transition base_eid.raw > 0 && ast.ok {
+            true -> chk_brace(src, ts, cur, ast, st, base_eid, sp, fuel),
+            _ -> finish_fail(cur, st, ast, sp.start_byte)
+        }
+        machine chk_brace(
+            src: @[u8],
+            ts: @|lex|::TokenStream,
+            cur: @mutable ParseBodyCursor,
+            ast: @mutable |pir|::BodyAst,
+            st: @mutable ExprBuildState,
+            base_eid: |pir|::ExprId,
+            sp: |pir|::ByteSpan,
+            fuel: u64
+        ) -> |pir|::ExprId
+        requires fuel > 0 terminates? {
+            let lbr: u64 = cur.tok;
+            transition is_struct_lit_brace(ts, lbr, cur.limit) {
+                true -> parse_slit(src, ts, cur, ast, st, base_eid, sp, lbr, fuel),
+                _ -> match push_val(st, base_eid.raw) {
+                    true -> loop_expr(src, ts, cur, ast, st, 1, fuel - 1),
+                    _ -> finish_fail(cur, st, ast, sp.start_byte)
+                }
+            }
+        }
+        machine parse_slit(
+            src: @[u8],
+            ts: @|lex|::TokenStream,
+            cur: @mutable ParseBodyCursor,
+            ast: @mutable |pir|::BodyAst,
+            st: @mutable ExprBuildState,
+            base_eid: |pir|::ExprId,
+            sp: |pir|::ByteSpan,
+            lbr: u64,
+            fuel: u64
+        ) -> |pir|::ExprId
+        requires fuel > 0 terminates? {
+            let close_i: u64 = find_matching_close(ts, lbr, cur.limit, |lex|::TOK_LBRACE, |lex|::TOK_RBRACE);
+            transition close_i > lbr && close_i <= cur.limit {
+                true -> slit_body(src, ts, cur, ast, st, base_eid, sp, lbr, close_i, fuel),
+                _ -> finish_fail(cur, st, ast, sp.start_byte)
+            }
+        }
+        machine slit_body(
+            src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            st: @mutable ExprBuildState, base_eid: |pir|::ExprId, sp: |pir|::ByteSpan, lbr: u64, close_i: u64, fuel: u64
+        ) -> |pir|::ExprId
+        requires close_i > lbr, fuel > 0 terminates? {
+            let inner_s: u64 = inc_tok(lbr);
+            let inner_e: u64 = close_i - 1;
+            let fres: ArmListRes = parse_struct_lit_fields(src, ts, inner_s, inner_e, ast, fuel - 1);
+            cur.tok = inc_tok(close_i);
+            transition fres.ok && ast.ok {
+                true -> slit_push(src, ts, cur, ast, st, base_eid, sp, fres, fuel),
+                _ -> finish_fail(cur, st, ast, sp.start_byte)
+            }
+        }
+        machine slit_push(
+            src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            st: @mutable ExprBuildState, base_eid: |pir|::ExprId, sp: |pir|::ByteSpan, fres: ArmListRes, fuel: u64
+        ) -> |pir|::ExprId
+        requires fuel > 0 terminates? {
+            let s_eid: |pir|::ExprId = |pir|::body_ast_push_expr(ast, |pir|::AstExprNode {
+                kind: EXPR_STRUCT, flags: 0, a: base_eid.raw, b: 0, extra_start: fres.ex_start, extra_len: fres.extra_len
+            }, sp);
+            transition s_eid.raw > 0 && push_val(st, s_eid.raw) {
+                true -> loop_expr(src, ts, cur, ast, st, 1, fuel - 1),
+                _ -> finish_fail(cur, st, ast, sp.start_byte)
+            }
         }
     }
 
@@ -578,9 +860,10 @@ public machine parse_expr_tokens(
         let al_sp: |pir|::ByteSpan = tok_span(ts, inc_tok(i), cur.limit);
         let k2: u16 = tok_kind(ts, add_tok(i, 2), cur.limit);
         let k3: u16 = tok_kind(ts, add_tok(i, 3), cur.limit);
+        let k4: u16 = tok_kind(ts, add_tok(i, 4), cur.limit);
         let mem_sp: |pir|::ByteSpan = tok_span(ts, add_tok(i, 4), cur.limit);
         let full_sp: |pir|::ByteSpan = span_between(tok_start(ts, i, cur.limit), tok_end(ts, add_tok(i, 4), cur.limit));
-        transition k2 == |lex|::TOK_PIPE && k3 == |lex|::TOK_COLON2 {
+        transition k2 == |lex|::TOK_PIPE && k3 == |lex|::TOK_COLON2 && |ts_rep|::ts_is_name_tok(k4) {
             true -> {
                 let ex_s: u32 = ast.extra_count;
                 let _e0: u32 = |pir|::body_ast_push_extra(ast, mem_sp.start_byte);
@@ -589,10 +872,7 @@ public machine parse_expr_tokens(
                     kind: EXPR_QUAL_IDENT, flags: 1, a: al_sp.start_byte, b: al_sp.len, extra_start: ex_s, extra_len: 2
                 }, full_sp);
                 cur.tok = add_tok(i, 5);
-                match push_val(st, eid.raw) {
-                    true -> loop_expr(src, ts, cur, ast, st, 1, fuel - 1),
-                    _ -> finish_fail(cur, st, ast, full_sp.start_byte)
-                }
+                maybe_struct_lit(src, ts, cur, ast, st, eid, full_sp, fuel)
             },
             _ -> finish_fail(cur, st, ast, al_sp.start_byte)
         }
@@ -610,31 +890,36 @@ public machine parse_expr_tokens(
         let i: u64 = cur.tok;
         let sp: |pir|::ByteSpan = tok_span(ts, i, cur.limit);
         let k1: u16 = tok_kind(ts, inc_tok(i), cur.limit);
+        let k2: u16 = tok_kind(ts, add_tok(i, 2), cur.limit);
         transition k1 == |lex|::TOK_COLON2 {
-            true -> {
-                let mem_sp: |pir|::ByteSpan = tok_span(ts, add_tok(i, 2), cur.limit);
-                let full_sp: |pir|::ByteSpan = span_between(sp.start_byte as u64, tok_end(ts, add_tok(i, 2), cur.limit));
-                let ex_s: u32 = ast.extra_count;
-                let _e0: u32 = |pir|::body_ast_push_extra(ast, mem_sp.start_byte);
-                let _e1: u32 = |pir|::body_ast_push_extra(ast, mem_sp.len);
-                let eid: |pir|::ExprId = |pir|::body_ast_push_expr(ast, |pir|::AstExprNode {
-                    kind: EXPR_QUAL_IDENT, flags: 0, a: sp.start_byte, b: sp.len, extra_start: ex_s, extra_len: 2
-                }, full_sp);
-                cur.tok = add_tok(i, 3);
-                match push_val(st, eid.raw) {
-                    true -> loop_expr(src, ts, cur, ast, st, 1, fuel - 1),
-                    _ -> finish_fail(cur, st, ast, sp.start_byte)
-                }
-            },
+            true -> parse_qual_rhs(src, ts, cur, ast, st, i, sp, k2, fuel),
             _ -> {
                 let eid: |pir|::ExprId = |pir|::body_ast_push_expr(ast, |pir|::AstExprNode {
                     kind: EXPR_IDENT, flags: 0, a: 0, b: 0, extra_start: 0, extra_len: 0
                 }, sp);
                 cur.tok = inc_tok(i);
-                match push_val(st, eid.raw) {
-                    true -> loop_expr(src, ts, cur, ast, st, 1, fuel - 1),
-                    _ -> finish_fail(cur, st, ast, sp.start_byte)
-                }
+                maybe_struct_lit(src, ts, cur, ast, st, eid, sp, fuel)
+            }
+        }
+        machine parse_qual_rhs(
+            src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            st: @mutable ExprBuildState, i: u64, sp: |pir|::ByteSpan, k2: u16, fuel: u64
+        ) -> |pir|::ExprId
+        requires fuel > 0 terminates? {
+            transition |ts_rep|::ts_is_name_tok(k2) {
+                true -> {
+                    let mem_sp: |pir|::ByteSpan = tok_span(ts, add_tok(i, 2), cur.limit);
+                    let full_sp: |pir|::ByteSpan = span_between(sp.start_byte as u64, tok_end(ts, add_tok(i, 2), cur.limit));
+                    let ex_s: u32 = ast.extra_count;
+                    let _e0: u32 = |pir|::body_ast_push_extra(ast, mem_sp.start_byte);
+                    let _e1: u32 = |pir|::body_ast_push_extra(ast, mem_sp.len);
+                    let eid: |pir|::ExprId = |pir|::body_ast_push_expr(ast, |pir|::AstExprNode {
+                        kind: EXPR_QUAL_IDENT, flags: 0, a: sp.start_byte, b: sp.len, extra_start: ex_s, extra_len: 2
+                    }, full_sp);
+                    cur.tok = add_tok(i, 3);
+                    maybe_struct_lit(src, ts, cur, ast, st, eid, full_sp, fuel)
+                },
+                _ -> finish_fail(cur, st, ast, sp.start_byte)
             }
         }
     }
@@ -653,16 +938,15 @@ public machine parse_expr_tokens(
         let sp: |pir|::ByteSpan = tok_span(ts, i, cur.limit);
         cur.tok = inc_tok(i);
         let inner: |pir|::ExprId = parse_expr_tokens(src, ts, cur, ast, fuel - 1);
-        let fl: u16 = match eff_tok == |lex|::TOK_SUSPEND { true -> 1, _ -> 2 };
-        let eid: |pir|::ExprId = match inner.raw > 0 && (inner.raw as u64) <= (ast.expr_count as u64) && (inner.raw as u64) < 1024 {
+        transition cur.ok && ast.ok && inner.raw > 0 && (inner.raw as u64) <= (ast.expr_count as u64) && (inner.raw as u64) < 1024 {
             true -> {
+                let fl: u16 = match eff_tok == |lex|::TOK_SUSPEND { true -> 1, _ -> 2 };
                 ast.exprs[inner.raw as u64].flags = ast.exprs[inner.raw as u64].flags | fl;
-                inner
+                match push_val(st, inner.raw) {
+                    true -> loop_expr(src, ts, cur, ast, st, 1, fuel - 1),
+                    _ -> finish_fail(cur, st, ast, sp.start_byte)
+                }
             },
-            _ -> |pir|::body_ast_push_expr(ast, |pir|::AstExprNode { kind: EXPR_CALL, flags: fl, a: inner.raw, b: 0, extra_start: 0, extra_len: 0 }, sp)
-        };
-        match push_val(st, eid.raw) {
-            true -> loop_expr(src, ts, cur, ast, st, 1, fuel - 1),
             _ -> finish_fail(cur, st, ast, sp.start_byte)
         }
     }
@@ -679,11 +963,16 @@ public machine parse_expr_tokens(
         let i: u64 = cur.tok;
         let sp: |pir|::ByteSpan = tok_span(ts, i, cur.limit);
         let blk_id: |pir|::StmtId = parse_block_stmt(src, ts, cur, ast, fuel - 1);
-        let eid: |pir|::ExprId = |pir|::body_ast_push_expr(ast, |pir|::AstExprNode {
-            kind: EXPR_BLOCK, flags: 0, a: blk_id.raw, b: 0, extra_start: 0, extra_len: 0
-        }, sp);
-        match push_val(st, eid.raw) {
-            true -> loop_expr(src, ts, cur, ast, st, 1, fuel - 1),
+        transition cur.ok && ast.ok && blk_id.raw > 0 {
+            true -> {
+                let eid: |pir|::ExprId = |pir|::body_ast_push_expr(ast, |pir|::AstExprNode {
+                    kind: EXPR_BLOCK, flags: 0, a: blk_id.raw, b: 0, extra_start: 0, extra_len: 0
+                }, sp);
+                match eid.raw > 0 && push_val(st, eid.raw) {
+                    true -> loop_expr(src, ts, cur, ast, st, 1, fuel - 1),
+                    _ -> finish_fail(cur, st, ast, sp.start_byte)
+                }
+            },
             _ -> finish_fail(cur, st, ast, sp.start_byte)
         }
     }
@@ -699,22 +988,96 @@ public machine parse_expr_tokens(
     requires fuel > 0 terminates? {
         let i: u64 = cur.tok;
         let sp: |pir|::ByteSpan = tok_span(ts, i, cur.limit);
-        let lim1: u64 = inc_tok(cur.limit);
-        let i1: u64 = inc_tok(i);
-        let end_i: u64 = skip_matching_delims(ts, i, cur.limit, |lex|::TOK_LBRACKET, |lex|::TOK_RBRACKET);
-        cur.tok = i1;
-        let ex_s: u32 = ast.extra_count;
-        let cnt: u32 = match i1 < end_i && end_i <= lim1 && end_i > 0 {
-            true -> parse_comma_exprs(src, ts, cur, end_i - 1, ast, fuel - 1, 0),
-            _ -> 0
-        };
-        cur.tok = match end_i <= lim1 { true -> end_i, _ -> lim1 };
-        let eid: |pir|::ExprId = |pir|::body_ast_push_expr(ast, |pir|::AstExprNode {
-            kind: EXPR_ARRAY, flags: 0, a: 0, b: 0, extra_start: ex_s, extra_len: cnt
-        }, sp);
-        match push_val(st, eid.raw) {
-            true -> loop_expr(src, ts, cur, ast, st, 1, fuel - 1),
+        let close_i: u64 = find_matching_close(ts, i, cur.limit, |lex|::TOK_LBRACKET, |lex|::TOK_RBRACKET);
+        transition close_i > i && close_i <= cur.limit {
+            true -> arr_inner(src, ts, cur, ast, st, sp, i, close_i, fuel),
             _ -> finish_fail(cur, st, ast, sp.start_byte)
+        }
+
+        machine arr_inner(
+            src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            st: @mutable ExprBuildState, sp: |pir|::ByteSpan, i: u64, close_i: u64, fuel: u64
+        ) -> |pir|::ExprId
+        requires close_i > i, fuel > 0 terminates? {
+            let inner_s: u64 = inc_tok(i);
+            let inner_e: u64 = close_i - 1;
+            cur.tok = inc_tok(close_i);
+            let semi_i: u64 = match inner_s <= inner_e {
+                true -> find_top_semi_expr(ts, inner_s, inner_e, 0, 0, 0),
+                _ -> inc_tok(inner_e)
+            };
+            transition inner_s <= inner_e && inner_s <= semi_i && semi_i <= inner_e {
+                true -> parse_repeat_arr(src, ts, cur, ast, st, sp, inner_s, semi_i, inner_e, fuel),
+                _ -> parse_list_arr(src, ts, cur, ast, st, sp, inner_s, inner_e, fuel)
+            }
+        }
+
+        machine parse_repeat_arr(
+            src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            st: @mutable ExprBuildState, sp: |pir|::ByteSpan, inner_s: u64, semi_i: u64, inner_e: u64, fuel: u64
+        ) -> |pir|::ExprId
+        requires inner_s <= semi_i, semi_i <= inner_e, fuel > 0 terminates? {
+            transition semi_i > inner_s && semi_i < inner_e {
+                true -> repeat_arr_parsed(src, ts, cur, ast, st, sp, inner_s, semi_i, inner_e, fuel),
+                _ -> finish_fail(cur, st, ast, sp.start_byte)
+            }
+        }
+
+        machine repeat_arr_parsed(
+            src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            st: @mutable ExprBuildState, sp: |pir|::ByteSpan, inner_s: u64, semi_i: u64, inner_e: u64, fuel: u64
+        ) -> |pir|::ExprId
+        requires inner_s < semi_i, semi_i < inner_e, fuel > 0 terminates? {
+            mutable sub1: ParseBodyCursor = ParseBodyCursor { tok: inner_s, limit: semi_i - 1, ok: true, err_pos: 0 };
+            let elem_e: |pir|::ExprId = parse_expr_tokens(src, ts, @mutable sub1, ast, fuel - 1);
+            mutable sub2: ParseBodyCursor = ParseBodyCursor { tok: inc_tok(semi_i), limit: inner_e, ok: true, err_pos: 0 };
+            let cnt_e: |pir|::ExprId = parse_expr_tokens(src, ts, @mutable sub2, ast, fuel - 1);
+            transition sub1.ok && sub2.ok && ast.ok && sub1.tok >= semi_i && sub2.tok > inner_e && elem_e.raw > 0 && cnt_e.raw > 0 {
+                true -> repeat_arr_push(src, ts, cur, ast, st, sp, elem_e, cnt_e, fuel),
+                _ -> finish_fail(cur, st, ast, sp.start_byte)
+            }
+        }
+
+        machine repeat_arr_push(
+            src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            st: @mutable ExprBuildState, sp: |pir|::ByteSpan, elem_e: |pir|::ExprId, cnt_e: |pir|::ExprId, fuel: u64
+        ) -> |pir|::ExprId
+        requires fuel > 0 terminates? {
+            let ex_s: u32 = ast.extra_count;
+            let _e0: u32 = |pir|::body_ast_push_extra(ast, elem_e.raw);
+            let eid: |pir|::ExprId = |pir|::body_ast_push_expr(ast, |pir|::AstExprNode {
+                kind: EXPR_ARRAY, flags: 1, a: cnt_e.raw, b: 0, extra_start: ex_s, extra_len: 1
+            }, sp);
+            transition ast.ok && eid.raw > 0 && push_val(st, eid.raw) {
+                true -> loop_expr(src, ts, cur, ast, st, 1, fuel - 1),
+                _ -> finish_fail(cur, st, ast, sp.start_byte)
+            }
+        }
+
+        machine parse_list_arr(
+            src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            st: @mutable ExprBuildState, sp: |pir|::ByteSpan, inner_s: u64, inner_e: u64, fuel: u64
+        ) -> |pir|::ExprId
+        requires fuel > 0 terminates? {
+            let cres: CommaExprRes = parse_comma_exprs(src, ts, inner_s, inner_e, ast, fuel - 1);
+            transition cres.ok && ast.ok {
+                true -> list_arr_push(src, ts, cur, ast, st, sp, cres, fuel),
+                _ -> finish_fail(cur, st, ast, sp.start_byte)
+            }
+        }
+
+        machine list_arr_push(
+            src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            st: @mutable ExprBuildState, sp: |pir|::ByteSpan, cres: CommaExprRes, fuel: u64
+        ) -> |pir|::ExprId
+        requires fuel > 0 terminates? {
+            let eid: |pir|::ExprId = |pir|::body_ast_push_expr(ast, |pir|::AstExprNode {
+                kind: EXPR_ARRAY, flags: 0, a: 0, b: 0, extra_start: cres.ex_start, extra_len: cres.count
+            }, sp);
+            transition eid.raw > 0 && push_val(st, eid.raw) {
+                true -> loop_expr(src, ts, cur, ast, st, 1, fuel - 1),
+                _ -> finish_fail(cur, st, ast, sp.start_byte)
+            }
         }
     }
 
@@ -736,20 +1099,45 @@ public machine parse_expr_tokens(
             true -> parse_expr_tokens(src, ts, cur, ast, fuel - 1),
             _ -> |pir|::expr_id_none()
         };
+        let scrut_ok: bool = !has_scrut || (cur.ok && scrut.raw > 0);
         let lbr: u64 = cur.tok;
-        let lim1: u64 = inc_tok(cur.limit);
-        let rbr_after: u64 = match tok_kind(ts, lbr, cur.limit) == |lex|::TOK_LBRACE {
-            true -> skip_matching_delims(ts, lbr, cur.limit, |lex|::TOK_LBRACE, |lex|::TOK_RBRACE),
-            _ -> lim1
+        let close_i: u64 = match tok_kind(ts, lbr, cur.limit) == |lex|::TOK_LBRACE {
+            true -> find_matching_close(ts, lbr, cur.limit, |lex|::TOK_LBRACE, |lex|::TOK_RBRACE),
+            _ -> inc_tok(cur.limit)
         };
-        cur.tok = rbr_after;
-        let ek: u16 = match kw_tok == |lex|::TOK_MATCH { true -> EXPR_MATCH, _ -> EXPR_TRANSITION };
-        let eid: |pir|::ExprId = |pir|::body_ast_push_expr(ast, |pir|::AstExprNode {
-            kind: ek, flags: 0, a: scrut.raw, b: 0, extra_start: 0, extra_len: 0
-        }, sp);
-        match push_val(st, eid.raw) {
-            true -> loop_expr(src, ts, cur, ast, st, 1, fuel - 1),
+        transition scrut_ok && ast.ok && close_i > lbr && close_i <= cur.limit {
+            true -> match_expr_arms(src, ts, cur, ast, st, kw_tok, sp, scrut, lbr, close_i, fuel),
             _ -> finish_fail(cur, st, ast, sp.start_byte)
+        }
+        machine match_expr_arms(
+            src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            st: @mutable ExprBuildState, kw_tok: u16, sp: |pir|::ByteSpan, scrut: |pir|::ExprId,
+            lbr: u64, close_i: u64, fuel: u64
+        ) -> |pir|::ExprId
+        requires close_i > lbr, fuel > 0 terminates? {
+            let inner_s: u64 = inc_tok(lbr);
+            let inner_e: u64 = close_i - 1;
+            let ares: ArmListRes = parse_arm_list(src, ts, inner_s, inner_e, ast, fuel - 1);
+            cur.tok = inc_tok(close_i);
+            transition ares.ok && ast.ok {
+                true -> match_expr_push(src, ts, cur, ast, st, kw_tok, sp, scrut, ares, fuel),
+                _ -> finish_fail(cur, st, ast, sp.start_byte)
+            }
+        }
+        machine match_expr_push(
+            src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            st: @mutable ExprBuildState, kw_tok: u16, sp: |pir|::ByteSpan, scrut: |pir|::ExprId,
+            ares: ArmListRes, fuel: u64
+        ) -> |pir|::ExprId
+        requires fuel > 0 terminates? {
+            let ek: u16 = match kw_tok == |lex|::TOK_MATCH { true -> EXPR_MATCH, _ -> EXPR_TRANSITION };
+            let eid: |pir|::ExprId = |pir|::body_ast_push_expr(ast, |pir|::AstExprNode {
+                kind: ek, flags: 0, a: scrut.raw, b: 0, extra_start: ares.ex_start, extra_len: ares.extra_len
+            }, sp);
+            transition eid.raw > 0 && push_val(st, eid.raw) {
+                true -> loop_expr(src, ts, cur, ast, st, 1, fuel - 1),
+                _ -> finish_fail(cur, st, ast, sp.start_byte)
+            }
         }
     }
 
@@ -794,14 +1182,17 @@ public machine parse_expr_tokens(
         fuel: u64
     ) -> |pir|::ExprId
     requires fuel > 0 terminates? {
-        let _ok: bool = pop_ops_ge(st, ast, 1, 0);
+        let sp: |pir|::ByteSpan = tok_span(ts, cur.tok, cur.limit);
+        let ok_pop: bool = pop_ops_ge(st, ast, 1, 0);
         let osp: u64 = st.op_sp;
-        match osp > 0 && osp <= 64 && st.ops[osp - 1].kind == OP_LPAREN {
-            true -> { st.op_sp = osp - 1; },
-            _ -> {}
-        };
-        cur.tok = inc_tok(cur.tok);
-        loop_expr(src, ts, cur, ast, st, 1, fuel - 1)
+        transition ok_pop && osp > 0 && osp <= 64 && st.ops[osp - 1].kind == OP_LPAREN {
+            true -> {
+                st.op_sp = osp - 1;
+                cur.tok = inc_tok(cur.tok);
+                loop_expr(src, ts, cur, ast, st, 1, fuel - 1)
+            },
+            _ -> finish_fail(cur, st, ast, sp.start_byte)
+        }
     }
 
     machine parse_call_postfix(
@@ -835,21 +1226,41 @@ public machine parse_expr_tokens(
     ) -> |pir|::ExprId
     requires vtop < 64, fuel > 0 terminates? {
         let callee: u32 = st.vals[vtop];
-        let lim1: u64 = inc_tok(cur.limit);
-        let i1: u64 = inc_tok(i);
-        let end_i: u64 = skip_matching_delims(ts, i, cur.limit, |lex|::TOK_LPAREN, |lex|::TOK_RPAREN);
-        cur.tok = i1;
-        let ex_s: u32 = ast.extra_count;
-        let argc: u32 = match i1 < end_i && end_i <= lim1 && end_i > 0 {
-            true -> parse_comma_exprs(src, ts, cur, end_i - 1, ast, fuel - 1, 0),
-            _ -> 0
-        };
-        cur.tok = match end_i <= lim1 { true -> end_i, _ -> lim1 };
-        let eid: |pir|::ExprId = |pir|::body_ast_push_expr(ast, |pir|::AstExprNode {
-            kind: EXPR_CALL, flags: 0, a: callee, b: 0, extra_start: ex_s, extra_len: argc
-        }, sp);
-        st.vals[vtop] = eid.raw;
-        loop_expr(src, ts, cur, ast, st, 1, fuel - 1)
+        let close_i: u64 = find_matching_close(ts, i, cur.limit, |lex|::TOK_LPAREN, |lex|::TOK_RPAREN);
+        transition close_i > i && close_i <= cur.limit {
+            true -> do_call_args(src, ts, cur, ast, st, i, sp, vtop, callee, close_i, fuel),
+            _ -> finish_fail(cur, st, ast, sp.start_byte)
+        }
+        machine do_call_args(
+            src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            st: @mutable ExprBuildState, i: u64, sp: |pir|::ByteSpan, vtop: u64, callee: u32, close_i: u64, fuel: u64
+        ) -> |pir|::ExprId
+        requires vtop < 64, close_i > i, fuel > 0 terminates? {
+            let inner_s: u64 = inc_tok(i);
+            let inner_e: u64 = close_i - 1;
+            let cres: CommaExprRes = parse_comma_exprs(src, ts, inner_s, inner_e, ast, fuel - 1);
+            cur.tok = inc_tok(close_i);
+            transition cres.ok && ast.ok {
+                true -> do_call_push(src, ts, cur, ast, st, sp, vtop, callee, cres, fuel),
+                _ -> finish_fail(cur, st, ast, sp.start_byte)
+            }
+        }
+        machine do_call_push(
+            src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            st: @mutable ExprBuildState, sp: |pir|::ByteSpan, vtop: u64, callee: u32, cres: CommaExprRes, fuel: u64
+        ) -> |pir|::ExprId
+        requires vtop < 64, fuel > 0 terminates? {
+            let eid: |pir|::ExprId = |pir|::body_ast_push_expr(ast, |pir|::AstExprNode {
+                kind: EXPR_CALL, flags: 0, a: callee, b: 0, extra_start: cres.ex_start, extra_len: cres.count
+            }, sp);
+            transition eid.raw > 0 {
+                true -> {
+                    st.vals[vtop] = eid.raw;
+                    loop_expr(src, ts, cur, ast, st, 1, fuel - 1)
+                },
+                _ -> finish_fail(cur, st, ast, sp.start_byte)
+            }
+        }
     }
 
     machine parse_field_postfix(
@@ -864,21 +1275,33 @@ public machine parse_expr_tokens(
         let i: u64 = cur.tok;
         let i1: u64 = inc_tok(i);
         let f_sp: |pir|::ByteSpan = tok_span(ts, i1, cur.limit);
+        let err_p: u32 = clamp_u32(tok_start(ts, i, cur.limit));
+        let fk: u16 = tok_kind(ts, i1, cur.limit);
         let vsp: u64 = st.val_sp;
-        transition vsp > 0 && vsp <= 64 && i1 <= cur.limit {
-            true -> {
-                let base_id: u32 = st.vals[vsp - 1];
-                let ex_s: u32 = ast.extra_count;
-                let _e0: u32 = |pir|::body_ast_push_extra(ast, f_sp.start_byte);
-                let _e1: u32 = |pir|::body_ast_push_extra(ast, f_sp.len);
-                let eid: |pir|::ExprId = |pir|::body_ast_push_expr(ast, |pir|::AstExprNode {
-                    kind: EXPR_FIELD, flags: 0, a: base_id, b: 0, extra_start: ex_s, extra_len: 2
-                }, f_sp);
-                st.vals[vsp - 1] = eid.raw;
-                cur.tok = add_tok(i, 2);
-                loop_expr(src, ts, cur, ast, st, 1, fuel - 1)
-            },
-            _ -> finish_fail(cur, st, ast, f_sp.start_byte)
+        transition vsp > 0 && vsp <= 64 && i1 <= cur.limit && |ts_rep|::ts_is_name_tok(fk) {
+            true -> do_field_push(src, ts, cur, ast, st, i, f_sp, vsp - 1, fuel),
+            _ -> finish_fail(cur, st, ast, err_p)
+        }
+        machine do_field_push(
+            src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            st: @mutable ExprBuildState, i: u64, f_sp: |pir|::ByteSpan, vtop: u64, fuel: u64
+        ) -> |pir|::ExprId
+        requires vtop < 64, fuel > 0 terminates? {
+            let base_id: u32 = st.vals[vtop];
+            let ex_s: u32 = ast.extra_count;
+            let _e0: u32 = |pir|::body_ast_push_extra(ast, f_sp.start_byte);
+            let _e1: u32 = |pir|::body_ast_push_extra(ast, f_sp.len);
+            let eid: |pir|::ExprId = |pir|::body_ast_push_expr(ast, |pir|::AstExprNode {
+                kind: EXPR_FIELD, flags: 0, a: base_id, b: 0, extra_start: ex_s, extra_len: 2
+            }, f_sp);
+            transition ast.ok && eid.raw > 0 {
+                true -> {
+                    st.vals[vtop] = eid.raw;
+                    cur.tok = add_tok(i, 2);
+                    loop_expr(src, ts, cur, ast, st, 1, fuel - 1)
+                },
+                _ -> finish_fail(cur, st, ast, f_sp.start_byte)
+            }
         }
     }
 
@@ -913,20 +1336,125 @@ public machine parse_expr_tokens(
     ) -> |pir|::ExprId
     requires vtop < 64, fuel > 0 terminates? {
         let base_id: u32 = st.vals[vtop];
-        let lim1: u64 = inc_tok(cur.limit);
-        let i1: u64 = inc_tok(i);
-        let end_i: u64 = skip_matching_delims(ts, i, cur.limit, |lex|::TOK_LBRACKET, |lex|::TOK_RBRACKET);
-        mutable sub_cur: ParseBodyCursor = ParseBodyCursor { tok: i1, limit: match end_i > 1 { true -> end_i - 2, _ -> i }, ok: true, err_pos: 0 };
-        let idx_e: |pir|::ExprId = match end_i >= 2 && i1 < end_i - 1 {
-            true -> parse_expr_tokens(src, ts, @mutable sub_cur, ast, fuel - 1),
-            _ -> |pir|::expr_id_none()
-        };
-        cur.tok = match end_i <= lim1 { true -> end_i, _ -> lim1 };
-        let eid: |pir|::ExprId = |pir|::body_ast_push_expr(ast, |pir|::AstExprNode {
-            kind: EXPR_INDEX, flags: 0, a: base_id, b: idx_e.raw, extra_start: 0, extra_len: 0
-        }, sp);
-        st.vals[vtop] = eid.raw;
-        loop_expr(src, ts, cur, ast, st, 1, fuel - 1)
+        let close_i: u64 = find_matching_close(ts, i, cur.limit, |lex|::TOK_LBRACKET, |lex|::TOK_RBRACKET);
+        transition close_i > i && close_i <= cur.limit {
+            true -> do_idx_inner(src, ts, cur, ast, st, sp, base_id, vtop, i, close_i, fuel),
+            _ -> finish_fail(cur, st, ast, sp.start_byte)
+        }
+
+        machine do_idx_inner(
+            src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            st: @mutable ExprBuildState, sp: |pir|::ByteSpan, base_id: u32, vtop: u64,
+            i: u64, close_i: u64, fuel: u64
+        ) -> |pir|::ExprId
+        requires vtop < 64, close_i > i, fuel > 0 terminates? {
+            let inner_s: u64 = inc_tok(i);
+            let inner_e: u64 = close_i - 1;
+            cur.tok = inc_tok(close_i);
+            transition inner_s <= inner_e {
+                true -> do_idx_dispatch(src, ts, cur, ast, st, sp, base_id, vtop, inner_s, inner_e, fuel),
+                _ -> finish_fail(cur, st, ast, sp.start_byte)
+            }
+        }
+
+        machine do_idx_dispatch(
+            src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            st: @mutable ExprBuildState, sp: |pir|::ByteSpan, base_id: u32, vtop: u64,
+            inner_s: u64, inner_e: u64, fuel: u64
+        ) -> |pir|::ExprId
+        requires vtop < 64, inner_s <= inner_e, fuel > 0 terminates? {
+            let dot_i: u64 = find_top_dot2(ts, inner_s, inner_e, 0, 0, 0);
+            transition inner_s <= dot_i && dot_i <= inner_e {
+                true -> do_slice_idx(src, ts, cur, ast, st, sp, base_id, vtop, inner_s, dot_i, inner_e, fuel),
+                _ -> do_elem_idx(src, ts, cur, ast, st, sp, base_id, vtop, inner_s, inner_e, fuel)
+            }
+        }
+
+        machine do_slice_idx(
+            src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            st: @mutable ExprBuildState, sp: |pir|::ByteSpan, base_id: u32, vtop: u64,
+            inner_s: u64, dot_i: u64, inner_e: u64, fuel: u64
+        ) -> |pir|::ExprId
+        requires vtop < 64, inner_s <= dot_i, dot_i <= inner_e, fuel > 0 terminates? {
+            mutable ok_s: bool = true;
+            mutable start_e: |pir|::ExprId = |pir|::expr_id_none();
+            match dot_i > inner_s {
+                true -> {
+                    mutable sub1: ParseBodyCursor = ParseBodyCursor { tok: inner_s, limit: dot_i - 1, ok: true, err_pos: 0 };
+                    start_e = parse_expr_tokens(src, ts, @mutable sub1, ast, fuel - 1);
+                    ok_s = sub1.ok && sub1.tok >= dot_i && start_e.raw > 0;
+                },
+                _ -> {}
+            };
+            mutable ok_e: bool = true;
+            mutable end_e: |pir|::ExprId = |pir|::expr_id_none();
+            match dot_i < inner_e {
+                true -> {
+                    mutable sub2: ParseBodyCursor = ParseBodyCursor { tok: inc_tok(dot_i), limit: inner_e, ok: true, err_pos: 0 };
+                    end_e = parse_expr_tokens(src, ts, @mutable sub2, ast, fuel - 1);
+                    ok_e = sub2.ok && sub2.tok > inner_e && end_e.raw > 0;
+                },
+                _ -> {}
+            };
+            let is_inc: u16 = match tok_kind(ts, dot_i, inner_e) == |lex|::TOK_DOT2EQ { true -> 1, _ -> 0 };
+            transition ok_s && ok_e && ast.ok {
+                true -> push_slice_idx(src, ts, cur, ast, st, sp, base_id, vtop, start_e, end_e, is_inc, fuel),
+                _ -> finish_fail(cur, st, ast, sp.start_byte)
+            }
+        }
+
+        machine push_slice_idx(
+            src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            st: @mutable ExprBuildState, sp: |pir|::ByteSpan, base_id: u32, vtop: u64,
+            start_e: |pir|::ExprId, end_e: |pir|::ExprId, is_inc: u16, fuel: u64
+        ) -> |pir|::ExprId
+        requires vtop < 64, fuel > 0 terminates? {
+            let rng_e: |pir|::ExprId = |pir|::body_ast_push_expr(ast, |pir|::AstExprNode {
+                kind: EXPR_RANGE, flags: is_inc, a: start_e.raw, b: end_e.raw, extra_start: 0, extra_len: 0
+            }, sp);
+            let sl_e: |pir|::ExprId = |pir|::body_ast_push_expr(ast, |pir|::AstExprNode {
+                kind: EXPR_SLICE, flags: is_inc, a: base_id, b: rng_e.raw, extra_start: 0, extra_len: 0
+            }, sp);
+            transition rng_e.raw > 0 && sl_e.raw > 0 {
+                true -> {
+                    st.vals[vtop] = sl_e.raw;
+                    loop_expr(src, ts, cur, ast, st, 1, fuel - 1)
+                },
+                _ -> finish_fail(cur, st, ast, sp.start_byte)
+            }
+        }
+
+        machine do_elem_idx(
+            src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            st: @mutable ExprBuildState, sp: |pir|::ByteSpan, base_id: u32, vtop: u64,
+            inner_s: u64, inner_e: u64, fuel: u64
+        ) -> |pir|::ExprId
+        requires vtop < 64, inner_s <= inner_e, fuel > 0 terminates? {
+            mutable sub_cur: ParseBodyCursor = ParseBodyCursor { tok: inner_s, limit: inner_e, ok: true, err_pos: 0 };
+            let idx_e: |pir|::ExprId = parse_expr_tokens(src, ts, @mutable sub_cur, ast, fuel - 1);
+            transition sub_cur.ok && ast.ok && sub_cur.tok > inner_e && idx_e.raw > 0 {
+                true -> push_elem_idx(src, ts, cur, ast, st, sp, base_id, vtop, idx_e, fuel),
+                _ -> finish_fail(cur, st, ast, sp.start_byte)
+            }
+        }
+
+        machine push_elem_idx(
+            src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            st: @mutable ExprBuildState, sp: |pir|::ByteSpan, base_id: u32, vtop: u64,
+            idx_e: |pir|::ExprId, fuel: u64
+        ) -> |pir|::ExprId
+        requires vtop < 64, fuel > 0 terminates? {
+            let eid: |pir|::ExprId = |pir|::body_ast_push_expr(ast, |pir|::AstExprNode {
+                kind: EXPR_INDEX, flags: 0, a: base_id, b: idx_e.raw, extra_start: 0, extra_len: 0
+            }, sp);
+            transition eid.raw > 0 {
+                true -> {
+                    st.vals[vtop] = eid.raw;
+                    loop_expr(src, ts, cur, ast, st, 1, fuel - 1)
+                },
+                _ -> finish_fail(cur, st, ast, sp.start_byte)
+            }
+        }
     }
 
     machine parse_cast_postfix(
@@ -938,24 +1466,34 @@ public machine parse_expr_tokens(
         fuel: u64
     ) -> |pir|::ExprId
     requires fuel > 0 terminates? {
-        let _ok: bool = pop_ops_ge(st, ast, 12, 0);
         let i: u64 = cur.tok;
         let sp: |pir|::ByteSpan = tok_span(ts, i, cur.limit);
+        let ok_pop: bool = pop_ops_ge(st, ast, 12, 0);
         let t_s: u64 = inc_tok(i);
         let t_e: u64 = find_type_end_tok(ts, t_s, cur.limit);
         let ty_id: |pir|::TypeSyntaxId = parse_type_syntax_tokens(src, ts, t_s, t_e, ast);
         let vsp: u64 = st.val_sp;
         cur.tok = t_e;
-        transition vsp > 0 && vsp <= 64 {
-            true -> {
-                let lhs: u32 = st.vals[vsp - 1];
-                let eid: |pir|::ExprId = |pir|::body_ast_push_expr(ast, |pir|::AstExprNode {
-                    kind: EXPR_CAST, flags: 0, a: lhs, b: ty_id.raw, extra_start: 0, extra_len: 0
-                }, sp);
-                st.vals[vtop_idx(vsp)] = eid.raw;
-                loop_expr(src, ts, cur, ast, st, 1, fuel - 1)
-            },
+        transition ok_pop && ast.ok && t_e > t_s && ty_id.raw > 0 && vsp > 0 && vsp <= 64 {
+            true -> push_cast(src, ts, cur, ast, st, sp, ty_id, vsp, fuel),
             _ -> finish_fail(cur, st, ast, sp.start_byte)
+        }
+        machine push_cast(
+            src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            st: @mutable ExprBuildState, sp: |pir|::ByteSpan, ty_id: |pir|::TypeSyntaxId, vsp: u64, fuel: u64
+        ) -> |pir|::ExprId
+        requires vsp > 0, vsp <= 64, fuel > 0 terminates? {
+            let lhs: u32 = st.vals[vsp - 1];
+            let eid: |pir|::ExprId = |pir|::body_ast_push_expr(ast, |pir|::AstExprNode {
+                kind: EXPR_CAST, flags: 0, a: lhs, b: ty_id.raw, extra_start: 0, extra_len: 0
+            }, sp);
+            transition eid.raw > 0 {
+                true -> {
+                    st.vals[vtop_idx(vsp)] = eid.raw;
+                    loop_expr(src, ts, cur, ast, st, 1, fuel - 1)
+                },
+                _ -> finish_fail(cur, st, ast, sp.start_byte)
+            }
         }
         machine vtop_idx(vsp: u64) -> u64 requires vsp > 0, vsp <= 64 terminates? { vsp - 1 }
     }
@@ -973,13 +1511,23 @@ public machine parse_expr_tokens(
     requires fuel > 0 terminates? {
         let bp: u8 = bin_bp(k);
         transition bp > 0 {
-            true -> {
-                let _ok1: bool = pop_ops_ge(st, ast, bp, 0);
-                let _ok2: bool = push_op(st, PrattOpEntry { kind: OP_BINARY, bp: bp, tok_kind: k, pos: clamp_u32(s) });
-                cur.tok = inc_tok(cur.tok);
-                loop_expr(src, ts, cur, ast, st, 0, fuel - 1)
-            },
-            _ -> finish_expr(st, ast)
+            true -> do_bin(src, ts, cur, ast, st, k, bp, s, fuel),
+            _ -> finish_expr(ts, cur, st, ast)
+        }
+        machine do_bin(
+            src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            st: @mutable ExprBuildState, k: u16, bp: u8, s: u64, fuel: u64
+        ) -> |pir|::ExprId
+        requires fuel > 0 terminates? {
+            let ok1: bool = pop_ops_ge(st, ast, bp, 0);
+            let ok2: bool = push_op(st, PrattOpEntry { kind: OP_BINARY, bp: bp, tok_kind: k, pos: clamp_u32(s) });
+            transition ok1 && ok2 && ast.ok {
+                true -> {
+                    cur.tok = inc_tok(cur.tok);
+                    loop_expr(src, ts, cur, ast, st, 0, fuel - 1)
+                },
+                _ -> finish_fail(cur, st, ast, clamp_u32(s))
+            }
         }
     }
 
@@ -989,48 +1537,361 @@ public machine parse_expr_tokens(
         |pir|::expr_id_none()
     }
 
-    machine finish_expr(st: @mutable ExprBuildState, ast: @mutable |pir|::BodyAst) -> |pir|::ExprId terminates? {
-        let _ok: bool = pop_ops_ge(st, ast, 1, 0);
+    machine finish_expr(
+        ts: @|lex|::TokenStream,
+        cur: @mutable ParseBodyCursor,
+        st: @mutable ExprBuildState,
+        ast: @mutable |pir|::BodyAst
+    ) -> |pir|::ExprId terminates? {
+        let ok_pop: bool = pop_ops_ge(st, ast, 1, 0);
         let vsp: u64 = st.val_sp;
-        transition vsp > 0 && vsp <= 64 {
-            true -> |pir|::expr_id_of(st.vals[vsp - 1]),
-            _ -> |pir|::expr_id_none()
+        let err_p: u32 = clamp_u32(tok_start(ts, cur.tok, cur.limit));
+        transition cur.ok && ast.ok && ok_pop && st.op_sp == 0 && vsp == 1 && st.vals[0] > 0 {
+            true -> |pir|::expr_id_of(st.vals[0]),
+            _ -> finish_fail(cur, st, ast, err_p)
         }
     }
-}
 
 machine parse_comma_exprs(
     src: @[u8],
     ts: @|lex|::TokenStream,
-    cur: @mutable ParseBodyCursor,
+    arg_s: u64,
     arg_limit: u64,
     ast: @mutable |pir|::BodyAst,
-    fuel: u64,
-    count: u32
-) -> u32 terminates? {
-    transition cur.tok <= arg_limit && cur.ok && ast.ok && fuel > 0 && count < 64 {
-        true -> step_arg(src, ts, cur, arg_limit, ast, fuel, count),
-        _ -> count
+    fuel: u64
+) -> CommaExprRes terminates? {
+    mutable ebuf: CommaExprBuf;
+    ebuf.count = 0;
+    ebuf.ok = true;
+    walk_args(src, ts, arg_s, arg_limit, ast, @mutable ebuf, fuel);
+    transition ebuf.ok && ast.ok && ebuf.count <= 64 {
+        true -> {
+            let ex_s: u32 = ast.extra_count;
+            flush_buf(ast, @ebuf, 0);
+            CommaExprRes { ok: ast.ok, ex_start: ex_s, count: clamp_u32(ebuf.count) }
+        },
+        _ -> {
+            ast.ok = false;
+            CommaExprRes { ok: false, ex_start: 0, count: 0 }
+        }
     }
+
+    machine walk_args(
+        src: @[u8], ts: @|lex|::TokenStream, pos: u64, arg_limit: u64,
+        ast: @mutable |pir|::BodyAst, ebuf: @mutable CommaExprBuf, fuel: u64
+    ) terminates? {
+        transition pos <= arg_limit && ebuf.ok && ast.ok {
+            true -> walk_args_chk(src, ts, pos, arg_limit, ast, ebuf, fuel),
+            _ -> {}
+        }
+    }
+
+    machine walk_args_chk(
+        src: @[u8], ts: @|lex|::TokenStream, pos: u64, arg_limit: u64,
+        ast: @mutable |pir|::BodyAst, ebuf: @mutable CommaExprBuf, fuel: u64
+    )
+    requires pos <= arg_limit terminates? {
+        transition fuel > 0 && ebuf.count < 64 {
+            true -> step_arg(src, ts, pos, arg_limit, ast, ebuf, fuel),
+            _ -> { ebuf.ok = false; }
+        }
+    }
+
     machine step_arg(
-        src: @[u8],
-        ts: @|lex|::TokenStream,
-        cur: @mutable ParseBodyCursor,
-        arg_limit: u64,
-        ast: @mutable |pir|::BodyAst,
-        fuel: u64,
-        count: u32
-    ) -> u32
-    requires fuel > 0, count < 64 terminates? {
-        mutable sub: ParseBodyCursor = ParseBodyCursor { tok: cur.tok, limit: arg_limit, ok: true, err_pos: 0 };
+        src: @[u8], ts: @|lex|::TokenStream, pos: u64, arg_limit: u64,
+        ast: @mutable |pir|::BodyAst, ebuf: @mutable CommaExprBuf, fuel: u64
+    )
+    requires pos <= arg_limit, fuel > 0, ebuf.count < 64 terminates? {
+        mutable sub: ParseBodyCursor = ParseBodyCursor { tok: pos, limit: arg_limit, ok: true, err_pos: 0 };
         let eid: |pir|::ExprId = parse_expr_tokens(src, ts, @mutable sub, ast, fuel - 1);
-        let _ex: u32 = |pir|::body_ast_push_extra(ast, eid.raw);
-        let next_t: u64 = match tok_kind(ts, sub.tok, arg_limit) == |lex|::TOK_COMMA {
-            true -> inc_tok(sub.tok),
-            _ -> sub.tok
-        };
-        cur.tok = match next_t > cur.tok { true -> next_t, _ -> inc_tok(arg_limit) };
-        transition { _ -> parse_comma_exprs(src, ts, cur, arg_limit, ast, fuel - 1, count + 1) }
+        transition sub.ok && ast.ok && eid.raw > 0 && sub.tok > pos {
+            true -> step_arg_next(src, ts, sub.tok, arg_limit, ast, ebuf, eid.raw, fuel),
+            _ -> { ebuf.ok = false; }
+        }
+    }
+
+    machine step_arg_next(
+        src: @[u8], ts: @|lex|::TokenStream, next_tok: u64, arg_limit: u64,
+        ast: @mutable |pir|::BodyAst, ebuf: @mutable CommaExprBuf, eid_raw: u32, fuel: u64
+    )
+    requires fuel > 0, ebuf.count < 64 terminates? {
+        let c: u64 = ebuf.count;
+        ebuf.ids[c] = eid_raw;
+        ebuf.count = c + 1;
+        transition next_tok > arg_limit {
+            true -> {},
+            _ -> step_arg_comma(src, ts, next_tok, arg_limit, ast, ebuf, fuel)
+        }
+    }
+
+    machine step_arg_comma(
+        src: @[u8], ts: @|lex|::TokenStream, next_tok: u64, arg_limit: u64,
+        ast: @mutable |pir|::BodyAst, ebuf: @mutable CommaExprBuf, fuel: u64
+    )
+    requires fuel > 0 terminates? {
+        transition tok_kind(ts, next_tok, arg_limit) == |lex|::TOK_COMMA {
+            true -> walk_args(src, ts, inc_tok(next_tok), arg_limit, ast, ebuf, fuel - 1),
+            _ -> { ebuf.ok = false; }
+        }
+    }
+
+    machine flush_buf(ast: @mutable |pir|::BodyAst, ebuf: @CommaExprBuf, idx: u64) terminates? {
+        transition idx < ebuf.count && idx < 64 {
+            true -> {
+                let _e: u32 = |pir|::body_ast_push_extra(ast, ebuf.ids[idx]);
+                flush_buf(ast, ebuf, idx + 1)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine parse_arm_list(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    arm_s: u64,
+    arm_limit: u64,
+    ast: @mutable |pir|::BodyAst,
+    fuel: u64
+) -> ArmListRes terminates? {
+    mutable abuf: ArmBuf;
+    abuf.count = 0;
+    abuf.ok = arm_s <= arm_limit;
+    walk_arms(src, ts, arm_s, arm_limit, ast, @mutable abuf, fuel);
+    transition abuf.ok && ast.ok && abuf.count > 0 && abuf.count <= 64 {
+        true -> {
+            let ex_s: u32 = ast.extra_count;
+            flush_arms(ast, @abuf, 0);
+            ArmListRes { ok: ast.ok, ex_start: ex_s, extra_len: clamp_u32(abuf.count * 2) }
+        },
+        _ -> {
+            ast.ok = false;
+            ArmListRes { ok: false, ex_start: 0, extra_len: 0 }
+        }
+    }
+
+    machine walk_arms(
+        src: @[u8], ts: @|lex|::TokenStream, pos: u64, arm_limit: u64,
+        ast: @mutable |pir|::BodyAst, abuf: @mutable ArmBuf, fuel: u64
+    ) terminates? {
+        transition pos <= arm_limit && abuf.ok && ast.ok {
+            true -> walk_arms_chk(src, ts, pos, arm_limit, ast, abuf, fuel),
+            _ -> {}
+        }
+    }
+
+    machine walk_arms_chk(
+        src: @[u8], ts: @|lex|::TokenStream, pos: u64, arm_limit: u64,
+        ast: @mutable |pir|::BodyAst, abuf: @mutable ArmBuf, fuel: u64
+    )
+    requires pos <= arm_limit terminates? {
+        transition fuel > 0 && abuf.count < 64 {
+            true -> step_arm(src, ts, pos, arm_limit, ast, abuf, fuel),
+            _ -> { abuf.ok = false; }
+        }
+    }
+
+    machine step_arm(
+        src: @[u8], ts: @|lex|::TokenStream, pos: u64, arm_limit: u64,
+        ast: @mutable |pir|::BodyAst, abuf: @mutable ArmBuf, fuel: u64
+    )
+    requires pos <= arm_limit, fuel > 0, abuf.count < 64 terminates? {
+        let sp_w: |pir|::ByteSpan = tok_span(ts, pos, arm_limit);
+        let is_wild: bool = tok_kind(ts, pos, arm_limit) == |lex|::TOK_IDENT
+            && sp_w.len == 1
+            && (sp_w.start_byte as u64) < src.length
+            && src[sp_w.start_byte as u64] == 95
+            && tok_kind(ts, inc_tok(pos), arm_limit) == |lex|::TOK_ARROW;
+        transition is_wild {
+            true -> step_arm_body(src, ts, 0, inc_tok(pos), arm_limit, ast, abuf, fuel),
+            _ -> step_arm_pat(src, ts, pos, arm_limit, ast, abuf, fuel)
+        }
+    }
+
+    machine step_arm_pat(
+        src: @[u8], ts: @|lex|::TokenStream, pos: u64, arm_limit: u64,
+        ast: @mutable |pir|::BodyAst, abuf: @mutable ArmBuf, fuel: u64
+    )
+    requires pos <= arm_limit, fuel > 0, abuf.count < 64 terminates? {
+        mutable psub: ParseBodyCursor = ParseBodyCursor { tok: pos, limit: arm_limit, ok: true, err_pos: 0 };
+        let pat_e: |pir|::ExprId = parse_expr_tokens(src, ts, @mutable psub, ast, fuel - 1);
+        transition psub.ok && ast.ok && psub.tok > pos && pat_e.raw > 0 {
+            true -> step_arm_body(src, ts, pat_e.raw, psub.tok, arm_limit, ast, abuf, fuel),
+            _ -> { abuf.ok = false; }
+        }
+    }
+
+    machine step_arm_body(
+        src: @[u8], ts: @|lex|::TokenStream, pat_raw: u32, arrow_i: u64, arm_limit: u64,
+        ast: @mutable |pir|::BodyAst, abuf: @mutable ArmBuf, fuel: u64
+    )
+    requires fuel > 0, abuf.count < 64 terminates? {
+        transition ast.ok && arrow_i <= arm_limit && tok_kind(ts, arrow_i, arm_limit) == |lex|::TOK_ARROW {
+            true -> step_arm_rhs(src, ts, pat_raw, inc_tok(arrow_i), arm_limit, ast, abuf, fuel),
+            _ -> { abuf.ok = false; }
+        }
+    }
+
+    machine step_arm_rhs(
+        src: @[u8], ts: @|lex|::TokenStream, pat_raw: u32, body_s: u64, arm_limit: u64,
+        ast: @mutable |pir|::BodyAst, abuf: @mutable ArmBuf, fuel: u64
+    )
+    requires fuel > 0, abuf.count < 64 terminates? {
+        mutable bsub: ParseBodyCursor = ParseBodyCursor { tok: body_s, limit: arm_limit, ok: true, err_pos: 0 };
+        let body_e: |pir|::ExprId = parse_expr_tokens(src, ts, @mutable bsub, ast, fuel - 1);
+        transition bsub.ok && ast.ok && bsub.tok > body_s && body_e.raw > 0 {
+            true -> step_arm_next(src, ts, pat_raw, body_e.raw, bsub.tok, arm_limit, ast, abuf, fuel),
+            _ -> { abuf.ok = false; }
+        }
+    }
+
+    machine step_arm_next(
+        src: @[u8], ts: @|lex|::TokenStream, pat_raw: u32, body_raw: u32, next_tok: u64, arm_limit: u64,
+        ast: @mutable |pir|::BodyAst, abuf: @mutable ArmBuf, fuel: u64
+    )
+    requires fuel > 0, abuf.count < 64 terminates? {
+        let c: u64 = abuf.count;
+        abuf.pats[c] = pat_raw;
+        abuf.bodies[c] = body_raw;
+        abuf.count = c + 1;
+        transition next_tok > arm_limit {
+            true -> {},
+            _ -> step_arm_comma(src, ts, next_tok, arm_limit, ast, abuf, fuel)
+        }
+    }
+
+    machine step_arm_comma(
+        src: @[u8], ts: @|lex|::TokenStream, next_tok: u64, arm_limit: u64,
+        ast: @mutable |pir|::BodyAst, abuf: @mutable ArmBuf, fuel: u64
+    )
+    requires fuel > 0 terminates? {
+        transition tok_kind(ts, next_tok, arm_limit) == |lex|::TOK_COMMA {
+            true -> walk_arms(src, ts, inc_tok(next_tok), arm_limit, ast, abuf, fuel - 1),
+            _ -> { abuf.ok = false; }
+        }
+    }
+
+    machine flush_arms(ast: @mutable |pir|::BodyAst, abuf: @ArmBuf, idx: u64) terminates? {
+        transition idx < abuf.count && idx < 64 {
+            true -> {
+                let _e0: u32 = |pir|::body_ast_push_extra(ast, abuf.pats[idx]);
+                let _e1: u32 = |pir|::body_ast_push_extra(ast, abuf.bodies[idx]);
+                flush_arms(ast, abuf, idx + 1)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine parse_struct_lit_fields(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    f_s: u64,
+    f_limit: u64,
+    ast: @mutable |pir|::BodyAst,
+    fuel: u64
+) -> ArmListRes terminates? {
+    mutable fbuf: StructFieldBuf;
+    fbuf.count = 0;
+    fbuf.ok = true;
+    walk_fields(src, ts, f_s, f_limit, ast, @mutable fbuf, fuel);
+    transition fbuf.ok && ast.ok && fbuf.count <= 64 {
+        true -> {
+            let ex_s: u32 = ast.extra_count;
+            flush_fields(ast, @fbuf, 0);
+            ArmListRes { ok: ast.ok, ex_start: ex_s, extra_len: clamp_u32(fbuf.count * 3) }
+        },
+        _ -> {
+            ast.ok = false;
+            ArmListRes { ok: false, ex_start: 0, extra_len: 0 }
+        }
+    }
+
+    machine walk_fields(
+        src: @[u8], ts: @|lex|::TokenStream, pos: u64, f_limit: u64,
+        ast: @mutable |pir|::BodyAst, fbuf: @mutable StructFieldBuf, fuel: u64
+    ) terminates? {
+        transition pos <= f_limit && fbuf.ok && ast.ok {
+            true -> walk_fields_chk(src, ts, pos, f_limit, ast, fbuf, fuel),
+            _ -> {}
+        }
+    }
+
+    machine walk_fields_chk(
+        src: @[u8], ts: @|lex|::TokenStream, pos: u64, f_limit: u64,
+        ast: @mutable |pir|::BodyAst, fbuf: @mutable StructFieldBuf, fuel: u64
+    )
+    requires pos <= f_limit terminates? {
+        transition fuel > 0 && fbuf.count < 64 {
+            true -> step_field(src, ts, pos, f_limit, ast, fbuf, fuel),
+            _ -> { fbuf.ok = false; }
+        }
+    }
+
+    machine step_field(
+        src: @[u8], ts: @|lex|::TokenStream, pos: u64, f_limit: u64,
+        ast: @mutable |pir|::BodyAst, fbuf: @mutable StructFieldBuf, fuel: u64
+    )
+    requires pos <= f_limit, fuel > 0, fbuf.count < 64 terminates? {
+        let fk: u16 = tok_kind(ts, pos, f_limit);
+        let ck: u16 = tok_kind(ts, inc_tok(pos), f_limit);
+        let f_sp: |pir|::ByteSpan = tok_span(ts, pos, f_limit);
+        transition |ts_rep|::ts_is_name_tok(fk) && ck == |lex|::TOK_COLON {
+            true -> step_field_val(src, ts, add_tok(pos, 2), f_limit, ast, fbuf, f_sp, fuel),
+            _ -> { fbuf.ok = false; }
+        }
+    }
+
+    machine step_field_val(
+        src: @[u8], ts: @|lex|::TokenStream, vs: u64, f_limit: u64,
+        ast: @mutable |pir|::BodyAst, fbuf: @mutable StructFieldBuf, f_sp: |pir|::ByteSpan, fuel: u64
+    )
+    requires fuel > 0, fbuf.count < 64 terminates? {
+        mutable vsub: ParseBodyCursor = ParseBodyCursor { tok: vs, limit: f_limit, ok: true, err_pos: 0 };
+        let val_e: |pir|::ExprId = parse_expr_tokens(src, ts, @mutable vsub, ast, fuel - 1);
+        transition vsub.ok && ast.ok && vsub.tok > vs && val_e.raw > 0 {
+            true -> step_field_next(src, ts, vsub.tok, f_limit, ast, fbuf, f_sp, val_e.raw, fuel),
+            _ -> { fbuf.ok = false; }
+        }
+    }
+
+    machine step_field_next(
+        src: @[u8], ts: @|lex|::TokenStream, next_tok: u64, f_limit: u64,
+        ast: @mutable |pir|::BodyAst, fbuf: @mutable StructFieldBuf, f_sp: |pir|::ByteSpan, val_raw: u32, fuel: u64
+    )
+    requires fuel > 0, fbuf.count < 64 terminates? {
+        let c: u64 = fbuf.count;
+        fbuf.n_s[c] = f_sp.start_byte;
+        fbuf.n_l[c] = f_sp.len;
+        fbuf.vals[c] = val_raw;
+        fbuf.count = c + 1;
+        transition next_tok > f_limit {
+            true -> {},
+            _ -> step_field_comma(src, ts, next_tok, f_limit, ast, fbuf, fuel)
+        }
+    }
+
+    machine step_field_comma(
+        src: @[u8], ts: @|lex|::TokenStream, next_tok: u64, f_limit: u64,
+        ast: @mutable |pir|::BodyAst, fbuf: @mutable StructFieldBuf, fuel: u64
+    )
+    requires fuel > 0 terminates? {
+        transition tok_kind(ts, next_tok, f_limit) == |lex|::TOK_COMMA {
+            true -> walk_fields(src, ts, inc_tok(next_tok), f_limit, ast, fbuf, fuel - 1),
+            _ -> { fbuf.ok = false; }
+        }
+    }
+
+    machine flush_fields(ast: @mutable |pir|::BodyAst, fbuf: @StructFieldBuf, idx: u64) terminates? {
+        transition idx < fbuf.count && idx < 64 {
+            true -> {
+                let _e0: u32 = |pir|::body_ast_push_extra(ast, fbuf.n_s[idx]);
+                let _e1: u32 = |pir|::body_ast_push_extra(ast, fbuf.n_l[idx]);
+                let _e2: u32 = |pir|::body_ast_push_extra(ast, fbuf.vals[idx]);
+                flush_fields(ast, fbuf, idx + 1)
+            },
+            _ -> {}
+        }
     }
 }
 
@@ -1043,7 +1904,11 @@ public machine parse_stmt_tokens(
 ) -> |pir|::StmtId terminates? {
     transition cur.ok && ast.ok && cur.tok <= cur.limit && fuel > 0 {
         true -> dispatch_stmt(src, ts, cur, ast, fuel),
-        _ -> |pir|::stmt_id_none()
+        _ -> {
+            cur.ok = false;
+            ast.ok = false;
+            |pir|::stmt_id_none()
+        }
     }
 
     machine dispatch_stmt(
@@ -1065,6 +1930,13 @@ public machine parse_stmt_tokens(
         }
     }
 
+    machine fail_stmt(cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst, pos: u32) -> |pir|::StmtId terminates? {
+        cur.ok = false;
+        cur.err_pos = pos;
+        ast.ok = false;
+        |pir|::stmt_id_none()
+    }
+
     machine parse_let_stmt(
         src: @[u8],
         ts: @|lex|::TokenStream,
@@ -1082,56 +1954,93 @@ public machine parse_stmt_tokens(
             true -> inc_tok(i),
             _ -> match k1 == |lex|::TOK_MUTABLE { true -> add_tok(i, 2), _ -> inc_tok(i) }
         };
-        let nm_sp: |pir|::ByteSpan = tok_span(ts, name_i, cur.limit);
-        let after_name: u64 = inc_tok(name_i);
-        let has_colon: bool = tok_kind(ts, after_name, cur.limit) == |lex|::TOK_COLON;
-        let after_colon: u64 = inc_tok(after_name);
-        let ty_end: u64 = match has_colon {
-            true -> find_type_end_tok(ts, after_colon, cur.limit),
-            _ -> after_name
-        };
-        let ty_id: |pir|::TypeSyntaxId = match has_colon {
-            true -> parse_type_syntax_tokens(src, ts, after_colon, ty_end, ast),
-            _ -> |pir|::type_syntax_id_none()
-        };
+        let nm_k: u16 = tok_kind(ts, name_i, cur.limit);
+        transition |ts_rep|::ts_is_name_tok(nm_k) {
+            true -> {
+                let nm_sp: |pir|::ByteSpan = tok_span(ts, name_i, cur.limit);
+                let after_name: u64 = inc_tok(name_i);
+                let has_colon: bool = tok_kind(ts, after_name, cur.limit) == |lex|::TOK_COLON;
+                let after_colon: u64 = inc_tok(after_name);
+                let ty_end: u64 = match has_colon {
+                    true -> find_type_end_tok(ts, after_colon, cur.limit),
+                    _ -> after_name
+                };
+                let ty_id: |pir|::TypeSyntaxId = match has_colon {
+                    true -> parse_type_syntax_tokens(src, ts, after_colon, ty_end, ast),
+                    _ -> |pir|::type_syntax_id_none()
+                };
+                let ty_ok: bool = !has_colon || (ast.ok && ty_end > after_colon && ty_id.raw > 0);
+                let_after_ty(src, ts, cur, ast, sp, nm_sp, mut2, ty_id, ty_end, ty_ok, fuel)
+            },
+            _ -> fail_stmt(cur, ast, sp.start_byte)
+        }
+    }
+
+    machine let_after_ty(
+        src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+        sp: |pir|::ByteSpan, nm_sp: |pir|::ByteSpan, mut2: bool, ty_id: |pir|::TypeSyntaxId,
+        ty_end: u64, ty_ok: bool, fuel: u64
+    ) -> |pir|::StmtId
+    requires fuel > 0 terminates? {
+        transition ty_ok {
+            true -> let_after_init(src, ts, cur, ast, sp, nm_sp, mut2, ty_id, ty_end, fuel),
+            _ -> fail_stmt(cur, ast, sp.start_byte)
+        }
+    }
+
+    machine let_after_init(
+        src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+        sp: |pir|::ByteSpan, nm_sp: |pir|::ByteSpan, mut2: bool, ty_id: |pir|::TypeSyntaxId,
+        ty_end: u64, fuel: u64
+    ) -> |pir|::StmtId
+    requires fuel > 0 terminates? {
         let has_eq: bool = tok_kind(ts, ty_end, cur.limit) == |lex|::TOK_EQ;
         cur.tok = match has_eq { true -> inc_tok(ty_end), _ -> ty_end };
         let init_e: |pir|::ExprId = match has_eq {
             true -> parse_expr_tokens(src, ts, cur, ast, fuel - 1),
             _ -> |pir|::expr_id_none()
         };
-        match tok_kind(ts, cur.tok, cur.limit) == |lex|::TOK_SEMI {
-            true -> { cur.tok = inc_tok(cur.tok); },
-            _ -> {}
-        };
-        let ex_s: u32 = ast.extra_count;
-        let _e0: u32 = |pir|::body_ast_push_extra(ast, nm_sp.start_byte);
-        let _e1: u32 = |pir|::body_ast_push_extra(ast, nm_sp.len);
-        let fl: u16 = match mut2 { true -> 1, _ -> 0 };
-        |pir|::body_ast_push_stmt(ast, |pir|::AstStmtNode {
-            kind: STMT_LET, flags: fl, a: ty_id.raw, b: init_e.raw, extra_start: ex_s, extra_len: 2
-        }, sp)
+        let init_ok: bool = !has_eq || (cur.ok && ast.ok && init_e.raw > 0);
+        transition init_ok && tok_kind(ts, cur.tok, cur.limit) == |lex|::TOK_SEMI {
+            true -> {
+                cur.tok = inc_tok(cur.tok);
+                let ex_s: u32 = ast.extra_count;
+                let _e0: u32 = |pir|::body_ast_push_extra(ast, nm_sp.start_byte);
+                let _e1: u32 = |pir|::body_ast_push_extra(ast, nm_sp.len);
+                let fl: u16 = match mut2 { true -> 1, _ -> 0 };
+                |pir|::body_ast_push_stmt(ast, |pir|::AstStmtNode {
+                    kind: STMT_LET, flags: fl, a: ty_id.raw, b: init_e.raw, extra_start: ex_s, extra_len: 2
+                }, sp)
+            },
+            _ -> fail_stmt(cur, ast, sp.start_byte)
+        }
     }
 
     machine parse_nested_machine_stmt(ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst) -> |pir|::StmtId terminates? {
         let i: u64 = cur.tok;
-        let lim1: u64 = inc_tok(cur.limit);
-        let nm_sp: |pir|::ByteSpan = tok_span(ts, inc_tok(i), cur.limit);
+        let nm_i: u64 = inc_tok(i);
+        let nm_sp: |pir|::ByteSpan = tok_span(ts, nm_i, cur.limit);
+        let nm_k: u16 = tok_kind(ts, nm_i, cur.limit);
         let b_open: u64 = seek_lbrace(ts, add_tok(i, 2), cur.limit);
-        let b_after: u64 = match b_open <= cur.limit {
-            true -> skip_matching_delims(ts, b_open, cur.limit, |lex|::TOK_LBRACE, |lex|::TOK_RBRACE),
-            _ -> lim1
+        let b_close: u64 = match b_open <= cur.limit {
+            true -> find_matching_close(ts, b_open, cur.limit, |lex|::TOK_LBRACE, |lex|::TOK_RBRACE),
+            _ -> inc_tok(cur.limit)
         };
-        let b_s: u64 = tok_start(ts, b_open, cur.limit);
-        let b_e: u64 = match b_after > 0 { true -> tok_end(ts, b_after - 1, cur.limit), _ -> b_s };
-        let b_len: u64 = match b_e >= b_s { true -> b_e - b_s, _ -> 0 };
-        cur.tok = b_after;
-        let ex_s: u32 = ast.extra_count;
-        let _e0: u32 = |pir|::body_ast_push_extra(ast, nm_sp.start_byte);
-        let _e1: u32 = |pir|::body_ast_push_extra(ast, nm_sp.len);
-        |pir|::body_ast_push_stmt(ast, |pir|::AstStmtNode {
-            kind: STMT_NESTED_MACHINE, flags: 0, a: clamp_u32(b_s), b: clamp_u32(b_len), extra_start: ex_s, extra_len: 2
-        }, span_between(tok_start(ts, i, cur.limit), b_e))
+        transition |ts_rep|::ts_is_name_tok(nm_k) && b_open <= cur.limit && b_close > b_open && b_close <= cur.limit {
+            true -> {
+                let b_s: u64 = tok_start(ts, b_open, cur.limit);
+                let b_e: u64 = tok_end(ts, b_close, cur.limit);
+                let b_len: u64 = match b_e >= b_s { true -> b_e - b_s, _ -> 0 };
+                cur.tok = inc_tok(b_close);
+                let ex_s: u32 = ast.extra_count;
+                let _e0: u32 = |pir|::body_ast_push_extra(ast, nm_sp.start_byte);
+                let _e1: u32 = |pir|::body_ast_push_extra(ast, nm_sp.len);
+                |pir|::body_ast_push_stmt(ast, |pir|::AstStmtNode {
+                    kind: STMT_NESTED_MACHINE, flags: 0, a: clamp_u32(b_s), b: clamp_u32(b_len), extra_start: ex_s, extra_len: 2
+                }, span_between(tok_start(ts, i, cur.limit), b_e))
+            },
+            _ -> fail_stmt(cur, ast, nm_sp.start_byte)
+        }
 
         machine seek_lbrace(ts: @|lex|::TokenStream, k: u64, limit: u64) -> u64 terminates? {
             transition k <= limit && k < |lex|::TOK_CAP {
@@ -1158,21 +2067,39 @@ public machine parse_stmt_tokens(
             true -> parse_expr_tokens(src, ts, cur, ast, fuel - 1),
             _ -> |pir|::expr_id_none()
         };
+        let scrut_ok: bool = !has_scrut || (cur.ok && scrut.raw > 0);
         let lbr: u64 = cur.tok;
-        let lim1: u64 = inc_tok(cur.limit);
-        let rbr_after: u64 = match tok_kind(ts, lbr, cur.limit) == |lex|::TOK_LBRACE {
-            true -> skip_matching_delims(ts, lbr, cur.limit, |lex|::TOK_LBRACE, |lex|::TOK_RBRACE),
-            _ -> lim1
+        let close_i: u64 = match tok_kind(ts, lbr, cur.limit) == |lex|::TOK_LBRACE {
+            true -> find_matching_close(ts, lbr, cur.limit, |lex|::TOK_LBRACE, |lex|::TOK_RBRACE),
+            _ -> inc_tok(cur.limit)
         };
-        cur.tok = rbr_after;
-        match tok_kind(ts, cur.tok, cur.limit) == |lex|::TOK_SEMI {
-            true -> { cur.tok = inc_tok(cur.tok); },
-            _ -> {}
-        };
-        let sk: u16 = match kw == |lex|::TOK_MATCH { true -> STMT_MATCH, _ -> STMT_TRANSITION };
-        |pir|::body_ast_push_stmt(ast, |pir|::AstStmtNode {
-            kind: sk, flags: 0, a: scrut.raw, b: 0, extra_start: 0, extra_len: 0
-        }, sp)
+        transition scrut_ok && ast.ok && close_i > lbr && close_i <= cur.limit {
+            true -> ctrl_arms(src, ts, cur, ast, kw, sp, scrut, lbr, close_i, fuel),
+            _ -> fail_stmt(cur, ast, sp.start_byte)
+        }
+        machine ctrl_arms(
+            src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            kw: u16, sp: |pir|::ByteSpan, scrut: |pir|::ExprId, lbr: u64, close_i: u64, fuel: u64
+        ) -> |pir|::StmtId
+        requires close_i > lbr, fuel > 0 terminates? {
+            let inner_s: u64 = inc_tok(lbr);
+            let inner_e: u64 = close_i - 1;
+            let ares: ArmListRes = parse_arm_list(src, ts, inner_s, inner_e, ast, fuel - 1);
+            cur.tok = inc_tok(close_i);
+            match tok_kind(ts, cur.tok, cur.limit) == |lex|::TOK_SEMI {
+                true -> { cur.tok = inc_tok(cur.tok); },
+                _ -> {}
+            };
+            transition ares.ok && ast.ok {
+                true -> {
+                    let sk: u16 = match kw == |lex|::TOK_MATCH { true -> STMT_MATCH, _ -> STMT_TRANSITION };
+                    |pir|::body_ast_push_stmt(ast, |pir|::AstStmtNode {
+                        kind: sk, flags: 0, a: scrut.raw, b: 0, extra_start: ares.ex_start, extra_len: ares.extra_len
+                    }, sp)
+                },
+                _ -> fail_stmt(cur, ast, sp.start_byte)
+            }
+        }
     }
 
     machine parse_expr_or_assign_stmt(
@@ -1186,26 +2113,53 @@ public machine parse_stmt_tokens(
         let s_tok: u64 = cur.tok;
         let sp: |pir|::ByteSpan = tok_span(ts, s_tok, cur.limit);
         let lhs: |pir|::ExprId = parse_expr_tokens(src, ts, cur, ast, fuel - 1);
-        let k_after: u16 = tok_kind(ts, cur.tok, cur.limit);
-        transition k_after == |lex|::TOK_EQ {
-            true -> {
-                cur.tok = inc_tok(cur.tok);
-                let rhs: |pir|::ExprId = parse_expr_tokens(src, ts, cur, ast, fuel - 1);
-                match tok_kind(ts, cur.tok, cur.limit) == |lex|::TOK_SEMI {
-                    true -> { cur.tok = inc_tok(cur.tok); },
-                    _ -> {}
-                };
-                |pir|::body_ast_push_stmt(ast, |pir|::AstStmtNode {
-                    kind: STMT_ASSIGN, flags: 0, a: lhs.raw, b: rhs.raw, extra_start: 0, extra_len: 0
-                }, sp)
-            },
-            _ -> {
-                let has_semi: bool = k_after == |lex|::TOK_SEMI;
-                match has_semi { true -> { cur.tok = inc_tok(cur.tok); }, _ -> {} };
-                let fl: u16 = match has_semi { true -> 1, _ -> 0 };
-                |pir|::body_ast_push_stmt(ast, |pir|::AstStmtNode {
-                    kind: STMT_EXPR, flags: fl, a: lhs.raw, b: 0, extra_start: 0, extra_len: 0
-                }, sp)
+        transition cur.ok && ast.ok && cur.tok > s_tok && lhs.raw > 0 {
+            true -> after_lhs(src, ts, cur, ast, sp, lhs, fuel),
+            _ -> fail_stmt(cur, ast, sp.start_byte)
+        }
+        machine after_lhs(
+            src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            sp: |pir|::ByteSpan, lhs: |pir|::ExprId, fuel: u64
+        ) -> |pir|::StmtId
+        requires fuel > 0 terminates? {
+            let k_after: u16 = tok_kind(ts, cur.tok, cur.limit);
+            transition k_after == |lex|::TOK_EQ {
+                true -> do_assign_rhs(src, ts, cur, ast, sp, lhs, fuel),
+                _ -> do_expr_tail(ts, cur, ast, sp, lhs, k_after)
+            }
+        }
+        machine do_assign_rhs(
+            src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            sp: |pir|::ByteSpan, lhs: |pir|::ExprId, fuel: u64
+        ) -> |pir|::StmtId
+        requires fuel > 0 terminates? {
+            cur.tok = inc_tok(cur.tok);
+            let rhs: |pir|::ExprId = parse_expr_tokens(src, ts, cur, ast, fuel - 1);
+            transition cur.ok && ast.ok && rhs.raw > 0 && tok_kind(ts, cur.tok, cur.limit) == |lex|::TOK_SEMI {
+                true -> {
+                    cur.tok = inc_tok(cur.tok);
+                    |pir|::body_ast_push_stmt(ast, |pir|::AstStmtNode {
+                        kind: STMT_ASSIGN, flags: 0, a: lhs.raw, b: rhs.raw, extra_start: 0, extra_len: 0
+                    }, sp)
+                },
+                _ -> fail_stmt(cur, ast, sp.start_byte)
+            }
+        }
+        machine do_expr_tail(
+            ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+            sp: |pir|::ByteSpan, lhs: |pir|::ExprId, k_after: u16
+        ) -> |pir|::StmtId terminates? {
+            let has_semi: bool = k_after == |lex|::TOK_SEMI;
+            let at_end: bool = cur.tok > cur.limit;
+            transition has_semi || at_end {
+                true -> {
+                    match has_semi { true -> { cur.tok = inc_tok(cur.tok); }, _ -> {} };
+                    let fl: u16 = match has_semi { true -> 1, _ -> 0 };
+                    |pir|::body_ast_push_stmt(ast, |pir|::AstStmtNode {
+                        kind: STMT_EXPR, flags: fl, a: lhs.raw, b: 0, extra_start: 0, extra_len: 0
+                    }, sp)
+                },
+                _ -> fail_stmt(cur, ast, sp.start_byte)
             }
         }
     }
@@ -1219,24 +2173,47 @@ public machine parse_block_stmt(
     fuel: u64
 ) -> |pir|::StmtId terminates? {
     let i: u64 = cur.tok;
-    let lim1: u64 = inc_tok(cur.limit);
-    let i1: u64 = inc_tok(i);
     let sp: |pir|::ByteSpan = tok_span(ts, i, cur.limit);
-    let end_i: u64 = match tok_kind(ts, i, cur.limit) == |lex|::TOK_LBRACE {
-        true -> skip_matching_delims(ts, i, cur.limit, |lex|::TOK_LBRACE, |lex|::TOK_RBRACE),
-        _ -> lim1
+    let close_i: u64 = match tok_kind(ts, i, cur.limit) == |lex|::TOK_LBRACE {
+        true -> find_matching_close(ts, i, cur.limit, |lex|::TOK_LBRACE, |lex|::TOK_RBRACE),
+        _ -> inc_tok(cur.limit)
     };
-    let inner_end: u64 = match end_i >= 2 && end_i > i1 { true -> end_i - 2, _ -> i };
-    mutable sbuf: StmtBuf;
-    sbuf.count = 0;
-    mutable inner_cur: ParseBodyCursor = ParseBodyCursor { tok: i1, limit: inner_end, ok: true, err_pos: 0 };
-    collect_stmts(src, ts, @mutable inner_cur, ast, @mutable sbuf, fuel);
-    cur.tok = match end_i <= lim1 { true -> end_i, _ -> lim1 };
-    let ex_s: u32 = ast.extra_count;
-    push_stmt_buf(ast, @sbuf, 0);
-    |pir|::body_ast_push_stmt(ast, |pir|::AstStmtNode {
-        kind: STMT_BLOCK, flags: 0, a: 0, b: 0, extra_start: ex_s, extra_len: clamp_u32(sbuf.count)
-    }, sp)
+    transition close_i > i && close_i <= cur.limit {
+        true -> do_block(src, ts, cur, ast, sp, i, close_i, fuel),
+        _ -> {
+            cur.ok = false;
+            ast.ok = false;
+            |pir|::stmt_id_none()
+        }
+    }
+
+    machine do_block(
+        src: @[u8], ts: @|lex|::TokenStream, cur: @mutable ParseBodyCursor, ast: @mutable |pir|::BodyAst,
+        sp: |pir|::ByteSpan, i: u64, close_i: u64, fuel: u64
+    ) -> |pir|::StmtId
+    requires close_i > i terminates? {
+        let i1: u64 = inc_tok(i);
+        let inner_end: u64 = close_i - 1;
+        mutable sbuf: StmtBuf;
+        sbuf.count = 0;
+        mutable inner_cur: ParseBodyCursor = ParseBodyCursor { tok: i1, limit: inner_end, ok: true, err_pos: 0 };
+        collect_stmts(src, ts, @mutable inner_cur, ast, @mutable sbuf, fuel);
+        cur.tok = inc_tok(close_i);
+        transition inner_cur.ok && ast.ok {
+            true -> {
+                let ex_s: u32 = ast.extra_count;
+                push_stmt_buf(ast, @sbuf, 0);
+                |pir|::body_ast_push_stmt(ast, |pir|::AstStmtNode {
+                    kind: STMT_BLOCK, flags: 0, a: 0, b: 0, extra_start: ex_s, extra_len: clamp_u32(sbuf.count)
+                }, sp)
+            },
+            _ -> {
+                cur.ok = false;
+                ast.ok = false;
+                |pir|::stmt_id_none()
+            }
+        }
+    }
 
     machine collect_stmts(
         src: @[u8],
@@ -1246,9 +2223,14 @@ public machine parse_block_stmt(
         sbuf: @mutable StmtBuf,
         fuel: u64
     ) terminates? {
-        transition icur.tok <= icur.limit && icur.ok && ast.ok && fuel > 0 && sbuf.count < 256 {
-            true -> step(src, ts, icur, ast, sbuf, fuel),
-            _ -> {}
+        transition {
+            !icur.ok || !ast.ok -> {},
+            icur.tok > icur.limit -> {},
+            fuel > 0 && sbuf.count < 256 -> step(src, ts, icur, ast, sbuf, fuel),
+            _ -> {
+                icur.ok = false;
+                ast.ok = false;
+            }
         }
     }
 
@@ -1264,14 +2246,16 @@ public machine parse_block_stmt(
         let before: u64 = icur.tok;
         let sid: |pir|::StmtId = parse_stmt_tokens(src, ts, icur, ast, fuel - 1);
         let sc: u64 = sbuf.count;
-        match sid.raw > 0 && sc < 256 {
-            true -> { sbuf.stmts[sc] = sid.raw; sbuf.count = sc + 1; },
-            _ -> {}
-        };
-        let progressed: bool = icur.tok > before;
-        transition progressed {
-            true -> collect_stmts(src, ts, icur, ast, sbuf, fuel - 1),
-            _ -> {}
+        transition icur.ok && ast.ok && sid.raw > 0 && icur.tok > before && sc < 256 {
+            true -> {
+                sbuf.stmts[sc] = sid.raw;
+                sbuf.count = sc + 1;
+                collect_stmts(src, ts, icur, ast, sbuf, fuel - 1)
+            },
+            _ -> {
+                icur.ok = false;
+                ast.ok = false;
+            }
         }
     }
 
@@ -1326,9 +2310,13 @@ public machine parse_machine_body(
         let b_s: u64 = d.body_start;
         let b_l: u64 = d.body_len;
         |pir|::body_ast_reset(ast, |pir|::decl_id_of(clamp_u32(decl_id)), |pir|::file_id_of(d.file_id));
-        transition b_l > 0 && b_s <= src.length && b_l <= src.length - b_s {
-            true -> lex_and_parse(src, decl_id, d.file_id as u64, b_s, b_s + b_l, ts, ast),
-            _ -> true
+        transition {
+            b_l == 0 -> true,
+            b_s <= src.length && b_l <= src.length - b_s -> lex_and_parse(src, decl_id, d.file_id as u64, b_s, b_s + b_l, ts, ast),
+            _ -> {
+                ast.ok = false;
+                false
+            }
         }
     }
 

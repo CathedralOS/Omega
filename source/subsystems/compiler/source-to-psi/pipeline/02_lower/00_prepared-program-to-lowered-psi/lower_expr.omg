@@ -2007,7 +2007,7 @@ requires i < 4092 terminates? {
     requires fi.member_slot < 512 terminates? {
         let tid: u64 = prog.members[fi.member_slot].type_id as u64;
         let end_i: u64 = match tid > 0 && tid < |arena|::MAX_TYPES {
-            true -> fill_arr_f(src, prog, mono, ts, cur_i, pid, fi.leaf_slot, fi.byte_off, tid, f_pos, base, ir),
+            true -> fill_arr_f(src, prog, mono, ts, cur_i, pid, fi.leaf_slot, fi.byte_off, fi.member_slot, tid, f_pos, base, ir),
             _ -> 0
         };
         let next_i: u64 = match end_i > 0 && end_i < |lex|::TOK_LAST && |lres|::tok_kind(ts, end_i) == |lex|::TOK_COMMA {
@@ -2018,12 +2018,12 @@ requires i < 4092 terminates? {
             true -> walk_f(src, prog, mono, prov, ts, next_i, pid, did, ty, ck, pos, base, ir),
             _ -> |lres|::err_expr_d(ir, 134, pos)
         }
-        machine fill_arr_f(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |prep|::MonoTable, ts: @|lex|::TokenStream, cur_i: u64, pid: u64, leaf_slot: u64, byte_off: u64, tid: u64, f_pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64
+        machine fill_arr_f(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |prep|::MonoTable, ts: @|lex|::TokenStream, cur_i: u64, pid: u64, leaf_slot: u64, byte_off: u64, mslot: u64, tid: u64, f_pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64
         requires tid < |arena|::MAX_TYPES terminates? {
             let te: |arena|::TypeEntry = prog.types[tid];
             let stride: u64 = match te.array_len > 0 { true -> te.byte_size / te.array_len, _ -> 0 };
             let et_idx: u64 = te.elem_ty as u64;
-            let ety: u16 = match et_idx > 0 && et_idx < |arena|::MAX_TYPES { true -> |lres|::resolve_type_entry_to_fir(prog, et_idx), _ -> |fir|::TY_NONE };
+            let ety: u16 = |lres|::resolve_member_array_elem_fir(src, prog, mslot, 0, et_idx);
             transition te.kind == |arena|::TYK_ARRAY && ety != |fir|::TY_NONE && te.array_len > 0 && te.array_len <= 128 && stride > 0 && stride <= 65536 && byte_off <= 4194304 {
                 true -> walk_af(src, prog, mono, ts, cur_i, 0, te.array_len, stride, ety, pid, leaf_slot, byte_off, f_pos, base, ir),
                 _ -> 0
@@ -4790,19 +4790,17 @@ public machine resolve_field_path(src: @[u8], prog: @|arena|::ProgramArena, ts: 
         let tid: u64 = m.type_id as u64;
         let idx_p: |lex|::ParsedInt = |lex|::parse_int_span(src, |lres|::tok_abs_start(ts, cur + 1, base), |lres|::tok_len(ts, cur + 1));
         transition tid > 0 && tid < |arena|::MAX_TYPES && idx_p.ok {
-            true -> do_arr(src, prog, ts, start_i, cur, leaf_acc, off_acc, last_did, tid, idx_p.val, base),
+            true -> do_arr(src, prog, ts, start_i, cur, leaf_acc, off_acc, last_did, mslot, tid, idx_p.val, base),
             _ -> FieldPathResult { ok: false, next_tok: 0, leaf_slot: 0, byte_off: 0, type_id: |fir|::TY_NONE, owner_did: 0, member_slot: 0 }
         }
     }
-    machine do_arr(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, start_i: u64, cur: u64, leaf_acc: u64, off_acc: u64, last_did: u64, tid: u64, kval: u64, base: u64) -> FieldPathResult
+    machine do_arr(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, start_i: u64, cur: u64, leaf_acc: u64, off_acc: u64, last_did: u64, mslot: u64, tid: u64, kval: u64, base: u64) -> FieldPathResult
     requires cur < 4092, tid < |arena|::MAX_TYPES terminates? {
         let te: |arena|::TypeEntry = prog.types[tid];
         let stride: u64 = match te.array_len > 0 { true -> te.byte_size / te.array_len, _ -> 0 };
         let et_idx: u64 = te.elem_ty as u64;
-        let resolved_ety: u16 = match et_idx > 0 && et_idx < |arena|::MAX_TYPES {
-            true -> |lres|::resolve_type_entry_to_fir(prog, et_idx),
-            _ -> |fir|::TY_NONE
-        };
+        let owner_fid: u64 = match last_did > 0 && last_did < |arena|::MAX_DECLS { true -> (prog.decls[last_did].file_id as u64), _ -> 0 };
+        let resolved_ety: u16 = |lres|::resolve_member_array_elem_fir(src, prog, mslot, owner_fid, et_idx);
         let ok_b: bool = te.kind == |arena|::TYK_ARRAY && resolved_ety != |fir|::TY_NONE && kval < te.array_len && kval <= 16777215 && stride <= 65536 && (kval <= 65536 || stride <= 256) && off_acc <= 10000000;
         transition ok_b {
             true -> walk(src, prog, ts, start_i, cur + 3, resolved_ety, leaf_acc, off_acc + kval * stride, last_did, 0, true, base),
@@ -4978,17 +4976,18 @@ requires i < 4093 terminates? {
     requires mslot < |arena|::MAX_MEMBERS terminates? {
         let tid: u64 = prog.members[mslot].type_id as u64;
         transition tid > 0 && tid < |arena|::MAX_TYPES {
-            true -> eval_dar(src, prog, ts, idx_i, pos, pid, arr_off, tid, expected_ty, base, ir),
+            true -> eval_dar(src, prog, ts, idx_i, pos, pid, arr_off, mslot, tid, expected_ty, base, ir),
             _ -> |lres|::err_expr_d(ir, 205, pos)
         }
     }
-    machine eval_dar(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, idx_i: u64, pos: u64, pid: u64, arr_off: u64, tid: u64, expected_ty: u16, base: u64, ir: @mutable |fir|::FlatIR) -> |lres|::ExprResult
+    machine eval_dar(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, idx_i: u64, pos: u64, pid: u64, arr_off: u64, mslot: u64, tid: u64, expected_ty: u16, base: u64, ir: @mutable |fir|::FlatIR) -> |lres|::ExprResult
     requires tid < |arena|::MAX_TYPES terminates? {
         let te: |arena|::TypeEntry = prog.types[tid];
         let raw_stride: u64 = match te.array_len > 0 { true -> te.byte_size / te.array_len, _ -> 0 };
         let et_idx: u64 = te.elem_ty as u64;
-        let ety: u16 = match et_idx > 0 && et_idx < |arena|::MAX_TYPES { true -> |lres|::resolve_type_entry_to_fir(prog, et_idx), _ -> |fir|::TY_NONE };
-        let edid: u64 = match |fir|::is_data_type(ety) { true -> |fir|::data_decl_id(ety), _ -> 0 };
+        let ety: u16 = |lres|::resolve_member_array_elem_fir(src, prog, mslot, 0, et_idx);
+        let base_ety: u16 = |fir|::strip_domains(prog, ety);
+        let edid: u64 = match |fir|::is_data_type(base_ety) { true -> |fir|::data_decl_id(base_ety), _ -> 0 };
         let stride: u64 = match raw_stride > 0 {
             true -> raw_stride,
             _ -> match edid > 0 && edid < 512 { true -> prog.decls[edid].byte_size, _ -> 0 }
@@ -5012,7 +5011,7 @@ requires i < 4093 terminates? {
     }
     machine check_sub_dar(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, idx_v: u64, after_rb: u64, pos: u64, pid: u64, arr_off: u64, stride: u64, arr_len: u64, ety: u16, expected_ty: u16, base: u64, ir: @mutable |fir|::FlatIR) -> |lres|::ExprResult
     requires stride <= 1048575, arr_len <= 16777215 terminates? {
-        let has_dot: bool = after_rb < 4093 && |fir|::is_data_type(ety) && |lres|::tok_kind(ts, after_rb) == |lex|::TOK_DOT && |lres|::tok_kind(ts, after_rb + 1) == |lex|::TOK_IDENT;
+        let has_dot: bool = after_rb < 4093 && |fir|::is_data_type(|fir|::strip_domains(prog, ety)) && |lres|::tok_kind(ts, after_rb) == |lex|::TOK_DOT && |lres|::tok_kind(ts, after_rb + 1) == |lex|::TOK_IDENT;
         transition has_dot {
             true -> do_sub_dar(src, prog, ts, idx_v, after_rb, pos, pid, arr_off, stride, arr_len, ety, expected_ty, base, ir),
             _ -> |lres|::emit_array_field_read(after_rb, pos, pid, idx_v, arr_off, stride, arr_len, ety, expected_ty, ir)
@@ -5218,24 +5217,25 @@ public machine lower_idx_expr(src: @[u8], prog: @|arena|::ProgramArena, ts: @|le
     requires mslot < |arena|::MAX_MEMBERS terminates? {
         let tid: u64 = prog.members[mslot].type_id as u64;
         transition tid > 0 && tid < |arena|::MAX_TYPES {
-            true -> step_ifa(src, prog, ts, idx_i, pos, pid, arr_off, tid, base, ir),
+            true -> step_ifa(src, prog, ts, idx_i, pos, pid, arr_off, mslot, tid, base, ir),
             _ -> |lres|::err_expr_d(ir, 160, pos)
         }
     }
-    machine step_ifa(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, idx_i: u64, pos: u64, pid: u64, arr_off: u64, tid: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lres|::ExprResult
+    machine step_ifa(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, idx_i: u64, pos: u64, pid: u64, arr_off: u64, mslot: u64, tid: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lres|::ExprResult
     requires tid < |arena|::MAX_TYPES terminates? {
         let te: |arena|::TypeEntry = prog.types[tid];
         let stride: u64 = match te.array_len > 0 { true -> te.byte_size / te.array_len, _ -> 0 };
         let et_idx: u64 = te.elem_ty as u64;
-        let ety: u16 = match et_idx > 0 && et_idx < |arena|::MAX_TYPES { true -> |lres|::resolve_type_entry_to_fir(prog, et_idx), _ -> |fir|::TY_NONE };
-        let is_uint_e: bool = ety != |fir|::TY_BOOL && !|fir|::is_signed_type(ety) && |fir|::int_bit_width(ety) > 0;
+        let ety: u16 = |lres|::resolve_member_array_elem_fir(src, prog, mslot, 0, et_idx);
+        let base_ety: u16 = |fir|::strip_domains(prog, ety);
+        let is_uint_e: bool = base_ety != |fir|::TY_BOOL && !|fir|::is_signed_type(base_ety) && |fir|::int_bit_width(base_ety) > 0;
         let raw_idx: |lres|::ExprResult = |lres|::lower_leaf(src, ts, idx_i, base, match |lres|::tok_kind(ts, idx_i) == |lex|::TOK_INT { true -> |fir|::TY_U64, _ -> |fir|::TY_NONE }, ir);
         let idx_r: |lres|::ExprResult = |lres|::widen_index_to_u64(raw_idx, pos, ir);
         let cur_ic: u64 = ir.inst_count;
         let base_ok: bool = te.kind == |arena|::TYK_ARRAY && te.array_len > 0 && te.array_len <= 16777215
             && stride > 0 && stride <= 1048575 && arr_off <= 1048575
             && idx_r.val_id > 0 && idx_r.next_tok < 4094 && |lres|::tok_kind(ts, idx_r.next_tok) == |lex|::TOK_RBRACKET && cur_ic < 1023;
-        let is_sub_fld: bool = base_ok && |fir|::is_data_type(ety) && idx_r.next_tok < 4092
+        let is_sub_fld: bool = base_ok && |fir|::is_data_type(base_ety) && idx_r.next_tok < 4092
             && |lres|::tok_kind(ts, idx_r.next_tok + 1) == |lex|::TOK_DOT && is_field_name_tok(|lres|::tok_kind(ts, idx_r.next_tok + 2));
         transition {
             is_sub_fld && idx_r.next_tok < 4092 && cur_ic < 1023 && arr_off <= 1048575 && stride <= 1048575 && te.array_len <= 16777215 -> step_ifa_sub(src, prog, ts, idx_r.next_tok + 1, pos, cur_ic + 1, pid, idx_r.val_id, arr_off, stride, te.array_len, ety, base, ir),

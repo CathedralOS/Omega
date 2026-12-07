@@ -3176,12 +3176,17 @@ public machine recheck_checked_psi_prov(
         let post_ok: bool = check_machine_prov(prog, prov, ir, cs);
         let did: u64 = ir.decl_id;
         match post_ok {
-            true -> match did > 0 && did < 512 {
-                true -> {
-                    prog.effects.dirty = 1;
-                    prog.effects.derived_reaches[did] = prog.effects.derived_reaches[did] | cp.preopt_svc_mask;
-                },
-                _ -> {}
+            true -> {
+                cs.derived_reaches = cs.derived_reaches | cp.preopt_svc_mask;
+                cs.derived_crashes = cs.derived_crashes | cp.preopt_crash_mask;
+                match did > 0 && did < 512 {
+                    true -> {
+                        prog.effects.dirty = 1;
+                        prog.effects.derived_reaches[did] = prog.effects.derived_reaches[did] | cp.preopt_svc_mask;
+                        prog.effects.derived_crashes[did] = prog.effects.derived_crashes[did] | cp.preopt_crash_mask;
+                    },
+                    _ -> {}
+                };
             },
             _ -> { cs.err_kind = |cst|::CHK_OPT_DEFECT; }
         };

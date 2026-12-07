@@ -2662,8 +2662,8 @@ public machine prepare_body_specialization(
     out_prep: @mutable |pir|::BodyPrepared
 ) -> |prep|::PreparedProgram terminates? {
     |pir|::body_prepared_reset(out_prep, spec_id, ast.decl_id, ast.expr_count);
-    copy_spec_exprs(ast, syms, tys, out_prep, 1);
-    let _ok_c: bool = |prep_lay|::prepare_body_consts(src, prog, ast, subst, out_prep);
+    let ok_e: bool = copy_spec_exprs(ast, syms, tys, out_prep, 1);
+    let ok_c: bool = |prep_lay|::prepare_body_consts(src, prog, ast, subst, out_prep);
     let hdr: |pir|::SpecSliceHeader = |pir|::SpecSliceHeader {
         spec_id: spec_id,
         origin_decl: ast.decl_id,
@@ -2674,8 +2674,12 @@ public machine prepare_body_specialization(
         const_offset: 0,
         const_len: out_prep.const_count
     };
-    let _sid: |pir|::SpecId = |prep|::spec_ledger_push(ledger, hdr);
-    |prep|::prepared_program_from_mono(tp, prog, mono, prov, out_prep, ast.decl_id)
+    let sid: |pir|::SpecId = |prep|::spec_ledger_push(ledger, hdr);
+    let ok_all: bool = ok_e && ok_c && out_prep.ok && sid.raw > 0 && ledger.ok;
+    match !ok_all { true -> { out_prep.ok = false; }, _ -> {} };
+    mutable out_prog: |prep|::PreparedProgram = |prep|::prepared_program_from_mono(tp, prog, mono, prov, out_prep, ast.decl_id);
+    out_prog.ok = out_prog.ok && ok_all;
+    out_prog
 
     machine copy_spec_exprs(
         ast: @|pir|::BodyAst,
@@ -2683,10 +2687,10 @@ public machine prepare_body_specialization(
         tys: @|pir|::BodyTypes,
         out_prep: @mutable |pir|::BodyPrepared,
         idx: u32
-    ) terminates? {
+    ) -> bool terminates? {
         transition idx <= ast.expr_count && (idx as u64) < 1024 {
             true -> step_copy(ast, syms, tys, out_prep, idx),
-            _ -> {}
+            _ -> true
         }
     }
 
@@ -2696,12 +2700,15 @@ public machine prepare_body_specialization(
         tys: @|pir|::BodyTypes,
         out_prep: @mutable |pir|::BodyPrepared,
         idx: u32
-    )
+    ) -> bool
     requires (idx as u64) < 1024 terminates? {
         let eid: |pir|::ExprId = |pir|::expr_id_of(idx);
         let ty: |pir|::TypeId = |typed|::typed_expr_type(tys, eid);
         let sym: |pir|::SymbolId = |resolved|::resolved_expr_symbol(syms, eid);
-        let _ok: bool = |pir|::body_prepared_set_expr(out_prep, eid, ty, sym);
-        copy_spec_exprs(ast, syms, tys, out_prep, idx + 1);
+        let ok: bool = |pir|::body_prepared_set_expr(out_prep, eid, ty, sym);
+        transition ok {
+            true -> copy_spec_exprs(ast, syms, tys, out_prep, idx + 1),
+            _ -> false
+        }
     }
 }
