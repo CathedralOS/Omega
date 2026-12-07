@@ -430,11 +430,14 @@ impl SymbolTable {
         sources.same_checked_instance(left, right)
     }
 
-    // Installed core declarations and source-free builtin symbols are ambient.
+    // Installed core declarations and source-free builtin symbols are ambient,
+    // except bundled core files whose declarations require explicit `|alias|::`
+    // qualification (previously isolated by their subdirectory namespace before
+    // #9971 decoupled bundled core symbol identities from folder paths).
     // Loading a closed contract cohort grants its siblings local scope only.
     pub(super) fn is_ambient_toolchain_symbol(&self, symbol: SymbolHandle) -> bool {
         match self.symbol_source_origin(symbol) {
-            Some(SourceOrigin::Toolchain) => true,
+            Some(SourceOrigin::Toolchain) => !self.is_explicit_import_core_file(symbol),
             None => self.symbol_provenance_source_span(symbol).is_none(),
             Some(
                 SourceOrigin::User
@@ -442,6 +445,28 @@ impl SymbolTable {
                 | SourceOrigin::ToolchainLibrary,
             ) => false,
         }
+    }
+
+    fn is_explicit_import_core_file(&self, symbol: SymbolHandle) -> bool {
+        use language_core::bundled_files::BundledFile;
+        let Some(sources) = self.sources.as_deref() else {
+            return false;
+        };
+        let Some(source_span) = self.provenance_source_span(symbol) else {
+            return false;
+        };
+        matches!(
+            sources.bundled_core_file(source_span.source_id),
+            Some(
+                BundledFile::CoreAccess
+                    | BundledFile::CoreAtomic
+                    | BundledFile::CoreByteObservation
+                    | BundledFile::CoreIndexing
+                    | BundledFile::CoreInteger
+                    | BundledFile::CoreNumericPolicy
+                    | BundledFile::CoreReflect
+            )
+        )
     }
 
     /*
