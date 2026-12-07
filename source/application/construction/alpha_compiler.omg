@@ -1305,7 +1305,18 @@ machine compile_cast_step(st: @mutable CompilerState) terminates? {
     match st.tok_kind == TK_PLUS || st.tok_kind == TK_MINUS {
         true -> {
             next_tok(st);
-            next_tok(st);
+            match st.tok_kind == TK_PIPE {
+                true -> {
+                    next_tok(st);
+                    next_tok(st);
+                    expect(st, TK_PIPE);
+                    expect(st, TK_DCOLON);
+                    next_tok(st);
+                },
+                _ -> {
+                    next_tok(st);
+                }
+            };
         },
         _ -> {
             let is_u8: bool = tok_is2(st, 117, 56);
@@ -1962,7 +1973,7 @@ machine compile_stmt_dispatch(st: @mutable CompilerState) terminates? {
             blk_push(st, 1, p_else, 0);
         },
         _ -> {
-            match tok_is3(st, 108, 101, 116) {
+            match tok_is3(st, 108, 101, 116) || tok_is7(st, 109, 117, 116, 97, 98, 108, 101) {
                 true -> { compile_let(st); },
                 _ -> {
                     match tok_is10(st, 116, 114, 97, 110, 115, 105, 116, 105, 111, 110) {
