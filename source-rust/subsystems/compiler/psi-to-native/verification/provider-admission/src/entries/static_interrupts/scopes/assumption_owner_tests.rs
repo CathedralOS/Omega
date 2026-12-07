@@ -917,3 +917,217 @@ fn privilege_exit_is_admitted_post_publication_with_interrupt_control_and_reject
         "lgdt inside installed scope must remain rejected"
     );
 }
+
+#[test]
+fn software_interrupt_cr3_and_handler_privilege_exit_enforce_scope_rules() {
+    use super::{
+        ConfigurationLease, changes_configuration, require_authorized_handler_privilege_exit,
+        require_authorized_software_interrupt_targets,
+    };
+    use language_core::inline_assembly::{
+        AsmControlRegister, AsmPrivilegeExitKind, AsmSystemRegister,
+    };
+    use semantic_vocabulary::EdgeId;
+    use terminal_psi::{
+        BoundaryDeclarationRole, BoundaryMachineDeclaration, BoundaryMachineResult,
+        RegisterAccessEvent, RegisterOperation, ServiceDeclaration, Terminator,
+    };
+
+    // CR3 switching is allowed inside an installed scope; CR0, CR4, and RFLAGS writes remain blocked.
+    assert!(!changes_configuration(RegisterOperation::SystemWrite(
+        AsmSystemRegister::Control(AsmControlRegister::Cr3),
+    )));
+    for blocked in [
+        AsmSystemRegister::Control(AsmControlRegister::Cr0),
+        AsmSystemRegister::Control(AsmControlRegister::Cr4),
+        AsmSystemRegister::Rflags,
+    ] {
+        assert!(
+            changes_configuration(RegisterOperation::SystemWrite(blocked)),
+            "{blocked:?} write must remain blocked inside static interrupt scope"
+        );
+    }
+
+    // Architectural x86-64 error-code vectors match the hardware exception table.
+    for v in [8u32, 10, 11, 12, 13, 14, 17, 21, 29, 30] {
+        assert!(
+            bound_installations::x86_vector_has_error_code(v),
+            "vector {v}"
+        );
+    }
+    for v in [0u32, 6, 32, 33, 36, 48, 128, 129, 255] {
+        assert!(
+            !bound_installations::x86_vector_has_error_code(v),
+            "vector {v}"
+        );
+    }
+
+    let mut identities = terminal_psi::TerminalIdentityTable::default().into_builder();
+    let machine_control_name = identities.intern(
+        r"trait-application(declaration(nominal\(toolchain-owner\,path\(MachineControl\)\)),arguments(),lifetimes())",
+    );
+    let interrupt_control_name = identities.intern(
+        r"trait-application(declaration(nominal\(toolchain-owner\,path\(InterruptControl\)\)),arguments(),lifetimes())",
+    );
+    let installer_name = identities.intern("X86StaticInterruptScope::run");
+    let machine_control = ServiceId::new(1).unwrap();
+    let interrupt_control = ServiceId::new(2).unwrap();
+    let installer_boundary_id = BoundaryMachineId::new(1).unwrap();
+    let edge = EdgeId::new(1).unwrap();
+
+    let make_int_machine = |id: u64, vector: u8, services: Vec<ServiceId>| {
+        let mut m = machine(id, installer_boundary_id);
+        m.published_service_ceiling = services;
+        m.blocks[0].operations = vec![Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Unit,
+            OperationKind::RegisterAccess {
+                service: Some(machine_control),
+                event: RegisterAccessEvent::SoftwareInterrupt { vector },
+            },
+        )];
+        m
+    };
+
+    let make_exit_handler = |id: u64, services: Vec<ServiceId>| {
+        let mut m = machine(id, installer_boundary_id);
+        m.published_service_ceiling = services;
+        m.blocks[0].operations.clear();
+        m.blocks[0].terminator = Terminator::PrivilegeExit {
+            edge,
+            machine_control,
+            interrupt_control,
+            kind: AsmPrivilegeExitKind::InterruptReturnFullContext,
+            operands: Vec::new(),
+            restored_registers: None,
+        };
+        m
+    };
+
+    let work_ok = make_int_machine(1, 48, vec![machine_control, interrupt_control]);
+    let work_bad = make_int_machine(2, 49, vec![machine_control, interrupt_control]);
+    let handler_ok = make_exit_handler(3, vec![machine_control, interrupt_control]);
+    let handler_no_ic = make_exit_handler(4, vec![machine_control]);
+
+    let work_ok_id = work_ok.id;
+    let work_bad_id = work_bad.id;
+    let handler_ok_id = handler_ok.id;
+    let handler_no_ic_id = handler_no_ic.id;
+
+    let mut module = TerminalModule::declarations();
+    module.identities = identities.build();
+    module.interfaces.services.push(ServiceDeclaration {
+        id: machine_control,
+        identity: machine_control_name,
+        parents: Vec::new(),
+    });
+    module.interfaces.services.push(ServiceDeclaration {
+        id: interrupt_control,
+        identity: interrupt_control_name,
+        parents: Vec::new(),
+    });
+    module.machines = vec![work_ok, work_bad, handler_ok, handler_no_ic];
+
+    let closure_of = |id: MachineId| SynchronousCallClosure {
+        machines: vec![module.machine(id).unwrap()],
+        boundaries: Default::default(),
+    };
+
+    let ack_entries = vec![bound_installations::BoundAcknowledgementInterruptEntry {
+        application: 0,
+        gate_byte_offset: 48 * 16,
+        machine: handler_ok_id,
+        has_error_code: false,
+    }];
+
+    // Positive: `int 48` targeting installed acknowledgement entry 48 passes.
+    assert!(
+        require_authorized_software_interrupt_targets(&closure_of(work_ok_id), &ack_entries)
+            .is_ok(),
+        "int 48 targeting installed acknowledgement entry must pass"
+    );
+
+    // Negative: `int 49` targeting uninstalled vector rejects.
+    let err = require_authorized_software_interrupt_targets(&closure_of(work_bad_id), &ack_entries)
+        .expect_err("int 49 targeting uninstalled vector must reject");
+    assert!(
+        err.contains("vector 49")
+            && err.contains("does not target an installed acknowledgement handler"),
+        "{err}"
+    );
+
+    // Negative: `int 48` inside a masked handler or pre-publication validator rejects.
+    let mut lease = ConfigurationLease::new(machine_control);
+    assert!(
+        lease.require_masked(&closure_of(work_ok_id)).is_err(),
+        "SoftwareInterrupt inside a masked handler must reject"
+    );
+
+    let installer_with_ic = BoundaryMachineDeclaration {
+        id: installer_boundary_id,
+        identity: installer_name,
+        owner: NominalDeclarationIdentity::new(installer_name),
+        declaration: None,
+        numeric_intrinsic: None,
+        role: BoundaryDeclarationRole::Callable,
+        kind: semantic_vocabulary::BoundaryRequirementKind::Machine,
+        completion: semantic_vocabulary::BoundaryCompletion::NormalReturn,
+        unconditional_termination: false,
+        attachment: None,
+        parameter_order: Vec::new(),
+        scalar_parameters: Vec::new(),
+        crash_routes: Vec::new(),
+        structural_parameters: Vec::new(),
+        result: BoundaryMachineResult::Unit,
+        result_reference_regions: Vec::new(),
+        result_lifetimes: None,
+        requires: Vec::new(),
+        normal_qualifications: Vec::new(),
+        scalar_domain_requirements: Vec::new(),
+        membership_requires: Vec::new(),
+        membership_ensures: Vec::new(),
+        scalar_requires: Vec::new(),
+        scalar_ensures: Vec::new(),
+        reference_outputs: Vec::new(),
+        program_local_root_introductions: Vec::new(),
+        content_guarantees: Vec::new(),
+        service_reach_is_installation_bound: false,
+        fixed_service_reach: Vec::new(),
+        owning_service: None,
+        published_service_ceiling: vec![machine_control, interrupt_control],
+        published_synchronous_entries: Vec::new(),
+    };
+    let mut installer_without_ic = installer_with_ic.clone();
+    installer_without_ic.published_service_ceiling = vec![machine_control];
+
+    // Positive: handler with PrivilegeExit and InterruptControl on both handler and installer passes.
+    assert!(
+        require_authorized_handler_privilege_exit(
+            &module,
+            handler_ok_id,
+            &installer_with_ic,
+            &closure_of(handler_ok_id),
+        )
+        .is_ok()
+    );
+    // Negative: handler without InterruptControl rejects.
+    assert!(
+        require_authorized_handler_privilege_exit(
+            &module,
+            handler_no_ic_id,
+            &installer_with_ic,
+            &closure_of(handler_no_ic_id),
+        )
+        .is_err()
+    );
+    // Negative: installer without InterruptControl rejects.
+    assert!(
+        require_authorized_handler_privilege_exit(
+            &module,
+            handler_ok_id,
+            &installer_without_ic,
+            &closure_of(handler_ok_id),
+        )
+        .is_err()
+    );
+}

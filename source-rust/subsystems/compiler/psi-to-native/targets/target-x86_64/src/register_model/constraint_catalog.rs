@@ -542,6 +542,11 @@ pub fn x86_64_register_constraint_catalog(
         ),
         instruction_row(
             RegisterConstraintId(0),
+            crate::X86_64_SOFTWARE_INTERRUPT,
+            Vec::new(),
+        ),
+        instruction_row(
+            RegisterConstraintId(0),
             crate::X86_64_ATOMIC_FENCE,
             Vec::new(),
         ),

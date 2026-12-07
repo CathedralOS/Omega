@@ -44,6 +44,7 @@ pub struct BoundInterruptInstallation {
     pub validator: MachineId,
     pub work: MachineId,
     pub acknowledgement_application: u32,
+    pub acknowledgement_entries: Vec<BoundAcknowledgementInterruptEntry>,
     pub fatal_entries: Vec<BoundFatalInterruptEntry>,
     pub context_anchor: Option<BoundInterruptContextAnchor>,
     pub completion: MachineId,
@@ -110,8 +111,47 @@ impl BoundInterruptInstallation {
     pub const fn acknowledgement_application(&self) -> u32 {
         self.acknowledgement_application
     }
+    pub fn acknowledgement_entries(&self) -> &[BoundAcknowledgementInterruptEntry] {
+        &self.acknowledgement_entries
+    }
+    pub fn is_acknowledgement_application(&self, application: u32) -> bool {
+        self.acknowledgement_application == application
+            || self
+                .acknowledgement_entries
+                .iter()
+                .any(|entry| entry.application == application)
+    }
     pub fn fatal_entries(&self) -> &[BoundFatalInterruptEntry] {
         &self.fatal_entries
+    }
+}
+
+/// Returns whether x86-64 architectural delivery pushes an error code for `vector`.
+pub const fn x86_vector_has_error_code(vector: u32) -> bool {
+    matches!(vector, 8 | 10 | 11 | 12 | 13 | 14 | 17 | 21 | 29 | 30)
+}
+
+/// Acknowledgement-bearing handler entry accepted by an installation and its gate offset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoundAcknowledgementInterruptEntry {
+    pub application: u32,
+    pub gate_byte_offset: u32,
+    pub machine: MachineId,
+    pub has_error_code: bool,
+}
+
+impl BoundAcknowledgementInterruptEntry {
+    pub const fn application(&self) -> u32 {
+        self.application
+    }
+    pub const fn gate_byte_offset(&self) -> u32 {
+        self.gate_byte_offset
+    }
+    pub const fn machine(&self) -> MachineId {
+        self.machine
+    }
+    pub const fn has_error_code(&self) -> bool {
+        self.has_error_code
     }
 }
 

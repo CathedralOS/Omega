@@ -221,15 +221,22 @@ fn collect<'a>(body: &'a ObjectArtifact, entries: &mut Vec<EntryOrigin<'a>>) -> 
                     "private entry context anchor changed its program or designated callback",
                 ));
             }
-            if row.placement.application_index == anchor.application() {
-                if row.callback_function != anchor.function() {
+            if let Some(ack) = scope.acknowledgement_entries().iter().find(|ack| {
+                ack.application() == row.placement.application_index
+                    && ack.machine() == row.entry().machine()
+            }) {
+                if row.placement.application_index == anchor.application()
+                    && row.callback_function != anchor.function()
+                {
                     return Err(Error::Mismatch(
                         "timer entry changed its anchor provider identity",
                     ));
                 }
-                Some(InstalledInterruptEntryPlan::new(
-                    InstalledInterruptFrame::NoErrorCode,
-                ))
+                Some(InstalledInterruptEntryPlan::new(if ack.has_error_code() {
+                    InstalledInterruptFrame::ErrorCode
+                } else {
+                    InstalledInterruptFrame::NoErrorCode
+                }))
             } else {
                 let mut matching = scope.fatal_entries().iter().filter(|fatal| {
                     fatal.application() == row.placement.application_index

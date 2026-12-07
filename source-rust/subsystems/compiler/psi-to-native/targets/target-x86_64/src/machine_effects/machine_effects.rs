@@ -404,6 +404,7 @@ fn encoded_effects(
         | Semantic::ModelSpecificWrite
         | Semantic::ProcessorHalt
         | Semantic::SwapGsBase
+        | Semantic::SoftwareInterrupt
         | Semantic::InterruptControl
         | Semantic::ControlRegisterRead
         | Semantic::ControlRegisterWrite
@@ -707,6 +708,7 @@ fn size(semantic: Semantic) -> Size {
             Size::ExactBytes(crate::form_effects::port_write::IMMEDIATE_PORT_WRITE_WIDTH as u16)
         }
         Semantic::AtomicFence | Semantic::MemoryFence | Semantic::SwapGsBase => Size::ExactBytes(3),
+        Semantic::SoftwareInterrupt => Size::ExactBytes(2),
         Semantic::ProcessorHalt | Semantic::InterruptControl => Size::ExactBytes(1),
         Semantic::FloatResultPolicy(form) => crate::form_effects::float_result_policy::size(form),
         Semantic::AtomicAccess(_) => crate::encoder_resolved(1, None),

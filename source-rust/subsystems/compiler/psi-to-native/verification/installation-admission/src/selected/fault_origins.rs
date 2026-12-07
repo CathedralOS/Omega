@@ -99,12 +99,20 @@ pub fn classify(kind: &Kind) -> machine_code::fault_origins::FaultOperation {
             operation,
             terminal_psi::RegisterOperation::ProcessorHalt
                 | terminal_psi::RegisterOperation::SwapGsBase
+                | terminal_psi::RegisterOperation::SoftwareInterrupt(_)
                 | terminal_psi::RegisterOperation::InterruptControl(
                     language_core::inline_assembly::AsmInterruptControlKind::Disable
                 )
                 | terminal_psi::RegisterOperation::PrivilegeExit(_)
                 | terminal_psi::RegisterOperation::MemoryFence(_)
+                | terminal_psi::RegisterOperation::PortRead
                 | terminal_psi::RegisterOperation::PortWrite
+                | terminal_psi::RegisterOperation::SystemRead(_)
+                | terminal_psi::RegisterOperation::SystemWrite(
+                    language_core::inline_assembly::AsmSystemRegister::Control(
+                        language_core::inline_assembly::AsmControlRegister::Cr3,
+                    )
+                )
         ),
         _ => false,
     };

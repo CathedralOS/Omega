@@ -1,13 +1,14 @@
 use super::{
     AsmAuthorityRequirement, AsmCacheOperationKind, AsmCatalogEntry, AsmControlRegister,
     AsmFenceKind, AsmFlagsDataFlow, AsmFxStateOperation, AsmGlobalDescriptorTableOperation,
-    AsmInstructionAvailability, AsmInstructionRefusal, AsmInstructionSerializationKind,
-    AsmInstructionShape, AsmInterruptControlKind, AsmInterruptFlagEffect, AsmMemoryOrdering,
-    AsmMemoryTransferKind, AsmOperandAccess, AsmPrivilegeExitKind, AsmSchedulingHintKind,
-    AsmSystemRegister, AsmTargetApplicability, X86FlagsEnvironment, asm_catalog_entry,
-    asm_intrinsic_mnemonic, is_canonical_fxsave_control_state, is_canonical_x86_address,
-    is_canonical_x86_user_address, is_safe_x86_trap_rflags, is_valid_x86_cr3_root,
-    is_valid_x86_iret_selectors, is_valid_x86_lstar_msr, is_valid_x86_star_msr, scratch_register,
+    AsmInstructionAvailability, AsmInstructionContract, AsmInstructionRefusal,
+    AsmInstructionSerializationKind, AsmInstructionShape, AsmInterruptControlKind,
+    AsmInterruptFlagEffect, AsmMemoryOrdering, AsmMemoryTransferKind, AsmOperandAccess,
+    AsmPrivilegeExitKind, AsmSchedulingHintKind, AsmSystemRegister, AsmTargetApplicability,
+    X86FlagsEnvironment, asm_catalog_entry, asm_intrinsic_mnemonic,
+    is_canonical_fxsave_control_state, is_canonical_x86_address, is_canonical_x86_user_address,
+    is_safe_x86_trap_rflags, is_valid_x86_cr3_root, is_valid_x86_iret_selectors,
+    is_valid_x86_lstar_msr, is_valid_x86_star_msr, scratch_register,
 };
 
 #[test]
@@ -484,9 +485,9 @@ fn catalog_names_semantic_refusal_classes() {
         "callq", "callf", "lcall", "jmpq", "jmpf", "jmpl", "ljmp", "ljmpl", "br", "blr", "bl",
         "bx", "blx", "bc", "braa", "brab", "braaz", "brabz", "blraa", "blrab", "blraaz", "blrabz",
         "eretaa", "eretab", "drps", "cbz", "cbnz", "tbz", "tbnz", "loop", "loope", "loopne",
-        "loopz", "loopnz", "jcxz", "jecxz", "jrcxz", "int", "int1", "int3", "into", "je", "jne",
-        "ja", "jae", "jb", "jbe", "jna", "jnae", "jnb", "jnbe", "jg", "jge", "jl", "jle", "jng",
-        "jnge", "jnl", "jnle", "jo", "jno", "js", "jns", "jp", "jpe", "jnp", "jpo", "jc", "jnc",
+        "loopz", "loopnz", "jcxz", "jecxz", "jrcxz", "int1", "int3", "into", "je", "jne", "ja",
+        "jae", "jb", "jbe", "jna", "jnae", "jnb", "jnbe", "jg", "jge", "jl", "jle", "jng", "jnge",
+        "jnl", "jnle", "jo", "jno", "js", "jns", "jp", "jpe", "jnp", "jpo", "jc", "jnc",
     ] {
         assert_eq!(
             asm_catalog_entry(mnemonic),
@@ -496,6 +497,13 @@ fn catalog_names_semantic_refusal_classes() {
             "{mnemonic} stays a hidden-exit refusal"
         );
     }
+    assert!(matches!(
+        asm_catalog_entry("int"),
+        Some(AsmCatalogEntry::Contract(AsmInstructionContract {
+            shape: AsmInstructionShape::SoftwareInterrupt,
+            ..
+        }))
+    ));
     for mnemonic in [
         "ldp",
         "stp",

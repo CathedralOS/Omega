@@ -726,7 +726,80 @@ impl Program<'_> {
                 .assembly_privilege_exit(id, slots, kind, raw_inputs, source)
                 .map(Some);
         }
+        if name == "asm#int" {
+            return self
+                .assembly_software_interrupt(id, slots, raw_inputs, source)
+                .map(Some);
+        }
         Ok(None)
+    }
+
+    fn assembly_software_interrupt(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        raw_inputs: &[ExpressionHandle],
+        source: SourceOrigin,
+    ) -> Checked<(Statement, &'static [&'static str])> {
+        let [vector_handle] = raw_inputs else {
+            return Err(reject(
+                id,
+                source,
+                "software interrupt `int` requires one constant u8 vector operand",
+            ));
+        };
+        let Some(AsmCatalogEntry::Contract(contract)) = asm_catalog_entry("int") else {
+            return Err(foreign(
+                id,
+                "software interrupt without an instruction contract",
+            ));
+        };
+        let u8_scalar = ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 is a valid carrier"),
+        );
+        let vector_expr =
+            self.expression(id, slots, *vector_handle, Some(ValueType::plain(u8_scalar)))?;
+        let vector = match vector_expr.kind {
+            ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(v)) => {
+                u8::try_from(v).map_err(|_| {
+                    reject(
+                        id,
+                        vector_expr.source,
+                        "software interrupt vector must be a u8 constant in 0..=255",
+                    )
+                })?
+            }
+            _ => {
+                return Err(reject(
+                    id,
+                    vector_expr.source,
+                    "software interrupt `int` requires a constant u8 vector literal",
+                ));
+            }
+        };
+        let (source_service, service) = self.resolve_service_vocabulary(
+            id,
+            CoreVocabulary::MachineControlService,
+            "MachineControl",
+            source,
+        )?;
+        let _ = self.resolve_service_vocabulary(
+            id,
+            CoreVocabulary::InterruptControlService,
+            "InterruptControl",
+            source,
+        )?;
+        Ok((
+            Statement::RegisterAccess {
+                operation: AsmRegisterOperation::SoftwareInterrupt(vector),
+                inputs: Vec::new(),
+                entry_target: None,
+                source_service: Some(source_service),
+                service: Some(service),
+                source,
+            },
+            contract.clobbers,
+        ))
     }
 
     pub(in crate::read) fn assembly_call_expression(

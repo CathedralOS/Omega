@@ -198,14 +198,15 @@ pub(super) fn validate(
             }) {
                 return Err("installed arrival changed its exact checked handler body".into());
             }
+            let is_ack_handler = body.structural_parameters.len() == 1
+                && body.structural_parameters[0].access == StructuralAccess::Owned
+                && body.structural_parameters[0].structural_type == acknowledgement.structural_type;
             let parameters = if callback.application_index == acknowledgement_entry {
-                if body.structural_parameters.len() != 1
-                    || body.structural_parameters[0].access != StructuralAccess::Owned
-                    || body.structural_parameters[0].structural_type
-                        != acknowledgement.structural_type
-                {
+                if !is_ack_handler {
                     return Err("the selected timer slot does not supply the exact owned acknowledgement contract".into());
                 }
+                vec![(0, Token::Acknowledgement)]
+            } else if is_ack_handler {
                 vec![(0, Token::Acknowledgement)]
             } else {
                 Vec::new()

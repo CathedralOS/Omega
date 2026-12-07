@@ -43,7 +43,7 @@ access |layout|::IssuedBy<|reflect|::callable(InterruptEntry::enter)>;
 
 public boundary trait InterruptEntry {
     machine enter(acknowledgement: InterruptAcknowledgement in Pending)
-    reaches <= |assembly|::MachineControl + |assembly|::PortIo
+    reaches <= |assembly|::MachineControl + |assembly|::PortIo + |assembly|::InterruptControl
     crashes? Trap;
 }
 

@@ -3714,13 +3714,15 @@ installation record can describe one.
 
 Register events with service authority retain operation tag 121, followed by
 the nonzero `ServiceId`, the `u16` catalog operation identity and its declared
-scalar input IDs. Tag 126 encodes a register observation without service
-authority, followed by the catalog identity and declared input IDs. The
-no-authority observations are exactly `SystemRead(Rflags)`, whose semantics
-are the x86 PUSHFQ image, and the `MemoryFence` ordering events 0x500–0x505
-listed after the operation table. Both decoding and structural admission reject
-a tag whose service presence differs from the catalog. Target and environment admission
-remain required; an absent service supplies neither a target nor environment.
+scalar input IDs (including x86-64 `SoftwareInterrupt(vector)` at
+`0x700..=0x7FF`, with `vector = tag & 0xFF` and zero scalar inputs). Tag 126
+encodes a register observation without service authority, followed by the
+catalog identity and declared input IDs. The no-authority observations are
+exactly `SystemRead(Rflags)`, whose semantics are the x86 PUSHFQ image, and the
+`MemoryFence` ordering events 0x500–0x505 listed after the operation table. Both
+decoding and structural admission reject a tag whose service presence differs
+from the catalog. Target and environment admission remain required; an absent
+service supplies neither a target nor environment.
 
 A canonical `Referent` step observes the current live reference descriptor and
 then its authenticated backing. Every crossing retains its exact carrier.

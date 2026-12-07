@@ -55,7 +55,7 @@ pub(crate) fn emit(
         .context_anchor
         .as_ref()
         .ok_or_else(|| failure("installation has no exact acknowledgement context anchor"))?;
-    if entries.len() != scope.fatal_entries.len() + 1
+    if entries.len() != scope.fatal_entries.len() + scope.acknowledgement_entries.len()
         || anchor.application != scope.acknowledgement_application
     {
         return Err(failure(
@@ -131,15 +131,24 @@ pub(crate) fn emit(
                 "installation repeats an application, placement or gate",
             ));
         }
-        let expected_plan = if entry.application == anchor.application {
-            if entry.callback_function != anchor.function
-                || address_layout.gate_byte_offset != anchor.gate_byte_offset
+        let expected_plan = if let Some(ack) = scope.acknowledgement_entries.iter().find(|ack| {
+            ack.application == entry.application
+                && ack.machine == entry.callback.machine
+                && ack.gate_byte_offset == address_layout.gate_byte_offset
+        }) {
+            if entry.application == anchor.application
+                && (entry.callback_function != anchor.function
+                    || address_layout.gate_byte_offset != anchor.gate_byte_offset)
             {
                 return Err(failure(
                     "acknowledgement entry differs from its retained anchor",
                 ));
             }
-            InstalledInterruptEntryPlan::new(InstalledInterruptFrame::NoErrorCode)
+            InstalledInterruptEntryPlan::new(if ack.has_error_code {
+                InstalledInterruptFrame::ErrorCode
+            } else {
+                InstalledInterruptFrame::NoErrorCode
+            })
         } else {
             let mut matches = scope.fatal_entries.iter().filter(|fatal| {
                 fatal.application == entry.application

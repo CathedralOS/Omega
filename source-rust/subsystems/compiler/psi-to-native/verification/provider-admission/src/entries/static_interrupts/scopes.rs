@@ -242,6 +242,18 @@ pub(super) fn prepare(
             registration.service,
             &work_closure,
         )?;
+        let completion_ack_type = module
+            .machine(completion)
+            .and_then(|body| body.structural_parameters.first())
+            .filter(|param| {
+                param.access == StructuralAccess::Owned
+                    && module.machine(completion).is_some_and(|b| {
+                        b.structural_parameters.len() == 1 && b.parameters.is_empty()
+                    })
+            })
+            .map(|param| param.structural_type)
+            .ok_or("installation completion lost its owned acknowledgement formal")?;
+        let mut acknowledgement_entries = Vec::new();
         let mut fatal_entries = Vec::new();
         let mut anchor = None;
         let mut gates = Vec::with_capacity(last - first);
@@ -257,12 +269,56 @@ pub(super) fn prepare(
             }
             table_bytes = Some(gate.table_bytes);
             gates.push(gate.gate_byte_offset);
-            if entry.placement.application_index == acknowledgement_application {
-                if anchor.replace(gate).is_some() {
+            let is_ack_body = module.machine(body).is_some_and(|machine| {
+                machine.parameters.is_empty()
+                    && machine.structural_parameters.len() == 1
+                    && machine.structural_parameters[0].access == StructuralAccess::Owned
+                    && machine.structural_parameters[0].structural_type == completion_ack_type
+            });
+            if entry.placement.application_index == acknowledgement_application || is_ack_body {
+                if !is_ack_body {
+                    return Err(
+                        "designated acknowledgement slot does not take an owned InterruptAcknowledgement"
+                            .into(),
+                    );
+                }
+                if !matches!(
+                    entry.entry().inbound().state.stack,
+                    calling_conventions::EntryStack::Dedicated { .. }
+                ) {
+                    return Err(
+                        "acknowledgement handler must use a dedicated IST stack domain".into(),
+                    );
+                }
+                if entry.entry().inbound().call.entry_control
+                    != calling_conventions::EntryControl::InterruptReturn
+                {
+                    return Err(
+                        "acknowledgement handler does not use the admitted interrupt arrival family"
+                            .into(),
+                    );
+                }
+                let vector = gate.gate_byte_offset / 16;
+                if gate.gate_byte_offset % 16 != 0 || vector > 255 {
+                    return Err("acknowledgement handler gate exceeds x86 IDT vectors".into());
+                }
+                if entry.placement.application_index == acknowledgement_application
+                    && anchor.replace(gate.clone()).is_some()
+                {
                     return Err("installation repeats its designated timer entry".into());
                 }
+                require_authorized_handler_privilege_exit(module, body, declaration, &closure)?;
+                acknowledgement_entries.push(
+                    bound_installations::BoundAcknowledgementInterruptEntry {
+                        application: entry.placement.application_index,
+                        gate_byte_offset: gate.gate_byte_offset,
+                        machine: body,
+                        has_error_code: bound_installations::x86_vector_has_error_code(vector),
+                    },
+                );
                 continue;
             }
+            require_no_privilege_exit(&closure)?;
             require_helper_input(module, body, context_type, HelperResult::UnitOrEmpty)?;
             if terminal_semantics::control_graph::normal_completion_possible(module, body)
                 .map_err(|error| format!("fatal handler has invalid control flow: {error:?}"))?
@@ -300,7 +356,9 @@ pub(super) fn prepare(
         if anchor.is_none() && reached.binary_search(&installation).is_ok() {
             return Err("executing installation has no designated timer gate".into());
         }
+        acknowledgement_entries.sort_unstable_by_key(|entry| entry.application);
         fatal_entries.sort_unstable_by_key(|entry| entry.application);
+        require_authorized_software_interrupt_targets(&work_closure, &acknowledgement_entries)?;
         let mut installation_assumptions = Vec::new();
         for assumption in request
             .installation_assumptions
@@ -358,6 +416,7 @@ pub(super) fn prepare(
                 work,
                 completion,
                 acknowledgement_application,
+                acknowledgement_entries,
                 fatal_entries,
                 context_anchor: anchor,
                 installation_assumptions,
@@ -699,11 +758,37 @@ fn is_interrupt_enable(kind: &OperationKind) -> bool {
                 event.operation(),
                 RegisterOperation::InterruptControl(
                     language_core::inline_assembly::AsmInterruptControlKind::Enable
-                ) | RegisterOperation::SystemWrite(
-                    language_core::inline_assembly::AsmSystemRegister::Rflags
-                )
+                ) | RegisterOperation::SoftwareInterrupt(_)
+                    | RegisterOperation::SystemWrite(
+                        language_core::inline_assembly::AsmSystemRegister::Rflags
+                    )
             )
     )
+}
+
+fn require_authorized_software_interrupt_targets(
+    work_closure: &terminal_semantics::synchronous_calls::SynchronousCallClosure<'_>,
+    acknowledgement_entries: &[bound_installations::BoundAcknowledgementInterruptEntry],
+) -> Result<(), String> {
+    for body in &work_closure.machines {
+        for operation in body.blocks.iter().flat_map(|block| &block.operations) {
+            if let OperationKind::RegisterAccess { event, .. } = &operation.kind
+                && let RegisterOperation::SoftwareInterrupt(vector) = event.operation()
+            {
+                let expected_offset = u32::from(vector) * 16;
+                if !acknowledgement_entries
+                    .iter()
+                    .any(|entry| entry.gate_byte_offset == expected_offset)
+                {
+                    return Err(format!(
+                        "software interrupt vector {vector} in machine {:?} operation {:?} does not target an installed acknowledgement handler in this scope",
+                        body.id, operation.id,
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Reject early interrupt enablement and privilege exits on operations that can
@@ -928,6 +1013,54 @@ fn require_authorized_post_publication_enablement(
     Ok(())
 }
 
+fn require_authorized_handler_privilege_exit(
+    module: &TerminalModule,
+    handler: MachineId,
+    installer_boundary: &terminal_psi::BoundaryMachineDeclaration,
+    handler_closure: &terminal_semantics::synchronous_calls::SynchronousCallClosure<'_>,
+) -> Result<(), String> {
+    let exit_site = handler_closure.machines.iter().find_map(|body| {
+        body.blocks.iter().find_map(|block| {
+            matches!(
+                block.terminator,
+                terminal_psi::Terminator::PrivilegeExit { .. }
+            )
+            .then(|| format!("machine {:?} block {:?} privilege exit", body.id, block.id))
+        })
+    });
+    let Some(exit_site) = exit_site else {
+        return Ok(());
+    };
+    let canonical_interrupt_control =
+        terminal_psi::core_marker_service_application("InterruptControl");
+    let interrupt_control = module
+        .interfaces
+        .services
+        .iter()
+        .find(|svc| {
+            module.identities.text(svc.identity).is_some_and(|name| {
+                is_interrupt_control_service_identity(name, &canonical_interrupt_control)
+            })
+        })
+        .map(|svc| svc.id)
+        .ok_or_else(|| format!("installed handler {exit_site} lacks InterruptControl authority"))?;
+    let handler_machine = module
+        .machine(handler)
+        .ok_or("installed acknowledgement handler body is missing")?;
+    if !handler_machine
+        .published_service_ceiling
+        .contains(&interrupt_control)
+        || !installer_boundary
+            .published_service_ceiling
+            .contains(&interrupt_control)
+    {
+        return Err(format!(
+            "installed handler {exit_site} lacks propagated InterruptControl authority on handler/installer",
+        ));
+    }
+    Ok(())
+}
+
 fn is_interrupt_control_service_identity(name: &str, canonical: &str) -> bool {
     name == canonical
         || name == r"nominal\(toolchain-owner\,path\(InterruptControl\)\)"
@@ -945,9 +1078,15 @@ fn changes_configuration(operation: RegisterOperation) -> bool {
         RegisterOperation::GlobalDescriptorTable(AsmGlobalDescriptorTableOperation::Load)
             | RegisterOperation::TaskRegisterActivate
             | RegisterOperation::SegmentReload(_)
-            | RegisterOperation::SystemWrite(_)
             | RegisterOperation::ModelSpecificWrite
             | RegisterOperation::ModelSpecificEntryWrite
+    ) || matches!(
+        operation,
+        RegisterOperation::SystemWrite(register)
+            if register
+                != language_core::inline_assembly::AsmSystemRegister::Control(
+                    language_core::inline_assembly::AsmControlRegister::Cr3,
+                )
     )
 }
 

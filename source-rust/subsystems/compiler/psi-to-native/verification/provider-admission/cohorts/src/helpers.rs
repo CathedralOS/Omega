@@ -123,7 +123,7 @@ impl<'a> PreparedHelperCohort<'a> {
         else {
             return Err("interrupt helper does not have exactly one admitted Scope");
         };
-        if scope.acknowledgement_application() != helper.callback_application() {
+        if !scope.is_acknowledgement_application(helper.callback_application()) {
             return Err("interrupt helper token belongs to another acknowledgement entry");
         }
         Ok(scope)

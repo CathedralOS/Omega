@@ -729,6 +729,7 @@ fn exhaustive_families_encode_validate_and_reject_corruptions() {
         ),
         (RegisterOperation::ProcessorHalt, &[]),
         (RegisterOperation::SwapGsBase, &[]),
+        (RegisterOperation::SoftwareInterrupt(0x30), &[]),
         (
             RegisterOperation::SystemRead(SystemRegister::Rflags),
             &["rax"],
@@ -1261,6 +1262,23 @@ fn encodes_cr3_privilege_exits_and_fxsave64_exact_opcodes() {
     )
     .unwrap();
     assert_eq!(swapgs.bytes(), &[0x0f, 0x01, 0xf8]);
+
+    // `int 0x30` = `CD 30`, `int 0x80` = `CD 80`
+    for vector in [0x30u8, 0x80u8] {
+        let encoded = encode_x86_64_selected_form(
+            p,
+            Kind::RegisterAccess {
+                operation: RegisterOperation::SoftwareInterrupt(vector),
+            },
+            Key {
+                family: Family::SoftwareInterrupt,
+                variant: 0,
+            },
+            &[],
+        )
+        .unwrap();
+        assert_eq!(encoded.bytes(), &[0xcd, vector]);
+    }
 
     // `mov r10, cr2` = `41 0F 20 D2` (`0F 20 /2`)
     let read_cr2 = encode_x86_64_selected_form(

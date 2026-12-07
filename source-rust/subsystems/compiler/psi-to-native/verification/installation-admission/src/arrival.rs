@@ -48,12 +48,14 @@ pub fn compose(
         .ok_or(Error::Mismatch(
             "fatal arrival composition lacks its explicit delivery condition",
         ))?;
-    if entries.len() != scope.fatal_entries().len() + 1 || requirements.len() != entries.len() {
+    if entries.len() != scope.fatal_entries().len() + scope.acknowledgement_entries().len()
+        || requirements.len() != entries.len()
+    {
         return Err(Error::Mismatch(
             "fatal arrival composition lost part of its entry roster",
         ));
     }
-    let anchor = scope.context_anchor().ok_or(Error::Mismatch(
+    let _anchor = scope.context_anchor().ok_or(Error::Mismatch(
         "arrival composition has no exact timer anchor",
     ))?;
     let mut inputs = Vec::with_capacity(entries.len());
@@ -80,8 +82,10 @@ pub fn compose(
                 "arrival entry changed its body, installation or fault premises",
             ));
         }
-        let gate = if entry.placement.application_index == scope.acknowledgement_application() {
-            anchor.gate_byte_offset()
+        let gate = if let Some(ack) = scope.acknowledgement_entries().iter().find(|ack| {
+            ack.application() == entry.placement.application_index && ack.machine() == row.entry
+        }) {
+            ack.gate_byte_offset()
         } else {
             let mut matching = scope.fatal_entries().iter().filter(|fatal| {
                 fatal.application() == entry.placement.application_index

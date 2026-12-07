@@ -218,6 +218,9 @@ pub enum BuiltinFunction {
     /// `asm { swapgs }`: exchanges active `GS.base` and `IA32_KERNEL_GS_BASE`
     /// on x86-64 privilege boundaries under `MachineControl`. Unnameable from source.
     AsmSwapGs,
+    /// `asm { int N }`: invokes an admitted x86-64 software interrupt vector (`CD ib`)
+    /// under `MachineControl + InterruptControl`. Unnameable from source.
+    AsmSoftwareInterrupt,
 }
 
 macro_rules! roster {
@@ -227,7 +230,7 @@ macro_rules! roster {
 }
 
 impl BuiltinFunction {
-    pub const COUNT: usize = 117;
+    pub const COUNT: usize = 118;
 
     /*
         The closed inventory in slot order: every compiler-installed builtin
@@ -372,6 +375,7 @@ impl BuiltinFunction {
         (Self::AsmFxSave64, "asm#fxsave64"),
         (Self::AsmFxRstor64, "asm#fxrstor64"),
         (Self::AsmSwapGs, "asm#swapgs"),
+        (Self::AsmSoftwareInterrupt, "asm#int"),
     ];
 
     pub fn from_ordinal(ordinal: usize) -> Option<Self> {

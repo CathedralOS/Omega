@@ -125,3 +125,20 @@ fn x86_register_signatures_retain_exact_carriers_and_catalog_identity() {
         assert_eq!(AsmRegisterOperation::from_catalog_tag(tag), None);
     }
 }
+
+#[test]
+fn software_interrupt_events_preserve_vector_and_catalog_identity() {
+    for vector in [0u8, 32, 48, 128, 129, 255] {
+        let op = AsmRegisterOperation::SoftwareInterrupt(vector);
+        assert_eq!(op.catalog_tag(), 0x700 | u16::from(vector));
+        assert_eq!(
+            AsmRegisterOperation::from_catalog_tag(op.catalog_tag()),
+            Some(op)
+        );
+        assert!(op.input_carriers().is_empty());
+        assert_eq!(op.result_carrier(), None);
+        assert!(op.requires_service_authority());
+        assert!(op.is_admitted());
+        assert_eq!(op.target_applicability(), AsmTargetApplicability::X86_64);
+    }
+}

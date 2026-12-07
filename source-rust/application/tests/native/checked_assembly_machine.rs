@@ -1139,3 +1139,89 @@ reaches |assembly|::MachineControl
         String::from_utf8_lossy(&bad_out.stderr),
     );
 }
+
+#[test]
+fn software_interrupt_requires_constant_u8_vector_and_dual_authority() {
+    use terminal_psi::{OperationKind, RegisterAccessEvent};
+
+    let positive = r#"
+use {omega}/language/core/assembly.omg as assembly;
+
+machine raise_vector(v: u8)
+reaches |assembly|::MachineControl + |assembly|::InterruptControl {
+    asm { int 48 }
+}
+
+public machine main() {}
+"#;
+    let scratch = stage_source(positive);
+    let psi_out = project::omega(
+        scratch.path(),
+        &[
+            "--emit-psi",
+            "int48.psi",
+            "--target",
+            "linux_x86_64",
+            "main.omg",
+        ],
+    );
+    assert!(
+        psi_out.status.success(),
+        "emit-psi for asm {{ int 48 }} failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&psi_out.stdout),
+        String::from_utf8_lossy(&psi_out.stderr),
+    );
+    let psi_bytes = std::fs::read(scratch.path().join("int48.psi")).unwrap();
+    let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&psi_bytes).unwrap();
+    assert!(
+        artifact.view().module().machines.iter().any(|m| {
+            m.blocks.iter().any(|b| {
+                b.operations.iter().any(|op| {
+                    matches!(
+                        op.kind,
+                        OperationKind::RegisterAccess {
+                            event: RegisterAccessEvent::SoftwareInterrupt { vector: 48 },
+                            ..
+                        }
+                    )
+                })
+            })
+        }),
+        "published Terminal Psi must carry RegisterAccessEvent::SoftwareInterrupt {{ vector: 48 }}"
+    );
+
+    // Negative 1: missing InterruptControl reach must refuse.
+    let no_ic = positive.replace(
+        "|assembly|::MachineControl + |assembly|::InterruptControl",
+        "|assembly|::MachineControl",
+    );
+    let (status, report) = check_x86_source(&no_ic);
+    assert!(
+        !status.status.success(),
+        "missing InterruptControl must refuse:\n{report}"
+    );
+
+    // Negative 2: missing MachineControl reach must refuse.
+    let no_mc = positive.replace(
+        "|assembly|::MachineControl + |assembly|::InterruptControl",
+        "|assembly|::InterruptControl",
+    );
+    let (status, report) = check_x86_source(&no_mc);
+    assert!(
+        !status.status.success(),
+        "missing MachineControl must refuse:\n{report}"
+    );
+
+    // Negative 3: out-of-range vector 256 must refuse.
+    let oob = positive.replace("int 48", "int 256");
+    let (status, report) = check_x86_source(&oob);
+    assert!(!status.status.success(), "int 256 must refuse:\n{report}");
+
+    // Negative 4: non-constant variable vector must refuse.
+    let runtime_vec = positive.replace("int 48", "int v");
+    let (status, report) = check_x86_source(&runtime_vec);
+    assert!(
+        !status.status.success(),
+        "non-constant int v must refuse:\n{report}"
+    );
+}

@@ -7,6 +7,9 @@ use semantic_vocabulary::{MachineId, ValueId};
 pub enum RegisterAccessEvent<Operand = ValueId> {
     ProcessorHalt,
     SwapGsBase,
+    SoftwareInterrupt {
+        vector: u8,
+    },
     MemoryFence {
         kind: language_core::inline_assembly::AsmFenceKind,
     },
@@ -46,6 +49,7 @@ impl<Operand> RegisterAccessEvent<Operand> {
         match self {
             Self::ProcessorHalt => AsmRegisterOperation::ProcessorHalt,
             Self::SwapGsBase => AsmRegisterOperation::SwapGsBase,
+            Self::SoftwareInterrupt { vector } => AsmRegisterOperation::SoftwareInterrupt(*vector),
             Self::MemoryFence { kind } => AsmRegisterOperation::MemoryFence(*kind),
             Self::InterruptControl { kind } => AsmRegisterOperation::InterruptControl(*kind),
             Self::Read { register } => AsmRegisterOperation::SystemRead(*register),
@@ -63,6 +67,7 @@ impl<Operand> RegisterAccessEvent<Operand> {
             Self::Read { .. }
             | Self::ProcessorHalt
             | Self::SwapGsBase
+            | Self::SoftwareInterrupt { .. }
             | Self::InterruptControl { .. }
             | Self::MemoryFence { .. } => [None, None],
             Self::Write { value, .. } => [Some(value), None],
@@ -83,6 +88,9 @@ impl<Operand> RegisterAccessEvent<Operand> {
         Ok(match self {
             Self::ProcessorHalt => RegisterAccessEvent::ProcessorHalt,
             Self::SwapGsBase => RegisterAccessEvent::SwapGsBase,
+            Self::SoftwareInterrupt { vector } => {
+                RegisterAccessEvent::SoftwareInterrupt { vector: *vector }
+            }
             Self::MemoryFence { kind } => RegisterAccessEvent::MemoryFence { kind: *kind },
             Self::InterruptControl { kind } => {
                 RegisterAccessEvent::InterruptControl { kind: *kind }
