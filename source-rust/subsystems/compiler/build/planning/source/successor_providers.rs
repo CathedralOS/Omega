@@ -99,8 +99,31 @@ impl PlanningSource {
         }
         let subject = completed.as_ref().map(|source| source.owner());
         let scope = SuppliedBuildLibrary::declaration_scope(libraries, subject).map(Arc::new);
-        let declarations =
-            assembled.prepare(&self.preparation, self.profile.target_name(), scope)?;
+        let mut entry_files = Vec::new();
+        if let Some(activation) = build.selected_build_declaration()
+            && let Some(id) = assembled
+                .parsed()
+                .files
+                .rejoined_source_id(activation.source())
+        {
+            entry_files.push(id);
+        }
+        for event in &events {
+            for span in std::iter::once(event.request.source_span).chain(event.selecting_machine) {
+                if let Some(file) = assembled.parsed().files.get(span.source_id)
+                    && let Some(id) = assembled.parsed().files.rejoined_source_id(file)
+                    && !entry_files.contains(&id)
+                {
+                    entry_files.push(id);
+                }
+            }
+        }
+        let declarations = assembled.prepare_for_entry_files(
+            &self.preparation,
+            self.profile.target_name(),
+            scope,
+            entry_files,
+        )?;
         let declared = events
             .iter()
             .map(|event| Arc::clone(&event.request))

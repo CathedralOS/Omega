@@ -119,14 +119,35 @@ impl ProductDeclarationSource {
         host: &'static str,
         authority: Option<Arc<PackageDeclarationScope>>,
     ) -> Result<crate::compile_product::ProductDeclarations, Vec<Diagnostic>> {
-        let typed = self.0.typed_source_scoped(
-            preparation,
+        self.prepare_for_entry_files(preparation, host, authority, Vec::new())
+    }
+
+    /// Resolve and type declarations for Product queries, completing machine
+    /// bodies only in `entry_files` (such as Build files carrying executed
+    /// provider selection occurrences for successor admission).
+    pub fn prepare_for_entry_files(
+        self,
+        _preparation: &SourcePreparation,
+        host: &'static str,
+        authority: Option<Arc<PackageDeclarationScope>>,
+        entry_files: Vec<SourceId>,
+    ) -> Result<crate::compile_product::ProductDeclarations, Vec<Diagnostic>> {
+        let entry = self.0.entry_declaration();
+        let _ = imports::DeferredBuildImports::new(self.0.pending_imports)?;
+        let mut request = self.0.parsed.into_request(
             host,
-            authority,
-            None,
-            &mut CompileTimings::default(),
+            source_provenance::DependencyScope::Build,
+            self.0.entry.source_id,
         )?;
-        Ok(crate::compile_product::ProductDeclarations::new(typed))
+        request.selection_authority = authority;
+        request.body_demand =
+            crate::driver::resolve_and_type::BodyDemandRequest::DeclarationEntryFiles(entry_files);
+        let checkpoint = request
+            .with_build_entry(entry.as_ref())
+            .prepare_declarations(&mut CompileTimings::default())?;
+        Ok(crate::compile_product::ProductDeclarations::new(
+            checkpoint.shared_typed(),
+        ))
     }
 }
 
@@ -142,7 +163,7 @@ impl BuildStageSource {
             preparation,
             host,
             authority,
-            Some(check),
+            check,
             &mut CompileTimings::default(),
         )?;
         program
@@ -163,7 +184,7 @@ impl BuildStageSource {
         check: BuildSourceCheck<'_>,
         timings: &mut CompileTimings,
     ) -> Result<(Arc<TypedTrees>, SymbolHandle), Vec<Diagnostic>> {
-        let typed = self.typed_source_scoped(preparation, host, authority, Some(check), timings)?;
+        let typed = self.typed_source_scoped(preparation, host, authority, check, timings)?;
         let entry = crate::source_state::source_subjects::rejoin_build_activation(
             &typed,
             subject,
@@ -178,12 +199,22 @@ impl BuildStageSource {
         Ok((typed, entry))
     }
 
+    fn entry_declaration(&self) -> Option<source_admission::RetainedDeclaration> {
+        self.parsed.files.get(self.entry.source_id).map(|file| {
+            source_admission::RetainedDeclaration::from_source_occurrence(
+                file.clone(),
+                self.entry.span,
+                symbols::SymbolKind::Machine,
+            )
+        })
+    }
+
     fn typed_source_scoped(
         self,
         preparation: &SourcePreparation,
         host: &'static str,
         authority: Option<Arc<PackageDeclarationScope>>,
-        check: Option<BuildSourceCheck<'_>>,
+        check: BuildSourceCheck<'_>,
         timings: &mut CompileTimings,
     ) -> Result<Arc<TypedTrees>, Vec<Diagnostic>> {
         let checkpoint = self
@@ -197,7 +228,7 @@ impl BuildStageSource {
         preparation: &SourcePreparation,
         host: &'static str,
         authority: Option<Arc<PackageDeclarationScope>>,
-        check: Option<BuildSourceCheck<'_>>,
+        check: BuildSourceCheck<'_>,
     ) -> Result<ResolveAndTypeRequest, Vec<Diagnostic>> {
         let entry_span = self.entry;
         let subject_files: Vec<_> = self
@@ -207,9 +238,8 @@ impl BuildStageSource {
             .filter(|file| {
                 file.dependency_scope == source_provenance::DependencyScope::Build
                     && ((file.origin == source_admission::SourceOrigin::User
-                        && check.is_none_or(|roots| {
-                            roots.check_entry_file && file.source_id == entry_span.source_id
-                        }))
+                        && check.check_entry_file
+                        && file.source_id == entry_span.source_id)
                         || (file.origin == source_admission::SourceOrigin::Toolchain
                             && source_admission::source_identity::is_build_prelude_path(
                                 &file.path,
@@ -217,21 +247,18 @@ impl BuildStageSource {
             })
             .map(|file| file.source_id)
             .collect();
+        let entry = self.entry_declaration();
         let pending = imports::DeferredBuildImports::new(self.pending_imports)?;
-        let provider_conformances = check
-            .map(|check| check.providers)
-            .into_iter()
-            .flat_map(|providers| {
-                providers
+        let providers = check.providers;
+        let provider_conformances = providers
+            .overrides
+            .iter()
+            .chain(providers.defaults.iter().filter(|choice| {
+                !providers
                     .overrides
                     .iter()
-                    .chain(providers.defaults.iter().filter(|choice| {
-                        !providers
-                            .overrides
-                            .iter()
-                            .any(|selected| selected.subject == choice.subject)
-                    }))
-            })
+                    .any(|selected| selected.subject == choice.subject)
+            }))
             .map(|choice| {
                 (
                     choice.provider.source().path.clone(),
@@ -239,13 +266,6 @@ impl BuildStageSource {
                 )
             })
             .collect();
-        let entry = self.parsed.files.get(self.entry.source_id).map(|file| {
-            source_admission::RetainedDeclaration::from_source_occurrence(
-                file.clone(),
-                self.entry.span,
-                symbols::SymbolKind::Machine,
-            )
-        });
         let mut request = self.parsed.into_request(
             host,
             source_provenance::DependencyScope::Build,
