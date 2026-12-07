@@ -88,7 +88,7 @@ fn product<'a>(
             include_str!("../../../../../source/library/core/collections/indexing.omg");
         let id = files
             .add_checked_instance(
-                Path::new("core/indexing/indexing.omg").to_path_buf(),
+                Path::new("core/collections/indexing.omg").to_path_buf(),
                 INDEXING,
                 "core".into(),
                 None,

@@ -20,7 +20,6 @@ use prepared_source::PreparedTypedTrees;
 use program::{ConstantUse, INITIALIZERS, MACHINES, Prepared, constant_uses, prepare};
 use semantic_vocabulary::IntegerValue;
 use source_compiler::representations::source_state::TypedTrees;
-use source_compiler::representations::source_state::constant::ConstDeclaration;
 use source_compiler::test_support::lowering::{self, Elaboration};
 use source_compiler::test_support::preparation;
 use symbols::SymbolHandle;
@@ -213,7 +212,7 @@ fn changing_the_selected_declaration_changes_only_its_own_pattern() {
         let [eastern, western] = both_uses(prepared);
         let altered = prepared_with(prepared, |trees| {
             let substitute = declaration_mut(trees, western.selected).clone();
-            let declaration = declaration_mut(trees, eastern.selected);
+            let mut declaration = declaration_mut(trees, eastern.selected);
             declaration.evaluated_value = substitute.evaluated_value;
             declaration.materialized_initializer = substitute.materialized_initializer;
         });
