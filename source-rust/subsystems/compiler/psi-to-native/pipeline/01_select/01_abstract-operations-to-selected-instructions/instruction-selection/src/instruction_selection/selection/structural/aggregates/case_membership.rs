@@ -58,8 +58,8 @@ pub(crate) fn observe(
             .transport
             .fragments
             .iter()
-            .find(|(stored, offset, _)| *stored == place && *offset == 0)
-            .map(|(_, _, register)| *register)
+            .find(|fragment| fragment.place == place && fragment.byte_offset == 0)
+            .map(|fragment| fragment.register)
             .ok_or_else(|| invalid())?;
         read.low_bits(builder, fragment)?
     };

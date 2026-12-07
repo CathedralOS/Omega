@@ -98,6 +98,9 @@ pub(crate) fn establish(
             return Ok(());
         }
     }
+    if establish_in_fragments(source, row, builder, result, initializers, &fields, *shape)? {
+        return Ok(());
+    }
     let covered = covered_field_ranges(
         source,
         builder,
@@ -199,12 +202,288 @@ pub(crate) fn structural_operand_writes_whole_shape(
     argument: &terminal_psi::StructuralArgument,
     field_shape: calling_conventions::ValueShape,
 ) -> bool {
-    field_shape.byte_size > 0
-        && builder
+    if field_shape.byte_size == 0 {
+        return false;
+    }
+    if builder
+        .transport
+        .pointers
+        .iter()
+        .any(|(place, _)| *place == argument.place)
+    {
+        return true;
+    }
+    if !argument.path.is_empty() {
+        return false;
+    }
+    let mut ranges: Vec<(u32, u32)> = builder
+        .transport
+        .fragments
+        .iter()
+        .filter(|fragment| fragment.place == argument.place && fragment.byte_size > 0)
+        .filter_map(|fragment| {
+            fragment
+                .byte_offset
+                .checked_add(fragment.byte_size)
+                .map(|end| (fragment.byte_offset, end))
+        })
+        .collect();
+    if ranges.is_empty() {
+        return false;
+    }
+    ranges.sort_unstable();
+    let mut cursor = 0u32;
+    for (start, end) in ranges {
+        if start != cursor {
+            return false;
+        }
+        cursor = end;
+    }
+    cursor == field_shape.byte_size
+}
+
+/// Keep small (`<= 16` byte) immutable scalar-only records directly in
+/// `Transport.fragments` instead of allocating a local stack slot and
+/// storing/reloading every field.
+#[allow(clippy::too_many_arguments)]
+fn establish_in_fragments(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    row: &LegalizedScalarInstruction,
+    builder: &mut Builder<'_>,
+    result: &terminal_psi::StructuralOperationResult,
+    initializers: &[terminal_psi::RecordFieldInitializer],
+    fields: &[(
+        u32,
+        calling_conventions::ValueShape,
+        Option<semantic_vocabulary::ScalarType>,
+    )],
+    shape: calling_conventions::ValueShape,
+) -> Result<bool, SelectedInstructionError> {
+    if shape.byte_size == 0
+        || shape.byte_size > 16
+        || !result.claims.is_empty()
+        || !result.qualification_establishments.is_empty()
+        || !matches!(
+            result.multiplicity,
+            terminal_psi::StructuralMultiplicity::Unrestricted
+                | terminal_psi::StructuralMultiplicity::Affine
+        )
+        || super::place_aliasing::is_view_descriptor(source, result.structural_type)
+        || !builder
             .transport
-            .pointers
-            .iter()
-            .any(|(place, _)| *place == argument.place)
+            .place_aliasing
+            .is_fragment_eligible(result.place)
+        || initializers.len() != fields.len()
+        || fields.is_empty()
+        || source.structural.is_none()
+    {
+        return Ok(false);
+    }
+    let declarations = source.geometry();
+    let fragment_count = if shape.byte_size > 8 { 2 } else { 1 };
+    let mut buckets: [Vec<(
+        u32,
+        u32,
+        VirtualRegisterId,
+        semantic_vocabulary::ClosedScalarType,
+    )>; 2] = [Vec::new(), Vec::new()];
+    let mut provenance_values: Vec<ValueId> = Vec::with_capacity(initializers.len());
+    let mut provenance_obligations: Vec<semantic_vocabulary::ObligationId> = Vec::new();
+
+    for (initializer, &(offset, field_shape, expected_scalar)) in
+        initializers.iter().zip(fields.iter())
+    {
+        match &initializer.value {
+            terminal_psi::RecordFieldValue::Uninitialized => continue,
+            terminal_psi::RecordFieldValue::Scalar { value, .. }
+            | terminal_psi::RecordFieldValue::PendingScalar { value } => {
+                if builder.resolve_wide(*value).is_some() {
+                    return Ok(false);
+                }
+                let Some((_, register, _, scalar)) = builder.resolve(*value) else {
+                    return Ok(false);
+                };
+                let matches_expected = Some(scalar.as_checking()) == expected_scalar
+                    || matches!(
+                        (scalar.as_checking(), expected_scalar),
+                        (
+                            semantic_vocabulary::ScalarType::Callable(_),
+                            Some(semantic_vocabulary::ScalarType::Callable(_))
+                        )
+                    );
+                if !matches_expected {
+                    return Ok(false);
+                }
+                if scalar_field_fragments(
+                    result.structural_type,
+                    &[],
+                    initializer.field,
+                    declarations,
+                )
+                .is_some()
+                {
+                    return Ok(false);
+                }
+                if let Some(codec) =
+                    scalar_field_codec(result.structural_type, &[], initializer.field, declarations)
+                {
+                    let Some(canonical) =
+                        runtime_abi::ScalarStorageCodec::from_scalar(scalar.as_checking())
+                    else {
+                        return Ok(false);
+                    };
+                    if u32::from(codec.byte_size()) != field_shape.byte_size
+                        || codec != canonical
+                        || !matches!(codec.byte_size(), 1 | 2 | 4 | 8)
+                    {
+                        return Ok(false);
+                    }
+                } else if calling_conventions::terminal_layout::register_storage_shape(scalar)
+                    != Some(field_shape)
+                    || !matches!(field_shape.byte_size, 1 | 2 | 4 | 8)
+                {
+                    return Ok(false);
+                }
+                if builder.registers[register.0 as usize].class != builder.class
+                    && crate::instruction_selection::selection::scalar_call_abi::incoming_float_transfer(
+                        scalar.as_checking(),
+                        &builder.constraints.keys,
+                    )
+                    .is_none()
+                {
+                    return Ok(false);
+                }
+                let Some(end) = offset.checked_add(field_shape.byte_size) else {
+                    return Ok(false);
+                };
+                if end > shape.byte_size || offset / 8 != (end - 1) / 8 {
+                    return Ok(false);
+                }
+                let bucket = (offset / 8) as usize;
+                if bucket >= fragment_count {
+                    return Ok(false);
+                }
+                buckets[bucket].push((
+                    offset - (bucket as u32) * 8,
+                    field_shape.byte_size,
+                    register,
+                    scalar,
+                ));
+                provenance_values.push(*value);
+                if let Some(obligation) = initializer.value.range_obligation() {
+                    provenance_obligations.push(obligation);
+                }
+            }
+            terminal_psi::RecordFieldValue::Structural(_) => return Ok(false),
+        }
+    }
+
+    builder.pending_provenance.operations.push(row.operation);
+    builder.pending_provenance.values.extend(provenance_values);
+    builder
+        .pending_provenance
+        .obligations
+        .extend(provenance_obligations);
+    builder
+        .pending_provenance
+        .work
+        .extend(row.work.iter().cloned());
+
+    for (bucket_index, entries) in buckets.into_iter().take(fragment_count).enumerate() {
+        let frag_offset = (bucket_index as u32) * 8;
+        let frag_size = if bucket_index == 0 {
+            shape.byte_size.min(8)
+        } else {
+            shape.byte_size - 8
+        };
+        let frag_reg = if entries.is_empty() {
+            super::super::fragmented_scalar::constant(builder, row, result.place, 0)?
+        } else if let [(0, 8, reg, scalar)] = entries.as_slice() {
+            if builder.registers[reg.0 as usize].class != builder.class {
+                let (kind, key) =
+                    crate::instruction_selection::selection::scalar_call_abi::incoming_float_transfer(
+                        scalar.as_checking(),
+                        &builder.constraints.keys,
+                    )
+                    .ok_or_else(invalid)?;
+                let bits = transport_register(builder, result.place, frag_offset)?;
+                builder.emit(kind, key, &[*reg, bits], provenance(row))?;
+                bits
+            } else {
+                *reg
+            }
+        } else {
+            let mut acc: Option<VirtualRegisterId> = None;
+            for (rel_offset, width, reg, scalar) in entries {
+                let gpr = if builder.registers[reg.0 as usize].class != builder.class {
+                    let (kind, key) =
+                        crate::instruction_selection::selection::scalar_call_abi::incoming_float_transfer(
+                            scalar.as_checking(),
+                            &builder.constraints.keys,
+                        )
+                        .ok_or_else(invalid)?;
+                    let bits = transport_register(builder, result.place, frag_offset)?;
+                    builder.emit(kind, key, &[reg, bits], provenance(row))?;
+                    bits
+                } else {
+                    reg
+                };
+                let masked = if width == 8 {
+                    gpr
+                } else {
+                    let mask_bits = super::super::fragmented_scalar::mask(u64::from(width) * 8)?;
+                    let mask = super::super::fragmented_scalar::constant(
+                        builder,
+                        row,
+                        result.place,
+                        mask_bits,
+                    )?;
+                    super::super::fragmented_scalar::binary(
+                        builder,
+                        row,
+                        result.place,
+                        selected_instructions::SelectedInstructionKind::BitwiseAndI64,
+                        gpr,
+                        mask,
+                    )?
+                };
+                let positioned = if rel_offset == 0 {
+                    masked
+                } else {
+                    super::super::fragmented_scalar::shift(
+                        builder,
+                        row,
+                        result.place,
+                        masked,
+                        u64::from(rel_offset) * 8,
+                        true,
+                    )?
+                };
+                acc = Some(match acc {
+                    None => positioned,
+                    Some(prev) => super::super::fragmented_scalar::binary(
+                        builder,
+                        row,
+                        result.place,
+                        selected_instructions::SelectedInstructionKind::BitwiseOrI64,
+                        prev,
+                        positioned,
+                    )?,
+                });
+            }
+            acc.ok_or_else(invalid)?
+        };
+        builder
+            .transport
+            .fragments
+            .push(super::super::TransportFragment {
+                place: result.place,
+                byte_offset: frag_offset,
+                byte_size: frag_size,
+                register: frag_reg,
+            });
+    }
+    Ok(true)
 }
 
 pub(crate) fn covered_field_ranges(

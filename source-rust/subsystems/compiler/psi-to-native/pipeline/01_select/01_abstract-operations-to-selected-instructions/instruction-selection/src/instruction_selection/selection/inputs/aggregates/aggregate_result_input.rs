@@ -89,8 +89,16 @@ pub(crate) fn parameter_homes(
         for row in &block.instructions {
             let mut mark = |place| record(place, None);
             match &row.kind {
-                LegalizedScalarInstructionKind::StructuralScalarFieldRead { source, .. }
-                | LegalizedScalarInstructionKind::StructuralByteSequenceFieldLength {
+                LegalizedScalarInstructionKind::StructuralScalarFieldRead {
+                    source: arg, ..
+                } => {
+                    if !scalar_read_avoids_parameter_home(
+                        source, signature, &eligible, row, arg.place,
+                    ) {
+                        mark(arg.place);
+                    }
+                }
+                LegalizedScalarInstructionKind::StructuralByteSequenceFieldLength {
                     source,
                     ..
                 }
@@ -137,10 +145,24 @@ pub(crate) fn parameter_homes(
                 }
                 LegalizedScalarInstructionKind::ObserveStorageLocation { source, .. }
                 | LegalizedScalarInstructionKind::GlobalDescriptorTable { source, .. }
-                | LegalizedScalarInstructionKind::FxState { source, .. }
-                | LegalizedScalarInstructionKind::PrimitiveScalarRead { source, .. }
-                | LegalizedScalarInstructionKind::StructuralLeafCopy { source, .. } => {
-                    mark(*source)
+                | LegalizedScalarInstructionKind::FxState { source, .. } => mark(*source),
+                LegalizedScalarInstructionKind::PrimitiveScalarRead { source: src, .. } => {
+                    if !scalar_read_avoids_parameter_home(source, signature, &eligible, row, *src) {
+                        mark(*src);
+                    }
+                }
+                LegalizedScalarInstructionKind::StructuralLeafCopy { source: src, .. } => {
+                    let has_incoming_memory = eligible
+                        .binary_search_by_key(src, |&(place, _)| place)
+                        .ok()
+                        .is_some_and(|idx| {
+                            owned_parameter_has_incoming_memory(
+                                &signature.parameters[eligible[idx].1],
+                            )
+                        });
+                    if !has_incoming_memory {
+                        mark(*src);
+                    }
                 }
                 LegalizedScalarInstructionKind::PackedIntegerUnary { source, .. }
                 | LegalizedScalarInstructionKind::PackedFloatUnary { source, .. } => {
@@ -217,6 +239,52 @@ pub(crate) fn parameter_homes(
                     mark(destination.place);
                     mark(*source);
                 }
+                LegalizedScalarInstructionKind::StructuralByteViewFieldStore {
+                    destination,
+                    ..
+                }
+                | LegalizedScalarInstructionKind::StructuralByteSequenceFieldByteStore {
+                    destination,
+                    ..
+                } => {
+                    mark(destination.place);
+                }
+                LegalizedScalarInstructionKind::ElementViewFixedArray { source, .. }
+                | LegalizedScalarInstructionKind::SplitRun { source, .. }
+                | LegalizedScalarInstructionKind::InitializeByteRun { source, .. } => {
+                    mark(source.place);
+                }
+                LegalizedScalarInstructionKind::AccessLifecycle { operands, .. } => {
+                    use operation_operands::access_lifecycles::AccessLifecycleOperands;
+                    match operands {
+                        AccessLifecycleOperands::Relocate {
+                            source,
+                            destination,
+                            source_profile,
+                            destination_profile,
+                        } => {
+                            for argument in
+                                [source, destination, source_profile, destination_profile]
+                            {
+                                mark(argument.place);
+                            }
+                        }
+                        AccessLifecycleOperands::Initialize {
+                            storage,
+                            value,
+                            profile,
+                        } => {
+                            for argument in [storage, value, profile] {
+                                mark(argument.place);
+                            }
+                        }
+                        AccessLifecycleOperands::MoveOut { storage, profile }
+                        | AccessLifecycleOperands::View { storage, profile } => {
+                            mark(storage.place);
+                            mark(profile.place);
+                        }
+                    }
+                }
                 LegalizedScalarInstructionKind::StoreStructuralField { destination, .. } => {
                     mark(destination.place())
                 }
@@ -254,6 +322,59 @@ pub(crate) fn parameter_homes(
         }
     }
     required
+}
+
+fn scalar_read_avoids_parameter_home(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    signature: &legalized_operations::LegalizedStructuralContract,
+    eligible: &[(PlaceId, usize)],
+    row: &LegalizedScalarInstruction,
+    place: PlaceId,
+) -> bool {
+    eligible
+        .binary_search_by_key(&place, |&(candidate, _)| candidate)
+        .ok()
+        .is_some_and(|idx| {
+            let parameter = &signature.parameters[eligible[idx].1];
+            owned_parameter_has_incoming_memory(parameter)
+                || (direct_fragments(&parameter.target.placement)
+                    && crate::instruction_selection::selection::construction::scalar_graph::structural::aggregates::place_aliasing::direct_fragment_scalar_read_geometry(
+                        source, row,
+                    )
+                    .is_some_and(|(read_place, byte_offset, byte_size)| {
+                        read_place == place
+                            && parameter.target.placement.locations.iter().any(|loc| {
+                                matches!(
+                                    loc,
+                                    calling_conventions::ValueLocation::Register {
+                                        value_byte_offset,
+                                        byte_size: frag_size,
+                                        ..
+                                    } if *value_byte_offset <= byte_offset
+                                        && byte_offset
+                                            .checked_add(byte_size)
+                                            .is_some_and(|end| {
+                                                end <= value_byte_offset.saturating_add(*frag_size)
+                                            })
+                                )
+                            })
+                    }))
+        })
+}
+
+fn owned_parameter_has_incoming_memory(
+    parameter: &legalized_operations::LegalizedCallUnitParameter,
+) -> bool {
+    crate::instruction_selection::structural_inputs::structural_unit_input::owned_indirect_pointer(
+        &parameter.semantic,
+        &parameter.target.placement,
+    )
+    .is_some()
+        || (inline_argument_fragments(&parameter.target.placement)
+            && matches!(
+                parameter.target.placement.locations.first(),
+                Some(calling_conventions::ValueLocation::Stack { .. })
+            ))
 }
 
 fn borrowed_call_arguments(

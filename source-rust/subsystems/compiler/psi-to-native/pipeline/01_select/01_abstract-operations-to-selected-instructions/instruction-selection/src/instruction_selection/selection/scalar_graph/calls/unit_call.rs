@@ -161,6 +161,75 @@ pub(crate) fn retain_result(
             },
             _ => None,
         };
+        if reference.is_none()
+            && !placement.locations.is_empty()
+            && placement.locations.len() == result_registers.len()
+            && crate::instruction_selection::selection::aggregate_result_input::direct_fragments(
+                placement,
+            )
+            && result.claims.is_empty()
+            && result.qualification_establishments.is_empty()
+            && matches!(
+                result.multiplicity,
+                terminal_psi::StructuralMultiplicity::Unrestricted
+                    | terminal_psi::StructuralMultiplicity::Affine
+            )
+            && !super::super::structural::aggregates::place_aliasing::is_view_descriptor(
+                source,
+                result.structural_type,
+            )
+            && builder
+                .transport
+                .place_aliasing
+                .is_fragment_eligible(result.place)
+        {
+            for (location, &value) in placement.locations.iter().zip(result_registers) {
+                let ValueLocation::Register {
+                    value_byte_offset,
+                    byte_size,
+                    ..
+                } = location
+                else {
+                    return Err(SelectedInstructionError::custody());
+                };
+                let output = super::super::structural::transport_register(
+                    builder,
+                    result.place,
+                    *value_byte_offset,
+                )?;
+                if builder.registers[value.0 as usize].class != builder.class {
+                    let (kind, key) = match byte_size {
+                        4 => (
+                            SelectedInstructionKind::Float32ToBits,
+                            builder.constraints.keys.float32_to_bits,
+                        ),
+                        8 => (
+                            SelectedInstructionKind::Float64ToBits,
+                            builder.constraints.keys.float64_to_bits,
+                        ),
+                        _ => return Err(SelectedInstructionError::custody()),
+                    };
+                    builder.emit(
+                        kind,
+                        key.ok_or(SelectedInstructionError::custody())?,
+                        &[value, output],
+                        Default::default(),
+                    )?;
+                } else {
+                    builder.emit_copy_i64(value, output, Default::default())?;
+                }
+                builder
+                    .transport
+                    .fragments
+                    .push(super::super::structural::TransportFragment {
+                        place: result.place,
+                        byte_offset: *value_byte_offset,
+                        byte_size: *byte_size,
+                        register: output,
+                    });
+            }
+            return Ok(());
+        }
         let storage = reference.map_or(placement.shape, |(shape, _)| shape);
         let slot = builder.transport.push_structural_local_slot(
             operation.operation,

@@ -34,11 +34,16 @@ pub(crate) fn argument(
             .local_slots
             .iter()
             .any(|home| home.id == *slot)
-            || !builder
+            || (!builder
                 .transport
                 .pointers
                 .iter()
                 .any(|(owner, _)| *owner == place)
+                && !builder
+                    .transport
+                    .fragments
+                    .iter()
+                    .any(|fragment| fragment.place == place))
     });
     if empty_aggregate_placement(&target.destination) && target.shape == target.destination.shape {
         return Ok(Vec::new());
@@ -367,14 +372,14 @@ pub(crate) fn transport(
                 .transport
                 .fragments
                 .iter()
-                .find(|(owner, position, _)| {
-                    *owner == place
-                        && *position <= source_offset
-                        && source_offset
-                            .checked_add(byte_size)
-                            .is_some_and(|end| end <= position.saturating_add(8))
+                .find(|fragment| {
+                    fragment.place == place
+                        && fragment.byte_offset <= source_offset
+                        && source_offset.checked_add(byte_size).is_some_and(|end| {
+                            end <= fragment.byte_offset.saturating_add(fragment.byte_size)
+                        })
                 })
-                .map(|(_, position, register)| (*position, *register))
+                .map(|fragment| (fragment.byte_offset, fragment.register))
                 .ok_or_else(|| SelectedInstructionError::custody())?;
             let shift_bytes = source_offset - position;
             if shift_bytes == 0 {
