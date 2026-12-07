@@ -13,11 +13,14 @@ use crate::source_resolved::{
     expression::{ExpressionHandle, ExpressionNode},
 };
 use crate::tables::body_expressions;
-use arena::Handle;
+use arena::{BuildIndexHasher, Handle};
 use source_text::SourceSpan;
 use std::collections::{HashMap, HashSet};
 use std::iter::once;
 use symbols::{SymbolHandle, SymbolKind};
+
+type FastHashMap<K, V> = HashMap<K, V, BuildIndexHasher>;
+type FastHashSet<K> = HashSet<K, BuildIndexHasher>;
 
 #[inline]
 fn sym_key(symbol: SymbolHandle) -> (u32, u32) {
@@ -32,7 +35,7 @@ fn span_key(span: SourceSpan) -> (usize, usize, usize) {
 #[derive(Default)]
 struct OrderedSymbolSet {
     order: Vec<SymbolHandle>,
-    seen: HashSet<(u32, u32)>,
+    seen: FastHashSet<(u32, u32)>,
 }
 
 impl OrderedSymbolSet {
@@ -62,8 +65,8 @@ fn build_unique_index<'program, T>(
     capacity: usize,
     items: impl Iterator<Item = &'program T>,
     symbol_of: impl Fn(&T) -> SymbolHandle,
-) -> HashMap<(u32, u32), Result<&'program T, ()>> {
-    let mut map = HashMap::with_capacity(capacity);
+) -> FastHashMap<(u32, u32), Result<&'program T, ()>> {
+    let mut map = FastHashMap::with_capacity_and_hasher(capacity, BuildIndexHasher);
     for item in items {
         map.entry(sym_key(symbol_of(item)))
             .and_modify(|slot| *slot = Err(()))
@@ -134,6 +137,33 @@ pub(crate) fn collect_machine_body_demand(
     expression_roots: &[ExpressionHandle],
     selections: Option<&crate::source_resolved::AuthoredDeclarationSelections>,
 ) -> Result<ResolvedMachineBodyDemand, String> {
+    let initializer_expressions: WorkSet<ExpressionNode> = expression_roots
+        .iter()
+        .copied()
+        .map(DependencyWork::unscoped)
+        .collect();
+    let types = if expression_roots.is_empty() {
+        Vec::new()
+    } else {
+        program
+            .const_declarations
+            .iter()
+            .filter(|declaration| {
+                let initializer = if declaration.authored_initializer.is_valid() {
+                    declaration.authored_initializer
+                } else {
+                    declaration.initializer
+                };
+                initializer_expressions.contains(&DependencyWork::unscoped(initializer))
+            })
+            .filter_map(|declaration| {
+                declaration
+                    .declared_type
+                    .as_ref()
+                    .map(DependencyWork::unscoped)
+            })
+            .collect()
+    };
     let mut collector = Collector {
         selections,
         machines: machine_roots.iter().rev().copied().collect(),
@@ -143,29 +173,8 @@ pub(crate) fn collect_machine_body_demand(
             .copied()
             .map(DependencyWork::unscoped)
             .collect(),
-        initializer_expressions: expression_roots
-            .iter()
-            .copied()
-            .map(DependencyWork::unscoped)
-            .collect(),
-        types: program
-            .const_declarations
-            .iter()
-            .filter(|declaration| {
-                let initializer = if declaration.authored_initializer.is_valid() {
-                    declaration.authored_initializer
-                } else {
-                    declaration.initializer
-                };
-                expression_roots.contains(&initializer)
-            })
-            .filter_map(|declaration| {
-                declaration
-                    .declared_type
-                    .as_ref()
-                    .map(DependencyWork::unscoped)
-            })
-            .collect(),
+        initializer_expressions,
+        types,
         deferred_machines: Some(Vec::new()),
         purpose: DependencyPurpose::DeclarationReadiness,
         ..Collector::new(program)
@@ -267,27 +276,23 @@ pub(crate) fn bind_named_implementation_const_calls(
     program: &mut SymbolResolvedTrees,
     roots: &[ExpressionHandle],
 ) -> Result<(), String> {
-    let mut spans = Vec::new();
+    let mut spans = FastHashSet::default();
     collect_call_target_spans(program, roots, &mut spans);
     if spans.is_empty() {
         return Ok(());
     }
-    let expressions = body_expressions(program)
-        .iter_expressions()
-        .map(|(expression, _)| expression)
-        .collect::<Vec<_>>();
     let mut routing =
         crate::selections::conformance_blocks::ProvisionalBodyCallRouting::new(program);
     let mut targets = Vec::new();
-    for expression in expressions {
-        let node = expression_node(program, expression);
-        let ExpressionNode::Call(call) = &node else {
+    let table = body_expressions(program);
+    for (expression, node) in table.iter_expressions() {
+        let ExpressionNode::Call(call) = node else {
             continue;
         };
-        if !spans.contains(&call.target.source_span()) {
+        if !spans.contains(&span_key(call.target.source_span())) {
             continue;
         }
-        let receiver_symbol = body_expressions(program)
+        let receiver_symbol = table
             .name_path_node(call.receiver)
             .map_or_else(SymbolHandle::invalid, |path| path.symbol);
         let Some(binding) = routing.named_binding(
@@ -297,9 +302,7 @@ pub(crate) fn bind_named_implementation_const_calls(
                 member: &call.target,
                 requirement_application: call.requirement_application,
                 local_receiver: !call.receiver.is_valid(),
-                argument_count: body_expressions(program)
-                    .expression_handles(call.arguments)
-                    .len(),
+                argument_count: table.expression_handles(call.arguments).len(),
             },
             &call.machine_arguments,
         )?
@@ -323,31 +326,26 @@ pub(crate) fn bind_named_implementation_const_calls(
 fn collect_call_target_spans(
     program: &SymbolResolvedTrees,
     roots: &[ExpressionHandle],
-    spans: &mut Vec<SourceSpan>,
+    spans: &mut FastHashSet<(usize, usize, usize)>,
 ) {
+    let table = body_expressions(program);
     let mut pending = roots.to_vec();
-    let mut visited = Vec::new();
+    let mut visited = FastHashSet::default();
     while let Some(expression) = pending.pop() {
-        if !expression.is_valid() || visited.contains(&expression) {
-            continue;
-        }
-        visited.push(expression);
-        if !body_expressions(program).expression_is_valid(expression) {
-            continue;
-        }
-        let node = expression_node(program, expression);
-        if let ExpressionNode::Call(call) = &node
-            && !spans.contains(&call.target.source_span())
+        if !expression.is_valid()
+            || !visited.insert((expression.arena_index(), expression.generation()))
         {
-            spans.push(call.target.source_span());
+            continue;
         }
-        body_expressions(program).visit_children(&node, |child| pending.push(child));
+        if !table.expression_is_valid(expression) {
+            continue;
+        }
+        let node = table.expression(expression);
+        if let ExpressionNode::Call(call) = node {
+            spans.insert(span_key(call.target.source_span()));
+        }
+        table.visit_children(node, |child| pending.push(child));
     }
-}
-
-/* The node a handle names, copied out before a walk mutates the table. */
-fn expression_node(program: &SymbolResolvedTrees, handle: ExpressionHandle) -> ExpressionNode {
-    program.tables.bodies.expressions.expression(handle).clone()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -376,14 +374,14 @@ impl<Value> DependencyWork<Value> {
     everything reached so far.
 */
 struct WorkSet<Node> {
-    rows: HashSet<(u32, u32, u32, u32)>,
+    rows: FastHashSet<(u32, u32, u32, u32)>,
     _marker: std::marker::PhantomData<Node>,
 }
 
 impl<Node> Default for WorkSet<Node> {
     fn default() -> Self {
         Self {
-            rows: HashSet::new(),
+            rows: FastHashSet::default(),
             _marker: std::marker::PhantomData,
         }
     }
@@ -401,20 +399,29 @@ impl<Node> WorkSet<Node> {
     }
 
     #[inline]
+    fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    #[inline]
     fn contains(&self, work: &DependencyWork<Handle<Node>>) -> bool {
         self.rows.contains(&Self::key(work))
     }
 
     #[inline]
-    fn insert(&mut self, work: DependencyWork<Handle<Node>>) {
-        self.rows.insert(Self::key(&work));
+    fn insert(&mut self, work: DependencyWork<Handle<Node>>) -> bool {
+        self.rows.insert(Self::key(&work))
     }
 }
 
 impl<Node> FromIterator<DependencyWork<Handle<Node>>> for WorkSet<Node> {
     fn from_iter<Rows: IntoIterator<Item = DependencyWork<Handle<Node>>>>(rows: Rows) -> Self {
-        let mut set = Self::default();
-        for work in rows {
+        let iter = rows.into_iter();
+        let mut set = Self {
+            rows: FastHashSet::with_capacity_and_hasher(iter.size_hint().0, BuildIndexHasher),
+            _marker: std::marker::PhantomData,
+        };
+        for work in iter {
             set.insert(work);
         }
         set
@@ -443,21 +450,22 @@ struct Collector<'program, 'selection> {
     visited_expressions: WorkSet<ExpressionNode>,
     visited_initializer_expressions: WorkSet<ExpressionNode>,
     visited_machines: OrderedSymbolSet,
-    seen_constants: HashSet<((usize, usize, usize), (usize, usize, usize))>,
-    seen_calls: HashSet<((usize, usize, usize), (usize, usize, usize))>,
-    seen_call_targets: HashSet<((usize, usize, usize), (usize, usize, usize), (u32, u32))>,
-    machine_index:
-        Option<HashMap<(u32, u32), Result<&'program crate::source_resolved::machine::Machine, ()>>>,
+    seen_constants: FastHashSet<((usize, usize, usize), (usize, usize, usize))>,
+    seen_calls: FastHashSet<((usize, usize, usize), (usize, usize, usize))>,
+    seen_call_targets: FastHashSet<((usize, usize, usize), (usize, usize, usize), (u32, u32))>,
+    machine_index: Option<
+        FastHashMap<(u32, u32), Result<&'program crate::source_resolved::machine::Machine, ()>>,
+    >,
     const_index: Option<
-        HashMap<
+        FastHashMap<
             (u32, u32),
             Result<&'program crate::source_resolved::constant::ConstDeclaration, ()>,
         >,
     >,
     data_index: Option<
-        HashMap<(u32, u32), Result<&'program crate::source_resolved::data::DataDefinition, ()>>,
+        FastHashMap<(u32, u32), Result<&'program crate::source_resolved::data::DataDefinition, ()>>,
     >,
-    trait_requirements: Option<HashSet<((u32, u32), (u32, u32))>>,
+    trait_requirements: Option<FastHashSet<((u32, u32), (u32, u32))>>,
     /*
         Only a retained-body owner can request an incomplete dependency frontier.
         Ordinary initializer collection requires every reached body to exist.
@@ -494,9 +502,9 @@ impl<'program, 'selection> Collector<'program, 'selection> {
             visited_expressions: WorkSet::default(),
             visited_initializer_expressions: WorkSet::default(),
             visited_machines: OrderedSymbolSet::default(),
-            seen_constants: HashSet::new(),
-            seen_calls: HashSet::new(),
-            seen_call_targets: HashSet::new(),
+            seen_constants: FastHashSet::default(),
+            seen_calls: FastHashSet::default(),
+            seen_call_targets: FastHashSet::default(),
             machine_index: None,
             const_index: None,
             data_index: None,
@@ -593,7 +601,7 @@ impl<'program, 'selection> Collector<'program, 'selection> {
         if arena.len() > 16 {
             let program = self.program;
             let set = self.trait_requirements.get_or_insert_with(|| {
-                let mut set = HashSet::new();
+                let mut set = FastHashSet::default();
                 for def in arena.iter() {
                     let parent_key = sym_key(def.symbol);
                     for req in program.trait_machine_signatures(def.machines) {
