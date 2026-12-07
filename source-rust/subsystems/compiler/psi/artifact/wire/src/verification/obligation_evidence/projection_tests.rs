@@ -763,7 +763,11 @@ fn same_machine_ids_cannot_rebind_a_bundle_to_another_module() {
     );
     // Mutating another owner detaches it from the bundle checked at encoding.
     std::sync::Arc::make_mut(&mut original).seals[0].fingerprint[0] ^= 1;
-    assert!(EvidenceSealValidator::new(&module, &original.seals).validate_all().is_err());
+    assert!(
+        EvidenceSealValidator::new(&module, &original.seals)
+            .validate_all()
+            .is_err()
+    );
     assert!(encoded.validator(&module).validate_all().is_ok());
     assert_eq!(
         evidence.project_for_machines(&another, &[machine_id(1)]),
