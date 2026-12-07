@@ -143,6 +143,21 @@ public machine is_local_const_pat(src: @[u8], prog: @|arena|::ProgramArena, ts: 
         && |arena|::lookup_decl_scoped(src, prog, 0, prog.mods.active_fid, |arena|::DECL_CONST, false, tok_abs_start(ts, cur, base), tok_len(ts, cur)) > 0
 }
 
+// True when `cur` begins an integer literal (`[-]INT`), qualified `|alias|::CONST`, or local `CONST` pattern.
+public machine is_int_or_const_pat_head(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, cur: u64, base: u64) -> bool terminates? {
+    let k: u16 = tok_kind(ts, cur);
+    k == |lex|::TOK_INT
+        || (cur < 4094 && k == |lex|::TOK_MINUS && tok_kind(ts, cur + 1) == |lex|::TOK_INT)
+        || is_qualified_const_pat(ts, cur)
+        || is_local_const_pat(src, prog, ts, cur, base)
+}
+
+// True when `cur` is a `match` or `transition` header token within safe lookahead range.
+public machine is_match_or_transition_tok(ts: @|lex|::TokenStream, cur: u64) -> bool terminates? {
+    let k: u16 = tok_kind(ts, cur);
+    cur < 4088 && (k == |lex|::TOK_MATCH || k == |lex|::TOK_TRANSITION)
+}
+
 // Lower a qualified `|alias|::CONST`, local `CONST`, or integer literal (`[-]INT`) pattern at `cur`.
 public machine lower_int_or_const_pat(
     src: @[u8],
