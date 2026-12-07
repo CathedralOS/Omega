@@ -10,7 +10,6 @@ pub(crate) use crate::instruction_selection::selection::constraints::{
     fixed_input_constraint, row,
 };
 pub(crate) use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
-use crate::instruction_selection::selection::literal_compare_input::folded_literal;
 pub(crate) use crate::instruction_selection::selection::model::SelectedInstructionError;
 pub(crate) use crate::instruction_selection::selection::scalar_call_abi::{
     incoming_float_transfer, integer_carrier_normalization, scalar_stack_placement,
@@ -291,9 +290,29 @@ pub(crate) fn select_function(
             .required_values
             .extend(assembly_values.iter().copied());
     }
+    let branch_suffix_starts: Vec<usize> = source
+        .blocks
+        .iter()
+        .map(|block| {
+            control::branch_suffix_start(source, block, |v| builder.required_values.contains(&v))
+        })
+        .collect();
+    let immediate_capabilities = integer_arithmetic::ImmediateCapabilities {
+        architecture: environment.target().architecture,
+        add_i64_immediate: catalog
+            .constraint(constraints.keys.add_i64_immediate)
+            .is_some(),
+        subtract_i64_immediate: catalog
+            .constraint(constraints.keys.subtract_i64_immediate)
+            .is_some(),
+        compare_i64_immediate: catalog
+            .constraint(constraints.keys.compare_i64_immediate)
+            .is_some(),
+    };
     let immediate_constants = integer_arithmetic::ImmediateConstants::analyze(
         source,
-        environment.target().architecture,
+        immediate_capabilities,
+        &branch_suffix_starts,
         &assembly_values,
     );
     structural::entry(function, source, hardware_entry, environment, &mut builder)?;
@@ -541,18 +560,13 @@ pub(crate) fn select_function(
             start,
         });
         structural::block_entry(source, block, &mut builder)?;
-        let branch_suffix =
-            control::branch_suffix_start(source, block, |v| builder.required_values.contains(&v));
-        let literal = folded_literal(source, block, branch_suffix);
+        let branch_suffix = branch_suffix_starts[source_index];
         for (operation_index, operation) in block.instructions.iter().enumerate() {
             let open = builder.open_block.ok_or_else(invalid)?;
             *current_operation = Some(operation.operation);
             if byte_input::emit(operation, open.id, open.start, &mut builder)?
                 || byte_output::emit(operation, open.id, open.start, &mut builder)?
             {
-                continue;
-            }
-            if literal.is_some() && operation_index + 1 == branch_suffix {
                 continue;
             }
             if immediate_constants.is_folded_constant(operation.operation) {
@@ -642,7 +656,7 @@ pub(crate) fn select_function(
                     | LegalizedScalarInstructionKind::BooleanNot { .. }
             ) && operation_index < branch_suffix
             {
-                boolean_value::emit(operation, &mut builder)?
+                boolean_value::emit(operation, &immediate_constants, &mut builder)?
             } else {
                 match &operation.kind {
                     LegalizedScalarInstructionKind::ProgramImageAddress { .. }
@@ -772,7 +786,7 @@ pub(crate) fn select_function(
                         boolean_value::emit_branch_comparison(
                             function,
                             operation,
-                            literal.as_ref(),
+                            &immediate_constants,
                             &mut builder,
                         )?;
                         continue;

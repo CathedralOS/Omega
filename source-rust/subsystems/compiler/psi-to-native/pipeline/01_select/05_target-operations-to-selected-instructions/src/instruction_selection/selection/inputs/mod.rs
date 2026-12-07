@@ -15,9 +15,7 @@ pub(crate) use aggregates::{
     aggregate_result_input, record_input, scalar_array_input, structural_array_input,
     zeroed_structural_input,
 };
-pub(crate) use bytes::{
-    byte_concatenation_input, byte_owner_input, established_view_input, literal_compare_input,
-};
+pub(crate) use bytes::{byte_concatenation_input, byte_owner_input, established_view_input};
 pub(crate) use references::{address_join_input, arrival_parameter_input, reference_input};
 pub(crate) use storage::{
     activation_storage_input, native_code_layout_input, owned_block_home_input,

@@ -34,9 +34,18 @@ struct ConstantEntry<'a> {
     folded_into: Option<semantic_vocabulary::OperationId>,
 }
 
-/// Function-wide table of fixed-width (`<= 64`-bit) integer constants used to
-/// select immediate shifts and bitmasks in Stage 05 and elide single-use
-/// same-block constant materializations when folded into their consumer.
+#[derive(Clone, Copy)]
+pub(crate) struct ImmediateCapabilities {
+    pub architecture: target::Architecture,
+    pub add_i64_immediate: bool,
+    pub subtract_i64_immediate: bool,
+    pub compare_i64_immediate: bool,
+}
+
+/// Function-wide table of fixed-width (`<= 64`-bit) integer and Boolean
+/// constants used to select immediate arithmetic, shifts, bitmasks, and
+/// comparisons in Stage 05 and elide single-use same-block constant
+/// materializations when folded into their consumer.
 #[derive(Default)]
 pub(crate) struct ImmediateConstants<'a> {
     entries: Vec<ConstantEntry<'a>>,
@@ -56,10 +65,28 @@ struct FoldedShiftImmediate<'a> {
     folded_constant: Option<&'a legalized_operations::LegalizedScalarInstruction>,
 }
 
+struct FoldedExactAddSubImmediate<'a> {
+    other: semantic_vocabulary::ValueId,
+    constant: semantic_vocabulary::ValueId,
+    constant_type: semantic_vocabulary::ClosedScalarType,
+    constant_is_left: bool,
+    is_add: bool,
+    immediate: u16,
+    folded_constant: Option<&'a legalized_operations::LegalizedScalarInstruction>,
+}
+
+pub(crate) struct FoldedCompareImmediate<'a> {
+    pub operand: semantic_vocabulary::ValueId,
+    pub constant: semantic_vocabulary::ValueId,
+    pub immediate: u16,
+    pub folded_constant: Option<&'a legalized_operations::LegalizedScalarInstruction>,
+}
+
 impl<'a> ImmediateConstants<'a> {
     pub(crate) fn analyze(
         source: &'a legalized_operations::LegalizedScalarFunction,
-        architecture: target::Architecture,
+        capabilities: ImmediateCapabilities,
+        branch_suffix_starts: &[usize],
         pinned_values: &[semantic_vocabulary::ValueId],
     ) -> Self {
         let mut entries = Vec::new();
@@ -71,7 +98,9 @@ impl<'a> ImmediateConstants<'a> {
                 let Some(result) = row.result else {
                     continue;
                 };
-                if fixed_integer_word(result.scalar_type).is_none() {
+                if fixed_integer_word(result.scalar_type).is_none()
+                    && result.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean
+                {
                     continue;
                 }
                 entries.push(ConstantEntry {
@@ -123,10 +152,12 @@ impl<'a> ImmediateConstants<'a> {
         }
 
         let mut folded_constant_ops = Vec::new();
-        for block in &source.blocks {
+        for (block_index, block) in source.blocks.iter().enumerate() {
+            let branch_suffix = branch_suffix_starts[block_index];
             for (index, instruction) in block.instructions.iter().enumerate() {
+                let is_branch_compare = index == branch_suffix;
                 let Some(constant_value) =
-                    selected_constant_for(instruction, &entries, architecture)
+                    selected_constant_for(instruction, &entries, capabilities, is_branch_compare)
                 else {
                     continue;
                 };
@@ -221,6 +252,196 @@ impl<'a> ImmediateConstants<'a> {
             folded_constant: (entry.folded_into == Some(operation.operation)).then_some(entry.row),
         })
     }
+
+    fn exact_add_subtract_immediate(
+        &self,
+        operation: &legalized_operations::LegalizedScalarInstruction,
+        capabilities: ImmediateCapabilities,
+    ) -> Option<FoldedExactAddSubImmediate<'a>> {
+        let (other, constant, entry, is_add, immediate, constant_is_left) =
+            match_exact_add_subtract_immediate(operation, &self.entries, capabilities)?;
+        Some(FoldedExactAddSubImmediate {
+            other,
+            constant,
+            constant_type: entry.scalar_type,
+            constant_is_left,
+            is_add,
+            immediate,
+            folded_constant: (entry.folded_into == Some(operation.operation)).then_some(entry.row),
+        })
+    }
+
+    pub(crate) fn compare_immediate(
+        &self,
+        operation: &legalized_operations::LegalizedScalarInstruction,
+        capabilities: ImmediateCapabilities,
+        is_branch_compare: bool,
+    ) -> Option<FoldedCompareImmediate<'a>> {
+        let (operand, constant, entry, immediate) =
+            match_compare_immediate(operation, &self.entries, capabilities, is_branch_compare)?;
+        Some(FoldedCompareImmediate {
+            operand,
+            constant,
+            immediate,
+            folded_constant: (entry.folded_into == Some(operation.operation)).then_some(entry.row),
+        })
+    }
+}
+
+fn decode_u12(value: IntegerValue) -> Option<u16> {
+    match value {
+        IntegerValue::Unsigned(v) if v <= 4095 => Some(v as u16),
+        IntegerValue::Signed(v) if (0..=4095).contains(&v) => Some(v as u16),
+        _ => None,
+    }
+}
+
+fn decode_signed_u12_delta(value: IntegerValue) -> Option<(bool, u16)> {
+    match value {
+        IntegerValue::Unsigned(v) if v <= 4095 => Some((false, v as u16)),
+        IntegerValue::Signed(v) if (0..=4095).contains(&v) => Some((false, v as u16)),
+        IntegerValue::Signed(v) if (-4095..0).contains(&v) => Some((true, (-v) as u16)),
+        _ => None,
+    }
+}
+
+fn lookup_constant_entry<'b, 'a>(
+    entries: &'b [ConstantEntry<'a>],
+    value: semantic_vocabulary::ValueId,
+) -> Option<&'b ConstantEntry<'a>> {
+    let slot = entries
+        .binary_search_by_key(&value, |entry| entry.value)
+        .ok()?;
+    Some(&entries[slot])
+}
+
+#[allow(clippy::type_complexity)]
+fn match_exact_add_subtract_immediate<'b, 'a>(
+    instruction: &legalized_operations::LegalizedScalarInstruction,
+    entries: &'b [ConstantEntry<'a>],
+    capabilities: ImmediateCapabilities,
+) -> Option<(
+    semantic_vocabulary::ValueId,
+    semantic_vocabulary::ValueId,
+    &'b ConstantEntry<'a>,
+    bool,
+    u16,
+    bool,
+)> {
+    let LegalizedScalarInstructionKind::ExactBinary {
+        operator,
+        left,
+        right,
+        ..
+    } = instruction.kind
+    else {
+        return None;
+    };
+    let is_add_op = match operator {
+        legalized_operations::LegalizedExactIntegerOperator::Add => true,
+        legalized_operations::LegalizedExactIntegerOperator::Subtract => false,
+        _ => return None,
+    };
+    let result = instruction.result?;
+    fixed_integer_word(result.scalar_type)?;
+    let candidates: &[(
+        semantic_vocabulary::ValueId,
+        semantic_vocabulary::ValueId,
+        bool,
+    )] = if is_add_op {
+        &[(right, left, false), (left, right, true)]
+    } else {
+        &[(right, left, false)]
+    };
+    for &(constant_value, other, constant_is_left) in candidates {
+        let Some(entry) = lookup_constant_entry(entries, constant_value) else {
+            continue;
+        };
+        if fixed_integer_word(entry.scalar_type).is_none() {
+            continue;
+        }
+        let Some((is_neg, magnitude)) = decode_signed_u12_delta(entry.constant) else {
+            continue;
+        };
+        let emit_add = is_add_op ^ is_neg;
+        if emit_add && !capabilities.add_i64_immediate {
+            continue;
+        }
+        if !emit_add && !capabilities.subtract_i64_immediate {
+            continue;
+        }
+        return Some((
+            other,
+            constant_value,
+            entry,
+            emit_add,
+            magnitude,
+            constant_is_left,
+        ));
+    }
+    None
+}
+
+fn match_compare_immediate<'b, 'a>(
+    instruction: &legalized_operations::LegalizedScalarInstruction,
+    entries: &'b [ConstantEntry<'a>],
+    capabilities: ImmediateCapabilities,
+    is_branch_compare: bool,
+) -> Option<(
+    semantic_vocabulary::ValueId,
+    semantic_vocabulary::ValueId,
+    &'b ConstantEntry<'a>,
+    u16,
+)> {
+    let LegalizedScalarInstructionKind::Compare {
+        predicate,
+        operand_type,
+        right_operand_type,
+        left,
+        right,
+    } = instruction.kind
+    else {
+        return None;
+    };
+    let result = instruction.result?;
+    if result.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean
+        || operand_type != right_operand_type
+        || super::boolean_value::comparison_signedness(operand_type, predicate).is_none()
+    {
+        return None;
+    }
+    let candidates: &[(semantic_vocabulary::ValueId, semantic_vocabulary::ValueId)] =
+        match predicate {
+            legalized_operations::LegalizedScalarComparison::Equal => {
+                &[(right, left), (left, right)]
+            }
+            legalized_operations::LegalizedScalarComparison::LessThan => &[(right, left)],
+            legalized_operations::LegalizedScalarComparison::LessOrEqual => {
+                if is_branch_compare {
+                    // Branch lowering swaps operands for `LessOrEqual` so `CompareI64(right, left)`
+                    // sets `<` when `right < left` (i.e. `!(left <= right)`).
+                    &[(left, right)]
+                } else {
+                    &[(right, left)]
+                }
+            }
+        };
+    for &(constant_value, other) in candidates {
+        let Some(entry) = lookup_constant_entry(entries, constant_value) else {
+            continue;
+        };
+        if entry.scalar_type != operand_type {
+            continue;
+        }
+        let Some(immediate) = decode_u12(entry.constant) else {
+            continue;
+        };
+        if immediate != 0 && !capabilities.compare_i64_immediate {
+            continue;
+        }
+        return Some((other, constant_value, entry, immediate));
+    }
+    None
 }
 
 fn decode_integer_constant_bits(value: IntegerValue) -> Option<u64> {
@@ -260,16 +481,22 @@ fn decode_shift_constant(
 fn selected_constant_for(
     instruction: &legalized_operations::LegalizedScalarInstruction,
     entries: &[ConstantEntry<'_>],
-    architecture: target::Architecture,
+    capabilities: ImmediateCapabilities,
+    is_branch_compare: bool,
 ) -> Option<semantic_vocabulary::ValueId> {
+    if let Some((_, constant, _, _, _, _)) =
+        match_exact_add_subtract_immediate(instruction, entries, capabilities)
+    {
+        return Some(constant);
+    }
+    if let Some((_, constant, _, _)) =
+        match_compare_immediate(instruction, entries, capabilities, is_branch_compare)
+    {
+        return Some(constant);
+    }
     let result = instruction.result?;
     let value_integer = fixed_integer_word(result.scalar_type)?;
-    let lookup = |value: semantic_vocabulary::ValueId| -> Option<&ConstantEntry<'_>> {
-        let slot = entries
-            .binary_search_by_key(&value, |entry| entry.value)
-            .ok()?;
-        Some(&entries[slot])
-    };
+    let lookup = |value: semantic_vocabulary::ValueId| lookup_constant_entry(entries, value);
     match instruction.kind {
         LegalizedScalarInstructionKind::BitwiseAnd { left, right } => {
             for candidate in [right, left] {
@@ -282,7 +509,7 @@ fn selected_constant_for(
                 let Some(mask) = decode_integer_constant_bits(entry.constant) else {
                     continue;
                 };
-                if bitwise_and_mask_width(mask, architecture).is_some() {
+                if bitwise_and_mask_width(mask, capabilities.architecture).is_some() {
                     return Some(candidate);
                 }
             }
@@ -402,7 +629,7 @@ fn visit_terminator_values(
     }
 }
 
-fn merged_operation_provenance(
+pub(crate) fn merged_operation_provenance(
     folded_constant: Option<&legalized_operations::LegalizedScalarInstruction>,
     operation: &legalized_operations::LegalizedScalarInstruction,
     values: Vec<semantic_vocabulary::ValueId>,
@@ -1030,6 +1257,84 @@ pub(crate) fn emit(
             obligation,
             accepted_fact,
         } => {
+            let capabilities = ImmediateCapabilities {
+                architecture: environment.target().architecture,
+                add_i64_immediate: builder
+                    .catalog
+                    .constraint(constraints.keys.add_i64_immediate)
+                    .is_some(),
+                subtract_i64_immediate: builder
+                    .catalog
+                    .constraint(constraints.keys.subtract_i64_immediate)
+                    .is_some(),
+                compare_i64_immediate: builder
+                    .catalog
+                    .constraint(constraints.keys.compare_i64_immediate)
+                    .is_some(),
+            };
+            if let Some(folded) =
+                immediate_constants.exact_add_subtract_immediate(operation, capabilities)
+            {
+                let (_, other_register, _, other_type) =
+                    builder.resolve(folded.other).ok_or_else(invalid)?;
+                let constant_type = if folded.folded_constant.is_some() {
+                    folded.constant_type
+                } else {
+                    builder.resolve(folded.constant).ok_or_else(invalid)?.3
+                };
+                let (left_type, right_type) = if folded.constant_is_left {
+                    (constant_type, other_type)
+                } else {
+                    (other_type, constant_type)
+                };
+                let operands_match = if *operator
+                    == legalized_operations::LegalizedExactIntegerOperator::Add
+                {
+                    matches!((scalar_type, left_type, right_type),
+                        (semantic_vocabulary::ClosedScalarType::Integer(result), semantic_vocabulary::ClosedScalarType::Integer(left), semantic_vocabulary::ClosedScalarType::Integer(right))
+                            if result.as_checking().admits_exact_add_operands(left.as_checking(), right.as_checking()))
+                } else {
+                    matches!((scalar_type, left_type, right_type),
+                        (semantic_vocabulary::ClosedScalarType::Integer(result), semantic_vocabulary::ClosedScalarType::Integer(left), semantic_vocabulary::ClosedScalarType::Integer(right))
+                            if result.as_checking().admits_exact_subtract_operands(left.as_checking(), right.as_checking()))
+                };
+                if !operands_match {
+                    return Err(invalid());
+                }
+                let output = builder.register(result.value, result.definition_site, scalar_type)?;
+                let immediate = IntegerValue::Unsigned(u128::from(folded.immediate));
+                let (kind, key) = if folded.is_add {
+                    (
+                        SelectedInstructionKind::ExactAddI64Immediate {
+                            immediate,
+                            obligation: *obligation,
+                            accepted_fact: *accepted_fact,
+                        },
+                        constraints.keys.add_i64_immediate,
+                    )
+                } else {
+                    (
+                        SelectedInstructionKind::ExactSubtractI64Immediate {
+                            immediate,
+                            obligation: *obligation,
+                            accepted_fact: *accepted_fact,
+                        },
+                        constraints.keys.subtract_i64_immediate,
+                    )
+                };
+                builder.emit_integer(
+                    kind,
+                    key,
+                    &[other_register, output],
+                    merged_operation_provenance(
+                        folded.folded_constant,
+                        operation,
+                        vec![*left, *right, result.value],
+                        vec![*obligation],
+                    ),
+                )?;
+                return Ok(output);
+            }
             let (_, left_register, _, left_type) = builder.resolve(*left).ok_or_else(invalid)?;
             let (_, right_register, _, right_type) = builder.resolve(*right).ok_or_else(invalid)?;
             let operands_match = if *operator
@@ -2033,7 +2338,19 @@ mod tests {
         ];
         let func = function_with_instructions(instructions, v_and2);
 
-        let aarch64 = ImmediateConstants::analyze(&func, target::Architecture::Aarch64, &[]);
+        let caps = |architecture| ImmediateCapabilities {
+            architecture,
+            add_i64_immediate: true,
+            subtract_i64_immediate: true,
+            compare_i64_immediate: true,
+        };
+        let no_branch = [func.blocks[0].instructions.len()];
+        let aarch64 = ImmediateConstants::analyze(
+            &func,
+            caps(target::Architecture::Aarch64),
+            &no_branch,
+            &[],
+        );
         // Single-use shift count is folded and skipped.
         assert!(aarch64.is_folded_constant(OperationId::new(2).unwrap()));
         let folded_shift = aarch64
@@ -2085,7 +2402,8 @@ mod tests {
         assert!(self_shift.folded_constant.is_none());
 
         // On x86-64, 0xffff_ffff exceeds the 31-bit immediate mask width.
-        let x86 = ImmediateConstants::analyze(&func, target::Architecture::X86_64, &[]);
+        let x86 =
+            ImmediateConstants::analyze(&func, caps(target::Architecture::X86_64), &no_branch, &[]);
         assert!(
             x86.bitwise_and_mask(
                 &func.blocks[0].instructions[12],
@@ -2102,5 +2420,194 @@ mod tests {
                 .is_some()
         );
         let _ = (v_and_two_consts, v_self_shift, v_wide_and);
+    }
+
+    #[test]
+    fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predicates() {
+        let u8_type =
+            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+        let i32_type =
+            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Signed, 32).unwrap());
+        let bool_type = ClosedScalarType::Boolean;
+        let ob = ObligationId::new(1).unwrap();
+        let fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]);
+
+        let v_x = ValueId::new(1).unwrap();
+        let v_neg5 = ValueId::new(2).unwrap();
+        let v_add_neg = ValueId::new(3).unwrap();
+        let v_pos7 = ValueId::new(4).unwrap();
+        let v_sub_left = ValueId::new(5).unwrap();
+        let v_big = ValueId::new(6).unwrap();
+        let v_add_big = ValueId::new(7).unwrap();
+        let v_byte = ValueId::new(8).unwrap();
+        let v_space = ValueId::new(9).unwrap();
+        let v_cmp_eq = ValueId::new(10).unwrap();
+        let v_limit = ValueId::new(11).unwrap();
+        let v_cmp_le = ValueId::new(12).unwrap();
+
+        let instructions = vec![
+            // 0: v_x (non-constant via bitwise not of itself placeholder? use Copy-like: BitwiseNot on v_byte? no, just a large constant >= 4096)
+            inst(
+                1,
+                Some(def(1, i32_type)),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(100_000)),
+            ),
+            // 1: v_neg5 = -5i32
+            inst(
+                2,
+                Some(def(2, i32_type)),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(-5)),
+            ),
+            // 2: v_add_neg = v_neg5 + v_x (commutative negative constant -> ExactSubtractI64Immediate(5))
+            inst(
+                3,
+                Some(def(3, i32_type)),
+                LegalizedScalarInstructionKind::ExactBinary {
+                    operator: legalized_operations::LegalizedExactIntegerOperator::Add,
+                    left: v_neg5,
+                    right: v_x,
+                    obligation: ob,
+                    accepted_fact: fact,
+                },
+            ),
+            // 3: v_pos7 = 7i32
+            inst(
+                4,
+                Some(def(4, i32_type)),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(7)),
+            ),
+            // 4: v_sub_left = v_pos7 - v_x (left constant on Subtract must NOT fold)
+            inst(
+                5,
+                Some(def(5, i32_type)),
+                LegalizedScalarInstructionKind::ExactBinary {
+                    operator: legalized_operations::LegalizedExactIntegerOperator::Subtract,
+                    left: v_pos7,
+                    right: v_x,
+                    obligation: ob,
+                    accepted_fact: fact,
+                },
+            ),
+            // 5: v_big = 4096i32 (out of u12 range)
+            inst(
+                6,
+                Some(def(6, i32_type)),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(4096)),
+            ),
+            // 6: v_add_big = v_x + v_big
+            inst(
+                7,
+                Some(def(7, i32_type)),
+                LegalizedScalarInstructionKind::ExactBinary {
+                    operator: legalized_operations::LegalizedExactIntegerOperator::Add,
+                    left: v_x,
+                    right: v_big,
+                    obligation: ob,
+                    accepted_fact: fact,
+                },
+            ),
+            // 7: v_byte = 65u8 (also used as non-folded operand since we test u8 compare)
+            inst(
+                8,
+                Some(def(8, u8_type)),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(65)),
+            ),
+            // 8: v_space = 32u8
+            inst(
+                9,
+                Some(def(9, u8_type)),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(32)),
+            ),
+            // 9: v_cmp_eq = (v_byte == v_space) (u8 equality folds right constant 32)
+            inst(
+                10,
+                Some(def(10, bool_type)),
+                LegalizedScalarInstructionKind::Compare {
+                    predicate: legalized_operations::LegalizedScalarComparison::Equal,
+                    operand_type: u8_type,
+                    right_operand_type: u8_type,
+                    left: v_byte,
+                    right: v_space,
+                },
+            ),
+            // 10: v_limit = 10i32
+            inst(
+                11,
+                Some(def(11, i32_type)),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(10)),
+            ),
+            // 11: v_cmp_le = (v_limit <= v_x) as branch suffix (swaps operands -> folds left constant 10)
+            inst(
+                12,
+                Some(def(12, bool_type)),
+                LegalizedScalarInstructionKind::Compare {
+                    predicate: legalized_operations::LegalizedScalarComparison::LessOrEqual,
+                    operand_type: i32_type,
+                    right_operand_type: i32_type,
+                    left: v_limit,
+                    right: v_x,
+                },
+            ),
+        ];
+        let func = function_with_instructions(instructions, v_add_neg);
+        let caps = ImmediateCapabilities {
+            architecture: target::Architecture::Aarch64,
+            add_i64_immediate: true,
+            subtract_i64_immediate: true,
+            compare_i64_immediate: true,
+        };
+        let branch_suffix = [11usize];
+        let analyzed = ImmediateConstants::analyze(&func, caps, &branch_suffix, &[v_byte]);
+
+        // v_neg5 + v_x folds to ExactSubtractI64Immediate(5) and elides v_neg5.
+        assert!(analyzed.is_folded_constant(OperationId::new(2).unwrap()));
+        let add_neg = analyzed
+            .exact_add_subtract_immediate(&func.blocks[0].instructions[2], caps)
+            .unwrap();
+        assert!(!add_neg.is_add);
+        assert_eq!(add_neg.immediate, 5);
+        assert_eq!(add_neg.other, v_x);
+        assert!(add_neg.folded_constant.is_some());
+
+        // 7 - v_x does NOT fold left constant on Subtract.
+        assert!(!analyzed.is_folded_constant(OperationId::new(4).unwrap()));
+        assert!(
+            analyzed
+                .exact_add_subtract_immediate(&func.blocks[0].instructions[4], caps)
+                .is_none()
+        );
+
+        // 4096 exceeds u12 range and does NOT fold.
+        assert!(!analyzed.is_folded_constant(OperationId::new(6).unwrap()));
+        assert!(
+            analyzed
+                .exact_add_subtract_immediate(&func.blocks[0].instructions[6], caps)
+                .is_none()
+        );
+
+        // u8 equality folds right constant 32 and elides v_space (while pinned v_byte stays).
+        assert!(!analyzed.is_folded_constant(OperationId::new(8).unwrap()));
+        assert!(analyzed.is_folded_constant(OperationId::new(9).unwrap()));
+        let cmp_eq = analyzed
+            .compare_immediate(&func.blocks[0].instructions[9], caps, false)
+            .unwrap();
+        assert_eq!(cmp_eq.operand, v_byte);
+        assert_eq!(cmp_eq.immediate, 32);
+        assert!(cmp_eq.folded_constant.is_some());
+
+        // Branch-suffix LessOrEqual folds left constant 10 (and does NOT fold as non-branch compare).
+        assert!(analyzed.is_folded_constant(OperationId::new(11).unwrap()));
+        let cmp_le = analyzed
+            .compare_immediate(&func.blocks[0].instructions[11], caps, true)
+            .unwrap();
+        assert_eq!(cmp_le.operand, v_x);
+        assert_eq!(cmp_le.immediate, 10);
+        assert!(cmp_le.folded_constant.is_some());
+        assert!(
+            analyzed
+                .compare_immediate(&func.blocks[0].instructions[11], caps, false)
+                .is_none()
+        );
+        let _ = (v_sub_left, v_add_big, v_cmp_eq, v_cmp_le);
     }
 }

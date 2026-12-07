@@ -1,14 +1,35 @@
 use super::super::{
     Builder, IntegerSign, IntegerValue, LegalizedScalarInstructionKind, SelectedInstructionKind,
-    SelectedInstructionProvenance, VirtualRegisterId,
+    VirtualRegisterId,
+};
+use super::integer_arithmetic::{
+    ImmediateCapabilities, ImmediateConstants, merged_operation_provenance,
 };
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
-use crate::instruction_selection::selection::literal_compare_input::FoldedLiteral;
 use legalized_operations::LegalizedScalarComparison;
+
+fn compare_capabilities(state: &Builder<'_>) -> ImmediateCapabilities {
+    ImmediateCapabilities {
+        architecture: state.environment.target().architecture,
+        add_i64_immediate: state
+            .catalog
+            .constraint(state.constraints.keys.add_i64_immediate)
+            .is_some(),
+        subtract_i64_immediate: state
+            .catalog
+            .constraint(state.constraints.keys.subtract_i64_immediate)
+            .is_some(),
+        compare_i64_immediate: state
+            .catalog
+            .constraint(state.constraints.keys.compare_i64_immediate)
+            .is_some(),
+    }
+}
 
 pub(crate) fn emit(
     operation: &legalized_operations::LegalizedScalarInstruction,
+    immediate_constants: &ImmediateConstants<'_>,
     state: &mut Builder<'_>,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let result = operation
@@ -17,7 +38,7 @@ pub(crate) fn emit(
     if result.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean {
         return Err(SelectedInstructionError::custody());
     }
-    let (comparison, comparison_key, operands, values, materialize) = match operation.kind {
+    let (comparison, comparison_key, operands, provenance, materialize) = match operation.kind {
         LegalizedScalarInstructionKind::Compare {
             predicate,
             operand_type,
@@ -25,36 +46,82 @@ pub(crate) fn emit(
             left,
             right,
         } => {
-            let (_, left_register, _, left_type) = state
-                .resolve(left)
-                .ok_or(SelectedInstructionError::custody())?;
-            let (_, right_register, _, right_type) = state
-                .resolve(right)
-                .ok_or(SelectedInstructionError::custody())?;
-            if left_type != operand_type || right_type != right_operand_type {
-                return Err(SelectedInstructionError::custody());
+            if let Some(folded) =
+                immediate_constants.compare_immediate(operation, compare_capabilities(state), false)
+            {
+                let (_, register, _, actual_type) = state
+                    .resolve(folded.operand)
+                    .ok_or(SelectedInstructionError::custody())?;
+                if folded.folded_constant.is_none() {
+                    let (_, _, _, constant_type) = state
+                        .resolve(folded.constant)
+                        .ok_or(SelectedInstructionError::custody())?;
+                    if constant_type != operand_type {
+                        return Err(SelectedInstructionError::custody());
+                    }
+                }
+                if actual_type != operand_type || operand_type != right_operand_type {
+                    return Err(SelectedInstructionError::custody());
+                }
+                let signed = comparison_signedness(operand_type, predicate)
+                    .ok_or_else(SelectedInstructionError::custody)?;
+                let (kind, key) = if folded.immediate == 0 {
+                    (
+                        SelectedInstructionKind::CompareI64Zero,
+                        state.constraints.keys.compare_i64_zero,
+                    )
+                } else {
+                    (
+                        SelectedInstructionKind::CompareI64Immediate {
+                            immediate: IntegerValue::Unsigned(u128::from(folded.immediate)),
+                        },
+                        state.constraints.keys.compare_i64_immediate,
+                    )
+                };
+                (
+                    kind,
+                    key,
+                    vec![register],
+                    merged_operation_provenance(
+                        folded.folded_constant,
+                        operation,
+                        vec![left, right, result.value],
+                        Vec::new(),
+                    ),
+                    materialize_comparison(predicate, signed),
+                )
+            } else {
+                let (_, left_register, _, left_type) = state
+                    .resolve(left)
+                    .ok_or(SelectedInstructionError::custody())?;
+                let (_, right_register, _, right_type) = state
+                    .resolve(right)
+                    .ok_or(SelectedInstructionError::custody())?;
+                if left_type != operand_type || right_type != right_operand_type {
+                    return Err(SelectedInstructionError::custody());
+                }
+                if left_type != right_type {
+                    return mixed_integer(
+                        operation,
+                        state,
+                        left_register,
+                        right_register,
+                        left_type,
+                        right_type,
+                        predicate,
+                    );
+                }
+                let signed = comparison_signedness(operand_type, predicate)
+                    .ok_or_else(SelectedInstructionError::custody)?;
+                let materialize = materialize_comparison(predicate, signed);
+                (
+                    SelectedInstructionKind::CompareI64,
+                    state.constraints.keys.compare_i64,
+                    vec![left_register, right_register],
+                    operation_provenance(operation, vec![left, right, result.value]),
+                    materialize,
+                )
             }
-            if left_type != right_type {
-                return mixed_integer(
-                    operation,
-                    state,
-                    left_register,
-                    right_register,
-                    left_type,
-                    right_type,
-                    predicate,
-                );
-            }
-            let signed = comparison_signedness(operand_type, predicate)
-                .ok_or_else(SelectedInstructionError::custody)?;
-            let materialize = materialize_comparison(predicate, signed);
-            (
-                SelectedInstructionKind::CompareI64,
-                state.constraints.keys.compare_i64,
-                vec![left_register, right_register],
-                vec![left, right, result.value],
-                materialize,
-            )
         }
         LegalizedScalarInstructionKind::BooleanNot { operand } => {
             let (_, input, _, carrier) = state
@@ -67,25 +134,13 @@ pub(crate) fn emit(
                 SelectedInstructionKind::CompareI64Zero,
                 state.constraints.keys.compare_i64_zero,
                 vec![input],
-                vec![operand, result.value],
+                operation_provenance(operation, vec![operand, result.value]),
                 SelectedInstructionKind::MaterializeBooleanEqual,
             )
         }
         _ => return Err(SelectedInstructionError::custody()),
     };
-    state.emit(
-        comparison,
-        comparison_key,
-        &operands,
-        SelectedInstructionProvenance::from_data(
-            selected_instructions::SelectedInstructionProvenanceData {
-                operations: vec![operation.operation],
-                values,
-                work: operation.work.clone(),
-                ..Default::default()
-            },
-        ),
-    )?;
+    state.emit(comparison, comparison_key, &operands, provenance)?;
     let output = state.register(
         result.value,
         result.definition_site,
@@ -103,7 +158,7 @@ pub(crate) fn emit(
 pub(crate) fn emit_branch_comparison(
     function: usize,
     operation: &legalized_operations::LegalizedScalarInstruction,
-    literal: Option<&FoldedLiteral<'_>>,
+    immediate_constants: &ImmediateConstants<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let invalid = || SelectedInstructionError::unsupported_shape(function);
@@ -123,14 +178,22 @@ pub(crate) fn emit_branch_comparison(
         return Err(invalid());
     }
     comparison_signedness(*operand_type, *predicate).ok_or_else(invalid)?;
-    if let Some(literal) = literal {
-        let (_, register, _, actual_type) = builder.resolve(literal.operand).ok_or_else(invalid)?;
+    if let Some(folded) =
+        immediate_constants.compare_immediate(operation, compare_capabilities(builder), true)
+    {
+        let (_, register, _, actual_type) = builder.resolve(folded.operand).ok_or_else(invalid)?;
+        if folded.folded_constant.is_none() {
+            let (_, _, _, constant_type) = builder.resolve(folded.constant).ok_or_else(invalid)?;
+            if constant_type != *operand_type {
+                return Err(invalid());
+            }
+        }
         if actual_type != *operand_type
             || scalar_type != semantic_vocabulary::ClosedScalarType::Boolean
         {
             return Err(invalid());
         }
-        let (kind, key) = if literal.immediate == 0 {
+        let (kind, key) = if folded.immediate == 0 {
             (
                 SelectedInstructionKind::CompareI64Zero,
                 builder.constraints.keys.compare_i64_zero,
@@ -138,7 +201,7 @@ pub(crate) fn emit_branch_comparison(
         } else {
             (
                 SelectedInstructionKind::CompareI64Immediate {
-                    immediate: IntegerValue::Unsigned(u128::from(literal.immediate)),
+                    immediate: IntegerValue::Unsigned(u128::from(folded.immediate)),
                 },
                 builder.constraints.keys.compare_i64_immediate,
             )
@@ -147,19 +210,11 @@ pub(crate) fn emit_branch_comparison(
             kind,
             key,
             &[register],
-            SelectedInstructionProvenance::from_data(
-                selected_instructions::SelectedInstructionProvenanceData {
-                    operations: vec![literal.row.operation, operation.operation],
-                    values: vec![literal.operand, literal.literal_value, result.value],
-                    work: literal
-                        .row
-                        .work
-                        .iter()
-                        .chain(&operation.work)
-                        .copied()
-                        .collect(),
-                    ..Default::default()
-                },
+            merged_operation_provenance(
+                folded.folded_constant,
+                operation,
+                vec![*left, *right, result.value],
+                Vec::new(),
             ),
         );
     }
@@ -188,7 +243,7 @@ pub(crate) fn emit_branch_comparison(
     Ok(())
 }
 
-fn comparison_signedness(
+pub(super) fn comparison_signedness(
     operand: semantic_vocabulary::ClosedScalarType,
     predicate: LegalizedScalarComparison,
 ) -> Option<bool> {
