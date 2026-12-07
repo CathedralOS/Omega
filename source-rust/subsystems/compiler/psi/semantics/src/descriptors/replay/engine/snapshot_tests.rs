@@ -44,6 +44,23 @@ fn multiple_writes_find_indirect_aliases_and_preserve_sibling_snapshots() {
         .cloned()
         .collect();
     assert_eq!(slots.aliases(&written, resolve), expected);
+    let cached_indirect: Vec<_> = slots
+        .indirect_keys()
+        .unwrap()
+        .iter()
+        .filter_map(|key| resolve(key).map(|coordinate| (key, coordinate)))
+        .collect();
+    for definitions in [written.as_slice(), std::slice::from_ref(&field)] {
+        let mut via_cached = definitions.to_vec();
+        slots.push_direct_and_cached_aliases(definitions, &cached_indirect, &mut via_cached);
+        via_cached.sort_unstable();
+        via_cached.dedup();
+        let mut via_aliases = definitions.to_vec();
+        via_aliases.extend(slots.aliases(definitions, resolve));
+        via_aliases.sort_unstable();
+        via_aliases.dedup();
+        assert_eq!(via_cached, via_aliases);
+    }
     let before = slots.clone();
     slots.replace_subtree(field.clone(), Some(OriginSet::new()));
     assert!(slots.get(&nested).is_none());

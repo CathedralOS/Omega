@@ -356,6 +356,9 @@ impl<'a> DescriptorAnalysis<'a> {
             })
             .ok_or_else(|| incomplete(None))?;
         let mut flow = machine.flow.clone();
+        let mut cached_indirect_key = None;
+        let mut cached_indirect: Vec<(&DescriptorLocation, DescriptorLocation)> = Vec::new();
+        let mut alias_scratch: Vec<DescriptorLocation> = Vec::new();
         for (position, step) in &mut flow {
             let Some(before) = states.get(position).or_else(|| pruned_states.get(position)) else {
                 continue;
@@ -384,6 +387,9 @@ impl<'a> DescriptorAnalysis<'a> {
                 self.opened_call_homes(identity, *position, call.map(|call| call.owner));
             let replay = &self.replay;
             let canonical = |location: &DescriptorLocation| {
+                if before.slots.is_direct_storage(location) {
+                    return Ok(location.clone());
+                }
                 let resolution = Self::resolved_storage(replay, machine, before, location);
                 replay
                     .flow_location(
@@ -399,14 +405,44 @@ impl<'a> DescriptorAnalysis<'a> {
                         detail: Some(detail),
                     })
             };
+            let canonicalize =
+                |location: &mut DescriptorLocation| -> Result<(), DescriptorGraphError> {
+                    if !before.slots.is_direct_storage(location) {
+                        *location = canonical(location)?;
+                    }
+                    Ok(())
+                };
             for location in &mut step.definitions {
-                *location = canonical(location)?;
+                canonicalize(location)?;
             }
             if !step.definitions.is_empty() {
-                let aliases = before
-                    .slots
-                    .aliases(&step.definitions, |location| canonical(location).ok());
-                step.definitions.extend(aliases);
+                if package_homes.is_empty()
+                    && let Some(indirect_keys) = before.slots.indirect_keys()
+                {
+                    let state_key = before.alias_cache_key();
+                    if cached_indirect_key != Some(state_key) {
+                        cached_indirect.clear();
+                        cached_indirect.reserve(indirect_keys.len());
+                        for key in indirect_keys {
+                            if let Ok(coordinate) = canonical(key) {
+                                cached_indirect.push((key, coordinate));
+                            }
+                        }
+                        cached_indirect_key = Some(state_key);
+                    }
+                    alias_scratch.clear();
+                    before.slots.push_direct_and_cached_aliases(
+                        &step.definitions,
+                        &cached_indirect,
+                        &mut alias_scratch,
+                    );
+                    step.definitions.append(&mut alias_scratch);
+                } else {
+                    let aliases = before
+                        .slots
+                        .aliases(&step.definitions, |location| canonical(location).ok());
+                    step.definitions.extend(aliases);
+                }
                 if step.definitions.len() > 1 {
                     step.definitions.sort_unstable();
                     step.definitions.dedup();
@@ -418,7 +454,9 @@ impl<'a> DescriptorAnalysis<'a> {
                 let mut inputs = Vec::with_capacity(step.inputs.len() * 2);
                 for input in step.observed_inputs() {
                     inputs.push(input.clone());
-                    inputs.push(canonical(input)?);
+                    if !before.slots.is_direct_storage(input) {
+                        inputs.push(canonical(input)?);
+                    }
                     if input.path.is_empty()
                         && let Some(Some(origins)) = before.slots.get(input)
                     {
@@ -429,8 +467,10 @@ impl<'a> DescriptorAnalysis<'a> {
                         }));
                     }
                 }
-                inputs.sort_unstable();
-                inputs.dedup();
+                if inputs.len() > 1 {
+                    inputs.sort_unstable();
+                    inputs.dedup();
+                }
                 step.inputs.clear();
                 step.inputs
                     .extend(inputs.into_iter().map(|input| (Some(input), None)));
@@ -438,23 +478,23 @@ impl<'a> DescriptorAnalysis<'a> {
                 step.inputs.clear();
             }
             for (source, destination) in &mut step.derivations {
-                *source = canonical(source)?;
-                *destination = canonical(destination)?;
+                canonicalize(source)?;
+                canonicalize(destination)?;
             }
             for (source, destination) in &mut step.value_transfers {
-                *source = canonical(source)?;
-                *destination = canonical(destination)?;
+                canonicalize(source)?;
+                canonicalize(destination)?;
             }
             for (destination, _) in &mut step.scalar_value_stores {
-                *destination = canonical(destination)?;
+                canonicalize(destination)?;
             }
             for (source, destination) in &mut step.authority_derivations {
-                *source = canonical(source)?;
-                *destination = canonical(destination)?;
+                canonicalize(source)?;
+                canonicalize(destination)?;
             }
             for edge in &mut step.successors {
                 for definition in &mut edge.definitions {
-                    *definition = canonical(definition)?;
+                    canonicalize(definition)?;
                 }
             }
             if residence_rules.is_some() {
@@ -463,7 +503,7 @@ impl<'a> DescriptorAnalysis<'a> {
                         if let crate::descriptors::descriptor_lifetimes::DescriptorFlowSource::Location(source) =
                             &mut binding.source
                         {
-                            *source = canonical(source)?;
+                            canonicalize(source)?;
                         }
                     }
                 }
@@ -573,9 +613,12 @@ impl<'a> DescriptorAnalysis<'a> {
             if targets.is_empty() {
                 return;
             }
-            let transports_authority = step
-                .authority_derivations
-                .contains(&(source.clone(), destination.clone()));
+            let transports_authority =
+                step.authority_derivations
+                    .iter()
+                    .any(|(entry_source, entry_destination)| {
+                        entry_source == source && entry_destination == destination
+                    });
             for target in targets {
                 let DescriptorPayloadTarget::Storage {
                     location,
