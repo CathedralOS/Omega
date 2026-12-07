@@ -145,6 +145,7 @@ machine is_pure_dce_op(op: u8) -> bool terminates? {
         10 -> true, // OP_CMP_NEQ
         22 -> true, // OP_BIT_AND
         23 -> true, // OP_BIT_OR
+        24 -> true, // OP_CAST
         25 -> true, // OP_SELECT
         28 -> true, // OP_LOG_AND
         29 -> true, // OP_LOG_OR
@@ -594,6 +595,8 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
             ins.op == |fir|::OP_CONST_INT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS -> record_c(ic, cv, ins.dst, ins.imm),
             ins.op == |fir|::OP_LOG_NOT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> try_un_not(ir, ic, cv, stats, idx, ins),
             ins.op == |fir|::OP_BIT_NOT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && shift_width_for_ty(ins.type_id) > 0 -> try_un_bnot(ir, ic, cv, stats, idx, ins),
+            ins.op == |fir|::OP_CAST && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && is_unsigned_scalar(ins.type_id) -> try_cast(ir, ic, cv, stats, idx, ins),
+            ins.op == |fir|::OP_SELECT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> try_sel(ir, ic, cv, stats, idx, ins),
             ins.op == |fir|::OP_BRANCH && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> try_br(ir, ic, cv, stats, idx, ins),
             ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS && is_unsigned_scalar(ins.type_id) -> try_bin(ir, ic, cv, stats, idx, ins),
             _ -> {}
@@ -624,6 +627,36 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
             _ -> {}
         };
     }
+    machine try_cast(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS terminates? {
+        let v: u64 = cv[ins.arg0];
+        match ic[ins.arg0] != 0 && ir.vals[ins.dst].type_id == ir.vals[ins.arg0].type_id {
+            true -> commit_fold(ir, ic, cv, stats, idx, ins.dst, v),
+            _ -> {}
+        };
+    }
+    machine try_sel(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS terminates? {
+        match ic[ins.arg0] != 0 {
+            true -> {
+                let chosen: u64 = match cv[ins.arg0] != 0 { true -> ins.arg1, _ -> ins.imm };
+                match chosen > 0 && chosen < |fir|::MAX_VALS {
+                    true -> finish_sel(ir, ic, cv, stats, idx, ins, chosen),
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        };
+    }
+    machine finish_sel(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst, chosen: u64)
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, chosen < |fir|::MAX_VALS terminates? {
+        let v: u64 = cv[chosen];
+        transition {
+            ic[chosen] != 0 && is_unsigned_scalar(ins.type_id) -> commit_fold(ir, ic, cv, stats, idx, ins.dst, v),
+            ir.vals[ins.dst].type_id == ir.vals[chosen].type_id -> rewrite_to_copy(ir, stats, idx, chosen),
+            _ -> {}
+        }
+    }
     machine try_br(ir: @mutable |fir|::FlatIR, ic: @[u8; 1024], cv: @[u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
     requires idx < |fir|::MAX_INSTS, ins.arg0 < |fir|::MAX_VALS terminates? {
         match ic[ins.arg0] != 0 {
@@ -640,16 +673,83 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
     }
     machine try_bin(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
     requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS, ins.arg1 < |fir|::MAX_VALS terminates? {
-        match ic[ins.arg0] != 0 && ic[ins.arg1] != 0 {
-            true -> {
-                let fr: FoldRes = eval_const_binop(ins.op, ins.type_id, ins.imm, cv[ins.arg0], cv[ins.arg1]);
+        let c0: bool = ic[ins.arg0] != 0;
+        let c1: bool = ic[ins.arg1] != 0;
+        let v0: u64 = cv[ins.arg0];
+        let v1: u64 = cv[ins.arg1];
+        transition {
+            c0 && c1 -> {
+                let fr: FoldRes = eval_const_binop(ins.op, ins.type_id, ins.imm, v0, v1);
                 match fr.ok {
                     true -> commit_fold(ir, ic, cv, stats, idx, ins.dst, fr.val),
                     _ -> {}
                 };
             },
+            ins.arg0 == ins.arg1 -> try_self_bin(ir, ic, cv, stats, idx, ins),
+            c1 -> try_rhs_const(ir, ic, cv, stats, idx, ins, v1),
+            c0 -> try_lhs_const(ir, ic, cv, stats, idx, ins, v0),
             _ -> {}
-        };
+        }
+    }
+    machine try_self_bin(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS terminates? {
+        let op: u8 = ins.op;
+        let aty: u16 = ir.vals[ins.arg0].type_id;
+        let same_ty: bool = ir.vals[ins.dst].type_id == aty;
+        let int_cmp: bool = is_unsigned_scalar(aty) || |fir|::is_signed_type(aty);
+        transition {
+            int_cmp && (op == |fir|::OP_CMP_EQ || op == |fir|::OP_CMP_LE) -> commit_fold(ir, ic, cv, stats, idx, ins.dst, 1),
+            int_cmp && (op == |fir|::OP_CMP_NEQ || op == |fir|::OP_CMP_LT) -> commit_fold(ir, ic, cv, stats, idx, ins.dst, 0),
+            same_ty && (op == |fir|::OP_BIT_XOR || op == |fir|::OP_SUB_WRAP || (op == |fir|::OP_SUB_TRAP && ins.imm == 0)) -> commit_fold(ir, ic, cv, stats, idx, ins.dst, 0),
+            same_ty && (op == |fir|::OP_BIT_AND || op == |fir|::OP_BIT_OR || op == |fir|::OP_LOG_AND || op == |fir|::OP_LOG_OR) -> rewrite_to_copy(ir, stats, idx, ins.arg0),
+            _ -> {}
+        }
+    }
+    machine try_rhs_const(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst, v1: u64)
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS terminates? {
+        let op: u8 = ins.op;
+        let same_ty: bool = ir.vals[ins.dst].type_id == ir.vals[ins.arg0].type_id;
+        let max_v: u64 = max_u64_for_ty(ins.type_id);
+        transition {
+            // Absorbing constants (exact ops only; never eliminate a potential trap):
+            same_ty && ((op == |fir|::OP_MUL_TRAP && ins.imm == 0 && v1 == 0)
+                || ((op == |fir|::OP_BIT_AND || op == |fir|::OP_LOG_AND) && v1 == 0)
+                || (op == |fir|::OP_MOD_TRAP && ins.imm == 0 && v1 == 1)) -> commit_fold(ir, ic, cv, stats, idx, ins.dst, 0),
+            same_ty && max_v > 0 && (op == |fir|::OP_BIT_OR || op == |fir|::OP_LOG_OR) && v1 == max_v -> commit_fold(ir, ic, cv, stats, idx, ins.dst, max_v),
+            // Algebraic identities:
+            same_ty && ((((op == |fir|::OP_ADD_TRAP || op == |fir|::OP_SUB_TRAP || op == |fir|::OP_SHL || op == |fir|::OP_SHR) && ins.imm == 0)
+                || op == |fir|::OP_ADD_WRAP || op == |fir|::OP_SUB_WRAP
+                || op == |fir|::OP_BIT_OR || op == |fir|::OP_LOG_OR || op == |fir|::OP_BIT_XOR) && v1 == 0) -> rewrite_to_copy(ir, stats, idx, ins.arg0),
+            same_ty && (((op == |fir|::OP_MUL_TRAP || op == |fir|::OP_DIV_TRAP) && ins.imm == 0 && v1 == 1)
+                || (max_v > 0 && (op == |fir|::OP_BIT_AND || op == |fir|::OP_LOG_AND) && v1 == max_v)) -> rewrite_to_copy(ir, stats, idx, ins.arg0),
+            _ -> {}
+        }
+    }
+    machine try_lhs_const(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst, v0: u64)
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg1 < |fir|::MAX_VALS terminates? {
+        let op: u8 = ins.op;
+        let same_ty: bool = ir.vals[ins.dst].type_id == ir.vals[ins.arg1].type_id;
+        let max_v: u64 = max_u64_for_ty(ins.type_id);
+        transition {
+            // Absorbing constants (commutative only; 0 / x and 0 % x may trap if x == 0):
+            same_ty && ((op == |fir|::OP_MUL_TRAP && ins.imm == 0 && v0 == 0)
+                || ((op == |fir|::OP_BIT_AND || op == |fir|::OP_LOG_AND) && v0 == 0)) -> commit_fold(ir, ic, cv, stats, idx, ins.dst, 0),
+            same_ty && max_v > 0 && (op == |fir|::OP_BIT_OR || op == |fir|::OP_LOG_OR) && v0 == max_v -> commit_fold(ir, ic, cv, stats, idx, ins.dst, max_v),
+            // Commutative algebraic identities:
+            same_ty && ((((op == |fir|::OP_ADD_TRAP && ins.imm == 0) || op == |fir|::OP_ADD_WRAP
+                || op == |fir|::OP_BIT_OR || op == |fir|::OP_LOG_OR || op == |fir|::OP_BIT_XOR) && v0 == 0)
+                || (op == |fir|::OP_MUL_TRAP && ins.imm == 0 && v0 == 1)
+                || (max_v > 0 && (op == |fir|::OP_BIT_AND || op == |fir|::OP_LOG_AND) && v0 == max_v)) -> rewrite_to_copy(ir, stats, idx, ins.arg1),
+            _ -> {}
+        }
+    }
+    machine rewrite_to_copy(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, src: u64)
+    requires idx < |fir|::MAX_INSTS terminates? {
+        ir.insts[idx].op = |fir|::OP_CAST;
+        ir.insts[idx].arg0 = src;
+        ir.insts[idx].arg1 = 0;
+        ir.insts[idx].imm = 0;
+        stats.sccp_folded = match stats.sccp_folded < 1000000 { true -> stats.sccp_folded + 1, _ -> stats.sccp_folded };
     }
     machine commit_fold(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, dst: u64, val: u64)
     requires idx < |fir|::MAX_INSTS, dst < |fir|::MAX_VALS terminates? {
@@ -734,6 +834,7 @@ machine opt_pass_copy_prop_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOp
             ins.op == |fir|::OP_STORE && ins.dst > 0 && ins.dst < |fir|::MAX_PLACES && is_agg_store -> { pv[ins.dst] = 0; },
             ins.op == |fir|::OP_STORE && ins.dst > 0 && ins.dst < |fir|::MAX_PLACES && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> set_pv(alias, pv, ins.dst, ins.arg0),
             ins.op == |fir|::OP_READ && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES && !is_agg_store -> try_fwd(alias, pv, any_a, ins.dst, ins.arg0),
+            ins.op == |fir|::OP_CAST && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ir.vals[ins.dst].type_id == ir.vals[ins.arg0].type_id -> set_alias(alias, any_a, ins.dst, ins.arg0),
             ins.op == |fir|::OP_SELECT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS && ins.arg1 == ins.imm -> set_alias(alias, any_a, ins.dst, ins.arg1),
             ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_BORROW || ins.op == |fir|::OP_BORROW_FIELD || ins.op == |fir|::OP_DEREF_WRITE || ins.op == |fir|::OP_FIELD_WRITE || ins.op == |fir|::OP_INDEX_WRITE -> clear_pv(pv, 1, ir.place_count),
             _ -> {}
