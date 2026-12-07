@@ -1834,3 +1834,168 @@ terminates?
         "caller omitting InterruptControl when Work enables interrupts must reject: {missing_verdicts:?}"
     );
 }
+
+#[test]
+fn arrival_frame_view_and_checked_iretq_require_linear_acknowledgement_discharge() {
+    use crate::RouteVerdict;
+    use crate::tests::build_purpose::symbol;
+    use terminal_psi::CheckedBoundaryExecution;
+
+    macro_rules! core {
+        ($file:literal) => {
+            (
+                $file,
+                "",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../../source/library/core/",
+                    $file
+                )),
+            )
+        };
+    }
+    let core = [
+        core!("access/access.omg"),
+        core!("algebra.omg"),
+        core!("assembly.omg"),
+        core!("assembly_model.omg"),
+        core!("content.omg"),
+        core!("conversion.omg"),
+        core!("device.omg"),
+        core!("extent.omg"),
+        core!("interrupt.omg"),
+        core!("layout.omg"),
+        core!("nat.omg"),
+        core!("never.omg"),
+        core!("option.omg"),
+        core!("reflect/reflect.omg"),
+        core!("representation.omg"),
+        core!("run.omg"),
+        core!("static_interrupt.omg"),
+    ];
+    let make_source = |discharge_line: &str| {
+        format!(
+            r#"use {{omega}}/language/core/assembly.omg;
+use {{omega}}/language/core/interrupt.omg;
+use {{omega}}/language/core/static_interrupt.omg;
+
+public PicTimerAcknowledgement satisfies |interrupt|::InterruptAcknowledgementCompletion {{
+    machine complete(
+        acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+    )
+    reaches |assembly|::PortIo
+    {{
+        asm {{
+            out 0x20, 0x20
+        }}
+    }}
+}}
+
+machine handler(
+    acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+)
+reaches |assembly|::MachineControl + |assembly|::PortIo + |assembly|::InterruptControl
+{{
+    let arrival: @[u64; 21] =
+        |static_interrupt|::view_static_interrupt_arrival_frame(@acknowledgement);
+    let regs: [u64; 15] = [
+        arrival[0], arrival[1], arrival[2], arrival[3], arrival[4],
+        arrival[5], arrival[6], arrival[7], arrival[8], arrival[9],
+        arrival[10], arrival[11], arrival[12], arrival[13], arrival[14]
+    ];
+    let rip: u64 = arrival[16];
+    let rsp: u64 = arrival[19];
+    {discharge_line}
+    transition rip <= 140737488355327u64 && rsp <= 140737488355327u64 {{
+        true -> resume(rip, rsp, @regs),
+        _ -> fallback(@regs)
+    }}
+
+    machine resume(rip: u64, rsp: u64, regs: @[u64; 15])
+    requires rip <= 140737488355327u64 && rsp <= 140737488355327u64
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    {{
+        let frame: [u64; 5] = [rip, 27u64, 514u64, rsp, 35u64];
+        asm {{ iretq @frame, @regs }}
+    }}
+
+    machine fallback(regs: @[u64; 15])
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    {{
+        let frame: [u64; 5] = [4096u64, 27u64, 514u64, 65536u64, 35u64];
+        asm {{ iretq @frame, @regs }}
+    }}
+}}
+"#
+        )
+    };
+
+    let judge = |source: &str| {
+        let program = frontier_with_core(source, "", DependencyScope::Product, &core);
+        let prepared = crate::preparation::prepare_typed_trees(program, &[], &[])
+            .expect("fixture must prepare");
+        let entry = symbol(prepared.trees(), "handler");
+        let lowered = crate::lowering::prepare_compilation(
+            &prepared,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &[entry],
+                subjects: &[],
+                purpose: DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            terminal_codec::TerminalPublication::Portable,
+        )
+        .expect("fixture must lower");
+        crate::judge_compilation(lowered.program)
+    };
+
+    // Positive: reads `view_static_interrupt_arrival_frame(@acknowledgement)`,
+    // discharges linear `acknowledgement` via `complete_installed_interrupt`,
+    // then exits via `asm { iretq @frame, @regs }`.
+    let positive_source = make_source(
+        "|static_interrupt|::complete_installed_interrupt::<PicTimerAcknowledgement::complete>(acknowledgement);",
+    );
+    let positive_verdicts = judge(&positive_source);
+    assert!(
+        positive_verdicts
+            .iter()
+            .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "handler reading arrival frame, completing acknowledgement, and exiting via iretq must accept: {positive_verdicts:?}"
+    );
+    let has_arrival_frame_execution = positive_verdicts.iter().any(|v| {
+        let Ok(RouteVerdict::Accepted(accepted)) = v else {
+            return false;
+        };
+        accepted
+            .elaboration()
+            .module
+            .interfaces
+            .boundary_machines
+            .iter()
+            .any(|b| {
+                b.declaration.as_ref().is_some_and(|d| {
+                    d.execution == CheckedBoundaryExecution::StaticInterruptArrivalFrame
+                })
+            })
+    });
+    assert!(
+        has_arrival_frame_execution,
+        "checked module must retain CheckedBoundaryExecution::StaticInterruptArrivalFrame"
+    );
+
+    // Negative twin: skips `complete_installed_interrupt` so linear
+    // `InterruptAcknowledgement in Pending` is still live at `asm { iretq }`.
+    let negative_source = make_source("");
+    let negative_verdicts = judge(&negative_source);
+    assert!(
+        negative_verdicts
+            .iter()
+            .any(|v| !matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "iretq with live undischarged InterruptAcknowledgement must be rejected: {negative_verdicts:?}"
+    );
+}

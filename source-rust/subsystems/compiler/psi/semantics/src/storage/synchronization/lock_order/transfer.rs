@@ -724,7 +724,11 @@ pub(super) fn declared_callee_may_crash(
                 .boundary_machine(slot)
                 .and_then(|row| row.declaration.as_ref())
                 .is_some_and(|decl| {
-                    decl.execution == terminal_psi::CheckedBoundaryExecution::StaticInterruptContext
+                    matches!(
+                        decl.execution,
+                        terminal_psi::CheckedBoundaryExecution::StaticInterruptContext
+                            | terminal_psi::CheckedBoundaryExecution::StaticInterruptArrivalFrame
+                    )
                 });
         }
     };

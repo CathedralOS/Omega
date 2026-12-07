@@ -19,7 +19,8 @@ pub mod root {
     pub const DEBT: u32 = 24;
     pub const COMPLETION: u32 = 32;
     pub const PROVIDER: u32 = 40;
-    pub const BYTES: u32 = 48;
+    pub const ARRIVAL_FRAME: u32 = 48;
+    pub const BYTES: u32 = 56;
     pub const ACTIVE: u64 = 2;
 }
 

@@ -221,6 +221,7 @@ pub(crate) fn is_direct_compiler_primitive(
                 | terminal_psi::CheckedBoundaryExecution::StaticInterruptContext
                 | terminal_psi::CheckedBoundaryExecution::StaticInterruptBeginCompletion
                 | terminal_psi::CheckedBoundaryExecution::StaticInterruptFinishCompletion
+                | terminal_psi::CheckedBoundaryExecution::StaticInterruptArrivalFrame
         )
     })
 }

@@ -281,6 +281,7 @@ pub enum CheckedBoundaryExecution {
     StaticInterruptContext,
     StaticInterruptBeginCompletion,
     StaticInterruptFinishCompletion,
+    StaticInterruptArrivalFrame,
 }
 
 impl CheckedBoundaryExecution {
@@ -295,6 +296,7 @@ impl CheckedBoundaryExecution {
             Self::StaticInterruptFinishCompletion => {
                 Some(StaticInterruptOperation::FinishCompletion)
             }
+            Self::StaticInterruptArrivalFrame => Some(StaticInterruptOperation::ArrivalFrame),
             Self::Provider
             | Self::NumericPrimitive
             | Self::LayoutTargetFacts
@@ -329,7 +331,8 @@ impl CheckedBoundaryExecution {
             | Self::StaticInterruptInstall
             | Self::StaticInterruptContext
             | Self::StaticInterruptBeginCompletion
-            | Self::StaticInterruptFinishCompletion => None,
+            | Self::StaticInterruptFinishCompletion
+            | Self::StaticInterruptArrivalFrame => None,
             Self::AccessInitialize => Some(crate::TerminalAccessLifecycleOperation::Initialize),
             Self::AccessMoveOut => Some(crate::TerminalAccessLifecycleOperation::MoveOut),
             Self::AccessRelocate => Some(crate::TerminalAccessLifecycleOperation::Relocate),

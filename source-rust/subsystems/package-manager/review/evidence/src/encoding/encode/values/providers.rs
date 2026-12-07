@@ -121,6 +121,7 @@ pub(crate) fn encode_compiler_intrinsic_execution(
                         StaticInterruptOperation::Context => "context",
                         StaticInterruptOperation::BeginCompletion => "begin_completion",
                         StaticInterruptOperation::FinishCompletion => "finish_completion",
+                        StaticInterruptOperation::ArrivalFrame => "arrival_frame",
                     },
                     operation.code(),
                 );
