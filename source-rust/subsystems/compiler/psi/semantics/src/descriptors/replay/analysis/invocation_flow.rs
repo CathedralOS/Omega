@@ -1,5 +1,4 @@
 use super::*;
-use crate::descriptors::descriptor_lifetimes::descriptor_location;
 
 impl<'a> DescriptorAnalysis<'a> {
     #[allow(clippy::too_many_arguments)]
@@ -441,14 +440,19 @@ impl<'a> DescriptorAnalysis<'a> {
                                 .place_types
                                 .get(&source.root)
                                 .ok_or_else(incomplete_step)?;
-                            let mut spelling =
-                                descriptor_path(self.replay.types, root_type, &source.path)
-                                    .ok_or_else(incomplete_step)?;
+                            let mut spelling = self
+                                .replay
+                                .type_index
+                                .descriptor_path(root_type, &source.path)
+                                .ok_or_else(incomplete_step)?;
                             spelling.extend_from_slice(&projection.path);
                             let types = self.replay.types;
-                            if let Some(home) =
-                                descriptor_location(types, source.root, root_type, &spelling, None)
-                            {
+                            if let Some(home) = self.replay.type_index.descriptor_location(
+                                source.root,
+                                root_type,
+                                &spelling,
+                                None,
+                            ) {
                                 source = home;
                             } else {
                                 // An element of a view lives in its backing storage.

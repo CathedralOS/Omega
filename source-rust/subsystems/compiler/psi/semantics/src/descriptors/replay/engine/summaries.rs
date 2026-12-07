@@ -267,10 +267,10 @@ impl<'a> Replay<'a> {
                     slots
                         .iter()
                         .map(|slot| {
-                            descriptor_path(self.types, *element, &slot.path)?;
-                            let expected = crate::descriptor_lifetimes::descriptor_location_type(
-                                self.types, *element, &slot.path,
-                            );
+                            self.type_index.descriptor_path(*element, &slot.path)?;
+                            let expected = self
+                                .type_index
+                                .descriptor_location_type(*element, &slot.path);
                             let mut origins = Vec::new();
                             for origin in &slot.origins {
                                 origins.extend(self.reexported_result_origin(

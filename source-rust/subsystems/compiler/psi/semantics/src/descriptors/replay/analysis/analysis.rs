@@ -281,6 +281,12 @@ impl<'a> DescriptorAnalysis<'a> {
         }
     }
 
+    pub(crate) fn type_index(
+        &self,
+    ) -> &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_> {
+        &self.replay.type_index
+    }
+
     pub fn case_feasibility(
         &mut self,
         identity: MachineId,

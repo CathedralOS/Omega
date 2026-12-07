@@ -85,6 +85,9 @@ pub(super) fn reference_backing_uses(
         }
     }
     let mut uses = std::collections::BTreeMap::new();
+    let mut inventories_by_root: Vec<
+        Option<Option<crate::descriptor_results::DescriptorSlotInventory>>,
+    > = Vec::new();
     for (at, step) in &graph.flow {
         let mut inputs: Vec<_> = step.observed_inputs().cloned().collect();
         for candidate in candidates
@@ -100,16 +103,12 @@ pub(super) fn reference_backing_uses(
                     "reference disposition lost its source type",
                 ))?;
             inputs.push(
-                crate::descriptor_lifetimes::descriptor_location(
-                    types,
-                    argument.place,
-                    ty,
-                    &argument.path,
-                    None,
-                )
-                .ok_or(Error::unsupported(
-                    "reference disposition has no exact source path",
-                ))?,
+                references
+                    .type_index()
+                    .descriptor_location(argument.place, ty, &argument.path, None)
+                    .ok_or(Error::unsupported(
+                        "reference disposition has no exact source path",
+                    ))?,
             );
         }
         for input in inputs {
@@ -120,25 +119,42 @@ pub(super) fn reference_backing_uses(
                     "reference observation lost its place declaration",
                 ));
             }
-            let inventory = DescriptorSlotKind::BorrowedStorage
-                .entry_inventory(types, graph, input.root)
+            let root_slot = index(input.root.get())?;
+            if root_slot >= inventories_by_root.len() {
+                inventories_by_root.resize_with(root_slot + 1, || None);
+            }
+            let inventory = inventories_by_root[root_slot]
+                .get_or_insert_with(|| {
+                    DescriptorSlotKind::BorrowedStorage.entry_inventory_indexed(
+                        references.type_index(),
+                        graph,
+                        input.root,
+                    )
+                })
+                .as_ref()
                 .ok_or(Error::unsupported(
                     "reference observation has no owned contents inventory",
                 ))?;
-            for unknown in inventory.unknown_contents {
-                let mut carrier = unknown.location;
-                if carrier.path.last() == Some(&DescriptorPathSegment::UnknownContents) {
-                    carrier.path.pop();
-                }
-                if input.contains(&carrier) || carrier.contains(&input) {
+            for unknown in &inventory.unknown_contents {
+                let carrier_path = if unknown.location.path.last()
+                    == Some(&DescriptorPathSegment::UnknownContents)
+                {
+                    &unknown.location.path[..unknown.location.path.len() - 1]
+                } else {
+                    &unknown.location.path[..]
+                };
+                if input.root == unknown.location.root
+                    && (input.path.starts_with(carrier_path)
+                        || carrier_path.starts_with(&input.path))
+                {
                     // An unknown packet has no address we can resolve. Keep
                     // its entire carrier live; this supplies no access to its
                     // hidden referents and does not authorize their release.
                     uses.entry(*at).or_insert_with(Vec::new).push(input.root);
                 }
             }
-            'slots: for mut slot in inventory.slots {
-                if !input.contains(&slot) && !slot.contains(&input) {
+            'slots: for slot in &inventory.slots {
+                if !input.contains(slot) && !slot.contains(&input) {
                     continue;
                 }
                 for (position, segment) in slot.path.iter().enumerate() {
@@ -160,8 +176,7 @@ pub(super) fn reference_backing_uses(
                     }
                 }
                 let roots = uses.entry(*at).or_insert_with(Vec::new);
-                if let Some(mut origins) = references.symbolic_source_origins(graph.id, *at, &slot)
-                {
+                if let Some(mut origins) = references.symbolic_source_origins(graph.id, *at, slot) {
                     // The descriptor may name provider storage. Its declared input
                     // loans still keep each actual lender alive until this use.
                     while let Some(origin) = origins.pop() {
@@ -201,8 +216,9 @@ pub(super) fn reference_backing_uses(
                     }
                     continue;
                 }
-                slot.path.push(DescriptorPathSegment::Referent);
-                if let Some(source) = references.location(graph.id, *at, &slot) {
+                let mut referent = slot.clone();
+                referent.path.push(DescriptorPathSegment::Referent);
+                if let Some(source) = references.location(graph.id, *at, &referent) {
                     if !graph.place_types.contains_key(&source.root) {
                         return Err(Error::malformed("reference backing is outside its machine"));
                     }
@@ -212,7 +228,7 @@ pub(super) fn reference_backing_uses(
                 // Liveness must keep every address the reference can select.
                 // The loan checker separately judges access to its referent.
                 let family = references
-                    .captured_storage_family(graph.id, *at, &slot)
+                    .captured_storage_family(graph.id, *at, &referent)
                     .map_err(|_| {
                         Error::unsupported("reference observation has no exact live backing")
                     })?;
