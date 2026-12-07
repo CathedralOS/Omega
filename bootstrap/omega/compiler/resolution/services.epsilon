@@ -53,13 +53,21 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
     machine shape(index: i32, row: OmegaBoundaryTraitSyntax) {
         transition row.static_parameter_count {
             0 -> parents(index, row)
+            _ -> generic_service(index, row)
+        }
+    }
+    machine generic_service(index: i32, row: OmegaBoundaryTraitSyntax) {
+        transition (self.build.checking_scope == 1) &&
+            (self.core_file_name(source, row.name, "process/process_exit.omg", "ProcessExit") == 0) &&
+            ((row.is_public == 0) || (self.package_root_name(source, row.name, 2, "Console") == 0)) {
+            true -> name(index, row.name)
             _ -> unsupported(self.parser.static_parameters[row.first_static_parameter].name.start)
         }
     }
     machine parents(index: i32, row: OmegaBoundaryTraitSyntax) {
         transition (row.parent_count == 0) || (self.check_service_parents(source, index, row) == 1) {
             true -> local_requirements(index, row)
-            _ -> return 0
+            _ -> defer_incomplete(index, row)
         }
     }
     machine local_requirements(index: i32, row: OmegaBoundaryTraitSyntax) {
@@ -77,13 +85,13 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
     machine requirement(index: i32, row: OmegaBoundaryTraitSyntax, offset: i32, generic: i32, req: OmegaCallableSignatureSyntax) {
         transition self.check_requirement_lifetimes(source, req) {
             1 -> callback_destinations(index, row, offset, generic, req)
-            _ -> return 0
+            _ -> defer_incomplete(index, row)
         }
     }
     machine callback_destinations(index: i32, row: OmegaBoundaryTraitSyntax, offset: i32, generic: i32, req: OmegaCallableSignatureSyntax) {
         transition self.check_callback_destinations(source, req) {
             1 -> checked_requirement(index, row, offset, generic, req)
-            _ -> return 0
+            _ -> defer_incomplete(index, row)
         }
     }
     machine checked_requirement(index: i32, row: OmegaBoundaryTraitSyntax, offset: i32, generic: i32, req: OmegaCallableSignatureSyntax) {
@@ -94,7 +102,15 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
     }
     machine checked_scopes(index: i32, row: OmegaBoundaryTraitSyntax, generic: i32) {
         // The native host operations have monomorphic signatures.
-        transition generic >= 0 { true -> unsupported(generic) _ -> operation_service(index, row) }
+        transition generic >= 0 { true -> generic_requirement(index, row, generic) _ -> operation_service(index, row) }
+    }
+    machine generic_requirement(index: i32, row: OmegaBoundaryTraitSyntax, generic: i32) {
+        transition (self.build.checking_scope == 1) &&
+            (self.core_file_name(source, row.name, "process/process_exit.omg", "ProcessExit") == 0) &&
+            ((row.is_public == 0) || (self.package_root_name(source, row.name, 2, "Console") == 0)) {
+            true -> name(index, row.name)
+            _ -> unsupported(generic)
+        }
     }
     machine stream_marker(index: i32, span: OmegaRelativeSpan) {
         transition self.core_file_name(source, span, "authority/process_authority.omg", "StandardInput") {
@@ -164,8 +180,26 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
     machine declaration(index: i32, row: OmegaBoundaryTraitSyntax) {
         transition self.check_abstract_service(source, row) {
             1 -> name(index, row.name)
+            _ -> defer_incomplete(index, row)
+        }
+    }
+    machine defer_incomplete(index: i32, row: OmegaBoundaryTraitSyntax) {
+        transition self.status {
+            OmegaScalarCompilationStatus::Incomplete -> defer_if_build_scope(index, row)
             _ -> return 0
         }
+    }
+    machine defer_if_build_scope(index: i32, row: OmegaBoundaryTraitSyntax) {
+        transition (self.build.checking_scope == 1) &&
+            (self.core_file_name(source, row.name, "process/process_exit.omg", "ProcessExit") == 0) &&
+            ((row.is_public == 0) || (self.package_root_name(source, row.name, 2, "Console") == 0)) {
+            true -> reset_and_name(index, row.name)
+            _ -> return 0
+        }
+    }
+    machine reset_and_name(index: i32, span: OmegaRelativeSpan) {
+        self.status = OmegaScalarCompilationStatus::Pending;
+        transition true { true -> name(index, span) }
     }
     machine name(index: i32, name: OmegaRelativeSpan) {
         transition self.parser.reserved_namespace(source, name.start, name.end) {

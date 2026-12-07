@@ -23,6 +23,7 @@ data ConstructionBuildResult {
     // lookup sees only the prefix; helpers retain their original lexical file.
     first_machine: i32;
     is_application: i32;
+    checking_scope: i32;
     product_parse_failed: i32;
     registrations: [GroundSource; 256];
     ceilings: [GroundServiceRange; 256];
@@ -344,7 +345,9 @@ machine OmegaScalarCompiler::empty_build(@mutable self, source: @[u8], start: i3
 // the ordinary Product visibility resolver in the Build's file scope.
 machine OmegaScalarCompiler::check_ground_application(@mutable self, source: @[u8], config: i32,
     entry_unit: i32, requested: OmegaRelativeSpan, application: i32) -> i32 {
+    self.build.checking_scope = 1;
     let result: i32 = self.check_ground_application_demanded(source, config, entry_unit, requested, application);
+    self.build.checking_scope = 0;
     self.parser.sources.demand_active = 0;
     return result;
 }

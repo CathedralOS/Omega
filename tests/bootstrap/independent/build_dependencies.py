@@ -163,3 +163,14 @@ def deployments():
     yield 'unused-subject-checked', wire, roots, b'\0' + struct.pack('<II', 1, rows[3][1] + broken_unit.index(b'true'))
     wire, roots, rows = with_extra([(1, b'\x00')], ['extra.omg'], build_uses=b'use {left}/extra.omg;')
     yield 'build-imported-dependency-checked', wire, roots, b'\0' + struct.pack('<II', 1, rows[3][1])
+    non_host_dep = (b'public boundary trait GenericService<T> { machine op(x: T) -> T; } '
+                    b'public boundary machine extra_op(x: u8) -> u8; '
+                    b'trait Marker { machine tag() -> u8; } '
+                    b'public Impl satisfies Marker { machine tag() -> u8 { 1 } }')
+    wire, roots, _ = with_extra([(1, non_host_dep)], ['extra.omg'], build_uses=b'use {left}/extra.omg;')
+    yield 'build-defers-non-host-dependency-surfaces', wire, roots, 42
+    dup_service = b'public boundary trait Dup<T> {} public boundary trait Dup<U> {}'
+    wire, roots, rows = with_extra([(1, dup_service)], ['extra.omg'], build_uses=b'use {left}/extra.omg;')
+    arena_size, = struct.unpack_from('<I', wire, 32)
+    dup_build_start = wire[-arena_size:].index(b'use {left}/extra.omg;')
+    yield 'build-rejects-duplicate-non-host-service', wire, roots, b'\0' + struct.pack('<II', 2, dup_build_start)
