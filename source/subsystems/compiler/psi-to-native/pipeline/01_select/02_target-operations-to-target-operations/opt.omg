@@ -1,0 +1,30 @@
+/*
+Stage 01_select/02_target-operations-to-target-operations:
+Optional X -> X target-level optimization stage. Bypassing with `disable_opt`
+returns the input `TargetOpSummary` literally unchanged.
+*/
+
+use representations/target_program.omg as tp;
+
+public machine optimize_target_operations(
+    summary: |tp|::TargetOpSummary,
+    disable_opt: bool
+) -> |tp|::TargetOpSummary terminates? {
+    transition !summary.ok || disable_opt {
+        true -> summary,
+        _ -> |tp|::TargetOpSummary {
+            ok: summary.ok,
+            err_code: summary.err_code,
+            target_id: summary.target_id,
+            arch: summary.arch,
+            decl_id: summary.decl_id,
+            total_ops: summary.total_ops,
+            call_ops: summary.call_ops,
+            branch_ops: summary.branch_ops,
+            simd_ops: summary.simd_ops,
+            erased_ops: summary.erased_ops,
+            corresp_ok: summary.corresp_ok,
+            opt_applied: true
+        }
+    }
+}

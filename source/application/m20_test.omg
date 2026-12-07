@@ -22,10 +22,10 @@ run so Gate 2 (Psi) and Gate 3 (native) produce identical stdout.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/arena_slab.omg as slab;
-use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/emit.omg as emit;
-use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/pe64.omg as pe64;
-use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/elf64.omg as elf64;
-use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/obj_verify.omg as ov;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg as pe64;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg as elf64;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/obj_verify.omg as ov;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {omega_package_manager}/package_key.omg as pkey;
 use cli.omg as cli;

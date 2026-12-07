@@ -1,0 +1,167 @@
+/*
+Stage 01_analyze/03_resolved-program-to-typed-program:
+Zero-copy typechecking pass (`typecheck.omg`) that populates the dense
+`ExprId`-indexed `BodyTypes` side-table over a frozen per-machine `BodyAst`
+and `BodySymbols` without duplicating AST nodes.
+*/
+
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_foundation}/pipeline_ir.omg as pir;
+use representations/ingest.omg as ing;
+use representations/analyze.omg as an;
+
+machine span_eq_lit(src: @[u8], start: u64, len: u64, lit: @[u8]) -> bool terminates? {
+    transition len == lit.length && start <= src.length && len <= src.length - start {
+        true -> cmp(src, start, lit, 0),
+        _ -> false
+    }
+    machine cmp(src: @[u8], pos: u64, lit: @[u8], i: u64) -> bool terminates? {
+        transition {
+            i >= lit.length -> true,
+            pos < src.length -> step(src, pos, lit, i),
+            _ -> false
+        }
+    }
+    machine step(src: @[u8], pos: u64, lit: @[u8], i: u64) -> bool
+    requires pos < src.length, i < lit.length terminates? {
+        transition src[pos] == lit[i] {
+            true -> cmp(src, pos + 1, lit, i + 1),
+            _ -> false
+        }
+    }
+}
+
+machine resolve_prim_type_span(src: @[u8], start: u64, len: u64) -> u32 terminates? {
+    let k_bool: [u8; 4] = "bool";
+    let k_u8: [u8; 2] = "u8";
+    let k_u16: [u8; 3] = "u16";
+    let k_u32: [u8; 3] = "u32";
+    let k_u64: [u8; 3] = "u64";
+    let k_i8: [u8; 2] = "i8";
+    let k_i16: [u8; 3] = "i16";
+    let k_i32: [u8; 3] = "i32";
+    let k_i64: [u8; 3] = "i64";
+    let k_f32: [u8; 3] = "f32";
+    let k_f64: [u8; 3] = "f64";
+    transition {
+        len == 0 -> |fir|::TY_UNIT as u32,
+        span_eq_lit(src, start, len, @k_bool[..]) -> |fir|::TY_BOOL as u32,
+        span_eq_lit(src, start, len, @k_u8[..])   -> |fir|::TY_U8 as u32,
+        span_eq_lit(src, start, len, @k_u16[..])  -> |fir|::TY_U16 as u32,
+        span_eq_lit(src, start, len, @k_u32[..])  -> |fir|::TY_U32 as u32,
+        span_eq_lit(src, start, len, @k_u64[..])  -> |fir|::TY_U64 as u32,
+        span_eq_lit(src, start, len, @k_i8[..])   -> |fir|::TY_I8 as u32,
+        span_eq_lit(src, start, len, @k_i16[..])  -> |fir|::TY_I16 as u32,
+        span_eq_lit(src, start, len, @k_i32[..])  -> |fir|::TY_I32 as u32,
+        span_eq_lit(src, start, len, @k_i64[..])  -> |fir|::TY_I64 as u32,
+        span_eq_lit(src, start, len, @k_f32[..])  -> |fir|::TY_F32 as u32,
+        span_eq_lit(src, start, len, @k_f64[..])  -> |fir|::TY_F64 as u32,
+        _ -> 0
+    }
+}
+
+machine resolve_decl_expr_type(src: @[u8], prog: @|arena|::ProgramArena, sym: |pir|::SymbolId) -> u32 terminates? {
+    let did: u64 = sym.raw as u64;
+    transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
+        true -> read_decl(src, prog, did),
+        _ -> 0
+    }
+    machine read_decl(src: @[u8], prog: @|arena|::ProgramArena, did: u64) -> u32
+    requires did < |arena|::MAX_DECLS terminates? {
+        let d: |arena|::Decl = prog.decls[did];
+        transition {
+            d.kind == |arena|::DECL_MACHINE -> resolve_prim_type_span(src, d.ret_type_start, d.ret_type_len),
+            d.kind == |arena|::DECL_CONST   -> |fir|::TY_U64 as u32,
+            d.kind == |arena|::DECL_DATA    -> ((|fir|::TY_DATA_BASE as u32) + (did as u32)),
+            _ -> 0
+        }
+    }
+}
+
+// Typecheck a frozen `BodyAst` + `BodySymbols` into dense `BodyTypes` (zero AST copy).
+// Refuses fail-closed if any upstream representation is marked `!ok`.
+public machine typecheck_body(
+    src: @[u8],
+    prog: @|arena|::ProgramArena,
+    ast: @|pir|::BodyAst,
+    syms: @|pir|::BodySymbols,
+    tys: @mutable |pir|::BodyTypes
+) -> |an|::TypedBodySummary terminates? {
+    |pir|::body_types_reset(tys, ast.expr_count);
+    transition !prog.ok || !ast.ok || !syms.ok {
+        true -> {
+            tys.ok = false;
+            |an|::TypedBodySummary {
+                ok: false,
+                err_code: |an|::ANALYZE_ERR_INPUT,
+                typed_exprs: 0,
+                untyped_exprs: 0,
+                coercion_count: 0
+            }
+        },
+        _ -> walk(src, prog, ast, syms, tys, 1, 0, 0)
+    }
+
+    machine walk(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        ast: @|pir|::BodyAst,
+        syms: @|pir|::BodySymbols,
+        tys: @mutable |pir|::BodyTypes,
+        i: u32,
+        typed: u32,
+        untyped: u32
+    ) -> |an|::TypedBodySummary terminates? {
+        transition i <= ast.expr_count && i < 1024 {
+            true -> step(src, prog, ast, syms, tys, i, typed, untyped),
+            _ -> |an|::TypedBodySummary {
+                ok: tys.ok,
+                err_code: match tys.ok { true -> |an|::ANALYZE_OK, _ -> |an|::ANALYZE_ERR_UNRESOLVED_TYPE },
+                typed_exprs: typed,
+                untyped_exprs: untyped,
+                coercion_count: tys.coercion_count
+            }
+        }
+    }
+
+    machine step(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        ast: @|pir|::BodyAst,
+        syms: @|pir|::BodySymbols,
+        tys: @mutable |pir|::BodyTypes,
+        i: u32,
+        typed: u32,
+        untyped: u32
+    ) -> |an|::TypedBodySummary
+    requires i < 1024 terminates? {
+        let idx: u64 = i as u64;
+        let node: |pir|::AstExprNode = ast.exprs[idx];
+        let k: u16 = node.kind;
+        let sym: |pir|::SymbolId = syms.expr_syms[idx];
+        let ty_raw: u32 = match k == |ing|::AST_EXPR_INT {
+            true -> |fir|::TY_U64 as u32,
+            _ -> match k == |ing|::AST_EXPR_FLOAT {
+                true -> |fir|::TY_F64 as u32,
+                _ -> match k == |ing|::AST_EXPR_BOOL {
+                    true -> |fir|::TY_BOOL as u32,
+                    _ -> match k == |ing|::AST_EXPR_STRING {
+                        true -> |fir|::TY_SLICE as u32,
+                        _ -> match k == |ing|::AST_EXPR_IDENT || k == |ing|::AST_EXPR_CALL {
+                            true -> resolve_decl_expr_type(src, prog, sym),
+                            _ -> 0
+                        }
+                    }
+                }
+            }
+        };
+        match ty_raw > 0 {
+            true -> { _ = |pir|::body_types_set_expr(tys, |pir|::ExprId { raw: i }, |pir|::TypeId { raw: ty_raw }); },
+            _ -> {}
+        };
+        let n_typed: u32 = match ty_raw > 0 && typed < 4294967295u32 { true -> typed + 1, _ -> typed };
+        let n_untyped: u32 = match ty_raw == 0 && untyped < 4294967295u32 { true -> untyped + 1, _ -> untyped };
+        walk(src, prog, ast, syms, tys, i + 1, n_typed, n_untyped)
+    }
+}

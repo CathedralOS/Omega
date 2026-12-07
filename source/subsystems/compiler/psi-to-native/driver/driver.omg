@@ -8,13 +8,13 @@ use {compiler_foundation}/check_state.omg as chk;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use representations/target_program.omg as tp;
 use pipeline/00_admit/00_published-psi-to-target-program/admit.omg as admit00;
-use pipeline/01_select/00_target-program-to-target-operations/select.omg as sel00;
-use pipeline/01_select/01_target-operations-to-target-operations/opt.omg as sel01;
+use pipeline/01_select/01_target-program-to-target-operations/select.omg as sel00;
+use pipeline/01_select/02_target-operations-to-target-operations/opt.omg as sel01;
 use representations/regalloc_plan.omg as ra;
-use pipeline/02_allocate/00_target-operations-to-machine-program/frame.omg as alloc00;
-use pipeline/02_allocate/01_machine-program-to-machine-program/opt.omg as alloc01;
-use pipeline/03_emit/00_machine-program-to-verified-image/emit.omg as x64;
-use pipeline/03_emit/00_machine-program-to-verified-image/emit_arm64.omg as arm64;
+use pipeline/02_allocate/03_target-operations-to-machine-program/frame.omg as alloc00;
+use pipeline/02_allocate/04_machine-program-to-machine-program/opt.omg as alloc01;
+use pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as x64;
+use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as arm64;
 
 public machine emit_body_with_plan(
     target: u8,
@@ -93,8 +93,8 @@ public machine emit_body_with_ready_plan_stats(
 }
 
 // Full orchestrated backend pipeline for one body:
-//   00_admit/00 -> 01_select/00 -> [01_select/01] -> 02_allocate/00 -> [02_allocate/01] -> emit
-// Register allocation runs once in `02_allocate/00`; `03_emit` consumes the immutable `@RegAllocPlan`.
+//   00_admit/00 -> 01_select/01 -> [01_select/02] -> 02_allocate/03 -> [02_allocate/04] -> emit
+// Register allocation runs once in `02_allocate/03`; `03_emit` consumes the immutable `@RegAllocPlan`.
 public machine emit_body_pipeline_with_stats(
     target: u8,
     prog: @|arena|::ProgramArena,

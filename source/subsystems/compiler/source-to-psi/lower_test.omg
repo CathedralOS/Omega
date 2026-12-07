@@ -5,7 +5,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use representations/mono.omg as mono;
-use pipeline/02_lower/00_prepared-program-to-lowered-psi/lower.omg as lower;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg as lower;
 
 machine lower_plain(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, ts: @mutable |lex|::TokenStream, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     |mono|::reset_mono(mono);

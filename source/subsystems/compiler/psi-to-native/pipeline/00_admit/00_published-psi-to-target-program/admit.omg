@@ -10,7 +10,7 @@ use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as chk;
 use representations/target_program.omg as tp;
 
-// Regalloc architecture IDs matching `02_allocate/00/regalloc.omg`:
+// Regalloc architecture IDs matching `02_allocate/03/regalloc.omg`:
 const RA_ARCH_X64_WIN: u8  = 1;
 const RA_ARCH_X64_SYSV: u8 = 2;
 const RA_ARCH_A64: u8      = 3;

@@ -21,21 +21,21 @@ const SOURCE_TO_PSI_STAGES: &[(&str, &str)] = &[
     ("00_ingest", "00_source-bytes-to-token-stream"),
     ("00_ingest", "01_token-stream-to-parsed-program"),
     ("00_ingest", "02_parsed-program-to-resolved-program"),
-    ("01_analyze", "00_resolved-program-to-typed-program"),
-    ("01_analyze", "01_typed-program-to-prepared-program"),
-    ("02_lower", "00_prepared-program-to-lowered-psi"),
-    ("03_check", "00_lowered-psi-to-checked-psi"),
-    ("03_check", "01_checked-psi-to-checked-psi"),
-    ("03_check", "02_checked-psi-to-published-psi"),
+    ("01_analyze", "03_resolved-program-to-typed-program"),
+    ("01_analyze", "04_typed-program-to-prepared-program"),
+    ("02_lower", "05_prepared-program-to-lowered-psi"),
+    ("03_check", "06_lowered-psi-to-checked-psi"),
+    ("03_check", "07_checked-psi-to-checked-psi"),
+    ("03_check", "08_checked-psi-to-published-psi"),
 ];
 
 const PSI_TO_NATIVE_STAGES: &[(&str, &str)] = &[
     ("00_admit", "00_published-psi-to-target-program"),
-    ("01_select", "00_target-program-to-target-operations"),
-    ("01_select", "01_target-operations-to-target-operations"),
-    ("02_allocate", "00_target-operations-to-machine-program"),
-    ("02_allocate", "01_machine-program-to-machine-program"),
-    ("03_emit", "00_machine-program-to-verified-image"),
+    ("01_select", "01_target-program-to-target-operations"),
+    ("01_select", "02_target-operations-to-target-operations"),
+    ("02_allocate", "03_target-operations-to-machine-program"),
+    ("02_allocate", "04_machine-program-to-machine-program"),
+    ("03_emit", "05_machine-program-to-verified-image"),
 ];
 
 /// Shrinking allowlist of pre-migration root `.omg` files under
@@ -459,7 +459,7 @@ mod tests {
             "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_token-stream-to-parsed-program",
         );
         let check = root.join(
-            "source/subsystems/compiler/source-to-psi/pipeline/03_check/00_lowered-psi-to-checked-psi",
+            "source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-psi-to-checked-psi",
         );
         fs::create_dir_all(&ingest).unwrap();
         fs::create_dir_all(&check).unwrap();
@@ -517,16 +517,16 @@ mod tests {
     fn rejects_cross_stage_edges_legacy_back_edges_and_source_in_check() {
         let root = temp_root("edges-bad");
         let analyze = root.join(
-            "source/subsystems/compiler/source-to-psi/pipeline/01_analyze/00_resolved-program-to-typed-program",
+            "source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_resolved-program-to-typed-program",
         );
         let check = root.join(
-            "source/subsystems/compiler/source-to-psi/pipeline/03_check/00_lowered-psi-to-checked-psi",
+            "source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-psi-to-checked-psi",
         );
         fs::create_dir_all(&analyze).unwrap();
         fs::create_dir_all(&check).unwrap();
         fs::write(
             analyze.join("typecheck.omg"),
-            "use {compiler_source_to_psi}/pipeline/02_lower/00_prepared-program-to-lowered-psi/lower.omg as low;\n\
+            "use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg as low;\n\
              use {compiler_source_to_psi}/lower.omg as old_lower;\n",
         )
         .unwrap();
@@ -558,7 +558,7 @@ mod tests {
     fn rejects_unbraced_package_root_relative_cross_stage_legacy_and_driver_edges() {
         let ok_root = temp_root("unbraced-valid");
         let ok_half = ok_root.join("source/subsystems/compiler/psi-to-native");
-        let ok_emit = ok_half.join("pipeline/03_emit/00_machine-program-to-verified-image");
+        let ok_emit = ok_half.join("pipeline/03_emit/05_machine-program-to-verified-image");
         fs::create_dir_all(ok_half.join("representations")).unwrap();
         fs::create_dir_all(&ok_emit).unwrap();
         fs::write(
@@ -569,7 +569,7 @@ mod tests {
         fs::write(
             ok_emit.join("image_elf64.omg"),
             "use representations/verified_image.omg as vimg;\n\
-             use pipeline/03_emit/00_machine-program-to-verified-image/unwind_debug.omg as ud;\n",
+             use pipeline/03_emit/05_machine-program-to-verified-image/unwind_debug.omg as ud;\n",
         )
         .unwrap();
         let ok_errs = violations(&ok_root);
@@ -578,13 +578,13 @@ mod tests {
 
         let bad_root = temp_root("unbraced-bad");
         let bad_half = bad_root.join("source/subsystems/compiler/psi-to-native");
-        let bad_emit = bad_half.join("pipeline/03_emit/00_machine-program-to-verified-image");
+        let bad_emit = bad_half.join("pipeline/03_emit/05_machine-program-to-verified-image");
         let bad_reps = bad_half.join("representations");
         fs::create_dir_all(&bad_emit).unwrap();
         fs::create_dir_all(&bad_reps).unwrap();
         fs::write(
             bad_emit.join("image_elf64.omg"),
-            "use pipeline/01_select/00_target-program-to-target-operations/select_x64.omg as sel;\n\
+            "use pipeline/01_select/01_target-program-to-target-operations/select_x64.omg as sel;\n\
              use emit.omg as old_emit;\n\
              use driver/driver.omg as drv;\n",
         )
@@ -602,7 +602,7 @@ mod tests {
             errs.iter().any(|e| {
                 e.contains("image_elf64.omg:1:")
                     && e.contains(
-                        "must not depend on stage `01_select/00_target-program-to-target-operations`",
+                        "must not depend on stage `01_select/01_target-program-to-target-operations`",
                     )
             }),
             "expected unbraced cross-stage rejection: {errs:?}"
