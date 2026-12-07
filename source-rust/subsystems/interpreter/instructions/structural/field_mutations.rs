@@ -1041,7 +1041,16 @@ impl TerminalExecution<'_> {
                     .is_some_and(|storage| view.matches_descriptor_home(storage))
                     && view.lends_structural_storage(&base)
             });
-            if !borrowed_origin && !owned_origin && !view_origin {
+            let collection_loan_origin = self.structural_values.values().any(|storage| {
+                self.reference_referents
+                    .get(&StructuralRuntimePlace::from(storage))
+                    .and_then(|referent| referent.collection_loan.as_ref())
+                    .is_some_and(|loan| {
+                        required_access.admits_referent(loan.access())
+                            && loan.matches_descriptor_home(&base)
+                    })
+            });
+            if !borrowed_origin && !owned_origin && !view_origin && !collection_loan_origin {
                 return Err(malformed());
             }
         }

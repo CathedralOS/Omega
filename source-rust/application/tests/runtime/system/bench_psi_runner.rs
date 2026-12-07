@@ -293,6 +293,7 @@ fn tools_bench_runtime_lists_verifies_runs_and_diffs() {
         "aggregate_memory",
         "call_heavy",
         "simd",
+        "prism_dsp",
     ] {
         assert!(
             list_stdout.contains(expected),
@@ -450,4 +451,115 @@ fn tools_bench_runtime_lists_verifies_runs_and_diffs() {
         assert!(!output.contains("dKernel"), "{}", show(&extra));
         assert!(output.contains(diagnostic), "{}", show(&extra));
     }
+}
+
+#[test]
+fn tools_bench_runtime_prism_dsp_agrees_between_psi_and_native() {
+    let root = repo_root();
+    let omega = omega_bin();
+    let bench_build = root.join("tools/bench/build.omg");
+    let prism_build = root.join("tools/bench/runtime/prism_dsp/build.omg");
+    let workloads = root.join("tools/bench/workloads");
+    let runtime_dir = root.join("tools/bench/runtime");
+    let omega_source_dir = root.join("source/subsystems/source");
+
+    let scratch = TemporaryDirectory::create("bench-prism-dsp", false).unwrap();
+    let out_dir = scratch.path().join("out");
+    let bins_dir = out_dir.join("bins");
+    let build_host = scratch.path().join("build_host");
+    fs::create_dir_all(&bins_dir).unwrap();
+
+    // 1. Build `prism_dsp` for the host native target.
+    let built = Command::new(&omega)
+        .current_dir(&root)
+        .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
+        .args(["build", "--build-dir"])
+        .arg(&build_host)
+        .arg(&prism_build)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", show(&built));
+
+    // Also verify cross-compilation to linux_x86_64 and linux_arm64.
+    for target in ["linux_x86_64", "linux_arm64"] {
+        let build_cross = scratch.path().join(format!("build_{target}"));
+        let cross = Command::new(&omega)
+            .current_dir(&root)
+            .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
+            .args(["build", "--target", target, "--build-dir"])
+            .arg(&build_cross)
+            .arg(&prism_build)
+            .output()
+            .unwrap();
+        assert!(cross.status.success(), "{target}: {}", show(&cross));
+    }
+
+    let exe_name = if cfg!(windows) {
+        "omega-program.exe"
+    } else {
+        "omega-program"
+    };
+    let bin_name = if cfg!(windows) {
+        "bench_runtime_prism_dsp.exe"
+    } else {
+        "bench_runtime_prism_dsp"
+    };
+    let copied_bin = bins_dir.join(bin_name);
+    fs::copy(build_host.join(exe_name), &copied_bin).unwrap();
+
+    // 2. Run through `tools/bench` (`runtime --only prism_dsp`) to verify Psi/native agreement.
+    let run = Command::new(&omega)
+        .current_dir(&root)
+        .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
+        .args([
+            "run",
+            "--psi-work-budget",
+            "100000000",
+            "--run-directories-readonly",
+            &format!("{}::/workloads", workloads.display()),
+            "--run-directories-readonly",
+            &format!("{}::/tools/bench/runtime", runtime_dir.display()),
+            "--run-directories-readonly",
+            &format!("{}::/source/subsystems/source", omega_source_dir.display()),
+            "--run-directories-readwrite",
+            &format!("{}::/out", out_dir.display()),
+            "--run-allow",
+            "ProgramLaunch",
+            "--run-program",
+            "/tools/omega",
+            omega.to_str().unwrap(),
+            "--run-program-read",
+            "workloads",
+            "--run-program-read",
+            "tools/bench/runtime",
+            "--run-program-read",
+            "source/subsystems/source",
+            "--run-program-timeout",
+            "120000",
+            "--run-program",
+            "/kernels/prism_dsp",
+            copied_bin.to_str().unwrap(),
+            "--run-program-timeout",
+            "120000",
+        ])
+        .arg(&bench_build)
+        .args([
+            "--",
+            "runtime",
+            "--only",
+            "prism_dsp",
+            "--runs",
+            "1",
+            "--iters",
+            "4",
+            "--out",
+            "/out/prism_rt.tsv",
+        ])
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{}", show(&run));
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    assert!(stdout.contains("[runtime/v1] prism_dsp"), "{}", show(&run));
+    assert!(stdout.contains("verify: AGREE"), "{}", show(&run));
+    assert!(stdout.contains("status: PASS"), "{}", show(&run));
 }
