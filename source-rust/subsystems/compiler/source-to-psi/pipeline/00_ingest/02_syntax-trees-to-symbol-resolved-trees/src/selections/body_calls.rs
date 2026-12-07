@@ -42,6 +42,18 @@ pub(crate) struct CallSite<'a> {
 }
 
 /*
+    Reusable scratch buffers for a call-retargeting pass so walking many
+    machines and nested blocks allocates one visited bitset and one child
+    expression stack instead of cloning AST nodes or allocating per node.
+*/
+#[derive(Default)]
+pub(crate) struct CallRetargetWalk {
+    visited: VisitedExpressions,
+    expr_stack: Vec<ExpressionHandle>,
+    assembly_blocks: Vec<arena::HandleSpan<StatementNode>>,
+}
+
+/*
     Headers are refreshed even when a different body's completion caused the
     global contract reference walk. Only selected bodies enter this completion.
 */
@@ -49,6 +61,7 @@ pub(crate) fn retarget_machine_calls(
     program: &mut SymbolResolvedTrees,
     machine: SymbolHandle,
     include_body: bool,
+    walk: &mut CallRetargetWalk,
     decide: &mut dyn FnMut(&CallSite<'_>) -> Option<SymbolHandle>,
 ) {
     let Some((state_spans, declaration_expressions)) = program.machine(machine).map(|machine| {
@@ -85,13 +98,13 @@ pub(crate) fn retarget_machine_calls(
     }) else {
         return;
     };
-    let mut visited = VisitedExpressions::default();
+    walk.visited.clear();
     for expression in declaration_expressions {
-        retarget_expression(program, expression, decide, &mut visited);
+        retarget_expression(program, expression, decide, walk);
     }
 
     for statements in state_spans {
-        retarget_statement_span(program, statements, decide);
+        retarget_statement_span(program, statements, decide, walk, true);
     }
 }
 
@@ -102,6 +115,7 @@ pub(crate) fn retarget_machine_calls(
 pub(crate) fn retarget_signature_contract_calls(
     program: &mut SymbolResolvedTrees,
     first_contract: usize,
+    walk: &mut CallRetargetWalk,
     decide: &mut dyn FnMut(&CallSite<'_>) -> Option<SymbolHandle>,
 ) {
     if program
@@ -125,9 +139,9 @@ pub(crate) fn retarget_signature_contract_calls(
             .map(|(_, contract)| contract),
         &mut expressions,
     );
-    let mut visited = VisitedExpressions::default();
+    walk.visited.clear();
     for expression in expressions {
-        retarget_expression(program, expression, decide, &mut visited);
+        retarget_expression(program, expression, decide, walk);
     }
 }
 
@@ -154,98 +168,118 @@ fn retarget_statement_span(
     program: &mut SymbolResolvedTrees,
     statements: arena::HandleSpan<StatementNode>,
     decide: &mut dyn FnMut(&CallSite<'_>) -> Option<SymbolHandle>,
+    walk: &mut CallRetargetWalk,
+    clear_per_statement: bool,
 ) {
-    let mut visited = VisitedExpressions::default();
     for handle in statements.handles() {
-        let statement = program.tables.bodies.statements.statement(handle).clone();
-        let mut expressions = Vec::new();
-        match statement {
-            StatementNode::Assembly(handle) => {
-                let graph = program.tables.declarations.assembly_graphs.get(handle);
+        if clear_per_statement {
+            walk.visited.clear();
+        }
+        let expr_start = walk.expr_stack.len();
+        let mut call_replacement = None;
+        let mut transition_targets = None;
+        let asm_start = walk.assembly_blocks.len();
+        match program.tables.bodies.statements.statement(handle) {
+            StatementNode::Assembly(asm_handle) => {
+                let graph = program.tables.declarations.assembly_graphs.get(*asm_handle);
                 let blocks = resolved_declarations(program)
                     .assembly_blocks
-                    .span_or_empty(graph.blocks)
-                    .to_vec();
+                    .span_or_empty(graph.blocks);
                 for block in blocks {
-                    expressions.extend_from_slice(
+                    walk.expr_stack.extend_from_slice(
                         resolved_declarations(program)
                             .assembly_expressions
                             .span_or_empty(block.requires),
                     );
-                    expressions.extend_from_slice(
+                    walk.expr_stack.extend_from_slice(
                         resolved_declarations(program)
                             .assembly_expressions
                             .span_or_empty(block.ensures),
                     );
-                    expressions.extend_from_slice(
+                    walk.expr_stack.extend_from_slice(
                         resolved_declarations(program)
                             .assembly_expressions
                             .span_or_empty(block.ranking),
                     );
-                    retarget_statement_span(program, block.statement_nodes, decide);
+                    walk.assembly_blocks.push(block.statement_nodes);
                 }
             }
             StatementNode::RootBinding(binding) => {
-                expressions.push(binding.receiver);
+                walk.expr_stack.push(binding.receiver);
                 if binding.implementation_operand.is_valid() {
-                    expressions.push(binding.implementation_operand);
+                    walk.expr_stack.push(binding.implementation_operand);
                 }
             }
             StatementNode::AssemblyFact(fact) => {
-                expressions.push(fact.expression);
+                walk.expr_stack.push(fact.expression);
             }
             StatementNode::Assignment(assignment) => {
-                expressions.extend([assignment.target, assignment.value]);
+                walk.expr_stack
+                    .extend([assignment.target, assignment.value]);
             }
             StatementNode::Call(call) => {
-                expressions
-                    .extend_from_slice(body_statements(program).expression_handles(call.arguments));
+                let arguments = body_statements(program).expression_handles(call.arguments);
+                walk.expr_stack.extend_from_slice(arguments);
                 let site = CallSite {
                     target_symbol: call.target_symbol,
                     member: &call.target,
                     receiver_symbol: call.receiver_symbol,
                     requirement_application: arena::Handle::invalid(),
                     local_receiver: call.receiver.is_empty(),
-                    argument_count: body_statements(program)
-                        .expression_handles(call.arguments)
-                        .len(),
+                    argument_count: arguments.len(),
                 };
-                if let Some(target) = decide(&site)
-                    && let StatementNode::Call(call) =
-                        program.tables.bodies.statements.statement_mut(handle)
-                {
-                    call.target_symbol = target;
-                }
+                call_replacement = decide(&site);
             }
             StatementNode::ProofOutputBindingStatement(package) => {
-                expressions.push(package.call);
+                walk.expr_stack.push(package.call);
             }
             StatementNode::Expression(expression) | StatementNode::Evaluate { expression, .. } => {
-                expressions.push(expression);
+                walk.expr_stack.push(*expression);
             }
             StatementNode::LocalData(local) => {
-                expressions.push(local.initial_value);
+                walk.expr_stack.push(local.initial_value);
             }
             StatementNode::Transition(transition) => {
                 if let TransitionGuardNode::When(guard) = transition.guard {
-                    expressions.push(guard);
+                    walk.expr_stack.push(guard);
                 }
-                retarget_transition_target(program, transition.target, decide, &mut expressions);
-                if transition.continuation.is_valid() {
-                    retarget_transition_target(
-                        program,
-                        transition.continuation,
-                        decide,
-                        &mut expressions,
-                    );
-                }
+                transition_targets = Some((transition.target, transition.continuation));
             }
         }
-        visited.clear();
-        for expression in expressions {
-            retarget_expression(program, expression, decide, &mut visited);
+        if let Some(target) = call_replacement
+            && let StatementNode::Call(call) =
+                program.tables.bodies.statements.statement_mut(handle)
+        {
+            call.target_symbol = target;
         }
+        if let Some((target, continuation)) = transition_targets {
+            retarget_transition_target(program, target, decide, &mut walk.expr_stack);
+            if continuation.is_valid() {
+                retarget_transition_target(program, continuation, decide, &mut walk.expr_stack);
+            }
+        }
+        let asm_end = walk.assembly_blocks.len();
+        for index in asm_start..asm_end {
+            let block_statements = walk.assembly_blocks[index];
+            retarget_statement_span(program, block_statements, decide, walk, false);
+        }
+        walk.assembly_blocks.truncate(asm_start);
+        drain_expressions(program, expr_start, decide, walk);
     }
+}
+
+fn drain_expressions(
+    program: &mut SymbolResolvedTrees,
+    start: usize,
+    decide: &mut dyn FnMut(&CallSite<'_>) -> Option<SymbolHandle>,
+    walk: &mut CallRetargetWalk,
+) {
+    let end = walk.expr_stack.len();
+    for index in start..end {
+        let expression = walk.expr_stack[index];
+        retarget_expression(program, expression, decide, walk);
+    }
+    walk.expr_stack.truncate(start);
 }
 
 fn retarget_transition_target(
@@ -254,148 +288,165 @@ fn retarget_transition_target(
     decide: &mut dyn FnMut(&CallSite<'_>) -> Option<SymbolHandle>,
     expressions: &mut Vec<ExpressionHandle>,
 ) {
-    let node = body_statements(program).transition_target(target).clone();
-    match node {
+    let replacement = match body_statements(program).transition_target(target) {
         TransitionTargetNode::Named {
             path, arguments, ..
         } => {
+            let argument_handles = body_statements(program).expression_handles(*arguments);
+            expressions.extend_from_slice(argument_handles);
             let members = body_statements(program).name_path_members(path.members);
-            let replacement = members.last().and_then(|member| {
+            members.last().and_then(|member| {
                 decide(&CallSite {
                     target_symbol: path.symbol,
                     member,
                     receiver_symbol: path.receiver_symbol,
                     requirement_application: arena::Handle::invalid(),
                     local_receiver: members.len() == 1,
-                    argument_count: body_statements(program).expression_handles(arguments).len(),
+                    argument_count: argument_handles.len(),
                 })
-            });
-            if let Some(replacement) = replacement
-                && let TransitionTargetNode::Named { path: retained, .. } = program
-                    .tables
-                    .bodies
-                    .statements
-                    .transition_target_mut(target)
-            {
-                if retained.head_symbol == retained.symbol {
-                    retained.head_symbol = replacement;
-                }
-                retained.symbol = replacement;
-            }
-            expressions.extend_from_slice(body_statements(program).expression_handles(arguments));
+            })
         }
         TransitionTargetNode::Value(value) => {
-            expressions.push(value);
+            expressions.push(*value);
+            None
         }
-        TransitionTargetNode::Terminal => {}
+        TransitionTargetNode::Terminal => None,
+    };
+    if let Some(replacement) = replacement
+        && let TransitionTargetNode::Named { path: retained, .. } = program
+            .tables
+            .bodies
+            .statements
+            .transition_target_mut(target)
+    {
+        if retained.head_symbol == retained.symbol {
+            retained.head_symbol = replacement;
+        }
+        retained.symbol = replacement;
     }
 }
 
 fn retarget_expression(
     program: &mut SymbolResolvedTrees,
-    expression: ExpressionHandle,
+    mut expression: ExpressionHandle,
     decide: &mut dyn FnMut(&CallSite<'_>) -> Option<SymbolHandle>,
-    visited: &mut VisitedExpressions,
+    walk: &mut CallRetargetWalk,
 ) {
-    if !expression.is_valid() || !visited.insert(expression) {
-        return;
-    }
-    let node = body_expressions(program).expression(expression).clone();
-    let mut children = Vec::new();
-    match node {
-        ExpressionNode::Block(block) => {
-            retarget_statement_span(program, block.statement_nodes, decide);
-            children.push(block.tail);
+    loop {
+        if !expression.is_valid() || !walk.visited.insert(expression) {
+            return;
         }
-        ExpressionNode::Match(dispatch) => {
-            children.extend(body_expressions(program).match_subject_values(dispatch));
-            for arm in program.tables.bodies.expressions.match_arms(dispatch.arms) {
-                children.extend(body_expressions(program).match_row_dependencies(arm));
-                children.push(arm.value);
+        enum Next {
+            Done,
+            One(ExpressionHandle),
+            Two(ExpressionHandle, ExpressionHandle),
+            Block(arena::HandleSpan<StatementNode>, ExpressionHandle),
+            Stack(usize),
+        }
+        let mut call_replacement = None;
+        let next = match body_expressions(program).expression(expression) {
+            ExpressionNode::Block(block) => Next::Block(block.statement_nodes, block.tail),
+            ExpressionNode::Match(dispatch) => {
+                let start = walk.expr_stack.len();
+                let dispatch = *dispatch;
+                walk.expr_stack
+                    .extend(body_expressions(program).match_subject_values(dispatch));
+                for arm in program.tables.bodies.expressions.match_arms(dispatch.arms) {
+                    walk.expr_stack
+                        .extend(body_expressions(program).match_row_dependencies(arm));
+                    walk.expr_stack.push(arm.value);
+                }
+                Next::Stack(start)
+            }
+            ExpressionNode::ArrayLiteral(values) => {
+                let start = walk.expr_stack.len();
+                walk.expr_stack.extend_from_slice(
+                    program
+                        .tables
+                        .bodies
+                        .expressions
+                        .expression_handles(*values),
+                );
+                Next::Stack(start)
+            }
+            ExpressionNode::Atomic(atomic) => Next::Two(atomic.value, atomic.result),
+            ExpressionNode::Binary(binary) => Next::Two(binary.left, binary.right),
+            ExpressionNode::Cast(cast) => Next::One(cast.value),
+            ExpressionNode::Call(call) => {
+                let start = walk.expr_stack.len();
+                if call.receiver.is_valid() {
+                    walk.expr_stack.push(call.receiver);
+                }
+                let arguments = body_expressions(program).expression_handles(call.arguments);
+                walk.expr_stack.extend_from_slice(arguments);
+                let receiver_symbol = if call.receiver.is_valid() {
+                    match program.tables.bodies.expressions.expression(call.receiver) {
+                        ExpressionNode::Name(path) => path.symbol,
+                        _ => SymbolHandle::invalid(),
+                    }
+                } else {
+                    SymbolHandle::invalid()
+                };
+                let site = CallSite {
+                    target_symbol: call.target_symbol,
+                    member: &call.target,
+                    receiver_symbol,
+                    requirement_application: call.requirement_application,
+                    local_receiver: !call.receiver.is_valid(),
+                    argument_count: arguments.len(),
+                };
+                call_replacement = decide(&site);
+                Next::Stack(start)
+            }
+            ExpressionNode::Indexed(indexed) => Next::Two(indexed.collection, indexed.index),
+            ExpressionNode::Membership(membership) => Next::One(membership.value),
+            ExpressionNode::Member(member) => Next::One(member.receiver),
+            ExpressionNode::Borrow(inner) => Next::One(inner.target),
+            ExpressionNode::Range(range) => Next::Two(range.start, range.end),
+            ExpressionNode::StructLiteral(literal) => {
+                let start = walk.expr_stack.len();
+                walk.expr_stack.extend(
+                    body_expressions(program)
+                        .struct_fields(literal.fields)
+                        .iter()
+                        .map(|field| field.value),
+                );
+                Next::Stack(start)
+            }
+            ExpressionNode::RequirementBinding(binding) => Next::One(binding.machine),
+            ExpressionNode::Unary(unary) => Next::One(unary.operand),
+            ExpressionNode::SavedSubject(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Name(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => Next::Done,
+        };
+        if let Some(target) = call_replacement
+            && let ExpressionNode::Call(call) =
+                program.tables.bodies.expressions.expression_mut(expression)
+        {
+            call.target_symbol = target;
+        }
+        match next {
+            Next::Done => return,
+            Next::One(child) => expression = child,
+            Next::Two(first, second) => {
+                retarget_expression(program, first, decide, walk);
+                expression = second;
+            }
+            Next::Block(statements, tail) => {
+                retarget_statement_span(program, statements, decide, walk, false);
+                expression = tail;
+            }
+            Next::Stack(start) => {
+                drain_expressions(program, start, decide, walk);
+                return;
             }
         }
-        ExpressionNode::SavedSubject(_) => {}
-        ExpressionNode::ArrayLiteral(values) => {
-            children
-                .extend_from_slice(program.tables.bodies.expressions.expression_handles(values));
-        }
-        ExpressionNode::Atomic(atomic) => {
-            children.extend([atomic.value, atomic.result]);
-        }
-        ExpressionNode::Binary(binary) => {
-            children.extend([binary.left, binary.right]);
-        }
-        ExpressionNode::Cast(cast) => {
-            children.push(cast.value);
-        }
-        ExpressionNode::Call(call) => {
-            if call.receiver.is_valid() {
-                children.push(call.receiver);
-            }
-            children
-                .extend_from_slice(body_expressions(program).expression_handles(call.arguments));
-            let receiver_symbol = match program.tables.bodies.expressions.expression(call.receiver)
-            {
-                ExpressionNode::Name(path) if call.receiver.is_valid() => path.symbol,
-                _ => SymbolHandle::invalid(),
-            };
-            let site = CallSite {
-                target_symbol: call.target_symbol,
-                member: &call.target,
-                receiver_symbol,
-                requirement_application: call.requirement_application,
-                local_receiver: !call.receiver.is_valid(),
-                argument_count: body_expressions(program)
-                    .expression_handles(call.arguments)
-                    .len(),
-            };
-            if let Some(target) = decide(&site)
-                && let ExpressionNode::Call(call) =
-                    program.tables.bodies.expressions.expression_mut(expression)
-            {
-                call.target_symbol = target;
-            }
-        }
-        ExpressionNode::Indexed(indexed) => {
-            children.extend([indexed.collection, indexed.index]);
-        }
-        ExpressionNode::Membership(membership) => {
-            children.push(membership.value);
-        }
-        ExpressionNode::Member(member) => {
-            children.push(member.receiver);
-        }
-        ExpressionNode::Borrow(inner) => {
-            children.push(inner.target);
-        }
-        ExpressionNode::Range(range) => {
-            children.extend([range.start, range.end]);
-        }
-        ExpressionNode::StructLiteral(literal) => {
-            children.extend(
-                body_expressions(program)
-                    .struct_fields(literal.fields)
-                    .iter()
-                    .map(|field| field.value),
-            );
-        }
-        ExpressionNode::RequirementBinding(binding) => {
-            children.push(binding.machine);
-        }
-        ExpressionNode::Unary(unary) => {
-            children.push(unary.operand);
-        }
-        ExpressionNode::Boolean(_)
-        | ExpressionNode::Float(_)
-        | ExpressionNode::UndeterminedNaN(_)
-        | ExpressionNode::Integer(_)
-        | ExpressionNode::Name(_)
-        | ExpressionNode::String(_)
-        | ExpressionNode::TypeExpression(_)
-        | ExpressionNode::ZeroValue(_) => {}
-    }
-    for child in children {
-        retarget_expression(program, child, decide, visited);
     }
 }
 
