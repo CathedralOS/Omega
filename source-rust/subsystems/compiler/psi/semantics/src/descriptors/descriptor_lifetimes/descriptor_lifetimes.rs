@@ -34,7 +34,6 @@ pub use live_positions::DeadTailCutoff;
 use live_positions::{DescriptorStart, location_live_positions};
 pub(crate) use loan_choices::joined_loan_authority;
 pub use loan_choices::{DescriptorLoanChoice, LoanChoice, LoanChoiceArrival};
-pub(crate) use locations::resolved_path;
 pub use locations::{
     StructuralTypeIndex, canonical_descriptor_location, descriptor_location,
     descriptor_location_type, descriptor_path, fixed_runtime_index_alternatives,

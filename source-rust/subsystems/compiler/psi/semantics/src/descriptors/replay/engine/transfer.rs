@@ -479,7 +479,7 @@ impl<'a> Replay<'a> {
         // Inline scalar and byte-view fields do not need separate type
         // declarations. Only a borrowed view field carries a payload.
         let field = crate::runtime_structural_field(
-            self.types.iter(),
+            &*self.type_index,
             *machine.place_types.get(&location.root)?,
             &path,
         )?;
