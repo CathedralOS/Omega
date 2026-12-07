@@ -324,6 +324,23 @@ impl SymbolTable {
                 .top_level_candidates_from_source(authored, &[SymbolKind::Domain], reference)
                 .contains(&domain);
         }
+        if !domain.is_valid() || domain == self.root {
+            return false;
+        }
+        // Every non-file-alias branch below matches either the full display
+        // path, a refinement suffix, `same_semantic_name`, or a carrier-qualified
+        // leaf, all of which require equal leaf segments. Rejecting non-matching
+        // leaves here avoids `indexed_display_path` and visibility work on misses.
+        let domain_name = self.name(domain);
+        let domain_leaf = domain_name
+            .rsplit_once("::")
+            .map_or(domain_name, |(_, leaf)| leaf);
+        let authored_leaf = authored
+            .rsplit_once("::")
+            .map_or(authored, |(_, leaf)| leaf);
+        if domain_leaf != authored_leaf {
+            return false;
+        }
         let qualified = self.indexed_display_path(domain);
         if qualified.as_ref() == authored {
             return if authored.contains("::") {
@@ -339,7 +356,6 @@ impl SymbolTable {
         if self.exposed_refinement_path(domain, authored, reference) {
             return true;
         }
-        let domain_name = self.name(domain);
         let domain_module = self.symbol_module(domain);
         if !domain_name.contains("::")
             && let Some((carrier, leaf)) = authored.rsplit_once("::")

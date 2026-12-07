@@ -1,7 +1,7 @@
 //! Domain reachability, pooling, and identity lookup within a
 //! `ConstantSelection`.
 
-use super::ConstantSelection;
+use super::{ConstantSelection, RootHeaders};
 use crate::tables::syntax_type_references;
 use symbols::SymbolKind;
 use syntax_trees::SyntaxTrees;
@@ -74,7 +74,7 @@ impl<'base> ConstantSelection<'base> {
         if self.symbols.get(symbol).kind != SymbolKind::Domain {
             return false;
         }
-        if authored.contains("::") && self.symbols.display_path(symbol, "::") == authored {
+        if authored.contains("::") && self.symbols.display_path_eq(symbol, authored) {
             return false;
         }
         self.symbols
@@ -89,27 +89,99 @@ impl<'base> ConstantSelection<'base> {
     }
 
     /*
-        The root symbols `domain_symbol_is_reachable` can accept for these
-        selections, in root order. Only a selection itself passes without being
-        a domain, so the domain roster serves whenever every valid selection is
-        a domain; any other selection keeps the whole root roster.
+        The root symbols `domain_symbol_is_reachable` can accept for `authored`
+        and these selections. Non-file-alias lookups can only accept a selected
+        symbol itself or a root domain with the same leaf segment as `authored`.
     */
-    fn reachable_domain_candidates(
+    fn visit_reachable_domain_candidates(
         &self,
+        authored: &str,
+        file_alias: bool,
         selected: &[symbols::SymbolHandle],
-    ) -> Box<dyn Iterator<Item = symbols::SymbolHandle> + '_> {
-        if selected.iter().all(|symbol| {
-            !symbol.is_valid() || self.symbols.get(*symbol).kind == SymbolKind::Domain
-        }) {
-            Box::new(self.symbols.root_domain_children())
-        } else {
-            Box::new(
-                self.symbols
+        mut visit: impl FnMut(symbols::SymbolHandle) -> bool,
+    ) {
+        if file_alias {
+            if selected.iter().all(|symbol| {
+                !symbol.is_valid() || self.symbols.get(*symbol).kind == SymbolKind::Domain
+            }) {
+                for symbol in self.symbols.root_domain_children() {
+                    if !visit(symbol) {
+                        return;
+                    }
+                }
+            } else {
+                for symbol in self
+                    .symbols
                     .child_handles(self.symbols.root())
                     .into_iter()
-                    .flatten(),
-            )
+                    .flatten()
+                {
+                    if !visit(symbol) {
+                        return;
+                    }
+                }
+            }
+            return;
         }
+
+        let authored_leaf = authored
+            .rsplit_once("::")
+            .map_or(authored, |(_, leaf)| leaf);
+        let leaf_candidates = self.symbols.root_domain_children_with_leaf(authored_leaf);
+        for (index, &symbol) in selected.iter().enumerate() {
+            if !symbol.is_valid()
+                || selected[..index].contains(&symbol)
+                || leaf_candidates.contains(&symbol)
+                || self.symbols.get(symbol).parent != self.symbols.root()
+            {
+                continue;
+            }
+            if !visit(symbol) {
+                return;
+            }
+        }
+        for &symbol in leaf_candidates {
+            if !visit(symbol) {
+                return;
+            }
+        }
+    }
+
+    fn unique_domain_declaration<'syntax>(
+        &self,
+        syntax: &'syntax SyntaxTrees,
+        headers: Option<&RootHeaders>,
+        symbol: symbols::SymbolHandle,
+        span: source_text::SourceSpan,
+    ) -> Option<&'syntax DomainDefinition> {
+        let name = self.symbols.name(symbol);
+        if let Some(headers) = headers.filter(|headers| headers.serves(syntax)) {
+            let mut declarations =
+                headers
+                    .at(span)
+                    .filter_map(|handle| match syntax.root_item(handle) {
+                        Item::Domain(definition)
+                            if definition.name.source_span() == span
+                                && definition.name.as_str(syntax) == name =>
+                        {
+                            Some(definition)
+                        }
+                        _ => None,
+                    });
+            let definition = declarations.next()?;
+            return declarations.next().is_none().then_some(definition);
+        }
+        let mut declarations = syntax.root_items().filter_map(|item| match item {
+            Item::Domain(definition)
+                if definition.name.source_span() == span
+                    && definition.name.as_str(syntax) == name =>
+            {
+                Some(definition)
+            }
+            _ => None,
+        });
+        let definition = declarations.next()?;
+        declarations.next().is_none().then_some(definition)
     }
 
     /*
@@ -134,20 +206,31 @@ impl<'base> ConstantSelection<'base> {
                 reference,
             )
             .unwrap_or_else(symbols::SymbolHandle::invalid);
-        self.reachable_domain_candidates(&[selected])
-            .filter(|symbol| {
-                self.domain_symbol_is_reachable(*symbol, selected, authored, reference)
-            })
-            .any(|symbol| {
+        let mut found = false;
+        self.visit_reachable_domain_candidates(
+            authored,
+            authored.starts_with('|'),
+            &[selected],
+            |symbol| {
+                if !self.domain_symbol_is_reachable(symbol, selected, authored, reference) {
+                    return true;
+                }
                 let Some(span) = self.symbols.symbol_source_span(symbol) else {
-                    return false;
+                    return true;
                 };
-                syntax.root_items().any(|item| {
+                let name = self.symbols.name(symbol);
+                if syntax.root_items().any(|item| {
                     matches!(item, Item::Domain(definition)
-                    if definition.name.source_span() == span
-                        && definition.name.as_str(syntax) == self.symbols.name(symbol))
-                })
-            })
+                        if definition.name.source_span() == span
+                            && definition.name.as_str(syntax) == name)
+                }) {
+                    found = true;
+                    return false;
+                }
+                true
+            },
+        );
+        found
     }
 
     /*
@@ -160,6 +243,7 @@ impl<'base> ConstantSelection<'base> {
     fn pooled_domains<'syntax>(
         &self,
         syntax: &'syntax SyntaxTrees,
+        headers: Option<&RootHeaders>,
         authored: &str,
         reference: source_text::SourceSpan,
         carrier: Option<&str>,
@@ -184,34 +268,38 @@ impl<'base> ConstantSelection<'base> {
                 )
             })
             .unwrap_or_else(symbols::SymbolHandle::invalid);
-        for symbol in self.reachable_domain_candidates(&[selected, relative_selected]) {
-            if !self.domain_symbol_is_reachable(symbol, selected, authored, reference)
-                && !relative.as_ref().is_some_and(|relative| {
-                    self.domain_symbol_is_reachable(symbol, relative_selected, relative, reference)
-                })
-            {
-                continue;
-            }
-            let Some(span) = self.symbols.symbol_source_span(symbol) else {
-                continue;
-            };
-            let mut declarations = syntax.root_items().filter_map(|item| match item {
-                Item::Domain(definition)
-                    if definition.name.source_span() == span
-                        && definition.name.as_str(syntax) == self.symbols.name(symbol) =>
+        let file_alias = authored.starts_with('|')
+            || relative
+                .as_deref()
+                .is_some_and(|relative| relative.starts_with('|'));
+        self.visit_reachable_domain_candidates(
+            authored,
+            file_alias,
+            &[selected, relative_selected],
+            |symbol| {
+                if !self.domain_symbol_is_reachable(symbol, selected, authored, reference)
+                    && !relative.as_ref().is_some_and(|relative| {
+                        self.domain_symbol_is_reachable(
+                            symbol,
+                            relative_selected,
+                            relative,
+                            reference,
+                        )
+                    })
                 {
-                    Some(definition)
+                    return true;
                 }
-                _ => None,
-            });
-            let Some(definition) = declarations.next() else {
-                continue;
-            };
-            if declarations.next().is_some() {
-                continue;
-            }
-            pool.push((symbol, definition));
-        }
+                let Some(span) = self.symbols.symbol_source_span(symbol) else {
+                    return true;
+                };
+                if let Some(definition) =
+                    self.unique_domain_declaration(syntax, headers, symbol, span)
+                {
+                    pool.push((symbol, definition));
+                }
+                true
+            },
+        );
         pool
     }
 
@@ -237,7 +325,7 @@ impl<'base> ConstantSelection<'base> {
         reference: source_text::SourceSpan,
         carrier: Option<&str>,
     ) -> Option<&'syntax DomainDefinition> {
-        let pool = self.pooled_domains(syntax, authored, reference, carrier);
+        let pool = self.pooled_domains(syntax, None, authored, reference, carrier);
         if pool
             .iter()
             .any(|(_, definition)| !definition.type_parameters.is_empty())
@@ -245,9 +333,8 @@ impl<'base> ConstantSelection<'base> {
             return None;
         }
         let (first_symbol, first) = pool.first()?;
-        let first_path = self.symbols.display_path(*first_symbol, "::");
-        if pool.iter().any(|(symbol, _)| {
-            self.symbols.display_path(*symbol, "::") != first_path
+        if pool[1..].iter().any(|(symbol, _)| {
+            !self.symbols.same_display_path(*first_symbol, *symbol)
                 || !self
                     .symbols
                     .same_symbol_source_package(*first_symbol, *symbol)
@@ -273,11 +360,21 @@ impl<'base> ConstantSelection<'base> {
         reference: source_text::SourceSpan,
         carrier: Option<&str>,
     ) -> Option<(symbols::SymbolHandle, &'syntax DomainDefinition)> {
-        let pool = self.pooled_domains(syntax, authored, reference, carrier);
+        self.domain_family_in(syntax, None, authored, reference, carrier)
+    }
+
+    fn domain_family_in<'syntax>(
+        &self,
+        syntax: &'syntax SyntaxTrees,
+        headers: Option<&RootHeaders>,
+        authored: &str,
+        reference: source_text::SourceSpan,
+        carrier: Option<&str>,
+    ) -> Option<(symbols::SymbolHandle, &'syntax DomainDefinition)> {
+        let pool = self.pooled_domains(syntax, headers, authored, reference, carrier);
         let (first_symbol, first) = pool.first()?;
-        let first_path = self.symbols.display_path(*first_symbol, "::");
-        if pool.iter().any(|(symbol, _)| {
-            self.symbols.display_path(*symbol, "::") != first_path
+        if pool[1..].iter().any(|(symbol, _)| {
+            !self.symbols.same_display_path(*first_symbol, *symbol)
                 || !self
                     .symbols
                     .same_symbol_source_package(*first_symbol, *symbol)
@@ -292,12 +389,15 @@ impl<'base> ConstantSelection<'base> {
     pub(in crate::declarations) fn domain_family_on_type<'syntax>(
         &self,
         syntax: &'syntax SyntaxTrees,
+        headers: &RootHeaders,
         name: &Identifier,
         carrier: syntax_trees::types::TypeReferenceHandle,
     ) -> Option<&'syntax DomainDefinition> {
         let authored = name.as_str(syntax);
         let reference = name.source_span();
-        if let Some((_, family)) = self.domain_family(syntax, authored, reference, None) {
+        if let Some((_, family)) =
+            self.domain_family_in(syntax, Some(headers), authored, reference, None)
+        {
             return Some(family);
         }
         if authored.contains("::") {
@@ -312,7 +412,8 @@ impl<'base> ConstantSelection<'base> {
             _ => return None,
         };
         let qualified = format!("{}::{authored}", owner.as_str(syntax));
-        let (symbol, family) = self.domain_family(syntax, &qualified, reference, None)?;
+        let (symbol, family) =
+            self.domain_family_in(syntax, Some(headers), &qualified, reference, None)?;
         self.domain_symbol_is_reachable(
             symbol,
             symbols::SymbolHandle::invalid(),

@@ -371,7 +371,7 @@ impl<'base> ConstantSelection<'base> {
             return None;
         }
         let mut candidates = Vec::new();
-        for symbol in self.symbols.root_domain_children() {
+        for &symbol in self.symbols.root_domain_children_with_leaf(leaf) {
             if self.symbols.name(symbol) != leaf
                 || !self
                     .symbols

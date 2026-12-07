@@ -18,6 +18,8 @@ pub(super) struct RootNameRows {
     pub(super) by_leaf: arena::HandleKeyMap<Arc<str>, Vec<(u32, SymbolHandle)>>,
     /* Root children of kind `Domain`, in root roster order. */
     pub(super) domains: Vec<SymbolHandle>,
+    /* Root children of kind `Domain` bucketed by leaf segment, in root roster order. */
+    pub(super) domains_by_leaf: arena::HandleKeyMap<Arc<str>, Vec<SymbolHandle>>,
 }
 
 impl RootNameRows {
@@ -27,6 +29,7 @@ impl RootNameRows {
             by_name: arena::HandleKeyMap::with_capacity_and_hasher(root_count, Default::default()),
             by_leaf: arena::HandleKeyMap::default(),
             domains: Vec::new(),
+            domains_by_leaf: arena::HandleKeyMap::default(),
         }
     }
 }
@@ -149,10 +152,10 @@ impl ModuleScopeIndex {
     }
 }
 
-pub(super) fn push_str_entry(
-    map: &mut arena::HandleKeyMap<Arc<str>, Vec<(u32, SymbolHandle)>>,
+pub(super) fn push_str_entry<V>(
+    map: &mut arena::HandleKeyMap<Arc<str>, Vec<V>>,
     key: &str,
-    entry: (u32, SymbolHandle),
+    entry: V,
 ) {
     if let Some(entries) = map.get_mut(key) {
         entries.push(entry);
@@ -161,10 +164,10 @@ pub(super) fn push_str_entry(
     }
 }
 
-pub(super) fn push_arc_entry(
-    map: &mut arena::HandleKeyMap<Arc<str>, Vec<(u32, SymbolHandle)>>,
+pub(super) fn push_arc_entry<V>(
+    map: &mut arena::HandleKeyMap<Arc<str>, Vec<V>>,
     key: &Arc<str>,
-    entry: (u32, SymbolHandle),
+    entry: V,
 ) {
     if let Some(entries) = map.get_mut(key.as_ref()) {
         entries.push(entry);

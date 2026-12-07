@@ -271,6 +271,18 @@ impl SymbolTable {
         }
     }
 
+    /// Compare `display_path(symbol, "::")` against `authored` without
+    /// allocating when `symbol` is in the eager path index.
+    pub fn display_path_eq(&self, symbol: SymbolHandle, authored: &str) -> bool {
+        self.indexed_display_path(symbol).as_ref() == authored
+    }
+
+    /// Whether two symbols share the same `"::"`-joined display path.
+    pub fn same_display_path(&self, left: SymbolHandle, right: SymbolHandle) -> bool {
+        left == right
+            || self.indexed_display_path(left).as_ref() == self.indexed_display_path(right).as_ref()
+    }
+
     pub fn display_path(&self, symbol: SymbolHandle, separator: &str) -> String {
         if !symbol.is_valid() || symbol == self.root {
             return String::new();
