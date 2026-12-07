@@ -3579,6 +3579,41 @@ reaches none
 }
 "#,
     );
+    // 5. Descriptor/context array borrows must not exceed their source slot access.
+    assert_accepted(
+        "full-context iretq accepts readable mutable GPR array borrow",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main(gprs: @mutable [u64; 15])
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let frame: [u64; 5] = [4096, 27, 514, 65536, 35];
+    asm { iretq @frame, @gprs }
+}
+"#,
+    );
+    assert_rejected(
+        "full-context iretq rejects forging a readable @gprs borrow from a @write parameter",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main(gprs: @write [u64; 15])
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let frame: [u64; 5] = [4096, 27, 514, 65536, 35];
+    asm { iretq @frame, @gprs }
+}
+"#,
+    );
+    assert_rejected(
+        "fxsave64 rejects forging a @mutable borrow from a shared @[u8; 512] parameter",
+        r#"machine main(buf: @[u8; 512])
+requires align_of(buf) >= 16u64
+reaches none
+{
+    asm clobbers r10 { fxsave64 @mutable buf }
+}
+"#,
+    );
 }
 
 #[test]

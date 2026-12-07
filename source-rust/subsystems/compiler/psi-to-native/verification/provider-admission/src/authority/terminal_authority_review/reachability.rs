@@ -437,14 +437,14 @@ impl<'a> AuthorityGraph<'a> {
 
 fn record_checked_operation(
     operations: &mut BTreeMap<
-        (MachineId, semantic_vocabulary::OperationId),
+        terminal_authority_receipts::CheckedRootSite,
         ReachableCheckedOperation,
     >,
     instruction: ReachableCheckedOperation,
 ) -> Result<(), String> {
     let site = instruction
         .origin
-        .checked_site()
+        .checked_root_site()
         .ok_or_else(|| "checked operation has no machine/operation custody".to_owned())?;
     if let Some(previous) = operations.get(&site) {
         if previous != &instruction {

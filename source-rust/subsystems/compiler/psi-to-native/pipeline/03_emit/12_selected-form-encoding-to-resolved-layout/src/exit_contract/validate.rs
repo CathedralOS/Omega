@@ -184,6 +184,19 @@ pub(super) fn check_ordinary_exit_roster(
             return Err(FunctionRosterMismatch(claimed.machine));
         }
         let (allowed, link_write) = frame_permissions(physical, function_frame)?;
+        let exact_control_privileged_exit = function_frame
+            .is_some_and(|frame| frame.frame_size_bytes == 0 && frame.callee_save_slots.is_empty())
+            && !function.blocks.iter().any(|block| {
+                block
+                    .instructions
+                    .iter()
+                    .any(|origin| matches!(origin.control(), Ok(Control::Return { .. })))
+            })
+            && machine_function.blocks.iter().any(|block| {
+                block.instructions.iter().any(|row| {
+                    row.alternative.encoded.control == MachineEncodedControlEffect::PrivilegedStopV1
+                })
+            });
         let mut modified = BTreeSet::new();
         let mut returns = claimed.returns.iter();
         let mut process_exits = claimed.process_exits.iter();
@@ -231,17 +244,19 @@ pub(super) fn check_ordinary_exit_roster(
                 {
                     return Err(InstructionRosterMismatch(instruction.id));
                 }
-                validate_preservation_writes(
-                    actual,
-                    encoding_row,
-                    &context.callee_saved,
-                    &context.link_units,
-                    &allowed,
-                    link_write,
-                    instruction.id,
-                    &mut modified,
-                    encoded,
-                )?;
+                if !exact_control_privileged_exit {
+                    validate_preservation_writes(
+                        actual,
+                        encoding_row,
+                        &context.callee_saved,
+                        &context.link_units,
+                        &allowed,
+                        link_write,
+                        instruction.id,
+                        &mut modified,
+                        encoded,
+                    )?;
+                }
                 if matches!(
                     control,
                     Control::EliminateEmpty { .. }
@@ -357,16 +372,19 @@ pub(super) fn check_ordinary_exit_roster(
                         encoded,
                     )?;
                 } else {
-                    if actual
-                        .unit_defs
-                        .iter()
-                        .chain(&actual.unit_clobbers)
-                        .any(|unit| context.stack_units.contains(unit))
-                        || transformed_implicit_writes_any(
-                            encoding_row,
-                            &context.stack_units,
-                            encoded,
-                        )
+                    let is_privileged_stop = actual.alternative.encoded.control
+                        == MachineEncodedControlEffect::PrivilegedStopV1;
+                    if !is_privileged_stop
+                        && (actual
+                            .unit_defs
+                            .iter()
+                            .chain(&actual.unit_clobbers)
+                            .any(|unit| context.stack_units.contains(unit))
+                            || transformed_implicit_writes_any(
+                                encoding_row,
+                                &context.stack_units,
+                                encoded,
+                            ))
                     {
                         return Err(NonReturnStackEffect(instruction.id));
                     }

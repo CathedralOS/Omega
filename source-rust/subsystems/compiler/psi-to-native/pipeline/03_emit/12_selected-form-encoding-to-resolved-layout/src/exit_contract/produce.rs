@@ -181,6 +181,20 @@ pub(crate) fn check_exits(
             return Err(FunctionRosterMismatch(function.machine));
         }
 
+        let exact_control_privileged_exit = function_frame
+            .is_some_and(|frame| frame.frame_size_bytes == 0 && frame.callee_save_slots.is_empty())
+            && !function.blocks.iter().any(|block| {
+                block
+                    .instructions
+                    .iter()
+                    .any(|origin| matches!(origin.control(), Ok(Control::Return { .. })))
+            })
+            && machine_function.blocks.iter().any(|block| {
+                block.instructions.iter().any(|row| {
+                    row.alternative.encoded.control == MachineEncodedControlEffect::PrivilegedStopV1
+                })
+            });
+
         let mut returns = Vec::new();
         let mut process_exits = Vec::new();
         let mut crashes = Vec::new();
@@ -228,17 +242,19 @@ pub(crate) fn check_exits(
                 {
                     return Err(InstructionRosterMismatch(instruction.id));
                 }
-                validate_preservation_writes(
-                    machine_instruction,
-                    encoding_row,
-                    &callee_saved,
-                    &link_units,
-                    &allowed_callee_saved,
-                    allow_link_write,
-                    instruction.id,
-                    &mut modified_callee_saved,
-                    encoded,
-                )?;
+                if !exact_control_privileged_exit {
+                    validate_preservation_writes(
+                        machine_instruction,
+                        encoding_row,
+                        &callee_saved,
+                        &link_units,
+                        &allowed_callee_saved,
+                        allow_link_write,
+                        instruction.id,
+                        &mut modified_callee_saved,
+                        encoded,
+                    )?;
+                }
                 if matches!(
                     control,
                     Control::EliminateEmpty { .. }
@@ -351,12 +367,15 @@ pub(crate) fn check_exits(
                         )?;
                         continue;
                     }
-                    if machine_instruction
-                        .unit_defs
-                        .iter()
-                        .chain(&machine_instruction.unit_clobbers)
-                        .any(|unit| stack_units.contains(unit))
-                        || transformed_implicit_writes_any(encoding_row, &stack_units, encoded)
+                    let is_privileged_stop = machine_instruction.alternative.encoded.control
+                        == MachineEncodedControlEffect::PrivilegedStopV1;
+                    if !is_privileged_stop
+                        && (machine_instruction
+                            .unit_defs
+                            .iter()
+                            .chain(&machine_instruction.unit_clobbers)
+                            .any(|unit| stack_units.contains(unit))
+                            || transformed_implicit_writes_any(encoding_row, &stack_units, encoded))
                     {
                         return Err(NonReturnStackEffect(instruction.id));
                     }

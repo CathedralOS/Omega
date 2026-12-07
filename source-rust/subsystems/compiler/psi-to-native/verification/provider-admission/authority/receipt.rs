@@ -81,6 +81,15 @@ pub enum TerminalAuthorityClosureLeafOrigin {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CheckedRootSite {
+    Operation(
+        semantic_vocabulary::MachineId,
+        semantic_vocabulary::OperationId,
+    ),
+    Terminator(semantic_vocabulary::MachineId, semantic_vocabulary::EdgeId),
+}
+
 impl TerminalAuthorityClosureLeafOrigin {
     pub const fn checked_site(
         self,
@@ -94,6 +103,19 @@ impl TerminalAuthorityClosureLeafOrigin {
             | Self::CheckedTerminator { .. } => None,
             Self::CheckedPhysical { machine, operation }
             | Self::CheckedIntrinsic { machine, operation } => Some((machine, operation)),
+        }
+    }
+
+    pub const fn checked_root_site(self) -> Option<CheckedRootSite> {
+        match self {
+            Self::SelectedBoundary | Self::CheckedBoundary { .. } => None,
+            Self::CheckedPhysical { machine, operation }
+            | Self::CheckedIntrinsic { machine, operation } => {
+                Some(CheckedRootSite::Operation(machine, operation))
+            }
+            Self::CheckedTerminator { machine, edge } => {
+                Some(CheckedRootSite::Terminator(machine, edge))
+            }
         }
     }
 
@@ -462,8 +484,8 @@ fn compare_closure_leaves(
     ) {
         return left
             .origin
-            .checked_site()
-            .cmp(&right.origin.checked_site())
+            .checked_root_site()
+            .cmp(&right.origin.checked_root_site())
             .then_with(|| {
                 identities
                     .text(left.subject_identity())
@@ -506,7 +528,7 @@ fn same_closure_leaf_key(
         (
             TerminalAuthorityClosureCustody::ProgramRoot { .. },
             TerminalAuthorityClosureCustody::ProgramRoot { .. },
-        ) => left.origin.checked_site() == right.origin.checked_site(),
+        ) => left.origin.checked_root_site() == right.origin.checked_root_site(),
         (
             TerminalAuthorityClosureCustody::SelectedRequirement {
                 service_schema: left_schema,
@@ -850,6 +872,65 @@ mod physical_leaf_tests {
                 None,
             ),
             Err(TerminalAuthorityClosureReviewBuildError::MechanismOriginMismatch)
+        );
+    }
+
+    #[test]
+    fn distinct_checked_terminator_leaves_order_independently_and_reject_duplicate_edge() {
+        let mut builder = terminal_psi::TerminalIdentityTableBuilder::default();
+        let service = builder.intern("MachineControl");
+        let identities = builder.build();
+        let profile = target::TargetProfile::UefiX64;
+        let machine = semantic_vocabulary::MachineId::new(1).unwrap();
+        let first_edge = semantic_vocabulary::EdgeId::new(1).unwrap();
+        let second_edge = semantic_vocabulary::EdgeId::new(2).unwrap();
+        let leaf = |edge, kind| {
+            let intrinsic =
+                native_intrinsics::CompilerIntrinsicExecutionIdentity::checked_register(
+                    terminal_psi::RegisterOperation::PrivilegeExit(kind),
+                )
+                .expect("privilege exit intrinsic");
+            TerminalAuthorityClosureLeaf::program_root(
+                service,
+                intrinsic.into(),
+                TerminalAuthorityClosureLeafOrigin::CheckedTerminator { machine, edge },
+                None,
+            )
+            .unwrap()
+        };
+        let receipt = |leaves| {
+            TerminalAuthorityClosureReviewReceipt::from_reviewed_leaves(
+                [3; 32],
+                profile.native_target(),
+                build_providers::selections::SelectedProviderPlanFacts::default().identity_digest(),
+                TerminalAuthorityPolicyIdentity::from_parts(1, [5; 32]),
+                None,
+                leaves,
+                &identities,
+            )
+        };
+        let iret_leaf = leaf(
+            first_edge,
+            terminal_psi::PrivilegeExitKind::InterruptReturnFullContext,
+        );
+        let sysret_leaf = leaf(
+            second_edge,
+            terminal_psi::PrivilegeExitKind::SystemReturnFullContext,
+        );
+        let ordered = receipt(vec![iret_leaf.clone(), sysret_leaf.clone()]).unwrap();
+        assert_eq!(
+            ordered,
+            receipt(vec![sysret_leaf, iret_leaf.clone()]).unwrap()
+        );
+        assert_eq!(
+            receipt(vec![
+                iret_leaf,
+                leaf(
+                    first_edge,
+                    terminal_psi::PrivilegeExitKind::SystemReturnFullContext,
+                ),
+            ]),
+            Err(TerminalAuthorityClosureReviewBuildError::DuplicateRequirementLeaf)
         );
     }
 }
