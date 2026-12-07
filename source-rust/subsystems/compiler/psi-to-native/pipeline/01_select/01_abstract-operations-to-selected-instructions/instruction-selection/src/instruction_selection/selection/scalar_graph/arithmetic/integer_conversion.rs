@@ -39,17 +39,24 @@ impl ConversionAliasPlan {
                 let Some(result) = row.result else {
                     continue;
                 };
-                if !matches!(
-                    row.kind,
-                    LegalizedScalarInstructionKind::IntegerWiden { .. }
-                        | LegalizedScalarInstructionKind::IntegerExactCast { .. }
-                ) {
-                    continue;
-                }
-                if super::conversion_policy::normalization(&row.kind, result.scalar_type)
-                    != Some(selected_instructions::SelectedInstructionKind::CopyI64)
-                {
-                    continue;
+                let is_subslice_length = matches!(
+                    &row.kind,
+                    LegalizedScalarInstructionKind::ByteSequenceLength { source, .. }
+                        if source.path.is_empty()
+                );
+                if !is_subslice_length {
+                    if !matches!(
+                        row.kind,
+                        LegalizedScalarInstructionKind::IntegerWiden { .. }
+                            | LegalizedScalarInstructionKind::IntegerExactCast { .. }
+                    ) {
+                        continue;
+                    }
+                    if super::conversion_policy::normalization(&row.kind, result.scalar_type)
+                        != Some(selected_instructions::SelectedInstructionKind::CopyI64)
+                    {
+                        continue;
+                    }
                 }
                 candidates.push(result.value);
             }
@@ -317,5 +324,116 @@ mod tests {
         let plan = ConversionAliasPlan::analyze(&function, &[], &required);
         assert!(plan.can_alias(v_aliased));
         assert!(!plan.can_alias(v_returned));
+    }
+
+    #[test]
+    fn conversion_alias_plan_allows_subslice_byte_sequence_length_for_reads() {
+        use legalized_operations::{
+            LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
+            LegalizedScalarInstructionKind as Kind, LegalizedScalarReturn,
+            LegalizedScalarReturnValue, LegalizedScalarTerminator, LegalizedValueDefinition,
+        };
+        use operation_evidence::provenance::{EffectLink, ValueDefinitionSite};
+        use semantic_vocabulary::{
+            BlockId, ClosedIntegerType, ClosedScalarType, EdgeId, IntegerSign, MachineId,
+            ObligationId, OperationId, PlaceId, ValueId,
+        };
+        use terminal_psi::{StructuralAccess, StructuralArgument};
+
+        let u8_ty = ClosedIntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+        let u64_ty = ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let b1 = BlockId::new(1).unwrap();
+        let place = PlaceId::new(1).unwrap();
+        let v_len = ValueId::new(1).unwrap();
+        let v_idx = ValueId::new(2).unwrap();
+        let v_byte = ValueId::new(3).unwrap();
+        let effect = EffectLink {
+            input: 0,
+            output: 0,
+        };
+        let function = LegalizedScalarFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan: calling_conventions::evaluate_call_plan(
+                calling_conventions::CallingPolicy::native_for_target(
+                    target::NativeTarget::macos_arm64(),
+                ),
+                &calling_conventions::CallSignature {
+                    parameters: Vec::new(),
+                    result: None,
+                },
+            )
+            .unwrap(),
+            parameters: Vec::new(),
+            entry_block: b1,
+            structural: None,
+            blocks: vec![LegalizedScalarBlock {
+                id: b1,
+                parameters: Vec::new(),
+                structural_parameters: Default::default(),
+                instructions: vec![
+                    LegalizedScalarInstruction {
+                        operation: OperationId::new(1).unwrap(),
+                        result: Some(LegalizedValueDefinition {
+                            value: v_len,
+                            definition_site: ValueDefinitionSite::Node { block: b1, node: 0 },
+                            scalar_type: ClosedScalarType::Integer(u64_ty),
+                        }),
+                        kind: Kind::ByteSequenceLength {
+                            source: StructuralArgument {
+                                place,
+                                path: Vec::new(),
+                                access: StructuralAccess::SharedBorrow,
+                            },
+                            indices: Vec::new(),
+                            length_byte_offset: 8,
+                        },
+                        work: Vec::new(),
+                        effect,
+                        ownership: Vec::new(),
+                    },
+                    LegalizedScalarInstruction {
+                        operation: OperationId::new(2).unwrap(),
+                        result: Some(LegalizedValueDefinition {
+                            value: v_byte,
+                            definition_site: ValueDefinitionSite::Node { block: b1, node: 1 },
+                            scalar_type: ClosedScalarType::Integer(u8_ty),
+                        }),
+                        kind: Kind::ByteSequenceRead {
+                            source: StructuralArgument {
+                                place,
+                                path: Vec::new(),
+                                access: StructuralAccess::SharedBorrow,
+                            },
+                            indices: Vec::new(),
+                            index: v_idx,
+                            length: v_len,
+                            obligation: ObligationId::new(1).unwrap(),
+                            accepted_fact:
+                                optimization_core::AcceptedObligationFactIdentity::from_bytes(
+                                    [1; 32],
+                                ),
+                        },
+                        work: Vec::new(),
+                        effect,
+                        ownership: Vec::new(),
+                    },
+                ],
+                terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                    edge: EdgeId::new(1).unwrap(),
+                    effect,
+                    value: LegalizedScalarReturnValue::Unit,
+                    ownership: Vec::new(),
+                    work: Vec::new(),
+                }),
+            }],
+        };
+        let required = crate::instruction_selection::selection::value_transport::required_values(
+            &function,
+            &[],
+        );
+        let plan = ConversionAliasPlan::analyze(&function, &[], &required);
+        assert!(plan.can_alias(v_len));
     }
 }

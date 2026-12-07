@@ -239,10 +239,11 @@ pub(crate) fn select_function(
                 .collect()
         })
         .unwrap_or_default();
+    let publication = input.plan().publication.function(source.machine);
     let mut builder = Builder {
         environment,
         backings,
-        publication: input.plan().publication.function(source.machine),
+        publication,
         installations: input.installations(),
         scaled_loads: input.scaled_loads,
         remainder_masks: if input.remainder_mask {
@@ -267,10 +268,12 @@ pub(crate) fn select_function(
             Vec::new()
         },
         pending_provenance: SelectedInstructionProvenance::default(),
-        required_values: crate::instruction_selection::selection::value_transport::required_values(
-            source,
-            &assembly_values,
-        ),
+        required_values:
+            crate::instruction_selection::selection::value_transport::required_values_with_publication(
+                source,
+                &assembly_values,
+                publication,
+            ),
         class,
         constraints,
         catalog,
@@ -349,6 +352,7 @@ pub(crate) fn select_function(
         &branch_suffix_starts,
         &assembly_values,
         &builder.required_values,
+        publication,
     );
     structural::entry(function, source, hardware_entry, environment, &mut builder)?;
     if let Some(hardware_entry) = hardware_entry {
@@ -751,6 +755,7 @@ pub(crate) fn select_function(
                 open.start,
                 operation,
                 environment,
+                &immediate_constants,
                 &mut builder,
             )? {
                 continue;
@@ -890,7 +895,12 @@ pub(crate) fn select_function(
                     }
                     LegalizedScalarInstructionKind::ByteSequenceRead { .. }
                     | LegalizedScalarInstructionKind::ByteSequenceLength { .. } => {
-                        structural::byte_observation(source, &mut builder, operation)?
+                        structural::byte_observation(
+                            source,
+                            &mut builder,
+                            operation,
+                            &immediate_constants,
+                        )?
                     }
                     LegalizedScalarInstructionKind::ByteSequencePredicate { .. } => {
                         structural::byte_predicate(source, &mut builder, operation)?

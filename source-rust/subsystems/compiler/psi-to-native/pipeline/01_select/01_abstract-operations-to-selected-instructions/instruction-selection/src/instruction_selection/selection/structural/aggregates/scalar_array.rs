@@ -285,6 +285,14 @@ mod tests {
                 NativeTarget::host(),
             )
             .unwrap();
+            let required =
+                crate::instruction_selection::selection::value_transport::required_values_with_publication(
+                    &function,
+                    &[],
+                    builder.publication,
+                );
+            assert_eq!(required.contains(&v0), !pooled);
+            assert_eq!(required.contains(&v1), !pooled);
             let (decl, inputs) = function.native_layout_inputs();
             let source = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
             establish(&source, &row, builder).unwrap();

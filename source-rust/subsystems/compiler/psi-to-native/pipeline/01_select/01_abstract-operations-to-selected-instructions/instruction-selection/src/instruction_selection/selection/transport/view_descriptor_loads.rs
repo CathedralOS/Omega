@@ -138,7 +138,8 @@ pub(crate) fn cleanup(function: &mut SelectedFunction) {
     }
 
     // 3. Delete dead pure view-descriptor `Load64`s (offset 0 or 8) and any
-    //    `CopyI64` whose sole consumer was a deleted view-descriptor load.
+    //    dead pure `CopyI64` (such as unused subslice length copies or copies
+    //    freed when a view-descriptor load is deleted).
     let max_inst_id = function
         .blocks
         .iter()
@@ -148,8 +149,6 @@ pub(crate) fn cleanup(function: &mut SelectedFunction) {
         .unwrap_or(0);
     let mut deleted = vec![false; max_inst_id];
     let mut any_deleted = false;
-    let mut freed_by_view_load = vec![false; vreg_count];
-    let mut freed_touched: Vec<usize> = Vec::new();
 
     for block in &function.blocks {
         for inst in block.instructions.iter().rev() {
@@ -175,11 +174,7 @@ pub(crate) fn cleanup(function: &mut SelectedFunction) {
                     offset,
                 ),
                 SelectedInstructionKind::CopyI64 => {
-                    freed_by_view_load
-                        .get(def_reg.0 as usize)
-                        .copied()
-                        .unwrap_or(false)
-                        && inst_accesses.of(inst.id).is_empty()
+                    inst_accesses.of(inst.id).is_empty()
                         && inst.provenance.work.is_empty()
                         && inst.provenance.obligations.is_empty()
                         && inst.provenance.edges.is_empty()
@@ -191,21 +186,10 @@ pub(crate) fn cleanup(function: &mut SelectedFunction) {
                 any_deleted = true;
                 for op in &inst.operands {
                     if op.access == RegisterOperandAccess::Use {
-                        let reg = op.virtual_register;
-                        usage.decrement_use(reg);
-                        let reg_idx = reg.0 as usize;
-                        if usage.uses_of(reg) == 0 && reg_idx < freed_by_view_load.len() {
-                            if !freed_by_view_load[reg_idx] {
-                                freed_touched.push(reg_idx);
-                            }
-                            freed_by_view_load[reg_idx] = true;
-                        }
+                        usage.decrement_use(op.virtual_register);
                     }
                 }
             }
-        }
-        for idx in freed_touched.drain(..) {
-            freed_by_view_load[idx] = false;
         }
     }
 
