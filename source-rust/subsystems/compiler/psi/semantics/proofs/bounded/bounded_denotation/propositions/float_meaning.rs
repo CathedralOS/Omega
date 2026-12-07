@@ -1,0 +1,1371 @@
+use std::collections::{BTreeMap, VecDeque};
+
+use mathematical_kernel::arithmetic::bin_int_literal;
+use mathematical_kernel::arithmetic::bin_pos_literal;
+use numerics::float_projection::FloatProjectionContractIdentity;
+use numerics::float_semantics::{
+    FloatFormat, FloatMeaning, FloatSemanticContractIdentity, FloatSemanticName,
+    FloatSemanticOperand, FloatSemanticOperation, FloatSemanticResult, FloatSemanticValueKind,
+};
+use semantic_vocabulary::{
+    ClauseIdentity, FloatMeaningClauseOperand, FloatMeaningClauseValue, IeeeFloatFormat,
+    IeeeFloatValue, IntegerMathLiteral, IntegerValue, Proposition, ScalarTerm,
+};
+
+use super::equality::Equation;
+use super::*;
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum RawOperand {
+    Format(IeeeFloatFormat),
+    Meaning(usize),
+    Integer(ScalarTerm),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum RawValue {
+    Literal(IeeeFloatValue),
+    Projection(ScalarTerm, FloatProjectionContractIdentity),
+    Application {
+        contract: FloatSemanticContractIdentity,
+        format: IeeeFloatFormat,
+        operands: Vec<RawOperand>,
+    },
+}
+
+impl RawValue {
+    fn format(&self) -> IeeeFloatFormat {
+        match self {
+            Self::Literal(v) => v.format(),
+            Self::Projection(source, _) => source
+                .scalar_type()
+                .as_ieee_float()
+                .expect("validated float projection"),
+            Self::Application { format, .. } => *format,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct CanonAppKey {
+    contract: FloatSemanticContractIdentity,
+    format: IeeeFloatFormat,
+    operands: Vec<RawOperand>,
+}
+
+#[derive(Debug, Clone)]
+enum MergeReason {
+    Premise {
+        index: usize,
+    },
+    LiteralProjection,
+    Congruence,
+    MultiplyThenAdd,
+    WidenNarrowRoundtrip {
+        source: usize,
+    },
+    ClosedEval {
+        meaning_literals: Vec<usize>,
+        result: IeeeFloatValue,
+    },
+}
+
+#[derive(Debug, Clone)]
+struct ProofEdge {
+    left: usize,
+    right: usize,
+    reason: MergeReason,
+}
+
+/// Proof-producing congruence closure for `ProofRule::FloatMeaningNormalization`.
+///
+/// Mirrors the exact normalization rules checked by
+/// `check_float_meaning_normalization`, while retaining every raw node's exact
+/// kernel `TermHandle` and an acyclic timestamped proof forest so every merged
+/// pair extracts a checked `mathematical-kernel` identity term with zero
+/// `rule_instance` or `CoreLaw` assumptions.
+struct FloatMeaningEGraph {
+    values: Vec<RawValue>,
+    terms: Vec<TermHandle>,
+    raw_index: BTreeMap<RawValue, usize>,
+    parents: Vec<usize>,
+    sizes: Vec<usize>,
+    users: Vec<Vec<usize>>,
+    literals: Vec<Option<(IeeeFloatValue, usize)>>,
+    represented: Vec<bool>,
+    keys: BTreeMap<CanonAppKey, usize>,
+    active_keys: Vec<Option<CanonAppKey>>,
+    pending: VecDeque<usize>,
+    queued: Vec<bool>,
+    proof_edges: Vec<ProofEdge>,
+    adj: Vec<Vec<(usize, usize)>>,
+    edge_proofs: Vec<Option<TermHandle>>,
+    convert: FloatSemanticContractIdentity,
+    multiply_then_add: FloatSemanticContractIdentity,
+    multiply: FloatSemanticContractIdentity,
+    add: FloatSemanticContractIdentity,
+}
+
+impl FloatMeaningEGraph {
+    fn new() -> Result<Self, BoundedDenotationError> {
+        use FloatSemanticValueKind::{Format, Meaning};
+        let lookup = |name: &str, params: &[FloatSemanticValueKind]| {
+            FloatSemanticOperation::from_source_identity("FloatSemantics", name, params, Meaning)
+                .map(|op| op.contract_identity())
+                .ok_or(BoundedDenotationError::Unsupported(
+                    "missing float semantic catalog operation",
+                ))
+        };
+        Ok(Self {
+            values: Vec::new(),
+            terms: Vec::new(),
+            raw_index: BTreeMap::new(),
+            parents: Vec::new(),
+            sizes: Vec::new(),
+            users: Vec::new(),
+            literals: Vec::new(),
+            represented: Vec::new(),
+            keys: BTreeMap::new(),
+            active_keys: Vec::new(),
+            pending: VecDeque::new(),
+            queued: Vec::new(),
+            proof_edges: Vec::new(),
+            adj: Vec::new(),
+            edge_proofs: Vec::new(),
+            convert: lookup("convert", &[Format, Meaning])?,
+            multiply_then_add: lookup("multiply_then_add", &[Format, Meaning, Meaning, Meaning])?,
+            multiply: lookup("multiply", &[Format, Meaning, Meaning])?,
+            add: lookup("add", &[Format, Meaning, Meaning])?,
+        })
+    }
+
+    fn root(&mut self, value: usize) -> usize {
+        let mut root = value;
+        while self.parents[root] != root {
+            root = self.parents[root];
+        }
+        let mut next = value;
+        while self.parents[next] != root {
+            let prev = self.parents[next];
+            self.parents[next] = root;
+            next = prev;
+        }
+        root
+    }
+
+    fn queue(&mut self, value: usize) {
+        if !self.queued[value] {
+            self.pending.push_back(value);
+            self.queued[value] = true;
+        }
+    }
+
+    fn join(&mut self, a: usize, b: usize, reason: MergeReason) {
+        let mut left = self.root(a);
+        let mut right = self.root(b);
+        if left == right {
+            return;
+        }
+        let edge_idx = self.proof_edges.len();
+        self.proof_edges.push(ProofEdge {
+            left: a,
+            right: b,
+            reason,
+        });
+        self.edge_proofs.push(None);
+        self.adj[a].push((b, edge_idx));
+        self.adj[b].push((a, edge_idx));
+
+        if self.sizes[left] < self.sizes[right] {
+            std::mem::swap(&mut left, &mut right);
+        }
+        self.parents[right] = left;
+        self.sizes[left] += self.sizes[right];
+
+        let gains_literal = self.literals[left].is_none() && self.literals[right].is_some();
+        let gains_representation = !self.represented[left] && self.represented[right];
+        if gains_literal {
+            self.literals[left] = self.literals[right];
+        }
+        self.represented[left] |= self.represented[right];
+        if gains_literal || gains_representation {
+            for idx in 0..self.users[left].len() {
+                let user = self.users[left][idx];
+                self.queue(user);
+            }
+        }
+        let users = std::mem::take(&mut self.users[right]);
+        for user in users {
+            self.queue(user);
+            self.users[left].push(user);
+        }
+    }
+
+    fn canonical_app_key(
+        &mut self,
+        contract: FloatSemanticContractIdentity,
+        format: IeeeFloatFormat,
+        operands: &[RawOperand],
+    ) -> CanonAppKey {
+        CanonAppKey {
+            contract,
+            format,
+            operands: operands
+                .iter()
+                .map(|op| match op {
+                    RawOperand::Format(f) => RawOperand::Format(*f),
+                    RawOperand::Meaning(id) => RawOperand::Meaning(self.root(*id)),
+                    RawOperand::Integer(s) => RawOperand::Integer(s.clone()),
+                })
+                .collect(),
+        }
+    }
+
+    fn intern(
+        &mut self,
+        denotation: &mut Denotation,
+        value: RawValue,
+    ) -> Result<usize, BoundedDenotationError> {
+        if let Some(&existing) = self.raw_index.get(&value) {
+            return Ok(existing);
+        }
+        let term = match &value {
+            RawValue::Literal(v) => denotation.ieee_literal_meaning_term(*v)?,
+            RawValue::Projection(source, _) => denotation.projected_float(source)?,
+            RawValue::Application {
+                contract,
+                format,
+                operands,
+            } => {
+                let mut meaning_arg_formats = Vec::with_capacity(operands.len());
+                let mut arg_terms = Vec::with_capacity(operands.len());
+                for operand in operands {
+                    match operand {
+                        RawOperand::Format(_) => {}
+                        RawOperand::Meaning(id) => {
+                            meaning_arg_formats.push(self.values[*id].format());
+                            arg_terms.push(self.terms[*id]);
+                        }
+                        RawOperand::Integer(source) => {
+                            arg_terms.push(denotation.fixed_scalar_term(source)?);
+                        }
+                    }
+                }
+                denotation
+                    .denote_float_meaning_application(
+                        *contract,
+                        *format,
+                        &meaning_arg_formats,
+                        &arg_terms,
+                    )?
+                    .ok_or(BoundedDenotationError::Unsupported(
+                        "float meaning application denotation",
+                    ))?
+            }
+        };
+
+        let id = self.values.len();
+        self.parents.push(id);
+        self.sizes.push(1);
+        self.users.push(Vec::new());
+        self.queued.push(false);
+        self.active_keys.push(None);
+        self.adj.push(Vec::new());
+        self.literals.push(match &value {
+            RawValue::Literal(v) => Some((*v, id)),
+            _ => None,
+        });
+        self.represented.push(matches!(
+            &value,
+            RawValue::Projection(..) | RawValue::Literal(_)
+        ));
+        self.terms.push(term);
+        self.raw_index.insert(value.clone(), id);
+        self.values.push(value);
+
+        match self.values[id].clone() {
+            RawValue::Application { operands, .. } => {
+                for operand in operands {
+                    if let RawOperand::Meaning(src) = operand {
+                        let r = self.root(src);
+                        self.users[r].push(id);
+                    }
+                }
+                self.queue(id);
+            }
+            RawValue::Projection(ScalarTerm::IeeeFloatLiteral(raw), _) => {
+                let canon = canonical_literal(raw);
+                let lit_id = self.intern(denotation, RawValue::Literal(canon))?;
+                self.join(id, lit_id, MergeReason::LiteralProjection);
+            }
+            RawValue::Projection(..) | RawValue::Literal(_) => {}
+        }
+        Ok(id)
+    }
+
+    fn import_clause(
+        &mut self,
+        denotation: &mut Denotation,
+        clause: &ClauseIdentity,
+    ) -> Result<(usize, usize), BoundedDenotationError> {
+        let mut nodes = Vec::with_capacity(clause.values.len());
+        for row in clause.float_meaning_rows() {
+            let value = match row {
+                FloatMeaningClauseValue::Projection { source, contract } => {
+                    RawValue::Projection(source.clone(), *contract)
+                }
+                FloatMeaningClauseValue::Application {
+                    contract,
+                    format,
+                    operands,
+                } => RawValue::Application {
+                    contract: *contract,
+                    format: *format,
+                    operands: operands
+                        .iter()
+                        .map(|op| match op {
+                            FloatMeaningClauseOperand::Format(f) => RawOperand::Format(*f),
+                            FloatMeaningClauseOperand::Meaning(slot) => {
+                                RawOperand::Meaning(nodes[slot.0 as usize])
+                            }
+                            FloatMeaningClauseOperand::Integer(source) => {
+                                RawOperand::Integer(source.clone())
+                            }
+                        })
+                        .collect(),
+                },
+            };
+            nodes.push(self.intern(denotation, value)?);
+        }
+        Ok((nodes[clause.left as usize], nodes[clause.right as usize]))
+    }
+
+    fn finish(&mut self, denotation: &mut Denotation) -> Result<(), BoundedDenotationError> {
+        while let Some(id) = self.pending.pop_front() {
+            self.queued[id] = false;
+            let RawValue::Application {
+                contract,
+                format,
+                operands,
+            } = self.values[id].clone()
+            else {
+                continue;
+            };
+            let key = self.canonical_app_key(contract, format, &operands);
+            if let Some(old) = self.active_keys[id].replace(key.clone())
+                && self.keys.get(&old) == Some(&id)
+            {
+                self.keys.remove(&old);
+            }
+            if let Some(&other) = self.keys.get(&key) {
+                if other != id {
+                    self.join(id, other, MergeReason::Congruence);
+                }
+            } else {
+                self.keys.insert(key, id);
+            }
+
+            if contract == self.multiply_then_add
+                && let [
+                    RawOperand::Format(target),
+                    RawOperand::Meaning(left),
+                    RawOperand::Meaning(right),
+                    RawOperand::Meaning(addend),
+                ] = operands.as_slice()
+            {
+                let product = self.intern(
+                    denotation,
+                    RawValue::Application {
+                        contract: self.multiply,
+                        format: *target,
+                        operands: vec![
+                            RawOperand::Format(*target),
+                            RawOperand::Meaning(*left),
+                            RawOperand::Meaning(*right),
+                        ],
+                    },
+                )?;
+                let sum = self.intern(
+                    denotation,
+                    RawValue::Application {
+                        contract: self.add,
+                        format: *target,
+                        operands: vec![
+                            RawOperand::Format(*target),
+                            RawOperand::Meaning(product),
+                            RawOperand::Meaning(*addend),
+                        ],
+                    },
+                )?;
+                self.join(id, sum, MergeReason::MultiplyThenAdd);
+            }
+
+            if contract == self.convert
+                && let [RawOperand::Format(target), RawOperand::Meaning(source)] =
+                    operands.as_slice()
+            {
+                let source_format = self.values[*source].format();
+                let source_root = self.root(*source);
+                if source_format.can_exactly_widen_to(*target) && self.represented[source_root] {
+                    let inverse = self.intern(
+                        denotation,
+                        RawValue::Application {
+                            contract,
+                            format: source_format,
+                            operands: vec![
+                                RawOperand::Format(source_format),
+                                RawOperand::Meaning(id),
+                            ],
+                        },
+                    )?;
+                    self.join(
+                        inverse,
+                        *source,
+                        MergeReason::WidenNarrowRoundtrip { source: *source },
+                    );
+                }
+            }
+
+            let mut arguments = Vec::with_capacity(operands.len());
+            let mut meaning_literals = Vec::new();
+            let mut closed = true;
+            for operand in &operands {
+                match operand {
+                    RawOperand::Format(f) => {
+                        arguments.push(FloatSemanticOperand::Format(format_record(*f)));
+                    }
+                    RawOperand::Meaning(src) => {
+                        let r = self.root(*src);
+                        let Some((lit_val, lit_node)) = self.literals[r] else {
+                            closed = false;
+                            break;
+                        };
+                        arguments.push(FloatSemanticOperand::Meaning(meaning(lit_val)));
+                        meaning_literals.push(lit_node);
+                    }
+                    RawOperand::Integer(source) => {
+                        let Some((_, value)) = source.integer_value() else {
+                            closed = false;
+                            break;
+                        };
+                        arguments.push(FloatSemanticOperand::Integer(crate::big_integer_literal(
+                            IntegerMathLiteral::from_integer_value(value),
+                        )));
+                    }
+                }
+            }
+            if closed
+                && let Some(operation) = FloatSemanticOperation::for_contract_identity(&contract)
+                && let Ok(discharged) = operation.kernel_discharge(&arguments, 4096)
+                && let FloatSemanticResult::Meaning(res) = discharged.result
+            {
+                let lit_val = encode(format, &res);
+                let lit_id = self.intern(denotation, RawValue::Literal(lit_val))?;
+                self.join(
+                    id,
+                    lit_id,
+                    MergeReason::ClosedEval {
+                        meaning_literals,
+                        result: lit_val,
+                    },
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn find_path(
+        &self,
+        from: usize,
+        to: usize,
+        max_time: usize,
+    ) -> Option<Vec<(usize, usize, usize)>> {
+        if from == to {
+            return Some(Vec::new());
+        }
+        let mut parent: Vec<Option<(usize, usize)>> = vec![None; self.values.len()];
+        let mut queue = VecDeque::new();
+        parent[from] = Some((from, usize::MAX));
+        queue.push_back(from);
+        while let Some(u) = queue.pop_front() {
+            for &(v, edge_idx) in &self.adj[u] {
+                if edge_idx >= max_time || parent[v].is_some() {
+                    continue;
+                }
+                parent[v] = Some((u, edge_idx));
+                if v == to {
+                    let mut steps = Vec::new();
+                    let mut cur = to;
+                    while cur != from {
+                        let (prev, e) = parent[cur].unwrap();
+                        steps.push((prev, cur, e));
+                        cur = prev;
+                    }
+                    steps.reverse();
+                    return Some(steps);
+                }
+                queue.push_back(v);
+            }
+        }
+        None
+    }
+
+    fn prove_equality(
+        &mut self,
+        denotation: &mut Denotation,
+        from: usize,
+        to: usize,
+        max_time: usize,
+        premise_evs: &[TermHandle],
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let format = self.values[from].format();
+        let carrier = denotation.meaning_carrier(format)?;
+        if from == to {
+            return Ok(denotation.refl(carrier, self.terms[from]));
+        }
+        let path =
+            self.find_path(from, to, max_time)
+                .ok_or(BoundedDenotationError::Unsupported(
+                    "float meaning normalization proof path",
+                ))?;
+        let mut equations = Vec::with_capacity(path.len());
+        for (u, v, edge_idx) in path {
+            let ev = self.elaborate_edge(denotation, edge_idx, premise_evs)?;
+            let edge = &self.proof_edges[edge_idx];
+            let directed = if u == edge.left && v == edge.right {
+                ev
+            } else {
+                denotation.symmetry(carrier, self.terms[edge.left], self.terms[edge.right], ev)
+            };
+            equations.push(Equation {
+                carrier,
+                from: self.terms[u],
+                to: self.terms[v],
+                evidence: directed,
+            });
+        }
+        Ok(denotation.join_identity_path_balanced(&equations).evidence)
+    }
+
+    fn elaborate_edge(
+        &mut self,
+        denotation: &mut Denotation,
+        edge_idx: usize,
+        premise_evs: &[TermHandle],
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        if let Some(cached) = self.edge_proofs[edge_idx] {
+            return Ok(cached);
+        }
+        let edge = self.proof_edges[edge_idx].clone();
+        let format = self.values[edge.left].format();
+        let carrier = denotation.meaning_carrier(format)?;
+        let evidence = match edge.reason {
+            MergeReason::Premise { index } => premise_evs[index],
+            MergeReason::LiteralProjection => denotation.refl(carrier, self.terms[edge.right]),
+            MergeReason::MultiplyThenAdd => denotation.refl(carrier, self.terms[edge.left]),
+            MergeReason::WidenNarrowRoundtrip { source } => {
+                let (_, _, _, _, law) = denotation.ensure_ieee_narrow_widen_law()?;
+                let theorem = denotation.constant(law.ieee_narrow_widen_32);
+                denotation.app(theorem, self.terms[source])
+            }
+            MergeReason::Congruence => {
+                let (
+                    RawValue::Application {
+                        contract,
+                        format,
+                        operands: left_ops,
+                    },
+                    RawValue::Application {
+                        operands: right_ops,
+                        ..
+                    },
+                ) = (
+                    self.values[edge.left].clone(),
+                    self.values[edge.right].clone(),
+                )
+                else {
+                    return Err(BoundedDenotationError::Unsupported(
+                        "congruence between non-applications",
+                    ));
+                };
+                let mut meaning_arg_formats = Vec::new();
+                let mut left_arg_terms = Vec::new();
+                let mut right_arg_terms = Vec::new();
+                let mut arg_eqs = Vec::new();
+                for (l_op, r_op) in left_ops.iter().zip(&right_ops) {
+                    match (l_op, r_op) {
+                        (RawOperand::Format(_), RawOperand::Format(_)) => {}
+                        (RawOperand::Meaning(u), RawOperand::Meaning(v)) => {
+                            let arg_fmt = self.values[*u].format();
+                            meaning_arg_formats.push(arg_fmt);
+                            left_arg_terms.push(self.terms[*u]);
+                            right_arg_terms.push(self.terms[*v]);
+                            let eq = if u == v {
+                                None
+                            } else {
+                                Some((
+                                    arg_fmt,
+                                    self.prove_equality(denotation, *u, *v, edge_idx, premise_evs)?,
+                                ))
+                            };
+                            arg_eqs.push(eq);
+                        }
+                        (RawOperand::Integer(s), RawOperand::Integer(_)) => {
+                            let t = denotation.fixed_scalar_term(s)?;
+                            left_arg_terms.push(t);
+                            right_arg_terms.push(t);
+                            arg_eqs.push(None);
+                        }
+                        _ => {
+                            return Err(BoundedDenotationError::Unsupported(
+                                "mismatched float application congruence operands",
+                            ));
+                        }
+                    }
+                }
+                let (_, proof) = denotation.congruence_float_meaning_app(
+                    contract,
+                    format,
+                    &meaning_arg_formats,
+                    &left_arg_terms,
+                    &right_arg_terms,
+                    &arg_eqs,
+                )?;
+                proof
+            }
+            MergeReason::ClosedEval {
+                meaning_literals,
+                result,
+            } => {
+                let RawValue::Application {
+                    contract,
+                    format,
+                    operands,
+                } = self.values[edge.left].clone()
+                else {
+                    return Err(BoundedDenotationError::Unsupported(
+                        "closed eval on non-application",
+                    ));
+                };
+                let mut meaning_arg_formats = Vec::new();
+                let mut left_arg_terms = Vec::new();
+                let mut lit_arg_terms = Vec::new();
+                let mut arg_eqs = Vec::new();
+                let mut lit_values = Vec::with_capacity(meaning_literals.len());
+                let mut int_operands = Vec::new();
+                let mut lit_cursor = 0usize;
+                for operand in &operands {
+                    match operand {
+                        RawOperand::Format(_) => {}
+                        RawOperand::Meaning(u) => {
+                            let lit_node = meaning_literals[lit_cursor];
+                            lit_cursor += 1;
+                            let RawValue::Literal(v) = self.values[lit_node] else {
+                                return Err(BoundedDenotationError::Unsupported(
+                                    "closed eval non-literal representative",
+                                ));
+                            };
+                            lit_values.push(v);
+                            let arg_fmt = self.values[*u].format();
+                            meaning_arg_formats.push(arg_fmt);
+                            left_arg_terms.push(self.terms[*u]);
+                            lit_arg_terms.push(self.terms[lit_node]);
+                            let eq = if *u == lit_node {
+                                None
+                            } else {
+                                Some((
+                                    arg_fmt,
+                                    self.prove_equality(
+                                        denotation,
+                                        *u,
+                                        lit_node,
+                                        edge_idx,
+                                        premise_evs,
+                                    )?,
+                                ))
+                            };
+                            arg_eqs.push(eq);
+                        }
+                        RawOperand::Integer(source) => {
+                            let t = denotation.fixed_scalar_term(source)?;
+                            left_arg_terms.push(t);
+                            lit_arg_terms.push(t);
+                            arg_eqs.push(None);
+                            int_operands.push((source.clone(), t));
+                        }
+                    }
+                }
+                let (closed_app_term, cong_proof) = denotation.congruence_float_meaning_app(
+                    contract,
+                    format,
+                    &meaning_arg_formats,
+                    &left_arg_terms,
+                    &lit_arg_terms,
+                    &arg_eqs,
+                )?;
+                let eval_proof = denotation.prove_closed_float_app(
+                    contract,
+                    format,
+                    &lit_values,
+                    &int_operands,
+                    result,
+                    closed_app_term,
+                    self.terms[edge.right],
+                )?;
+                if denotation
+                    .arena
+                    .structurally_equal(self.terms[edge.left], closed_app_term)
+                {
+                    eval_proof
+                } else {
+                    denotation.transitivity(
+                        carrier,
+                        self.terms[edge.left],
+                        closed_app_term,
+                        self.terms[edge.right],
+                        cong_proof,
+                        eval_proof,
+                    )
+                }
+            }
+        };
+        self.edge_proofs[edge_idx] = Some(evidence);
+        Ok(evidence)
+    }
+}
+
+impl Denotation {
+    /// Proves any validated `ProofRule::FloatMeaningNormalization` conclusion
+    /// from its checked premises directly inside the mathematical kernel.
+    pub(super) fn float_meaning_normalization_evidence(
+        &mut self,
+        conclusion: &Proposition,
+        premises: &[ProofNode],
+        premise_evs: &[TermHandle],
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let Proposition::DeclarationIdentity(goal_clause) = conclusion else {
+            return Err(BoundedDenotationError::Unsupported(
+                "float meaning normalization requires a declaration identity",
+            ));
+        };
+        let goal_term = self.denote(conclusion)?;
+        let mut identities = Vec::with_capacity(premises.len());
+        for (premise, &ev) in premises.iter().zip(premise_evs) {
+            identities.push((self.denote(&premise.conclusion)?, ev));
+        }
+        if let Some(chain) = self.identity_chain_evidence(goal_term, &identities) {
+            return Ok(chain);
+        }
+
+        let mut egraph = FloatMeaningEGraph::new()?;
+        let (goal_left, goal_right) = egraph.import_clause(self, goal_clause)?;
+        for (index, premise) in premises.iter().enumerate() {
+            let Proposition::DeclarationIdentity(clause) = &premise.conclusion else {
+                return Err(BoundedDenotationError::Unsupported(
+                    "float meaning normalization premise requires a declaration identity",
+                ));
+            };
+            let (p_left, p_right) = egraph.import_clause(self, clause)?;
+            egraph.join(p_left, p_right, MergeReason::Premise { index });
+        }
+        egraph.finish(self)?;
+        if egraph.root(goal_left) != egraph.root(goal_right) {
+            return Err(BoundedDenotationError::Unsupported(
+                "float meaning normalization proof graph disconnected",
+            ));
+        }
+        let max_time = egraph.proof_edges.len();
+        egraph.prove_equality(self, goal_left, goal_right, max_time, premise_evs)
+    }
+
+    /// Balanced binary composition of an identity chain so kernel term depth
+    /// stays logarithmic in chain length.
+    fn join_identity_path_balanced(&mut self, path: &[Equation]) -> Equation {
+        if let [only] = path {
+            return *only;
+        }
+        let (first, second) = path.split_at(path.len() / 2);
+        let left = self.join_identity_path_balanced(first);
+        let right = self.join_identity_path_balanced(second);
+        Equation {
+            to: right.to,
+            evidence: self.transitivity(
+                left.carrier,
+                left.from,
+                left.to,
+                right.to,
+                left.evidence,
+                right.evidence,
+            ),
+            ..left
+        }
+    }
+
+    fn unary_congruence(
+        &mut self,
+        arg_ty: TermHandle,
+        res_ty: TermHandle,
+        function: TermHandle,
+        from: TermHandle,
+        to: TermHandle,
+        eq: TermHandle,
+    ) -> TermHandle {
+        let lhs = self.app(function, from);
+        let lhs_shifted = shift(&mut self.arena, lhs, 0, 2);
+        let fn_shifted = shift(&mut self.arena, function, 0, 2);
+        let v1 = self.var(1);
+        let rhs = self.app(fn_shifted, v1);
+        let body = self.id(res_ty, lhs_shifted, rhs);
+        let base = self.refl(res_ty, lhs);
+        self.id_elim(arg_ty, from, to, eq, base, body)
+    }
+
+    fn congruence_float_meaning_app(
+        &mut self,
+        contract: FloatSemanticContractIdentity,
+        format: IeeeFloatFormat,
+        meaning_arg_formats: &[IeeeFloatFormat],
+        left_args: &[TermHandle],
+        right_args: &[TermHandle],
+        arg_eqs: &[Option<(IeeeFloatFormat, TermHandle)>],
+    ) -> Result<(TermHandle, TermHandle), BoundedDenotationError> {
+        let res_carrier = self.meaning_carrier(format)?;
+        let mut current_args = left_args.to_vec();
+        let orig_term = self
+            .denote_float_meaning_application(contract, format, meaning_arg_formats, &current_args)?
+            .ok_or(BoundedDenotationError::Unsupported(
+                "float meaning congruence application",
+            ))?;
+        let mut current_term = orig_term;
+        let mut acc_proof: Option<TermHandle> = None;
+
+        for (index, eq_slot) in arg_eqs.iter().enumerate() {
+            let Some((arg_fmt, eq_i)) = *eq_slot else {
+                continue;
+            };
+            let from = current_args[index];
+            let to = right_args[index];
+            if self.arena.structurally_equal(from, to) {
+                continue;
+            }
+            let arg_carrier = self.meaning_carrier(arg_fmt)?;
+            let v1 = self.var(1);
+            let mut shifted_args: Vec<TermHandle> = current_args
+                .iter()
+                .map(|&t| shift(&mut self.arena, t, 0, 2))
+                .collect();
+            shifted_args[index] = v1;
+            let rhs_with_x = self
+                .denote_float_meaning_application(
+                    contract,
+                    format,
+                    meaning_arg_formats,
+                    &shifted_args,
+                )?
+                .ok_or(BoundedDenotationError::Unsupported(
+                    "float meaning congruence motive",
+                ))?;
+            let lhs_shifted = shift(&mut self.arena, current_term, 0, 2);
+            let body = self.id(res_carrier, lhs_shifted, rhs_with_x);
+            let base = self.refl(res_carrier, current_term);
+            let step = self.id_elim(arg_carrier, from, to, eq_i, base, body);
+
+            current_args[index] = to;
+            let next_term = self
+                .denote_float_meaning_application(
+                    contract,
+                    format,
+                    meaning_arg_formats,
+                    &current_args,
+                )?
+                .ok_or(BoundedDenotationError::Unsupported(
+                    "float meaning congruence next term",
+                ))?;
+            acc_proof = Some(match acc_proof {
+                None => step,
+                Some(prev) => {
+                    self.transitivity(res_carrier, orig_term, current_term, next_term, prev, step)
+                }
+            });
+            current_term = next_term;
+        }
+        let proof = acc_proof.unwrap_or_else(|| self.refl(res_carrier, orig_term));
+        Ok((current_term, proof))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn prove_closed_float_app(
+        &mut self,
+        contract: FloatSemanticContractIdentity,
+        format: IeeeFloatFormat,
+        lit_values: &[IeeeFloatValue],
+        int_operands: &[(ScalarTerm, TermHandle)],
+        _result: IeeeFloatValue,
+        closed_app_term: TermHandle,
+        result_term: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let operation = FloatSemanticOperation::for_contract_identity(&contract).ok_or(
+            BoundedDenotationError::Unsupported("closed float catalog operation"),
+        )?;
+        let res_carrier = self.meaning_carrier(format)?;
+        match operation.name {
+            FloatSemanticName::FromInteger => {
+                let [(int_source, int_term)] = int_operands else {
+                    return Err(BoundedDenotationError::Unsupported(
+                        "from_integer closed operand arity",
+                    ));
+                };
+                let (_, int_value) =
+                    int_source
+                        .integer_value()
+                        .ok_or(BoundedDenotationError::Unsupported(
+                            "from_integer non-literal operand",
+                        ))?;
+                self.prove_closed_from_integer(format, int_value, *int_term, result_term)
+            }
+            FloatSemanticName::Fixed(
+                name @ ("divide"
+                | "divide_toward_zero"
+                | "divide_toward_positive"
+                | "divide_toward_negative"),
+            ) => {
+                let &[v1, v2] = lit_values else {
+                    return Err(BoundedDenotationError::Unsupported(
+                        "divide closed operand arity",
+                    ));
+                };
+                if let (Some(d1), Some(d2)) = (decode_finite_nonzero(v1), decode_finite_nonzero(v2))
+                {
+                    let dir = rounding_dir_for_name(name);
+                    self.prove_closed_finite_div(format, dir, d1, d2, closed_app_term, result_term)
+                } else {
+                    Ok(self.refl(res_carrier, result_term))
+                }
+            }
+            FloatSemanticName::Fixed(
+                name @ ("square_root"
+                | "square_root_toward_zero"
+                | "square_root_toward_positive"
+                | "square_root_toward_negative"),
+            ) => {
+                let &[v1] = lit_values else {
+                    return Err(BoundedDenotationError::Unsupported(
+                        "square_root closed operand arity",
+                    ));
+                };
+                if let Some(d1) = decode_finite_nonzero(v1)
+                    && !d1.neg
+                {
+                    let dir = rounding_dir_for_name(name);
+                    self.prove_closed_positive_sqrt(format, dir, d1, closed_app_term, result_term)
+                } else {
+                    Ok(self.refl(res_carrier, result_term))
+                }
+            }
+            _ => Ok(self.refl(res_carrier, result_term)),
+        }
+    }
+
+    fn prove_closed_from_integer(
+        &mut self,
+        format: IeeeFloatFormat,
+        value: IntegerValue,
+        int_term: TermHandle,
+        result_term: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let (_, bin, _, bridge) = self.ensure_binary_int_bridge()?;
+        let (_, _, _, _, ia) = self.ensure_ieee_arith_ops()?;
+        let int_ty = self.integer_constant()?;
+        let bi_ty = self.constant(bin.bin_int);
+        let res_carrier = self.meaning_carrier(format)?;
+        let to_bin = self.constant(bridge.int_to_bin);
+        let (neg, mag) = match value {
+            IntegerValue::Signed(v) => (v < 0, v.unsigned_abs()),
+            IntegerValue::Unsigned(v) => (false, v),
+        };
+        let (math_lit_term, bin_lit_term, mut bin_eq) = self.int_to_bin_literal_eq(neg, mag)?;
+        if !self.arena.structurally_equal(int_term, math_lit_term) {
+            let eq_goal = self.id(int_ty, int_term, math_lit_term);
+            let int_eq =
+                self.closed_inhabitant(eq_goal)?
+                    .ok_or(BoundedDenotationError::Unsupported(
+                        "closed integer operand equality",
+                    ))?;
+            let step1 =
+                self.unary_congruence(int_ty, bi_ty, to_bin, int_term, math_lit_term, int_eq);
+            let lhs = self.app(to_bin, int_term);
+            let mid = self.app(to_bin, math_lit_term);
+            bin_eq = self.transitivity(bi_ty, lhs, mid, bin_lit_term, step1, bin_eq);
+        }
+        let fmt_c = self.constant(match format {
+            IeeeFloatFormat::Binary32 => ia.fmt_32,
+            IeeeFloatFormat::Binary64 => ia.fmt_64,
+        });
+        let rne = self.constant(ia.dir_rne);
+        let fi = self.constant(ia.ieee_from_bin_int);
+        let fi_fmt_dir = self.arena.apply_binary(fi, fmt_c, rne);
+        let src_bin = self.app(to_bin, int_term);
+        let step_cong = self.unary_congruence(
+            bi_ty,
+            res_carrier,
+            fi_fmt_dir,
+            src_bin,
+            bin_lit_term,
+            bin_eq,
+        );
+        let lhs = self.app(fi_fmt_dir, src_bin);
+        let mid = self.app(fi_fmt_dir, bin_lit_term);
+        let step_eval = self.refl(res_carrier, result_term);
+        Ok(self.transitivity(res_carrier, lhs, mid, result_term, step_cong, step_eval))
+    }
+
+    /// Proves `Id BinInt (int_to_bin math_lit) bin_lit` in O(log |n|) steps using
+    /// `BinaryIntBridge` step lemmas without unfolding unary `Nat`.
+    fn int_to_bin_literal_eq(
+        &mut self,
+        neg: bool,
+        mag: u128,
+    ) -> Result<(TermHandle, TermHandle, TermHandle), BoundedDenotationError> {
+        let (_, bin, arith, bridge) = self.ensure_binary_int_bridge()?;
+        let bi_ty = self.constant(bin.bin_int);
+        let to_bin = self.constant(bridge.int_to_bin);
+        let bin_double = self.constant(arith.bin_double);
+        let bin_odd = self.constant(arith.bin_odd);
+        let bin_neg = self.constant(bin.bin_neg);
+
+        let mut int_decl = self.numeral_zero()?;
+        let mut int_term = self.constant(int_decl);
+        let mut bin_term = self.constant(bin.bin_zero);
+        let mut eq = self.constant(bridge.int_to_bin_zero);
+        let mut cur_mag: u128 = 0;
+
+        let bits = u128::BITS - mag.leading_zeros();
+        for bit_idx in (0..bits).rev() {
+            let bit = (mag & (1u128 << bit_idx)) != 0;
+            let (ctor, lemma_decl, bin_op) = if bit {
+                (NumeralCtor::Odd, bridge.int_to_bin_odd, bin_odd)
+            } else {
+                (NumeralCtor::Double, bridge.int_to_bin_double, bin_double)
+            };
+            let next_int_decl = self.numeral_prefix(ctor, int_decl)?;
+            let next_int_term = self.constant(next_int_decl);
+            let lemma = self.constant(lemma_decl);
+            let step1 = self.app(lemma, int_term);
+            let old_to_bin = self.app(to_bin, int_term);
+            let mid1 = self.app(bin_op, old_to_bin);
+            let mid2 = self.app(bin_op, bin_term);
+            let step2 = self.unary_congruence(bi_ty, bi_ty, bin_op, old_to_bin, bin_term, eq);
+            cur_mag = (cur_mag << 1) | u128::from(bit);
+            let next_bin_term = bin_int_literal(&mut self.arena, bin, false, cur_mag);
+            let new_to_bin = self.app(to_bin, next_int_term);
+            let step12 = self.transitivity(bi_ty, new_to_bin, mid1, mid2, step1, step2);
+            let step3 = self.refl(bi_ty, next_bin_term);
+            eq = self.transitivity(bi_ty, new_to_bin, mid2, next_bin_term, step12, step3);
+            int_decl = next_int_decl;
+            int_term = next_int_term;
+            bin_term = next_bin_term;
+        }
+
+        if neg && mag != 0 {
+            let next_int_decl = self.numeral_prefix(NumeralCtor::Negate, int_decl)?;
+            let next_int_term = self.constant(next_int_decl);
+            let lemma = self.constant(bridge.int_to_bin_neg);
+            let step1 = self.app(lemma, int_term);
+            let old_to_bin = self.app(to_bin, int_term);
+            let mid1 = self.app(bin_neg, old_to_bin);
+            let mid2 = self.app(bin_neg, bin_term);
+            let step2 = self.unary_congruence(bi_ty, bi_ty, bin_neg, old_to_bin, bin_term, eq);
+            let next_bin_term = bin_int_literal(&mut self.arena, bin, true, cur_mag);
+            let new_to_bin = self.app(to_bin, next_int_term);
+            let step12 = self.transitivity(bi_ty, new_to_bin, mid1, mid2, step1, step2);
+            let step3 = self.refl(bi_ty, next_bin_term);
+            eq = self.transitivity(bi_ty, new_to_bin, mid2, next_bin_term, step12, step3);
+            int_term = next_int_term;
+            bin_term = next_bin_term;
+        }
+        Ok((int_term, bin_term, eq))
+    }
+
+    fn prove_closed_finite_div(
+        &mut self,
+        format: IeeeFloatFormat,
+        dir: RoundingDir,
+        a: DecodedFinite,
+        b: DecodedFinite,
+        lhs_term: TermHandle,
+        result_term: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let (bin, _, bds, _, _, ia, ids) = self.ensure_ieee_div_sqrt_ops()?;
+        let res_carrier = self.meaning_carrier(format)?;
+        let fmt_c = self.constant(match format {
+            IeeeFloatFormat::Binary32 => ia.fmt_32,
+            IeeeFloatFormat::Binary64 => ia.fmt_64,
+        });
+        let dir_c = self.constant(dir.decl(ia));
+        let base_k = match format {
+            IeeeFloatFormat::Binary32 => 25u32,
+            IeeeFloatFormat::Binary64 => 54u32,
+        };
+        let bl1 = bit_len_u128(a.sig);
+        let bl2 = bit_len_u128(b.sig);
+        let k = base_k + bl2.saturating_sub(bl1);
+        let num = a.sig << k;
+        let q = num / b.sig;
+        let r = num % b.sig;
+        let exp_q = a.exp - b.exp - i64::from(k);
+        let neg = a.neg != b.neg;
+
+        let bi_ty = self.constant(bin.bin_int);
+        let p_ty = self.constant(bin.bin_pos);
+        let two_ty = self.two;
+        let t0 = self.two_zero;
+        let t1 = self.two_one;
+        let bpos_ctor = self.constant(bin.bin_pos_ctor);
+
+        let q1_t = bin_int_literal(&mut self.arena, bin, a.neg, u128::from(a.mag));
+        let q2_t = bin_int_literal(&mut self.arena, bin, b.neg, u128::from(b.mag));
+        let mag1_t = bin_pos_literal(&mut self.arena, bin, u128::from(a.mag));
+        let mag2_t = bin_pos_literal(&mut self.arena, bin, u128::from(b.mag));
+        let num_t = bin_pos_literal(&mut self.arena, bin, num);
+        let sig2_t = bin_pos_literal(&mut self.arena, bin, b.sig);
+        let q_t = bin_pos_literal(&mut self.arena, bin, q);
+        let r_t = bin_int_literal(&mut self.arena, bin, false, r);
+        let exp_q_t = bin_int_literal(
+            &mut self.arena,
+            bin,
+            exp_q < 0,
+            u128::from(exp_q.unsigned_abs()),
+        );
+        let neg_t = if neg { t1 } else { t0 };
+
+        let bpos_m1 = self.app(bpos_ctor, mag1_t);
+        let bpos_m2 = self.app(bpos_ctor, mag2_t);
+        let bpos_num = self.app(bpos_ctor, num_t);
+        let bpos_q = self.app(bpos_ctor, q_t);
+
+        let dr_mk = self.constant(bds.bin_div_rem_mk);
+        let qr_pair = self.arena.apply_binary(dr_mk, bpos_q, r_t);
+        let from_qr = self.constant(ids.ieee_div_from_qr);
+        let mid = self
+            .arena
+            .apply_arguments(from_qr, &[fmt_c, dir_c, neg_t, exp_q_t, qr_pair]);
+
+        let h_m1 = self.refl(bi_ty, bpos_m1);
+        let h_m2 = self.refl(bi_ty, bpos_m2);
+        let h_neg = self.refl(two_ty, neg_t);
+        let h_num = self.refl(p_ty, num_t);
+        let h_den = self.refl(p_ty, sig2_t);
+        let h_exp = self.refl(bi_ty, exp_q_t);
+        let h_div = self.refl(bi_ty, bpos_num);
+        let h_r_lo = self.refl(two_ty, t1);
+        let h_r_hi = self.refl(two_ty, t1);
+
+        let lemma = self.constant(ids.ieee_div_fin_eq);
+        let step1 = self.arena.apply_arguments(
+            lemma,
+            &[
+                fmt_c, dir_c, q1_t, q2_t, mag1_t, mag2_t, num_t, sig2_t, q_t, r_t, exp_q_t, neg_t,
+                h_m1, h_m2, h_neg, h_num, h_den, h_exp, h_div, h_r_lo, h_r_hi,
+            ],
+        );
+        let step2 = self.refl(res_carrier, result_term);
+        Ok(self.transitivity(res_carrier, lhs_term, mid, result_term, step1, step2))
+    }
+
+    fn prove_closed_positive_sqrt(
+        &mut self,
+        format: IeeeFloatFormat,
+        dir: RoundingDir,
+        a: DecodedFinite,
+        lhs_term: TermHandle,
+        result_term: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let (bin, _, bds, _, _, ia, ids) = self.ensure_ieee_div_sqrt_ops()?;
+        let res_carrier = self.meaning_carrier(format)?;
+        let fmt_c = self.constant(match format {
+            IeeeFloatFormat::Binary32 => ia.fmt_32,
+            IeeeFloatFormat::Binary64 => ia.fmt_64,
+        });
+        let dir_c = self.constant(dir.decl(ia));
+        let target_bl = match format {
+            IeeeFloatFormat::Binary32 => 50u32,
+            IeeeFloatFormat::Binary64 => 108u32,
+        };
+        let bl = bit_len_u128(a.sig);
+        let mut sh = target_bl - bl;
+        if (i64::from(sh) & 1) != (a.exp & 1) {
+            sh += 1;
+        }
+        let rad = a.sig << sh;
+        let half_exp = (a.exp - i64::from(sh)) / 2;
+        let (s, r) = isqrt_u128(rad);
+
+        let bi_ty = self.constant(bin.bin_int);
+        let p_ty = self.constant(bin.bin_pos);
+        let two_ty = self.two;
+        let t0 = self.two_zero;
+        let t1 = self.two_one;
+        let bpos_ctor = self.constant(bin.bin_pos_ctor);
+
+        let mag_t = bin_pos_literal(&mut self.arena, bin, u128::from(a.mag));
+        let rad_t = bin_pos_literal(&mut self.arena, bin, rad);
+        let s_t = bin_pos_literal(&mut self.arena, bin, s);
+        let r_t = bin_int_literal(&mut self.arena, bin, false, r);
+        let he_t = bin_int_literal(
+            &mut self.arena,
+            bin,
+            half_exp < 0,
+            u128::from(half_exp.unsigned_abs()),
+        );
+
+        let bpos_rad = self.app(bpos_ctor, rad_t);
+        let bpos_s = self.app(bpos_ctor, s_t);
+
+        let dr_mk = self.constant(bds.bin_div_rem_mk);
+        let qr_pair = self.arena.apply_binary(dr_mk, bpos_s, r_t);
+        let from_qr = self.constant(ids.ieee_div_from_qr);
+        let mid = self
+            .arena
+            .apply_arguments(from_qr, &[fmt_c, dir_c, t0, he_t, qr_pair]);
+
+        let h_rad = self.refl(p_ty, rad_t);
+        let h_exp = self.refl(bi_ty, he_t);
+        let h_sq = self.refl(bi_ty, bpos_rad);
+        let h_r_lo = self.refl(two_ty, t1);
+        let h_r_hi = self.refl(two_ty, t1);
+
+        let lemma = self.constant(ids.ieee_sqrt_fin_eq);
+        let step1 = self.arena.apply_arguments(
+            lemma,
+            &[
+                fmt_c, dir_c, mag_t, rad_t, s_t, r_t, he_t, h_rad, h_exp, h_sq, h_r_lo, h_r_hi,
+            ],
+        );
+        let step2 = self.refl(res_carrier, result_term);
+        Ok(self.transitivity(res_carrier, lhs_term, mid, result_term, step1, step2))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum RoundingDir {
+    Rne,
+    Rtz,
+    Rtp,
+    Rtn,
+}
+
+impl RoundingDir {
+    fn decl(self, ia: mathematical_kernel::arithmetic::IeeeArithOps) -> u32 {
+        match self {
+            Self::Rne => ia.dir_rne,
+            Self::Rtz => ia.dir_rtz,
+            Self::Rtp => ia.dir_rtp,
+            Self::Rtn => ia.dir_rtn,
+        }
+    }
+}
+
+fn rounding_dir_for_name(name: &str) -> RoundingDir {
+    if name.ends_with("_toward_zero") {
+        RoundingDir::Rtz
+    } else if name.ends_with("_toward_positive") {
+        RoundingDir::Rtp
+    } else if name.ends_with("_toward_negative") {
+        RoundingDir::Rtn
+    } else {
+        RoundingDir::Rne
+    }
+}
+
+#[derive(Clone, Copy)]
+struct DecodedFinite {
+    neg: bool,
+    mag: u64,
+    sig: u128,
+    exp: i64,
+}
+
+fn decode_finite_nonzero(value: IeeeFloatValue) -> Option<DecodedFinite> {
+    match value {
+        IeeeFloatValue::Binary32(bits) => {
+            let neg = (bits >> 31) != 0;
+            let mag = u64::from(bits & 0x7fff_ffff);
+            let eb = (mag >> 23) as i64;
+            if eb == 0xff || mag == 0 {
+                return None;
+            }
+            let frac = mag & 0x007f_ffff;
+            let (sig, exp) = if eb == 0 {
+                (u128::from(frac), -149)
+            } else {
+                (u128::from((1u64 << 23) | frac), eb - 150)
+            };
+            Some(DecodedFinite { neg, mag, sig, exp })
+        }
+        IeeeFloatValue::Binary64(bits) => {
+            let neg = (bits >> 63) != 0;
+            let mag = bits & 0x7fff_ffff_ffff_ffff;
+            let eb = (mag >> 52) as i64;
+            if eb == 0x7ff || mag == 0 {
+                return None;
+            }
+            let frac = mag & 0x000f_ffff_ffff_ffff;
+            let (sig, exp) = if eb == 0 {
+                (u128::from(frac), -1074)
+            } else {
+                (u128::from((1u64 << 52) | frac), eb - 1075)
+            };
+            Some(DecodedFinite { neg, mag, sig, exp })
+        }
+    }
+}
+
+fn bit_len_u128(x: u128) -> u32 {
+    u128::BITS - x.leading_zeros()
+}
+
+fn isqrt_u128(n: u128) -> (u128, u128) {
+    if n == 0 {
+        return (0, 0);
+    }
+    let mut x = 1u128 << bit_len_u128(n).div_ceil(2);
+    loop {
+        let next = (x + n / x) >> 1;
+        if next >= x {
+            break;
+        }
+        x = next;
+    }
+    while x.checked_mul(x).is_none_or(|sq| sq > n) {
+        x -= 1;
+    }
+    while (x + 1).checked_mul(x + 1).is_some_and(|sq| sq <= n) {
+        x += 1;
+    }
+    (x, n - x * x)
+}
+
+fn format_record(format: IeeeFloatFormat) -> FloatFormat {
+    match format {
+        IeeeFloatFormat::Binary32 => FloatFormat::BINARY32,
+        IeeeFloatFormat::Binary64 => FloatFormat::BINARY64,
+    }
+}
+
+fn meaning(value: IeeeFloatValue) -> FloatMeaning {
+    match value {
+        IeeeFloatValue::Binary32(bits) => FloatMeaning::from_f32(f32::from_bits(bits)),
+        IeeeFloatValue::Binary64(bits) => FloatMeaning::from_f64(f64::from_bits(bits)),
+    }
+}
+
+fn encode(format: IeeeFloatFormat, value: &FloatMeaning) -> IeeeFloatValue {
+    match format {
+        IeeeFloatFormat::Binary32 => IeeeFloatValue::Binary32(value.to_f32().to_bits()),
+        IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64(value.to_f64().to_bits()),
+    }
+}
+
+fn canonical_literal(value: IeeeFloatValue) -> IeeeFloatValue {
+    encode(value.format(), &meaning(value))
+}

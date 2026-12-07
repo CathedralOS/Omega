@@ -404,6 +404,52 @@ fn required_integer_theory_tier(
                     prop_work.push(premise);
                     prop_work.push(conclusion);
                 }
+                Proposition::DeclarationIdentity(clause) if clause.is_float_meaning() => {
+                    use numerics::float_semantics::{FloatSemanticName, FloatSemanticOperation};
+                    use semantic_vocabulary::FloatMeaningClauseValue;
+                    for row in clause.float_meaning_rows() {
+                        let FloatMeaningClauseValue::Application { contract, .. } = row else {
+                            continue;
+                        };
+                        let Some(op) = FloatSemanticOperation::for_contract_identity(contract)
+                        else {
+                            continue;
+                        };
+                        match op.name {
+                            FloatSemanticName::Fixed(
+                                "divide"
+                                | "divide_toward_zero"
+                                | "divide_toward_positive"
+                                | "divide_toward_negative"
+                                | "square_root"
+                                | "square_root_toward_zero"
+                                | "square_root_toward_positive"
+                                | "square_root_toward_negative",
+                            ) => bump(tier, IntegerTheoryTier::IeeeDivSqrt),
+                            FloatSemanticName::FromInteger
+                            | FloatSemanticName::Fixed(
+                                "add"
+                                | "add_toward_zero"
+                                | "add_toward_positive"
+                                | "add_toward_negative"
+                                | "subtract"
+                                | "subtract_toward_zero"
+                                | "subtract_toward_positive"
+                                | "subtract_toward_negative"
+                                | "multiply"
+                                | "multiply_toward_zero"
+                                | "multiply_toward_positive"
+                                | "multiply_toward_negative"
+                                | "multiply_then_add"
+                                | "fused_multiply_add"
+                                | "fused_multiply_add_toward_zero"
+                                | "fused_multiply_add_toward_positive"
+                                | "fused_multiply_add_toward_negative",
+                            ) => bump(tier, IntegerTheoryTier::IeeeArith),
+                            _ => {}
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -590,6 +636,8 @@ mod denotation;
 mod elaboration;
 #[path = "propositions/equality.rs"]
 mod equality;
+#[path = "propositions/float_meaning.rs"]
+mod float_meaning;
 #[path = "arithmetic/forbidden_root_chains.rs"]
 mod forbidden_root_chains;
 #[path = "propositions/logical.rs"]

@@ -753,46 +753,15 @@ impl<'a> Elaboration<'a> {
                     ps.iter().map(|p| &p.conclusion),
                 )
                 .map_err(|e| cert_err!(ProofError::FloatMeaningNormalization(Box::new(e))))?;
-                if ps.is_empty()
-                    && let Some(term) = self
-                        .denotation
-                        .literal_float_meaning_evidence(&proof.conclusion)?
-                {
-                    self.rules
-                        .insert(AcceptedProofRule::FloatMeaningNormalization);
-                    return Ok(term);
-                }
                 let evs: Vec<_> = ps.iter().map(|p| ops.take(p)).collect();
-                let goal = self.denotation.denote(&proof.conclusion)?;
-                let mut identities = Vec::with_capacity(ps.len());
-                for (premise, &ev) in ps.iter().zip(&evs) {
-                    identities.push((self.denotation.denote(&premise.conclusion)?, ev));
-                }
-                let term = match self.denotation.identity_chain_evidence(goal, &identities) {
-                    Some(term) => Some(term),
-                    None => self
-                        .denotation
-                        .congruent_meaning_evidence(goal, ps, &identities)?,
-                };
-                if let Some(term) = term {
-                    self.rules
-                        .insert(AcceptedProofRule::FloatMeaningNormalization);
-                    Ok(term)
-                } else if let Some(term) = self
-                    .denotation
-                    .float_roundtrip_evidence(goal, &identities)?
-                {
-                    self.rules
-                        .insert(AcceptedProofRule::FloatMeaningNormalization);
-                    Ok(term)
-                } else {
-                    self.rule_instance(
-                        AcceptedProofRule::FloatMeaningNormalization,
-                        ps.iter().map(|p| p.conclusion.clone()).collect(),
-                        evs,
-                        &proof.conclusion,
-                    )
-                }
+                let term = self.denotation.float_meaning_normalization_evidence(
+                    &proof.conclusion,
+                    ps,
+                    &evs,
+                )?;
+                self.rules
+                    .insert(AcceptedProofRule::FloatMeaningNormalization);
+                Ok(term)
             }
             ProofRule::IeeeFloatOrderChain(ps) => {
                 crate::ieee_float_rules::check_chain(
@@ -1677,20 +1646,6 @@ impl<'a> Elaboration<'a> {
         let pos = u32::try_from(self.ambient + idx)
             .map_err(|_| BoundedDenotationError::DepthLimitExceeded)?;
         Ok((p, self.variable(pos)))
-    }
-
-    pub(super) fn rule_instance(
-        &mut self,
-        rule: AcceptedProofRule,
-        prems: Vec<Proposition>,
-        evs: Vec<TermHandle>,
-        concl: &Proposition,
-    ) -> Result<TermHandle, BoundedDenotationError> {
-        debug_assert_eq!(prems.len(), evs.len());
-        let ax = self.denotation.rule_axiom(&prems, concl)?;
-        let term = self.denotation.arena.apply_arguments(ax, &evs);
-        self.rules.insert(rule);
-        Ok(term)
     }
 
     pub(super) fn disjunction_intro(

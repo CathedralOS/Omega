@@ -949,6 +949,12 @@ pub enum IntegerTheoryTier {
     Div,
     /// `Standard` plus power-of-two, binary-addition, and bitwise theorems.
     Bitwise,
+    /// `Core` plus the binary integer bridge, checked IEEE-754 arithmetic, and
+    /// the widening-narrowing roundtrip theorem.
+    IeeeArith,
+    /// `Bitwise` plus checked binary and IEEE-754 division, square root, and
+    /// the widening-narrowing roundtrip theorem.
+    IeeeDivSqrt,
 }
 
 /// A kernel-verified prefix of [`IntegerTheory`] sealed to its own append-only
@@ -978,6 +984,8 @@ impl CheckedIntegerPrefix {
             IntegerTheoryTier::Standard => checked_standard_prefix(),
             IntegerTheoryTier::Div => checked_div_prefix(),
             IntegerTheoryTier::Bitwise => checked_bitwise_prefix(),
+            IntegerTheoryTier::IeeeArith => checked_ieee_arith_prefix(),
+            IntegerTheoryTier::IeeeDivSqrt => checked_ieee_div_sqrt_prefix(),
         }
     }
 
@@ -1155,6 +1163,56 @@ fn checked_bitwise_prefix() -> &'static CheckedIntegerPrefix {
                     .expect("emit integer bitwise laws");
             },
         )
+    })
+}
+
+fn checked_ieee_arith_prefix() -> &'static CheckedIntegerPrefix {
+    static PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
+    PREFIX.get_or_init(|| {
+        let with_bridge = CheckedIntegerPrefix::extend_from(
+            checked_core_prefix(),
+            |theory, arena, declarations| {
+                theory
+                    .ensure_binary_int_bridge(arena, declarations)
+                    .expect("emit binary int bridge");
+                theory
+                    .ensure_ieee_arith_ops(arena, declarations)
+                    .expect("emit ieee arith ops");
+            },
+        );
+        CheckedIntegerPrefix::extend_from(&with_bridge, |theory, arena, declarations| {
+            theory
+                .ensure_ieee_narrow_widen_law(arena, declarations)
+                .expect("emit ieee narrow widen law");
+        })
+    })
+}
+
+fn checked_ieee_div_sqrt_prefix() -> &'static CheckedIntegerPrefix {
+    static PREFIX: std::sync::OnceLock<CheckedIntegerPrefix> = std::sync::OnceLock::new();
+    PREFIX.get_or_init(|| {
+        let with_bds = CheckedIntegerPrefix::extend_from(
+            checked_bitwise_prefix(),
+            |theory, arena, declarations| {
+                theory
+                    .ensure_binary_div_sqrt_ops(arena, declarations)
+                    .expect("emit binary div/sqrt ops");
+            },
+        );
+        let with_arith =
+            CheckedIntegerPrefix::extend_from(&with_bds, |theory, arena, declarations| {
+                theory
+                    .ensure_ieee_arith_ops(arena, declarations)
+                    .expect("emit ieee arith ops");
+                theory
+                    .ensure_ieee_narrow_widen_law(arena, declarations)
+                    .expect("emit ieee narrow widen law");
+            });
+        CheckedIntegerPrefix::extend_from(&with_arith, |theory, arena, declarations| {
+            theory
+                .ensure_ieee_div_sqrt_ops(arena, declarations)
+                .expect("emit ieee div/sqrt ops");
+        })
     })
 }
 
