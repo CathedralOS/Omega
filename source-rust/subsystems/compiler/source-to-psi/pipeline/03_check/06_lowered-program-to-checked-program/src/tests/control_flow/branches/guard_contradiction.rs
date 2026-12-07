@@ -443,3 +443,46 @@ fn domain_qualified_zero_locals_check_zero_membership() {
         "zero must not satisfy Positive: {verdict:?}"
     );
 }
+
+#[test]
+fn wrapping_shift_boolean_match_exhaustiveness() {
+    let valid = "
+        machine entry(sum: i64, extra: u64) -> u32
+        requires extra <= 8u64 terminates? reaches none {
+            let shift: i64 = (20u64 + extra) as i64;
+            let half: i64 = 1i64 <<% (shift -% 1i64);
+            let rounded: i64 = (sum +% half) >>% shift;
+            match rounded <= 0i64 {
+                true -> 0u32,
+                false -> match rounded >= 65535i64 {
+                    true -> 65535u32,
+                    false -> (rounded & 65535i64) as u32,
+                },
+            }
+        }
+    ";
+    let verdict = judge_closure(valid).expect("wrapping shift boolean match elaborates");
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    // Negative twin: repeating `true ->` leaves `false` uncovered and must still be rejected.
+    let missing_false = "
+        machine entry(sum: i64, extra: u64) -> u32
+        requires extra <= 8u64 terminates? reaches none {
+            let shift: i64 = (20u64 + extra) as i64;
+            let half: i64 = 1i64 <<% (shift -% 1i64);
+            let rounded: i64 = (sum +% half) >>% shift;
+            match rounded <= 0i64 {
+                true -> 0u32,
+                true -> 1u32,
+            }
+        }
+    ";
+    let verdict = judge_closure(missing_false).expect("negative twin elaborates");
+    assert!(
+        matches!(
+            verdict,
+            RouteVerdict::Incomplete(_) | RouteVerdict::Rejected { .. }
+        ),
+        "duplicate true arm must still fail exhaustiveness: {verdict:?}"
+    );
+}

@@ -949,7 +949,7 @@ fn boolean_truth_tables_case_analysis_transport_and_linear_growth() {
                     },
                 ),
             );
-            assert!(d2.certificate.signature.is_empty());
+            assert!(certificate_assumption_closure(&d2.arena, &d2.certificate).is_empty());
         }
     }
     // Symbolic boolean distinctness & closure {0, 1}

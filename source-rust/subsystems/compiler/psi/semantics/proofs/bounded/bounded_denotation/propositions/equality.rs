@@ -5873,4 +5873,204 @@ mod tests {
             .is_err()
         );
     }
+
+    #[test]
+    fn wrapping_shift_boolean_match_exhaustiveness_step_budget() {
+        use crate::{Budget, verify_bounded_certificate};
+        use semantic_vocabulary::{
+            IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
+            ScalarType, ValueId,
+        };
+        use std::sync::Arc;
+        use terminal_psi::{PrimitiveJudgment, ProofNode, ProofRule};
+
+        let i64_ty = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+        let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let lit = |n: i128| ScalarTerm::integer(i64_ty, IntegerValue::Signed(n)).unwrap();
+        let ulit = |n: u128| ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(n)).unwrap();
+        let ivar =
+            |id: u64| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(i64_ty));
+        let uvar =
+            |id: u64| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(u64_ty));
+        let bvar = |id: u64| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Boolean);
+        let ctx = PropositionContext::from_value_types([
+            (ValueId::new(1).unwrap(), ScalarType::Integer(i64_ty)), // sum
+            (ValueId::new(2).unwrap(), ScalarType::Integer(u64_ty)), // extra
+            (ValueId::new(4).unwrap(), ScalarType::Integer(u64_ty)), // 20u64
+            (ValueId::new(5).unwrap(), ScalarType::Integer(u64_ty)), // 20 + extra
+            (ValueId::new(6).unwrap(), ScalarType::Integer(i64_ty)), // shift
+            (ValueId::new(7).unwrap(), ScalarType::Integer(i64_ty)), // 1
+            (ValueId::new(8).unwrap(), ScalarType::Integer(i64_ty)), // shift -% 1
+            (ValueId::new(9).unwrap(), ScalarType::Integer(i64_ty)), // 1 <<% (shift -% 1)
+            (ValueId::new(10).unwrap(), ScalarType::Integer(i64_ty)), // sum +% half
+            (ValueId::new(11).unwrap(), ScalarType::Integer(i64_ty)), // rounded
+            (ValueId::new(12).unwrap(), ScalarType::Integer(i64_ty)), // 0
+            (ValueId::new(14).unwrap(), ScalarType::Boolean),        // rounded <= 0
+            (ValueId::new(15).unwrap(), ScalarType::Boolean),        // true
+            (ValueId::new(16).unwrap(), ScalarType::Boolean),        // (rounded <= 0) == true
+            (ValueId::new(18).unwrap(), ScalarType::Boolean),        // false
+            (ValueId::new(19).unwrap(), ScalarType::Boolean),        // (rounded <= 0) == false
+        ])
+        .unwrap();
+
+        let (extra, v4, v5) = (uvar(2), uvar(4), uvar(5));
+        let (sum, shift, v7, v8, v9, v10, v11, v12) = (
+            ivar(1),
+            ivar(6),
+            ivar(7),
+            ivar(8),
+            ivar(9),
+            ivar(10),
+            ivar(11),
+            ivar(12),
+        );
+        let (v14, v15, v16, v18, v19) = (bvar(14), bvar(15), bvar(16), bvar(18), bvar(19));
+
+        let wsub = |l: ScalarTerm, r: ScalarTerm| ScalarTerm::WrappingIntegerSubtract {
+            scalar_type: i64_ty,
+            left: Box::new(l),
+            right: Box::new(r),
+        };
+        let wadd = |l: ScalarTerm, r: ScalarTerm| ScalarTerm::WrappingIntegerAdd {
+            scalar_type: i64_ty,
+            left: Box::new(l),
+            right: Box::new(r),
+        };
+        let wshl = |v: ScalarTerm, c: ScalarTerm| ScalarTerm::WrappingIntegerShiftLeft {
+            value_type: i64_ty,
+            count_type: i64_ty,
+            value: Box::new(v),
+            count: Box::new(c),
+        };
+        let wshr = |v: ScalarTerm, c: ScalarTerm| ScalarTerm::WrappingIntegerShiftRight {
+            value_type: i64_ty,
+            count_type: i64_ty,
+            value: Box::new(v),
+            count: Box::new(c),
+        };
+
+        let expanded_shift = ScalarTerm::IntegerExactCast {
+            source_type: u64_ty,
+            target_type: i64_ty,
+            operand: Box::new(ScalarTerm::ExactIntegerAdd {
+                scalar_type: u64_ty,
+                left: Box::new(ulit(20)),
+                right: Box::new(extra.clone()),
+            }),
+        };
+        let expanded_rounded = wshr(
+            wadd(
+                sum.clone(),
+                wshl(lit(1), wsub(expanded_shift.clone(), lit(1))),
+            ),
+            expanded_shift,
+        );
+        let axioms = vec![
+            Proposition::Equal(v4.clone(), ulit(20)),
+            Proposition::Equal(
+                v5.clone(),
+                ScalarTerm::ExactIntegerAdd {
+                    scalar_type: u64_ty,
+                    left: Box::new(v4.clone()),
+                    right: Box::new(extra.clone()),
+                },
+            ),
+            Proposition::Equal(
+                shift.clone(),
+                ScalarTerm::IntegerExactCast {
+                    source_type: u64_ty,
+                    target_type: i64_ty,
+                    operand: Box::new(v5.clone()),
+                },
+            ),
+            Proposition::Equal(v7.clone(), lit(1)),
+            Proposition::Equal(v8.clone(), wsub(shift.clone(), v7.clone())),
+            Proposition::Equal(v9.clone(), wshl(v7.clone(), v8.clone())),
+            Proposition::Equal(v10.clone(), wadd(sum.clone(), v9.clone())),
+            Proposition::Equal(v11.clone(), wshr(v10.clone(), shift.clone())),
+            Proposition::Equal(v12.clone(), lit(0)),
+            Proposition::Equal(
+                v14.clone(),
+                ScalarTerm::IntegerLessOrEqual {
+                    scalar_type: i64_ty,
+                    left: Box::new(v11.clone()),
+                    right: Box::new(v12.clone()),
+                },
+            ),
+            Proposition::Equal(v15.clone(), ScalarTerm::Boolean(true)),
+            Proposition::Equal(
+                v16.clone(),
+                ScalarTerm::BooleanEqual {
+                    left: Box::new(v14.clone()),
+                    right: Box::new(v15.clone()),
+                },
+            ),
+            Proposition::Equal(v18.clone(), ScalarTerm::Boolean(false)),
+            Proposition::Equal(
+                v19.clone(),
+                ScalarTerm::BooleanEqual {
+                    left: Box::new(v14.clone()),
+                    right: Box::new(v18.clone()),
+                },
+            ),
+        ];
+        let eq_nodes: Vec<_> = axioms
+            .iter()
+            .enumerate()
+            .map(|(i, ax)| {
+                Arc::new(ProofNode {
+                    conclusion: ax.clone(),
+                    rule: ProofRule::SemanticAxiom { index: i },
+                })
+            })
+            .collect();
+        let assms = vec![Proposition::Equal(v16.clone(), ScalarTerm::Boolean(false))];
+        let mid = Proposition::LessThan(lit(0), expanded_rounded.clone());
+        let conj1 = Proposition::Equal(v19.clone(), ScalarTerm::Boolean(true));
+        let conj2 = Proposition::Equal(
+            v19.clone(),
+            ScalarTerm::BooleanEqual {
+                left: Box::new(ScalarTerm::IntegerLessOrEqual {
+                    scalar_type: i64_ty,
+                    left: Box::new(expanded_rounded.clone()),
+                    right: Box::new(lit(0)),
+                }),
+                right: Box::new(ScalarTerm::Boolean(false)),
+            },
+        );
+        let goal = Proposition::Conjunction(vec![conj1.clone(), conj2.clone()]);
+        let proof = ProofNode {
+            conclusion: goal.clone(),
+            rule: ProofRule::ConjunctionIntroduction(vec![
+                Arc::new(ProofNode {
+                    conclusion: conj1,
+                    rule: ProofRule::ValueEqualityTransport {
+                        premise: Arc::new(ProofNode {
+                            conclusion: mid,
+                            rule: ProofRule::ValueEqualityTransport {
+                                premise: Arc::new(ProofNode {
+                                    conclusion: assms[0].clone(),
+                                    rule: ProofRule::Assumption { index: 0 },
+                                }),
+                                equalities: eq_nodes.clone(),
+                            },
+                        }),
+                        equalities: eq_nodes.clone(),
+                    },
+                }),
+                Arc::new(ProofNode {
+                    conclusion: conj2,
+                    rule: ProofRule::ValueEqualityTransport {
+                        premise: Arc::new(ProofNode {
+                            conclusion: Proposition::Truth,
+                            rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
+                        }),
+                        equalities: eq_nodes,
+                    },
+                }),
+            ]),
+        };
+        verify_bounded_certificate(&ctx, &goal, &assms, &axioms, &proof, &mut Budget::default())
+            .expect("boolean equality over wrapping-shift comparison must verify within default step budget");
+    }
 }

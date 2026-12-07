@@ -96,7 +96,12 @@ impl Denotation {
                             let opp = self.case_two(m, self.two_one, self.two_zero, rv);
                             let res = self.case_two(m, opp, rv, lv);
                             let inner = self.lam(self.two, res);
-                            self.boolean_equality = self.lam(self.two, inner);
+                            let body = self.lam(self.two, inner);
+                            let inner_ty = self.pi(self.two, self.two);
+                            let ty = self.pi(self.two, inner_ty);
+                            let pos = self.position()?;
+                            self.declarations.push(Declaration::definition(0, ty, body));
+                            self.boolean_equality = self.constant(pos);
                         }
                         val = self.arena.apply_binary(self.boolean_equality, l, val);
                     }
@@ -760,6 +765,16 @@ impl Denotation {
             match self.arena.get(term) {
                 Term::Lambda { body, .. } => return BooleanHead::Lambda(body),
                 Term::Constant { declaration, .. } => {
+                    if self.boolean_equality.is_valid()
+                        && self.arena.structurally_equal(term, self.boolean_equality)
+                        && let Some(body) = self
+                            .declarations
+                            .get(declaration as usize)
+                            .and_then(|d| d.body)
+                        && let Term::Lambda { body, .. } = self.arena.get(body)
+                    {
+                        return BooleanHead::Lambda(body);
+                    }
                     return if self
                         .declarations
                         .get(declaration as usize)
