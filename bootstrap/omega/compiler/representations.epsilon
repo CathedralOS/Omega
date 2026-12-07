@@ -697,6 +697,7 @@ data OmegaRequirementOwner {
     case Data;
     case Machine;
     case Domain;
+    case TerminationSubject;
 }
 
 data OmegaPredicateDirection {
@@ -768,6 +769,7 @@ data OmegaMachineClauseSyntax {
     kind: OmegaMachineClauseKind;
     first_member: i32;
     member_count: i32;
+    subject_expression: i32;
     trait_type: i32;
     first_view_member: i32;
     view_member_count: i32;
