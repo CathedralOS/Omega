@@ -125,7 +125,7 @@ pub fn prepare(east: u64, west: u64, initializer: Initializer, entries: &[&str])
         ("product/main.omg", MAIN),
         ("product/east/value.omg", eastern.as_str()),
         ("product/west/value.omg", western.as_str()),
-        ("core/indexing/indexing.omg", INDEXING),
+        ("core/collections/indexing.omg", INDEXING),
     ] {
         let id = if path.starts_with("core/") {
             sources

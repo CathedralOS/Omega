@@ -29,7 +29,6 @@ use program::{
     prepare,
 };
 use source_compiler::representations::source_state::TypedTrees;
-use source_compiler::representations::source_state::constant::ConstDeclaration;
 use source_compiler::representations::source_state::types::{FixedArrayLength, TypeReferenceNode};
 use source_compiler::test_support::lowering::{self, Elaboration};
 use source_compiler::test_support::preparation;

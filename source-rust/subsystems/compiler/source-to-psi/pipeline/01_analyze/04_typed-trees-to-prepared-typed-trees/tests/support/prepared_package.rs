@@ -104,7 +104,7 @@ fn typed_with_imports(files: &[(&str, &str)], imports: &[(&str, &str, &str)]) ->
     }
     let indexing_id = sources
         .add_checked_instance(
-            "core/indexing/indexing.omg".into(),
+            "core/collections/indexing.omg".into(),
             INDEXING,
             "core".into(),
             None,
@@ -117,13 +117,13 @@ fn typed_with_imports(files: &[(&str, &str)], imports: &[(&str, &str, &str)]) ->
     match &mut syntax {
         Some(syntax) => {
             frontend::parse(syntax, indexing_id, &indexing_tokens).unwrap_or_else(|error| {
-                panic!("core/indexing/indexing.omg does not parse: {error:?}")
+                panic!("core/collections/indexing.omg does not parse: {error:?}")
             });
         }
         None => {
             syntax = Some(
                 frontend::parse_syntax_trees_with_id(indexing_id, &indexing_tokens).unwrap_or_else(
-                    |error| panic!("core/indexing/indexing.omg does not parse: {error:?}"),
+                    |error| panic!("core/collections/indexing.omg does not parse: {error:?}"),
                 ),
             )
         }
