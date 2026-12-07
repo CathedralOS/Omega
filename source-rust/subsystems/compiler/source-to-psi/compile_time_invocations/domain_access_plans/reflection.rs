@@ -89,18 +89,16 @@ pub(super) fn symbol_dependency_scope(
 /// queries produce. A plan's route is accepted only as one of these: the
 /// bytes alone grant nothing (`reflect.omg`, `CallableInfo`).
 pub(super) fn callable_descriptions(typed: &TypedTrees) -> Result<Vec<Description>, String> {
+    let callable_targets = super::super::reflect_callable_targets(typed);
+    if callable_targets.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut descriptions = Vec::new();
     for (expression, node) in typed.expression_table.iter_expressions() {
         let ExpressionNode::Call(call) = node else {
             continue;
         };
-        let query = typed
-            .machine_by_symbol(call.target_symbol)
-            .or_else(|| typed.machine_holding_state(call.target_symbol));
-        if !query.is_some_and(|query| {
-            typed.core_vocabulary(query.symbol)
-                == Some(CoreVocabulary::Reflection(ReflectionDeclaration::Callable))
-        }) {
+        if !callable_targets.contains(&call.target_symbol) {
             continue;
         }
         // Read the query as Psi 05 does (`read/reflection.rs`,

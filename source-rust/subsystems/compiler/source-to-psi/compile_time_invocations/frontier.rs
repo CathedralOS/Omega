@@ -129,28 +129,26 @@ fn require_no_recorded_work(typed: &TypedTrees) -> Result<(), Vec<Diagnostic>> {
 
 fn is_callable_description_call(
     typed: &TypedTrees,
+    callable_targets: &[symbols::SymbolHandle],
     expression: typed_trees::expression::ExpressionHandle,
 ) -> bool {
-    use language_core::core_vocabulary::{CoreVocabulary, ReflectionDeclaration};
+    if callable_targets.is_empty() {
+        return false;
+    }
     let typed_trees::expression::ExpressionNode::Call(call) =
         typed.expression_table.expression(expression)
     else {
         return false;
     };
-    typed
-        .machine_by_symbol(call.target_symbol)
-        .or_else(|| typed.machine_holding_state(call.target_symbol))
-        .is_some_and(|query| {
-            typed.core_vocabulary(query.symbol)
-                == Some(CoreVocabulary::Reflection(ReflectionDeclaration::Callable))
-        })
+    callable_targets.contains(&call.target_symbol)
 }
 
 fn is_callable_description_const_expression(
     typed: &TypedTrees,
+    callable_targets: &[symbols::SymbolHandle],
     expression: typed_trees::expression::ExpressionHandle,
 ) -> bool {
-    if is_callable_description_call(typed, expression) {
+    if is_callable_description_call(typed, callable_targets, expression) {
         return true;
     }
     let typed_trees::expression::ExpressionNode::ArrayLiteral(elements) =
@@ -162,7 +160,7 @@ fn is_callable_description_const_expression(
         .expression_table
         .expression_handles(*elements)
         .iter()
-        .all(|element| is_callable_description_call(typed, *element))
+        .all(|element| is_callable_description_call(typed, callable_targets, *element))
 }
 
 /// The evaluation requests written inside declarations, each with the
@@ -186,9 +184,13 @@ fn declared_jobs(typed: &TypedTrees) -> Result<Vec<SourceJob>, Vec<Diagnostic>> 
             expressions.push((expression, DeferredRequest::MaterializedExpression));
         }
     }
+    let layout_candidates = super::LayoutStorageCandidates::of(typed);
+    let callable_targets = super::reflect_callable_targets(typed);
     let mut types = Vec::new();
     for (reference, node) in typed.type_reference_table.type_reference_rows() {
-        if typed.layout_storage_arguments(reference).is_some() {
+        if layout_candidates.may_match(typed, reference, node)
+            && typed.layout_storage_arguments(reference).is_some()
+        {
             if typed.plan_laid_layout_for_type(reference).is_none() {
                 types.push((reference, DeferredRequest::LayoutPolicyStorage));
             }
@@ -204,7 +206,11 @@ fn declared_jobs(typed: &TypedTrees) -> Result<Vec<SourceJob>, Vec<Diagnostic>> 
                     .expression_table
                     .materialization_source(*expression)
                     .is_valid()
-                    && !is_callable_description_const_expression(typed, *expression)
+                    && !is_callable_description_const_expression(
+                        typed,
+                        &callable_targets,
+                        *expression,
+                    )
                     && !typed
                         .constant_recipe_for_const_application(reference)
                         .is_valid()
