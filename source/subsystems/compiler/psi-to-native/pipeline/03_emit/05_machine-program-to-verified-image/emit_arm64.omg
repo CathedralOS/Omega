@@ -384,6 +384,12 @@ public machine enc_movz(rd: u32, imm16: u32, hw: u32) -> u32 terminates? {
     w as - |numeric_policy|::Wrapping
 }
 
+public machine enc_movn(rd: u32, imm16: u32, hw: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 2457862144u32 as + |numeric_policy|::Wrapping; // 0x92800000
+    let w: u32 in |numeric_policy|::Wrapping = base | (((hw & 3) << 21) as + |numeric_policy|::Wrapping) | (((imm16 & 65535) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
 public machine enc_movk(rd: u32, imm16: u32, hw: u32) -> u32 terminates? {
     let base: u32 in |numeric_policy|::Wrapping = 4068474880u32 as + |numeric_policy|::Wrapping; // 0xF2800000
     let w: u32 in |numeric_policy|::Wrapping = base | (((hw & 3) << 21) as + |numeric_policy|::Wrapping) | (((imm16 & 65535) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
@@ -699,15 +705,73 @@ public machine push_a64_fixup(out: @mutable |emit|::OutputBuffer, kind: u8, patc
     }
 }
 
-machine emit_mov_imm64(out: @mutable |emit|::OutputBuffer, rd: u32, val: u64) -> bool terminates? {
+// Materialize a 64-bit immediate with the shortest `movz`/`movn` + `movk`
+// sequence: choose `movn` when strictly fewer 16-bit chunks differ from
+// `0xFFFF` than from `0x0000`, and start at the first non-default halfword
+// so single-chunk shifted constants (such as `-0.0625` or `1 << 32`) emit one word.
+public machine emit_mov_imm64(out: @mutable |emit|::OutputBuffer, rd: u32, val: u64) -> bool terminates? {
     let hw0: u32 = (val & 65535) as u32;
     let hw1: u32 = ((val >> 16) & 65535) as u32;
     let hw2: u32 = ((val >> 32) & 65535) as u32;
     let hw3: u32 = ((val >> 48) & 65535) as u32;
-    let ok0: bool = emit_word(out, enc_movz(rd, hw0, 0));
-    let ok1: bool = ok0 && match hw1 != 0 { true -> emit_word(out, enc_movk(rd, hw1, 1)), _ -> true };
-    let ok2: bool = ok1 && match hw2 != 0 { true -> emit_word(out, enc_movk(rd, hw2, 2)), _ -> true };
-    ok2 && match hw3 != 0 { true -> emit_word(out, enc_movk(rd, hw3, 3)), _ -> true }
+    let nz: u32 = (match hw0 != 0 { true -> 1u32, _ -> 0u32 })
+        + (match hw1 != 0 { true -> 1u32, _ -> 0u32 })
+        + (match hw2 != 0 { true -> 1u32, _ -> 0u32 })
+        + (match hw3 != 0 { true -> 1u32, _ -> 0u32 });
+    let nf: u32 = (match hw0 != 65535 { true -> 1u32, _ -> 0u32 })
+        + (match hw1 != 65535 { true -> 1u32, _ -> 0u32 })
+        + (match hw2 != 65535 { true -> 1u32, _ -> 0u32 })
+        + (match hw3 != 65535 { true -> 1u32, _ -> 0u32 });
+    transition nf < nz {
+        true -> emit_movn_seq(out, rd, hw0, hw1, hw2, hw3),
+        _ -> emit_movz_seq(out, rd, hw0, hw1, hw2, hw3)
+    }
+
+    machine emit_movn_seq(out: @mutable |emit|::OutputBuffer, rd: u32, hw0: u32, hw1: u32, hw2: u32, hw3: u32) -> bool terminates? {
+        let first: u32 = match hw0 != 65535 {
+            true -> 0,
+            _ -> match hw1 != 65535 {
+                true -> 1,
+                _ -> match hw2 != 65535 {
+                    true -> 2,
+                    _ -> match hw3 != 65535 { true -> 3, _ -> 0 }
+                }
+            }
+        };
+        let fchunk: u32 = match first {
+            0 -> hw0,
+            1 -> hw1,
+            2 -> hw2,
+            _ -> hw3
+        };
+        let ok0: bool = emit_word(out, enc_movn(rd, (fchunk ^ 65535) & 65535, first));
+        let ok1: bool = ok0 && match first < 1 && hw1 != 65535 { true -> emit_word(out, enc_movk(rd, hw1, 1)), _ -> true };
+        let ok2: bool = ok1 && match first < 2 && hw2 != 65535 { true -> emit_word(out, enc_movk(rd, hw2, 2)), _ -> true };
+        ok2 && match first < 3 && hw3 != 65535 { true -> emit_word(out, enc_movk(rd, hw3, 3)), _ -> true }
+    }
+
+    machine emit_movz_seq(out: @mutable |emit|::OutputBuffer, rd: u32, hw0: u32, hw1: u32, hw2: u32, hw3: u32) -> bool terminates? {
+        let first: u32 = match hw0 != 0 {
+            true -> 0,
+            _ -> match hw1 != 0 {
+                true -> 1,
+                _ -> match hw2 != 0 {
+                    true -> 2,
+                    _ -> match hw3 != 0 { true -> 3, _ -> 0 }
+                }
+            }
+        };
+        let fchunk: u32 = match first {
+            0 -> hw0,
+            1 -> hw1,
+            2 -> hw2,
+            _ -> hw3
+        };
+        let ok0: bool = emit_word(out, enc_movz(rd, fchunk, first));
+        let ok1: bool = ok0 && match first < 1 && hw1 != 0 { true -> emit_word(out, enc_movk(rd, hw1, 1)), _ -> true };
+        let ok2: bool = ok1 && match first < 2 && hw2 != 0 { true -> emit_word(out, enc_movk(rd, hw2, 2)), _ -> true };
+        ok2 && match first < 3 && hw3 != 0 { true -> emit_word(out, enc_movk(rd, hw3, 3)), _ -> true }
+    }
 }
 
 machine place_off(pid: u64) -> u32 terminates? {
