@@ -24,7 +24,7 @@ use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_foundation}/pipeline_ir.omg as pir;
-use {compiler_source_to_psi}/psi_opt.omg as popt;
+use {compiler_source_to_psi}/pipeline/03_check/01_checked-psi-to-checked-psi/psi_opt.omg as popt;
 use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/emit.omg as emit;
 use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/elf64.omg as elf64;
 use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/elf64_arm64.omg as elf64_arm64;

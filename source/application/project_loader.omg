@@ -28,13 +28,14 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/flat_ir.omg as fir;
-use {compiler_source_to_psi}/index.omg as index;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use {compiler_source_to_psi}/driver/declaration_proofs.omg as proofs;
 use {compiler_source_to_psi}/representations/mono.omg as mono;
-use {compiler_source_to_psi}/lower.omg as lower;
-use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_source_to_psi}/pipeline/02_lower/00_prepared-program-to-lowered-psi/lower.omg as lower;
+use {compiler_source_to_psi}/pipeline/03_check/00_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
-use {compiler_source_to_psi}/psi_opt.omg as popt;
+use {compiler_source_to_psi}/pipeline/03_check/01_checked-psi-to-checked-psi/psi_opt.omg as popt;
+use {compiler_source_to_psi}/driver/driver.omg as s2p_drv;
 use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/emit.omg as emit;
 use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/emit_arm64.omg as arm64;
 use {compiler_psi_to_native}/representations/regalloc_plan.omg as ra;
@@ -8097,7 +8098,7 @@ reaches |fsauth|::FilesystemContentRead
     blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
         let do_emit: bool = mode == STREAM_MODE_BUILD || mode == STREAM_MODE_SCAN;
         let chk_ok: bool = match do_emit && ir.block_count < 256 {
-            true -> |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, disable_opt).ok,
+            true -> |s2p_drv|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, disable_opt).ok,
             _ -> |chk|::check_machine(prog, ir, cs)
         };
         transition !chk_ok {

@@ -3597,7 +3597,7 @@ machine param_standing_holds(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, p
             true -> {
                 let b1: |fir|::Block = ir.blocks[1];
                 let start: u64 = b1.first_inst;
-                let end: u64 = match b1.inst_count <= |fir|::MAX_INSTS && start <= |fir|::MAX_INSTS - b1.inst_count {
+                let end: u64 = match b1.inst_count <= |fir|::MAX_INSTS && start <= |fir|::MAX_INSTS && start + b1.inst_count <= |fir|::MAX_INSTS {
                     true -> start + b1.inst_count,
                     _ -> 0
                 };
