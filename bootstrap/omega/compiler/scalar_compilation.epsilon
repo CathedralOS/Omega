@@ -1029,16 +1029,83 @@ machine OmegaScalarCompiler::literal_carrier(@mutable self, source: @[u8], row: 
 }
 
 // The low byte is the carrier width. Only these carrier/policy pairs have
-// checking, storage and emission rules in this compiler.
+// checking, storage and emission rules in this compiler. File-selected policy
+// domains must resolve to core's numeric/numeric_policy.omg so a local or
+// third-party domain with the same spelling stays distinct.
 machine OmegaScalarCompiler::word_policy(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
-    transition self.span_equals(source, start, end, "Trapping") {
-        1 -> return 256
-        _ -> wrapping()
+    transition (start >= 0) && (start < end) && (end <= source.len) {
+        true -> dispatch()
+        _ -> return 0
     }
-    machine wrapping() {
-        transition self.span_equals(source, start, end, "Wrapping") {
+    machine dispatch() {
+        transition source[start] == '|' {
+            true -> selected_policy(self.parser.sources.unit_at(start))
+            _ -> bare(start, end)
+        }
+    }
+    machine selected_policy(owner: i32) {
+        transition (owner >= 0) && (self.parser.file_selected_name(source[0..end], start) == 1) &&
+            (self.parser.scan.token_end == end) {
+            true -> import_row(owner, self.file_import_named(source, owner, self.parser.selector_alias),
+                self.parser.selector_member)
+            _ -> return 0
+        }
+    }
+    machine import_row(owner: i32, binding: i32, member: OmegaRelativeSpan) {
+        transition binding >= 0 {
+            true -> target_unit(self.imported_file(source, self.parser.uses[binding], owner), member)
+            _ -> return 0
+        }
+    }
+    machine target_unit(unit: i32, member: OmegaRelativeSpan) {
+        transition (unit >= 0) &&
+            (self.parser.sources.packages[self.parser.sources.units[unit].package].role == 1) &&
+            (self.span_equals(source, self.parser.sources.units[unit].path.start,
+                self.parser.sources.units[unit].path.end, "numeric/numeric_policy.omg") == 1) {
+            true -> bare(member.start, member.end)
+            _ -> return 0
+        }
+    }
+    machine bare(s: i32, e: i32) {
+        transition self.span_equals(source, s, e, "Trapping") {
+            1 -> return 256
+            _ -> wrapping(s, e)
+        }
+    }
+    machine wrapping(s: i32, e: i32) {
+        transition self.span_equals(source, s, e, "Wrapping") {
             1 -> return 512
             _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::core_policy_domain(@mutable self, source: @[u8], index: i32) -> i32 {
+    let row: OmegaDomainSyntax = self.parser.domains[index];
+    let unit: i32 = self.parser.sources.unit_at(row.keyword_start);
+    transition (unit >= 0) &&
+        (self.parser.sources.packages[self.parser.sources.units[unit].package].role == 1) &&
+        (self.span_equals(source, self.parser.sources.units[unit].path.start,
+            self.parser.sources.units[unit].path.end, "numeric/numeric_policy.omg") == 1) {
+        true -> return (self.span_equals(source, row.name.start, row.name.end, "Wrapping") == 1) ||
+            (self.span_equals(source, row.name.start, row.name.end, "Trapping") == 1) ||
+            (self.span_equals(source, row.name.start, row.name.end, "Saturating") == 1)
+        _ -> return 0
+    }
+}
+
+machine OmegaScalarCompiler::first_non_policy_domain(@mutable self, source: @[u8]) -> i32 {
+    transition true { true -> scan(0) }
+    machine scan(index: i32) {
+        transition index < self.parser.domain_count {
+            true -> check(index)
+            _ -> return -1
+        }
+    }
+    machine check(index: i32) {
+        transition self.core_policy_domain(source, index) {
+            1 -> scan(index + 1)
+            _ -> return index
         }
     }
 }
@@ -4200,17 +4267,19 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine check_ordinary_roots() {
-        // A parsed domain owns a carrier and proof obligations. Until the
-        // checker resolves them it cannot publish a tape for the package.
-        transition self.parser.domain_count > 0 {
-            true -> incomplete(4, self.parser.domains[0].keyword_start)
+        // A parsed domain owns a carrier and proof obligations. Built-in core
+        // numeric policy domains (Wrapping, Trapping, Saturating) are checked
+        // directly by word_policy; any other domain remains outside coverage.
+        let bad_domain: i32 = self.first_non_policy_domain(source);
+        transition bad_domain >= 0 {
+            true -> incomplete(4, self.parser.domains[bad_domain].keyword_start)
             _ -> check_known_roots()
         }
     }
     machine check_known_roots() {
         transition (self.parser.root_count == self.parser.machine_count + self.parser.data_count + self.parser.use_count +
             self.parser.boundary_trait_count + self.parser.implementation_count + self.parser.boundary_machine_count +
-            self.parser.const_count + self.parser.type_alias_count) &&
+            self.parser.const_count + self.parser.type_alias_count + self.parser.domain_count) &&
             (self.parser.machine_count > 0) && (self.entry_unit >= 0) &&
             (self.entry_unit < self.parser.sources.unit_count) {
             true -> imports()
