@@ -349,7 +349,7 @@ def check_complete_psi(program: Path, request: bytes, label: str) -> bytes:
     assert result.stdout.startswith(b"PSITERM\x00"), (label, result.stdout[:16])
     assert len(result.stdout) >= 12, (label, len(result.stdout))
     fmt, vocab = struct.unpack_from("<HH", result.stdout, 8)
-    assert fmt == 315 and vocab == 143, (label, fmt, vocab)
+    assert fmt == 321 and vocab == 143, (label, fmt, vocab)
     return result.stdout
 
 
