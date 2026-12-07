@@ -244,18 +244,34 @@ pub(crate) fn transport(
         None
     };
     let mut registers = Vec::new();
+    let vector128_indirect_keys = (indirect.is_some()
+        && pointer.is_some()
+        && descriptor_words.is_none()
+        && target.shape.byte_size
+            >= crate::instruction_selection::selection::extent_copy::VECTOR128_MIN_BYTES
+        && builder.environment.target().architecture == target::Architecture::Aarch64)
+        .then(|| {
+            Some((
+                builder.constraints.keys.packed_load_128?,
+                builder.constraints.keys.packed_store_128?,
+            ))
+        })
+        .flatten();
     let fragments = if indirect.is_some() {
-        (0..target.shape.byte_size)
-            .step_by(8)
-            .map(|offset| {
-                (
-                    offset,
-                    (target.shape.byte_size - offset).min(8),
-                    None,
-                    Some(offset),
-                )
-            })
-            .collect::<Vec<_>>()
+        let mut indirect_fragments = Vec::new();
+        let mut offset = 0_u32;
+        if vector128_indirect_keys.is_some() {
+            while offset + 16 <= target.shape.byte_size {
+                indirect_fragments.push((offset, 16_u32, None, Some(offset)));
+                offset += 16;
+            }
+        }
+        while offset < target.shape.byte_size {
+            let width = (target.shape.byte_size - offset).min(8);
+            indirect_fragments.push((offset, width, None, Some(offset)));
+            offset += width;
+        }
+        indirect_fragments
     } else {
         target
             .destination
@@ -329,6 +345,73 @@ pub(crate) fn transport(
         } else {
             None
         };
+        if byte_size == 16
+            && let Some((load128_key, store128_key)) = vector128_indirect_keys
+            && let Some((src_ptr, src_disp)) = prepared_pointer
+            && let Some(stack_offset) = stack_offset
+        {
+            let value =
+                super::super::structural::views_and_bytes::byte_copy::vector128_transport_register(
+                    builder,
+                    load128_key,
+                    place,
+                    source_offset,
+                )?;
+            if indices.is_empty() {
+                super::super::structural_case::memory(
+                    builder,
+                    block,
+                    place,
+                    source_offset,
+                    16,
+                    SelectedMemoryAccessRole::ReadPlace,
+                )?;
+            } else {
+                super::super::structural::runtime_address::footprint(
+                    builder,
+                    operation,
+                    place,
+                    source_offset,
+                    16,
+                    indices,
+                    super::super::structural::runtime_address::Written::None,
+                )?;
+            }
+            builder.emit(
+                selected_instructions::SelectedInstructionKind::PackedLoad128 {
+                    byte_offset: src_disp,
+                },
+                load128_key,
+                &[src_ptr, value],
+                Default::default(),
+            )?;
+            let (slot, address) = outgoing.ok_or_else(|| SelectedInstructionError::custody())?;
+            let (address, dst_disp) = super::super::structural::displaced_memory_pointer(
+                builder,
+                place,
+                address,
+                stack_offset,
+                16,
+                super::super::structural::provenance(operation),
+            )?;
+            super::super::structural::memory_at_origin(
+                builder,
+                super::super::call_arguments::invocation_memory_origin(operation),
+                place,
+                stack_offset,
+                16,
+                SelectedMemoryAccessRole::WriteOutgoing { slot },
+            )?;
+            builder.emit(
+                selected_instructions::SelectedInstructionKind::PackedStore128 {
+                    byte_offset: dst_disp,
+                },
+                store128_key,
+                &[address, value],
+                Default::default(),
+            )?;
+            continue;
+        }
         let output = super::super::structural_case::register(builder, place, offset, 64, false)?;
         if let Some(words) = descriptor_words {
             if byte_size != 8 || !matches!(value_byte_offset, 0 | 8) {

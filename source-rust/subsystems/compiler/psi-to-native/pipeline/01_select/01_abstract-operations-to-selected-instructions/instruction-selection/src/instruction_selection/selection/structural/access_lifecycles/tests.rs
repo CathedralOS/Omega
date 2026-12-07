@@ -140,6 +140,7 @@ pub(crate) fn execute_with_frame(
     frame: &[(selected_instructions::FrameStorageSlotId, u64)],
 ) -> (u64, u64) {
     let mut compared = (0_u64, 0_u64);
+    let mut vectors = vec![[0_u8; 16]; registers.len()];
     for instruction in instructions {
         let register =
             |operand: u16| instruction.operand(operand).unwrap().virtual_register.0 as usize;
@@ -267,6 +268,16 @@ pub(crate) fn execute_with_frame(
                 let address = (value(0) + u64::from(byte_offset)) as usize;
                 bytes[address..address + usize::from(byte_size)]
                     .copy_from_slice(&value(1).to_le_bytes()[..usize::from(byte_size)]);
+                continue;
+            }
+            SelectedInstructionKind::PackedLoad128 { byte_offset } => {
+                let address = (value(0) + u64::from(byte_offset)) as usize;
+                vectors[register(1)].copy_from_slice(&bytes[address..address + 16]);
+                continue;
+            }
+            SelectedInstructionKind::PackedStore128 { byte_offset } => {
+                let address = (value(0) + u64::from(byte_offset)) as usize;
+                bytes[address..address + 16].copy_from_slice(&vectors[register(1)]);
                 continue;
             }
             ref unexpected => panic!("unexpected resident codec instruction: {unexpected:?}"),

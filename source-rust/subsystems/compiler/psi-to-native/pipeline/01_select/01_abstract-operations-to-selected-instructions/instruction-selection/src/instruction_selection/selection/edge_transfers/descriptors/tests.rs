@@ -113,9 +113,33 @@ fn emitted(
 #[test]
 fn edge_copy_zero_small_tail_and_bulk_boundary_emit_exact_extents() {
     for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
-        for (size, chunks) in [(0, 0), (1, 1), (15, 4), (64, 8)] {
+        let is_arm64 = target.architecture == target::Architecture::Aarch64;
+        for (size, chunks) in [
+            (0, 0),
+            (1, 1),
+            (15, 4),
+            (16, 2),
+            (32, if is_arm64 { 2 } else { 4 }),
+            (64, if is_arm64 { 4 } else { 8 }),
+        ] {
             let (instructions, memory, _, _) = emitted(target, size, 0);
             assert_eq!(instructions.len(), 2 + 4 * chunks);
+            if is_arm64 && size >= 32 {
+                assert!(instructions.iter().any(|instruction| matches!(
+                    instruction.kind,
+                    SelectedInstructionKind::PackedLoad128 { .. }
+                )));
+                assert!(instructions.iter().any(|instruction| matches!(
+                    instruction.kind,
+                    SelectedInstructionKind::PackedStore128 { .. }
+                )));
+            } else {
+                assert!(!instructions.iter().any(|instruction| matches!(
+                    instruction.kind,
+                    SelectedInstructionKind::PackedLoad128 { .. }
+                        | SelectedInstructionKind::PackedStore128 { .. }
+                )));
+            }
             assert!(
                 !instructions
                     .iter()

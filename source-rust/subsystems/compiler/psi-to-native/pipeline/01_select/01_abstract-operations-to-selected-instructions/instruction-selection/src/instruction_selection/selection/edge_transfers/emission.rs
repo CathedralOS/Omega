@@ -45,6 +45,20 @@ impl Emission<'_> {
         byte_offset: u32,
         access: Option<(u32, SelectedMemoryAccessRole)>,
     ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let scalar_type = pointer_type(self.function)?;
+        self.emit_typed(kind, key, inputs, place, byte_offset, scalar_type, access)
+    }
+
+    pub(crate) fn emit_typed(
+        &mut self,
+        kind: SelectedInstructionKind,
+        key: register_model::RegisterConstraintKey,
+        inputs: &[VirtualRegisterId],
+        place: PlaceId,
+        byte_offset: u32,
+        scalar_type: semantic_vocabulary::ScalarType,
+        access: Option<(u32, SelectedMemoryAccessRole)>,
+    ) -> Result<VirtualRegisterId, SelectedInstructionError> {
         let function = self.function;
         let instruction_id = self.instruction_id()?;
         let output = VirtualRegisterId(
@@ -70,7 +84,7 @@ impl Emission<'_> {
             .class;
         self.registers.push(VirtualRegister {
             id: output,
-            scalar_type: pointer_type(function)?,
+            scalar_type,
             class,
             origin: VirtualRegisterOrigin::AbiTransport {
                 instruction: instruction_id,

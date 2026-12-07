@@ -201,6 +201,19 @@ impl ValidatedTargetRegisterEnvironment {
         }
     }
 
+    pub fn admits_packed_vector_displacement(&self, byte_offset: u32, byte_size: u32) -> bool {
+        if !matches!(byte_size, 4 | 8 | 16) {
+            return false;
+        }
+        match self.parts.target.architecture {
+            Architecture::X86_64 => byte_offset <= i32::MAX as u32,
+            Architecture::Aarch64 => {
+                (byte_offset.is_multiple_of(byte_size) && byte_offset / byte_size <= 4095)
+                    || byte_offset <= 255
+            }
+        }
+    }
+
     pub fn physical(&self) -> &ValidatedPhysicalRegisterModel {
         self.parts.physical
     }

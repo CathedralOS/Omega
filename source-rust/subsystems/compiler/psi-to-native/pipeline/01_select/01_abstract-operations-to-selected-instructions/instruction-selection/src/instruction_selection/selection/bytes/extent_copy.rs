@@ -7,12 +7,22 @@ use semantic_vocabulary::IntegerSign;
 
 pub(crate) const INLINE_MAX_BYTES: u32 = 64;
 
+/// Minimum extent size for 16-byte AArch64 vector inline copies. Keeping
+/// 16-byte copies scalar avoids store-to-load forwarding stalls when a 16-byte
+/// value was just materialized via narrower 4- or 8-byte stores (for example
+/// lane writes or two-GPR aggregate returns).
+pub(crate) const VECTOR128_MIN_BYTES: u32 = 32;
+
 pub(crate) fn chunks(byte_size: u32) -> impl Iterator<Item = (u32, u8)> {
+    chunks_with_max(byte_size, 8)
+}
+
+pub(crate) fn chunks_with_max(byte_size: u32, max_width: u32) -> impl Iterator<Item = (u32, u8)> {
     let mut offset = 0;
     std::iter::from_fn(move || {
-        let width = [8u32, 4, 2, 1]
+        let width = [16u32, 8, 4, 2, 1]
             .into_iter()
-            .find(|width| *width <= byte_size - offset)?;
+            .find(|width| *width <= max_width && *width <= byte_size - offset)?;
         let chunk = (offset, width as u8);
         offset += width;
         Some(chunk)
