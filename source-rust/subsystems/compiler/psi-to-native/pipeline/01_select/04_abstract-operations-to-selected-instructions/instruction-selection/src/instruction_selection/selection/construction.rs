@@ -28,6 +28,7 @@ pub(crate) fn build_plan(
         target,
         legalized.callable_invocations(),
     )?;
+    let external_entries = collect_external_entry_machines(legalized);
     let mut functions =
         if worker_budget::current_workers() > 1 && target.scalar_functions.len() >= 2 {
             use rayon::prelude::*;
@@ -53,6 +54,9 @@ pub(crate) fn build_plan(
                                 geometries,
                             );
                         let (declarations, inputs) = source.native_layout_inputs();
+                        let normalize_entry_integers = external_entries
+                            .as_ref()
+                            .is_none_or(|entries| entries.binary_search(&source.machine).is_ok());
                         scalar_graph::build_with_environment(
                             index,
                             source,
@@ -63,6 +67,7 @@ pub(crate) fn build_plan(
                             environment,
                             &backings,
                             legalized,
+                            normalize_entry_integers,
                         )
                     },
                 )
@@ -78,6 +83,9 @@ pub(crate) fn build_plan(
                 .enumerate()
                 .map(|(index, source)| {
                     let (declarations, inputs) = source.native_layout_inputs();
+                    let normalize_entry_integers = external_entries
+                        .as_ref()
+                        .is_none_or(|entries| entries.binary_search(&source.machine).is_ok());
                     scalar_graph::build_with_environment(
                         index,
                         source,
@@ -88,6 +96,7 @@ pub(crate) fn build_plan(
                         environment,
                         &backings,
                         legalized,
+                        normalize_entry_integers,
                     )
                 })
                 .collect::<Result<Vec<_>, _>>()?
@@ -110,4 +119,70 @@ pub(crate) fn build_plan(
         entry: target.entry,
         functions: functions.into(),
     })
+}
+
+/// Collect machines that can be entered from outside a direct internal Omega
+/// call (the program entry, independent entries, indirect callable targets,
+/// installed handlers, or address-taken machines). Returns `None` when
+/// execution facts are absent so callers stay conservative.
+fn collect_external_entry_machines(
+    legalized: &BoundExecutionPlan<'_>,
+) -> Option<Vec<semantic_vocabulary::MachineId>> {
+    use legalized_operations::LegalizedScalarInstructionKind;
+    use terminal_psi::execution::callable_reach::ReachedCallableTarget;
+
+    let target = legalized.plan();
+    let execution = target.execution.as_ref()?;
+    let mut entries = Vec::new();
+    entries.push(target.entry);
+    entries.push(execution.roots().entry);
+    let record_summary =
+        |summary: &terminal_psi::execution::callable_reach::ReachableCallableInvocations,
+         entries: &mut Vec<semantic_vocabulary::MachineId>| {
+            entries.extend(summary.roots.iter().copied());
+            for invocation in &summary.invocations {
+                if !matches!(invocation.target, ReachedCallableTarget::Declaration(_)) {
+                    entries.extend(invocation.selected_machines.iter().copied());
+                }
+            }
+        };
+    record_summary(execution.callable_invocations(), &mut entries);
+    for (entry, summary) in execution.entry_callable_invocations() {
+        entries.push(*entry);
+        record_summary(summary, &mut entries);
+    }
+    record_summary(legalized.callable_invocations(), &mut entries);
+    let installations = legalized.installations();
+    if let Some(entry) = installations.installed_entry {
+        entries.push(entry.machine);
+    }
+    for installation in &installations.installations {
+        entries.push(installation.machine);
+        entries.push(installation.validator);
+    }
+    for entry in &installations.entries {
+        entries.push(entry.machine);
+        entries.push(entry.callback.machine);
+    }
+    for &(machine, _) in &target.installation_operations {
+        entries.push(machine);
+    }
+    for function in &target.scalar_functions {
+        for block in &function.blocks {
+            for instruction in &block.instructions {
+                match instruction.kind {
+                    LegalizedScalarInstructionKind::MachineAddress { machine }
+                    | LegalizedScalarInstructionKind::EstablishNativeCodeLayout {
+                        machine, ..
+                    } => {
+                        entries.push(machine);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    entries.sort_unstable();
+    entries.dedup();
+    Some(entries)
 }
