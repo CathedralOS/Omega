@@ -637,13 +637,16 @@ impl Program<'_> {
             // the captured reference decides, and the capture keeps that
             // reference's exact type.
             let declared = self.local_type(id, *referee)?;
-            // The capture names either an existing reference binding or a
-            // newly borrowed record place (`transition @inventory.roots[i]`).
-            // Reading an existing reference binding as a value would dereference
-            // it, so names stay on `CaptureReference` while explicit borrows
-            // observe the borrowed place directly.
+            // The capture names an existing reference binding, a newly borrowed
+            // record place (`transition @inventory.roots[i]`), or a first-class
+            // reference value (`let r: @T = @x; transition r`, `transition s.r`,
+            // `transition get_ref(@x)`). Borrowed formals stay on
+            // `CaptureReference`, explicit borrows observe the borrowed place
+            // directly, and first-class references observe `Referent(descriptor)`.
             match self.node(id, local.initial_value)? {
-                ExpressionNode::Name(path) => {
+                ExpressionNode::Name(path)
+                    if slots[self.slot_of(id, slots, path)?].borrowed.is_some() =>
+                {
                     let original = self.slot_of(id, slots, path)?;
                     if slots[original].erased {
                         return Err(reject(
@@ -767,6 +770,127 @@ impl Program<'_> {
                             slot: self.next_slot(slots),
                             value,
                             home,
+                        },
+                    ));
+                }
+                node @ (ExpressionNode::Name(_)
+                | ExpressionNode::Member(_)
+                | ExpressionNode::Indexed(_)
+                | ExpressionNode::Call(_)
+                | ExpressionNode::Unary(_)
+                | ExpressionNode::Block(_)
+                | ExpressionNode::Match(_)
+                | ExpressionNode::Cast(_)) => {
+                    let is_name = matches!(node, ExpressionNode::Name(_));
+                    if let ExpressionNode::Name(path) = node {
+                        let original = self.slot_of(id, slots, path)?;
+                        if slots[original].erased {
+                            return Err(reject(
+                                id,
+                                SourceOrigin::of(
+                                    self.typed.expression_table.source_span(local.initial_value),
+                                ),
+                                "reference capture of an erased binding",
+                            ));
+                        }
+                    }
+                    let evaluated = self.expression(id, slots, local.initial_value, None)?;
+                    let (value, descriptor_type) = match &evaluated.kind {
+                        ExpressionKind::Referent(descriptor) => {
+                            let Some(descriptor_type) = descriptor.result else {
+                                return fault(if is_name {
+                                    "reference capture without matching storage and access"
+                                } else {
+                                    "reference capture without an existing reference binding"
+                                });
+                            };
+                            (evaluated, descriptor_type)
+                        }
+                        _ => {
+                            let Some(descriptor_type) = evaluated.result else {
+                                return fault(if is_name {
+                                    "reference capture without matching storage and access"
+                                } else {
+                                    "reference capture without an existing reference binding"
+                                });
+                            };
+                            let Some((referent, _)) =
+                                self.reference_referent(id, descriptor_type)?
+                            else {
+                                return fault(if is_name {
+                                    "reference capture without matching storage and access"
+                                } else {
+                                    "reference capture without an existing reference binding"
+                                });
+                            };
+                            let wrapped = crate::body::Expression {
+                                call_context: None,
+                                source: evaluated.source,
+                                result: Some(referent),
+                                kind: ExpressionKind::Referent(Box::new(evaluated)),
+                            };
+                            (wrapped, descriptor_type)
+                        }
+                    };
+                    let Some((referent, ref_access)) =
+                        self.reference_referent(id, descriptor_type)?
+                    else {
+                        return fault(if is_name {
+                            "reference capture without matching storage and access"
+                        } else {
+                            "reference capture without an existing reference binding"
+                        });
+                    };
+                    if ref_access == terminal_psi::StructuralAccess::WriteOnlyBorrow
+                        || *access == language_core::ReferenceAccess::WriteOnly
+                    {
+                        return Err(reject(
+                            id,
+                            value.source,
+                            "reference capture of a write-only borrow",
+                        ));
+                    }
+                    let matching_access = matches!(
+                        (*access, ref_access),
+                        (
+                            language_core::ReferenceAccess::Shared,
+                            terminal_psi::StructuralAccess::SharedBorrow
+                        ) | (
+                            language_core::ReferenceAccess::Mutable,
+                            terminal_psi::StructuralAccess::MutableBorrow
+                        )
+                    );
+                    if !matching_access || !self.same_type(Some(referent), declared) {
+                        return fault("reference capture without matching storage and access");
+                    }
+                    if matches!(referent, ValueType::Rigid(_)) {
+                        return unserved("reference capture of a rigid borrow");
+                    }
+                    if let Some(root) =
+                        crate::read::storage_path::root_slot(id, &value, &self.captures)?
+                        && slots[root].erased
+                    {
+                        return Err(reject(
+                            id,
+                            value.source,
+                            "reference capture of an erased binding",
+                        ));
+                    }
+                    let borrowed_regions = self.formed_loan_regions(id, slots, &value)?;
+                    return Ok((
+                        Slot {
+                            symbol: local.symbol,
+                            value_type: referent,
+                            assignable: false,
+                            homed: matches!(referent, ValueType::Scalar(..)),
+                            erased: false,
+                            borrowed: Some(*access),
+                            borrowed_regions,
+                        },
+                        Statement::Observe {
+                            slot: self.next_slot(slots),
+                            value,
+                            home: None,
                         },
                     ));
                 }

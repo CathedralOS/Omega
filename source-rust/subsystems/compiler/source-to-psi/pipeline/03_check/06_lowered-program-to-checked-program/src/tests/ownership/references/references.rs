@@ -1947,6 +1947,142 @@ machine build_entry() -> u64 {
 }
 
 #[test]
+fn transition_subject_from_first_class_reference_local_and_field() {
+    use terminal_interpreter::{TerminalExecutionResult, TerminalExecutionStatus, TerminalProgram};
+
+    // First-class reference local: `let slot_ref: @Slot = @inventory.slots[index]; transition slot_ref { ... }`.
+    let local_source = "data Item { value: u64; }
+data Slot {
+    case Empty;
+    case Held(item: Item);
+}
+data Inventory {
+    slots: [Slot; 4];
+}
+machine read_item(item: @Item) -> u64 { item.value }
+machine inspect(inventory: @Inventory, index: u64) -> u64
+requires index < 4
+{
+    let slot_ref: @Slot = @inventory.slots[index];
+    transition slot_ref {
+        Slot::Held { item } -> read_item(item),
+        Slot::Empty -> 0
+    }
+}
+machine build_entry() -> u64 {
+    mutable inventory: Inventory;
+    inventory.slots[2] = Slot::Held { item: Item { value: 42 } };
+    inspect(@inventory, 2)
+}";
+    let RouteVerdict::Accepted(accepted) =
+        crate::tests::build_purpose::judge_build(local_source).unwrap()
+    else {
+        panic!(
+            "first-class reference local transition subject must pass: {:?}",
+            crate::tests::build_purpose::judge_build(local_source)
+        );
+    };
+    let publication = accepted.publish_invocation().unwrap();
+    let terminal = TerminalProgram::borrow(publication.artifact.view()).unwrap();
+    let mut instance = terminal.instantiate(Default::default()).unwrap();
+    let status = instance
+        .invoke(&mut terminal_work::WorkMeter::with_budget(10_000))
+        .unwrap();
+    assert!(
+        matches!(
+            status,
+            TerminalExecutionStatus::Complete(TerminalExecutionResult::Scalar(
+                terminal_interpreter::TerminalScalarValue::Integer {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(42),
+                    ..
+                }
+            ))
+        ),
+        "{status:?}"
+    );
+
+    // First-class reference stored in a field: `transition view.slot { ... }`.
+    let field_source = "data Item { value: u64; }
+data Slot {
+    case Empty;
+    case Held(item: Item);
+}
+data Inventory {
+    slots: [Slot; 4];
+}
+data SlotView<'a> {
+    slot: @'a Slot;
+}
+machine read_item(item: @Item) -> u64 { item.value }
+machine inspect(inventory: @Inventory, index: u64) -> u64
+requires index < 4
+{
+    let view: SlotView = SlotView { slot: @inventory.slots[index] };
+    transition view.slot {
+        Slot::Held { item } -> read_item(item),
+        Slot::Empty -> 0
+    }
+}
+machine build_entry() -> u64 {
+    mutable inventory: Inventory;
+    inventory.slots[1] = Slot::Held { item: Item { value: 99 } };
+    inspect(@inventory, 1)
+}";
+    let RouteVerdict::Accepted(accepted) =
+        crate::tests::build_purpose::judge_build(field_source).unwrap()
+    else {
+        panic!(
+            "first-class reference field transition subject must pass: {:?}",
+            crate::tests::build_purpose::judge_build(field_source)
+        );
+    };
+    let publication = accepted.publish_invocation().unwrap();
+    let terminal = TerminalProgram::borrow(publication.artifact.view()).unwrap();
+    let mut instance = terminal.instantiate(Default::default()).unwrap();
+    let status = instance
+        .invoke(&mut terminal_work::WorkMeter::with_budget(10_000))
+        .unwrap();
+    assert!(
+        matches!(
+            status,
+            TerminalExecutionStatus::Complete(TerminalExecutionResult::Scalar(
+                terminal_interpreter::TerminalScalarValue::Integer {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(99),
+                    ..
+                }
+            ))
+        ),
+        "{status:?}"
+    );
+
+    // Negative twin: mutable first-class reference local keeps loan overlap checks live.
+    let overlap = "data Item { value: u64; }
+data Slot {
+    case Empty;
+    case Held(item: Item);
+}
+data Holder { slot: Slot; }
+machine bump_both(item: @mutable Item, holder: @Holder) -> u64 {
+    item.value = 9;
+    0
+}
+machine build_entry() -> u64 {
+    mutable holder: Holder;
+    holder.slot = Slot::Held { item: Item { value: 1 } };
+    let slot_ref: @mutable Slot = @mutable holder.slot;
+    transition slot_ref {
+        Slot::Held { item } -> bump_both(item, @holder),
+        Slot::Empty -> 0
+    }
+}";
+    let verdict = crate::tests::build_purpose::judge_build(overlap).unwrap();
+    assert!(
+        matches!(&verdict, RouteVerdict::Rejected { conflicts, .. } if !conflicts.is_empty()),
+        "overlapping loan from mutable first-class reference local must reject: {verdict:?}"
+    );
+}
+
+#[test]
 fn copying_a_borrowed_record_into_a_returning_call_preserves_the_loan() {
     let source = r#"
 data File { byte: u8; }
