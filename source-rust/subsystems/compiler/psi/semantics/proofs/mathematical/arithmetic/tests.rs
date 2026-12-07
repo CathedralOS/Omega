@@ -1333,3 +1333,44 @@ fn checked_integer_prefix_verifies_valid_extensions_and_rejects_tampering() {
             .is_err()
     );
 }
+
+#[test]
+fn frozen_prefix_overlay_shares_terms_and_round_trips_wire_format() {
+    let prefix = CheckedIntegerPrefix::get(IntegerTheoryTier::Order);
+    let (mut arena, _, theory) = prefix.instantiate();
+    let core = theory.core().expect("core emitted");
+    let base_len = arena.len();
+    assert!(base_len > 0);
+    assert_ne!(arena.prefix_id(), 0);
+
+    // Re-inserting constants and compound terms already in the frozen prefix
+    // returns their existing prefix handles without growing the local delta.
+    let zero = arena.insert(Term::Constant {
+        declaration: core.int_zero,
+        levels: Vec::new(),
+    });
+    let le = arena.insert(Term::Constant {
+        declaration: core.int_le,
+        levels: Vec::new(),
+    });
+    assert!(zero.arena_index() as usize <= base_len);
+    assert!(le.arena_index() as usize <= base_len);
+    assert_eq!(arena.len(), base_len);
+
+    // Inserting a novel compound term appends after `base_len` and hash-conses locally.
+    let fresh = arena.apply_binary(le, zero, zero);
+    let after_fresh = arena.len();
+    assert!(after_fresh > base_len);
+    let fresh_again = arena.apply_binary(le, zero, zero);
+    assert_eq!(fresh, fresh_again);
+    assert_eq!(arena.len(), after_fresh);
+
+    // Wire round-trip preserves exact term contents and equality while clearing `prefix_id`.
+    let limits = record_storage::RecordLimits::default();
+    let bytes = record_storage::encode(&arena, limits).expect("encode overlay arena");
+    let decoded: TermArena = record_storage::decode(&bytes, limits).expect("decode overlay arena");
+    assert_eq!(decoded, arena);
+    assert_eq!(decoded.len(), arena.len());
+    assert_eq!(decoded.prefix_id(), 0);
+    assert_eq!(decoded.get(fresh), arena.get(fresh));
+}
