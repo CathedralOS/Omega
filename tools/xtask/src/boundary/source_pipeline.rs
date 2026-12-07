@@ -2,10 +2,9 @@
 //! stage DAG for the Omega-written compiler under `source/subsystems/compiler/`
 //! (`wiki/drafts/designs/compiler_pipeline_architecture.md`).
 //!
-//! Existing flat root files are tracked in a shrinking legacy allowlist so
-//! incremental split PRs stay green while forbidding new root monoliths,
-//! undeclared pipeline directories, cross-stage imports, and source leaks into
-//! `03_check/`.
+//! All 20 pre-migration root files have moved into `pipeline/`, so non-test
+//! root `.omg` files (aside from `build.omg`), undeclared pipeline directories,
+//! cross-stage imports, and source leaks into `03_check/` are all forbidden.
 
 use super::{
     collect_files_with_ext, normalize_lexical, parse_build_path_location, parse_omega_use_package,
@@ -38,39 +37,8 @@ const PSI_TO_NATIVE_STAGES: &[(&str, &str)] = &[
     ("03_emit", "05_machine-program-to-verified-image"),
 ];
 
-/// Shrinking allowlist of pre-migration root `.omg` files under
-/// `source/subsystems/compiler/source-to-psi/`. Delete entries as files move
-/// into `pipeline/`; never add new root monoliths.
-const SOURCE_TO_PSI_LEGACY_ROOT_FILES: &[&str] = &[
-    "bounded_proof.omg",
-    "check.omg",
-    "index.omg",
-    "lower.omg",
-    "mono.omg",
-    "private_progress.omg",
-    "psi_opt.omg",
-];
-
-/// Shrinking allowlist of pre-migration root `.omg` files under
-/// `source/subsystems/compiler/psi-to-native/`.
-const PSI_TO_NATIVE_LEGACY_ROOT_FILES: &[&str] = &[
-    "elf64.omg",
-    "elf64_arm64.omg",
-    "emit.omg",
-    "emit_arm64.omg",
-    "macho64_arm64.omg",
-    "obj_verify.omg",
-    "pe64.omg",
-    "pe64_arm64.omg",
-    "regalloc.omg",
-    "unwind_debug.omg",
-    "verify_corresp.omg",
-    "verify_install.omg",
-    "verify_provider.omg",
-];
-
-/// Legacy monolith entry files that new stage packages under `pipeline/` must
-/// never reach back into.
+/// Retired root monolith entry names that pipeline stages and representations
+/// must never import.
 const LEGACY_MONOLITHS: &[&str] = &[
     "check.omg",
     "emit.omg",
@@ -85,7 +53,6 @@ struct CompilerHalfSpec {
     root: &'static str,
     package_name: &'static str,
     stages: &'static [(&'static str, &'static str)],
-    legacy_root_files: &'static [&'static str],
     source_free_phase: Option<&'static str>,
 }
 
@@ -94,14 +61,12 @@ const COMPILER_HALVES: &[CompilerHalfSpec] = &[
         root: SOURCE_TO_PSI_ROOT,
         package_name: "compiler_source_to_psi",
         stages: SOURCE_TO_PSI_STAGES,
-        legacy_root_files: SOURCE_TO_PSI_LEGACY_ROOT_FILES,
         source_free_phase: Some("03_check"),
     },
     CompilerHalfSpec {
         root: PSI_TO_NATIVE_ROOT,
         package_name: "compiler_psi_to_native",
         stages: PSI_TO_NATIVE_STAGES,
-        legacy_root_files: PSI_TO_NATIVE_LEGACY_ROOT_FILES,
         source_free_phase: None,
     },
 ];
@@ -158,10 +123,9 @@ fn check_half_layout(root: &Path, spec: &CompilerHalfSpec, violations: &mut Vec<
             && name.ends_with(".omg")
             && name != "build.omg"
             && !name.ends_with("_test.omg")
-            && !spec.legacy_root_files.contains(&name.as_str())
         {
             violations.push(format!(
-                "{}/{}: new root .omg file is forbidden; place stage code under {}/pipeline/<NN_phase>/<NN_stage>/ or driver/",
+                "{}/{}: root .omg file is forbidden; place stage code under {}/pipeline/<NN_phase>/<NN_stage>/ or driver/",
                 spec.root, name, spec.root
             ));
         }
@@ -464,7 +428,7 @@ mod tests {
         fs::create_dir_all(&ingest).unwrap();
         fs::create_dir_all(&check).unwrap();
         fs::write(
-            root.join("source/subsystems/compiler/source-to-psi/index.omg"),
+            root.join("source/subsystems/compiler/source-to-psi/build.omg"),
             "",
         )
         .unwrap();
@@ -493,15 +457,27 @@ mod tests {
     fn rejects_new_root_monolith_and_undeclared_pipeline_dirs() {
         let root = temp_root("layout-bad");
         let half = root.join("source/subsystems/compiler/source-to-psi");
+        let native_half = root.join("source/subsystems/compiler/psi-to-native");
         fs::create_dir_all(half.join("pipeline/99_rogue")).unwrap();
         fs::create_dir_all(half.join("pipeline/00_ingest/99_extra-stage")).unwrap();
+        fs::create_dir_all(&native_half).unwrap();
         fs::write(half.join("new_monolith.omg"), "").unwrap();
+        fs::write(half.join("index.omg"), "").unwrap();
+        fs::write(native_half.join("emit.omg"), "").unwrap();
 
         let errs = violations(&root);
         let _ = fs::remove_dir_all(&root);
         assert!(
             errs.iter().any(|e| e.contains("new_monolith.omg")),
             "expected new root monolith rejection: {errs:?}"
+        );
+        assert!(
+            errs.iter().any(|e| e.contains("source-to-psi/index.omg")),
+            "expected retired root monolith index.omg rejection: {errs:?}"
+        );
+        assert!(
+            errs.iter().any(|e| e.contains("psi-to-native/emit.omg")),
+            "expected retired root monolith emit.omg rejection: {errs:?}"
         );
         assert!(
             errs.iter().any(|e| e.contains("99_rogue")),
