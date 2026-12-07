@@ -1854,6 +1854,17 @@ pub fn aarch64_register_constraint_catalog(
         implicit_defs: Vec::new(),
         clobbers: sorted_units(view("nzcv").units.iter().copied()),
     });
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: crate::AARCH64_SCALAR_FLOAT_COMPARE_FLAGS,
+        operands: vec![
+            allocatable(0, RegisterOperandAccess::Use, VECTOR128),
+            allocatable(1, RegisterOperandAccess::Use, VECTOR128),
+        ],
+        implicit_uses: sorted_units(view("fpcr").units.iter().copied()),
+        implicit_defs: sorted_units(view("nzcv").units.iter().copied()),
+        clobbers: Vec::new(),
+    });
     for (key, inputs) in [
         (crate::AARCH64_FLOAT_RESULT_TRAPPING, 1),
         (crate::AARCH64_FLOAT_RESULT_SATURATING, 2),

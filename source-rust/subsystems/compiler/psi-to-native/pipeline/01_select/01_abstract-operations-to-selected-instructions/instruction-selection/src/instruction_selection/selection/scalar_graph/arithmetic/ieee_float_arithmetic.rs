@@ -37,6 +37,7 @@ pub(crate) struct NativeFloatRegKeys {
     pub(crate) float64_to_vec128_key: RegisterConstraintKey,
     pub(crate) vec128_to_float64_key: RegisterConstraintKey,
     pub(crate) materialize_imm_key: Option<RegisterConstraintKey>,
+    pub(crate) compare_flags_key: Option<RegisterConstraintKey>,
 }
 
 impl NativeFloatRegKeys {
@@ -102,6 +103,13 @@ impl NativeFloatRegKeys {
                 .and_then(|row| row.operands.first())
                 .is_some_and(|op| op.class == vec128_class)
         });
+        let compare_flags_key = keys.scalar_float_compare_flags.filter(|&key| {
+            catalog.constraint(key).is_some_and(|row| {
+                row.operands.len() == 2
+                    && row.operands[0].class == vec128_class
+                    && row.operands[1].class == vec128_class
+            })
+        });
         Some(Self {
             vec128_class,
             float64_class,
@@ -113,6 +121,7 @@ impl NativeFloatRegKeys {
             float64_to_vec128_key,
             vec128_to_float64_key,
             materialize_imm_key,
+            compare_flags_key,
         })
     }
 }
@@ -882,6 +891,84 @@ pub(crate) fn try_emit_immediate_constant(
         true,
     );
     Ok(true)
+}
+
+pub(crate) fn fusable_branch_compare(
+    instruction: &LegalizedScalarInstruction,
+    target: target::NativeTarget,
+) -> Option<(
+    IeeeFloatFormat,
+    semantic_vocabulary::IeeeFloatComparisonOperation,
+)> {
+    if classify_supported_float_op(instruction, target) != Some(SupportedFloatOp::Compare) {
+        return None;
+    }
+    let LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { realization, .. } =
+        &instruction.kind
+    else {
+        return None;
+    };
+    let FloatOp::Compare(cmp) = realization.operation else {
+        return None;
+    };
+    match cmp {
+        semantic_vocabulary::IeeeFloatComparisonOperation::Equal
+        | semantic_vocabulary::IeeeFloatComparisonOperation::NotEqual
+        | semantic_vocabulary::IeeeFloatComparisonOperation::Less
+        | semantic_vocabulary::IeeeFloatComparisonOperation::Greater => {
+            Some((realization.format, cmp))
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn emit_branch_compare(
+    operation: &LegalizedScalarInstruction,
+    state: &mut Builder<'_>,
+) -> Result<(), SelectedInstructionError> {
+    let result = operation
+        .result
+        .ok_or(SelectedInstructionError::custody())?;
+    let LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic {
+        realization,
+        arguments: values,
+        ..
+    } = &operation.kind
+    else {
+        return Err(SelectedInstructionError::custody());
+    };
+    let Some((format, cmp)) = fusable_branch_compare(operation, state.environment.target()) else {
+        return Err(SelectedInstructionError::custody());
+    };
+    let reg_keys = state
+        .scalar_float_plan
+        .keys
+        .ok_or(SelectedInstructionError::custody())?;
+    let compare_flags_key = reg_keys
+        .compare_flags_key
+        .ok_or(SelectedInstructionError::custody())?;
+    let scalar = realization.operation.result_type(format);
+    let operand = realization.operation.operand_type(format);
+    if result.scalar_type.as_checking() != scalar || values.len() != 2 {
+        return Err(SelectedInstructionError::custody());
+    }
+    let lhs = ensure_vec_operand(values[0], operand, reg_keys, state)?;
+    let rhs = ensure_vec_operand(values[1], operand, reg_keys, state)?;
+    let operands = if cmp == semantic_vocabulary::IeeeFloatComparisonOperation::Greater {
+        [rhs, lhs]
+    } else {
+        [lhs, rhs]
+    };
+    let provenance = operation_provenance(
+        operation,
+        values.iter().copied().chain([result.value]).collect(),
+    );
+    state.emit(
+        SelectedInstructionKind::ScalarFloatCompareFlags { format },
+        compare_flags_key,
+        &operands,
+        provenance,
+    )
 }
 
 pub(crate) fn emit(

@@ -1559,3 +1559,46 @@ fn materialize_scalar_float_immediate_encodes_movi_zero_and_fmov_imm8() {
         Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
     );
 }
+
+#[test]
+fn scalar_float_compare_flags_encodes_single_fcmp_word_defining_nzcv() {
+    use semantic_vocabulary::IeeeFloatFormat;
+    let p = phys();
+    let k = key(Fam::ScalarFloatCompareFlags);
+    let ops = vs(p, &["q0", "q1"]);
+
+    // fcmp d0, d1: 0x1e60_2000 | (1 << 16) | (0 << 5) = 0x1e61_2000
+    let f64_kind = Kind::ScalarFloatCompareFlags {
+        format: IeeeFloatFormat::Binary64,
+    };
+    let encoded_f64 = encode_aarch64_selected_form(p, f64_kind, k, &ops).unwrap();
+    assert_eq!(encoded_f64.bytes(), le(&[0x1e61_2000]));
+    assert!(encoded_f64.footprint().writes_nzcv);
+    assert!(encoded_f64.footprint().register_writes.is_empty());
+    assert_eq!(encoded_f64.footprint().register_reads, ops);
+    assert_eq!(
+        encoded_f64.footprint().encoded.implicit_unit_defs,
+        p.model().view_named("nzcv").unwrap().units
+    );
+    assert_eq!(
+        validate_aarch64_selected_form_encoding(p, f64_kind, k, &ops, encoded_f64.bytes()).unwrap(),
+        encoded_f64
+    );
+
+    // fcmp s0, s1: 0x1e20_2000 | (1 << 16) | (0 << 5) = 0x1e21_2000
+    let f32_kind = Kind::ScalarFloatCompareFlags {
+        format: IeeeFloatFormat::Binary32,
+    };
+    let encoded_f32 = encode_aarch64_selected_form(p, f32_kind, k, &ops).unwrap();
+    assert_eq!(encoded_f32.bytes(), le(&[0x1e21_2000]));
+
+    // Negative: wrong operand count or GPR operand must fail closed.
+    assert_eq!(
+        encode_aarch64_selected_form(p, f64_kind, k, &vs(p, &["q0"])),
+        Err(Aarch64SelectedFormEncodingError::OperandCountMismatch)
+    );
+    assert_eq!(
+        encode_aarch64_selected_form(p, f64_kind, k, &vs(p, &["x0", "q1"])),
+        Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
+    );
+}

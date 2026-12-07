@@ -323,6 +323,7 @@ pub fn target_register_environment_identity(
         selected_keys.scalar_float_binary_reg,
         selected_keys.scalar_float_unary_reg,
         selected_keys.scalar_float_compare_reg,
+        selected_keys.scalar_float_compare_flags,
         selected_keys.vzeroupper,
         selected_keys.packed_load_256,
         selected_keys.packed_store_256,

@@ -195,6 +195,12 @@ pub enum SelectedInstructionKind {
     ScalarFloatCompareReg {
         form: crate::IeeeFloatArithmeticForm,
     },
+    /// Compare two scalar IEEE-754 floats in `VECTOR128` registers and set
+    /// architectural condition flags directly (`fcmp d_lhs, d_rhs` / `fcmp s_lhs, s_rhs`)
+    /// for a fused conditional branch terminator.
+    ScalarFloatCompareFlags {
+        format: semantic_vocabulary::IeeeFloatFormat,
+    },
     FloatResultPolicy {
         form: crate::FloatResultPolicyForm,
     },
@@ -779,6 +785,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::ScalarFloatBinaryReg { .. }
             | $crate::SelectedInstructionKind::ScalarFloatUnaryReg { .. }
             | $crate::SelectedInstructionKind::ScalarFloatCompareReg { .. }
+            | $crate::SelectedInstructionKind::ScalarFloatCompareFlags { .. }
             | $crate::SelectedInstructionKind::PackedSubF32x4Reg
             | $crate::SelectedInstructionKind::PackedMulF32x4Reg
             | $crate::SelectedInstructionKind::PackedFmaF32x4Reg
