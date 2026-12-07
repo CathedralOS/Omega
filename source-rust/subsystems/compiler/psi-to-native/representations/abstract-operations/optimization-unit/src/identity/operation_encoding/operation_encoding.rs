@@ -444,6 +444,8 @@ field!(terminal_psi::PrivilegeExitKind, |bytes, value| bytes.u8(
     match value {
         terminal_psi::PrivilegeExitKind::InterruptReturn => 0,
         terminal_psi::PrivilegeExitKind::SystemReturn => 1,
+        terminal_psi::PrivilegeExitKind::InterruptReturnFullContext => 2,
+        terminal_psi::PrivilegeExitKind::SystemReturnFullContext => 3,
     }
 ));
 field!(

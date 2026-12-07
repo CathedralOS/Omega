@@ -1352,7 +1352,19 @@ fn audit_terminator_places(
                 audit_call_places(call, use_block_idx, cfg, candidates, resolved, rejected);
             }
         }
-        Terminator::Crash { .. } | Terminator::PrivilegeExit { .. } => {}
+        Terminator::PrivilegeExit {
+            restored_registers: Some(regs),
+            ..
+        } => {
+            if resolved.contains_key(&regs.source) {
+                rejected.insert(regs.source);
+            }
+        }
+        Terminator::Crash { .. }
+        | Terminator::PrivilegeExit {
+            restored_registers: None,
+            ..
+        } => {}
     }
 }
 
@@ -2250,9 +2262,18 @@ fn audit_terminator_scalar_uses(
             }
         }
         Terminator::Crash { .. } => {}
-        Terminator::PrivilegeExit { operands, .. } => {
+        Terminator::PrivilegeExit {
+            operands,
+            restored_registers,
+            ..
+        } => {
             for operand in operands {
                 reject(*operand, rejected);
+            }
+            if let Some(regs) = restored_registers {
+                for idx in &regs.indices {
+                    reject(idx.operand.value, rejected);
+                }
             }
         }
     }
@@ -2663,9 +2684,17 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
                 }
             }
         }
-        Terminator::PrivilegeExit { operands, .. } => {
+        Terminator::PrivilegeExit {
+            operands,
+            restored_registers,
+            ..
+        } => {
             for operand in operands {
                 remap_val(operand, map);
+            }
+            if let Some(regs) = restored_registers {
+                remap_path_indices(&mut regs.path, map);
+                remap_runtime_indices(&mut regs.indices, map);
             }
         }
         Terminator::EliminateEmpty { .. }

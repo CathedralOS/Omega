@@ -103,7 +103,7 @@ pub(crate) fn validate_machine(
             &scalar_index,
             &return_sources,
         )?;
-        validate_privilege_exit(module, &scalar_index, block)?;
+        validate_privilege_exit(module, machine, &scalar_index, block)?;
         validate_partial_affine_discards(module, machine, block)?;
     }
     Ok(())
@@ -111,6 +111,7 @@ pub(crate) fn validate_machine(
 
 fn validate_privilege_exit(
     module: &TerminalModule,
+    machine: &TerminalMachine,
     scalar_index: &terminal_semantics::MachineScalarIndex,
     block: &terminal_psi::Block,
 ) -> Result<(), CodecError> {
@@ -120,6 +121,7 @@ fn validate_privilege_exit(
         interrupt_control,
         kind,
         operands,
+        restored_registers,
         ..
     } = &block.terminator
     else {
@@ -142,6 +144,33 @@ fn validate_privilege_exit(
     for operand in operands {
         if scalar_index.value_type(*operand) != Some(u64_ty) {
             return malformed("privilege-exit terminator operands must be u64 scalars");
+        }
+    }
+    match (kind.restores_register_block(), restored_registers) {
+        (false, None) => {}
+        (true, Some(source)) => {
+            if !matches!(
+                source.access,
+                terminal_psi::StructuralAccess::SharedBorrow
+                    | terminal_psi::StructuralAccess::MutableBorrow
+            ) {
+                return malformed(
+                    "full-context privilege-exit register block requires a readable borrow",
+                );
+            }
+            super::storage_foundations::validate_hardware_array_loan(
+                module, machine, source, false, 64, 15,
+            )?;
+        }
+        (true, None) => {
+            return malformed(
+                "full-context privilege-exit terminator requires a borrowed [u64; 15] register block",
+            );
+        }
+        (false, Some(_)) => {
+            return malformed(
+                "ordinary privilege-exit terminator must not carry a register-block borrow",
+            );
         }
     }
     Ok(())

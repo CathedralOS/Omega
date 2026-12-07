@@ -1351,6 +1351,14 @@ impl LegalizedStructuralCaseSource {
 pub type LegalizedCasePointerSlot = target_vocabulary::TargetCasePointerSlot;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegalizedPrivilegeExitRegisters {
+    pub source: PlaceId,
+    pub access: terminal_psi::StructuralAccess,
+    pub path: Vec<terminal_psi::StructuralPathSegment>,
+    pub indices: Vec<crate::LegalizedRuntimeIndexOperand>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LegalizedScalarTerminator {
     EliminateEmpty {
         psi_edge: EdgeId,
@@ -1396,6 +1404,7 @@ pub enum LegalizedScalarTerminator {
         interrupt_control: semantic_vocabulary::ServiceId,
         kind: terminal_psi::PrivilegeExitKind,
         operands: Vec<ValueId>,
+        restored_registers: Option<LegalizedPrivilegeExitRegisters>,
         work: Vec<operation_evidence::provenance::WorkSettlement>,
         effect: EffectLink,
         ownership: Vec<OwnershipEvent>,
@@ -1524,7 +1533,18 @@ impl LegalizedScalarTerminator {
                 _ => false,
             }),
             Self::Crash { .. } => false,
-            Self::PrivilegeExit { operands, .. } => operands.contains(&value),
+            Self::PrivilegeExit {
+                operands,
+                restored_registers,
+                ..
+            } => {
+                operands.contains(&value)
+                    || restored_registers.as_ref().is_some_and(|regs| {
+                        regs.indices
+                            .iter()
+                            .any(|index| index.operand.value == value)
+                    })
+            }
             Self::StructuralCase { cases, indices, .. } => {
                 indices.iter().any(|index| index.operand.value == value)
                     || cases

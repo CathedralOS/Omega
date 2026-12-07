@@ -611,7 +611,7 @@ pub(crate) fn validate_fx_state(
     validate_hardware_array_loan(module, machine, source, writes, 8, 512)
 }
 
-fn validate_hardware_array_loan(
+pub(crate) fn validate_hardware_array_loan(
     module: &TerminalModule,
     machine: &TerminalMachine,
     source: &terminal_psi::StructuralArgument,

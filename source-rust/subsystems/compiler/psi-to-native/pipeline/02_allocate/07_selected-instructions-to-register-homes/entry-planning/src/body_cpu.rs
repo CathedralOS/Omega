@@ -270,7 +270,9 @@ pub fn plan(
                     footprint.clobber(MachineState::ControlState);
                 }
                 MachineAlternativeFamily::PrivilegeInterruptReturn
-                | MachineAlternativeFamily::PrivilegeSystemReturn => {
+                | MachineAlternativeFamily::PrivilegeInterruptReturnFullContext
+                | MachineAlternativeFamily::PrivilegeSystemReturn
+                | MachineAlternativeFamily::PrivilegeSystemReturnFullContext => {
                     for state in [
                         MachineState::ControlState,
                         MachineState::SegmentState,

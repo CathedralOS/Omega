@@ -622,12 +622,29 @@ impl<'a> Analysis<'a> {
                     self.argument(&mut state, argument, site, true)?;
                 }
             }
+            Terminator::PrivilegeExit {
+                restored_registers: Some(argument),
+                ..
+            } => {
+                self.resident_call_argument(&mut state, argument, site)?;
+                self.restore_reference_leaves(
+                    &state,
+                    argument.place,
+                    &argument.path,
+                    site,
+                    ReferenceExit::Handed,
+                )?;
+                self.argument(&mut state, argument, site, true)?;
+            }
             Terminator::Jump { .. }
             | Terminator::Conditional { .. }
             | Terminator::Return { .. }
             | Terminator::ReturnUnit { .. }
             | Terminator::Crash { .. }
-            | Terminator::PrivilegeExit { .. } => {}
+            | Terminator::PrivilegeExit {
+                restored_registers: None,
+                ..
+            } => {}
         }
         if let Terminator::PrivilegeExit { edge, .. } = block.terminator {
             // Non-local trap/privilege exits (`iretq`, `sysretq`) do not run

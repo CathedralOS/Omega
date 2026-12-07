@@ -209,8 +209,14 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PrivilegeInterruptReturn => {
                 return self.rows.privilege_interrupt_return;
             }
+            MachineSemanticKind::PrivilegeInterruptReturnFullContext => {
+                return self.rows.privilege_interrupt_return_full_context;
+            }
             MachineSemanticKind::PrivilegeSystemReturn => {
                 return self.rows.privilege_system_return;
+            }
+            MachineSemanticKind::PrivilegeSystemReturnFullContext => {
+                return self.rows.privilege_system_return_full_context;
             }
             MachineSemanticKind::ControlRegisterRead => return self.rows.control_register_read,
             MachineSemanticKind::ControlRegisterWrite => {

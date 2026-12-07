@@ -490,11 +490,24 @@ pub(crate) fn lower_terminator(
             interrupt_control,
             kind,
             operands,
+            restored_registers,
         } => {
             let operands = operands
                 .iter()
                 .map(|value| super::scalar_sources::source(*value, function, live))
                 .collect::<Result<Vec<_>, _>>()?;
+            let restored_registers = match restored_registers {
+                Some(source) => Some(target_operations::TargetPrivilegeExitRegisters {
+                    source: source.clone(),
+                    indices: super::scalar_sources::projection_indices(
+                        function,
+                        structural_types,
+                        live,
+                        source,
+                    )?,
+                }),
+                None => None,
+            };
             provenance.edges.push(*psi_edge);
             Ok(TargetControlTerminator::PrivilegeExit {
                 psi_edge: *psi_edge,
@@ -502,6 +515,7 @@ pub(crate) fn lower_terminator(
                 interrupt_control: *interrupt_control,
                 kind: *kind,
                 operands,
+                restored_registers,
             })
         }
         AbstractOperation::ReturnStructural {

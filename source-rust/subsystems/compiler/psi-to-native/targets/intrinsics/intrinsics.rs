@@ -125,10 +125,14 @@ impl CompilerIntrinsicExecutionIdentity {
             }
             O::FxState(terminal_psi::FxStateOperation::Save) => B::AsmFxSave64,
             O::FxState(terminal_psi::FxStateOperation::Restore) => B::AsmFxRstor64,
-            O::PrivilegeExit(terminal_psi::PrivilegeExitKind::InterruptReturn) => {
-                B::AsmInterruptReturn
-            }
-            O::PrivilegeExit(terminal_psi::PrivilegeExitKind::SystemReturn) => B::AsmSystemReturn,
+            O::PrivilegeExit(
+                terminal_psi::PrivilegeExitKind::InterruptReturn
+                | terminal_psi::PrivilegeExitKind::InterruptReturnFullContext,
+            ) => B::AsmInterruptReturn,
+            O::PrivilegeExit(
+                terminal_psi::PrivilegeExitKind::SystemReturn
+                | terminal_psi::PrivilegeExitKind::SystemReturnFullContext,
+            ) => B::AsmSystemReturn,
             O::PortRead => B::AsmPortIn,
             O::PortWrite => B::AsmPortOut,
             O::ModelSpecificRead => B::AsmReadMsr,

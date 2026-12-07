@@ -297,6 +297,28 @@ pub fn x86_64_register_constraint_catalog(
             .into_iter()
             .flat_map(|name| view(name).units.iter().copied()),
     );
+    let mut privilege_interrupt_return_full_context = instruction_row(
+        RegisterConstraintId(0),
+        crate::X86_64_PRIVILEGE_INTERRUPT_RETURN_FULL_CONTEXT,
+        (0..6)
+            .map(|position| allocatable(position, Access::Use, GPR64))
+            .collect(),
+    );
+    privilege_interrupt_return_full_context.implicit_uses =
+        sorted_units(view("rsp").units.iter().copied());
+    privilege_interrupt_return_full_context.implicit_defs = sorted_units(
+        ["rflags", "rsp"]
+            .into_iter()
+            .flat_map(|name| view(name).units.iter().copied()),
+    );
+    privilege_interrupt_return_full_context.clobbers = sorted_units(
+        [
+            "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "r8", "r9", "r10", "r11", "r12",
+            "r13", "r14", "r15",
+        ]
+        .into_iter()
+        .flat_map(|name| view(name).units.iter().copied()),
+    );
     let mut privilege_system_return = instruction_row(
         RegisterConstraintId(0),
         crate::X86_64_PRIVILEGE_SYSTEM_RETURN,
@@ -309,6 +331,28 @@ pub fn x86_64_register_constraint_catalog(
         ["rcx", "r10", "r11"]
             .into_iter()
             .flat_map(|name| view(name).units.iter().copied()),
+    );
+    let mut privilege_system_return_full_context = instruction_row(
+        RegisterConstraintId(0),
+        crate::X86_64_PRIVILEGE_SYSTEM_RETURN_FULL_CONTEXT,
+        (0..4)
+            .map(|position| allocatable(position, Access::Use, GPR64))
+            .collect(),
+    );
+    privilege_system_return_full_context.implicit_uses =
+        sorted_units(view("rsp").units.iter().copied());
+    privilege_system_return_full_context.implicit_defs = sorted_units(
+        ["rflags", "rsp"]
+            .into_iter()
+            .flat_map(|name| view(name).units.iter().copied()),
+    );
+    privilege_system_return_full_context.clobbers = sorted_units(
+        [
+            "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "r8", "r9", "r10", "r11", "r12",
+            "r13", "r14", "r15",
+        ]
+        .into_iter()
+        .flat_map(|name| view(name).units.iter().copied()),
     );
     let mut task_register_activate = instruction_row(
         RegisterConstraintId(0),
@@ -472,7 +516,9 @@ pub fn x86_64_register_constraint_catalog(
         fx_state_save,
         fx_state_restore,
         privilege_interrupt_return,
+        privilege_interrupt_return_full_context,
         privilege_system_return,
+        privilege_system_return_full_context,
         task_register_activate,
         task_register_read,
         installed_interrupt_cpu_check,

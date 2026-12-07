@@ -591,6 +591,9 @@ pub(super) fn describe_kind(kind: ObligationKind) -> String {
             terminal_check_tables::obligations::AssemblyInstructionCheck::SysretCanonicalUserRip => {
                 String::from("sysret canonical user RIP")
             }
+            terminal_check_tables::obligations::AssemblyInstructionCheck::SysretCanonicalUserRsp => {
+                String::from("sysret canonical user RSP")
+            }
             terminal_check_tables::obligations::AssemblyInstructionCheck::SysretStarConfiguration => {
                 String::from("sysret IA32_STAR configuration")
             }

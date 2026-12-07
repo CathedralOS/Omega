@@ -71,7 +71,9 @@ fn keys() -> SelectedConstraintKeys {
             fx_state_save: Some(instruction(915)),
             fx_state_restore: Some(instruction(916)),
             privilege_interrupt_return: Some(instruction(917)),
+            privilege_interrupt_return_full_context: Some(instruction(921)),
             privilege_system_return: Some(instruction(918)),
+            privilege_system_return_full_context: Some(instruction(922)),
             task_register_activate: Some(instruction(907)),
             task_register_read: Some(instruction(908)),
             installed_interrupt_cpu_check: Some(instruction(912)),
@@ -910,7 +912,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 300] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 302] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -921,6 +923,14 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 300] = [
     (MachineAlternativeFamily::PrivilegeInterruptReturn, 421),
     (MachineAlternativeFamily::PrivilegeSystemReturn, 422),
     (MachineAlternativeFamily::SwapGsBase, 423),
+    (
+        MachineAlternativeFamily::PrivilegeInterruptReturnFullContext,
+        424,
+    ),
+    (
+        MachineAlternativeFamily::PrivilegeSystemReturnFullContext,
+        425,
+    ),
     (MachineAlternativeFamily::TaskRegisterActivate, 261),
     (MachineAlternativeFamily::TaskRegisterRead, 262),
     (MachineAlternativeFamily::CodeSegmentReload, 263),

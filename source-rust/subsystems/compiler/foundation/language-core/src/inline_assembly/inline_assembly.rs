@@ -287,25 +287,53 @@ impl AsmFxStateOperation {
 }
 
 /// Privileged x86-64 non-local trap/privilege-transition block exit (`iretq`, `sysret`/`sysretq`).
+///
+/// The `*FullContext` variants atomically restore the 15 general-purpose
+/// registers (ordered `[rax, rbx, rcx, rdx, rsi, rdi, rbp, r8, r9, r10, r11,
+/// r12, r13, r14, r15]`) from a borrowed `[u64; 15]` register block (and user
+/// `rsp` for `SystemReturnFullContext`) right before the architectural exit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum AsmPrivilegeExitKind {
     InterruptReturn,
     SystemReturn,
+    InterruptReturnFullContext,
+    SystemReturnFullContext,
 }
 
 instruction_kinds! {
     AsmPrivilegeExitKind {
         InterruptReturn => "iretq",
         SystemReturn => "sysretq",
+        InterruptReturnFullContext => "iretq",
+        SystemReturnFullContext => "sysretq",
     }
 }
 
 impl AsmPrivilegeExitKind {
     pub const fn input_count(self) -> usize {
         match self {
-            Self::InterruptReturn => 5,
+            Self::InterruptReturn | Self::InterruptReturnFullContext => 5,
             Self::SystemReturn => 2,
+            Self::SystemReturnFullContext => 3,
         }
+    }
+
+    pub const fn restores_register_block(self) -> bool {
+        matches!(
+            self,
+            Self::InterruptReturnFullContext | Self::SystemReturnFullContext
+        )
+    }
+
+    pub const fn is_interrupt_return(self) -> bool {
+        matches!(
+            self,
+            Self::InterruptReturn | Self::InterruptReturnFullContext
+        )
+    }
+
+    pub const fn is_system_return(self) -> bool {
+        matches!(self, Self::SystemReturn | Self::SystemReturnFullContext)
     }
 }
 

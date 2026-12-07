@@ -84,6 +84,76 @@ fn privilege_exit_module(kind: PrivilegeExitKind) -> TerminalModule {
     });
     let mut machine = unit_machine(machine_id);
     let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let restored_registers = if kind.restores_register_block() {
+        let elem = StructuralTypeId::new(1).unwrap();
+        let carrier = StructuralTypeId::new(2).unwrap();
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                requires: Vec::new(),
+                id: elem,
+                identity: TerminalIdentityIndex(2),
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                scalar_restriction: None,
+                shape: StructuralTypeShape::PrimitiveScalar(u64_ty),
+            });
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                requires: Vec::new(),
+                id: carrier,
+                identity: TerminalIdentityIndex(3),
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                scalar_restriction: None,
+                shape: StructuralTypeShape::FixedArray {
+                    element: elem,
+                    length: ArrayExtent::Literal(15),
+                },
+            });
+        let place = PlaceId::new(1).unwrap();
+        machine.declaration.as_mut().unwrap().parameter_types = vec![TerminalIdentityIndex(3)];
+        machine
+            .parameter_order
+            .push(BoundaryParameterKind::Structural);
+        machine
+            .structural_parameters
+            .push(StructuralParameterDeclaration {
+                place,
+                position: 0,
+                structural_type: carrier,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                access: StructuralAccess::SharedBorrow,
+                qualifications: vec![],
+                projected_qualifications: vec![],
+                additional_input_qualifications: Vec::new(),
+            });
+        machine.structural_places.push(StructuralPlaceDeclaration {
+            id: place,
+            kind: StructuralPlaceKind::Parameter { position: 0 },
+        });
+        Some(StructuralArgument::whole(
+            place,
+            StructuralAccess::SharedBorrow,
+        ))
+    } else {
+        None
+    };
     let mut operands = Vec::new();
     for idx in 1..=kind.input_count() as u64 {
         let value = ValueId::new(idx).unwrap();
@@ -106,6 +176,7 @@ fn privilege_exit_module(kind: PrivilegeExitKind) -> TerminalModule {
         interrupt_control,
         kind,
         operands,
+        restored_registers,
     };
     machine.declared_service_reach = Some(vec![machine_control, interrupt_control]);
     machine.published_service_ceiling = vec![machine_control, interrupt_control];
@@ -162,11 +233,62 @@ fn privilege_exit_terminators_round_trip_with_exact_u64_operands() {
     for kind in [
         PrivilegeExitKind::InterruptReturn,
         PrivilegeExitKind::SystemReturn,
+        PrivilegeExitKind::InterruptReturnFullContext,
+        PrivilegeExitKind::SystemReturnFullContext,
     ] {
         let module = privilege_exit_module(kind);
         let bytes = encode_module(&module).unwrap();
         assert_eq!(decode_module(&bytes).unwrap(), module);
     }
+}
+
+#[test]
+fn privilege_exit_full_context_receiving_rejects_missing_or_wrong_register_block() {
+    let mut missing_regs = privilege_exit_module(PrivilegeExitKind::InterruptReturnFullContext);
+    if let Terminator::PrivilegeExit {
+        restored_registers, ..
+    } = &mut missing_regs.machines[0].blocks[0].terminator
+    {
+        *restored_registers = None;
+    }
+    assert!(refusal(&missing_regs).contains("requires a borrowed [u64; 15] register block"));
+
+    let mut unexpected_regs = privilege_exit_module(PrivilegeExitKind::SystemReturn);
+    let full = privilege_exit_module(PrivilegeExitKind::SystemReturnFullContext);
+    unexpected_regs.types = full.types.clone();
+    unexpected_regs.machines[0].declaration = full.machines[0].declaration.clone();
+    unexpected_regs.machines[0].parameter_order = full.machines[0].parameter_order.clone();
+    unexpected_regs.machines[0].structural_parameters =
+        full.machines[0].structural_parameters.clone();
+    unexpected_regs.machines[0].structural_places = full.machines[0].structural_places.clone();
+    if let Terminator::PrivilegeExit {
+        restored_registers, ..
+    } = &mut unexpected_regs.machines[0].blocks[0].terminator
+    {
+        *restored_registers = Some(StructuralArgument::whole(
+            PlaceId::new(1).unwrap(),
+            StructuralAccess::SharedBorrow,
+        ));
+    }
+    assert!(refusal(&unexpected_regs).contains("must not carry a register-block borrow"));
+
+    let mut short_regs = privilege_exit_module(PrivilegeExitKind::SystemReturnFullContext);
+    if let StructuralTypeShape::FixedArray { length, .. } =
+        &mut short_regs.types.structural_types[1].shape
+    {
+        *length = ArrayExtent::Literal(14);
+    }
+    assert!(refusal(&short_regs).contains("exact unqualified"));
+
+    let mut write_only = privilege_exit_module(PrivilegeExitKind::InterruptReturnFullContext);
+    if let Terminator::PrivilegeExit {
+        restored_registers: Some(arg),
+        ..
+    } = &mut write_only.machines[0].blocks[0].terminator
+    {
+        arg.access = StructuralAccess::WriteOnlyBorrow;
+    }
+    assert!(refusal(&write_only).contains("requires a readable borrow"));
 }
 
 #[test]

@@ -381,7 +381,9 @@ machine_semantic_kinds! {
     { fixed FxStateSave },
     { fixed FxStateRestore },
     { fixed PrivilegeInterruptReturn },
+    { fixed PrivilegeInterruptReturnFullContext },
     { fixed PrivilegeSystemReturn },
+    { fixed PrivilegeSystemReturnFullContext },
 
     { fixed AtomicFence },
     { fixed InvokeNoNormal },
@@ -471,7 +473,9 @@ pub enum MachineAlternativeFamily {
     FxStateSave,
     FxStateRestore,
     PrivilegeInterruptReturn,
+    PrivilegeInterruptReturnFullContext,
     PrivilegeSystemReturn,
+    PrivilegeSystemReturnFullContext,
     TaskRegisterActivate,
     TaskRegisterRead,
     InstalledInterruptCpuCheck,
@@ -751,7 +755,13 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::FxStateSave => Self::FxStateSave,
             MachineSemanticKind::FxStateRestore => Self::FxStateRestore,
             MachineSemanticKind::PrivilegeInterruptReturn => Self::PrivilegeInterruptReturn,
+            MachineSemanticKind::PrivilegeInterruptReturnFullContext => {
+                Self::PrivilegeInterruptReturnFullContext
+            }
             MachineSemanticKind::PrivilegeSystemReturn => Self::PrivilegeSystemReturn,
+            MachineSemanticKind::PrivilegeSystemReturnFullContext => {
+                Self::PrivilegeSystemReturnFullContext
+            }
             MachineSemanticKind::TaskRegisterActivate => Self::TaskRegisterActivate,
             MachineSemanticKind::TaskRegisterRead => Self::TaskRegisterRead,
             MachineSemanticKind::InstalledInterruptCpuCheck => Self::InstalledInterruptCpuCheck,

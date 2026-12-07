@@ -417,7 +417,9 @@ fn encoded_effects(
         | Semantic::FxStateSave
         | Semantic::FxStateRestore
         | Semantic::PrivilegeInterruptReturn
+        | Semantic::PrivilegeInterruptReturnFullContext
         | Semantic::PrivilegeSystemReturn
+        | Semantic::PrivilegeSystemReturnFullContext
         | Semantic::SystemRegisterRead
         | Semantic::SystemRegisterWrite => {
             let operation = crate::form_effects::register_access::operation(semantic)
@@ -690,6 +692,8 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PrivilegeInterruptReturn
         | Semantic::PrivilegeSystemReturn
         | Semantic::ControlRegisterWrite => crate::encoder_resolved(1, Some(40)),
+        Semantic::PrivilegeInterruptReturnFullContext
+        | Semantic::PrivilegeSystemReturnFullContext => crate::encoder_resolved(1, Some(128)),
         Semantic::TaskRegisterActivate => crate::encoder_resolved(1, Some(512)),
         Semantic::TaskRegisterRead => crate::encoder_resolved(1, Some(8)),
         Semantic::InstalledInterruptCpuCheck
