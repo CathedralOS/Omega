@@ -222,7 +222,7 @@ def quoted_byte_cases(packet):
     # Returned literals remain readable after their producer returns or transfers.
     yield from authored_cases("directory_quoted")
 
-    messages = (ROOT / "source/application/diagnostics.omg").read_bytes()
+    messages = (ROOT / "source/application/cli/diagnostics.omg").read_bytes()
     table = declaration(messages, b"public machine chk_message(")
     diagnostic = b'use api.omg;machine main()->u8{first(|api|::chk_message(1))}' + first
     yield "returned-image-diagnostic-table", packet([diagnostic, table], ["main.omg", "api.omg"])[0], ord("r")

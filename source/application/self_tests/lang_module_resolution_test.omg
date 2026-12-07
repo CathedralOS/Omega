@@ -30,8 +30,8 @@ use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-ps
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {omega_interpreter}/psi_wire.omg as psi;
-use project_loader.omg as loader;
-use cli.omg as cli;
+use cli/project_loader.omg as loader;
+use cli/standalone.omg as cli;
 
 // Lower, check, and append every DECL_MACHINE in `prog` (in ascending DeclId order) to `pm`.
 machine compile_all_diag(

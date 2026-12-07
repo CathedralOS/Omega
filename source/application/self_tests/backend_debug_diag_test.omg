@@ -16,8 +16,8 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg as elf64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64_arm64.omg as elf64a;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/macho64_arm64.omg as macho;
-use diagnostics.omg as diag;
-use cli.omg as cli;
+use cli/diagnostics.omg as diag;
+use cli/standalone.omg as cli;
 
 machine rd_u16_le(b: @[u8], off: u64) -> u16
 requires off < 1000000, off + 2 <= b.length terminates? {

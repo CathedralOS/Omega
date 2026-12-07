@@ -28,7 +28,7 @@ use {omega_interpreter}/psi_memory.omg as pmem;
 use {omega_interpreter}/psi_host.omg as phost;
 use {omega_package_manager}/package_key.omg as pkey;
 use {omega_package_manager}/review.omg as rev;
-use cli_spec.omg as cspec;
+use cli/command_spec.omg as cspec;
 
 // --- Helper: Build a minimal 1-machine, 1-block, 1-op PsiModule returning `ret_val` ---
 

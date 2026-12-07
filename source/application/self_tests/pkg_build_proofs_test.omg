@@ -39,7 +39,7 @@ use {omega_package_manager}/lockfile.omg as lock;
 use {omega_package_manager}/graph.omg as graph;
 use {omega_package_manager}/security.omg as sec;
 use {omega_package_manager}/review.omg as rev;
-use cli.omg as cli;
+use cli/standalone.omg as cli;
 
 // --- Compact IR helper for Pass 3 M19 opcode twins ---
 
