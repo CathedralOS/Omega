@@ -3179,6 +3179,173 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
         Check::SysretStarConfiguration,
     );
 
+    // 3b. `wrmsr` with compiler-sealed symbolic entry-stub identity for `IA32_LSTAR`.
+    assert_accepted(
+        "wrmsr sealed entry-stub identity to IA32_LSTAR satisfies sysret without numeric code addresses",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine syscall_entry()
+reaches |assembly|::MachineControl
+{
+    asm { hlt }
+}
+
+machine main()
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let star_msr: u32 = 3221225601;
+    let lstar_msr: u32 = 3221225602;
+    let star: u64 = 5348058917240832;
+    asm { wrmsr star_msr, star }
+    asm { wrmsr lstar_msr, syscall_entry }
+    let user_rip: u64 = 4096;
+    let user_flags: u64 = 514;
+    asm { sysretq user_rip, user_flags }
+}
+"#,
+    );
+    assert_accepted(
+        "wrmsr sealed asm machine entry-stub identity with contracted IA32_LSTAR parameter",
+        r#"use {omega}/language/core/assembly.omg;
+
+asm machine syscall_stub()
+reaches |assembly|::MachineControl
+{
+    hlt;
+    ret;
+}
+
+machine main(msr: u32)
+requires msr == 3221225602u32
+reaches |assembly|::MachineControl
+{
+    asm { wrmsr msr, syscall_stub }
+}
+"#,
+    );
+    assert_accepted(
+        "wrmsr sealed entry-stub write to IA32_LSTAR overrides earlier invalid numeric write",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine syscall_entry()
+reaches |assembly|::MachineControl
+{
+    asm { hlt }
+}
+
+machine main()
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let star_msr: u32 = 3221225601;
+    let lstar_msr: u32 = 3221225602;
+    let star: u64 = 5348058917240832;
+    let zero_val: u64 = 0;
+    asm { wrmsr star_msr, star }
+    asm { wrmsr lstar_msr, zero_val }
+    asm { wrmsr lstar_msr, syscall_entry }
+    let user_rip: u64 = 4096;
+    let user_flags: u64 = 514;
+    asm { sysretq user_rip, user_flags }
+}
+"#,
+    );
+    assert_unproved_check(
+        "wrmsr sealed entry-stub identity to IA32_STAR (non-LSTAR MSR) rejected",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine syscall_entry()
+reaches |assembly|::MachineControl
+{
+    asm { hlt }
+}
+
+machine main()
+reaches |assembly|::MachineControl
+{
+    let star_msr: u32 = 3221225601;
+    asm { wrmsr star_msr, syscall_entry }
+}
+"#,
+        Check::MsrSealedEntryIndex,
+    );
+    assert_unproved_check(
+        "wrmsr sealed entry-stub identity to unconstrained MSR index rejected",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine syscall_entry()
+reaches |assembly|::MachineControl
+{
+    asm { hlt }
+}
+
+machine main(msr: u32)
+reaches |assembly|::MachineControl
+{
+    asm { wrmsr msr, syscall_entry }
+}
+"#,
+        Check::MsrSealedEntryIndex,
+    );
+    assert_unproved_check(
+        "sysret rejects sealed IA32_LSTAR overwritten by later invalid numeric write",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine syscall_entry()
+reaches |assembly|::MachineControl
+{
+    asm { hlt }
+}
+
+machine main()
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let star_msr: u32 = 3221225601;
+    let lstar_msr: u32 = 3221225602;
+    let star: u64 = 5348058917240832;
+    let zero_val: u64 = 0;
+    asm { wrmsr star_msr, star }
+    asm { wrmsr lstar_msr, syscall_entry }
+    asm { wrmsr lstar_msr, zero_val }
+    let user_rip: u64 = 4096;
+    let user_flags: u64 = 514;
+    asm { sysretq user_rip, user_flags }
+}
+"#,
+        Check::SysretLstarConfiguration,
+    );
+    assert_rejected(
+        "wrmsr sealed entry-stub identity without MachineControl reach rejected",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine syscall_entry()
+reaches |assembly|::MachineControl
+{
+    asm { hlt }
+}
+
+machine main()
+reaches none
+{
+    let lstar_msr: u32 = 3221225602;
+    asm { wrmsr lstar_msr, syscall_entry }
+}
+"#,
+    );
+    assert_rejected(
+        "wrmsr sealed entry-stub operand naming a data type rejected",
+        r#"use {omega}/language/core/assembly.omg;
+
+data NotAnEntry { word: u64; }
+
+machine main()
+reaches |assembly|::MachineControl
+{
+    let lstar_msr: u32 = 3221225602;
+    asm { wrmsr lstar_msr, NotAnEntry }
+}
+"#,
+    );
+
     // 4. `fxsave64` / `fxrstor64`: unprivileged (`reaches none`), 16-byte alignment, and control restoration.
     assert_accepted(
         "fxsave64/fxrstor64 canonical round-trip under reaches none",

@@ -132,7 +132,7 @@ impl CompilerIntrinsicExecutionIdentity {
             O::PortRead => B::AsmPortIn,
             O::PortWrite => B::AsmPortOut,
             O::ModelSpecificRead => B::AsmReadMsr,
-            O::ModelSpecificWrite => B::AsmWriteMsr,
+            O::ModelSpecificWrite | O::ModelSpecificEntryWrite => B::AsmWriteMsr,
             O::SystemRead(register) => match register {
                 R::Control(C::Cr0) => B::AsmReadCr0,
                 R::Control(C::Cr2) => B::AsmReadCr2,

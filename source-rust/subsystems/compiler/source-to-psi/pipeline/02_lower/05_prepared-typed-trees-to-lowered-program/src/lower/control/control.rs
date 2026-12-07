@@ -412,6 +412,7 @@ impl Lowering<'_> {
             Statement::RegisterAccess {
                 operation,
                 inputs,
+                entry_target,
                 service,
                 source,
                 ..
@@ -489,6 +490,17 @@ impl Lowering<'_> {
                                     value: *value,
                                 }
                             }
+                            (AsmRegisterOperation::ModelSpecificEntryWrite, [index]) => {
+                                let target = entry_target.ok_or_else(|| {
+                                    self.internal(
+                                        "sealed MSR entry write is missing its target machine",
+                                    )
+                                })?;
+                                terminal_psi::RegisterAccessEvent::ModelSpecificEntryWrite {
+                                    index: *index,
+                                    target,
+                                }
+                            }
                             _ => {
                                 return Err(self.internal(
                                     "statement register access disagrees with its catalog inputs",
@@ -519,6 +531,22 @@ impl Lowering<'_> {
                         ObligationKind::AssemblyInstructionContract {
                             site: terminal_check_tables::obligations::ExecutionSite::Operation(id),
                             check: terminal_check_tables::obligations::AssemblyInstructionCheck::Cr3RootAddress,
+                        },
+                        before,
+                        *source,
+                    );
+                }
+                if matches!(
+                    &kind,
+                    terminal_psi::OperationKind::RegisterAccess {
+                        event: terminal_psi::RegisterAccessEvent::ModelSpecificEntryWrite { .. },
+                        ..
+                    }
+                ) {
+                    self.obligation(
+                        ObligationKind::AssemblyInstructionContract {
+                            site: terminal_check_tables::obligations::ExecutionSite::Operation(id),
+                            check: terminal_check_tables::obligations::AssemblyInstructionCheck::MsrSealedEntryIndex,
                         },
                         before,
                         *source,

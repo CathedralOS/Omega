@@ -383,7 +383,8 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             selected_instructions::RegisterOperation::ModelSpecificRead => {
                 MachineSemanticKind::ModelSpecificRead
             }
-            selected_instructions::RegisterOperation::ModelSpecificWrite => {
+            selected_instructions::RegisterOperation::ModelSpecificWrite
+            | selected_instructions::RegisterOperation::ModelSpecificEntryWrite => {
                 MachineSemanticKind::ModelSpecificWrite
             }
             selected_instructions::RegisterOperation::ProcessorHalt => {

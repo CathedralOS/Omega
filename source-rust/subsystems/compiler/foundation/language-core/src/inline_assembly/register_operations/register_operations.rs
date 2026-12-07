@@ -44,6 +44,8 @@ pub enum AsmRegisterOperation {
     PortWrite,
     ModelSpecificRead,
     ModelSpecificWrite,
+    /// Write a compiler-sealed symbolic entry-stub identity to an admitted MSR (`IA32_LSTAR`).
+    ModelSpecificEntryWrite,
     GlobalDescriptorTable(AsmGlobalDescriptorTableOperation), // Native descriptor access; byte loan retained separately.
     TaskRegisterActivate,
     TaskRegisterRead,
@@ -82,6 +84,7 @@ impl AsmRegisterOperation {
             Self::PortWrite => 0x201,
             Self::ModelSpecificRead => 0x300,
             Self::ModelSpecificWrite => 0x301,
+            Self::ModelSpecificEntryWrite => 0x302,
         }
     }
 
@@ -129,6 +132,7 @@ impl AsmRegisterOperation {
             0x201 => return Some(Self::PortWrite),
             0x300 => return Some(Self::ModelSpecificRead),
             0x301 => return Some(Self::ModelSpecificWrite),
+            0x302 => return Some(Self::ModelSpecificEntryWrite),
             _ => {}
         }
         let Some(register) = AsmSystemRegister::from_catalog_id((tag & 0xff) as u8) else {
@@ -191,7 +195,7 @@ impl AsmRegisterOperation {
             Self::SystemWrite(_) | Self::GlobalDescriptorTable(_) | Self::FxState(_) => &[U64],
             Self::PortRead => &[U16],
             Self::PortWrite => &[U16, U8],
-            Self::ModelSpecificRead => &[U32],
+            Self::ModelSpecificRead | Self::ModelSpecificEntryWrite => &[U32],
             Self::ModelSpecificWrite => &[U32, U64],
         }
     }
@@ -228,6 +232,7 @@ impl AsmRegisterOperation {
             | Self::InterruptControl(_)
             | Self::MemoryFence(_)
             | Self::ModelSpecificWrite
+            | Self::ModelSpecificEntryWrite
             | Self::GlobalDescriptorTable(_)
             | Self::FxState(_)
             | Self::PrivilegeExit(_)

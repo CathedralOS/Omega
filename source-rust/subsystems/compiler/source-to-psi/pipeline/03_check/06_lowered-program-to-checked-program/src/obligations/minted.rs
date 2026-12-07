@@ -1369,6 +1369,25 @@ pub(crate) fn follow_the_lowered_form(
                     Construct::Operation(operation.id),
                 )?;
             }
+            if matches!(
+                operation.kind,
+                OperationKind::RegisterAccess {
+                    event: terminal_psi::RegisterAccessEvent::ModelSpecificEntryWrite { .. },
+                    ..
+                }
+            ) {
+                minted.owed(
+                    ObligationKind::AssemblyInstructionContract {
+                        site: terminal_check_tables::obligations::ExecutionSite::Operation(
+                            operation.id,
+                        ),
+                        check:
+                            terminal_check_tables::obligations::AssemblyInstructionCheck::MsrSealedEntryIndex,
+                    },
+                    before,
+                    Construct::Operation(operation.id),
+                )?;
+            }
             if matches!(operation.kind, OperationKind::FxState { .. }) {
                 minted.owed(
                     ObligationKind::AssemblyInstructionContract {

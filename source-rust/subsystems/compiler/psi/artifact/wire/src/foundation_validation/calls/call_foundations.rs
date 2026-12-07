@@ -863,6 +863,11 @@ pub(crate) fn validate_register_access(
     {
         return malformed("register access disagrees with its exact scalar signature");
     }
+    if let terminal_psi::RegisterAccessEvent::ModelSpecificEntryWrite { target, .. } = event
+        && module.machine(*target).is_none()
+    {
+        return malformed("sealed MSR entry write names no machine in the module");
+    }
     Ok(())
 }
 

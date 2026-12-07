@@ -98,6 +98,9 @@ pub(crate) fn unproved(
                 Check::SysretLstarConfiguration => {
                     "cannot prove IA32_LSTAR (MSR 0xC0000082) holds a non-zero canonical entry address before sysret"
                 }
+                Check::MsrSealedEntryIndex => {
+                    "cannot prove wrmsr with a sealed entry-stub identity targets IA32_LSTAR (MSR 0xC0000082)"
+                }
                 Check::FxStateBufferAlignment => {
                     "cannot prove fxsave64/fxrstor64 512-byte buffer is at least 16-byte aligned"
                 }

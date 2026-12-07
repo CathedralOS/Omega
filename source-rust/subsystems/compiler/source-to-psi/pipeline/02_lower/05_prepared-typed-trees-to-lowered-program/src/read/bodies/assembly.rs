@@ -21,7 +21,7 @@ use language_core::inline_assembly::{
 };
 use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
 use semantic_vocabulary::{MachineId, ServiceId, ServiceReachId, ValueId};
-use symbols::SymbolHandle;
+use symbols::{SymbolHandle, SymbolKind};
 use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason, RefusalSite};
 
 fn foreign(id: MachineId, detail: impl Into<String>) -> Refusal {
@@ -211,6 +211,101 @@ impl Program<'_> {
             ));
         }
         Ok((inputs, source_service, service, contract))
+    }
+
+    /// Lower `wrmsr index, entry_stub` when the second operand names a closed
+    /// executable machine declaration rather than a numeric `u64` value, keeping
+    /// the entry-stub identity sealed without exposing a numeric code address.
+    fn assembly_sealed_msr_entry_write(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        index_handle: ExpressionHandle,
+        value_handle: ExpressionHandle,
+        source: SourceOrigin,
+    ) -> Checked<Option<(Statement, &'static [&'static str])>> {
+        let ExpressionNode::Name(path) = self.node(id, value_handle)? else {
+            return Ok(None);
+        };
+        if !path.symbol.is_valid() {
+            return Ok(None);
+        }
+        let kind = self.typed.symbols.get(path.symbol).kind;
+        match kind {
+            SymbolKind::Machine | SymbolKind::State => {}
+            SymbolKind::Data
+            | SymbolKind::Trait
+            | SymbolKind::Proposition
+            | SymbolKind::MathematicalDefinition
+            | SymbolKind::Conformance => {
+                return Err(reject(
+                    id,
+                    source,
+                    "wrmsr sealed entry-stub operand must name a closed executable machine, not a data or proof-only declaration",
+                ));
+            }
+            _ => return Ok(None),
+        }
+        if path.static_application.is_valid() {
+            return Err(reject(
+                id,
+                source,
+                "wrmsr sealed entry-stub operand requires a closed executable machine",
+            ));
+        }
+        let Some(machine_decl) = self.typed.machine_by_own_or_state_symbol(path.symbol) else {
+            return Err(reject(
+                id,
+                source,
+                "wrmsr sealed entry-stub operand must name a closed executable machine",
+            ));
+        };
+        if machine_decl.has_specialization_parameters() {
+            return Err(reject(
+                id,
+                source,
+                "wrmsr sealed entry-stub operand requires a closed non-generic executable machine",
+            ));
+        }
+        let Some(AsmCatalogEntry::Contract(contract)) = asm_catalog_entry("wrmsr") else {
+            return Err(foreign(
+                id,
+                "assembly register operation without an instruction contract",
+            ));
+        };
+        let u32_scalar = ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 32).expect("u32 is a valid carrier"),
+        );
+        let index = self.expression(id, slots, index_handle, Some(ValueType::plain(u32_scalar)))?;
+        if index.result.and_then(ValueType::scalar) != Some(u32_scalar) {
+            return Err(reject(
+                id,
+                index.source,
+                "wrmsr MSR index operand must have exact type `u32`",
+            ));
+        }
+        let target_symbol = self.call_target_symbol(id, path.symbol)?;
+        self.visible_to(id, target_symbol)?;
+        let target = self.machine(target_symbol)?;
+        let (source_service, service) =
+            self.resolve_assembly_service(id, contract.required_authority, source)?;
+        if service.is_none() {
+            return Err(foreign(
+                id,
+                "wrmsr sealed entry write disagrees with its catalog service authority",
+            ));
+        }
+        Ok(Some((
+            Statement::RegisterAccess {
+                operation: AsmRegisterOperation::ModelSpecificEntryWrite,
+                inputs: vec![index],
+                entry_target: Some(target),
+                source_service,
+                service,
+                source,
+            },
+            contract.clobbers,
+        )))
     }
 
     fn assembly_global_descriptor_table(
@@ -488,12 +583,25 @@ impl Program<'_> {
         if let Some(operation) = AsmRegisterOperation::from_intrinsic_name(name)
             && !operation.produces_value()
         {
+            if operation == AsmRegisterOperation::ModelSpecificWrite
+                && let [index_handle, value_handle] = raw_inputs
+                && let Some(statement) = self.assembly_sealed_msr_entry_write(
+                    id,
+                    slots,
+                    *index_handle,
+                    *value_handle,
+                    source,
+                )?
+            {
+                return Ok(Some(statement));
+            }
             let (inputs, source_service, service, contract) =
                 self.assembly_register_operation(id, slots, name, operation, raw_inputs, source)?;
             return Ok(Some((
                 Statement::RegisterAccess {
                     operation,
                     inputs,
+                    entry_target: None,
                     source_service,
                     service,
                     source,

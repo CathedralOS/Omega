@@ -197,3 +197,49 @@ fn privilege_exit_receiving_rejects_wrong_arity_type_or_missing_service() {
     }
     assert!(refusal(&unknown_service).contains("MachineControl and InterruptControl"));
 }
+
+#[test]
+fn sealed_msr_entry_write_round_trips_and_rejects_unknown_target_machine() {
+    let mut module = privilege_exit_module(PrivilegeExitKind::SystemReturn);
+    let u32_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+    let index_val = ValueId::new(10).unwrap();
+    module.machines[0].blocks[0].operations = vec![
+        Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Scalar(ValueDeclaration {
+                id: index_val,
+                scalar_type: u32_ty,
+                qualifications: Default::default(),
+            }),
+            OperationKind::IntegerConstant {
+                value: IntegerValue::Unsigned(3221225602),
+            },
+        ),
+        Operation::unsuspended(
+            OperationId::new(2).unwrap(),
+            OperationResult::Unit,
+            OperationKind::RegisterAccess {
+                service: Some(ServiceId::new(1).unwrap()),
+                event: RegisterAccessEvent::ModelSpecificEntryWrite {
+                    index: index_val,
+                    target: MachineId::new(1).unwrap(),
+                },
+            },
+        ),
+    ];
+    module.machines[0].blocks[0].terminator = unit_machine(MachineId::new(1).unwrap()).blocks[0]
+        .terminator
+        .clone();
+    let bytes = encode_module(&module).unwrap();
+    assert_eq!(decode_module(&bytes).unwrap(), module);
+
+    let mut missing_target = module;
+    if let OperationKind::RegisterAccess {
+        event: RegisterAccessEvent::ModelSpecificEntryWrite { target, .. },
+        ..
+    } = &mut missing_target.machines[0].blocks[0].operations[1].kind
+    {
+        *target = MachineId::new(99).unwrap();
+    }
+    assert!(refusal(&missing_target).contains("sealed MSR entry write names no machine"));
+}
