@@ -669,7 +669,7 @@ machine main() reaches none crashes? Trap {
         .err()
         .expect("Provider::get must reject a different receiver artifact");
     assert!(
-        wrong_receiver.contains("receiver artifact differs"),
+        wrong_receiver.contains("receiver artifact does not match"),
         "{wrong_receiver}"
     );
 
