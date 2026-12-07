@@ -580,21 +580,23 @@ pub(super) fn finalize_statement_static_argument_selections(
         let mut occurrences = Vec::with_capacity(candidates.len());
         let mut attachments = Vec::with_capacity(candidates.len());
         for (candidate, path) in candidates {
-            let existing = program
-                .authored_declaration_selections()
-                .at_source_span(candidate.source_span)
-                .filter(|selection| {
-                    selection.exposure() == Exposure::PrivateImplementation
-                        && selection.kind() == candidate.kind
-                        && selection.compiler_partition() == partition
-                })
-                .map(|selection| selection.occurrence_id())
-                .collect::<Vec<_>>();
-            let occurrence = match existing.as_slice() {
-                [occurrence] => {
+            let existing = {
+                let mut iter = program
+                    .authored_declaration_selections()
+                    .at_source_span(candidate.source_span)
+                    .filter(|selection| {
+                        selection.exposure() == Exposure::PrivateImplementation
+                            && selection.kind() == candidate.kind
+                            && selection.compiler_partition() == partition
+                    })
+                    .map(|selection| selection.occurrence_id());
+                (iter.next(), iter.next())
+            };
+            let occurrence = match existing {
+                (Some(occurrence), None) => {
                     let retained = program
                         .authored_declaration_selections()
-                        .get(*occurrence)
+                        .get(occurrence)
                         .expect("indexed existing statement source selection");
                     let target = match retained.target() {
                         crate::declaration_selection::AuthoredDeclarationSelectionTarget::Resolved(target) => CandidateTarget::Resolved(target.selected_symbol()),
@@ -616,9 +618,9 @@ pub(super) fn finalize_statement_static_argument_selections(
                         target,
                         candidate.target,
                     )?;
-                    *occurrence
+                    occurrence
                 }
-                [] => match candidate.target {
+                (None, _) => match candidate.target {
                     CandidateTarget::Resolved(symbol) => program
                         .record_resolved_authored_declaration_selection_in_partition(
                             candidate.source_span,
@@ -637,7 +639,7 @@ pub(super) fn finalize_statement_static_argument_selections(
                         ),
                 }
                 .map_err(record_diagnostic)?,
-                _ => {
+                (Some(_), Some(_)) => {
                     return Err(Diagnostic::error(
                         "original statement static input has ambiguous source custody",
                     )
@@ -727,18 +729,30 @@ fn collect_statement_static_sites(
     {
         match statement {
             Statement::Call(call) => {
-                let mut candidates = Vec::new();
-                collect_statement_static_argument_candidates(
-                    program,
-                    &call.machine_arguments,
-                    &[],
-                    call.target.source_span(),
-                    BuildOperation::from_call_target(call.target.as_str())
-                        .is_some_and(BuildOperation::selects_product_declarations)
-                        && !call.target_symbol.is_valid(),
-                    &mut candidates,
-                );
-                sites.push((statements, offset, partition, candidates));
+                if call.machine_arguments.is_empty()
+                    && call.authored_static_argument_selections.is_empty()
+                {
+                    // Common case: ordinary calls carry no static arguments, so
+                    // avoid recording a no-op site that would clone statement
+                    // pages on mutation.
+                } else {
+                    let mut candidates = Vec::new();
+                    collect_statement_static_argument_candidates(
+                        program,
+                        &call.machine_arguments,
+                        &[],
+                        call.target.source_span(),
+                        BuildOperation::from_call_target(call.target.as_str())
+                            .is_some_and(BuildOperation::selects_product_declarations)
+                            && !call.target_symbol.is_valid(),
+                        &mut candidates,
+                    );
+                    if !candidates.is_empty()
+                        || !call.authored_static_argument_selections.is_empty()
+                    {
+                        sites.push((statements, offset, partition, candidates));
+                    }
+                }
             }
             Statement::Assembly(handle) => {
                 let declarations = &program.tables.declarations;

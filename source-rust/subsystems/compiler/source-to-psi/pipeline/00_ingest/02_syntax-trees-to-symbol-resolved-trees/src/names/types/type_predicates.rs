@@ -115,6 +115,29 @@ pub(crate) fn is_type_predicate(
     && has_type_role(program, binary.right, 0))
 }
 
+fn is_named_type_operand(program: &SymbolResolvedTrees, expression: ExpressionHandle) -> bool {
+    match program.tables.bodies.expressions.expression(expression) {
+        ExpressionNode::TypeExpression(_) => true,
+        ExpressionNode::Name(path) if path.symbol.is_valid() => {
+            let kind = program.symbols.get(path.symbol).kind;
+            matches!(
+                kind,
+                SymbolKind::BuiltinType | SymbolKind::Data | SymbolKind::Domain
+            ) || (kind == SymbolKind::TypeParameter
+                && program
+                    .tables
+                    .declarations
+                    .data_type_parameters
+                    .iter()
+                    .any(|(_, parameter)| {
+                        parameter.symbol == path.symbol
+                            && matches!(parameter.kind, TypeParameterKind::Type)
+                    }))
+        }
+        _ => false,
+    }
+}
+
 fn named_type_operand(
     program: &SymbolResolvedTrees,
     expression: ExpressionHandle,
@@ -123,24 +146,7 @@ fn named_type_operand(
         ExpressionNode::TypeExpression(reference) => {
             Some(program.child_type_reference(*reference).clone())
         }
-        ExpressionNode::Name(path) if path.symbol.is_valid() => {
-            let kind = program.symbols.get(path.symbol).kind;
-            let type_binder =
-                kind == SymbolKind::TypeParameter
-                    && program.tables.declarations.data_type_parameters.iter().any(
-                        |(_, parameter)| {
-                            parameter.symbol == path.symbol
-                                && matches!(parameter.kind, TypeParameterKind::Type)
-                        },
-                    );
-            if !type_binder
-                && !matches!(
-                    kind,
-                    SymbolKind::BuiltinType | SymbolKind::Data | SymbolKind::Domain
-                )
-            {
-                return None;
-            }
+        ExpressionNode::Name(path) if is_named_type_operand(program, expression) => {
             let name = body_expressions(program)
                 .name_path_members(path.members)
                 .iter()
@@ -172,7 +178,7 @@ fn has_type_role(
     if depth >= 128 || !expression.is_valid() {
         return false;
     }
-    if named_type_operand(program, expression).is_some() {
+    if is_named_type_operand(program, expression) {
         return true;
     }
     match program.tables.bodies.expressions.expression(expression) {

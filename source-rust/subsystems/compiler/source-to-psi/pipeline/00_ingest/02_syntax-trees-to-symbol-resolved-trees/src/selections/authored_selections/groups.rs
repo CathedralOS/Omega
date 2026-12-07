@@ -156,26 +156,36 @@ pub(super) fn finalize_expression_groups(
     let contract_clause_expressions =
         contract_clause_expression_handles(program, first_signature_contract);
     let mut operand_nodes = Vec::new();
+    let mut type_predicate_nodes = Vec::new();
     for &(expression, _) in &authored_expressions {
         if crate::names::type_predicates::is_type_predicate(program, expression)
             && let ExpressionNode::Binary(binary) =
                 program.tables.bodies.expressions.expression(expression)
         {
+            type_predicate_nodes.push(expression);
             type_operand_nodes(program, binary.left, &mut operand_nodes);
             type_operand_nodes(program, binary.right, &mut operand_nodes);
         }
     }
+    let type_predicates = SortedExpressionHandles::from_handles(type_predicate_nodes);
     let type_operands = SortedExpressionHandles::from_handles(operand_nodes);
-    let mut groups: Vec<CandidateGroup> = Vec::new();
-    let mut group_index: HashMap<_, usize> = HashMap::default();
+    let estimated_groups = authored_expressions.len();
+    let mut groups: Vec<CandidateGroup> = Vec::with_capacity(estimated_groups);
+    let mut group_index: HashMap<_, usize> =
+        HashMap::with_capacity_and_hasher(estimated_groups, Default::default());
+    let mut candidate_scratch = Vec::new();
     for (expression, exposure) in authored_expressions {
         let compiler_partition = body_expressions(program).compiler_selection_partition(expression);
-        for candidate in expression_candidates(
+        candidate_scratch.clear();
+        expression_candidates(
             program,
             expression,
+            &type_predicates,
             &type_operands,
             &contract_clause_expressions,
-        )? {
+            &mut candidate_scratch,
+        )?;
+        for candidate in candidate_scratch.drain(..) {
             if origin == ExpressionOrigin::AliasExpansion {
                 let source = body_expressions(program).source_span(expression);
                 if !matches!(candidate.target, CandidateTarget::Resolved(_))
@@ -228,12 +238,15 @@ pub(super) fn finalize_expression_groups(
                 if !group.expressions.contains(&candidate.expression) {
                     group.expressions.push(candidate.expression);
                 }
-                if let Some(path) = &candidate.argument_path
+                if let Some(path) = candidate.argument_path
                     && !group
                         .arguments
-                        .contains(&(candidate.expression, path.clone()))
+                        .iter()
+                        .any(|(existing_expr, existing_path)| {
+                            *existing_expr == candidate.expression && existing_path == &path
+                        })
                 {
-                    group.arguments.push((candidate.expression, path.clone()));
+                    group.arguments.push((candidate.expression, path));
                 }
             } else {
                 group_index.insert(key, groups.len());
