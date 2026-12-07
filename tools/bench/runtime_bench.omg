@@ -18,7 +18,7 @@ use {system}/program_launch.omg as plaunch;
 use report.omg as report;
 use text.omg as text;
 
-public const KERNEL_COUNT: u64 = 5;
+public const KERNEL_COUNT: u64 = 6;
 const MAX_RUNS: u64 = 15;
 const CAPTURE_OUT_CAP: u64 = 8192;
 const CAPTURE_ERR_CAP: u64 = 65536;
@@ -90,7 +90,8 @@ requires idx < KERNEL_COUNT terminates? {
         1 -> "numerical",
         2 -> "aggregate_memory",
         3 -> "call_heavy",
-        _ -> "simd"
+        4 -> "simd",
+        _ -> "prism_dsp"
     }
 }
 
@@ -101,7 +102,8 @@ requires idx < KERNEL_COUNT terminates? {
         1 -> "/kernels/numerical",
         2 -> "/kernels/aggregate_memory",
         3 -> "/kernels/call_heavy",
-        _ -> "/kernels/simd"
+        4 -> "/kernels/simd",
+        _ -> "/kernels/prism_dsp"
     }
 }
 
@@ -112,7 +114,8 @@ requires idx < KERNEL_COUNT terminates? {
         1 -> "tools/bench/runtime/numerical/build.omg",
         2 -> "tools/bench/runtime/aggregate_memory/build.omg",
         3 -> "tools/bench/runtime/call_heavy/build.omg",
-        _ -> "tools/bench/runtime/simd/build.omg"
+        4 -> "tools/bench/runtime/simd/build.omg",
+        _ -> "tools/bench/runtime/prism_dsp/build.omg"
     }
 }
 
@@ -123,7 +126,8 @@ requires idx < KERNEL_COUNT terminates? {
         1 -> "coupled IEEE-754 f64 + wrapping u64 arithmetic loop (256 steps/iter)",
         2 -> "256-record Particle traversal & mutation (SROA / forwarding / bounds checks)",
         3 -> "4-state dispatcher + 6-deep acyclic helper call chain (inlining / frames)",
-        _ -> "256-lane packed i32x4/u32x4 SIMD loop ({system}/simd/u32x4.omg)"
+        4 -> "256-lane packed i32x4/u32x4 SIMD loop ({system}/simd/u32x4.omg)",
+        _ -> "absorbed omega-prism DSP suite (CLMUL CRC32, UDOT Adler32, PNG Paeth/Up, RGB/planar, DCT/transpose, f32x4 FMA)"
     }
 }
 
@@ -134,7 +138,8 @@ requires idx < KERNEL_COUNT terminates? {
         1 -> 25000,
         2 -> 10000,
         3 -> 40000,
-        _ -> 40000
+        4 -> 40000,
+        _ -> 4000
     }
 }
 
@@ -145,7 +150,8 @@ requires idx < KERNEL_COUNT terminates? {
         1 -> "1337",
         2 -> "4242",
         3 -> "7777",
-        _ -> "9001"
+        4 -> "9001",
+        _ -> "2026"
     }
 }
 
@@ -156,7 +162,8 @@ requires idx < KERNEL_COUNT terminates? {
         1 -> "/out/bins/bench_runtime_numerical",
         2 -> "/out/bins/bench_runtime_aggregate_memory",
         3 -> "/out/bins/bench_runtime_call_heavy",
-        _ -> "/out/bins/bench_runtime_simd"
+        4 -> "/out/bins/bench_runtime_simd",
+        _ -> "/out/bins/bench_runtime_prism_dsp"
     }
 }
 
@@ -167,7 +174,8 @@ requires idx < KERNEL_COUNT terminates? {
         1 -> "/out/bins/bench_runtime_numerical.exe",
         2 -> "/out/bins/bench_runtime_aggregate_memory.exe",
         3 -> "/out/bins/bench_runtime_call_heavy.exe",
-        _ -> "/out/bins/bench_runtime_simd.exe"
+        4 -> "/out/bins/bench_runtime_simd.exe",
+        _ -> "/out/bins/bench_runtime_prism_dsp.exe"
     }
 }
 

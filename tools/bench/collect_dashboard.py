@@ -270,7 +270,7 @@ def parse_runtime_tsv(path: Path) -> dict[str, Any]:
             if rs_lex["bin_bytes"] > 0:
                 lexer["rust_bin_kib"] = round(rs_lex["bin_bytes"] / 1024.0, 1)
 
-    kernel_order = ["call_heavy", "simd", "aggregate_memory", "numerical"]
+    kernel_order = ["call_heavy", "simd", "prism_dsp", "aggregate_memory", "numerical"]
     kernels: list[dict[str, Any]] = []
     for kname in kernel_order:
         r = rows.get(kname)
