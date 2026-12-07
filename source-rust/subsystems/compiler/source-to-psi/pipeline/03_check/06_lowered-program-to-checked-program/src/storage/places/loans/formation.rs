@@ -98,7 +98,7 @@ impl<'a> Storage<'a> {
                 Shape::View => true,
                 Shape::Typed(_) => terminal_semantics::descriptor_results::is_borrowed_view_source(
                     self.lowered,
-                    self.types.iter(),
+                    self.type_index,
                     source,
                 ),
                 _ => false,

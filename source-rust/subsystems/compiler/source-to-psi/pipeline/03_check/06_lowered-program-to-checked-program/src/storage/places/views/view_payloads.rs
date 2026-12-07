@@ -3,7 +3,7 @@
 use super::super::{Construct, DescriptorAnalysis, Lineage, Shape, Storage};
 use terminal_check_tables::Checked;
 use terminal_psi::{ByteSequenceCarrier, StructuralTypeShape};
-use terminal_semantics::descriptor_lifetimes::{DescriptorPosition, descriptor_path};
+use terminal_semantics::descriptor_lifetimes::DescriptorPosition;
 use terminal_semantics::descriptor_results::{DescriptorCallOrigin, DescriptorSourceOrigin};
 
 #[derive(PartialEq, Eq)]
@@ -54,7 +54,8 @@ impl<'a> Storage<'a> {
                     )
                 {
                     let root_type = self.root_type(location.root, concerns)?;
-                    if let Some(mut path) = descriptor_path(self.types, root_type, &location.path)
+                    if let Some(mut path) =
+                        self.type_index.descriptor_path(root_type, &location.path)
                         && terminal_semantics::runtime_structural_path_tip(
                             self.type_index,
                             root_type,
@@ -72,12 +73,12 @@ impl<'a> Storage<'a> {
             }
         };
         if let Some(location) = original.exact_location() {
-            let path = descriptor_path(
-                self.types,
-                self.root_type(location.root, concerns)?,
-                &location.path,
-            )
-            .ok_or_else(|| self.foreign(concerns, "incoming view lost its exact input field"))?;
+            let path = self
+                .type_index
+                .descriptor_path(self.root_type(location.root, concerns)?, &location.path)
+                .ok_or_else(|| {
+                    self.foreign(concerns, "incoming view lost its exact input field")
+                })?;
             return self.stored_at(location.root, &path, concerns);
         }
         let segments = original

@@ -1201,7 +1201,7 @@ impl DescriptorSlotKind {
         Some(scope_offset + kind_index)
     }
 
-    pub(crate) fn is_slot_indexed(
+    pub fn is_slot_indexed(
         self,
         types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
         ty: StructuralTypeId,
@@ -1297,7 +1297,7 @@ impl DescriptorSlotKind {
         .fully_enumerated()
     }
 
-    pub(crate) fn slots_indexed(
+    pub fn slots_indexed(
         self,
         types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
         root: PlaceId,
@@ -1337,7 +1337,7 @@ impl DescriptorSlotKind {
         }
     }
 
-    pub(crate) fn borrows_inline_storage_indexed(
+    pub fn borrows_inline_storage_indexed(
         self,
         types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
         place: PlaceId,
@@ -1351,7 +1351,7 @@ impl DescriptorSlotKind {
             })
     }
 
-    pub(crate) fn owned_slots_indexed(
+    pub fn owned_slots_indexed(
         self,
         types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
         root: PlaceId,

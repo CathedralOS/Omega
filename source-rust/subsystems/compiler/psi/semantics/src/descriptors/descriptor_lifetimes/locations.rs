@@ -51,6 +51,13 @@ pub(crate) struct SlotInventoryTemplate {
 
 const SLOT_INVENTORY_KEYS_PER_TYPE: usize = 8;
 
+const HAS_BORROWED_STORAGE_KNOWN: u8 = 1 << 0;
+const HAS_BORROWED_STORAGE_VALUE: u8 = 1 << 1;
+const CONTAINS_REFERENCE_KNOWN: u8 = 1 << 2;
+const CONTAINS_REFERENCE_VALUE: u8 = 1 << 3;
+const CONTAINS_CONCRETE_REFERENCE_KNOWN: u8 = 1 << 4;
+const CONTAINS_CONCRETE_REFERENCE_VALUE: u8 = 1 << 5;
+
 /// Pre-indexed view over a module's structural type declarations so descriptor
 /// replay resolves types, inline carriers, leaf carriers and representation
 /// Lifetime-free structural type lookup tables detached from a module slice.
@@ -62,6 +69,7 @@ pub(crate) struct ReusableStructuralTypeIndex {
     slot_inventories: Box<[std::sync::OnceLock<Option<SlotInventoryTemplate>>]>,
     shared_mutations: Box<[std::sync::OnceLock<crate::SharedMutation>]>,
     plain_owned_shapes: Box<[std::sync::OnceLock<bool>]>,
+    borrow_flags: Box<[std::sync::atomic::AtomicU8]>,
 }
 
 /// views in O(1) instead of scanning the full declaration slice on every step.
@@ -78,6 +86,8 @@ pub struct StructuralTypeIndex<'a> {
     shared_mutations: Box<[std::sync::OnceLock<crate::SharedMutation>]>,
     /// Lazily populated per-type `plain_owned_shape` results keyed by declaration position.
     plain_owned_shapes: Box<[std::sync::OnceLock<bool>]>,
+    /// Lazily populated per-type bitflags for borrowed-storage and reference reachability.
+    borrow_flags: Box<[std::sync::atomic::AtomicU8]>,
 }
 
 impl<'a> StructuralTypeIndex<'a> {
@@ -90,6 +100,7 @@ impl<'a> StructuralTypeIndex<'a> {
             slot_inventories: self.slot_inventories,
             shared_mutations: self.shared_mutations,
             plain_owned_shapes: self.plain_owned_shapes,
+            borrow_flags: self.borrow_flags,
         }
     }
 
@@ -108,6 +119,7 @@ impl<'a> StructuralTypeIndex<'a> {
             slot_inventories: carried.slot_inventories,
             shared_mutations: carried.shared_mutations,
             plain_owned_shapes: carried.plain_owned_shapes,
+            borrow_flags: carried.borrow_flags,
         }
     }
 
@@ -132,6 +144,9 @@ impl<'a> StructuralTypeIndex<'a> {
         let plain_owned_shapes = (0..types.len())
             .map(|_| std::sync::OnceLock::new())
             .collect();
+        let borrow_flags = (0..types.len())
+            .map(|_| std::sync::atomic::AtomicU8::new(0))
+            .collect();
         let dense_limit = types.len().saturating_mul(4).saturating_add(64) as u64;
         if max_id <= dense_limit {
             let mut dense = vec![TypeSlot::Empty; (max_id as usize) + 1];
@@ -146,6 +161,7 @@ impl<'a> StructuralTypeIndex<'a> {
                 slot_inventories,
                 shared_mutations,
                 plain_owned_shapes,
+                borrow_flags,
             }
         } else {
             let mut entries: Vec<(StructuralTypeId, usize)> = types
@@ -172,6 +188,7 @@ impl<'a> StructuralTypeIndex<'a> {
                 slot_inventories,
                 shared_mutations,
                 plain_owned_shapes,
+                borrow_flags,
             }
         }
     }
@@ -253,9 +270,62 @@ impl<'a> StructuralTypeIndex<'a> {
         self.slot(id).unique().map(|index| &self.types[index])
     }
 
-    pub(crate) fn is_descriptor(&self, id: StructuralTypeId) -> bool {
+    pub fn is_descriptor(&self, id: StructuralTypeId) -> bool {
         self.unique(id)
             .is_some_and(|declaration| declaration.shape.is_view_descriptor())
+    }
+
+    fn cached_borrow_flag(
+        &self,
+        id: StructuralTypeId,
+        known_bit: u8,
+        value_bit: u8,
+        compute: impl FnOnce() -> bool,
+    ) -> bool {
+        let Some(position) = self.position(id) else {
+            return false;
+        };
+        let cell = &self.borrow_flags[position];
+        let bits = cell.load(std::sync::atomic::Ordering::Relaxed);
+        if bits & known_bit != 0 {
+            return bits & value_bit != 0;
+        }
+        let result = compute();
+        let update = known_bit | if result { value_bit } else { 0 };
+        cell.fetch_or(update, std::sync::atomic::Ordering::Relaxed);
+        result
+    }
+
+    pub fn has_borrowed_storage(&self, root: StructuralTypeId) -> bool {
+        self.cached_borrow_flag(
+            root,
+            HAS_BORROWED_STORAGE_KNOWN,
+            HAS_BORROWED_STORAGE_VALUE,
+            || terminal_psi::structural_type_has_borrowed_storage_by(|id| self.find(id), root),
+        )
+    }
+
+    pub fn contains_reference(&self, root: StructuralTypeId) -> bool {
+        self.cached_borrow_flag(
+            root,
+            CONTAINS_REFERENCE_KNOWN,
+            CONTAINS_REFERENCE_VALUE,
+            || terminal_psi::structural_type_contains_reference_by(|id| self.find(id), root),
+        )
+    }
+
+    pub fn contains_concrete_reference(&self, root: StructuralTypeId) -> bool {
+        self.cached_borrow_flag(
+            root,
+            CONTAINS_CONCRETE_REFERENCE_KNOWN,
+            CONTAINS_CONCRETE_REFERENCE_VALUE,
+            || {
+                terminal_psi::structural_type_contains_concrete_reference_by(
+                    |id| self.find(id),
+                    root,
+                )
+            },
+        )
     }
 
     pub(crate) fn canonical_descriptor_location(
@@ -281,7 +351,7 @@ impl<'a> StructuralTypeIndex<'a> {
         Some(DescriptorLocation { root, path })
     }
 
-    pub(crate) fn descriptor_location(
+    pub fn descriptor_location(
         &self,
         root: PlaceId,
         root_type: StructuralTypeId,
@@ -1112,5 +1182,54 @@ mod tests {
         );
         assert_eq!(sparse_index.unique(big), None);
         assert_eq!(sparse_index.find(id3), None);
+    }
+
+    #[test]
+    fn type_index_cached_borrow_predicates_match_unindexed_walks() {
+        let mut ref_decl = scalar_decl(2, ScalarType::Boolean);
+        ref_decl.shape = StructuralTypeShape::Reference {
+            referent: StructuralTypeId::new(1).unwrap(),
+            access: terminal_psi::StructuralAccess::SharedBorrow,
+        };
+        let mut param_decl = scalar_decl(3, ScalarType::Boolean);
+        param_decl.shape = StructuralTypeShape::TypeParameter;
+        let mut view_decl = scalar_decl(4, ScalarType::Boolean);
+        view_decl.shape = StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+            access: Some(terminal_psi::StructuralAccess::SharedBorrow),
+        });
+        // Duplicate ID 2 with a non-reference shape second: `find` picks the first row.
+        let dup_plain = scalar_decl(2, ScalarType::Boolean);
+        let types = [
+            scalar_decl(1, ScalarType::Boolean),
+            ref_decl,
+            param_decl,
+            view_decl,
+            dup_plain,
+        ];
+        let index = StructuralTypeIndex::new(&types);
+        for raw in [1u64, 2, 3, 4, 99] {
+            let id = StructuralTypeId::new(raw).unwrap();
+            let lookup = |ty| terminal_psi::find_structural_type(&types, ty);
+            // Query twice to verify both uncached compute and cached fast path agree.
+            for _ in 0..2 {
+                assert_eq!(
+                    index.has_borrowed_storage(id),
+                    terminal_psi::structural_type_has_borrowed_storage_by(lookup, id)
+                );
+                assert_eq!(
+                    index.contains_reference(id),
+                    terminal_psi::structural_type_contains_reference_by(lookup, id)
+                );
+                assert_eq!(
+                    index.contains_concrete_reference(id),
+                    terminal_psi::structural_type_contains_concrete_reference_by(lookup, id)
+                );
+            }
+        }
+        assert!(index.contains_concrete_reference(StructuralTypeId::new(2).unwrap()));
+        assert!(!index.contains_concrete_reference(StructuralTypeId::new(3).unwrap()));
+        assert!(index.contains_reference(StructuralTypeId::new(3).unwrap()));
+        assert!(index.has_borrowed_storage(StructuralTypeId::new(4).unwrap()));
+        assert!(!index.contains_reference(StructuralTypeId::new(4).unwrap()));
     }
 }

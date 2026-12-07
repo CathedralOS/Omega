@@ -350,10 +350,10 @@ pub(crate) struct Write {
 pub(crate) fn writes(
     module: &terminal_psi::TerminalModule,
     caller: &terminal_psi::TerminalMachine,
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     analysis: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'_>,
 ) -> Checked<Vec<Write>> {
     use terminal_check_tables::bindings::Content;
-    use terminal_semantics::descriptor_lifetimes::descriptor_location;
     use terminal_semantics::descriptor_results::DescriptorSlotKind;
     let mut writes = Vec::new();
     if !caller
@@ -407,14 +407,9 @@ pub(crate) fn writes(
                 let root = caller
                     .structural_place_type(cleanup.subject.place)
                     .ok_or_else(|| foreign("cleanup subject has no type"))?;
-                let subject = descriptor_location(
-                    &module.types.structural_types,
-                    cleanup.subject.place,
-                    root,
-                    &cleanup.subject.path,
-                    None,
-                )
-                .ok_or_else(|| foreign("cleanup subject has no exact inline storage"))?;
+                let subject = type_index
+                    .descriptor_location(cleanup.subject.place, root, &cleanup.subject.path, None)
+                    .ok_or_else(|| foreign("cleanup subject has no exact inline storage"))?;
                 writes.push(Write {
                     edge,
                     action_ordinal,
@@ -432,11 +427,7 @@ pub(crate) fn writes(
                     continue;
                 }
                 let views = DescriptorSlotKind::Views
-                    .inventory(
-                        &module.types.structural_types,
-                        cleanup.subject.place,
-                        cleanup.structural_type,
-                    )
+                    .inventory_indexed(type_index, cleanup.subject.place, cleanup.structural_type)
                     .ok_or_else(|| {
                         if catalog.types.get(cleanup.structural_type).is_none() {
                             foreign("cleanup subject type is absent")
@@ -452,14 +443,11 @@ pub(crate) fn writes(
                             "cleanup write ceiling reaches unknown parameter contents",
                         ));
                     }
-                    let path = terminal_semantics::descriptor_lifetimes::descriptor_path(
-                        &module.types.structural_types,
-                        cleanup.structural_type,
-                        &unknown.location.path,
-                    )
-                    .ok_or_else(|| {
-                        foreign("cleanup opaque backing has no typed permission path")
-                    })?;
+                    let path = type_index
+                        .descriptor_path(cleanup.structural_type, &unknown.location.path)
+                        .ok_or_else(|| {
+                            foreign("cleanup opaque backing has no typed permission path")
+                        })?;
                     if [
                         terminal_psi::StructuralAccess::MutableBorrow,
                         terminal_psi::StructuralAccess::WriteOnlyBorrow,
@@ -481,14 +469,11 @@ pub(crate) fn writes(
                     }
                 }
                 for leaf in views.slots {
-                    let path = terminal_semantics::descriptor_lifetimes::descriptor_path(
-                        &module.types.structural_types,
-                        cleanup.structural_type,
-                        &leaf.path,
-                    )
-                    .ok_or_else(|| foreign("cleanup view has no typed permission path"))?;
+                    let path = type_index
+                        .descriptor_path(cleanup.structural_type, &leaf.path)
+                        .ok_or_else(|| foreign("cleanup view has no typed permission path"))?;
                     let leaf_type = terminal_semantics::runtime_structural_path_tip(
-                        module.types.structural_types.iter(),
+                        type_index,
                         cleanup.structural_type,
                         &path,
                     )
@@ -539,14 +524,9 @@ pub(crate) fn writes(
                     ) {
                         continue;
                     }
-                    let captured = descriptor_location(
-                        &module.types.structural_types,
-                        cleanup.subject.place,
-                        root,
-                        &actual_path,
-                        None,
-                    )
-                    .ok_or_else(|| foreign("cleanup view write has no exact source path"))?;
+                    let captured = type_index
+                        .descriptor_location(cleanup.subject.place, root, &actual_path, None)
+                        .ok_or_else(|| foreign("cleanup view write has no exact source path"))?;
                     let origins = analysis
                         .symbolic_source_origins(caller.id, point, &captured)
                         .filter(|origins| !origins.is_empty())
@@ -576,7 +556,7 @@ pub(crate) fn writes(
                                 projection,
                             }) => {
                                 let backing = cleanup_argument_backing(
-                                    module,
+                                    type_index,
                                     caller,
                                     edge,
                                     source,
@@ -604,8 +584,9 @@ pub(crate) fn writes(
                             }
                             DescriptorSourceOrigin::OwnerBacking(_)
                             | DescriptorSourceOrigin::IncomingContents { .. } => {
-                                let backing =
-                                    incoming_view_write_backing(module, caller, &origin, &foreign)?;
+                                let backing = incoming_view_write_backing(
+                                    module, type_index, caller, &origin, &foreign,
+                                )?;
                                 writes.push(Write {
                                     edge,
                                     action_ordinal,
@@ -635,7 +616,7 @@ pub(crate) fn writes(
                                 },
                             ) => {
                                 if let Some(backing) = local_access_formation_backing(
-                                    module,
+                                    type_index,
                                     caller,
                                     edge,
                                     machine,
@@ -662,7 +643,7 @@ pub(crate) fn writes(
                                 },
                             ) => {
                                 if let Some(backing) = local_native_reference_backing(
-                                    module,
+                                    type_index,
                                     caller,
                                     edge,
                                     machine,
@@ -693,11 +674,7 @@ pub(crate) fn writes(
                     }
                 }
                 let inventory = DescriptorSlotKind::References
-                    .inventory(
-                        &module.types.structural_types,
-                        cleanup.subject.place,
-                        cleanup.structural_type,
-                    )
+                    .inventory_indexed(type_index, cleanup.subject.place, cleanup.structural_type)
                     .ok_or_else(|| {
                         if catalog.types.get(cleanup.structural_type).is_none() {
                             foreign("cleanup subject type is absent")
@@ -713,14 +690,11 @@ pub(crate) fn writes(
                             "cleanup write ceiling reaches unknown parameter contents",
                         ));
                     }
-                    let path = terminal_semantics::descriptor_lifetimes::descriptor_path(
-                        &module.types.structural_types,
-                        cleanup.structural_type,
-                        &unknown.location.path,
-                    )
-                    .ok_or_else(|| {
-                        foreign("cleanup opaque backing has no typed permission path")
-                    })?;
+                    let path = type_index
+                        .descriptor_path(cleanup.structural_type, &unknown.location.path)
+                        .ok_or_else(|| {
+                            foreign("cleanup opaque backing has no typed permission path")
+                        })?;
                     if [
                         terminal_psi::StructuralAccess::MutableBorrow,
                         terminal_psi::StructuralAccess::WriteOnlyBorrow,
@@ -742,14 +716,11 @@ pub(crate) fn writes(
                     }
                 }
                 for leaf in inventory.slots {
-                    let path = terminal_semantics::descriptor_lifetimes::descriptor_path(
-                        &module.types.structural_types,
-                        cleanup.structural_type,
-                        &leaf.path,
-                    )
-                    .ok_or_else(|| foreign("cleanup reference has no typed permission path"))?;
+                    let path = type_index
+                        .descriptor_path(cleanup.structural_type, &leaf.path)
+                        .ok_or_else(|| foreign("cleanup reference has no typed permission path"))?;
                     let leaf_type = terminal_semantics::runtime_structural_path_tip(
-                        module.types.structural_types.iter(),
+                        type_index,
                         cleanup.structural_type,
                         &path,
                     )
@@ -785,14 +756,11 @@ pub(crate) fn writes(
                     ) {
                         continue;
                     }
-                    let captured = descriptor_location(
-                        &module.types.structural_types,
-                        cleanup.subject.place,
-                        root,
-                        &path,
-                        None,
-                    )
-                    .ok_or_else(|| foreign("cleanup reference write has no exact source path"))?;
+                    let captured = type_index
+                        .descriptor_location(cleanup.subject.place, root, &path, None)
+                        .ok_or_else(|| {
+                            foreign("cleanup reference write has no exact source path")
+                        })?;
                     if let Some(backing) = analysis.location_at(caller.id, point, owner, &captured)
                     {
                         writes.push(Write {
@@ -848,7 +816,7 @@ pub(crate) fn writes(
                             match origin {
                                 DescriptorCallOrigin::Argument { source, projection } => {
                                     let backing = cleanup_argument_backing(
-                                        module,
+                                        type_index,
                                         caller,
                                         edge,
                                         source,
@@ -875,7 +843,7 @@ pub(crate) fn writes(
                                     ..
                                 } => {
                                     if let Some(backing) = local_access_formation_backing(
-                                        module,
+                                        type_index,
                                         caller,
                                         edge,
                                         machine,
@@ -900,7 +868,7 @@ pub(crate) fn writes(
                                     ..
                                 } => {
                                     if let Some(backing) = local_native_reference_backing(
-                                        module,
+                                        type_index,
                                         caller,
                                         edge,
                                         machine,
@@ -937,7 +905,7 @@ pub(crate) fn writes(
 
 #[allow(clippy::too_many_arguments)]
 fn cleanup_argument_backing(
-    module: &terminal_psi::TerminalModule,
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     caller: &terminal_psi::TerminalMachine,
     edge: EdgeId,
     source: semantic_vocabulary::PlaceId,
@@ -965,23 +933,19 @@ fn cleanup_argument_backing(
             ));
         }
     };
-    terminal_semantics::descriptor_lifetimes::descriptor_location(
-        &module.types.structural_types,
-        source,
-        source_type,
-        &segments,
-        None,
-    )
-    .ok_or_else(|| foreign(untyped_path))
+    type_index
+        .descriptor_location(source, source_type, &segments, None)
+        .ok_or_else(|| foreign(untyped_path))
 }
 
 fn incoming_view_write_backing(
     module: &terminal_psi::TerminalModule,
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     caller: &terminal_psi::TerminalMachine,
     origin: &terminal_semantics::descriptor_results::DescriptorSourceOrigin,
     foreign: &impl Fn(&str) -> terminal_check_tables::Refusal,
 ) -> Checked<terminal_semantics::descriptor_lifetimes::DescriptorLocation> {
-    use terminal_semantics::descriptor_lifetimes::{DescriptorLocation, descriptor_path};
+    use terminal_semantics::descriptor_lifetimes::DescriptorLocation;
     use terminal_semantics::descriptor_results::{DescriptorContentsStep, DescriptorSourceOrigin};
     match terminal_semantics::incoming_view_query(module, caller, std::slice::from_ref(origin)) {
         Ok(original) => {
@@ -1006,19 +970,14 @@ fn incoming_view_write_backing(
                 && let Some(mut location) = query.exact_location()
                 && caller.structural_parameter(location.root).is_some()
                 && let Some(root_type) = caller.structural_place_type(location.root)
-                && let Some(path) =
-                    descriptor_path(&module.types.structural_types, root_type, &location.path)
-                && terminal_semantics::runtime_structural_path_tip(
-                    module.types.structural_types.iter(),
-                    root_type,
-                    &path,
-                )
-                .is_some_and(|declaration| {
-                    matches!(
-                        declaration.shape,
-                        terminal_psi::StructuralTypeShape::Reference { .. }
-                    )
-                })
+                && let Some(path) = type_index.descriptor_path(root_type, &location.path)
+                && terminal_semantics::runtime_structural_path_tip(type_index, root_type, &path)
+                    .is_some_and(|declaration| {
+                        matches!(
+                            declaration.shape,
+                            terminal_psi::StructuralTypeShape::Reference { .. }
+                        )
+                    })
             {
                 location
                     .path
@@ -1032,7 +991,7 @@ fn incoming_view_write_backing(
 
 #[allow(clippy::too_many_arguments)]
 fn local_access_formation_backing(
-    module: &terminal_psi::TerminalModule,
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     caller: &terminal_psi::TerminalMachine,
     edge: EdgeId,
     machine: MachineId,
@@ -1055,21 +1014,18 @@ fn local_access_formation_backing(
         let source_type = caller
             .structural_place_type(source.place)
             .ok_or_else(|| foreign("cleanup access-view source has no type"))?;
-        let backing = terminal_semantics::descriptor_lifetimes::descriptor_location(
-            &module.types.structural_types,
-            source.place,
-            source_type,
-            &source.path,
-            None,
-        )
-        .ok_or_else(|| foreign("cleanup access-view source path is untyped"))?;
+        let backing = type_index
+            .descriptor_location(source.place, source_type, &source.path, None)
+            .ok_or_else(|| foreign("cleanup access-view source path is untyped"))?;
         return Ok(Some(backing));
     }
-    local_native_reference_backing(module, caller, edge, machine, place, projection, foreign)
+    local_native_reference_backing(
+        type_index, caller, edge, machine, place, projection, foreign,
+    )
 }
 
 fn local_native_reference_backing(
-    module: &terminal_psi::TerminalModule,
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     caller: &terminal_psi::TerminalMachine,
     edge: EdgeId,
     machine: MachineId,
@@ -1083,7 +1039,7 @@ fn local_native_reference_backing(
     let Some(place_type) = caller.structural_place_type(place) else {
         return Ok(None);
     };
-    let is_reference = module.structural_type(place_type).is_some_and(|decl| {
+    let is_reference = type_index.find(place_type).is_some_and(|decl| {
         matches!(
             decl.shape,
             terminal_psi::StructuralTypeShape::Reference { .. }
@@ -1105,14 +1061,9 @@ fn local_native_reference_backing(
             ));
         }
     }
-    let backing = terminal_semantics::descriptor_lifetimes::descriptor_location(
-        &module.types.structural_types,
-        place,
-        place_type,
-        &path,
-        None,
-    )
-    .ok_or_else(|| foreign("cleanup native reference backing path is untyped"))?;
+    let backing = type_index
+        .descriptor_location(place, place_type, &path, None)
+        .ok_or_else(|| foreign("cleanup native reference backing path is untyped"))?;
     Ok(Some(backing))
 }
 

@@ -77,7 +77,6 @@ use terminal_check_tables::{
 use terminal_psi::StructuralAccess;
 use terminal_semantics::descriptor_lifetimes::{
     DescriptorFlowStep, DescriptorLocation, DescriptorPathSegment, DescriptorPosition,
-    descriptor_path,
 };
 
 use super::{Backing, Storage, index};
