@@ -1337,11 +1337,11 @@ machine main(terminal: @mutable |handoff|::UefiOsHandoffTerminal, ready: bool) -
     let system_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../../../../../source/library/system");
     let handoff_id = parse_file(
-        system_root.join("uefi_x86_64_handoff.omg"),
+        system_root.join("targets/uefi_x86_64/handoff.omg"),
         system_root.clone(),
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../../../../../source/library/system/uefi_x86_64_handoff.omg"
+            "/../../../../../../../source/library/system/targets/uefi_x86_64/handoff.omg"
         )),
         Some(system_package),
         source_admission::SourceOrigin::Toolchain,
@@ -1370,10 +1370,10 @@ machine main(terminal: @mutable |handoff|::UefiOsHandoffTerminal, ready: bool) -
             )),
         ),
         (
-            "targets/uefi_x86_64/handoff.omg",
+            "targets/uefi_x86_64/handoff_session.omg",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../../../../../source/library/system/targets/uefi_x86_64/handoff.omg"
+                "/../../../../../../../source/library/system/targets/uefi_x86_64/handoff_session.omg"
             )),
         ),
         (

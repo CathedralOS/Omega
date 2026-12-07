@@ -203,7 +203,7 @@ machine build(plan: @mutable BuildPlan) {
     // Use the system package's own boundary with both capacity binders and its
     // predicates. None of the path, reparse or directory clients are in this product.
     fs::copy(
-        library_root.join("system/targets/windows_x86_64/windows_filesystem_path_query_native.omg"),
+        library_root.join("system/families/windows/filesystem/raw/path_query_native.omg"),
         library.join("main.omg"),
     )
     .unwrap();
@@ -407,7 +407,7 @@ fn linux_openat_calling_policy_missing_policy_refusal_unannotated_boundary_and_f
         system_case.path().join("main.omg"),
         r#"use {omega}/language/core/filesystem_authority.omg as authority;
 use {system}/clock.omg as clock;
-use {system}/posix_filesystem_host.omg as raw_fs;
+use {system}/families/posix/filesystem_host.omg as raw_fs;
 
 public machine main()
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |clock|::Clock
@@ -471,7 +471,7 @@ machine build(plan: @mutable BuildPlan) {
     fs::write(
         positive.path().join("main.omg"),
         r#"use {system}/calling.omg as abi;
-use {system}/posix_byte_view_calling.omg as byte_views;
+use {system}/families/posix/byte_view_calling.omg as byte_views;
 
 boundary trait LinuxX86OpenAt: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
     machine openat(dirfd: i32, path: @[u8; 8], flags: i32, mode: i32) -> i32 reaches none;

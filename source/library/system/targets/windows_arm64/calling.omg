@@ -1,6 +1,6 @@
 use calling.omg as abi;
 use entry_shapes.omg as shapes;
-use posix_byte_view_calling.omg as byte_views;
+use families/posix/byte_view_calling.omg as byte_views;
 use targets/linux_arm64/calling.omg as aapcs64;
 
 // Fixed, nonvariadic Windows ARM64 C calls (AAPCS64 classification, register

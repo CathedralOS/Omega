@@ -1,0 +1,28 @@
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/access/access.omg as access;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+use families/windows/filesystem/raw/directory.omg as directory;
+use families/windows/filesystem/raw/reparse.omg as reparse;
+use families/windows/filesystem/removal/acquisition.omg as removal;
+
+// The shared completion premise for private synchronous nonalert file objects.
+// Each issuer actually opens the object with fixed synchronous options and
+// keeps it private through completion/close; no constructor accepts mode bits
+// as evidence. Zero denotes failed acquisition, never an admissible query.
+// This classifies mode/alias discipline, not directory kind, ownership, or
+// ordinary-empty release. A later disposition may attach deletion to a handle.
+
+domain i64::WindowsPrivateNonalertFileOrAbsent
+requires self != -1
+access WindowsPrivateNonalertFileIssuance;
+
+WindowsPrivateNonalertFileIssuance satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [
+            |reflect|::callable(|directory|::windows_directory_open),
+            |reflect|::callable(|reparse|::windows_open_reparse),
+            |reflect|::callable(|removal|::windows_removal_open_root),
+            |reflect|::callable(|removal|::windows_removal_open_child)
+        ] })
+    }
+}

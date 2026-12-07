@@ -1,6 +1,6 @@
 use {omega}/language/core/process_authority.omg;
 use {system}/calling.omg as abi;
-use {system}/posix_byte_view_calling.omg as byte_views;
+use {system}/families/posix/byte_view_calling.omg as byte_views;
 
 boundary trait Output {
     machine write(descriptor: i32, bytes: @[u8; 4096], count: u64) -> i64

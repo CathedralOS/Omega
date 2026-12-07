@@ -1,4 +1,4 @@
-//! Exercise the Linux argument view (`{system}/linux_arguments.omg`) from a
+//! Exercise the Linux argument view (`{system}/families/linux/arguments.omg`) from a
 //! validated static x86-64 ELF initial stack image: indexed pathname, empty
 //! argument, missing/extra operands, and refusal of fabricated views,
 //! out-of-range projections, and mutable writes to the returned slice.
@@ -20,9 +20,13 @@ fn compile_linux_args_package(
     let tmp =
         platform_custody::temporary_directory::TemporaryDirectory::create(label, false).unwrap();
     let system_lib = fixture_repository::root().join("source/library/system");
-    for file in ["linux_arguments.omg", "filesystem_host.omg"] {
+    for file in ["families/linux/arguments.omg", "filesystem_host.omg"] {
         let contents = std::fs::read_to_string(system_lib.join(file)).unwrap();
-        std::fs::write(tmp.path().join(file), contents).unwrap();
+        let dest = tmp.path().join(file);
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(dest, contents).unwrap();
     }
     let build_path = tmp.path().join("build.omg");
     std::fs::write(
@@ -44,7 +48,7 @@ machine build(builder: @mutable BuildPlan) {{
         &[
             "main.omg",
             "build.omg",
-            "linux_arguments.omg",
+            "families/linux/arguments.omg",
             "filesystem_host.omg",
         ],
     );
@@ -65,7 +69,7 @@ machine build(builder: @mutable BuildPlan) {{
 fn editor_startup_source(body: &str) -> String {
     format!(
         r#"use {{omega}}/language/core/byte_observation/byte_observation.omg as bytes;
-use linux_arguments.omg as linux_args;
+use families/linux/arguments.omg as linux_args;
 use filesystem_host.omg as paths;
 
 public boundary trait CliEntry {{

@@ -2,7 +2,7 @@ use main.omg as app;
 use {dungeon_core}/configuration/configuration.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
-use {system}/windows_gui_host.omg;
+use {system}/families/windows/gui_host.omg as windows_gui_host;
 
 public boundary trait WindowsDisplaySync {
     machine flush() -> i32 reaches ExecutionDelay;

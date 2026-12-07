@@ -2,8 +2,8 @@
 // 8 positive/negative twin groups. All large structs & buffers live strictly in leaf machines.
 
 use {system}/network.omg as net;
-use {system}/windows_network_host.omg as wnet;
-use {system}/posix_network_host.omg as pnet;
+use {system}/families/windows/network_host.omg as wnet;
+use {system}/families/posix/network_host.omg as pnet;
 use {system}/program_launch.omg as plaunch;
 use {omega_package_manager}/package_key.omg as pkey;
 use {omega_package_manager}/fetch_git.omg as fgit;

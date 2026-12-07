@@ -173,7 +173,7 @@ fn an_adapter_observes_returned_values_and_mutated_fields_across_both_engines() 
     let allowed: [BoundaryServiceReference; 0] = [];
     _ = |dependency|::add(builder, system, @allowed[..]);
 "#,
-            "use {system}/calling.omg as abi;\nuse {system}/posix_byte_view_calling.omg as byte_views;\n",
+            "use {system}/calling.omg as abi;\nuse {system}/families/posix/byte_view_calling.omg as byte_views;\n",
             ": |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling>",
             format!(
                 r#"Build::bind_native::<|app|::Out::write>(builder, {target}, |native|::ForeignBinding::Syscall {{ number: 1 }});"#
@@ -187,7 +187,7 @@ fn an_adapter_observes_returned_values_and_mutated_fields_across_both_engines() 
     let allowed: [BoundaryServiceReference; 0] = [];
     _ = |dependency|::add(builder, system, @allowed[..]);
 "#,
-            "use {system}/calling.omg as abi;\nuse {system}/posix_byte_view_calling.omg as byte_views;\n",
+            "use {system}/calling.omg as abi;\nuse {system}/families/posix/byte_view_calling.omg as byte_views;\n",
             ": |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling>",
             format!(
                 r#"Build::bind_native::<|app|::Out::write>(builder, {target}, |native|::ForeignBinding::Syscall {{ number: 64 }});"#

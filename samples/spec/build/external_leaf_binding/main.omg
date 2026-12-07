@@ -12,7 +12,7 @@
 
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 use {system}/calling.omg;
-use {system}/posix_byte_view_calling.omg as byte_views;
+use {system}/families/posix/byte_view_calling.omg as byte_views;
 public data NativeTable { reserved0: address; reserved1: address; via_vtable: address; }
 
 public boundary trait SyscallLeaf: |calling|::Calling<|byte_views|::LinuxX86ByteViewCalling> {

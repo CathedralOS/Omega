@@ -1,10 +1,10 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
-use {system}/macos_gui.omg;
-use {system}/macos_image.omg;
-use {system}/targets/windows_x86_64/windows_gui_impl.omg;
-use {system}/windows_gui_host.omg;
+use {system}/families/darwin/gui.omg as macos_gui;
+use {system}/families/darwin/image.omg as macos_image;
+use {system}/families/windows/gui.omg as windows_gui_impl;
+use {system}/families/windows/gui_host.omg as windows_gui_host;
 // A persistent software-rendered macOS window. The 64x64 animated framebuffer
 // is stretched into a 256x256 client area until the user closes it or presses
 // Escape while this window has focus. Window state is explicitly owned by the

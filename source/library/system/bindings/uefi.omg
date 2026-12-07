@@ -1,0 +1,48 @@
+use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+use targets/uefi_x86_64/handoff.omg as uefi_handoff;
+use targets/uefi_x86_64/handoff_session.omg as uefi_handoff_session;
+use targets/uefi_x86_64/tables.omg as uefi_tables;
+
+// Bind the UEFI x86-64 Boot Services methods and package-private
+// `ExitBootServices` / `SetVirtualAddressMap` leaves to their function-pointer
+// fields in `EfiBootServicesFields` and `EfiRuntimeServicesFields`.
+// `UefiBootServicesCalling` marks `this` as dispatch-only so firmware receives
+// only the remaining arguments.
+machine configure_uefi_boot_services<'selection>(builder: @mutable BuildPlan) {
+    let allocate_pages: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::allocate_pages::this),
+        field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::allocate_pages),
+    };
+    Build::bind_native::<|uefi_handoff|::UefiBootServices::allocate_pages>(builder, uefi_x86_64, allocate_pages);
+    let free_pages: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::free_pages::this),
+        field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::free_pages),
+    };
+    Build::bind_native::<|uefi_handoff|::UefiBootServices::free_pages>(builder, uefi_x86_64, free_pages);
+    let get_memory_map: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::get_memory_map::this),
+        field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::get_memory_map),
+    };
+    Build::bind_native::<|uefi_handoff|::UefiBootServices::get_memory_map>(builder, uefi_x86_64, get_memory_map);
+    let allocate_pool: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::allocate_pool::this),
+        field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::allocate_pool),
+    };
+    Build::bind_native::<|uefi_handoff|::UefiBootServices::allocate_pool>(builder, uefi_x86_64, allocate_pool);
+    let free_pool: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::free_pool::this),
+        field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::free_pool),
+    };
+    Build::bind_native::<|uefi_handoff|::UefiBootServices::free_pool>(builder, uefi_x86_64, free_pool);
+    let exit_boot_services: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|uefi_handoff_session|::UefiExitBootServicesLeaf::exit_boot_services::this),
+        field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::exit_boot_services),
+    };
+    Build::bind_native::<|uefi_handoff_session|::UefiExitBootServicesLeaf::exit_boot_services>(builder, uefi_x86_64, exit_boot_services);
+    let set_virtual_address_map: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|uefi_handoff_session|::UefiRuntimeServicesLeaf::set_virtual_address_map::this),
+        field: |reflect|::field(|uefi_tables|::EfiRuntimeServicesFields::set_virtual_address_map),
+    };
+    Build::bind_native::<|uefi_handoff_session|::UefiRuntimeServicesLeaf::set_virtual_address_map>(builder, uefi_x86_64, set_virtual_address_map);
+}

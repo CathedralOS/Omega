@@ -5,10 +5,10 @@
 use main.omg as app;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
-use {system}/macos_gui.omg;
-use {system}/macos_image.omg;
-use {system}/targets/windows_x86_64/windows_gui_impl.omg;
-use {system}/windows_gui_host.omg;
+use {system}/families/darwin/gui.omg as macos_gui;
+use {system}/families/darwin/image.omg as macos_image;
+use {system}/families/windows/gui.omg as windows_gui_impl;
+use {system}/families/windows/gui_host.omg as windows_gui_host;
 
 public WindowsGuiProvider satisfies |app|::Gui {
     machine window_create(class_name: [u8; 7], title: [u8; 11], style: u32, x: i32, y: i32, width: i32, height: i32) -> |macos_gui|::Window

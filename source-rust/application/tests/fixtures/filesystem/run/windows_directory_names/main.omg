@@ -1,5 +1,5 @@
 use native_record.omg as directory_io;
-use windows_filesystem_host.omg as win_fs;
+use families/windows/filesystem_host.omg as win_fs;
 use filesystem_host.omg as paths;
 use control.omg as control;
 use {omega}/language/core/filesystem_authority.omg as authority;

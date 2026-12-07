@@ -1,0 +1,430 @@
+use {omega}/language/core/extent.omg as storage;
+use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/program_image.omg as program_image;
+use targets/uefi_x86_64/entry.omg as firmware;
+use targets/uefi_x86_64/handoff.omg as boot;
+use targets/uefi_x86_64/integrity.omg as integrity;
+
+// Checked returning UEFI x86-64 physical adapter.
+//
+// The generated entry shell enters `UefiReturningApplicationAdapter::enter`
+// under `UefiX86_64CallingPolicy` with the firmware image handle and system
+// table. The adapter validates arrival, queries the actual image mapping and
+// binds `ProgramImage::retained_suffix_start()` to that mapping, acquires
+// separate initial storage, checks bounds, disjointness, and live-stack /
+// system-table exclusions before issuing either `Extent in Granted` grant,
+// calls `UefiApplicationEntry::enter` with the live console output borrow, and
+// reclaims initial storage before returning `EfiStatus`.
+
+public const UEFI_INITIAL_STORAGE_PAGES: u64 = 16;
+
+const UEFI_SYSTEM_TABLE_MINIMUM_REVISION: u32 = 0x00020000;
+const UEFI_SYSTEM_TABLE_HEADER_BYTES: u64 = 120;
+const UEFI_MAX_STORAGE_PAGES: u64 = 0x000FFFFFFFFFFFFF;
+
+public data ValidatedUefiApplicationGrants {
+    case Valid(
+        image_base: address,
+        usable_image_length: u64,
+        storage_base: address,
+        storage_length: u64
+    );
+    case Invalid(status: u64);
+}
+
+machine address_to_u64(value: address) -> u64
+    requires address::Bound == 18446744073709551616
+    reaches none
+{
+    let origin: address = 0;
+    value - origin
+}
+
+// Validate image mapping bounds, bind `retained_suffix_start` strictly inside
+// the image mapping so the retained suffix (saved return state + private entry
+// stack) is excluded from the usable image extent, check separate initial
+// storage bounds, prove full-image/storage disjointness, and exclude both the
+// live stack and retained system table from both forwarded extents.
+public machine validate_uefi_application_grants(
+    image_mapping: |firmware|::EfiImageMapping,
+    retained_suffix_start: address,
+    storage_allocation: |firmware|::EfiStorageAllocation,
+    requested_pages: u64,
+    live_stack: address,
+    system_table_address: address,
+    system_table_size: u64
+) -> ValidatedUefiApplicationGrants
+    requires address::Bound == 18446744073709551616
+    reaches none
+{
+    transition image_mapping.status == |boot|::EFI_SUCCESS {
+        true -> check_storage_status(
+            image_mapping,
+            retained_suffix_start,
+            storage_allocation,
+            requested_pages,
+            live_stack,
+            system_table_address,
+            system_table_size
+        ),
+        false -> (ValidatedUefiApplicationGrants::Invalid { status: image_mapping.status })
+    }
+
+    machine check_storage_status(
+        image_mapping: |firmware|::EfiImageMapping,
+        retained_suffix_start: address,
+        storage_allocation: |firmware|::EfiStorageAllocation,
+        requested_pages: u64,
+        live_stack: address,
+        system_table_address: address,
+        system_table_size: u64
+    ) -> ValidatedUefiApplicationGrants
+        requires address::Bound == 18446744073709551616
+    {
+        transition storage_allocation.status == |boot|::EFI_SUCCESS {
+            true -> check_image_bounds(
+                image_mapping.image_base,
+                address_to_u64(image_mapping.image_base),
+                image_mapping.image_size,
+                address_to_u64(retained_suffix_start),
+                storage_allocation.base,
+                address_to_u64(storage_allocation.base),
+                storage_allocation.pages,
+                requested_pages,
+                address_to_u64(live_stack),
+                address_to_u64(system_table_address),
+                system_table_size
+            ),
+            false -> (ValidatedUefiApplicationGrants::Invalid { status: storage_allocation.status })
+        }
+    }
+
+    machine check_image_bounds(
+        image_base_addr: address,
+        image_base: u64,
+        image_size: u64,
+        suffix_start: u64,
+        storage_base_addr: address,
+        storage_base: u64,
+        storage_pages: u64,
+        requested_pages: u64,
+        live_stack: u64,
+        table_base: u64,
+        table_size: u64
+    ) -> ValidatedUefiApplicationGrants {
+        let image_room: u64 = 18446744073709551615u64 - image_base;
+        transition image_base != 0u64 && image_size > 0u64 && image_size - 1u64 <= image_room {
+            true -> check_suffix(
+                image_base_addr,
+                image_base,
+                image_base + (image_size - 1u64),
+                suffix_start,
+                storage_base_addr,
+                storage_base,
+                storage_pages,
+                requested_pages,
+                live_stack,
+                table_base,
+                table_size
+            ),
+            false -> (ValidatedUefiApplicationGrants::Invalid { status: |boot|::EFI_INVALID_PARAMETER })
+        }
+    }
+
+    machine check_suffix(
+        image_base_addr: address,
+        image_base: u64,
+        image_last: u64,
+        suffix_start: u64,
+        storage_base_addr: address,
+        storage_base: u64,
+        storage_pages: u64,
+        requested_pages: u64,
+        live_stack: u64,
+        table_base: u64,
+        table_size: u64
+    ) -> ValidatedUefiApplicationGrants {
+        transition image_base < suffix_start && suffix_start <= image_last {
+            true -> check_storage_pages(
+                image_base_addr,
+                image_base,
+                image_last,
+                suffix_start - 1u64,
+                suffix_start - image_base,
+                storage_base_addr,
+                storage_base,
+                storage_pages,
+                requested_pages,
+                live_stack,
+                table_base,
+                table_size
+            ),
+            false -> (ValidatedUefiApplicationGrants::Invalid { status: |boot|::EFI_INVALID_PARAMETER })
+        }
+    }
+
+    machine check_storage_pages(
+        image_base_addr: address,
+        image_base: u64,
+        image_last: u64,
+        usable_image_last: u64,
+        usable_image_length: u64,
+        storage_base_addr: address,
+        storage_base: u64,
+        storage_pages: u64,
+        requested_pages: u64,
+        live_stack: u64,
+        table_base: u64,
+        table_size: u64
+    ) -> ValidatedUefiApplicationGrants {
+        transition requested_pages > 0u64
+            && storage_pages == requested_pages
+            && storage_pages <= UEFI_MAX_STORAGE_PAGES
+            && storage_base != 0u64 {
+            true -> check_storage_and_table_bounds(
+                image_base_addr,
+                image_base,
+                image_last,
+                usable_image_last,
+                usable_image_length,
+                storage_base_addr,
+                storage_base,
+                storage_pages * |boot|::EFI_PAGE_BYTES,
+                live_stack,
+                table_base,
+                table_size
+            ),
+            false -> (ValidatedUefiApplicationGrants::Invalid { status: |boot|::EFI_INVALID_PARAMETER })
+        }
+    }
+
+    machine check_storage_and_table_bounds(
+        image_base_addr: address,
+        image_base: u64,
+        image_last: u64,
+        usable_image_last: u64,
+        usable_image_length: u64,
+        storage_base_addr: address,
+        storage_base: u64,
+        storage_length: u64,
+        live_stack: u64,
+        table_base: u64,
+        table_size: u64
+    ) -> ValidatedUefiApplicationGrants {
+        let storage_room: u64 = 18446744073709551615u64 - storage_base;
+        let table_room: u64 = 18446744073709551615u64 - table_base;
+        transition storage_length > 0u64
+            && storage_length - 1u64 <= storage_room
+            && table_base != 0u64
+            && table_size > 0u64
+            && table_size - 1u64 <= table_room {
+            true -> check_disjoint_and_exclusions(
+                image_base_addr,
+                image_base,
+                image_last,
+                usable_image_last,
+                usable_image_length,
+                storage_base_addr,
+                storage_base,
+                storage_base + (storage_length - 1u64),
+                storage_length,
+                live_stack,
+                table_base,
+                table_base + (table_size - 1u64)
+            ),
+            false -> (ValidatedUefiApplicationGrants::Invalid { status: |boot|::EFI_INVALID_PARAMETER })
+        }
+    }
+
+    machine check_disjoint_and_exclusions(
+        image_base_addr: address,
+        image_base: u64,
+        image_last: u64,
+        usable_image_last: u64,
+        usable_image_length: u64,
+        storage_base_addr: address,
+        storage_base: u64,
+        storage_last: u64,
+        storage_length: u64,
+        live_stack: u64,
+        table_base: u64,
+        table_last: u64
+    ) -> ValidatedUefiApplicationGrants {
+        let image_storage_disjoint: bool = image_last < storage_base || storage_last < image_base;
+        let stack_outside_image: bool = live_stack < image_base || live_stack > usable_image_last;
+        let stack_outside_storage: bool = live_stack < storage_base || live_stack > storage_last;
+        let table_outside_image: bool = table_last < image_base || usable_image_last < table_base;
+        let table_outside_storage: bool = table_last < storage_base || storage_last < table_base;
+        transition live_stack != 0u64
+            && image_storage_disjoint
+            && stack_outside_image
+            && stack_outside_storage
+            && table_outside_image
+            && table_outside_storage {
+            true -> (ValidatedUefiApplicationGrants::Valid {
+                image_base: image_base_addr,
+                usable_image_length: usable_image_length,
+                storage_base: storage_base_addr,
+                storage_length: storage_length,
+            }),
+            false -> (ValidatedUefiApplicationGrants::Invalid { status: |boot|::EFI_INVALID_PARAMETER })
+        }
+    }
+}
+
+machine enter_application(
+    image: |storage|::Extent in |storage|::Extent::Granted,
+    initial_storage: |storage|::Extent in |storage|::Extent::Granted,
+    console_output: @|firmware|::EfiTextOutputProtocol
+)
+    reaches |process|::StandardOutput + |firmware|::UefiApplicationEntry
+    invokes |firmware|::UefiApplicationEntry
+    crashes? Trap crashes? Abort
+{
+    |firmware|::UefiApplicationEntry::enter(image, initial_storage, console_output);
+}
+
+public UefiReturningApplicationAdapter satisfies |firmware|::UefiPhysicalEntry {
+    machine enter(
+        image_handle: |firmware|::EfiImageHandle,
+        system_table: @|firmware|::EfiSystemTable
+    ) -> |firmware|::EfiStatus
+        reaches |boot|::UefiBootServices
+            + |process|::StandardOutput
+            + |program_image|::ProgramImage
+            + |storage|::ExtentRootProvider
+            + |firmware|::UefiFirmwareBootstrap
+            + |firmware|::UefiApplicationEntry
+        invokes |firmware|::UefiFirmwareBootstrap
+        invokes |firmware|::UefiApplicationEntry
+        invokes |storage|::ExtentRootProvider
+        invokes |program_image|::ProgramImage
+        crashes? Trap crashes? Abort
+    {
+        let stack_marker: u64 = 0u64;
+        let live_stack: address = address_of(@stack_marker);
+        let table_address: address = address_of(system_table);
+        let zero_address: address = 0;
+        transition image_handle.raw != zero_address
+            && |integrity|::validate_system_table(system_table, UEFI_SYSTEM_TABLE_MINIMUM_REVISION)
+            && system_table.boot_services != 0u64
+            && system_table.console_out != 0u64 {
+            true -> bootstrap(image_handle, system_table, live_stack, table_address),
+            false -> (|firmware|::EfiStatus { code: |boot|::EFI_INVALID_PARAMETER })
+        }
+
+        machine bootstrap(
+            image_handle: |firmware|::EfiImageHandle,
+            system_table: @|firmware|::EfiSystemTable,
+            live_stack: address,
+            table_address: address
+        ) -> |firmware|::EfiStatus crashes? Trap crashes? Abort {
+            let mapping: |firmware|::EfiImageMapping =
+                |firmware|::UefiFirmwareBootstrap::loaded_image(image_handle, system_table);
+            let retained_suffix: address =
+                |program_image|::ProgramImage::retained_suffix_start();
+            let allocation: |firmware|::EfiStorageAllocation =
+                |firmware|::UefiFirmwareBootstrap::allocate_initial_storage(
+                    system_table,
+                    UEFI_INITIAL_STORAGE_PAGES
+                );
+            let alloc_status: u64 = allocation.status;
+            let alloc_base: address = allocation.base;
+            let alloc_pages: u64 = allocation.pages;
+            let checked: ValidatedUefiApplicationGrants = validate_uefi_application_grants(
+                mapping,
+                retained_suffix,
+                allocation,
+                UEFI_INITIAL_STORAGE_PAGES,
+                live_stack,
+                table_address,
+                UEFI_SYSTEM_TABLE_HEADER_BYTES
+            );
+            transition checked {
+                ValidatedUefiApplicationGrants::Valid {
+                    image_base,
+                    usable_image_length,
+                    storage_base,
+                    storage_length
+                } -> forward(
+                    system_table,
+                    image_base,
+                    usable_image_length,
+                    storage_base,
+                    storage_length,
+                    alloc_pages
+                ),
+                ValidatedUefiApplicationGrants::Invalid { status } -> cleanup_failed(
+                    system_table,
+                    alloc_status,
+                    alloc_base,
+                    alloc_pages,
+                    status
+                )
+            }
+        }
+
+        machine forward(
+            system_table: @|firmware|::EfiSystemTable,
+            image_base: address,
+            usable_image_length: u64,
+            storage_base: address,
+            storage_length: u64,
+            storage_pages: u64
+        ) -> |firmware|::EfiStatus crashes? Trap crashes? Abort {
+            let image_grant: |storage|::Extent in |storage|::Extent::Granted =
+                |storage|::ExtentRootProvider::grant(|storage|::Extent {
+                    base: image_base,
+                    length: usable_image_length,
+                }) as + |storage|::Extent::Granted;
+            let storage_grant: |storage|::Extent in |storage|::Extent::Granted =
+                |storage|::ExtentRootProvider::grant(|storage|::Extent {
+                    base: storage_base,
+                    length: storage_length,
+                }) as + |storage|::Extent::Granted;
+            |firmware|::UefiFirmwareBootstrap::with_console_output(
+                system_table,
+                image_grant,
+                storage_grant,
+                enter_application
+            );
+            let release_status: u64 =
+                |firmware|::UefiFirmwareBootstrap::release_initial_storage(
+                    system_table,
+                    storage_base,
+                    storage_pages
+                );
+            |firmware|::EfiStatus { code: release_status }
+        }
+
+        machine cleanup_failed(
+            system_table: @|firmware|::EfiSystemTable,
+            alloc_status: u64,
+            alloc_base: address,
+            alloc_pages: u64,
+            status: u64
+        ) -> |firmware|::EfiStatus {
+            let alloc_base_u64: u64 = address_to_u64(alloc_base);
+            transition alloc_status == |boot|::EFI_SUCCESS
+                && alloc_base_u64 != 0u64
+                && alloc_pages > 0u64 {
+                true -> release_and_reject(system_table, alloc_base, alloc_pages, status),
+                false -> (|firmware|::EfiStatus { code: status })
+            }
+        }
+
+        machine release_and_reject(
+            system_table: @|firmware|::EfiSystemTable,
+            base: address,
+            pages: u64,
+            status: u64
+        ) -> |firmware|::EfiStatus {
+            _ = |firmware|::UefiFirmwareBootstrap::release_initial_storage(
+                system_table,
+                base,
+                pages
+            );
+            |firmware|::EfiStatus { code: status }
+        }
+    }
+}

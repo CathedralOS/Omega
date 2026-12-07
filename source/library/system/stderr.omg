@@ -1,10 +1,10 @@
 use calling.omg as abi;
 use filesystem.omg;
-use posix_byte_view_calling.omg as byte_views;
+use families/posix/byte_view_calling.omg as byte_views;
 use targets/windows_arm64/calling.omg as windows_arm64_abi;
 use targets/windows_x86_64/calling.omg as windows_x64_abi;
-use targets/windows_x86_64/filesystem/errors.omg as win_errors;
-use windows_x86_64_filesystem_calling.omg as transfer_abi;
+use families/windows/filesystem/adapter/errors.omg as win_errors;
+use targets/windows_x86_64/filesystem_calling.omg as transfer_abi;
 use {omega}/language/core/process_authority.omg as process;
 
 // Portable standard-error output operations. Build selects a complete ordinary

@@ -1,0 +1,147 @@
+use filesystem.omg;
+use families/darwin/filesystem_abi.omg as darwin;
+use families/posix/filesystem_adapter.omg as adapter;
+use families/posix/filesystem_host.omg as raw_fs;
+use {omega}/language/core/numeric_conversion.omg as numeric;
+
+// Darwin `PosixFilesystemTarget` layouts and constants from `sys/stat.h`,
+// `sys/fcntl.h`, and `sys/dirent.h`. Raw calls return negated `errno` directly
+// without caching libc state.
+
+// Borrow the whole aligned `stat_buf` (including struct padding).
+machine macos_arm64_posix_decode_metadata(filesystem: @mutable |adapter|::PosixFilesystem) -> |filesystem|::MetadataResult
+    satisfies |raw_fs|::PosixFilesystemTarget::decode_metadata {
+    let stat: @|darwin|::DarwinStat = @filesystem.stat_buf as @|darwin|::DarwinStat;
+    let blocks: i64 = stat.blocks;
+    let blksize: i64 = stat.blksize as i64;
+    transition blocks >= 0 && blksize >= 0 {
+        true -> decode(stat, blocks, blksize),
+        _ -> |filesystem|::MetadataResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }
+    }
+    machine decode(stat: @|darwin|::DarwinStat, block_count: i64, block_size: i64) -> |filesystem|::MetadataResult
+    requires block_count >= 0 && block_size >= 0
+    {
+        let mode: u32 = stat.mode as u32;
+        let nlink: u64 = stat.nlink as u64;
+        let ino: u64 = stat.ino;
+        let uid: u32 = stat.uid;
+        let gid: u32 = stat.gid;
+        let dev: u64 = |numeric|::widen_u32_to_u64(|numeric|::narrow_i32_to_u32_wrapping(stat.dev));
+        let rdev: u64 = |numeric|::widen_u32_to_u64(|numeric|::narrow_i32_to_u32_wrapping(stat.rdev));
+        let ctime: i64 = stat.ctime.seconds;
+        let blocks: u64 = |numeric|::narrow_i64_to_u64_exact(block_count);
+        let blksize: u64 = |numeric|::narrow_i64_to_u64_exact(block_size);
+        let len: i64 = stat.size;
+        let mtime: i64 = stat.mtime.seconds;
+        let atime: i64 = stat.atime.seconds;
+        let btime: i64 = stat.btime.seconds;
+        let details: |filesystem|::PosixMetadata = |filesystem|::PosixMetadata { mode: mode, ino: ino, dev: dev, uid: uid, gid: gid, rdev: rdev, blocks: blocks, blksize: blksize };
+        let metadata: |filesystem|::Metadata = |filesystem|::Metadata {
+            length: len,
+            kind: |adapter|::posix_metadata_kind(mode),
+            permissions: |filesystem|::Permissions::Posix { mode: mode & 4095 },
+            nlink: nlink,
+            posix: |filesystem|::PosixMetadataResult::Ok { details: details },
+            modified_secs: mtime,
+            accessed_secs: atime,
+            creation_time: |filesystem|::TimestampResult::Ok { seconds: btime },
+            changed_secs: ctime
+        };
+        |filesystem|::MetadataResult::Ok { meta: metadata }
+    }
+}
+
+machine macos_arm64_posix_permission_bits(filesystem: @|adapter|::PosixFilesystem) -> u32
+    satisfies |raw_fs|::PosixFilesystemTarget::permission_bits {
+    let stat: @|darwin|::DarwinStat = @filesystem.stat_buf as @|darwin|::DarwinStat;
+    (stat.mode as u32) & 4095
+}
+
+machine macos_arm64_posix_encode_open_options(filesystem: @mutable |adapter|::PosixFilesystem)
+    satisfies |raw_fs|::PosixFilesystemTarget::encode_open_options {
+    filesystem.open_writable = |adapter|::posix_flag_bit(filesystem.open_options.write) | |adapter|::posix_flag_bit(filesystem.open_options.append);
+    filesystem.open_readable = |adapter|::posix_flag_bit(filesystem.open_options.read);
+    filesystem.open_creating = |adapter|::posix_flag_bit(filesystem.open_options.create) | |adapter|::posix_flag_bit(filesystem.open_options.create_new);
+    filesystem.open_flags = ((filesystem.open_writable & (filesystem.open_readable ^ 1))
+        | ((filesystem.open_writable & filesystem.open_readable) << 1)
+        | (|adapter|::posix_flag_bit(filesystem.open_options.append) << 3)
+        | (filesystem.open_creating << 9)
+        | (|adapter|::posix_flag_bit(filesystem.open_options.truncate) << 10)
+        | (|adapter|::posix_flag_bit(filesystem.open_options.create_new) << 11));
+}
+
+// Resolve an absent directory hint from the native mode without decoding
+// unrelated size/timestamp fields or following a final symlink.
+machine macos_arm64_posix_decode_directory_kind(filesystem: @mutable |adapter|::PosixFilesystem) -> |adapter|::PosixDirectoryKind
+    satisfies |raw_fs|::PosixFilesystemTarget::decode_directory_kind {
+    let stat: @|darwin|::DarwinStat = @filesystem.stat_buf as @|darwin|::DarwinStat;
+    let kind: u32 = (stat.mode as u32) & 61440;
+    transition kind {
+        16384 -> |adapter|::PosixDirectoryKind::Directory,
+        32768 -> |adapter|::PosixDirectoryKind::Regular,
+        _ -> |adapter|::PosixDirectoryKind::Other
+    }
+}
+machine macos_arm64_posix_metadata_no_follow_flag() -> i32
+    satisfies |raw_fs|::PosixFilesystemTarget::metadata_no_follow_flag { 32 }
+
+machine macos_arm64_posix_directory_type_offset() -> u64
+    satisfies |raw_fs|::PosixFilesystemTarget::directory_type_offset
+    ensures result >= 18 && result <= 20
+{ 20 }
+machine macos_arm64_posix_directory_name_offset() -> u64
+    satisfies |raw_fs|::PosixFilesystemTarget::directory_name_offset
+    ensures result >= 19 && result <= 21
+{ 21 }
+machine macos_arm64_posix_remove_directory_flag() -> i32
+    satisfies |raw_fs|::PosixFilesystemTarget::remove_directory_flag { 128 }
+machine macos_arm64_posix_directory_open_flags() -> i32
+    satisfies |raw_fs|::PosixFilesystemTarget::directory_open_flags { 1048576 }
+
+machine macos_arm64_posix_directory_descent_flags() -> i32
+    satisfies |raw_fs|::PosixFilesystemTarget::directory_descent_flags { 1048832 }
+
+// The PosixCanonicalLibc requirements are bound in system's Build machine.
+
+// Error numbers belong to this OS, not to a synthetic shared POSIX catalog.
+machine macos_arm64_posix_error_kind(code: i32) -> |filesystem|::ErrorKind
+    satisfies |raw_fs|::PosixFilesystemTarget::error_kind {
+    transition code {
+        2 -> |filesystem|::ErrorKind::NotFound,
+        4 -> |filesystem|::ErrorKind::Interrupted,
+        13 -> |filesystem|::ErrorKind::PermissionDenied,
+        1 -> |filesystem|::ErrorKind::PermissionDenied,
+        17 -> |filesystem|::ErrorKind::AlreadyExists,
+        9 -> |filesystem|::ErrorKind::BadDescriptor,
+        20 -> |filesystem|::ErrorKind::InvalidInput,
+        21 -> |filesystem|::ErrorKind::IsADirectory,
+        35 -> |filesystem|::ErrorKind::WouldBlock,
+        22 -> |filesystem|::ErrorKind::InvalidInput,
+        32 -> |filesystem|::ErrorKind::BrokenPipe,
+        34 -> |filesystem|::ErrorKind::InvalidInput,
+        63 -> |filesystem|::ErrorKind::InvalidInput,
+        45 -> |filesystem|::ErrorKind::Unsupported,
+        78 -> |filesystem|::ErrorKind::Unsupported,
+        102 -> |filesystem|::ErrorKind::Unsupported,
+        _ -> |filesystem|::ErrorKind::Other
+    }
+}
+
+machine macos_arm64_posix_would_block_error() -> i32
+    satisfies |raw_fs|::PosixFilesystemTarget::would_block_error { 35 }
+
+// The macos_arm64 record layouts and constants. system's Build selects them for macos_arm64.
+MacosArm64PosixFilesystemTarget satisfies |raw_fs|::PosixFilesystemTarget {
+    |raw_fs|::PosixFilesystemTarget::decode_metadata = macos_arm64_posix_decode_metadata;
+    |raw_fs|::PosixFilesystemTarget::permission_bits = macos_arm64_posix_permission_bits;
+    |raw_fs|::PosixFilesystemTarget::encode_open_options = macos_arm64_posix_encode_open_options;
+    |raw_fs|::PosixFilesystemTarget::decode_directory_kind = macos_arm64_posix_decode_directory_kind;
+    |raw_fs|::PosixFilesystemTarget::metadata_no_follow_flag = macos_arm64_posix_metadata_no_follow_flag;
+    |raw_fs|::PosixFilesystemTarget::directory_type_offset = macos_arm64_posix_directory_type_offset;
+    |raw_fs|::PosixFilesystemTarget::directory_name_offset = macos_arm64_posix_directory_name_offset;
+    |raw_fs|::PosixFilesystemTarget::remove_directory_flag = macos_arm64_posix_remove_directory_flag;
+    |raw_fs|::PosixFilesystemTarget::directory_open_flags = macos_arm64_posix_directory_open_flags;
+    |raw_fs|::PosixFilesystemTarget::directory_descent_flags = macos_arm64_posix_directory_descent_flags;
+    |raw_fs|::PosixFilesystemTarget::error_kind = macos_arm64_posix_error_kind;
+    |raw_fs|::PosixFilesystemTarget::would_block_error = macos_arm64_posix_would_block_error;
+}
