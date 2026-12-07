@@ -136,6 +136,15 @@ impl Iterator for SupplementalChildHandles<'_> {
         self.nth(0)
     }
 
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let current = self.children.len();
+        if self.next_batch.is_valid() {
+            (current, None)
+        } else {
+            (current, Some(current))
+        }
+    }
+
     fn nth(&mut self, mut ordinal: usize) -> Option<Self::Item> {
         loop {
             if ordinal < self.children.len() {

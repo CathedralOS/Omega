@@ -272,12 +272,17 @@ impl SymbolTable {
     }
 
     pub fn display_path(&self, symbol: SymbolHandle, separator: &str) -> String {
-        if !symbol.is_valid() {
+        if !symbol.is_valid() || symbol == self.root {
             return String::new();
         }
 
-        let mut names = Vec::new();
-        let mut current = symbol;
+        let parent = self.namespace_parent(symbol);
+        if !parent.is_valid() || parent == self.root {
+            return self.name(symbol).to_owned();
+        }
+
+        let mut names = vec![self.name(symbol)];
+        let mut current = parent;
 
         while current.is_valid() && current != self.root {
             names.push(self.name(current));
