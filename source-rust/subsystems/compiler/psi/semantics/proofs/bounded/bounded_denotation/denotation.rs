@@ -1411,10 +1411,10 @@ impl Denotation {
         let Proposition::DeclarationIdentity(clause) = conclusion else {
             return Ok(None);
         };
-        let Some((left @ ScalarTerm::IeeeFloatLiteral(_), right @ ScalarTerm::IeeeFloatLiteral(_))) =
-            clause.float_projection_pair()
-        else {
-            return Ok(None);
+        let (left, right) = match clause.float_projection_pair() {
+            Some(pair @ (ScalarTerm::IeeeFloatLiteral(_), ScalarTerm::IeeeFloatLiteral(_))) => pair,
+            Some(_) => return Ok(None),
+            None => return self.literal_conversion_evidence(conclusion, clause),
         };
         let goal = self.denote(conclusion)?;
         let meaning = |literal: &ScalarTerm| {
@@ -1432,6 +1432,53 @@ impl Denotation {
             _ => None,
         };
         Ok(evidence)
+    }
+
+    /// The checked widening and narrowing functions compute on a literal argument.
+    /// A closed result equation can therefore use reflexivity on its denoted terms.
+    fn literal_conversion_evidence(
+        &mut self,
+        conclusion: &Proposition,
+        clause: &semantic_vocabulary::ClauseIdentity,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        use semantic_vocabulary::{
+            FloatMeaningClauseOperand as Operand, FloatMeaningClauseValue as Value,
+        };
+
+        let goal = self.denote(conclusion)?;
+        let Some((carrier, left, right)) = self.identity_parts(goal) else {
+            return Ok(None);
+        };
+        let Some(basic) = self.tables.integer_theory.ieee_basic_ops() else {
+            return Ok(None);
+        };
+        let widen = self.constant(basic.ieee_widen_32_to_64);
+        let narrow = self.constant(basic.ieee_narrow_64_to_32);
+        let literal = |slot| {
+            matches!(
+                clause.float_meaning_row(slot),
+                Some(Value::Projection {
+                    source: ScalarTerm::IeeeFloatLiteral(_),
+                    ..
+                })
+            )
+        };
+        let computes = |slot, term| {
+            let Some(Value::Application { operands, .. }) = clause.float_meaning_row(slot) else {
+                return literal(slot);
+            };
+            let [Operand::Format(_), Operand::Meaning(input)] = operands.as_slice() else {
+                return false;
+            };
+            let Term::Apply { function, .. } = self.arena.get(term) else {
+                return false;
+            };
+            (function == widen || function == narrow) && literal(input.0)
+        };
+        Ok(
+            (computes(clause.left, left) && computes(clause.right, right))
+                .then(|| self.refl(carrier, left)),
+        )
     }
 
     fn float_meaning_identity(

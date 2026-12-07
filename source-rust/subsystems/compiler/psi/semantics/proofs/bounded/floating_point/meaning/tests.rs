@@ -486,6 +486,61 @@ fn integer_operands_keep_unknown_value_identity_and_exact_carriers() {
 }
 
 #[test]
+fn closed_float_conversions_compute_without_an_assumed_rule() {
+    use IeeeFloatValue::{Binary32, Binary64};
+
+    let convert = Normalization::new().unwrap().convert;
+    let context = PropositionContext::default();
+    // The two adjacent binary64 inputs straddle a tie at the even binary32 result.
+    let cases = [
+        (
+            Binary64(0x3ff0_0000_1000_0000),
+            Binary32(0x3f80_0000),
+            Binary32(0x3f80_0001),
+        ),
+        (
+            Binary64(0x3ff0_0000_1000_0001),
+            Binary32(0x3f80_0001),
+            Binary32(0x3f80_0000),
+        ),
+        (Binary32(1), Binary64(0x36a0_0000_0000_0000), Binary64(0)),
+        (
+            Binary32(0x8000_0000),
+            Binary64(0x8000_0000_0000_0000),
+            Binary64(0),
+        ),
+        (
+            Binary64(0xfff8_0000_0000_0042),
+            Binary32(0x7fc0_0001),
+            Binary32(0),
+        ),
+    ];
+    for (input, expected, wrong) in cases {
+        let equation = |output: IeeeFloatValue| {
+            Proposition::DeclarationIdentity(
+                ClauseIdentity::float_result_equation(
+                    ScalarTerm::IeeeFloatLiteral(output),
+                    convert,
+                    output.format(),
+                    [ScalarTerm::IeeeFloatLiteral(input)],
+                )
+                .unwrap(),
+            )
+        };
+        let goal = equation(expected);
+        let accepted =
+            accept_certificate(&context, &goal, &[], &[], &certificate(&goal, &[])).unwrap();
+        let MathematicalCoreDecision::Judged(receipt) = accepted.mathematical_core;
+        assert_eq!(receipt.assumption_closure, 0);
+        let changed = equation(wrong);
+        assert!(matches!(
+            accept_certificate(&context, &changed, &[], &[], &certificate(&changed, &[])),
+            Err(crate::ProofError::FloatMeaningNormalization(_))
+        ));
+    }
+}
+
+#[test]
 fn integer_literals_use_the_existing_closed_catalog_without_equating_other_values() {
     use FloatSemanticValueKind::{Format, Integer, Meaning};
     use numerics::integer_carrier::FixedInteger;
