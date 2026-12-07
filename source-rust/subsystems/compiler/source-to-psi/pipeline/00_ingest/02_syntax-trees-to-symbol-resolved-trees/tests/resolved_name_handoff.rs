@@ -111,7 +111,7 @@ fn a_machine_parameter_uses_the_type_bound_at_an_explicit_universe() {
     let core =
         bundled_declarations::bytes(language_core::bundled_files::BundledFile::CoreFoundation);
     sources.add_with_metadata(
-        "core/foundation.omg".into(),
+        "core/proof/foundation.omg".into(),
         std::str::from_utf8(core).unwrap().into(),
         "core".into(),
         None,
@@ -419,17 +419,17 @@ fn machine_identity_arguments_require_callable_declarations() {
         let mut ids = Vec::new();
         for (path, text, origin) in [
             (
-                "core/option.omg",
+                "core/types/option.omg",
                 option,
                 source_admission::SourceOrigin::Toolchain,
             ),
             (
-                "core/numeric_policy/numeric_policy.omg",
+                "core/math/numeric_policy.omg",
                 numeric_policy,
                 source_admission::SourceOrigin::Toolchain,
             ),
             (
-                "core/reflect/reflect.omg",
+                "core/types/reflect.omg",
                 reflect,
                 source_admission::SourceOrigin::Toolchain,
             ),

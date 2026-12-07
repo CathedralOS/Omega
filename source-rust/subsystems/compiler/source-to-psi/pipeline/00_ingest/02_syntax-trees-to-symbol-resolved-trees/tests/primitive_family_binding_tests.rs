@@ -103,7 +103,7 @@ fn scoped_sources_with_imports(
     let mut syntax = syntax_trees::SyntaxTrees::default();
     for (path, text, scope, origin) in units {
         let path = std::path::PathBuf::from(path);
-        let root = path.parent().unwrap().to_path_buf();
+        let root = std::path::PathBuf::from(path.components().next().unwrap().as_os_str());
         let source = sources
             .add_checked_instance(
                 path,
@@ -321,7 +321,7 @@ fn only_the_declaring_domain_owns_a_core_content_projection() {
         scoped_sources_with_imports(
             &[
                 (
-                    "core/content.omg",
+                    "core/memory/content.omg",
                     content,
                     DependencyScope::Product,
                     SourceOrigin::Toolchain,
@@ -333,7 +333,7 @@ fn only_the_declaring_domain_owns_a_core_content_projection() {
                     SourceOrigin::User,
                 ),
             ],
-            &[("app/main.omg", "core/content.omg", "algebra")],
+            &[("app/main.omg", "core/memory/content.omg", "algebra")],
         )
     };
     let declaration = r#"use {omega}/language/core/memory/content.omg as algebra;
@@ -439,7 +439,7 @@ fn a_file_import_can_name_a_domain_but_only_its_package_can_publish_the_projecti
         scoped_sources_with_imports(
             &[
                 (
-                    "core/content.omg",
+                    "core/memory/content.omg",
                     content,
                     DependencyScope::Product,
                     SourceOrigin::Toolchain,
@@ -459,7 +459,7 @@ fn a_file_import_can_name_a_domain_but_only_its_package_can_publish_the_projecti
             ],
             &[
                 (path, "resource/types.omg", "storage"),
-                (path, "core/content.omg", "algebra"),
+                (path, "core/memory/content.omg", "algebra"),
             ],
         )
     };

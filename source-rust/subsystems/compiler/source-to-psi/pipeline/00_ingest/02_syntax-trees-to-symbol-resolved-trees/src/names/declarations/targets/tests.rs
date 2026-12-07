@@ -263,7 +263,7 @@ fn file_qualified_calls_and_value_receivers_have_distinct_owners() {
             library.into(),
             "toolchain".into(),
             None,
-            source_admission::SourceOrigin::Toolchain,
+            source_admission::SourceOrigin::ToolchainLibrary,
         )
         .source_id;
     let caller_id = sources
@@ -707,7 +707,7 @@ fn build_operands_follow_imports_and_refuse_ambiguity() {
                     clock.to_owned(),
                     "toolchain".into(),
                     None,
-                    source_admission::SourceOrigin::Toolchain,
+                    source_admission::SourceOrigin::ToolchainLibrary,
                 )
                 .source_id;
             units.push((id, clock));

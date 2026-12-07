@@ -115,15 +115,20 @@ fn content_algebra_source_requires_the_core_owner_and_bundled_file() {
     let mut sources = crate::source_inputs::SourceMap::default();
     for (path, origin, source, expected) in [
         (
-            "library/content.omg",
+            "library/memory/content.omg",
             SourceOrigin::Toolchain,
             core,
             Some(CoreSource::Content),
         ),
-        ("library/content.omg", SourceOrigin::User, core, None),
-        ("library/other.omg", SourceOrigin::Toolchain, core, None),
+        ("library/memory/content.omg", SourceOrigin::User, core, None),
         (
-            "library/content.omg",
+            "library/memory/other.omg",
+            SourceOrigin::Toolchain,
+            core,
+            None,
+        ),
+        (
+            "library/memory/content.omg",
             SourceOrigin::Toolchain,
             edited.as_str(),
             None,
