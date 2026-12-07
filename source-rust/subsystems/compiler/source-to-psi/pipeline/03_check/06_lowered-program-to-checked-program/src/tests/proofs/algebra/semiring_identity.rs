@@ -83,7 +83,7 @@ fn generic_with_tables_result(
         source_provenance::DependencyScope::Product,
         &[
             (
-                "algebra.omg",
+                "proof/algebra.omg",
                 "CommutativeSemiring",
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),

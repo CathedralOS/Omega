@@ -269,7 +269,7 @@ const FOUNDATION: &str =
 fn record_identity_and_mixed_signed_unsigned_order_pass_under_floor_only() {
     let with_foundation = |source: &str| {
         Program::try_of(&[
-            ("core/foundation.omg", FOUNDATION),
+            ("core/proof/foundation.omg", FOUNDATION),
             ("product/main.omg", source),
         ])
         .unwrap()

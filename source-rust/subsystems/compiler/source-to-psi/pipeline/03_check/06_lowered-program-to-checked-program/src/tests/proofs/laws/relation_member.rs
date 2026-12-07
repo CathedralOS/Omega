@@ -36,7 +36,7 @@ fn judged_source(source: &str) -> Vec<Result<RouteVerdict, crate::CompilationRef
         source,
         "machine build_entry() {}",
         source_provenance::DependencyScope::Product,
-        &[("relation.omg", "Antisymmetric", RELATION)],
+        &[("proof/relation.omg", "Antisymmetric", RELATION)],
     );
     let prepared = crate::prepare_fixture(typed);
     let compilation = crate::lowering::prepare_compilation(

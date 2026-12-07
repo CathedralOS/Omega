@@ -72,9 +72,9 @@ machine main() crashes? Trap {
 fn program(source: &str) -> Program {
     Program::try_of(&[
         ("product/main.omg", source),
-        ("core/conversion.omg", CONVERSION),
-        ("core/foundation.omg", FOUNDATION),
-        ("core/representation.omg", REPRESENTATION),
+        ("core/types/conversion.omg", CONVERSION),
+        ("core/proof/foundation.omg", FOUNDATION),
+        ("core/memory/representation.omg", REPRESENTATION),
     ])
     .unwrap_or_else(|refusal| panic!("{refusal:?}"))
 }
@@ -174,9 +174,9 @@ fn a_literal_field_of_another_type_is_refused() {
     assert_ne!(wrong, DECODER, "the program is changed");
     let refusal = Program::try_of(&[
         ("product/main.omg", wrong.as_str()),
-        ("core/conversion.omg", CONVERSION),
-        ("core/foundation.omg", FOUNDATION),
-        ("core/representation.omg", REPRESENTATION),
+        ("core/types/conversion.omg", CONVERSION),
+        ("core/proof/foundation.omg", FOUNDATION),
+        ("core/memory/representation.omg", REPRESENTATION),
     ])
     .err()
     .unwrap_or_else(|| panic!("the literal with a wrong field is read"));
@@ -249,9 +249,9 @@ fn a_family_argument_that_misses_its_bound_is_rejected() {
     assert_ne!(wrong, FAMILY, "the program is changed");
     let message = match Program::try_of(&[
         ("product/main.omg", wrong.as_str()),
-        ("core/conversion.omg", CONVERSION),
-        ("core/foundation.omg", FOUNDATION),
-        ("core/representation.omg", REPRESENTATION),
+        ("core/types/conversion.omg", CONVERSION),
+        ("core/proof/foundation.omg", FOUNDATION),
+        ("core/memory/representation.omg", REPRESENTATION),
     ]) {
         Err(refusal) => refusal.message,
         Ok(program) => format!("{:?}", program.judged(|_| ())),

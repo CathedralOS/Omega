@@ -35,9 +35,9 @@ fn judged_with_relation(source: &str, relation: &str) -> Vec<RouteVerdict> {
         "machine build_entry() {}",
         source_provenance::DependencyScope::Product,
         &[
-            ("relation.omg", "MereEquivalence", relation),
-            ("relation.omg", "Equivalence", relation),
-            ("relation.omg", "IsMere", relation),
+            ("proof/relation.omg", "MereEquivalence", relation),
+            ("proof/relation.omg", "Equivalence", relation),
+            ("proof/relation.omg", "IsMere", relation),
         ],
     );
     judge_product(typed)
@@ -1387,7 +1387,7 @@ ensures |proof|::Identity::<|classes|::Q>(a as |classes|::Q, b as |classes|::Q) 
             source_provenance::DependencyScope::Product,
             &[
                 ("imported_quotient.omg", "Q", declarations),
-                ("relation.omg", "MereEquivalence", RELATION),
+                ("proof/relation.omg", "MereEquivalence", RELATION),
             ],
         );
         judge_product(typed)
@@ -1456,9 +1456,9 @@ ensures |proof|::Identity::<Q>(a as Q,b as Q) {}
         "machine build_entry() {}",
         source_provenance::DependencyScope::Product,
         &[
-            ("nat.omg", "Nat", NAT),
-            ("algebra.omg", "CommutativeSemiring", ALGEBRA),
-            ("relation.omg", "MereEquivalence", RELATION),
+            ("math/nat.omg", "Nat", NAT),
+            ("proof/algebra.omg", "CommutativeSemiring", ALGEBRA),
+            ("proof/relation.omg", "MereEquivalence", RELATION),
         ],
     );
     let verdicts = judge_product(typed);

@@ -513,7 +513,7 @@ fn owned_provider_get_retains_owner_loan_across_projected_callables_and_helpers(
     let try_with_provider = |main: &str| {
         Program::try_of(&[
             (
-                "core/provider.omg",
+                "core/types/provider.omg",
                 include_str!("../../../../../../../../../source/library/core/types/provider.omg"),
             ),
             ("product/main.omg", main),

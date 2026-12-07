@@ -33,7 +33,7 @@ machine main() { }
 fn a_requirement_with_its_own_lifetimes_is_checked_in_its_form() {
     Program::try_of(&[
         ("product/main.omg", MODEL),
-        ("core/foundation.omg", FOUNDATION),
+        ("core/proof/foundation.omg", FOUNDATION),
     ])
     .unwrap_or_else(|refusal| panic!("{refusal:?}"))
     .judged(|_| ())

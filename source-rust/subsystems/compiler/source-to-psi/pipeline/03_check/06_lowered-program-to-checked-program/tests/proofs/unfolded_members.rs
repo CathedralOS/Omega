@@ -72,8 +72,8 @@ machine main() { }
 fn program(source: &str) -> Program {
     Program::try_of(&[
         ("product/main.omg", source),
-        ("core/conversion.omg", CONVERSION),
-        ("core/foundation.omg", FOUNDATION),
+        ("core/types/conversion.omg", CONVERSION),
+        ("core/proof/foundation.omg", FOUNDATION),
     ])
     .unwrap_or_else(|refusal| panic!("{refusal:?}"))
 }

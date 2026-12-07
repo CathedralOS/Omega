@@ -83,7 +83,7 @@ machine main() crashes? Trap {
 fn program(source: &str) -> Program {
     Program::try_of(&[
         ("product/main.omg", source),
-        ("core/conversion.omg", CONVERSION),
+        ("core/types/conversion.omg", CONVERSION),
     ])
     .unwrap_or_else(|refusal| panic!("{refusal:?}"))
 }
