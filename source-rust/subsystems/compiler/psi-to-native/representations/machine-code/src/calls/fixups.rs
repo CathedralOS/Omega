@@ -3,7 +3,9 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectedFormInternalMachineFixupKind {
     X86Relative32FromNextInstructionToInternalMachineV1,
+    X86JumpRelative32FromNextInstructionToInternalMachineV1,
     Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1,
+    Aarch64BranchImmediate26FromInstructionToInternalMachineV1,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

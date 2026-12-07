@@ -87,7 +87,11 @@ pub(super) fn validate_internal_call(
         (SelectedCallTarget::Machine(callee), ExitInstructionForm::InternalCall(fixup)) => {
             fixup.callee == callee
                 && layout.internal_machine_fixup() == Some(**fixup)
-                && footprint.encoded.control == MachineEncodedControlEffect::DirectRelativeCallV1
+                && matches!(
+                    footprint.encoded.control,
+                    MachineEncodedControlEffect::DirectRelativeCallV1
+                        | MachineEncodedControlEffect::DirectRelativeTailCallV1
+                )
         }
         (SelectedCallTarget::Callable { .. }, ExitInstructionForm::Encoded) => {
             layout.internal_machine_fixup.is_none()
@@ -193,16 +197,23 @@ pub(super) fn call_memory_stack_effects_match(
     callbacks: &[machine_code::SelectedFormCallbackMaterialization],
     selector: Option<RegisterViewId>,
 ) -> bool {
-    let stack_matches = match target.architecture {
-        Architecture::X86_64 => {
-            footprint.encoded.stack
-                == MachineEncodedStackEffect::CallReturnAddressLifecycleV1 {
-                    stack_pointer,
-                    return_address_byte_count: 8,
+    let stack_matches =
+        if footprint.encoded.control == MachineEncodedControlEffect::DirectRelativeTailCallV1 {
+            footprint.encoded.stack == MachineEncodedStackEffect::UnchangedV1
+        } else {
+            match target.architecture {
+                Architecture::X86_64 => {
+                    footprint.encoded.stack
+                        == MachineEncodedStackEffect::CallReturnAddressLifecycleV1 {
+                            stack_pointer,
+                            return_address_byte_count: 8,
+                        }
                 }
-        }
-        Architecture::Aarch64 => footprint.encoded.stack == MachineEncodedStackEffect::UnchangedV1,
-    };
+                Architecture::Aarch64 => {
+                    footprint.encoded.stack == MachineEncodedStackEffect::UnchangedV1
+                }
+            }
+        };
     let memory_matches = match footprint.encoded.control {
         MachineEncodedControlEffect::IndirectExternalCallV1 => {
             matches!(footprint.encoded.memory,
@@ -229,6 +240,9 @@ pub(super) fn call_memory_stack_effects_match(
             }) =>
         {
             footprint.encoded.memory == MachineEncodedMemoryEffect::PrivateCallbackMaterializationV1
+        }
+        MachineEncodedControlEffect::DirectRelativeTailCallV1 => {
+            footprint.encoded.memory == MachineEncodedMemoryEffect::NoneV1
         }
         MachineEncodedControlEffect::DirectRelativeCallV1 => match target.architecture {
             Architecture::X86_64 => {

@@ -417,6 +417,7 @@ pub fn is_call(control: MachineEncodedControlEffect) -> bool {
     matches!(
         control,
         MachineEncodedControlEffect::DirectRelativeCallV1
+            | MachineEncodedControlEffect::DirectRelativeTailCallV1
             | MachineEncodedControlEffect::IndirectExternalCallV1
             | MachineEncodedControlEffect::IndirectTableCallOrTrapV1
             | MachineEncodedControlEffect::SupervisorCallV1

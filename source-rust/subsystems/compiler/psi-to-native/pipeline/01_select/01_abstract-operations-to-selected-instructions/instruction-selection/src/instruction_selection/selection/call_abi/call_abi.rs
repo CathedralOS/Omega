@@ -153,6 +153,47 @@ pub(crate) fn unit_key(
     invocation_key(call, None, environment)
 }
 
+/// Unique unit-call register constraint key matching only the call's register
+/// inputs (`Use` operands) with no result `Def` operand, for sibling tail calls.
+pub(crate) fn tail_call_key(
+    call: &LegalizedScalarCall,
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> Option<RegisterConstraintKey> {
+    let order = register_argument_order(call);
+    let mut views = Vec::new();
+    for index in &order {
+        let placement = call.arguments[*index].placement();
+        if matches!(&call.arguments[*index], LegalizedScalarArgument::Structural { semantic, .. } if semantic.access == StructuralAccess::Owned)
+            || placement.shape.byte_size > 8
+        {
+            for location in &placement.locations {
+                let Some(register) = location.direct_register() else {
+                    continue;
+                };
+                views.push(environment.fixed_register_view(register)?);
+            }
+        } else {
+            views.push(environment.fixed_register_view(placement_register(placement)?)?);
+        }
+    }
+    let keys = environment.selected_keys();
+    let mut matches = keys
+        .call_unit
+        .iter()
+        .chain(&keys.call_unit_mixed)
+        .filter(|key| {
+            environment.constraint(**key).is_some_and(|row| {
+                row.operands.len() == views.len()
+                    && row.operands.iter().zip(&views).all(|(operand, view)| {
+                        operand.access == RegisterOperandAccess::Use
+                            && operand.fixed_view == Some(*view)
+                    })
+            })
+        });
+    let result = *matches.next()?;
+    matches.next().is_none().then_some(result)
+}
+
 pub(crate) fn no_normal_key(
     call: &LegalizedScalarCall,
     declared_result: &operation_operands::values::AbstractFunctionResult,

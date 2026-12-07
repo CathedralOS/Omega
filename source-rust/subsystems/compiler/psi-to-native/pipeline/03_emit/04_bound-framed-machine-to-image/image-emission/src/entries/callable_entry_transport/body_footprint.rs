@@ -141,8 +141,8 @@ pub(super) fn collect_from(
         for row in function.blocks.iter().flat_map(|block| &block.instructions) {
             if let Some(fixup) = row.internal_machine_fixup() {
                 if !matches!((body.target.architecture, fixup.kind),
-                    (target::Architecture::X86_64, SelectedFormInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1)
-                    | (target::Architecture::Aarch64, SelectedFormInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1)) {
+                    (target::Architecture::X86_64, SelectedFormInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1 | SelectedFormInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1)
+                    | (target::Architecture::Aarch64, SelectedFormInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1 | SelectedFormInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1)) {
                     return Err(Error::Unsupported("entry internal call has another target transport"));
                 }
                 generated_effects = generated_effects.compose(&call_effects);

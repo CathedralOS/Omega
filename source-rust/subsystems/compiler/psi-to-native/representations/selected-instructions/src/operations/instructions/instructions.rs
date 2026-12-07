@@ -156,6 +156,9 @@ pub enum SelectedInstructionKind {
     InvokeNoNormal {
         target: SelectedCallTarget,
     },
+    TailCall {
+        target: SelectedCallTarget,
+    },
     RegisterAccess {
         operation: terminal_psi::RegisterOperation,
     },
@@ -639,7 +642,8 @@ impl SelectedInstructionKind {
             Self::CallScalar { target }
             | Self::CallAggregate { target }
             | Self::CallUnit { target }
-            | Self::InvokeNoNormal { target } => Some(target),
+            | Self::InvokeNoNormal { target }
+            | Self::TailCall { target } => Some(target),
             _ => None,
         }
     }
@@ -647,6 +651,9 @@ impl SelectedInstructionKind {
     pub const fn machine_callee(self) -> Option<MachineId> {
         match self {
             Self::InvokeNoNormal {
+                target: SelectedCallTarget::Machine(callee),
+            }
+            | Self::TailCall {
                 target: SelectedCallTarget::Machine(callee),
             }
             | Self::CallScalar {
@@ -666,6 +673,7 @@ impl SelectedInstructionKind {
         MachineAlternativeKey {
             family: match self {
                 Self::InvokeNoNormal { .. } => MachineAlternativeFamily::InvokeNoNormal,
+                Self::TailCall { .. } => MachineAlternativeFamily::TailCall,
                 Self::CallUnit { .. } => MachineAlternativeFamily::CallUnit,
                 Self::CallAggregate { .. } => MachineAlternativeFamily::CallAggregate,
                 Self::NormalizedForeignCall { .. } => {
@@ -870,6 +878,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::HostedWriteByteI32 { .. }
             | $crate::SelectedInstructionKind::FrameAddress { .. }
             | $crate::SelectedInstructionKind::InvokeNoNormal { .. }
+            | $crate::SelectedInstructionKind::TailCall { .. }
             | $crate::SelectedInstructionKind::CallUnit { .. }
             | $crate::SelectedInstructionKind::CallAggregate { .. }
             | $crate::SelectedInstructionKind::NormalizedForeignCall { .. }
@@ -906,6 +915,7 @@ macro_rules! load_width_triple_pattern {
 macro_rules! selected_call_pattern {
     ($($fields:tt)*) => {
         $crate::SelectedInstructionKind::InvokeNoNormal { $($fields)* }
+            | $crate::SelectedInstructionKind::TailCall { $($fields)* }
             | $crate::SelectedInstructionKind::CallAggregate { $($fields)* }
             | $crate::SelectedInstructionKind::CallScalar { $($fields)* }
             | $crate::SelectedInstructionKind::CallUnit { $($fields)* }

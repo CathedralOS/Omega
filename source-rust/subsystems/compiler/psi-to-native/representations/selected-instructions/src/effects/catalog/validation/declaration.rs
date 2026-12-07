@@ -46,6 +46,7 @@ pub(super) fn validate_declaration_header(
         semantic,
         MachineSemanticKind::CallScalar
             | MachineSemanticKind::InvokeNoNormal
+            | MachineSemanticKind::TailCall
             | MachineSemanticKind::CallUnit
             | MachineSemanticKind::CallAggregate
             | MachineSemanticKind::NormalizedForeignCall
@@ -427,12 +428,12 @@ pub(super) fn validate_declaration_header(
     }
     match (semantic, declaration.call) {
         (
-            MachineSemanticKind::InvokeNoNormal,
+            MachineSemanticKind::InvokeNoNormal | MachineSemanticKind::TailCall,
             crate::MachineCallEffect::InternalNoNormalV1 {
                 pre_call_stack_alignment,
             },
         ) if pre_call_stack_alignment.is_power_of_two() && constraint.key.family == Call => {}
-        (MachineSemanticKind::InvokeNoNormal, _) => {
+        (MachineSemanticKind::InvokeNoNormal | MachineSemanticKind::TailCall, _) => {
             return Err(MachineEffectCatalogValidationError::InvalidEncodedEffects(
                 semantic,
             ));

@@ -548,6 +548,7 @@ fn catalog_declares_alias_safe_subtraction_and_control_barriers() {
             Semantic::CallScalar
             | Semantic::InvokeNoNormal
             | Semantic::CallUnit
+            | Semantic::TailCall
             | Semantic::CallAggregate
             | Semantic::NormalizedForeignCall => MachineBarrier::Call,
             Semantic::HostedReadByte
@@ -838,4 +839,48 @@ fn hosted_rows_follow_the_declared_target_not_the_format_shape() {
     assert!(keys.hosted_write_byte_i32.is_none());
     assert!(keys.hosted_read_byte.is_none());
     assert!(keys.hosted_exit_process_i32.is_none());
+}
+
+#[test]
+fn tail_call_instantiation_sets_five_byte_jump_without_stack_push() {
+    let constraints = constraints();
+    let physical = crate::validated_x86_64_physical_register_model();
+    let catalog = x86_64_machine_effect_catalog(NativeTarget::linux_x64(), &constraints).unwrap();
+    let unit_key = catalog.selected_keys.call_unit[2];
+    let unit_row = constraints.constraint(unit_key).unwrap();
+    let tail_constraint =
+        selected_instructions::calls::tail_call::instantiate_constraint(unit_row, physical)
+            .expect("unit-call row instantiates a tail-call constraint");
+    assert_eq!(tail_constraint.operands.len(), 2);
+    assert_eq!(tail_constraint.clobbers, unit_row.clobbers);
+
+    let scalar_key = catalog.selected_keys.call_scalar[0];
+    let scalar_row = constraints.constraint(scalar_key).unwrap();
+    assert!(
+        selected_instructions::calls::tail_call::instantiate_constraint(scalar_row, physical)
+            .is_none(),
+        "tail-call constraints must reject rows carrying a result Def operand"
+    );
+
+    let base_decl = catalog
+        .declarations
+        .iter()
+        .find(|row| row.semantic == Semantic::TailCall && row.constraint == unit_key)
+        .expect("x86-64 catalog declares TailCall for every unit-call key");
+    let decl = selected_instructions::calls::tail_call::instantiate_declaration(
+        base_decl,
+        &tail_constraint,
+        physical,
+    )
+    .expect("tail-call declaration instantiates cleanly");
+    assert_eq!(decl.barrier, MachineBarrier::Call);
+    let alt = &decl.alternatives[0];
+    assert_eq!(alt.key.family, MachineAlternativeFamily::TailCall);
+    assert_eq!(alt.size, Size::ExactBytes(5));
+    assert_eq!(alt.encoded.memory, MachineEncodedMemoryEffect::NoneV1);
+    assert_eq!(alt.encoded.stack, MachineEncodedStackEffect::UnchangedV1);
+    assert_eq!(
+        alt.encoded.control,
+        MachineEncodedControlEffect::DirectRelativeTailCallV1
+    );
 }

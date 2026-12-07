@@ -360,7 +360,9 @@ fn declaration(semantic: MachineSemanticKind) -> MachineEffectDeclaration {
             }
             (matches!(
                 semantic,
-                MachineSemanticKind::CallScalar | MachineSemanticKind::CallUnit
+                MachineSemanticKind::CallScalar
+                    | MachineSemanticKind::CallUnit
+                    | MachineSemanticKind::TailCall
             ))
             .then_some(keys.call_scalar[0])
             .or_else(|| {
@@ -413,6 +415,7 @@ fn declaration(semantic: MachineSemanticKind) -> MachineEffectDeclaration {
             semantic,
             MachineSemanticKind::CallScalar
                 | MachineSemanticKind::CallUnit
+                | MachineSemanticKind::TailCall
                 | MachineSemanticKind::CallAggregate
                 | MachineSemanticKind::NormalizedForeignCall
         ) {
@@ -428,6 +431,7 @@ fn declaration(semantic: MachineSemanticKind) -> MachineEffectDeclaration {
             semantic,
             MachineSemanticKind::CallScalar
                 | MachineSemanticKind::CallUnit
+                | MachineSemanticKind::TailCall
                 | MachineSemanticKind::CallAggregate
         ) {
             MachineCallEffect::InternalNormalReturnV1 {
@@ -919,7 +923,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 309] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 310] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1240,6 +1244,7 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 309] = [
     (MachineAlternativeFamily::LoadEncodedScalar, 236),
     (MachineAlternativeFamily::StoreEncodedScalar, 237),
     (MachineAlternativeFamily::CallUnit, 19),
+    (MachineAlternativeFamily::TailCall, 433),
     (MachineAlternativeFamily::ByteViewAddress, 22),
     (MachineAlternativeFamily::HostedReadByte, 32),
     (MachineAlternativeFamily::HostedWriteByteI32, 23),

@@ -763,7 +763,8 @@ fn term_instruction(terminator: &SelectedTerminator) -> &SelectedInstruction {
         | SelectedTerminator::ConditionalBranchZero { instruction, .. }
         | SelectedTerminator::ConditionalBranchU64LessThan { instruction, .. }
         | SelectedTerminator::ConditionalBranchI64LessThan { instruction, .. }
-        | SelectedTerminator::Return { instruction, .. } => instruction,
+        | SelectedTerminator::Return { instruction, .. }
+        | SelectedTerminator::TailCall { instruction, .. } => instruction,
     }
 }
 

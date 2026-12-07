@@ -820,7 +820,8 @@ pub(super) fn term_prov_mut(term: &mut SelectedTerminator) -> &mut SelectedInstr
         | SelectedTerminator::ConditionalBranchZero { instruction, .. }
         | SelectedTerminator::ConditionalBranchU64LessThan { instruction, .. }
         | SelectedTerminator::ConditionalBranchI64LessThan { instruction, .. }
-        | SelectedTerminator::Return { instruction, .. } => &mut instruction.provenance,
+        | SelectedTerminator::Return { instruction, .. }
+        | SelectedTerminator::TailCall { instruction, .. } => &mut instruction.provenance,
     }
 }
 

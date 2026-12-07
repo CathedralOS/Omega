@@ -394,6 +394,7 @@ machine_semantic_kinds! {
 
     { fixed AtomicFence },
     { fixed InvokeNoNormal },
+    { fixed TailCall },
     { fixed TaskRegisterActivate },
     { fixed TaskRegisterRead },
     { fixed InstalledInterruptCpuCheck },
@@ -756,12 +757,14 @@ pub enum MachineAlternativeFamily {
     NearestIeeeFloatArithmetic(IeeeFloatArithmeticForm),
     FloatResultPolicy(FloatResultPolicyForm),
     InvokeNoNormal,
+    TailCall,
 }
 
 impl From<MachineSemanticKind> for MachineAlternativeFamily {
     fn from(value: MachineSemanticKind) -> Self {
         match value {
             MachineSemanticKind::InvokeNoNormal => Self::InvokeNoNormal,
+            MachineSemanticKind::TailCall => Self::TailCall,
             MachineSemanticKind::SystemRegisterRead => Self::SystemRegisterRead,
             MachineSemanticKind::SystemRegisterWrite => Self::SystemRegisterWrite,
             MachineSemanticKind::GlobalDescriptorTableLoad => Self::GlobalDescriptorTableLoad,
@@ -1380,6 +1383,7 @@ pub enum MachineEncodedControlEffect {
     ReturnFromActivationStackV1,
     ReturnIndirectRegisterV1 { target: RegisterViewId },
     DirectRelativeCallV1,
+    DirectRelativeTailCallV1,
     IndirectExternalCallV1,
     IndirectTableCallOrTrapV1,
     SupervisorCallV1,
@@ -1464,7 +1468,11 @@ impl MachineEffectDeclaration {
             Some(_) => MachineCallEffect::ExternalNormalReturnV1 {
                 pre_call_stack_alignment,
             },
-            None if semantic == MachineSemanticKind::InvokeNoNormal => {
+            None if matches!(
+                semantic,
+                MachineSemanticKind::InvokeNoNormal | MachineSemanticKind::TailCall
+            ) =>
+            {
                 MachineCallEffect::InternalNoNormalV1 {
                     pre_call_stack_alignment,
                 }

@@ -23,7 +23,9 @@ use target::{Architecture, NativeTarget};
 mod memory;
 mod scalar_call;
 pub use scalar_call::x86_64_normalized_foreign_call_declaration;
-pub use scalar_call::{normalized_foreign_constraint, user_direct_call_effects};
+pub use scalar_call::{
+    normalized_foreign_constraint, user_direct_call_effects, user_direct_tail_call_effects,
+};
 
 use scalar_call::declaration as scalar_call_declaration;
 
@@ -152,6 +154,7 @@ pub fn x86_64_machine_effect_catalog(
                     Semantic::CallScalar
                         | Semantic::CallAggregate
                         | Semantic::InvokeNoNormal
+                        | Semantic::TailCall
                         | Semantic::NormalizedForeignCall
                 ) {
                     scalar_call_declaration(semantic, constraint, constraints)
@@ -653,6 +656,7 @@ fn encoded_effects(
         // These forms need their declaration's exact memory or call context.
         Semantic::CallScalar
         | Semantic::InvokeNoNormal
+        | Semantic::TailCall
         | Semantic::CallAggregate
         | Semantic::NormalizedForeignCall
         | Semantic::HostedExitProcessI32
@@ -865,6 +869,7 @@ fn size(semantic: Semantic) -> Size {
         }
         Semantic::CallScalar
         | Semantic::InvokeNoNormal
+        | Semantic::TailCall
         | Semantic::CallAggregate
         | Semantic::NormalizedForeignCall
         | Semantic::HostedExitProcessI32

@@ -714,6 +714,9 @@ fn validate_scalar_call(
                 SelectedFormInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1 => {
                     X86_64ScalarCallFixupKind::Relative32FromNextInstructionToInternalMachineV1
                 }
+                SelectedFormInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1 => {
+                    X86_64ScalarCallFixupKind::JumpRelative32FromNextInstructionToInternalMachineV1
+                }
                 _ => return Err(Error::ArtifactMismatch),
             };
             let validated = validate_x86_64_selected_scalar_call_template(
@@ -741,6 +744,9 @@ fn validate_scalar_call(
             let target_kind = match fixup.kind {
                 SelectedFormInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1 => {
                     Aarch64ScalarCallFixupKind::SignedImmediate26WordsFromInstructionToInternalMachineV1
+                }
+                SelectedFormInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1 => {
+                    Aarch64ScalarCallFixupKind::BranchImmediate26WordsFromInstructionToInternalMachineV1
                 }
                 _ => return Err(Error::ArtifactMismatch),
             };

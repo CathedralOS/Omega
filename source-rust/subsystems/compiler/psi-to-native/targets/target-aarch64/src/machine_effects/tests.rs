@@ -597,3 +597,89 @@ fn hosted_rows_follow_the_declared_target_not_the_format_shape() {
         assert!(keys.hosted_exit_process_i32.is_none());
     }
 }
+
+#[test]
+fn tail_call_instantiation_strips_link_register_and_sets_four_byte_branch() {
+    let constraints = constraints();
+    let physical = crate::validated_aarch64_physical_register_model();
+    let link_units = &physical.model().view_named("x30").unwrap().units;
+    let catalog =
+        aarch64_machine_effect_catalog(NativeTarget::macos_arm64(), &constraints).unwrap();
+    let unit_key = catalog.selected_keys.call_unit[2];
+    let unit_row = constraints.constraint(unit_key).unwrap();
+    assert!(
+        unit_row
+            .clobbers
+            .iter()
+            .any(|unit| link_units.contains(unit))
+            || unit_row
+                .implicit_defs
+                .iter()
+                .any(|unit| link_units.contains(unit)),
+        "ordinary AArch64 bl row must clobber/def x30"
+    );
+    let tail_constraint =
+        selected_instructions::calls::tail_call::instantiate_constraint(unit_row, physical)
+            .expect("unit-call row instantiates a tail-call constraint");
+    assert!(
+        tail_constraint
+            .implicit_defs
+            .iter()
+            .all(|unit| !link_units.contains(unit)),
+        "tail call must not def x30"
+    );
+    assert!(
+        tail_constraint
+            .clobbers
+            .iter()
+            .all(|unit| !link_units.contains(unit)),
+        "tail call must not clobber x30"
+    );
+
+    let scalar_key = catalog.selected_keys.call_scalar[0];
+    let scalar_row = constraints.constraint(scalar_key).unwrap();
+    assert!(
+        selected_instructions::calls::tail_call::instantiate_constraint(scalar_row, physical)
+            .is_none(),
+        "tail-call constraints must reject rows carrying a result Def operand"
+    );
+
+    let base_decl = catalog
+        .declarations
+        .iter()
+        .find(|row| row.semantic == MachineSemanticKind::TailCall && row.constraint == unit_key)
+        .expect("AArch64 catalog declares TailCall for every unit-call key");
+    let decl = selected_instructions::calls::tail_call::instantiate_declaration(
+        base_decl,
+        &tail_constraint,
+        physical,
+    )
+    .expect("tail-call declaration instantiates cleanly");
+    assert_eq!(decl.barrier, MachineBarrier::Call);
+    let alt = &decl.alternatives[0];
+    assert_eq!(
+        alt.key.family,
+        selected_instructions::MachineAlternativeFamily::TailCall
+    );
+    assert_eq!(alt.size, MachineSizeKnowledge::ExactBytes(4));
+    assert_eq!(
+        alt.encoded.memory,
+        super::MachineEncodedMemoryEffect::NoneV1
+    );
+    assert_eq!(alt.encoded.stack, MachineEncodedStackEffect::UnchangedV1);
+    assert_eq!(
+        alt.encoded.control,
+        MachineEncodedControlEffect::DirectRelativeTailCallV1
+    );
+    assert!(
+        alt.encoded
+            .implicit_unit_defs
+            .iter()
+            .all(|unit| !link_units.contains(unit))
+            && alt
+                .encoded
+                .implicit_unit_clobbers
+                .iter()
+                .all(|unit| !link_units.contains(unit))
+    );
+}

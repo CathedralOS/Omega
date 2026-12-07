@@ -311,6 +311,10 @@ pub enum SelectedTerminator {
         instruction: SelectedInstruction,
         psi_return_edge: EdgeId,
     },
+    TailCall {
+        instruction: SelectedInstruction,
+        psi_return_edge: EdgeId,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -410,6 +414,7 @@ macro_rules! terminator_instruction_match {
             | SelectedTerminator::ConditionalBranchI64LessThan { instruction, .. }
             | SelectedTerminator::Jump { instruction, .. }
             | SelectedTerminator::Return { instruction, .. }
+            | SelectedTerminator::TailCall { instruction, .. }
             | SelectedTerminator::Crash { instruction, .. }
             | SelectedTerminator::PrivilegeExit { instruction, .. }
             | SelectedTerminator::OperationTrap { instruction, .. }
@@ -429,6 +434,9 @@ pub fn terminator_instruction_mut(terminator: &mut SelectedTerminator) -> &mut S
 pub fn terminator_return_edge(terminator: &SelectedTerminator) -> Option<EdgeId> {
     match terminator {
         SelectedTerminator::Return {
+            psi_return_edge, ..
+        }
+        | SelectedTerminator::TailCall {
             psi_return_edge, ..
         } => Some(*psi_return_edge),
         _ => None,
@@ -463,6 +471,7 @@ macro_rules! terminator_successors_match {
             | SelectedTerminator::InvokeNoNormal { .. }
             | SelectedTerminator::OperationInvokeNoNormal { .. }
             | SelectedTerminator::Return { .. }
+            | SelectedTerminator::TailCall { .. }
             | SelectedTerminator::Crash { .. }
             | SelectedTerminator::PrivilegeExit { .. }
             | SelectedTerminator::OperationTrap { .. }
@@ -492,6 +501,7 @@ macro_rules! terminator_no_successor_pattern {
             | $crate::SelectedTerminator::OperationTrap { $($fields)* }
             | $crate::SelectedTerminator::HostedExitProcess { $($fields)* }
             | $crate::SelectedTerminator::Return { $($fields)* }
+            | $crate::SelectedTerminator::TailCall { $($fields)* }
     };
 }
 

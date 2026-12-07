@@ -30,6 +30,22 @@ pub fn user_direct_call_effects(
     }
 }
 
+pub fn user_direct_tail_call_effects(
+    row: &register_model::RegisterInstructionConstraint,
+) -> MachineEncodedEffects {
+    MachineEncodedEffects {
+        external_operand_reads: row.operand_reads(),
+        external_operand_writes: row.operand_writes(),
+        implicit_unit_uses: row.implicit_uses.clone(),
+        implicit_unit_defs: row.implicit_defs.clone(),
+        implicit_unit_clobbers: row.clobbers.clone(),
+        memory: MachineEncodedMemoryEffect::NoneV1,
+        stack: MachineEncodedStackEffect::UnchangedV1,
+        trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+        control: MachineEncodedControlEffect::DirectRelativeTailCallV1,
+    }
+}
+
 pub(super) fn declaration(
     semantic: MachineSemanticKind,
     constraint: RegisterConstraintKey,
@@ -43,13 +59,18 @@ pub(super) fn declaration(
         .view_named("rsp")
         .expect("canonical x86-64 model declares rsp")
         .id;
+    let effects = if semantic == MachineSemanticKind::TailCall {
+        user_direct_tail_call_effects(row)
+    } else {
+        user_direct_call_effects(row, stack_pointer)
+    };
     MachineEffectDeclaration::call(
         semantic,
         constraint,
         16,
         5,
         (semantic == MachineSemanticKind::NormalizedForeignCall).then_some(12),
-        user_direct_call_effects(row, stack_pointer),
+        effects,
     )
 }
 

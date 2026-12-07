@@ -155,6 +155,7 @@ pub fn aarch64_machine_effect_catalog(
                         semantic,
                         MachineSemanticKind::CallScalar
                             | MachineSemanticKind::InvokeNoNormal
+                            | MachineSemanticKind::TailCall
                             | MachineSemanticKind::CallUnit
                             | MachineSemanticKind::CallAggregate
                             | MachineSemanticKind::NormalizedForeignCall
@@ -1248,6 +1249,7 @@ fn encoded_effects(
         | S::CallUnit
         | S::CallScalar
         | S::InvokeNoNormal
+        | S::TailCall
         | S::CallAggregate
         | S::NormalizedForeignCall
         | S::TrappingInteger(_)
@@ -1475,6 +1477,7 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         }
         MachineSemanticKind::CallScalar
         | MachineSemanticKind::InvokeNoNormal
+        | MachineSemanticKind::TailCall
         | MachineSemanticKind::CallAggregate
         | MachineSemanticKind::NormalizedForeignCall => {
             panic!("scalar calls use their dedicated declaration")

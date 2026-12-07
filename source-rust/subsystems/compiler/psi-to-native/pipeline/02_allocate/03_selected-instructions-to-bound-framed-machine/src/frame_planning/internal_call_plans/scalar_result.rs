@@ -53,19 +53,28 @@ pub(super) fn result(
         return Err(invalid());
     }
     let mut instructions = selected
-        .instructions()
+        .instructions_and_terminators()
         .filter(|instruction| instruction.id == contract.instruction);
     let instruction = instructions.next().ok_or_else(invalid)?;
+    if instructions.next().is_some() {
+        return Err(invalid());
+    }
+    if instruction.kind
+        == (selected_instructions::SelectedInstructionKind::TailCall {
+            target: selected_instructions::SelectedCallTarget::Machine(callee_machine),
+        })
+    {
+        return Ok(Some(result));
+    }
     let output = instruction
         .operands
         .last()
         .ok_or_else(invalid)?
         .virtual_register;
-    if instructions.next().is_some()
-        || instruction.kind
-            != (selected_instructions::SelectedInstructionKind::CallScalar {
-                target: selected_instructions::SelectedCallTarget::Machine(callee_machine),
-            })
+    if instruction.kind
+        != (selected_instructions::SelectedInstructionKind::CallScalar {
+            target: selected_instructions::SelectedCallTarget::Machine(callee_machine),
+        })
         || !selected
             .virtual_register(output)
             .is_some_and(|register| definition_is_exact(register, contract.instruction, result))
