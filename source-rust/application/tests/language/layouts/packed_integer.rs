@@ -2048,7 +2048,6 @@ terminates?
     }
 }
 
-
 #[test]
 fn vsincdot2_f32x8_matches_reference_bit_for_bit_across_cases_engines_and_targets() {
     let buf: [f32; 4096] = std::array::from_fn(|i| {
@@ -2085,13 +2084,13 @@ fn vsincdot2_f32x8_matches_reference_bit_for_bit_across_cases_engines_and_target
     };
 
     let cases: [u64; 7] = [
-        4,                              // base=4, pi=0
-        (255u64 << 32) | 4092,          // base=4092, pi=255
-        0,                              // base=0 -> clamp to 4, pi=0
-        (13u64 << 32) | 3,              // base=3 -> clamp to 4, pi=13
-        (255u64 << 32) | 4093,          // base=4093 -> clamp to 4092, pi=255
-        (0x1234u64 << 32) | 999_999,    // base=999999 -> 4092, pi masked to 0x34
-        (127u64 << 32) | 1234,          // interior typical case
+        4,                           // base=4, pi=0
+        (255u64 << 32) | 4092,       // base=4092, pi=255
+        0,                           // base=0 -> clamp to 4, pi=0
+        (13u64 << 32) | 3,           // base=3 -> clamp to 4, pi=13
+        (255u64 << 32) | 4093,       // base=4093 -> clamp to 4092, pi=255
+        (0x1234u64 << 32) | 999_999, // base=999999 -> 4092, pi masked to 0x34
+        (127u64 << 32) | 1234,       // interior typical case
     ];
     let mut checks = String::new();
     let mut conds = Vec::new();
@@ -2158,4 +2157,217 @@ terminates?
             );
         }
     }
+}
+
+#[test]
+fn mask_u8x16_operations_match_psi_and_native() {
+    let source = r#"
+use {system}/simd/mask.omg as mask;
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u8x16.omg as u8x16;
+
+public machine main() crashes? Trap {
+    let all_t: |mask|::Mask<u8, 16> = |mask|::splat_u8x16(true);
+    let all_f: |mask|::Mask<u8, 16> = |mask|::splat_u8x16(false);
+    let flags: [bool; 16] = [
+        true, false, true, false, false, true, false, false,
+        true, true, false, false, false, false, false, true
+    ];
+    let m1: |mask|::Mask<u8, 16> = |mask|::from_bools_u8x16(@flags);
+    // bits: 0, 2, 5, 8, 9, 15 => 1 + 4 + 32 + 256 + 512 + 32768 = 33573
+    let bits1: u64 = |mask|::to_bitmask_u8x16(@m1);
+    let m1_rt: |mask|::Mask<u8, 16> = |mask|::from_bitmask_u8x16(bits1);
+    let m2: |mask|::Mask<u8, 16> = |mask|::from_bitmask_u8x16(255u64);
+    let m_and: |mask|::Mask<u8, 16> = |mask|::and_u8x16(@m1_rt, @m2);
+    let m_or: |mask|::Mask<u8, 16> = |mask|::or_u8x16(@m1_rt, @m2);
+    let m_xor: |mask|::Mask<u8, 16> = |mask|::xor_u8x16(@m1_rt, @m2);
+    let m_not: |mask|::Mask<u8, 16> = |mask|::not_u8x16(@m2);
+
+    let raw_bytes: |simd|::Lanes<u8, 16> = |mask|::to_bytes_u8x16(@m1);
+    let a: |simd|::Lanes<u8, 16> = |u8x16|::splat(170u8);
+    let b: |simd|::Lanes<u8, 16> = |u8x16|::splat(85u8);
+    let sel: |simd|::Lanes<u8, 16> = |mask|::select_u8x16(@m1, @a, @b);
+
+    let ok: bool =
+        |mask|::all_u8x16(@all_t)
+        && |mask|::any_u8x16(@all_t)
+        && !|mask|::all_u8x16(@all_f)
+        && !|mask|::any_u8x16(@all_f)
+        && |mask|::any_u8x16(@m1)
+        && !|mask|::all_u8x16(@m1)
+        && bits1 == 33573u64
+        && |mask|::to_bitmask_u8x16(@m1_rt) == 33573u64
+        && |mask|::to_bitmask_u8x16(@m_and) == 37u64
+        && |mask|::to_bitmask_u8x16(@m_or) == 33791u64
+        && |mask|::to_bitmask_u8x16(@m_xor) == 33754u64
+        && |mask|::to_bitmask_u8x16(@m_not) == 65280u64
+        && |mask|::test_u8x16(@m1, 0u64)
+        && !|mask|::test_u8x16(@m1, 1u64)
+        && |mask|::test_u8x16(@m1, 15u64)
+        && raw_bytes.values[0] == 255u8
+        && raw_bytes.values[1] == 0u8
+        && raw_bytes.values[15] == 255u8
+        && sel.values[0] == 170u8
+        && sel.values[1] == 85u8
+        && sel.values[5] == 170u8
+        && sel.values[14] == 85u8
+        && sel.values[15] == 170u8;
+
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+}
+
+#[test]
+fn u8x16_portable_ops_comparisons_shifts_and_reductions_match_psi_and_native() {
+    let source = r#"
+use {system}/simd/mask.omg as mask;
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u8x16.omg as u8x16;
+
+public machine main() crashes? Trap {
+    let buf: [u8; 20] = [
+        9u8, 9u8,
+        0u8, 127u8, 128u8, 255u8, 10u8, 20u8, 30u8, 40u8,
+        50u8, 60u8, 70u8, 80u8, 90u8, 100u8, 110u8, 200u8,
+        7u8, 7u8
+    ];
+    let left: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(@buf[..], 2u64);
+    let right_arr: [u8; 16] = [
+        0u8, 128u8, 127u8, 254u8, 20u8, 10u8, 30u8, 39u8,
+        51u8, 60u8, 69u8, 81u8, 90u8, 99u8, 111u8, 200u8
+    ];
+    let right: |simd|::Lanes<u8, 16> = |u8x16|::load(@right_arr);
+
+    mutable dst: [u8; 20] = [
+        1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8,
+        1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8
+    ];
+    |u8x16|::store_slice(@mutable dst[..], 2u64, @left);
+
+    let sub: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_sub(@left, @right);
+    let inv: |simd|::Lanes<u8, 16> = |u8x16|::bit_not(@left);
+    let andn: |simd|::Lanes<u8, 16> = |u8x16|::bit_and_not(@left, @right);
+
+    // Unsigned comparisons across 0, 127, 128, 255 boundary:
+    // eq: lanes 0, 6, 9, 12, 15 => 1 + 64 + 512 + 4096 + 32768 = 37441
+    // gt: lanes 2(128>127), 3(255>254), 5(20>10), 7(40>39), 10(70>69), 13(100>99)
+    //     => 4 + 8 + 32 + 128 + 1024 + 8192 = 9388
+    // lt: lanes 1(127<128), 4(10<20), 8(50<51), 11(80<81), 14(110<111)
+    //     => 2 + 16 + 256 + 2048 + 16384 = 18706
+    let m_eq: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@left, @right);
+    let m_ne: |mask|::Mask<u8, 16> = |u8x16|::cmp_ne(@left, @right);
+    let m_gt: |mask|::Mask<u8, 16> = |u8x16|::cmp_gt(@left, @right);
+    let m_lt: |mask|::Mask<u8, 16> = |u8x16|::cmp_lt(@left, @right);
+    let m_ge: |mask|::Mask<u8, 16> = |u8x16|::cmp_ge(@left, @right);
+    let m_le: |mask|::Mask<u8, 16> = |u8x16|::cmp_le(@left, @right);
+
+    let mn: |simd|::Lanes<u8, 16> = |u8x16|::min(@left, @right);
+    let mx: |simd|::Lanes<u8, 16> = |u8x16|::max(@left, @right);
+
+    let seq_arr: [u8; 16] = [
+        10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8,
+        18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8
+    ];
+    let seq: |simd|::Lanes<u8, 16> = |u8x16|::load(@seq_arr);
+    let shl3: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_left(@seq, 3u64);
+    let shr3: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_right(@seq, 3u64);
+    let shl16: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_left(@seq, 16u64);
+    let rol2: |simd|::Lanes<u8, 16> = |u8x16|::rotate_elements_left(@seq, 2u64);
+    let ror2: |simd|::Lanes<u8, 16> = |u8x16|::rotate_elements_right(@seq, 2u64);
+
+    // seq sum = 16 * 35 / 2 = 280; 280 mod 256 = 24; xor of 8 adjacent even/odd pairs = 0
+    let r_sum: u8 = |u8x16|::reduce_sum(@seq);
+    let r_min: u8 = |u8x16|::reduce_min(@seq);
+    let r_max: u8 = |u8x16|::reduce_max(@seq);
+    let r_and: u8 = |u8x16|::reduce_and(@seq);
+    let r_or: u8 = |u8x16|::reduce_or(@seq);
+    let r_xor: u8 = |u8x16|::reduce_xor(@seq);
+
+    let ok: bool =
+        dst[0] == 1u8 && dst[1] == 1u8 && dst[2] == 0u8 && dst[5] == 255u8 && dst[17] == 200u8 && dst[18] == 1u8
+        && sub.values[0] == 0u8 && sub.values[1] == 255u8 && sub.values[2] == 1u8 && sub.values[4] == 246u8
+        && inv.values[0] == 255u8 && inv.values[1] == 128u8 && inv.values[3] == 0u8
+        && andn.values[1] == 128u8 && andn.values[2] == 127u8
+        && |mask|::to_bitmask_u8x16(@m_eq) == 37441u64
+        && |mask|::to_bitmask_u8x16(@m_ne) == 28094u64
+        && |mask|::to_bitmask_u8x16(@m_gt) == 9388u64
+        && |mask|::to_bitmask_u8x16(@m_lt) == 18706u64
+        && |mask|::to_bitmask_u8x16(@m_ge) == 46829u64
+        && |mask|::to_bitmask_u8x16(@m_le) == 56147u64
+        && mn.values[1] == 127u8 && mn.values[2] == 127u8 && mn.values[3] == 254u8
+        && mx.values[1] == 128u8 && mx.values[2] == 128u8 && mx.values[3] == 255u8
+        && shl3.values[0] == 13u8 && shl3.values[12] == 25u8 && shl3.values[13] == 0u8 && shl3.values[15] == 0u8
+        && shr3.values[0] == 0u8 && shr3.values[2] == 0u8 && shr3.values[3] == 10u8 && shr3.values[15] == 22u8
+        && shl16.values[0] == 0u8 && shl16.values[15] == 0u8
+        && rol2.values[0] == 12u8 && rol2.values[14] == 10u8 && rol2.values[15] == 11u8
+        && ror2.values[0] == 24u8 && ror2.values[1] == 25u8 && ror2.values[2] == 10u8
+        && r_sum == 24u8
+        && r_min == 10u8
+        && r_max == 25u8
+        && r_and == 0u8
+        && r_or == 31u8
+        && r_xor == 0u8;
+
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn u8x16_from_slice_refuses_out_of_bounds_offset() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u8x16.omg as u8x16;
+
+public machine main() {
+    let buf: [u8; 16] = [
+        0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8,
+        8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8
+    ];
+    let _bad: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(@buf[..], 1u64);
+}
+"#;
+    let scratch = project_source(source);
+    let (output, report) = observations::run(&scratch, &[], &["build.omg"]);
+    assert!(
+        !output.status.success(),
+        "out-of-bounds u8x16::from_slice must be refused, but succeeded:\n{report}"
+    );
+    assert!(
+        !report.contains("not a byte view"),
+        "expected bounds contract refusal, not view-borrowing error:\n{report}"
+    );
 }
