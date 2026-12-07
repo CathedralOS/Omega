@@ -408,7 +408,7 @@ impl<'a> Replay<'a> {
             identity,
             PreparedStateCache::Ready(PreparedStates {
                 before: states.clone(),
-                pruned_before,
+                pruned_before: Arc::new(pruned_before),
                 arrivals,
                 invocations: invocation_states,
                 normal_exits,

@@ -1,5 +1,4 @@
 use super::*;
-use crate::descriptors::descriptor_lifetimes::descriptor_location;
 
 impl<'a> DescriptorAnalysis<'a> {
     pub fn invocation_flow_at(
@@ -166,17 +165,19 @@ impl<'a> DescriptorAnalysis<'a> {
                     .iter()
                     .position(|segment| segment.runtime_index().is_some())
                     .unwrap_or(prefix.len());
-                let location = descriptor_location(
-                    self.replay.types,
-                    *source,
-                    *machine
-                        .place_types
-                        .get(source)
-                        .ok_or("captured residence has no local storage type")?,
-                    &prefix[..static_len],
-                    None,
-                )
-                .ok_or("captured residence does not name storage in its input")?;
+                let location = self
+                    .replay
+                    .type_index
+                    .descriptor_location(
+                        *source,
+                        *machine
+                            .place_types
+                            .get(source)
+                            .ok_or("captured residence has no local storage type")?,
+                        &prefix[..static_len],
+                        None,
+                    )
+                    .ok_or("captured residence does not name storage in its input")?;
                 residences.push(location);
                 continue;
             }
@@ -194,7 +195,10 @@ impl<'a> DescriptorAnalysis<'a> {
             let path = fixed
                 .captured_storage_path()
                 .ok_or("captured residence has no fixed inline address")?;
-            let location = descriptor_location(self.replay.types, *source, root_type, &path, None)
+            let location = self
+                .replay
+                .type_index
+                .descriptor_location(*source, root_type, &path, None)
                 .ok_or("captured residence does not name storage in its input")?;
             residences.push(location);
         }
@@ -308,8 +312,10 @@ impl<'a> DescriptorAnalysis<'a> {
                         Err(_) => return None,
                     };
                     let root_type = *machine.place_types.get(&source)?;
-                    let location =
-                        descriptor_location(self.replay.types, source, root_type, &path, None)?;
+                    let location = self
+                        .replay
+                        .type_index
+                        .descriptor_location(source, root_type, &path, None)?;
                     residences.push(location);
                 }
             }
@@ -342,14 +348,14 @@ impl<'a> DescriptorAnalysis<'a> {
             .snapshots
             .get(&identity)
             .and_then(|entry| entry.ready())
-            .map(|prepared| (prepared.before.clone(), prepared.pruned_before.clone()))
+            .map(|prepared| {
+                (
+                    std::sync::Arc::clone(&prepared.before),
+                    std::sync::Arc::clone(&prepared.pruned_before),
+                )
+            })
             .ok_or_else(|| incomplete(None))?;
         let mut flow = machine.flow.clone();
-        let normal_exits = machine
-            .normal_exits
-            .iter()
-            .copied()
-            .collect::<BTreeSet<_>>();
         for (position, step) in &mut flow {
             let Some(before) = states.get(position).or_else(|| pruned_states.get(position)) else {
                 continue;
@@ -377,7 +383,7 @@ impl<'a> DescriptorAnalysis<'a> {
             let package_homes =
                 self.opened_call_homes(identity, *position, call.map(|call| call.owner));
             let replay = &self.replay;
-            let mut canonical = |location: &DescriptorLocation| {
+            let canonical = |location: &DescriptorLocation| {
                 let resolution = Self::resolved_storage(replay, machine, before, location);
                 replay
                     .flow_location(
@@ -393,70 +399,63 @@ impl<'a> DescriptorAnalysis<'a> {
                         detail: Some(detail),
                     })
             };
-            step.definitions = step
-                .definitions
-                .iter()
-                .map(&mut canonical)
-                .collect::<Result<_, _>>()?;
+            for location in &mut step.definitions {
+                *location = canonical(location)?;
+            }
             if !step.definitions.is_empty() {
                 let aliases = before
                     .slots
                     .aliases(&step.definitions, |location| canonical(location).ok());
                 step.definitions.extend(aliases);
-            }
-            step.definitions.sort();
-            step.definitions.dedup();
-            // This is a derived loan-liveness account. Canonical alias
-            // observations do not become additional memory operations.
-            let mut observations = step
-                .observed_inputs()
-                .map(&mut canonical)
-                .collect::<Result<Vec<_>, _>>()?;
-            for input in step.observed_inputs() {
-                if input.path.is_empty()
-                    && let Some(Some(origins)) = before.slots.get(input)
-                {
-                    observations.extend(origins.iter().filter_map(|origin| match origin {
-                        Origin::Storage(location) => Some(location.clone()),
-                        Origin::CapturedStorage(account) => account.local_coordinate().cloned(),
-                        _ => None,
-                    }));
+                if step.definitions.len() > 1 {
+                    step.definitions.sort_unstable();
+                    step.definitions.dedup();
                 }
             }
-            let mut inputs: Vec<_> = step.observed_inputs().cloned().collect();
-            inputs.extend(observations);
-            inputs.sort();
-            inputs.dedup();
-            step.inputs = inputs
-                .into_iter()
-                .map(|input| (Some(input), None))
-                .collect();
-            step.derivations = step
-                .derivations
-                .iter()
-                .map(|(source, destination)| Ok((canonical(source)?, canonical(destination)?)))
-                .collect::<Result<_, DescriptorGraphError>>()?;
-            step.value_transfers = step
-                .value_transfers
-                .iter()
-                .map(|(source, destination)| Ok((canonical(source)?, canonical(destination)?)))
-                .collect::<Result<_, DescriptorGraphError>>()?;
-            step.scalar_value_stores = step
-                .scalar_value_stores
-                .iter()
-                .map(|(destination, source)| Ok((canonical(destination)?, *source)))
-                .collect::<Result<_, DescriptorGraphError>>()?;
-            step.authority_derivations = step
-                .authority_derivations
-                .iter()
-                .map(|(source, destination)| Ok((canonical(source)?, canonical(destination)?)))
-                .collect::<Result<_, DescriptorGraphError>>()?;
+            // This is a derived loan-liveness account. Canonical alias
+            // observations do not become additional memory operations.
+            if step.inputs.iter().any(|(input, _)| input.is_some()) {
+                let mut inputs = Vec::with_capacity(step.inputs.len() * 2);
+                for input in step.observed_inputs() {
+                    inputs.push(input.clone());
+                    inputs.push(canonical(input)?);
+                    if input.path.is_empty()
+                        && let Some(Some(origins)) = before.slots.get(input)
+                    {
+                        inputs.extend(origins.iter().filter_map(|origin| match origin {
+                            Origin::Storage(location) => Some(location.clone()),
+                            Origin::CapturedStorage(account) => account.local_coordinate().cloned(),
+                            _ => None,
+                        }));
+                    }
+                }
+                inputs.sort_unstable();
+                inputs.dedup();
+                step.inputs.clear();
+                step.inputs
+                    .extend(inputs.into_iter().map(|input| (Some(input), None)));
+            } else {
+                step.inputs.clear();
+            }
+            for (source, destination) in &mut step.derivations {
+                *source = canonical(source)?;
+                *destination = canonical(destination)?;
+            }
+            for (source, destination) in &mut step.value_transfers {
+                *source = canonical(source)?;
+                *destination = canonical(destination)?;
+            }
+            for (destination, _) in &mut step.scalar_value_stores {
+                *destination = canonical(destination)?;
+            }
+            for (source, destination) in &mut step.authority_derivations {
+                *source = canonical(source)?;
+                *destination = canonical(destination)?;
+            }
             for edge in &mut step.successors {
-                edge.definitions = edge
-                    .definitions
-                    .iter()
-                    .map(&mut canonical)
-                    .collect::<Result<_, DescriptorGraphError>>()?;
+                for definition in &mut edge.definitions {
+                    *definition = canonical(definition)?;
+                }
             }
             if residence_rules.is_some() {
                 for edge in &mut step.successors {
@@ -469,9 +468,11 @@ impl<'a> DescriptorAnalysis<'a> {
                     }
                 }
             }
+            let mut appended_call_flow = false;
             if let Some(call) =
                 call.filter(|call| call.argument_contents.iter().all(Option::is_some))
             {
+                appended_call_flow = true;
                 self.append_invocation_flow(
                     machine,
                     *position,
@@ -485,12 +486,6 @@ impl<'a> DescriptorAnalysis<'a> {
             for edge in &mut step.successors {
                 edge.effects.clear();
             }
-            let edge_positions = step
-                .successors
-                .iter()
-                .enumerate()
-                .filter_map(|(index, edge)| edge.edge.map(|edge| (edge, index)))
-                .collect::<BTreeMap<_, _>>();
             for call in machine.calls_at(*position) {
                 let DescriptorInvocationOwner::Cleanup {
                     edge: owner_edge, ..
@@ -504,6 +499,7 @@ impl<'a> DescriptorAnalysis<'a> {
                 else {
                     continue;
                 };
+                appended_call_flow = true;
                 let mut effect = DescriptorFlowStep::default();
                 self.append_invocation_flow(
                     machine,
@@ -522,16 +518,22 @@ impl<'a> DescriptorAnalysis<'a> {
                         .map(|(source, _)| (Some(source.clone()), None)),
                 );
                 step.may_escape |= effect.may_escape;
-                if let Some(index) = edge_positions.get(&owner_edge) {
-                    step.successors[*index].effects.push((call.owner, effect));
-                } else if !normal_exits.contains(position) {
+                if let Some(index) = step
+                    .successors
+                    .iter()
+                    .position(|edge| edge.edge == Some(owner_edge))
+                {
+                    step.successors[index].effects.push((call.owner, effect));
+                } else if !machine.normal_exits.contains(position) {
                     return Err(incomplete_step());
                 }
             }
-            let mut inputs: Vec<_> = step.observed_inputs().cloned().collect();
-            inputs.sort_unstable();
-            inputs.dedup();
-            step.replace_value_inputs(inputs);
+            if appended_call_flow {
+                let mut inputs: Vec<_> = step.observed_inputs().cloned().collect();
+                inputs.sort_unstable();
+                inputs.dedup();
+                step.replace_value_inputs(inputs);
+            }
         }
         Ok(flow)
     }

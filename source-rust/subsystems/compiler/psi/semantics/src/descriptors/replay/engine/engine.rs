@@ -54,7 +54,7 @@ pub(crate) struct PreparedStates {
     /// kept separate from `before` so frames, summaries, effects, and
     /// reachability stay strictly over reachable executions while per-position
     /// loan and storage checks on exhaustive arms still see live outer borrows.
-    pub(crate) pruned_before: States,
+    pub(crate) pruned_before: Arc<States>,
     pub(crate) arrivals: States,
     pub(crate) invocations: InvocationStates,
     pub(crate) normal_exits: States,
