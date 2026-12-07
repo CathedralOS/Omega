@@ -61,6 +61,7 @@ fn touches_external_state(semantic: MachineSemanticKind) -> bool {
             | MachineSemanticKind::FxStateSave
             | MachineSemanticKind::FxStateRestore
             | MachineSemanticKind::PrivilegeInterruptReturn
+            | MachineSemanticKind::PrivilegeInterruptReturnWithRegisters
             | MachineSemanticKind::PrivilegeSystemReturn
             | MachineSemanticKind::TaskRegisterActivate
             | MachineSemanticKind::InstalledInterruptCpuCheck

@@ -86,6 +86,7 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub fx_state_save: Option<RegisterConstraintKey>,
     pub fx_state_restore: Option<RegisterConstraintKey>,
     pub privilege_interrupt_return: Option<RegisterConstraintKey>,
+    pub privilege_interrupt_return_with_registers: Option<RegisterConstraintKey>,
     pub privilege_system_return: Option<RegisterConstraintKey>,
     pub task_register_activate: Option<RegisterConstraintKey>,
     pub task_register_read: Option<RegisterConstraintKey>,

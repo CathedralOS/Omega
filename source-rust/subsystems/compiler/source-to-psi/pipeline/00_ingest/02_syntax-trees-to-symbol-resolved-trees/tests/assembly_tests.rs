@@ -899,6 +899,7 @@ fn prepares_mov_cr3_privilege_exits_and_fxstate_with_negative_twins() {
             user_stack: u64,
             user_ss: u64,
             frame: @[u64; 5],
+            regs: @[u64; 15],
             buf: @mutable [u8; 512]
         ) {
             mutable saved: u64 = 0;
@@ -910,6 +911,7 @@ fn prepares_mov_cr3_privilege_exits_and_fxstate_with_negative_twins() {
             }
             asm { iretq user_rip, user_cs, user_flags, user_stack, user_ss }
             asm { iretq @frame }
+            asm { iretq @frame, @regs }
             asm { sysret user_rip, user_flags }
             asm { sysretq user_rip, user_flags }
         }
@@ -933,6 +935,10 @@ fn prepares_mov_cr3_privilege_exits_and_fxstate_with_negative_twins() {
             "iretq user_rip, user_cs, user_flags",
             ResolutionRefusalKind::InvalidAssemblyOperand,
         ),
+        (
+            "iretq user_rip, user_cs, user_flags, user_stack",
+            ResolutionRefusalKind::InvalidAssemblyOperand,
+        ),
         ("sysret", ResolutionRefusalKind::InvalidAssemblyOperand),
         (
             "sysretq user_rip",
@@ -940,6 +946,10 @@ fn prepares_mov_cr3_privilege_exits_and_fxstate_with_negative_twins() {
         ),
         (
             "iretq user_rip, user_cs, user_flags, user_stack, user_ss; nop",
+            ResolutionRefusalKind::InvalidAssemblyControlFlow,
+        ),
+        (
+            "iretq @frame, @regs; nop",
             ResolutionRefusalKind::InvalidAssemblyControlFlow,
         ),
         (
@@ -960,7 +970,7 @@ fn prepares_mov_cr3_privilege_exits_and_fxstate_with_negative_twins() {
         ),
     ] {
         let source = format!(
-            "machine bad(user_rip: u64, user_cs: u64, user_flags: u64, user_stack: u64, user_ss: u64, buf: @mutable [u8; 512]) {{ asm {{ {bad_asm} }} }}"
+            "machine bad(user_rip: u64, user_cs: u64, user_flags: u64, user_stack: u64, user_ss: u64, frame: @[u64; 5], regs: @[u64; 15], buf: @mutable [u8; 512]) {{ asm {{ {bad_asm} }} }}"
         );
         let errors =
             prepare_source(&source).expect_err(&format!("expected refusal for `{bad_asm}`"));

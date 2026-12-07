@@ -1255,6 +1255,7 @@ fn encoded_effects(
         | S::FxStateSave
         | S::FxStateRestore
         | S::PrivilegeInterruptReturn
+        | S::PrivilegeInterruptReturnWithRegisters
         | S::PrivilegeSystemReturn
         | S::TaskRegisterActivate
         | S::TaskRegisterRead

@@ -2949,6 +2949,92 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
 }
 "#,
     );
+    assert_accepted(
+        "iretq Ring-3 @frame, @regs exit",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let frame: [u64; 5] = [4096, 27, 514, 65536, 35];
+    let regs: [u64; 15] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+    asm { iretq @frame, @regs }
+}
+"#,
+    );
+    assert_accepted(
+        "iretq @frame, @regs honors consumed linear interrupt acknowledgement",
+        r#"use {omega}/language/core/assembly.omg;
+
+data IrqAck [linear] { vector: u8; }
+
+machine finish_ack(ack: IrqAck) -> u8 {
+    let IrqAck { vector } = ack;
+    vector
+}
+
+machine main(ack: IrqAck, regs: @[u64; 15])
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let _: u8 = finish_ack(ack);
+    let frame: [u64; 5] = [4096, 27, 514, 65536, 35];
+    asm { iretq @frame, @regs }
+}
+"#,
+    );
+    assert_unproved_check(
+        "iretq @frame, @regs non-canonical RIP",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let frame: [u64; 5] = [140737488355328, 27, 514, 65536, 35];
+    let regs: [u64; 15] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    asm { iretq @frame, @regs }
+}
+"#,
+        Check::IretCanonicalRip,
+    );
+    assert_rejected(
+        "iretq @frame, @regs rejects wrong register file length",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let frame: [u64; 5] = [4096, 27, 514, 65536, 35];
+    let regs: [u64; 14] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    asm { iretq @frame, @regs }
+}
+"#,
+    );
+    assert_rejected(
+        "iretq @frame, @regs missing InterruptControl reach",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl
+{
+    let frame: [u64; 5] = [4096, 27, 514, 65536, 35];
+    let regs: [u64; 15] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    asm { iretq @frame, @regs }
+}
+"#,
+    );
+    assert_rejected(
+        "iretq @frame, @regs missing MachineControl reach",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::InterruptControl
+{
+    let frame: [u64; 5] = [4096, 27, 514, 65536, 35];
+    let regs: [u64; 15] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    asm { iretq @frame, @regs }
+}
+"#,
+    );
 
     // 3. `sysret` / `sysretq`: positive and negative twins.
     // STAR: kernel CS = 0x0008 (bits 47..32), sysret base = 0x0013 (bits 63..48) -> 0x0013_0008_0000_0000 = 5348058917240832

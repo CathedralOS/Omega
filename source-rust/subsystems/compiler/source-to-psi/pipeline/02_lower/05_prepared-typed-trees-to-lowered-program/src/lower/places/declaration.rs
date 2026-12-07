@@ -962,13 +962,19 @@ fn statement_homes<'b>(
             expression_homes(operand, slots, homes);
         }
         Statement::PrivilegeExit {
-            operands, frame, ..
+            operands,
+            frame,
+            registers,
+            ..
         } => {
             for operand in operands {
                 expression_homes(operand, slots, homes);
             }
             if let Some((frame_expr, _)) = frame {
                 expression_homes(frame_expr, slots, homes);
+            }
+            if let Some((regs_expr, _)) = registers {
+                expression_homes(regs_expr, slots, homes);
             }
         }
         // An uninitialized scalar local allocates its own storage.

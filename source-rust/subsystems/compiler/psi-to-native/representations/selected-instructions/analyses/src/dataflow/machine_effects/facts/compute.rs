@@ -360,6 +360,9 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
                 selected_instructions::PrivilegeExitKind::InterruptReturn,
             ) => MachineSemanticKind::PrivilegeInterruptReturn,
             selected_instructions::RegisterOperation::PrivilegeExit(
+                selected_instructions::PrivilegeExitKind::InterruptReturnWithRegisters,
+            ) => MachineSemanticKind::PrivilegeInterruptReturnWithRegisters,
+            selected_instructions::RegisterOperation::PrivilegeExit(
                 selected_instructions::PrivilegeExitKind::SystemReturn,
             ) => MachineSemanticKind::PrivilegeSystemReturn,
             selected_instructions::RegisterOperation::SystemRead(

@@ -39,6 +39,9 @@ pub fn semantic(operation: Operation) -> Option<Semantic> {
         Operation::PrivilegeExit(PrivilegeExitKind::InterruptReturn) => {
             Semantic::PrivilegeInterruptReturn
         }
+        Operation::PrivilegeExit(PrivilegeExitKind::InterruptReturnWithRegisters) => {
+            Semantic::PrivilegeInterruptReturnWithRegisters
+        }
         Operation::PrivilegeExit(PrivilegeExitKind::SystemReturn) => {
             Semantic::PrivilegeSystemReturn
         }
@@ -81,6 +84,9 @@ pub fn operation(semantic: Semantic) -> Option<Operation> {
         Semantic::FxStateRestore => Operation::FxState(FxStateOperation::Restore),
         Semantic::PrivilegeInterruptReturn => {
             Operation::PrivilegeExit(PrivilegeExitKind::InterruptReturn)
+        }
+        Semantic::PrivilegeInterruptReturnWithRegisters => {
+            Operation::PrivilegeExit(PrivilegeExitKind::InterruptReturnWithRegisters)
         }
         Semantic::PrivilegeSystemReturn => {
             Operation::PrivilegeExit(PrivilegeExitKind::SystemReturn)
@@ -257,6 +263,15 @@ pub fn effects(operation: Operation) -> MachineEncodedEffects {
             encoded.implicit_unit_defs = units_of(&["rflags", "rsp"]);
             encoded.control = MachineEncodedControlEffect::PrivilegedStopV1;
         }
+        Operation::PrivilegeExit(PrivilegeExitKind::InterruptReturnWithRegisters) => {
+            encoded.implicit_unit_uses = units_of(&["rsp"]);
+            encoded.implicit_unit_defs = units_of(&["rflags", "rsp"]);
+            encoded.memory = MachineEncodedMemoryEffect::ReadPointerV1 {
+                pointer_operand: 5,
+                byte_count: 120,
+            };
+            encoded.control = MachineEncodedControlEffect::PrivilegedStopV1;
+        }
         Operation::PrivilegeExit(PrivilegeExitKind::SystemReturn) => {
             encoded.implicit_unit_defs = units_of(&["rflags"]);
             encoded.control = MachineEncodedControlEffect::PrivilegedStopV1;
@@ -295,6 +310,8 @@ pub fn declaration(
             MachineMemoryEffect::TaskRegisterActivationV1
         } else if operation == Operation::GlobalDescriptorTable(DescriptorOperation::Load)
             || operation == Operation::FxState(FxStateOperation::Restore)
+            || operation
+                == Operation::PrivilegeExit(PrivilegeExitKind::InterruptReturnWithRegisters)
         {
             MachineMemoryEffect::ReadPointerV1
         } else if operation == Operation::GlobalDescriptorTable(DescriptorOperation::Store)
@@ -314,6 +331,10 @@ pub fn declaration(
             MachineSizeKnowledge::ExactBytes(1)
         } else if operation == Operation::SwapGs {
             MachineSizeKnowledge::ExactBytes(3)
+        } else if operation
+            == Operation::PrivilegeExit(PrivilegeExitKind::InterruptReturnWithRegisters)
+        {
+            crate::encoder_resolved(67, Some(75))
         } else {
             crate::encoder_resolved(
                 1,

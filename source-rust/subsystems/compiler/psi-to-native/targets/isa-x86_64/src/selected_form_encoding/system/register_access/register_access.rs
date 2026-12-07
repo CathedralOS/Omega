@@ -117,6 +117,55 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
             bytes.extend([0x48, 0xcf]);
             Ok(bytes)
         }
+        Operation::PrivilegeExit(PrivilegeExitKind::InterruptReturnWithRegisters) => {
+            let &[rip, cs, rflags, rsp_val, ss, regs_ptr] = regs else {
+                return Err(Error::OperandCountMismatch);
+            };
+            if [rip, cs, rflags, rsp_val, ss, regs_ptr]
+                .into_iter()
+                .any(|reg| reg > 15 || reg == 4)
+            {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let mut bytes = Vec::new();
+            // Hardware `iretq` pops RIP, CS, RFLAGS, RSP, SS in order; push in reverse
+            // without clobbering `regs_ptr`.
+            for reg in [ss, rsp_val, rflags, cs, rip] {
+                if reg >= 8 {
+                    bytes.push(0x41);
+                }
+                bytes.push(0x50 | (reg & 7));
+            }
+            // Stage the register-file base pointer in `r11` (11), then restore all
+            // 14 other GPRs from `[r11 + disp8]` in `[r15..rax]` layout order, and
+            // load `r11` itself last from `[r11 + 32]` before `iretq`.
+            if regs_ptr != 11 {
+                mov_reg(&mut bytes, regs_ptr, 11, true);
+            }
+            for (dst, offset) in [
+                (15u8, 0u8), // r15
+                (14, 8),     // r14
+                (13, 16),    // r13
+                (12, 24),    // r12
+                (10, 40),    // r10
+                (9, 48),     // r9
+                (8, 56),     // r8
+                (7, 64),     // rdi
+                (6, 72),     // rsi
+                (5, 80),     // rbp
+                (2, 88),     // rdx
+                (1, 96),     // rcx
+                (3, 104),    // rbx
+                (0, 112),    // rax
+                (11, 32),    // r11 (loaded last so the base pointer stays live)
+            ] {
+                // `mov dst, [r11 + disp8]`: no SIB byte because `r11 & 7 == 3`.
+                bytes.extend([rex(true, dst, 0, 11), 0x8b, modrm(1, dst, 11), offset]);
+            }
+            // `iretq` = `48 CF`.
+            bytes.extend([0x48, 0xcf]);
+            Ok(bytes)
+        }
         Operation::PrivilegeExit(PrivilegeExitKind::SystemReturn) => {
             let &[rip, rflags] = regs else {
                 return Err(Error::OperandCountMismatch);

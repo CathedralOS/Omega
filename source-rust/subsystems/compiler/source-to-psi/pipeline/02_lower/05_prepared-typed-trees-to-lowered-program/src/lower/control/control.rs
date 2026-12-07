@@ -605,6 +605,7 @@ impl Lowering<'_> {
                 kind,
                 operands,
                 frame,
+                registers,
                 machine_control,
                 interrupt_control,
                 source,
@@ -619,11 +620,11 @@ impl Lowering<'_> {
                     )
                     .expect("u64 is a valid carrier"),
                 );
-                let lowered = if let Some((frame_expr, access)) = frame {
+                let mut lowered = if let Some((frame_expr, access)) = frame {
                     let lent = continuing!(self.lend(frame_expr, *access, false));
                     let temporary = lent.temporary;
                     let (root, steps, _) = lent.argument;
-                    let mut words = Vec::with_capacity(5);
+                    let mut words = Vec::with_capacity(if registers.is_some() { 6 } else { 5 });
                     for index in 0..5u64 {
                         let op_id = self.operation_identity(*source);
                         let mut path = self.storage_path(
@@ -653,10 +654,46 @@ impl Lowering<'_> {
                     }
                     words
                 };
+                if let Some((regs_expr, regs_access)) = registers {
+                    let lent = continuing!(self.lend(regs_expr, *regs_access, false));
+                    let temporary = lent.temporary;
+                    let (root, steps, _) = lent.argument;
+                    let op_id = self.operation_identity(*source);
+                    let path = self.storage_path(
+                        &steps,
+                        terminal_check_tables::obligations::ExecutionSite::Operation(op_id),
+                        *source,
+                    )?;
+                    let address_ty = ScalarType::Integer(
+                        semantic_vocabulary::IntegerType::address(64)
+                            .expect("64-bit address is a valid carrier"),
+                    );
+                    let Value::Scalar(regs_addr) = self.emit(
+                        op_id,
+                        Some(address_ty),
+                        terminal_psi::OperationKind::StorageAddress {
+                            source: terminal_psi::StructuralArgument {
+                                place: root,
+                                path,
+                                access: terminal_psi::StructuralAccess::SharedBorrow,
+                            },
+                        },
+                    )?
+                    else {
+                        return Err(
+                            self.internal("iretq register file address has no scalar result")
+                        );
+                    };
+                    lowered.push(regs_addr);
+                    if let Some(temp) = temporary {
+                        self.retire_homes(&[temp], *source)?;
+                    }
+                }
                 let site = self.current()?;
                 let before = self.here()?;
                 let checks: &[Check] = match kind {
-                    AsmPrivilegeExitKind::InterruptReturn => &[
+                    AsmPrivilegeExitKind::InterruptReturn
+                    | AsmPrivilegeExitKind::InterruptReturnWithRegisters => &[
                         Check::IretCanonicalRip,
                         Check::IretCanonicalRsp,
                         Check::IretSelectors,

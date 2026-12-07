@@ -55,6 +55,7 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
             fx_state_save: None,
             fx_state_restore: None,
             privilege_interrupt_return: None,
+            privilege_interrupt_return_with_registers: None,
             privilege_system_return: None,
             task_register_activate: None,
             task_register_read: None,

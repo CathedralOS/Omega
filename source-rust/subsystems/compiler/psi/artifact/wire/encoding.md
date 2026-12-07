@@ -1433,7 +1433,7 @@ A terminator row is a `u8` tag followed by its fields.
 | 18 | ReturnStructural | edge id + source place id + counted bindings (claim id + structural path relative to the returned value) + counted affine cleanup actions |
 | 19 | InvokeNoNormal | edge id + `bool` static-reach presence (when present `u32` binder) + `bool` required-contract presence (when present contract id) + callee machine id + counted scalar value ids + scalar term list + proof term list + counted structural arguments + counted claim transfers + obligation id list + crash routes |
 | 20 | EliminateEmpty | edge id + source place id + structural observation path (a final case segment selects its payload namespace) |
-| 21 | PrivilegeExit | edge id + machine-control service id + interrupt-control service id + `u8` kind (0 InterruptReturn, 1 SystemReturn) + counted value ids |
+| 21 | PrivilegeExit | edge id + machine-control service id + interrupt-control service id + `u8` kind (0 InterruptReturn, 1 SystemReturn, 2 InterruptReturnWithRegisters) + counted value ids |
 
 Jumps, returns and successor edges all carry one counted list of affine cleanup
 actions; there is no separate residual-discard form. A `DiscardResidual`

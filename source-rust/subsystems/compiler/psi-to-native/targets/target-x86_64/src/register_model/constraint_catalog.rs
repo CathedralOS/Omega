@@ -297,6 +297,20 @@ pub fn x86_64_register_constraint_catalog(
             .into_iter()
             .flat_map(|name| view(name).units.iter().copied()),
     );
+    let mut privilege_interrupt_return_with_registers = instruction_row(
+        RegisterConstraintId(0),
+        crate::X86_64_PRIVILEGE_INTERRUPT_RETURN_WITH_REGISTERS,
+        (0..6)
+            .map(|position| allocatable(position, Access::Use, GPR64))
+            .collect(),
+    );
+    privilege_interrupt_return_with_registers.implicit_uses =
+        sorted_units(view("rsp").units.iter().copied());
+    privilege_interrupt_return_with_registers.implicit_defs = sorted_units(
+        ["rflags", "rsp"]
+            .into_iter()
+            .flat_map(|name| view(name).units.iter().copied()),
+    );
     let mut privilege_system_return = instruction_row(
         RegisterConstraintId(0),
         crate::X86_64_PRIVILEGE_SYSTEM_RETURN,
@@ -472,6 +486,7 @@ pub fn x86_64_register_constraint_catalog(
         fx_state_save,
         fx_state_restore,
         privilege_interrupt_return,
+        privilege_interrupt_return_with_registers,
         privilege_system_return,
         task_register_activate,
         task_register_read,

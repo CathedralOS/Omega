@@ -783,6 +783,23 @@ fn validate_non_return_effects(
         }
         (
             SelectedInstructionKind::RegisterAccess {
+                operation:
+                    selected_instructions::RegisterOperation::PrivilegeExit(
+                        selected_instructions::PrivilegeExitKind::InterruptReturnWithRegisters,
+                    ),
+            },
+            MachineEncodedMemoryEffect::ReadPointerV1 {
+                pointer_operand: 5,
+                byte_count: 120,
+            },
+            None,
+        ) => {
+            effects.external_operand_reads == [0, 1, 2, 3, 4, 5]
+                && effects.external_operand_writes.is_empty()
+                && effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+        }
+        (
+            SelectedInstructionKind::RegisterAccess {
                 operation: selected_instructions::RegisterOperation::MemoryFence(_),
             },
             MachineEncodedMemoryEffect::CatalogFenceV1,

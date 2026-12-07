@@ -1081,13 +1081,19 @@ fn statements<'body>(statements: &'body [Statement], sites: &mut BodyWalk<'body,
                 expression(operand, false, sites);
             }
             Statement::PrivilegeExit {
-                operands, frame, ..
+                operands,
+                frame,
+                registers,
+                ..
             } => {
                 for operand in operands {
                     expression(operand, false, sites);
                 }
                 if let Some((frame_expr, _)) = frame {
                     expression(frame_expr, false, sites);
+                }
+                if let Some((regs_expr, _)) = registers {
+                    expression(regs_expr, false, sites);
                 }
             }
             Statement::Store {

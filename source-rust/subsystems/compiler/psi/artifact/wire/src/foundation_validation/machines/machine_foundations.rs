@@ -103,7 +103,7 @@ pub(crate) fn validate_machine(
             &scalar_index,
             &return_sources,
         )?;
-        validate_privilege_exit(module, &scalar_index, block)?;
+        validate_privilege_exit(module, machine, &scalar_index, block)?;
         validate_partial_affine_discards(module, machine, block)?;
     }
     Ok(())
@@ -111,6 +111,7 @@ pub(crate) fn validate_machine(
 
 fn validate_privilege_exit(
     module: &TerminalModule,
+    machine: &TerminalMachine,
     scalar_index: &terminal_semantics::MachineScalarIndex,
     block: &terminal_psi::Block,
 ) -> Result<(), CodecError> {
@@ -139,9 +140,54 @@ fn validate_privilege_exit(
         semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
             .expect("u64 is a valid carrier"),
     );
-    for operand in operands {
-        if scalar_index.value_type(*operand) != Some(u64_ty) {
-            return malformed("privilege-exit terminator operands must be u64 scalars");
+    match kind {
+        terminal_psi::PrivilegeExitKind::InterruptReturn
+        | terminal_psi::PrivilegeExitKind::SystemReturn => {
+            for operand in operands {
+                if scalar_index.value_type(*operand) != Some(u64_ty) {
+                    return malformed("privilege-exit terminator operands must be u64 scalars");
+                }
+            }
+        }
+        terminal_psi::PrivilegeExitKind::InterruptReturnWithRegisters => {
+            for operand in &operands[..5] {
+                if scalar_index.value_type(*operand) != Some(u64_ty) {
+                    return malformed(
+                        "privilege-exit terminator frame operands must be u64 scalars",
+                    );
+                }
+            }
+            let regs_addr = operands[5];
+            let address_ty = semantic_vocabulary::ScalarType::Integer(
+                semantic_vocabulary::IntegerType::address(64)
+                    .expect("64-bit address is a valid carrier"),
+            );
+            if scalar_index.value_type(regs_addr) != Some(address_ty) {
+                return malformed(
+                    "privilege-exit register-file operand must be a 64-bit storage address",
+                );
+            }
+            let Some(source) = machine.operations().find_map(|operation| {
+                if operation.result.scalar().map(|decl| decl.id) != Some(regs_addr) {
+                    return None;
+                }
+                match &operation.kind {
+                    terminal_psi::OperationKind::StorageAddress { source } => Some(source),
+                    _ => None,
+                }
+            }) else {
+                return malformed(
+                    "privilege-exit register-file operand must come from a readable [u64; 15] storage address",
+                );
+            };
+            if source.access != terminal_psi::StructuralAccess::SharedBorrow {
+                return malformed(
+                    "privilege-exit register-file operand must be a shared [u64; 15] borrow",
+                );
+            }
+            super::storage_foundations::validate_hardware_array_loan(
+                module, machine, source, false, 64, 15,
+            )?;
         }
     }
     Ok(())

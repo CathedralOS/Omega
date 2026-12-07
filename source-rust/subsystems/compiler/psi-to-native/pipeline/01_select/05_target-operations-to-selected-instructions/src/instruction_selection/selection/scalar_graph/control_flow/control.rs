@@ -89,23 +89,41 @@ pub(crate) fn build(
                 terminal_psi::PrivilegeExitKind::InterruptReturn => {
                     builder.constraints.keys.privilege_interrupt_return
                 }
+                terminal_psi::PrivilegeExitKind::InterruptReturnWithRegisters => {
+                    builder
+                        .constraints
+                        .keys
+                        .privilege_interrupt_return_with_registers
+                }
                 terminal_psi::PrivilegeExitKind::SystemReturn => {
                     builder.constraints.keys.privilege_system_return
                 }
             }
             .ok_or_else(invalid)?;
             let mut selected_operands = Vec::with_capacity(operands.len());
-            for value in operands {
+            for (index, value) in operands.iter().enumerate() {
                 let (_, register, _, scalar) = builder
                     .resolve(*value)
                     .ok_or_else(SelectedInstructionError::custody)?;
-                if !matches!(
-                    scalar,
-                    semantic_vocabulary::ClosedScalarType::Integer(integer)
-                        if !integer.is_address()
-                            && integer.bits() == 64
-                            && integer.sign() == IntegerSign::Unsigned
-                ) {
+                let valid_scalar = if *kind
+                    == terminal_psi::PrivilegeExitKind::InterruptReturnWithRegisters
+                    && index == 5
+                {
+                    matches!(
+                        scalar,
+                        semantic_vocabulary::ClosedScalarType::Integer(integer)
+                            if integer.is_address() && integer.bits() == 64
+                    )
+                } else {
+                    matches!(
+                        scalar,
+                        semantic_vocabulary::ClosedScalarType::Integer(integer)
+                            if !integer.is_address()
+                                && integer.bits() == 64
+                                && integer.sign() == IntegerSign::Unsigned
+                    )
+                };
+                if !valid_scalar {
                     return Err(SelectedInstructionError::custody());
                 }
                 selected_operands.push(register);

@@ -417,6 +417,7 @@ fn encoded_effects(
         | Semantic::FxStateSave
         | Semantic::FxStateRestore
         | Semantic::PrivilegeInterruptReturn
+        | Semantic::PrivilegeInterruptReturnWithRegisters
         | Semantic::PrivilegeSystemReturn
         | Semantic::SystemRegisterRead
         | Semantic::SystemRegisterWrite => {
@@ -690,6 +691,7 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PrivilegeInterruptReturn
         | Semantic::PrivilegeSystemReturn
         | Semantic::ControlRegisterWrite => crate::encoder_resolved(1, Some(40)),
+        Semantic::PrivilegeInterruptReturnWithRegisters => crate::encoder_resolved(67, Some(75)),
         Semantic::TaskRegisterActivate => crate::encoder_resolved(1, Some(512)),
         Semantic::TaskRegisterRead => crate::encoder_resolved(1, Some(8)),
         Semantic::InstalledInterruptCpuCheck

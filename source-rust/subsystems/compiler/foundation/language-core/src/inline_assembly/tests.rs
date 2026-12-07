@@ -35,6 +35,19 @@ fn catalog_separates_user_and_deriver_availability() {
         AsmAuthorityRequirement::MachineAndInterruptControl
     );
     assert_eq!(iretq.operands.len(), 5);
+    assert_eq!(
+        AsmPrivilegeExitKind::InterruptReturnWithRegisters.mnemonic(),
+        "iretq"
+    );
+    assert_eq!(
+        AsmPrivilegeExitKind::InterruptReturnWithRegisters.intrinsic_name(),
+        "asm#iretq_registers"
+    );
+    assert_eq!(
+        AsmPrivilegeExitKind::InterruptReturnWithRegisters.input_count(),
+        6
+    );
+    assert_eq!(asm_intrinsic_mnemonic("asm#iretq_registers"), Some("iretq"));
 
     for spelling in ["sysret", "sysretq"] {
         let AsmCatalogEntry::Contract(sysret) =

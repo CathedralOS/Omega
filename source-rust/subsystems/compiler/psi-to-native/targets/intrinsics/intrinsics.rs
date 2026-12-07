@@ -128,6 +128,9 @@ impl CompilerIntrinsicExecutionIdentity {
             O::PrivilegeExit(terminal_psi::PrivilegeExitKind::InterruptReturn) => {
                 B::AsmInterruptReturn
             }
+            O::PrivilegeExit(terminal_psi::PrivilegeExitKind::InterruptReturnWithRegisters) => {
+                B::AsmIretqRegisters
+            }
             O::PrivilegeExit(terminal_psi::PrivilegeExitKind::SystemReturn) => B::AsmSystemReturn,
             O::PortRead => B::AsmPortIn,
             O::PortWrite => B::AsmPortOut,

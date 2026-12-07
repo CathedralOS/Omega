@@ -221,6 +221,12 @@ pub enum BuiltinFunction {
         prefix).
     */
     AsmSwapgs,
+    /*
+        Checked x86-64 full-context interrupt return restoring 15 general-purpose
+        registers (`r15..rax`) before `iretq`. Reaches `MachineControl` and
+        `InterruptControl`. Unnameable from source (`asm#` prefix).
+    */
+    AsmIretqRegisters,
 }
 
 macro_rules! roster {
@@ -230,7 +236,7 @@ macro_rules! roster {
 }
 
 impl BuiltinFunction {
-    pub const COUNT: usize = 117;
+    pub const COUNT: usize = 118;
 
     /*
         The closed inventory in slot order: every compiler-installed builtin
@@ -375,6 +381,7 @@ impl BuiltinFunction {
         (Self::AsmFxSave64, "asm#fxsave64"),
         (Self::AsmFxRstor64, "asm#fxrstor64"),
         (Self::AsmSwapgs, "asm#swapgs"),
+        (Self::AsmIretqRegisters, "asm#iretq_registers"),
     ];
 
     pub fn from_ordinal(ordinal: usize) -> Option<Self> {

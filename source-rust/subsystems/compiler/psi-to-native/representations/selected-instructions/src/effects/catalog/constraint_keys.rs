@@ -35,6 +35,7 @@ impl SelectedConstraintKeys {
             self.fx_state_save,
             self.fx_state_restore,
             self.privilege_interrupt_return,
+            self.privilege_interrupt_return_with_registers,
             self.privilege_system_return,
             self.task_register_activate,
             self.task_register_read,
@@ -208,6 +209,9 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::FxStateRestore => return self.rows.fx_state_restore,
             MachineSemanticKind::PrivilegeInterruptReturn => {
                 return self.rows.privilege_interrupt_return;
+            }
+            MachineSemanticKind::PrivilegeInterruptReturnWithRegisters => {
+                return self.rows.privilege_interrupt_return_with_registers;
             }
             MachineSemanticKind::PrivilegeSystemReturn => {
                 return self.rows.privilege_system_return;

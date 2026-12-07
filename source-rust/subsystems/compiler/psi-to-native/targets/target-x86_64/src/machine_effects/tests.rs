@@ -565,6 +565,7 @@ fn catalog_declares_alias_safe_subtraction_and_control_barriers() {
             | Semantic::FxStateSave
             | Semantic::FxStateRestore
             | Semantic::PrivilegeInterruptReturn
+            | Semantic::PrivilegeInterruptReturnWithRegisters
             | Semantic::PrivilegeSystemReturn
             | Semantic::TaskRegisterActivate
             | Semantic::TaskRegisterRead

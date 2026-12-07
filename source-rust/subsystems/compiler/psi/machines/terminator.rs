@@ -83,6 +83,7 @@ pub enum Terminator {
     /// or `sysret`/`sysretq`) with no fall-through. Requires `MachineControl`
     /// and `InterruptControl` authority and carries its checked architectural
     /// operands (`[rip, cs, rflags, rsp, ss]` for `InterruptReturn`;
+    /// `[rip, cs, rflags, rsp, ss, regs_addr]` for `InterruptReturnWithRegisters`;
     /// `[rip, rflags]` for `SystemReturn`).
     PrivilegeExit {
         edge: EdgeId,

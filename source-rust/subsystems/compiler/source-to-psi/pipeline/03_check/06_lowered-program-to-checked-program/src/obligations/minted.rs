@@ -1460,7 +1460,8 @@ pub(crate) fn follow_the_lowered_form(
         if let Terminator::PrivilegeExit { kind, .. } = &block.terminator {
             use terminal_check_tables::obligations::AssemblyInstructionCheck as Check;
             let checks: &[Check] = match kind {
-                terminal_psi::PrivilegeExitKind::InterruptReturn => &[
+                terminal_psi::PrivilegeExitKind::InterruptReturn
+                | terminal_psi::PrivilegeExitKind::InterruptReturnWithRegisters => &[
                     Check::IretCanonicalRip,
                     Check::IretCanonicalRsp,
                     Check::IretSelectors,

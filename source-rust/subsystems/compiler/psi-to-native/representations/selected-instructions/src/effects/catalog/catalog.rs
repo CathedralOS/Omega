@@ -381,6 +381,7 @@ machine_semantic_kinds! {
     { fixed FxStateSave },
     { fixed FxStateRestore },
     { fixed PrivilegeInterruptReturn },
+    { fixed PrivilegeInterruptReturnWithRegisters },
     { fixed PrivilegeSystemReturn },
 
     { fixed AtomicFence },
@@ -471,6 +472,7 @@ pub enum MachineAlternativeFamily {
     FxStateSave,
     FxStateRestore,
     PrivilegeInterruptReturn,
+    PrivilegeInterruptReturnWithRegisters,
     PrivilegeSystemReturn,
     TaskRegisterActivate,
     TaskRegisterRead,
@@ -751,6 +753,9 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::FxStateSave => Self::FxStateSave,
             MachineSemanticKind::FxStateRestore => Self::FxStateRestore,
             MachineSemanticKind::PrivilegeInterruptReturn => Self::PrivilegeInterruptReturn,
+            MachineSemanticKind::PrivilegeInterruptReturnWithRegisters => {
+                Self::PrivilegeInterruptReturnWithRegisters
+            }
             MachineSemanticKind::PrivilegeSystemReturn => Self::PrivilegeSystemReturn,
             MachineSemanticKind::TaskRegisterActivate => Self::TaskRegisterActivate,
             MachineSemanticKind::TaskRegisterRead => Self::TaskRegisterRead,

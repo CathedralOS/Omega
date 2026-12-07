@@ -420,9 +420,42 @@ impl Program<'_> {
         let u64_scalar = ScalarType::Integer(
             IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is a valid carrier"),
         );
-        let (operands, frame) = if kind == AsmPrivilegeExitKind::InterruptReturn
-            && raw_inputs.len() == 1
+        let (operands, frame, registers) = if kind
+            == AsmPrivilegeExitKind::InterruptReturnWithRegisters
         {
+            if raw_inputs.len() != 2 {
+                return Err(reject(
+                    id,
+                    source,
+                    "iretq with register file requires `@frame` of `[u64; 5]` and `@regs` of `[u64; 15]`",
+                ));
+            }
+            let (frame_expr, frame_access) = self.read_descriptor_array_argument(
+                id,
+                slots,
+                raw_inputs[0],
+                64,
+                5,
+                false,
+                "iretq hardware frame",
+                source,
+            )?;
+            let (regs_expr, regs_access) = self.read_descriptor_array_argument(
+                id,
+                slots,
+                raw_inputs[1],
+                64,
+                15,
+                false,
+                "iretq register file",
+                source,
+            )?;
+            (
+                Vec::new(),
+                Some((frame_expr, frame_access)),
+                Some((regs_expr, regs_access)),
+            )
+        } else if kind == AsmPrivilegeExitKind::InterruptReturn && raw_inputs.len() == 1 {
             let (frame_expr, access) = self.read_descriptor_array_argument(
                 id,
                 slots,
@@ -433,7 +466,7 @@ impl Program<'_> {
                 "iretq hardware frame",
                 source,
             )?;
-            (Vec::new(), Some((frame_expr, access)))
+            (Vec::new(), Some((frame_expr, access)), None)
         } else {
             if raw_inputs.len() != kind.input_count() {
                 return Err(reject(
@@ -454,13 +487,14 @@ impl Program<'_> {
                 }
                 operands.push(expr);
             }
-            (operands, None)
+            (operands, None, None)
         };
         Ok((
             Statement::PrivilegeExit {
                 kind,
                 operands,
                 frame,
+                registers,
                 source_machine_control,
                 machine_control,
                 source_interrupt_control,
@@ -523,6 +557,7 @@ impl Program<'_> {
         }
         let exit = match name {
             "asm#iretq" => Some(AsmPrivilegeExitKind::InterruptReturn),
+            "asm#iretq_registers" => Some(AsmPrivilegeExitKind::InterruptReturnWithRegisters),
             "asm#sysretq" => Some(AsmPrivilegeExitKind::SystemReturn),
             _ => None,
         };

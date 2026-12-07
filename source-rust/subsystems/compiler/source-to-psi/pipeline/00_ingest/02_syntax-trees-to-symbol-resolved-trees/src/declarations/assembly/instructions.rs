@@ -923,15 +923,27 @@ pub(super) fn prepare_instruction(
                     operand,
                 )?;
             }
-            match kind {
-                AsmPrivilegeExitKind::InterruptReturn => {
-                    if collected.len() != 5 && collected.len() != 1 {
+            let intrinsic_name = match kind {
+                AsmPrivilegeExitKind::InterruptReturn => match collected.len() {
+                    1 | 5 => kind.intrinsic_name(),
+                    2 => AsmPrivilegeExitKind::InterruptReturnWithRegisters.intrinsic_name(),
+                    _ => {
                         return Err(error(
                             mnemonic_site,
                             ResolutionRefusalKind::InvalidAssemblyOperand,
-                            "asm instruction `iretq` requires a 5-qword hardware frame (`rip, cs, rflags, rsp, ss` or `@frame` of `[u64; 5]`)",
+                            "asm instruction `iretq` requires a 5-qword hardware frame (`rip, cs, rflags, rsp, ss`, `@frame` of `[u64; 5]`, or `@frame, @regs` of `[u64; 5]` and `[u64; 15]`)",
                         ));
                     }
+                },
+                AsmPrivilegeExitKind::InterruptReturnWithRegisters => {
+                    if collected.len() != 2 {
+                        return Err(error(
+                            mnemonic_site,
+                            ResolutionRefusalKind::InvalidAssemblyOperand,
+                            "asm instruction `iretq` with register file requires `@frame` of `[u64; 5]` and `@regs` of `[u64; 15]`",
+                        ));
+                    }
+                    kind.intrinsic_name()
                 }
                 AsmPrivilegeExitKind::SystemReturn => {
                     if collected.len() != 2 {
@@ -941,13 +953,14 @@ pub(super) fn prepare_instruction(
                             "asm instruction `sysret`/`sysretq` requires two operands (`rip` for `rcx` and `rflags` for `r11`)",
                         ));
                     }
+                    kind.intrinsic_name()
                 }
-            }
+            };
             let arguments = syntax_trees
                 .expressions
                 .insert_expression_handles(collected);
             Ok(PreparedInstruction::new(
-                asm_intrinsic_call(syntax_trees, mnemonic, kind.intrinsic_name(), arguments),
+                asm_intrinsic_call(syntax_trees, mnemonic, intrinsic_name, arguments),
                 contract,
             ))
         }

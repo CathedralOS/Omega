@@ -396,28 +396,34 @@ pub(crate) fn goal<'a>(
                 })?;
             match (kind, check) {
                 (
-                    PrivilegeExitKind::InterruptReturn,
+                    PrivilegeExitKind::InterruptReturn
+                    | PrivilegeExitKind::InterruptReturnWithRegisters,
                     AssemblyInstructionCheck::IretCanonicalRip,
-                ) if operands.len() == 5 => Ok(canonical_address(u64_val(operands[0]))),
+                ) if operands.len() == kind.input_count() => {
+                    Ok(canonical_address(u64_val(operands[0])))
+                }
                 (
-                    PrivilegeExitKind::InterruptReturn,
+                    PrivilegeExitKind::InterruptReturn
+                    | PrivilegeExitKind::InterruptReturnWithRegisters,
                     AssemblyInstructionCheck::IretCanonicalRsp,
-                ) if operands.len() == 5 => Ok(canonical_address(u64_val(operands[3]))),
-                (PrivilegeExitKind::InterruptReturn, AssemblyInstructionCheck::IretSelectors)
-                    if operands.len() == 5 =>
-                {
-                    Ok(iret_selectors_goal(
-                        operands[0],
-                        operands[1],
-                        operands[3],
-                        operands[4],
-                    ))
+                ) if operands.len() == kind.input_count() => {
+                    Ok(canonical_address(u64_val(operands[3])))
                 }
-                (PrivilegeExitKind::InterruptReturn, AssemblyInstructionCheck::TrapSafeRflags)
-                    if operands.len() == 5 =>
-                {
-                    Ok(safe_trap_rflags_goal(operands[2]))
-                }
+                (
+                    PrivilegeExitKind::InterruptReturn
+                    | PrivilegeExitKind::InterruptReturnWithRegisters,
+                    AssemblyInstructionCheck::IretSelectors,
+                ) if operands.len() == kind.input_count() => Ok(iret_selectors_goal(
+                    operands[0],
+                    operands[1],
+                    operands[3],
+                    operands[4],
+                )),
+                (
+                    PrivilegeExitKind::InterruptReturn
+                    | PrivilegeExitKind::InterruptReturnWithRegisters,
+                    AssemblyInstructionCheck::TrapSafeRflags,
+                ) if operands.len() == kind.input_count() => Ok(safe_trap_rflags_goal(operands[2])),
                 (
                     PrivilegeExitKind::SystemReturn,
                     AssemblyInstructionCheck::SysretCanonicalUserRip,

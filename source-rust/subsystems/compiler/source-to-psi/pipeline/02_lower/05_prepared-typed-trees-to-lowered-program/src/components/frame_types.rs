@@ -205,13 +205,19 @@ impl FrameTypeMap {
                 self.rebind_expression(operand);
             }
             Statement::PrivilegeExit {
-                operands, frame, ..
+                operands,
+                frame,
+                registers,
+                ..
             } => {
                 for operand in operands {
                     self.rebind_expression(operand);
                 }
                 if let Some((frame_expr, _)) = frame {
                     self.rebind_expression(frame_expr);
+                }
+                if let Some((regs_expr, _)) = registers {
+                    self.rebind_expression(regs_expr);
                 }
             }
             Statement::AssemblyAdjacent { requires, .. } => {

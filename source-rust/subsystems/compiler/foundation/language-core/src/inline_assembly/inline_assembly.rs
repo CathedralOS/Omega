@@ -291,12 +291,14 @@ impl AsmFxStateOperation {
 pub enum AsmPrivilegeExitKind {
     InterruptReturn,
     SystemReturn,
+    InterruptReturnWithRegisters,
 }
 
 instruction_kinds! {
     AsmPrivilegeExitKind {
         InterruptReturn => "iretq",
         SystemReturn => "sysretq",
+        InterruptReturnWithRegisters => "iretq" as "iretq_registers",
     }
 }
 
@@ -305,6 +307,7 @@ impl AsmPrivilegeExitKind {
         match self {
             Self::InterruptReturn => 5,
             Self::SystemReturn => 2,
+            Self::InterruptReturnWithRegisters => 6,
         }
     }
 }
@@ -945,6 +948,7 @@ pub fn asm_intrinsic_mnemonic(intrinsic_name: &str) -> Option<&'static str> {
         "asm#fxsave64" => Some("fxsave64"),
         "asm#fxrstor64" => Some("fxrstor64"),
         "asm#iretq" => Some("iretq"),
+        "asm#iretq_registers" => Some("iretq"),
         "asm#sysretq" => Some("sysretq"),
         "asm#port_out" => Some("out"),
         "asm#port_in" => Some("in"),

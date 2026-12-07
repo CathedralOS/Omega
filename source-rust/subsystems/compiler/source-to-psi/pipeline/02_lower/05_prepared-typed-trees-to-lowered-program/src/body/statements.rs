@@ -52,6 +52,7 @@ pub enum Statement {
         kind: language_core::inline_assembly::AsmPrivilegeExitKind,
         operands: Vec<Expression>,
         frame: Option<(Expression, language_core::ReferenceAccess)>,
+        registers: Option<(Expression, language_core::ReferenceAccess)>,
         source_machine_control: semantic_vocabulary::ServiceReachId,
         machine_control: semantic_vocabulary::ServiceId,
         source_interrupt_control: semantic_vocabulary::ServiceReachId,

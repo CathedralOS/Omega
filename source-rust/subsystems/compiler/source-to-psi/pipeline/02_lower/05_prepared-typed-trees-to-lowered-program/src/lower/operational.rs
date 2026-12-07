@@ -150,13 +150,19 @@ fn statements(machine: MachineId, statements: &[Statement]) -> Checked<()> {
                 expression(machine, operand)?;
             }
             Statement::PrivilegeExit {
-                operands, frame, ..
+                operands,
+                frame,
+                registers,
+                ..
             } => {
                 for operand in operands {
                     expression(machine, operand)?;
                 }
                 if let Some((frame_expr, _)) = frame {
                     expression(machine, frame_expr)?;
+                }
+                if let Some((regs_expr, _)) = registers {
+                    expression(machine, regs_expr)?;
                 }
             }
             Statement::AssemblyRegister { .. }

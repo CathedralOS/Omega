@@ -41,6 +41,9 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
             fx_state_save: Some(crate::X86_64_FX_STATE_SAVE),
             fx_state_restore: Some(crate::X86_64_FX_STATE_RESTORE),
             privilege_interrupt_return: Some(crate::X86_64_PRIVILEGE_INTERRUPT_RETURN),
+            privilege_interrupt_return_with_registers: Some(
+                crate::X86_64_PRIVILEGE_INTERRUPT_RETURN_WITH_REGISTERS,
+            ),
             privilege_system_return: Some(crate::X86_64_PRIVILEGE_SYSTEM_RETURN),
             task_register_activate: Some(crate::X86_64_TASK_REGISTER_ACTIVATE),
             task_register_read: Some(crate::X86_64_TASK_REGISTER_READ),

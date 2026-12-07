@@ -704,6 +704,10 @@ fn exhaustive_families_encode_validate_and_reject_corruptions() {
             &["rax", "rcx", "rdx", "r8", "r9"],
         ),
         (
+            RegisterOperation::PrivilegeExit(PrivilegeExitKind::InterruptReturnWithRegisters),
+            &["rax", "rcx", "rdx", "r8", "r9", "rsi"],
+        ),
+        (
             RegisterOperation::PrivilegeExit(PrivilegeExitKind::SystemReturn),
             &["r11", "rcx"],
         ),
@@ -1327,6 +1331,97 @@ fn encodes_cr3_privilege_exits_and_fxsave64_exact_opcodes() {
     assert_eq!(
         iretq.bytes(),
         &[0x41, 0x51, 0x41, 0x50, 0x52, 0x51, 0x50, 0x48, 0xcf]
+    );
+
+    // `iretq @frame, @regs` with `regs_ptr = rsi` (6):
+    // push ss(r9), rsp_val(r8), rflags(rdx), cs(rcx), rip(rax);
+    // mov r11, rsi; load all 14 GPRs except r11; load r11 last from [r11+32]; iretq (`48 CF`).
+    let iretq_regs = encode_x86_64_selected_form(
+        p,
+        Kind::RegisterAccess {
+            operation: RegisterOperation::PrivilegeExit(
+                PrivilegeExitKind::InterruptReturnWithRegisters,
+            ),
+        },
+        Key {
+            family: Family::PrivilegeInterruptReturnWithRegisters,
+            variant: 0,
+        },
+        &views(p, &["rax", "rcx", "rdx", "r8", "r9", "rsi"]),
+    )
+    .unwrap();
+    let expected_loads: [u8; 60] = [
+        0x4d, 0x8b, 0x7b, 0x00, // mov r15, [r11 + 0]
+        0x4d, 0x8b, 0x73, 0x08, // mov r14, [r11 + 8]
+        0x4d, 0x8b, 0x6b, 0x10, // mov r13, [r11 + 16]
+        0x4d, 0x8b, 0x63, 0x18, // mov r12, [r11 + 24]
+        0x4d, 0x8b, 0x53, 0x28, // mov r10, [r11 + 40]
+        0x4d, 0x8b, 0x4b, 0x30, // mov r9,  [r11 + 48]
+        0x4d, 0x8b, 0x43, 0x38, // mov r8,  [r11 + 56]
+        0x49, 0x8b, 0x7b, 0x40, // mov rdi, [r11 + 64]
+        0x49, 0x8b, 0x73, 0x48, // mov rsi, [r11 + 72]
+        0x49, 0x8b, 0x6b, 0x50, // mov rbp, [r11 + 80]
+        0x49, 0x8b, 0x53, 0x58, // mov rdx, [r11 + 88]
+        0x49, 0x8b, 0x4b, 0x60, // mov rcx, [r11 + 96]
+        0x49, 0x8b, 0x5b, 0x68, // mov rbx, [r11 + 104]
+        0x49, 0x8b, 0x43, 0x70, // mov rax, [r11 + 112]
+        0x4d, 0x8b, 0x5b, 0x20, // mov r11, [r11 + 32] (loaded last!)
+    ];
+    let mut expected_with_mov = vec![
+        0x41, 0x51, // push r9  (ss)
+        0x41, 0x50, // push r8  (rsp)
+        0x52, // push rdx (rflags)
+        0x51, // push rcx (cs)
+        0x50, // push rax (rip)
+        0x49, 0x89, 0xf3, // mov r11, rsi
+    ];
+    expected_with_mov.extend_from_slice(&expected_loads);
+    expected_with_mov.extend_from_slice(&[0x48, 0xcf]); // iretq
+    assert_eq!(iretq_regs.bytes(), expected_with_mov.as_slice());
+
+    // `iretq @frame, @regs` when `regs_ptr` is already `r11`: omits `mov r11, r11`.
+    let iretq_regs_r11 = encode_x86_64_selected_form(
+        p,
+        Kind::RegisterAccess {
+            operation: RegisterOperation::PrivilegeExit(
+                PrivilegeExitKind::InterruptReturnWithRegisters,
+            ),
+        },
+        Key {
+            family: Family::PrivilegeInterruptReturnWithRegisters,
+            variant: 0,
+        },
+        &views(p, &["rax", "rcx", "rdx", "rdi", "rsi", "r11"]),
+    )
+    .unwrap();
+    let mut expected_direct_r11 = vec![
+        0x56, // push rsi (ss)
+        0x57, // push rdi (rsp)
+        0x52, // push rdx (rflags)
+        0x51, // push rcx (cs)
+        0x50, // push rax (rip)
+    ];
+    expected_direct_r11.extend_from_slice(&expected_loads);
+    expected_direct_r11.extend_from_slice(&[0x48, 0xcf]); // iretq
+    assert_eq!(iretq_regs_r11.bytes(), expected_direct_r11.as_slice());
+    assert_eq!(iretq_regs_r11.bytes().len(), 67);
+
+    // `iretq @frame, @regs` rejects `rsp` as any operand.
+    assert!(
+        encode_x86_64_selected_form(
+            p,
+            Kind::RegisterAccess {
+                operation: RegisterOperation::PrivilegeExit(
+                    PrivilegeExitKind::InterruptReturnWithRegisters,
+                ),
+            },
+            Key {
+                family: Family::PrivilegeInterruptReturnWithRegisters,
+                variant: 0,
+            },
+            &views(p, &["rax", "rcx", "rdx", "r8", "r9", "rsp"]),
+        )
+        .is_err()
     );
 
     // `sysretq` with already-placed RCX/R11 = bare `48 0F 07`

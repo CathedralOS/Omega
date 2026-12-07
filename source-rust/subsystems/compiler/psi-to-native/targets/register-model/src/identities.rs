@@ -189,6 +189,7 @@ pub fn target_register_environment_identity(
         selected_keys.fx_state_save,
         selected_keys.fx_state_restore,
         selected_keys.privilege_interrupt_return,
+        selected_keys.privilege_interrupt_return_with_registers,
         selected_keys.privilege_system_return,
         selected_keys.task_register_activate,
         selected_keys.task_register_read,

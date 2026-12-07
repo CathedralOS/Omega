@@ -19,6 +19,7 @@ fn mask_intrinsics_have_only_interrupt_control() {
         (AsmDisableInterrupts, vec![InterruptControl]),
         (AsmEnableInterrupts, vec![InterruptControl]),
         (AsmInterruptReturn, vec![MachineControl, InterruptControl]),
+        (AsmIretqRegisters, vec![MachineControl, InterruptControl]),
         (AsmSystemReturn, vec![MachineControl, InterruptControl]),
         (AsmHlt, vec![MachineControl]),
         (AsmSwapgs, vec![MachineControl]),
@@ -84,6 +85,21 @@ fn mask_receiving_permissions_use_exact_classes_and_rows() {
         ),
         (
             AsmInterruptReturn,
+            vec![MachineControl, InterruptControl],
+            None,
+        ),
+        (
+            AsmIretqRegisters,
+            vec![MachineControl],
+            Some(InterruptControl),
+        ),
+        (
+            AsmIretqRegisters,
+            vec![InterruptControl],
+            Some(MachineControl),
+        ),
+        (
+            AsmIretqRegisters,
             vec![MachineControl, InterruptControl],
             None,
         ),
