@@ -213,41 +213,43 @@ impl TypedTrees {
                 return Err("closed requirement operand omits a nominal telescope");
             }
         }
-        for argument in arguments.iter().copied() {
-            let exact_regions = if let Some((scope, preceding_frames)) = scope {
-                scope
-                    .with_identity_scopes(self, |frames| {
-                        crate::source_state::type_identity::applied_type_identity(
-                            self,
-                            argument,
-                            scope.argument_owner,
-                            &frames[..preceding_frames],
+        let check_arguments =
+            |allow_applied: bool,
+             owner: SymbolHandle,
+             frames: &[crate::source_state::type_identity::AppliedTypeIdentityScope<'_>]| {
+                for argument in arguments.iter().copied() {
+                    let exact_regions = allow_applied
+                        && crate::source_state::type_identity::applied_type_identity(
+                            self, argument, owner, frames,
                         )
-                    })
-                    .is_some()
-            } else if lexical_owner.is_valid() {
-                crate::source_state::type_identity::applied_type_identity(
-                    self,
-                    argument,
-                    lexical_owner,
-                    &[],
-                )
-                .is_some()
-            } else {
-                false
+                        .is_some();
+                    if exact_regions {
+                        continue;
+                    }
+                    if self
+                        .region_free_scoped_type_identity(
+                            crate::source_state::type_identity::TypeIdentityRequest::ordinary(
+                                argument,
+                            ),
+                            &[],
+                        )
+                        .is_none()
+                    {
+                        return Err("closed requirement needs a retained exact region application");
+                    }
+                }
+                Ok(())
             };
-            if exact_regions {
-                continue;
+        if let Some((scope, preceding_frames)) = scope {
+            if preceding_frames == 0 {
+                check_arguments(true, scope.argument_owner, &[])?;
+            } else {
+                scope.with_identity_scopes(self, |frames| {
+                    check_arguments(true, scope.argument_owner, &frames[..preceding_frames])
+                })?;
             }
-            if self
-                .region_free_scoped_type_identity(
-                    crate::source_state::type_identity::TypeIdentityRequest::ordinary(argument),
-                    &[],
-                )
-                .is_none()
-            {
-                return Err("closed requirement needs a retained exact region application");
-            }
+        } else {
+            check_arguments(lexical_owner.is_valid(), lexical_owner, &[])?;
         }
         Ok(())
     }
