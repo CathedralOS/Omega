@@ -12,7 +12,7 @@ use terminal_psi::{
 /// Classifies the scalar type of a memory operand, including a separately
 /// stored field selector. Does not grant access rights or bounds proof.
 pub(crate) fn primitive_operation_projection_type<'a>(
-    declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    declarations: impl StructuralDeclarations<'a>,
     root: StructuralTypeId,
     projection: terminal_psi::OperationProjection<'_>,
 ) -> Option<ScalarType> {
@@ -43,7 +43,7 @@ pub fn primitive_store_preserves_custody(
 }
 
 pub fn primitive_projection_type<'a>(
-    declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    declarations: impl StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Option<ScalarType> {
@@ -167,7 +167,7 @@ pub fn borrowed_primitive_projection_declaration<'a>(
 }
 
 pub fn primitive_read_projection_type<'a>(
-    declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    declarations: impl StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Option<ScalarType> {

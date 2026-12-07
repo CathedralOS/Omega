@@ -455,14 +455,36 @@ impl DescriptorContentsQuery {
         types: &[StructuralTypeDeclaration],
         root_type: StructuralTypeId,
     ) -> Option<Vec<bool>> {
+        self.inline_steps_with(root_type, |base, path| {
+            let container = descriptor_location_type(types, base, path)?;
+            Some(&terminal_psi::find_structural_type(types, container)?.shape)
+        })
+    }
+
+    pub(crate) fn inline_steps_indexed(
+        &self,
+        types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+        root_type: StructuralTypeId,
+    ) -> Option<Vec<bool>> {
+        self.inline_steps_with(root_type, |base, path| {
+            let container = types.descriptor_location_type(base, path)?;
+            Some(&types.find(container)?.shape)
+        })
+    }
+
+    fn inline_steps_with<'a>(
+        &self,
+        root_type: StructuralTypeId,
+        mut container_shape: impl FnMut(
+            StructuralTypeId,
+            &[DescriptorPathSegment],
+        ) -> Option<&'a StructuralTypeShape>,
+    ) -> Option<Vec<bool>> {
         let mut base = root_type;
         let mut path = Vec::new();
         let mut inline = Vec::with_capacity(self.steps.len());
         for step in &self.steps {
-            let container = || {
-                let container = descriptor_location_type(types, base, &path)?;
-                Some(&terminal_psi::find_structural_type(types, container)?.shape)
-            };
+            let mut container = || container_shape(base, &path);
             inline.push(match step {
                 // Storage coordinates do not establish a scalar
                 // value equation across a change of presentation.
@@ -738,6 +760,67 @@ impl DescriptorContentsQuery {
         Some(bytes)
     }
 
+    pub(crate) fn access_byte_carrier_indexed(
+        &self,
+        types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+        root_type: StructuralTypeId,
+    ) -> Option<Option<terminal_psi::ByteSequenceCarrier>> {
+        let mut bytes = None;
+        let mut tip = root_type;
+        let mut path = Vec::new();
+        let mut resolve_segment = |carrier: StructuralTypeId, address: &[DescriptorPathSegment]| {
+            let projected = types.descriptor_path(carrier, address)?;
+            let selected = types.descriptor_location_type(carrier, address);
+            bytes = match selected {
+                Some(tip) => match types.find(tip)?.shape {
+                    StructuralTypeShape::ByteSequence(bytes) => Some(bytes),
+                    _ => None,
+                },
+                None => {
+                    let bytes = crate::runtime_structural_field(types, carrier, &projected)
+                        .and_then(|field| field.field_type.byte_sequence_carrier());
+                    if bytes.is_none() {
+                        crate::primitive_read_projection_type(types, carrier, &projected)?;
+                    }
+                    bytes
+                }
+            };
+            Some(selected)
+        };
+        for step in &self.steps {
+            match step {
+                DescriptorContentsStep::Address(segment) => path.push(*segment),
+                DescriptorContentsStep::Element { element, .. } => {
+                    tip = resolve_segment(tip, &path)??;
+                    let declaration = types.find(tip)?;
+                    match declaration.shape {
+                        StructuralTypeShape::FixedArray {
+                            element: actual, ..
+                        }
+                        | StructuralTypeShape::ElementView {
+                            element: actual, ..
+                        } if actual == *element => {}
+                        _ => return None,
+                    }
+                    tip = *element;
+                    path.clear();
+                }
+            }
+        }
+        if path.last() == Some(&DescriptorPathSegment::UnknownContents) {
+            path.pop();
+            let carrier = resolve_segment(tip, &path)??;
+            types
+                .find(carrier)?
+                .shape
+                .carries_hidden_contents()
+                .then_some(())?;
+        } else {
+            resolve_segment(tip, &path)?;
+        }
+        Some(bytes)
+    }
+
     /// A slice may select different offsets on each invocation. Its original
     /// inline array bounds every element while retaining the field's policies.
     pub(crate) fn access_bound(
@@ -815,6 +898,42 @@ impl ByteSequenceAccess {
     }
 }
 
+fn storage_use_keeps_query(
+    operation: &terminal_psi::OperationKind,
+    query: &DescriptorContentsQuery,
+    bytes: Option<Option<terminal_psi::ByteSequenceCarrier>>,
+) -> bool {
+    bytes.is_some_and(|bytes| {
+        bytes.is_none_or(|carrier| {
+            ByteSequenceAccess::for_operation(operation).is_some()
+                // Copying a shared view reads its descriptor. A later
+                // byte access still resolves and checks the backing.
+                || (matches!(operation, terminal_psi::OperationKind::StructuralLeafCopy { .. })
+                    && carrier.is_shared_readable_view())
+                // Moving a whole borrowed byte view into a call or local
+                // transfers its descriptor intact; later byte reads and
+                // writes still resolve and check the backing.
+                || (query.steps.is_empty()
+                    && carrier.is_borrowed()
+                    && (matches!(
+                        operation,
+                        terminal_psi::OperationKind::MoveStructuralValue { .. }
+                    ) || matches!(
+                        operation,
+                        terminal_psi::OperationKind::StoreStructuralField {
+                            path,
+                            field: None,
+                            ..
+                        } if path.is_empty()
+                    ) || matches!(
+                        operation,
+                        terminal_psi::call_structural_argument_variants!(_arguments)
+                    )))
+        })
+    })
+}
+
+#[cfg(test)]
 pub(crate) fn descriptor_storage_use_source(
     types: &[StructuralTypeDeclaration],
     root_type: Option<StructuralTypeId>,
@@ -910,36 +1029,108 @@ pub(crate) fn descriptor_storage_use_source(
         let Some(root_type) = root_type else {
             return false;
         };
-        query
-            .access_byte_carrier(types, root_type)
-            .is_some_and(|bytes| {
-                bytes.is_none_or(|carrier| {
-                    ByteSequenceAccess::for_operation(operation).is_some()
-                        // Copying a shared view reads its descriptor. A later
-                        // byte access still resolves and checks the backing.
-                        || (matches!(operation, terminal_psi::OperationKind::StructuralLeafCopy { .. })
-                            && carrier.is_shared_readable_view())
-                        // Moving a whole borrowed byte view into a call or local
-                        // transfers its descriptor intact; later byte reads and
-                        // writes still resolve and check the backing.
-                        || (query.steps.is_empty()
-                            && carrier.is_borrowed()
-                            && (matches!(
-                                operation,
-                                terminal_psi::OperationKind::MoveStructuralValue { .. }
-                            ) || matches!(
-                                operation,
-                                terminal_psi::OperationKind::StoreStructuralField {
-                                    path,
-                                    field: None,
-                                    ..
-                                } if path.is_empty()
-                            ) || matches!(
-                                operation,
-                                terminal_psi::call_structural_argument_variants!(_arguments)
-                            )))
-                })
-            })
+        storage_use_keeps_query(
+            operation,
+            query,
+            query.access_byte_carrier(types, root_type),
+        )
+    });
+    DescriptorFlowSource::from_query(root, query)
+}
+
+pub(crate) fn descriptor_storage_use_source_indexed(
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    root_type: Option<StructuralTypeId>,
+    operation: &terminal_psi::OperationKind,
+    used: terminal_psi::StructuralStorageUse<'_>,
+    select: impl Fn(semantic_vocabulary::ValueId) -> Option<semantic_vocabulary::ScalarTerm>,
+) -> crate::descriptor_lifetimes::DescriptorFlowSource {
+    use crate::descriptor_lifetimes::DescriptorFlowSource;
+    use terminal_psi::StructuralStorageUse;
+
+    let (root, query) = match used {
+        StructuralStorageUse::Place(root) => (
+            root,
+            Some(DescriptorContentsQuery::from_location(
+                &DescriptorLocation::whole(root),
+            )),
+        ),
+        StructuralStorageUse::Projection(source) => (
+            source.root,
+            root_type.and_then(|ty| {
+                descriptor_contents_query_with_indexed(
+                    types,
+                    source.root,
+                    ty,
+                    source.path,
+                    source.field,
+                    &select,
+                )
+            }),
+        ),
+        StructuralStorageUse::Canonical { root, path } => (
+            root,
+            root_type.and_then(|ty| {
+                let location = types.canonical_descriptor_location(root, ty, path)?;
+                Some(DescriptorContentsQuery::from_location(&location))
+            }),
+        ),
+        StructuralStorageUse::ObservedField { root, path, field } => (
+            root,
+            root_type.and_then(|ty| {
+                let mut selected = path.to_vec();
+                selected.push(semantic_vocabulary::CanonicalStructuralPathSegment::Field(
+                    field,
+                ));
+                let location = types.canonical_descriptor_location(root, ty, &selected)?;
+                Some(DescriptorContentsQuery::from_location(&location))
+            }),
+        ),
+        StructuralStorageUse::Element { descriptor, path } => {
+            let query = (|| {
+                let (index, obligation) = match operation {
+                    terminal_psi::OperationKind::ElementViewRead {
+                        index, obligation, ..
+                    }
+                    | terminal_psi::OperationKind::ElementViewWrite {
+                        index, obligation, ..
+                    } => (*index, *obligation),
+                    _ => return None,
+                };
+                let mut selected = descriptor.path.to_vec();
+                if let Some(field) = descriptor.field {
+                    let field = crate::projected_field_declaration(
+                        types,
+                        root_type?,
+                        descriptor.path,
+                        field,
+                    )?;
+                    selected.push(StructuralPathSegment::Field(field.identity));
+                }
+                selected.push(StructuralPathSegment::RuntimeIndex { index, obligation });
+                selected.extend_from_slice(path);
+                descriptor_contents_query_with_indexed(
+                    types,
+                    descriptor.root,
+                    root_type?,
+                    &selected,
+                    None,
+                    &select,
+                )
+            })();
+            (descriptor.root, query)
+        }
+        StructuralStorageUse::Type(_) => unreachable!("a type is not an operation operand"),
+    };
+    let query = query.filter(|query| {
+        let Some(root_type) = root_type else {
+            return false;
+        };
+        storage_use_keeps_query(
+            operation,
+            query,
+            query.access_byte_carrier_indexed(types, root_type),
+        )
     });
     DescriptorFlowSource::from_query(root, query)
 }

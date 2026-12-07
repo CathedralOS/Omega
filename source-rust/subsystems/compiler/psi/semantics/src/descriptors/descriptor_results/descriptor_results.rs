@@ -59,8 +59,10 @@ pub use contents::{
     terminal_payload_contract,
 };
 
+#[cfg(test)]
+pub(crate) use contents::descriptor_storage_use_source;
 pub(crate) use contents::{
-    contents_membership_path, descriptor_storage_use_source, inline_selected_index,
+    contents_membership_path, descriptor_storage_use_source_indexed, inline_selected_index,
 };
 pub use payload_history::PayloadMembershipHistory;
 pub(crate) use payload_history::current_selected_payload_contract;
@@ -287,7 +289,7 @@ pub fn is_descriptor<'a>(
 /// than an owned sequence `[T]`.
 pub fn is_borrowed_view_source<'a>(
     machine: &terminal_psi::TerminalMachine,
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     source: &terminal_psi::StructuralArgument,
 ) -> bool {
     let Some(root) = machine.structural_place_type(source.place) else {

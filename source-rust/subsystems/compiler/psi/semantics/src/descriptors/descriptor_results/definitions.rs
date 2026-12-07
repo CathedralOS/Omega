@@ -44,6 +44,7 @@ impl<Id: NumericId, T> DefinitionRows<Id, T> {
 }
 
 struct Definitions<'a> {
+    entry: BlockId,
     result: Option<&'a StructuralResultDeclaration>,
     parameters: DefinitionRows<PlaceId, (Option<usize>, &'a StructuralParameterDeclaration)>,
     blocks: DefinitionRows<BlockId, &'a Block>,
@@ -91,6 +92,7 @@ impl<'a> Definitions<'a> {
             }
         }
         Self {
+            entry: machine.entry,
             result: machine.result.structural(),
             parameters: DefinitionRows::new(parameters),
             blocks: DefinitionRows::new(
@@ -108,24 +110,30 @@ impl<'a> Definitions<'a> {
     fn resolve(
         &self,
         place: &StructuralPlaceDeclaration,
-    ) -> Option<(DescriptorDefinition, Option<StructuralTypeId>)> {
+    ) -> Option<(DescriptorDefinition, Option<StructuralTypeId>, Option<bool>)> {
         let owners = self.parameters.matches(place.id);
-        let definition = match place.kind {
+        let (definition, owned_retained) = match place.kind {
             StructuralPlaceKind::Parameter { position } => {
                 let mut matching = owners.iter().filter_map(|(_, (ordinal, parameter))| {
                     ordinal
                         .filter(|_| parameter.position == position)
                         .map(|ordinal| (ordinal, parameter))
                 });
-                let (position, parameter) = matching.next()?;
+                let (ordinal, parameter) = matching.next()?;
                 if matching.next().is_some() {
                     return None;
                 }
-                DescriptorDefinition::Parameter {
-                    position,
-                    access: parameter.access,
-                    structural_type: parameter.structural_type,
-                }
+                let retained = (owners.len() == 1 && ordinal == position as usize).then_some(
+                    parameter.multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted,
+                );
+                (
+                    DescriptorDefinition::Parameter {
+                        position: ordinal,
+                        access: parameter.access,
+                        structural_type: parameter.structural_type,
+                    },
+                    retained,
+                )
             }
             StructuralPlaceKind::BlockParameter { block, position } => {
                 let [(_, owner)] = self.blocks.matches(block) else {
@@ -135,15 +143,24 @@ impl<'a> Definitions<'a> {
                 if parameter.place != place.id {
                     return None;
                 }
-                DescriptorDefinition::Arrival {
-                    access: parameter.access,
-                }
+                let retained = (block != self.entry
+                    && parameter.position == position
+                    && matches!(owners, [(_, (None, _))]))
+                .then_some(
+                    parameter.multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted,
+                );
+                (
+                    DescriptorDefinition::Arrival {
+                        access: parameter.access,
+                    },
+                    retained,
+                )
             }
             StructuralPlaceKind::ByteSequenceLiteral { .. } => {
                 let [_] = self.literals.matches(place.id) else {
                     return None;
                 };
-                DescriptorDefinition::Literal
+                (DescriptorDefinition::Literal, Some(false))
             }
             StructuralPlaceKind::OperationResult {
                 producer,
@@ -155,9 +172,15 @@ impl<'a> Definitions<'a> {
                 if result.place != place.id || result.structural_type != structural_type {
                     return None;
                 }
-                DescriptorDefinition::Local
+                (
+                    DescriptorDefinition::Local,
+                    Some(result.multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted),
+                )
             }
-            _ => DescriptorDefinition::Local,
+            StructuralPlaceKind::TrivialAffineLocal { .. } => {
+                (DescriptorDefinition::Local, Some(true))
+            }
+            _ => (DescriptorDefinition::Local, None),
         };
         let ty = owners
             .first()
@@ -169,17 +192,21 @@ impl<'a> Definitions<'a> {
                     .map(|result| result.structural_type),
                 _ => place.kind.produced_structural_type(),
             });
-        Some((definition, ty))
+        Some((definition, ty, owned_retained))
     }
 }
 
 pub(super) fn adapt_places<'a>(
     machine: &'a TerminalMachine,
     graph: &mut DescriptorMachine,
-) -> Option<Cow<'a, [StructuralPlaceDeclaration]>> {
+) -> Option<(
+    Cow<'a, [StructuralPlaceDeclaration]>,
+    super::FlatIdMap<PlaceId, bool>,
+)> {
     let mut places = Cow::Borrowed(machine.structural_places.as_slice());
+    let mut owned_place_retained = super::FlatIdMap::new();
     if places.is_empty() {
-        return Some(places);
+        return Some((places, owned_place_retained));
     }
     if !places.is_sorted_by_key(|place| place.id) {
         places.to_mut().sort_unstable_by_key(|place| place.id);
@@ -190,7 +217,7 @@ pub(super) fn adapt_places<'a>(
     let definitions = Definitions::new(machine);
     graph.places.reserve(places.len());
     for place in places.iter() {
-        let (definition, ty) = definitions.resolve(place)?;
+        let (definition, ty, owned_retained) = definitions.resolve(place)?;
         graph.places.push(DescriptorPlace {
             producer: None,
             place: place.id,
@@ -199,8 +226,11 @@ pub(super) fn adapt_places<'a>(
         if let Some(ty) = ty {
             graph.place_types.insert(place.id, ty);
         }
+        if let Some(retained) = owned_retained {
+            owned_place_retained.insert(place.id, retained);
+        }
     }
-    Some(places)
+    Some((places, owned_place_retained))
 }
 
 #[cfg(test)]

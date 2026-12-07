@@ -253,6 +253,34 @@ impl<'a> StructuralTypeIndex<'a> {
         self.slot(id).unique().map(|index| &self.types[index])
     }
 
+    pub(crate) fn is_descriptor(&self, id: StructuralTypeId) -> bool {
+        self.unique(id)
+            .is_some_and(|declaration| declaration.shape.is_view_descriptor())
+    }
+
+    pub(crate) fn canonical_descriptor_location(
+        &self,
+        root: PlaceId,
+        root_type: StructuralTypeId,
+        path: &[CanonicalStructuralPathSegment],
+    ) -> Option<DescriptorLocation> {
+        let path = path
+            .iter()
+            .map(|segment| match segment {
+                CanonicalStructuralPathSegment::Field(field) => {
+                    DescriptorPathSegment::Field(*field)
+                }
+                CanonicalStructuralPathSegment::FixedIndex(index) => {
+                    DescriptorPathSegment::FixedIndex(*index)
+                }
+                CanonicalStructuralPathSegment::Case(case) => DescriptorPathSegment::Case(*case),
+                CanonicalStructuralPathSegment::Referent => DescriptorPathSegment::Referent,
+            })
+            .collect::<Vec<_>>();
+        self.resolved_path(root_type, &path, |_, _, _| None)?;
+        Some(DescriptorLocation { root, path })
+    }
+
     pub(crate) fn descriptor_location(
         &self,
         root: PlaceId,

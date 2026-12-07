@@ -731,7 +731,7 @@ impl Replay<'_> {
         machine: &DescriptorMachine,
         query: &DescriptorContentsQuery,
     ) -> Option<Vec<bool>> {
-        query.inline_steps(self.types, *machine.place_types.get(&query.root)?)
+        query.inline_steps_indexed(&self.type_index, *machine.place_types.get(&query.root)?)
     }
 
     fn contents_targets_at(
