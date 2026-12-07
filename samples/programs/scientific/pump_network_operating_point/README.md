@@ -96,6 +96,13 @@ checkout's `source/library` directory and run from the sample directory:
 
 ```sh
 omega packages update --target linux_x86_64
+```
+
+If the command requests a review, inspect the proposed changes in the file it
+prints, record your decisions, and run `omega packages update --resume`. Once
+the package manager publishes the lock, build and replay the solver:
+
+```sh
 out=$(mktemp -d)
 omega build --target linux_x86_64 --build-dir "$out/native" build.omg
 python3 validation/check_cases.py "$out/native/omega-program"
