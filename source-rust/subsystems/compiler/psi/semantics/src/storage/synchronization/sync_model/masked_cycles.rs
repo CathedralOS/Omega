@@ -180,4 +180,82 @@ mod tests {
         ];
         assert!(!masked_subgraph_is_acyclic(2, &reachable, &edges));
     }
+
+    #[test]
+    fn multi_hop_masked_cycle_inside_unmasked_scc_is_rejected() {
+        // 0 -> 1 -> 2 -> 3 -> 1 (3-hop masked cycle) alongside unmasked 1 -> 4 -> 1.
+        let reachable = [true, true, true, true, true];
+        let edges = [
+            MaskedCfgEdge {
+                from: 0,
+                to: 1,
+                must_unmask: false,
+                consumed_wake_edge: false,
+            },
+            MaskedCfgEdge {
+                from: 1,
+                to: 2,
+                must_unmask: false,
+                consumed_wake_edge: false,
+            },
+            MaskedCfgEdge {
+                from: 2,
+                to: 3,
+                must_unmask: false,
+                consumed_wake_edge: false,
+            },
+            MaskedCfgEdge {
+                from: 3,
+                to: 1,
+                must_unmask: false,
+                consumed_wake_edge: false,
+            },
+            MaskedCfgEdge {
+                from: 1,
+                to: 4,
+                must_unmask: false,
+                consumed_wake_edge: false,
+            },
+            MaskedCfgEdge {
+                from: 4,
+                to: 1,
+                must_unmask: true,
+                consumed_wake_edge: false,
+            },
+        ];
+        assert!(!masked_subgraph_is_acyclic(5, &reachable, &edges));
+    }
+
+    #[test]
+    fn unreachable_masked_cycle_does_not_reject_acyclic_reachable_graph() {
+        // Nodes 2 <-> 3 form a masked cycle, but are unreachable from entry 0.
+        let reachable = [true, true, false, false];
+        let edges = [
+            MaskedCfgEdge {
+                from: 0,
+                to: 1,
+                must_unmask: false,
+                consumed_wake_edge: false,
+            },
+            MaskedCfgEdge {
+                from: 1,
+                to: 0,
+                must_unmask: true,
+                consumed_wake_edge: false,
+            },
+            MaskedCfgEdge {
+                from: 2,
+                to: 3,
+                must_unmask: false,
+                consumed_wake_edge: false,
+            },
+            MaskedCfgEdge {
+                from: 3,
+                to: 2,
+                must_unmask: false,
+                consumed_wake_edge: false,
+            },
+        ];
+        assert!(masked_subgraph_is_acyclic(4, &reachable, &edges));
+    }
 }
