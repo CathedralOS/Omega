@@ -21,7 +21,7 @@ GitHub Pages dashboard above.
 | `linux_x86_64` | — | pending | — | — |
 | `linux_arm64` | — | pending | — | — |
 | `macos_x86_64` | — | pending | — | — |
-| `windows_x86_64` | — | pending | — | — |
+| `windows_x86_64` | Intel Core i9-12900K (16c/24t · 128 GiB) | [data/windows_x86_64--intel-i9-12900k-16c-128g.json](data/windows_x86_64--intel-i9-12900k-16c-128g.json) | [windows_x86_64.md](windows_x86_64.md) | `04292d99ee9` |
 | `windows_arm64` | — | pending | — | — |
 
 ## Updating a hardware profile
