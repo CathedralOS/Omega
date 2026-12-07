@@ -67,7 +67,7 @@ The default mode measures checking. Add `--mode build` after the `run` subcomman
 
 ## Quick start: Generated-code runtime speed (`runtime/v1`)
 
-1. Build the 5 frozen runtime kernels natively with `omega build` and copy them
+1. Build the 6 frozen runtime kernels natively with `omega build` and copy them
    into `build/bench-out/bins/` (so the runner can also report exact native
    binary sizes).
 2. Optionally build Rust `Psi 00`'s `lexing_lexer_timing` benchmark binary
@@ -80,7 +80,7 @@ The default mode measures checking. Add `--mode build` after the `run` subcomman
 ```powershell
 $omega = (Resolve-Path target/release/omega.exe).Path
 New-Item -ItemType Directory -Force build/bench-out/bins | Out-Null
-foreach ($k in @('omega_lexer', 'numerical', 'aggregate_memory', 'call_heavy', 'simd')) {
+foreach ($k in @('omega_lexer', 'numerical', 'aggregate_memory', 'call_heavy', 'simd', 'prism_dsp')) {
   & $omega build --build-dir "build/bench-out/build_$k" "tools/bench/runtime/$k/build.omg"
   Copy-Item -Force "build/bench-out/build_$k/omega-program.exe" "build/bench-out/bins/bench_runtime_$k.exe"
 }
@@ -110,6 +110,8 @@ foreach ($k in @('omega_lexer', 'numerical', 'aggregate_memory', 'call_heavy', '
   --run-program-timeout 120000 `
   --run-program /kernels/simd (Resolve-Path build/bench-out/bins/bench_runtime_simd.exe) `
   --run-program-timeout 120000 `
+  --run-program /kernels/prism_dsp (Resolve-Path build/bench-out/bins/bench_runtime_prism_dsp.exe) `
+  --run-program-timeout 120000 `
   tools/bench/build.omg -- runtime --runs 3 --out /out/runtime.tsv
 ```
 
@@ -117,7 +119,7 @@ foreach ($k in @('omega_lexer', 'numerical', 'aggregate_memory', 'call_heavy', '
 
 ```bash
 mkdir -p build/bench-out/bins
-for k in omega_lexer numerical aggregate_memory call_heavy simd; do
+for k in omega_lexer numerical aggregate_memory call_heavy simd prism_dsp; do
   target/release/omega build --build-dir "build/bench-out/build_$k" "tools/bench/runtime/$k/build.omg"
   cp "build/bench-out/build_$k/omega-program" "build/bench-out/bins/bench_runtime_$k"
 done
@@ -143,6 +145,8 @@ target/release/omega run --psi-work-budget 100000000 \
   --run-program /kernels/call_heavy build/bench-out/bins/bench_runtime_call_heavy \
   --run-program-timeout 120000 \
   --run-program /kernels/simd build/bench-out/bins/bench_runtime_simd \
+  --run-program-timeout 120000 \
+  --run-program /kernels/prism_dsp build/bench-out/bins/bench_runtime_prism_dsp \
   --run-program-timeout 120000 \
   tools/bench/build.omg -- runtime --runs 3 --out /out/runtime.tsv
 ```
@@ -202,6 +206,7 @@ checked checksum verified against Psi on small inputs:
 | `aggregate_memory` | `tools/bench/runtime/aggregate_memory/` | `10,000 × 256 = 2.56M` records | Multi-field `Particle` record/slice traversal & mutation (SROA, load forwarding, bounds checks) |
 | `call_heavy` | `tools/bench/runtime/call_heavy/` | `40,000 × 128 = 5.12M` dispatches | 4-state dispatcher + 6-deep acyclic helper call chain (inlining, ABI frames) |
 | `simd` | `tools/bench/runtime/simd/` | `40,000 × 256 = 10.24M` lanes | Packed `i32x4` / `u32x4` SIMD vector loop via `{system}/simd/u32x4.omg` |
+| `prism_dsp` | `tools/bench/runtime/prism_dsp/` | `4,000 × 1,024 = 4.10M` ops | Absorbed `omega-prism` Mark II SIMD DSP suite (CLMUL CRC32, UDOT Adler32, PNG Paeth/Up, RGB/planar, DCT/transpose, `f32x4` FMA) |
 
 ## Module layout
 
