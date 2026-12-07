@@ -1,0 +1,66 @@
+/*
+Zero-dependency hosted-target identifiers and name parser for the Omega CLI.
+
+Kept as a pure leaf module (mirroring Rust's `arguments/` layer) so CLI
+argument parsing in `command_spec.omg` does not pull in compiler lowering,
+checking, codegen, or filesystem modules from `standalone.omg`.
+*/
+
+public const TGT_NONE: u8           = 0;
+public const TGT_LINUX_X86_64: u8   = 1;
+public const TGT_LINUX_ARM64: u8    = 2;
+public const TGT_MACOS_ARM64: u8    = 3;
+public const TGT_WINDOWS_X86_64: u8 = 4;
+public const TGT_WINDOWS_ARM64: u8  = 5;
+public const TGT_MACOS_X86_64: u8   = 6;
+
+machine span_eq(src: @[u8], start: u64, len: u64, lit: @[u8]) -> bool terminates? {
+    transition len == lit.length && start <= src.length && len <= src.length - start {
+        true -> walk(src, start, len, lit, 0),
+        _ -> false
+    }
+    machine walk(src: @[u8], start: u64, len: u64, lit: @[u8], i: u64) -> bool
+    requires start <= src.length, len <= src.length - start, len == lit.length terminates? {
+        transition i < len {
+            true -> step(src, start, len, lit, i),
+            _ -> true
+        }
+    }
+    machine step(src: @[u8], start: u64, len: u64, lit: @[u8], i: u64) -> bool
+    requires start <= src.length, len <= src.length - start, len == lit.length, i < len terminates? {
+        transition src[start + i] == lit[i] {
+            true -> walk(src, start, len, lit, i + 1),
+            _ -> false
+        }
+    }
+}
+
+public machine parse_target_name(src: @[u8], start: u64, len: u64) -> u8 terminates? {
+    let t1: [u8; 12] = "linux_x86_64";
+    let t2: [u8; 11] = "linux_arm64";
+    let t3: [u8; 11] = "macos_arm64";
+    let t4: [u8; 14] = "windows_x86_64";
+    let t5: [u8; 13] = "windows_arm64";
+    let t6: [u8; 12] = "macos_x86_64";
+    transition {
+        span_eq(src, start, len, @t1[..]) -> TGT_LINUX_X86_64,
+        span_eq(src, start, len, @t2[..]) -> TGT_LINUX_ARM64,
+        span_eq(src, start, len, @t3[..]) -> TGT_MACOS_ARM64,
+        span_eq(src, start, len, @t4[..]) -> TGT_WINDOWS_X86_64,
+        span_eq(src, start, len, @t5[..]) -> TGT_WINDOWS_ARM64,
+        span_eq(src, start, len, @t6[..]) -> TGT_MACOS_X86_64,
+        _ -> TGT_NONE
+    }
+}
+
+public machine target_bit(tgt: u8) -> u8 terminates? {
+    transition tgt {
+        1 -> 2,
+        2 -> 4,
+        3 -> 8,
+        4 -> 16,
+        5 -> 32,
+        6 -> 64,
+        _ -> 0
+    }
+}

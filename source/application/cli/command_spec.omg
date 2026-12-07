@@ -38,7 +38,7 @@ use {omega_interpreter}/psi_wire.omg as psi;
 use {omega_package_manager}/package_key.omg as pkey;
 use {omega_package_manager}/review.omg as rev;
 use {omega_package_manager}/security.omg as psec;
-use cli/standalone.omg as cli;
+use cli/target_names.omg as tgt;
 
 // --- Exact Spec Exit Codes ---
 
@@ -351,7 +351,7 @@ machine arg_span_is_psi(av: @CliArgv, s: u64, l: u64) -> bool terminates? {
 public machine reset_spec_cli_plan(p: @mutable SpecCliPlan) terminates? {
     p.exit_code = EXIT_COMPLETE;
     p.cmd = SCMD_NONE;
-    p.target = |cli|::TGT_NONE;
+    p.target = |tgt|::TGT_NONE;
     p.target_mask = 0;
     p.compare_tests = false;
     p.psi_work_budget = 0;
@@ -480,11 +480,11 @@ requires i < 32 terminates? {
     }
     machine do_tgt(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8
     requires ni < 32 terminates? {
-        let t: u8 = |cli|::parse_target_name(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64);
-        transition t != |cli|::TGT_NONE {
+        let t: u8 = |tgt|::parse_target_name(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64);
+        transition t != |tgt|::TGT_NONE {
             true -> {
                 p.target = t;
-                p.target_mask = p.target_mask | (|cli|::target_bit(t) as u64);
+                p.target_mask = p.target_mask | (|tgt|::target_bit(t) as u64);
                 2
             },
             _ -> 255
