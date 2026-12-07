@@ -4,7 +4,7 @@
 use crate::TypedTrees;
 use crate::data::{DataDefinition, DataField};
 use crate::types::{TypeReferenceHandle, TypeReferenceNode};
-use std::collections::HashMap;
+use arena::HandleKeyMap;
 use symbols::SymbolHandle;
 
 impl TypedTrees {
@@ -36,7 +36,7 @@ impl TypedTrees {
 #[derive(Default)]
 struct StorageCheck {
     active: Vec<SymbolHandle>,
-    complete: HashMap<(SymbolHandle, Vec<bool>), bool>,
+    complete: HandleKeyMap<(SymbolHandle, Vec<bool>), bool>,
 }
 
 impl StorageCheck {

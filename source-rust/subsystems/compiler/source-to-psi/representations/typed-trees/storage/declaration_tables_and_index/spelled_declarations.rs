@@ -415,6 +415,7 @@ impl DomainDeclarationTable {
 pub struct OperatorDeclarationTable {
     arena: RootedArena<OperatorDefinition>,
     by_spelling: Arc<HandleKeyMap<OperatorSpelling, Vec<Handle<OperatorDefinition>>>>,
+    by_symbol: Arc<HandleKeyMap<SymbolHandle, Vec<Handle<OperatorDefinition>>>>,
 }
 
 impl Default for OperatorDeclarationTable {
@@ -474,11 +475,12 @@ impl record_storage::Record for OperatorDeclarationTable {
 }
 
 /// Mutable handle guard for a row in [`OperatorDeclarationTable`]. Reindexes
-/// `by_spelling` on drop only if the operator's `spelling` changed.
+/// `by_spelling` and `by_symbol` on drop if the operator's spelling or symbol changed.
 pub struct OperatorMut<'a> {
     table: &'a mut OperatorDeclarationTable,
     handle: Handle<OperatorDefinition>,
     old_spelling: Option<OperatorSpelling>,
+    old_symbol: SymbolHandle,
 }
 
 impl Deref for OperatorMut<'_> {
@@ -497,10 +499,16 @@ impl DerefMut for OperatorMut<'_> {
 
 impl Drop for OperatorMut<'_> {
     fn drop(&mut self) {
-        let new_spelling = self.table.arena.get(self.handle).spelling;
+        let operator = self.table.arena.get(self.handle);
+        let new_spelling = operator.spelling;
+        let new_symbol = operator.symbol;
         if self.old_spelling != new_spelling {
             self.table
                 .reindex_spelling_change(self.handle, self.old_spelling, new_spelling);
+        }
+        if self.old_symbol != new_symbol {
+            self.table
+                .reindex_symbol_change(self.handle, self.old_symbol, new_symbol);
         }
     }
 }
@@ -509,14 +517,20 @@ impl OperatorDeclarationTable {
     pub fn from_rooted_arena(arena: RootedArena<OperatorDefinition>) -> Self {
         let mut by_spelling: HandleKeyMap<OperatorSpelling, Vec<Handle<OperatorDefinition>>> =
             HandleKeyMap::default();
+        let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<OperatorDefinition>>> =
+            HandleKeyMap::default();
         for (handle, operator) in arena.iter() {
             if let Some(spelling) = operator.spelling {
                 by_spelling.entry(spelling).or_default().push(handle);
+            }
+            if operator.symbol.is_valid() {
+                by_symbol.entry(operator.symbol).or_default().push(handle);
             }
         }
         Self {
             arena,
             by_spelling: Arc::new(by_spelling),
+            by_symbol: Arc::new(by_symbol),
         }
     }
 
@@ -529,9 +543,18 @@ impl OperatorDeclarationTable {
         let handle = self.arena.append_to_span(span, operator);
         let added = self.arena.len().saturating_sub(before_len);
         if added == 1 {
-            if let Some(spelling) = self.arena.get(handle).spelling {
+            let stored = self.arena.get(handle);
+            let spelling = stored.spelling;
+            let symbol = stored.symbol;
+            if let Some(spelling) = spelling {
                 let rows = Arc::make_mut(&mut self.by_spelling)
                     .entry(spelling)
+                    .or_default();
+                insert_handle_ordered(rows, handle);
+            }
+            if symbol.is_valid() {
+                let rows = Arc::make_mut(&mut self.by_symbol)
+                    .entry(symbol)
                     .or_default();
                 insert_handle_ordered(rows, handle);
             }
@@ -555,11 +578,14 @@ impl OperatorDeclarationTable {
     }
 
     pub fn get_mut(&mut self, handle: Handle<OperatorDefinition>) -> OperatorMut<'_> {
-        let old_spelling = self.arena.get(handle).spelling;
+        let operator = self.arena.get(handle);
+        let old_spelling = operator.spelling;
+        let old_symbol = operator.symbol;
         OperatorMut {
             table: self,
             handle,
             old_spelling,
+            old_symbol,
         }
     }
 
@@ -571,6 +597,34 @@ impl OperatorDeclarationTable {
             .get(&spelling)
             .map(Vec::as_slice)
             .unwrap_or(&[])
+    }
+
+    pub(crate) fn handles_for_symbol(&self, symbol: SymbolHandle) -> &[Handle<OperatorDefinition>] {
+        if !symbol.is_valid() {
+            return &[];
+        }
+        self.by_symbol
+            .get(&symbol)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    pub(crate) fn first_position_for_symbol(
+        &self,
+        roster: HandleSpan<OperatorDefinition>,
+        symbol: SymbolHandle,
+    ) -> Option<usize> {
+        if !symbol.is_valid() {
+            return None;
+        }
+        let live_len = self.arena.span_or_empty(roster).len() as u32;
+        if live_len == 0 {
+            return None;
+        }
+        self.handles_for_symbol(symbol)
+            .iter()
+            .find_map(|&handle| roster_offset(roster, live_len, handle))
+            .map(|offset| offset as usize)
     }
 
     fn reindex_spelling_change(
@@ -593,17 +647,39 @@ impl OperatorDeclarationTable {
         }
     }
 
+    fn reindex_symbol_change(
+        &mut self,
+        handle: Handle<OperatorDefinition>,
+        old_symbol: SymbolHandle,
+        new_symbol: SymbolHandle,
+    ) {
+        let map = Arc::make_mut(&mut self.by_symbol);
+        if old_symbol.is_valid()
+            && let Some(rows) = map.get_mut(&old_symbol)
+        {
+            rows.retain(|&existing| existing != handle);
+            if rows.is_empty() {
+                map.remove(&old_symbol);
+            }
+        }
+        if new_symbol.is_valid() {
+            insert_handle_ordered(map.entry(new_symbol).or_default(), handle);
+        }
+    }
+
     fn record_span(&mut self, span: HandleSpan<OperatorDefinition>) {
         if span.is_empty() {
             return;
         }
         let by_spelling = Arc::make_mut(&mut self.by_spelling);
+        let by_symbol = Arc::make_mut(&mut self.by_symbol);
         for (offset, operator) in self.arena.span_or_empty(span).iter().enumerate() {
+            let handle = span.handle_at(offset as u32);
             if let Some(spelling) = operator.spelling {
-                insert_handle_ordered(
-                    by_spelling.entry(spelling).or_default(),
-                    span.handle_at(offset as u32),
-                );
+                insert_handle_ordered(by_spelling.entry(spelling).or_default(), handle);
+            }
+            if operator.symbol.is_valid() {
+                insert_handle_ordered(by_symbol.entry(operator.symbol).or_default(), handle);
             }
         }
     }

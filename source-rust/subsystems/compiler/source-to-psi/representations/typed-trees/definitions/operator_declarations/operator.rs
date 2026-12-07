@@ -83,8 +83,57 @@ pub fn declaration_by_symbol(
     program: &TypedTrees,
     symbol: SymbolHandle,
 ) -> Option<&OperatorDefinition> {
-    program
-        .all_operators()
-        .chain(program.machine_token_bindings())
-        .find(|operator| operator.symbol == symbol)
+    if !symbol.is_valid() {
+        return None;
+    }
+    if let Some(operator) = program.operator_definition_by_symbol(symbol) {
+        return Some(operator);
+    }
+    let candidates = program.tables.operators.handles_for_symbol(symbol);
+    if candidates.is_empty() {
+        return None;
+    }
+    let domain_roster = program.roots.domain_definitions;
+    let live_domains = program
+        .tables
+        .domain_definitions
+        .span_or_empty(domain_roster)
+        .len() as u32;
+    if live_domains > 0 {
+        let mut best: Option<(u32, u32, arena::Handle<OperatorDefinition>)> = None;
+        for &operator in candidates {
+            for &domain_handle in program
+                .tables
+                .domain_definitions
+                .domains_owning_operator(operator)
+            {
+                let Some(domain_offset) = crate::source_state::spelled_declarations::roster_offset(
+                    domain_roster,
+                    live_domains,
+                    domain_handle,
+                ) else {
+                    continue;
+                };
+                let domain = program.tables.domain_definitions.get(domain_handle);
+                let live_ops = program
+                    .tables
+                    .operators
+                    .span_or_empty(domain.operators)
+                    .len() as u32;
+                if let Some(op_offset) = crate::source_state::spelled_declarations::roster_offset(
+                    domain.operators,
+                    live_ops,
+                    operator,
+                ) && best.is_none_or(|(best_domain, best_op, _)| {
+                    (domain_offset, op_offset) < (best_domain, best_op)
+                }) {
+                    best = Some((domain_offset, op_offset, operator));
+                }
+            }
+        }
+        if let Some((_, _, operator)) = best {
+            return Some(program.tables.operators.get(operator));
+        }
+    }
+    program.machine_token_binding_by_symbol(symbol)
 }

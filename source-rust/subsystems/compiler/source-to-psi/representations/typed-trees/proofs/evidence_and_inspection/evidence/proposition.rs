@@ -116,7 +116,7 @@ enum SmallVisited<H: Copy + Eq + std::hash::Hash> {
         entries: [(H, u64); SMALL_VISITED_LIMIT],
         len: usize,
     },
-    Overflow(std::collections::HashSet<(H, u64)>),
+    Overflow(std::collections::HashSet<(H, u64), arena::BuildIndexHasher>),
 }
 
 impl<H: Copy + Eq + std::hash::Hash> SmallVisited<H> {
@@ -139,7 +139,10 @@ impl<H: Copy + Eq + std::hash::Hash> SmallVisited<H> {
                     *len += 1;
                     return true;
                 }
-                let mut set = std::collections::HashSet::with_capacity(SMALL_VISITED_LIMIT * 2);
+                let mut set = std::collections::HashSet::with_capacity_and_hasher(
+                    SMALL_VISITED_LIMIT * 2,
+                    arena::BuildIndexHasher,
+                );
                 set.extend(entries.iter().copied());
                 set.insert(entry);
                 *self = Self::Overflow(set);
@@ -273,8 +276,12 @@ struct LargeFreeInputMentions<'program, 'query> {
     mentioned: bool,
     scopes: Vec<Vec<SymbolHandle>>,
     pending_binders: Vec<SymbolHandle>,
-    types: std::collections::HashSet<(TypeReferenceHandle, Vec<SymbolHandle>)>,
-    expressions: std::collections::HashSet<(ExpressionHandle, Vec<SymbolHandle>)>,
+    types: std::collections::HashSet<
+        (TypeReferenceHandle, Vec<SymbolHandle>),
+        arena::BuildIndexHasher,
+    >,
+    expressions:
+        std::collections::HashSet<(ExpressionHandle, Vec<SymbolHandle>), arena::BuildIndexHasher>,
 }
 
 impl<'program, 'query> LargeFreeInputMentions<'program, 'query> {
@@ -288,8 +295,8 @@ impl<'program, 'query> LargeFreeInputMentions<'program, 'query> {
             mentioned: false,
             scopes: Vec::new(),
             pending_binders: Vec::new(),
-            types: std::collections::HashSet::new(),
-            expressions: std::collections::HashSet::new(),
+            types: std::collections::HashSet::default(),
+            expressions: std::collections::HashSet::default(),
         }
     }
     fn context(&self) -> Vec<SymbolHandle> {

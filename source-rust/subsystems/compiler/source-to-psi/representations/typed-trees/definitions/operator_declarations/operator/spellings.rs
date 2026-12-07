@@ -178,8 +178,7 @@ struct CachedVisibleRow {
 /// so repeated operator sites avoid rescanning imports, visibility, and incompatible signatures.
 #[derive(Default)]
 pub struct VisibleOperatorIndex {
-    rows:
-        std::collections::HashMap<(source_text::SourceId, OperatorSpelling), Vec<CachedVisibleRow>>,
+    rows: arena::HandleKeyMap<(source_text::SourceId, OperatorSpelling), Vec<CachedVisibleRow>>,
     boundary_operator_mask: Option<u32>,
 }
 
