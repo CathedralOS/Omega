@@ -36,7 +36,7 @@ Tested in `source/mark3/pass4_emit/elf64_test.omg`.
 */
 
 use {compiler_foundation}/arena_slab.omg as slab;
-use emit.omg as emit;
+use pipeline/03_emit/00_machine-program-to-verified-image/emit.omg as emit;
 use pipeline/03_emit/00_machine-program-to-verified-image/unwind_debug.omg as ud;
 
 public const ELF64_MAX_IMAGE: u64 = 65792;

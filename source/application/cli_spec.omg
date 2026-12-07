@@ -33,7 +33,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use {compiler_source_to_psi}/index.omg as index;
 use {compiler_source_to_psi}/psi_opt.omg as popt;
-use {compiler_psi_to_native}/obj_verify.omg as ov;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/obj_verify.omg as ov;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {omega_package_manager}/package_key.omg as pkey;
 use {omega_package_manager}/review.omg as rev;

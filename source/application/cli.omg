@@ -37,7 +37,7 @@ use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/psi_opt.omg as popt;
 use {compiler_source_to_psi}/driver/driver.omg as driver;
 use {omega_interpreter}/psi_wire.omg as psi;
-use {compiler_psi_to_native}/emit.omg as emit;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/emit.omg as emit;
 use {compiler_psi_to_native}/driver/driver.omg as native;
 use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as fshost;

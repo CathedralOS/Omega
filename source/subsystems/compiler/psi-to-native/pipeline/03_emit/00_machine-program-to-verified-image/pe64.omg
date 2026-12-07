@@ -41,7 +41,7 @@ Windows x86-64.
 */
 
 use {compiler_foundation}/arena_slab.omg as slab;
-use emit.omg as emit;
+use pipeline/03_emit/00_machine-program-to-verified-image/emit.omg as emit;
 use pipeline/03_emit/00_machine-program-to-verified-image/unwind_debug.omg as ud;
 
 public const PE64_IMAGE_SIZE: u64 = 66560;

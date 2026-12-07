@@ -28,8 +28,8 @@ use {compiler_source_to_psi}/representations/mono.omg as mono;
 use {compiler_source_to_psi}/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {omega_interpreter}/psi_wire.omg as psi;
-use {compiler_psi_to_native}/emit.omg as emit;
-use {compiler_psi_to_native}/emit_arm64.omg as a64;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/emit_arm64.omg as a64;
 
 // --- Compact byte-pattern helpers for native barrier/claim verification ---
 

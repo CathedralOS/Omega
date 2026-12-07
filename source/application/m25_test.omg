@@ -9,11 +9,11 @@ use {compiler_source_to_psi}/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/psi_opt.omg as popt;
 use {omega_interpreter}/psi_wire.omg as psi;
-use {compiler_psi_to_native}/emit.omg as emit;
-use {compiler_psi_to_native}/pe64.omg as pe64;
-use {compiler_psi_to_native}/elf64.omg as elf64;
-use {compiler_psi_to_native}/macho64_arm64.omg as macho;
-use {compiler_psi_to_native}/obj_verify.omg as ov;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/pe64.omg as pe64;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/elf64.omg as elf64;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/macho64_arm64.omg as macho;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/obj_verify.omg as ov;
 use cli.omg as cli;
 use diagnostics.omg as diag;
 

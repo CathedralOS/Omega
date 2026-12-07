@@ -19,9 +19,9 @@ use {compiler_source_to_psi}/index.omg as index;
 use {compiler_source_to_psi}/representations/mono.omg as mono;
 use {compiler_source_to_psi}/lower.omg as lower;
 use {compiler_source_to_psi}/check.omg as chk;
-use {compiler_psi_to_native}/emit.omg as emit;
-use {compiler_psi_to_native}/pe64.omg as pe64;
-use {compiler_psi_to_native}/elf64.omg as elf64;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/pe64.omg as pe64;
+use {compiler_psi_to_native}/pipeline/03_emit/00_machine-program-to-verified-image/elf64.omg as elf64;
 
 machine is_main_name(src: @[u8], s: u64, l: u64) -> bool terminates? {
     let want: [u8; 4] = "main";
