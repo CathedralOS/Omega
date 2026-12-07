@@ -467,6 +467,7 @@ fn recover_over_unsealed(
         });
         let split = admissible_split_indexed(
             domain.as_ref(),
+            RewriteScope::InterferingDomains,
             roster,
             &selected,
             environment,
@@ -497,6 +498,7 @@ fn recover_over_unsealed(
         let remat = if split.is_none() && before_use.is_none() {
             admissible_rematerialization_indexed(
                 domain.as_ref(),
+                RewriteScope::InterferingDomains,
                 roster,
                 &selected,
                 environment,

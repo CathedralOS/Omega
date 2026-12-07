@@ -546,16 +546,16 @@ fn referenced_compaction(
     Some((kept_assumptions, kept_axioms))
 }
 
-/// Prune unreferenced ambient assumptions and graph axioms before passing a
-/// certificate to the proof kernel, remapping the proof's indices to match.
-fn compact_for_verification(hypotheses: &mut Hypotheses, certificate: &mut CertificateEnvelope) {
-    let old_ambient = hypotheses.assumptions.len();
-    let old_graph_axioms = hypotheses.axioms.len();
-    let Some((kept_assumptions, kept_axioms)) =
-        referenced_compaction(old_ambient, old_graph_axioms, &certificate.proof)
-    else {
-        return;
-    };
+/// Keep the premises cited by this certificate and renumber their references.
+pub(super) fn compact_premises(
+    certificate: &mut CertificateEnvelope,
+    assumptions: &mut Vec<Proposition>,
+    axioms: &mut Vec<Proposition>,
+) -> Option<(Vec<usize>, Vec<usize>)> {
+    let old_ambient = assumptions.len();
+    let old_graph_axioms = axioms.len();
+    let (kept_assumptions, kept_axioms) =
+        referenced_compaction(old_ambient, old_graph_axioms, &certificate.proof)?;
     let mut remapped = RemappedProofNodes::default();
     remap_proof_indices(
         &mut certificate.proof,
@@ -565,10 +565,20 @@ fn compact_for_verification(hypotheses: &mut Hypotheses, certificate: &mut Certi
         &kept_axioms,
         &mut remapped,
     );
-    retain_sorted_indices(&mut hypotheses.assumption_rows, &kept_assumptions);
-    retain_sorted_indices(&mut hypotheses.assumptions, &kept_assumptions);
-    retain_sorted_indices(&mut hypotheses.axiom_rows, &kept_axioms);
-    retain_sorted_indices(&mut hypotheses.axioms, &kept_axioms);
+    retain_sorted_indices(assumptions, &kept_assumptions);
+    retain_sorted_indices(axioms, &kept_axioms);
+    Some((kept_assumptions, kept_axioms))
+}
+
+fn compact_for_verification(hypotheses: &mut Hypotheses, certificate: &mut CertificateEnvelope) {
+    if let Some((assumptions, axioms)) = compact_premises(
+        certificate,
+        &mut hypotheses.assumptions,
+        &mut hypotheses.axioms,
+    ) {
+        retain_sorted_indices(&mut hypotheses.assumption_rows, &assumptions);
+        retain_sorted_indices(&mut hypotheses.axiom_rows, &axioms);
+    }
 }
 
 /// Keep the actual program-point dependencies beside the kernel's accepted

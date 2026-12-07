@@ -173,23 +173,39 @@ pub(crate) fn recover_single_function(
     availability: &ValidatedAllocatorAvailability,
     budget: OptimizationWorkBudget,
 ) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
-    let mut performed_spill = false;
-    match recover_single_function_pass(
-        func_idx,
-        initial_program.clone(),
-        initial_facts.clone(),
-        initial_failure.clone(),
-        pending_pressure.clone(),
-        environment,
-        availability,
-        budget,
-        true,
-        &mut performed_spill,
-    ) {
-        Ok(recovered) => Ok(recovered),
-        Err(RuntimeSpillAllocationError::Homes(
-            crate::allocation::RegisterHomeError::NoCompatibleHome { .. },
-        )) if performed_spill => {
+    let try_shared = |scope| {
+        let mut spilled = false;
+        let result = recover_single_function_pass(
+            func_idx,
+            initial_program.clone(),
+            initial_facts.clone(),
+            initial_failure.clone(),
+            pending_pressure.clone(),
+            environment,
+            availability,
+            budget,
+            scope,
+            true,
+            &mut spilled,
+        );
+        (result, spilled)
+    };
+    // Rewriting neighbors of several failed homes can leave every original
+    // failure in place. Try splitting or rematerializing their members first.
+    // If that attempt fails, the full search starts from the original facts.
+    if !pending_pressure.is_empty()
+        && let (Ok(recovered), _) = try_shared(RewriteScope::FailedDomain)
+    {
+        return Ok(recovered);
+    }
+    match try_shared(RewriteScope::InterferingDomains) {
+        (Ok(recovered), _) => Ok(recovered),
+        (
+            Err(RuntimeSpillAllocationError::Homes(
+                crate::allocation::RegisterHomeError::NoCompatibleHome { .. },
+            )),
+            true,
+        ) => {
             let mut retry_spilled = false;
             recover_single_function_pass(
                 func_idx,
@@ -200,11 +216,12 @@ pub(crate) fn recover_single_function(
                 environment,
                 availability,
                 budget,
+                RewriteScope::InterferingDomains,
                 false,
                 &mut retry_spilled,
             )
         }
-        Err(error) => Err(error),
+        (Err(error), _) => Err(error),
     }
 }
 
@@ -242,6 +259,7 @@ fn recover_single_function_pass(
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     availability: &ValidatedAllocatorAvailability,
     budget: OptimizationWorkBudget,
+    scope: RewriteScope,
     allow_shared: bool,
     performed_spill: &mut bool,
 ) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
@@ -353,6 +371,7 @@ fn recover_single_function_pass(
         });
         let split = admissible_split_indexed(
             domain.as_ref(),
+            scope,
             roster,
             &selected,
             environment,
@@ -383,6 +402,7 @@ fn recover_single_function_pass(
         let remat = if split.is_none() && before_use.is_none() {
             admissible_rematerialization_indexed(
                 domain.as_ref(),
+                scope,
                 roster,
                 &selected,
                 environment,

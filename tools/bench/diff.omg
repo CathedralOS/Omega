@@ -942,8 +942,8 @@ terminates? {
         let br2: u64 = |text|::scaled_tenths(b16, b4);
         let cr1: u64 = |text|::scaled_tenths(c4, c1);
         let cr2: u64 = |text|::scaled_tenths(c16, c4);
-        let reg1: bool = cr1 > 50 || (br1 > 0 && br1 <= 1000000 && cr1 <= 1000000 && (cr1 * 4) > (br1 * 5));
-        let reg2: bool = cr2 > 50 || (br2 > 0 && br2 <= 1000000 && cr2 <= 1000000 && (cr2 * 4) > (br2 * 5));
+        let reg1: bool = |report|::exceeds_fivefold(c4, c1) || (br1 > 0 && br1 <= 1000000 && cr1 <= 1000000 && (cr1 * 4) > (br1 * 5));
+        let reg2: bool = |report|::exceeds_fivefold(c16, c4) || (br2 > 0 && br2 <= 1000000 && cr2 <= 1000000 && (cr2 * 4) > (br2 * 5));
 
         |text|::buf_clear(buf);
         |text|::buf_push_bytes(buf, "[diff-scaling] ");
