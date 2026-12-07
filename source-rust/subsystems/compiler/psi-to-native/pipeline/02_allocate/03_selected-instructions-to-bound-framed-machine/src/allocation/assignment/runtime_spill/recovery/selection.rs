@@ -671,8 +671,9 @@ pub(super) fn candidate_position<Priority: Ord + Copy>(
 
 const REMAT_UNCACHED: u8 = 0;
 const REMAT_NONE: u8 = 1;
-const REMAT_IMMEDIATE: u8 = 2;
-const REMAT_FRAME_ADDRESS: u8 = 3;
+const REMAT_CHEAP_IMMEDIATE: u8 = 2;
+const REMAT_IMMEDIATE: u8 = 3;
+const REMAT_FRAME_ADDRESS: u8 = 4;
 
 pub(super) struct FunctionRoster {
     function: usize,
@@ -736,6 +737,10 @@ impl FunctionRoster {
                 roster.mark_split_inadmissible_raw(reg);
             }
             match rematerializable_kind(body, reg) {
+                Some(RematerializableKind::CheapImmediate) => {
+                    roster.remat_kind_by_reg[reg.0 as usize] = REMAT_CHEAP_IMMEDIATE;
+                    remat_count += 1;
+                }
                 Some(RematerializableKind::Immediate) => {
                     roster.remat_kind_by_reg[reg.0 as usize] = REMAT_IMMEDIATE;
                     remat_count += 1;
@@ -853,6 +858,7 @@ impl FunctionRoster {
             && tag != REMAT_UNCACHED
         {
             return match tag {
+                REMAT_CHEAP_IMMEDIATE => Some(RematerializableKind::CheapImmediate),
                 REMAT_IMMEDIATE => Some(RematerializableKind::Immediate),
                 REMAT_FRAME_ADDRESS => Some(RematerializableKind::FrameAddress),
                 _ => None,
@@ -863,6 +869,7 @@ impl FunctionRoster {
             self.remat_kind_by_reg.resize(idx + 1, REMAT_UNCACHED);
         }
         self.remat_kind_by_reg[idx] = match kind {
+            Some(RematerializableKind::CheapImmediate) => REMAT_CHEAP_IMMEDIATE,
             Some(RematerializableKind::Immediate) => REMAT_IMMEDIATE,
             Some(RematerializableKind::FrameAddress) => REMAT_FRAME_ADDRESS,
             None => REMAT_NONE,
@@ -911,6 +918,12 @@ impl FunctionRoster {
                     self.remat_kind_by_reg.resize(reg_idx + 1, REMAT_UNCACHED);
                 }
                 match rematerializable_kind(body, reg) {
+                    Some(RematerializableKind::CheapImmediate) => {
+                        self.remat_kind_by_reg[reg_idx] = REMAT_CHEAP_IMMEDIATE;
+                        if let Some(count) = &mut self.remaining_remat_candidates {
+                            *count += 1;
+                        }
+                    }
                     Some(RematerializableKind::Immediate) => {
                         self.remat_kind_by_reg[reg_idx] = REMAT_IMMEDIATE;
                         if let Some(count) = &mut self.remaining_remat_candidates {
@@ -1141,11 +1154,15 @@ pub(super) fn admissible_rematerialization_indexed(
     )>,
     RuntimeSpillAllocationError,
 > {
-    // Only pre-empt spills for cheap, low-use rematerializations: an immediate
-    // used at most 3 times (`occurrences <= 4`) or a frame address used at most
-    // 2 times (`occurrences <= 3`). High-use struct frame pointers (e.g. a
-    // 48-byte aggregate copied word-by-word 12 times) stay in the spill roster
-    // and are only rematerialized if normal cost ranking selects them.
+    // Pre-empt spills for cheap rematerializations before spilling real live
+    // values to stack slots: a single-instruction immediate (`movz`/`movn`,
+    // such as `0`, `1`, `1 << 26`, `1 << 30`, `-1`) used up to 15 times
+    // (`occurrences <= 16`), a multi-instruction 64-bit immediate used at most
+    // 3 times (`occurrences <= 4`), or a frame address used at most 2 times
+    // (`occurrences <= 3`). High-use struct frame pointers (e.g. a 48-byte
+    // aggregate copied word-by-word 12 times) stay in the spill roster and are
+    // only rematerialized if normal cost ranking selects them.
+    const MAX_PREEMPTIVE_CHEAP_IMM_OCCURRENCES: u32 = 16;
     const MAX_PREEMPTIVE_IMM_OCCURRENCES: u32 = 4;
     const MAX_PREEMPTIVE_FRAME_ADDR_OCCURRENCES: u32 = 3;
 
@@ -1161,7 +1178,7 @@ pub(super) fn admissible_rematerialization_indexed(
     let mut ordered: Vec<(
         (
             std::cmp::Reverse<usize>,
-            bool,
+            u8,
             u64,
             u32,
             std::cmp::Reverse<u64>,
@@ -1183,6 +1200,7 @@ pub(super) fn admissible_rematerialization_indexed(
         };
         let occs = domain.occurrence_count_of(reg);
         let max_occs = match kind {
+            RematerializableKind::CheapImmediate => MAX_PREEMPTIVE_CHEAP_IMM_OCCURRENCES,
             RematerializableKind::Immediate => MAX_PREEMPTIVE_IMM_OCCURRENCES,
             RematerializableKind::FrameAddress => MAX_PREEMPTIVE_FRAME_ADDR_OCCURRENCES,
         };
@@ -1192,7 +1210,7 @@ pub(super) fn admissible_rematerialization_indexed(
         ordered.push((
             (
                 std::cmp::Reverse(direct_relief),
-                kind == RematerializableKind::FrameAddress,
+                kind.rank(),
                 domain.loop_uses_of(reg),
                 occs,
                 std::cmp::Reverse(domain.live_points_of(reg)),
@@ -1225,8 +1243,38 @@ pub(super) fn admissible_rematerialization_indexed(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RematerializableKind {
+    CheapImmediate,
     Immediate,
     FrameAddress,
+}
+
+impl RematerializableKind {
+    #[inline]
+    fn rank(self) -> u8 {
+        match self {
+            Self::CheapImmediate => 0,
+            Self::Immediate => 1,
+            Self::FrameAddress => 2,
+        }
+    }
+}
+
+/// Returns whether `value` materializes in a single `movz`/`movn` instruction
+/// (at most one non-zero or non-`0xFFFF` 16-bit halfword).
+#[inline]
+fn is_single_halfword_immediate(value: u64) -> bool {
+    let mut non_zero = 0u8;
+    let mut non_ones = 0u8;
+    for shift in [0u32, 16, 32, 48] {
+        let half = ((value >> shift) & 0xFFFF) as u16;
+        if half != 0 {
+            non_zero += 1;
+        }
+        if half != 0xFFFF {
+            non_ones += 1;
+        }
+    }
+    non_zero <= 1 || non_ones <= 1
 }
 
 fn rematerializable_kind(
@@ -1253,8 +1301,16 @@ fn rematerializable_kind(
         .instruction_index_in_block(block_index, definition)?;
     let defined = body.blocks[block_index].instructions.get(inst_index)?;
     match defined.kind {
-        selected_instructions::SelectedInstructionKind::MaterializeI64 { .. } => {
-            Some(RematerializableKind::Immediate)
+        selected_instructions::SelectedInstructionKind::MaterializeI64 { value } => {
+            let bits = match value {
+                semantic_vocabulary::IntegerValue::Signed(v) => v as i64 as u64,
+                semantic_vocabulary::IntegerValue::Unsigned(v) => v as u64,
+            };
+            if is_single_halfword_immediate(bits) {
+                Some(RematerializableKind::CheapImmediate)
+            } else {
+                Some(RematerializableKind::Immediate)
+            }
         }
         selected_instructions::SelectedInstructionKind::FrameAddress {
             slot: selected_instructions::FrameStorageSlotId::Local(slot),
@@ -1267,5 +1323,22 @@ fn rematerializable_kind(
             Some(RematerializableKind::FrameAddress)
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_single_halfword_immediate;
+
+    #[test]
+    fn single_halfword_immediates_match_single_insn_constants() {
+        assert!(is_single_halfword_immediate(0));
+        assert!(is_single_halfword_immediate(1));
+        assert!(is_single_halfword_immediate(1u64 << 26));
+        assert!(is_single_halfword_immediate(1u64 << 30));
+        assert!(is_single_halfword_immediate(u64::MAX));
+        assert!(is_single_halfword_immediate(!(0x1234u64 << 16)));
+        assert!(!is_single_halfword_immediate(0x0001_0001));
+        assert!(!is_single_halfword_immediate(0x1234_5678_9ABC_DEF0));
     }
 }
