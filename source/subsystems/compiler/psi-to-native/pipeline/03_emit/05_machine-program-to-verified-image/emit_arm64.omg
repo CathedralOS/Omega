@@ -1076,6 +1076,145 @@ machine emit_self_tail_loop_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, p
     }
 }
 
+// Check whether `OP_CALL` at `idx` followed by `OP_RETURN` at `idx + 1` can be lowered
+// as a direct sibling tail call (`b target`, Rust #10034 / x86-64 `emit_tail_call_plan` parity).
+// Fail-closed: rejects sret/aggregate/SIMD returns, >8 args, address-taken caller stack
+// locals (which would dangle after frame teardown), local borrows, and erased/non-scalar args.
+machine is_sibling_tail_a64(
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    plan: @|ra|::RegAllocPlan,
+    idx: u64,
+    end_i: u64
+) -> bool terminates? {
+    transition idx < 1023 && idx + 1 < end_i {
+        true -> chk_pair(prog, ir, plan, idx),
+        _ -> false
+    }
+    machine chk_pair(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, idx: u64) -> bool
+    requires idx < 1023 terminates? {
+        let ins: |fir|::Inst = ir.insts[idx];
+        let nxt: |fir|::Inst = ir.insts[idx + 1];
+        let nxt_er: bool = (ir.inst_flags[idx + 1] & |fir|::INST_ERASED) != 0;
+        let ret_match: bool = (ins.dst > 0 && nxt.arg0 == ins.dst)
+            || (ins.dst == 0 && nxt.arg0 == 0
+                && (ir.ret_type == |fir|::TY_UNIT || ir.ret_type == |fir|::TY_NONE)
+                && (ins.type_id == |fir|::TY_UNIT || ins.type_id == |fir|::TY_NONE));
+        let scalar_ret: bool = plan.plan_sret == 0
+            && !|fir|::is_data_type(ins.type_id) && ins.type_id != |fir|::TY_ARRAY && !|fir|::is_simd_type(ins.type_id)
+            && !|fir|::is_data_type(ir.ret_type) && ir.ret_type != |fir|::TY_ARRAY && !|fir|::is_simd_type(ir.ret_type);
+        let ok_hdr: bool = !nxt_er
+            && ins.op == |fir|::OP_CALL
+            && nxt.op == |fir|::OP_RETURN
+            && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg0 != ir.decl_id
+            && ret_match
+            && scalar_ret
+            && ins.imm <= 8 && ins.arg1 <= 512 && ins.arg1 + ins.imm <= 512
+            && !has_addr_taken_place(ir, plan, 1);
+        transition ok_hdr {
+            true -> chk_args(prog, ir, ins.arg1, ins.imm, 0),
+            _ -> false
+        }
+    }
+    machine has_addr_taken_place(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pid: u64) -> bool terminates? {
+        transition pid <= ir.place_count && pid < 128 {
+            true -> step_at(ir, plan, pid),
+            _ -> false
+        }
+    }
+    machine step_at(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pid: u64) -> bool
+    requires pid < 128 terminates? {
+        transition (plan.place_flags[pid] & |ra|::PF_ADDR_TAKEN) != 0 {
+            true -> true,
+            _ -> has_addr_taken_place(ir, plan, pid + 1)
+        }
+    }
+    machine chk_args(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, first: u64, cnt: u64, k: u64) -> bool
+    requires first <= 512, cnt <= 8, first + cnt <= 512 terminates? {
+        transition k < cnt {
+            true -> step_arg(prog, ir, first, cnt, k),
+            _ -> true
+        }
+    }
+    machine step_arg(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, first: u64, cnt: u64, k: u64) -> bool
+    requires first <= 512, cnt <= 8, first + cnt <= 512, k < cnt terminates? {
+        let vid: u64 = ir.call_args[first + k];
+        transition vid > 0 && vid < 1024 {
+            true -> chk_val(prog, ir, first, cnt, k, vid),
+            _ -> false
+        }
+    }
+    machine chk_val(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, first: u64, cnt: u64, k: u64, vid: u64) -> bool
+    requires first <= 512, cnt <= 8, first + cnt <= 512, k < cnt, vid < 1024 terminates? {
+        let ty: u16 = ir.vals[vid].type_id;
+        let di: u64 = ir.vals[vid].def_inst;
+        let is_local_borrow: bool = di > 0 && di < 1024 && (ir.insts[di].op == |fir|::OP_BORROW || ir.insts[di].op == |fir|::OP_BORROW_FIELD);
+        let ok_v: bool = !is_local_borrow
+            && !|fir|::is_erased_type(prog, ty)
+            && !|fir|::is_data_type(ty)
+            && !|fir|::is_qual_type(ty)
+            && !|fir|::is_simd_type(ty)
+            && ty != |fir|::TY_ARRAY
+            && ty != |fir|::TY_SLICE;
+        transition ok_v {
+            true -> chk_args(prog, ir, first, cnt, k + 1),
+            _ -> false
+        }
+    }
+}
+
+// Lower direct AArch64 sibling tail call: parallel-copy outgoing register args into x0..x7
+// while the caller frame is still live, restore callee-saved GPRs + d8..d15 and tear down
+// the frame (preserving x0..x7), then emit a single 4-byte `b target` (FIXUP_A64_BL26).
+machine emit_tail_call_a64(
+    ir: @|fir|::FlatIR,
+    plan: @|ra|::RegAllocPlan,
+    pc: u64,
+    cs_base: u64,
+    ins: |fir|::Inst,
+    out: @mutable |emit|::OutputBuffer
+) -> bool terminates? {
+    mutable apc: A64ParCopy;
+    apc.count = 0;
+    let ok_c: bool = collect_ta(ir, plan, pc, ins.arg1, ins.imm, 0, @mutable apc);
+    let ok_args: bool = ok_c && emit_parallel_copy_gpr_a64(@mutable apc, out);
+    let ok_td: bool = ok_args && match plan.is_leaf_frameless != 0 {
+        true -> true,
+        _ -> (emit_callee_saved_a64(plan, cs_base, true, out)
+            && emit_word(out, enc_add_imm(REG_SP, REG_FP, 0))
+            && emit_word(out, enc_ldp_fp_lr_post()))
+    };
+    let p_b: u64 = out.len;
+    ok_td && push_a64_fixup(out, FIXUP_A64_BL26, p_b, ins.arg0) && emit_word(out, enc_b(0))
+
+    machine collect_ta(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, first: u64, cnt: u64, k: u64, apc: @mutable A64ParCopy) -> bool terminates? {
+        transition first < 512 && k < cnt && k < 8 && k < 512 - first {
+            true -> step_ta(ir, plan, pc, first, cnt, k, apc),
+            _ -> true
+        }
+    }
+    machine step_ta(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, first: u64, cnt: u64, k: u64, apc: @mutable A64ParCopy) -> bool
+    requires first < 512, k < 8, k < 512 - first terminates? {
+        let vid: u64 = ir.call_args[first + k];
+        let vr: u8 = |ra|::get_val_reg(plan, vid);
+        let is_fp: bool = vid > 0 && vid < 1024 && |ra|::is_scalar_float_type(ir.vals[vid].type_id);
+        let c: u64 = apc.count;
+        transition c < 8 {
+            true -> wr_ta(ir, plan, pc, first, cnt, k, vid, vr, is_fp, c, apc),
+            _ -> false
+        }
+    }
+    machine wr_ta(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, first: u64, cnt: u64, k: u64, vid: u64, vr: u8, is_fp: bool, c: u64, apc: @mutable A64ParCopy) -> bool
+    requires k < 8, c < 8 terminates? {
+        apc.dst[c] = k as u8;
+        apc.src_kind[c] = match vr != |ra|::REG_NONE { true -> match is_fp { true -> 3, _ -> 0 }, _ -> match |ra|::is_const_imm(plan, vid) { true -> 2, _ -> 1 } };
+        apc.src_reg[c] = vr;
+        apc.src_val[c] = match vr != |ra|::REG_NONE { true -> 0, _ -> match |ra|::is_const_imm(plan, vid) { true -> |ra|::val_const_bits(ir, plan, vid), _ -> (val_off(pc, vid) as u64) } };
+        apc.count = c + 1;
+        collect_ta(ir, plan, pc, first, cnt, k + 1, apc)
+    }
+}
+
 // --- Per-instruction AArch64 lowering (register-aware + peephole!) ---
 
 machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cur_blk: u64, cs_base: u64, abi: u8, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
@@ -2813,14 +2952,18 @@ public machine emit_arm64_with_ready_plan(
     requires idx < 1024 terminates? {
         let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
         let is_st: bool = !erased && |ra|::is_self_tail_at(prog, ir, idx, end_i, |ra|::ARCH_A64, false);
+        let is_sib: bool = !erased && !is_st && is_sibling_tail_a64(prog, ir, plan, idx, end_i);
         let ok: bool = match erased {
             true -> true,
             _ -> match is_st {
                 true -> emit_self_tail_loop_a64(ir, plan, ir.place_count, ir.insts[idx], out),
-                _ -> emit_a64_inst(prog, ir, plan, bi, cs_base, abi, ir.insts[idx], out)
+                _ -> match is_sib {
+                    true -> emit_tail_call_a64(ir, plan, ir.place_count, cs_base, ir.insts[idx], out),
+                    _ -> emit_a64_inst(prog, ir, plan, bi, cs_base, abi, ir.insts[idx], out)
+                }
             }
         };
-        let step_n: u64 = match is_st { true -> 2, _ -> 1 };
+        let step_n: u64 = match is_st || is_sib { true -> 2, _ -> 1 };
         transition ok {
             true -> walk_insts(prog, ir, plan, cs_base, abi, bi, idx + step_n, end_i, out),
             _ -> false
