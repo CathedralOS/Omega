@@ -470,7 +470,7 @@ impl Program<'_> {
             value,
             definitions,
         )? {
-            if actual.scalar() != Some(width_scalar) {
+            if actual != crate::body::ValueType::plain(width_scalar) {
                 return Err(crate::reject(
                     machine,
                     origin,
@@ -530,7 +530,7 @@ impl Program<'_> {
                 ClauseUse::Scalar(Some(width_scalar)),
             )?
             .scalar(machine)?;
-        if actual.scalar() != Some(width_scalar) {
+        if actual != crate::body::ValueType::plain(width_scalar) {
             return Err(crate::reject(
                 machine,
                 origin,
