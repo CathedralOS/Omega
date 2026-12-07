@@ -29,12 +29,24 @@ impl<'a> Replay<'a> {
         let mut unknown_projected_roots = Vec::new();
 
         for row in &machine.places {
-            let inventory =
-                self.slot_kind
-                    .entry_inventory_indexed(&self.type_index, machine, row.place)?;
+            let template = self.slot_kind.entry_inventory_template_indexed(
+                &self.type_index,
+                machine,
+                row.place,
+            )?;
             let mut whole = Arc::clone(&none);
+            let projected_capacity = template
+                .slots
+                .iter()
+                .filter(|path| !path.is_empty())
+                .count()
+                + template
+                    .unknown_contents
+                    .iter()
+                    .filter(|(path, _)| !path.is_empty())
+                    .count();
             let mut projected: Vec<(DescriptorLocation, Arc<Value>)> =
-                Vec::with_capacity(inventory.slots.len() + inventory.unknown_contents.len());
+                Vec::with_capacity(projected_capacity);
             let mut has_unknown_projected = false;
 
             let is_initialized_parameter = match row.definition {
@@ -73,10 +85,13 @@ impl<'a> Replay<'a> {
                 // Non-qualifying unknown contents remain unknown; push them
                 // before known slots/contents so last-write-wins matches the
                 // sequential initialization order if any path overlaps.
-                for contents in inventory.unknown_contents {
+                for (path, kind) in &template.unknown_contents {
                     let is_known = access != StructuralAccess::WriteOnlyBorrow
-                        && contents.kind == UnknownContentsKind::Value;
-                    let location = contents.location;
+                        && *kind == UnknownContentsKind::Value;
+                    let location = DescriptorLocation {
+                        root: row.place,
+                        path: path.clone(),
+                    };
                     if !is_known {
                         if alias_probe.may_redirect(&location) {
                             indirect.push(location.clone());
@@ -101,8 +116,12 @@ impl<'a> Replay<'a> {
                         }
                     }
                 }
-                for slot in inventory.slots {
-                    if !slot.path.is_empty() {
+                for path in &template.slots {
+                    if !path.is_empty() {
+                        let slot = DescriptorLocation {
+                            root: row.place,
+                            path: path.clone(),
+                        };
                         if alias_probe.may_redirect(&slot) {
                             indirect.push(slot.clone());
                         }
@@ -112,19 +131,23 @@ impl<'a> Replay<'a> {
                     }
                 }
             } else {
-                for slot in inventory.slots.into_iter().chain(
-                    inventory
-                        .unknown_contents
-                        .into_iter()
-                        .map(|unknown| unknown.location),
-                ) {
+                for path in template
+                    .slots
+                    .iter()
+                    .chain(template.unknown_contents.iter().map(|(path, _)| path))
+                {
+                    if path.is_empty() {
+                        continue;
+                    }
+                    let slot = DescriptorLocation {
+                        root: row.place,
+                        path: path.clone(),
+                    };
                     if alias_probe.may_redirect(&slot) {
                         indirect.push(slot.clone());
                     }
-                    if !slot.path.is_empty() {
-                        has_unknown_projected = true;
-                        projected.push((slot, Arc::clone(&none)));
-                    }
+                    has_unknown_projected = true;
+                    projected.push((slot, Arc::clone(&none)));
                 }
             }
 

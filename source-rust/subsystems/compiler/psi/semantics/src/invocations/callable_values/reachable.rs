@@ -177,7 +177,8 @@ impl ReachedSolver<'_, '_> {
         let compute_indices = || -> CallableValueResult<Vec<usize>> {
             let mut indices = Vec::new();
             let mut incoming = None;
-            let mut known_reaches_entry = std::collections::HashSet::new();
+            let mut known_reaches_entry =
+                std::collections::HashSet::<_, arena::BuildIndexHasher>::default();
             for (occ_idx, occurrence) in body.invocations.iter().enumerate() {
                 let position = occurrence.position;
                 if !flow.flow.contains_key(&position) {

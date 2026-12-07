@@ -80,7 +80,7 @@ fn trace_local<S: PartialEq>(
     mut returned: impl FnMut(&AddressCall<S>) -> returned_addresses::ReturnedActuals<S>,
 ) -> NativeAddressOrigin<S> {
     let mut work = vec![value];
-    let mut visited = std::collections::HashSet::new();
+    let mut visited = std::collections::HashSet::<_, arena::BuildIndexHasher>::default();
     let mut parameters = Vec::new();
     let mut observations = Vec::new();
     let mut sources = Vec::new();
@@ -149,7 +149,7 @@ fn trace_local<S: PartialEq>(
             }
         }
     }
-    let mut independent = std::collections::HashSet::new();
+    let mut independent = std::collections::HashSet::<_, arena::BuildIndexHasher>::default();
     dependents.sort_unstable();
     while let Some(operand) = opaque.pop() {
         if !independent.insert(operand) {

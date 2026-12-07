@@ -394,8 +394,8 @@ impl<'a> DescriptorAnalysis<'a> {
             .get(&source)
             .ok_or("borrowed argument source has no declared type")?;
         let (prefix, projection, _) =
-            crate::descriptors::descriptor_results::terminal_flow::captured_storage_source(
-                self.replay.types,
+            crate::descriptors::descriptor_results::terminal_flow::captured_storage_source_indexed(
+                &self.replay.type_index,
                 source,
                 path,
                 root,

@@ -35,7 +35,6 @@ pub(super) fn index(raw: u64) -> Result<usize, Error> {
 /// its authored name is dead invalidates a still-live reference.
 pub(super) fn reference_backing_uses(
     machine: &TerminalMachine,
-    types: &[StructuralTypeDeclaration],
     graph: &crate::descriptor_results::DescriptorMachine,
     references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
     candidates: Option<&crate::reference_ends::Candidates>,
@@ -68,8 +67,8 @@ pub(super) fn reference_backing_uses(
                 let lender = machine
                     .structural_place_type(source.place)
                     .and_then(|ty| {
-                        crate::descriptor_results::terminal_flow::captured_storage_source(
-                            types,
+                        crate::descriptor_results::terminal_flow::captured_storage_source_indexed(
+                            references.type_index(),
                             source.place,
                             &source.path,
                             ty,
