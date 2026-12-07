@@ -632,6 +632,100 @@ impl<T: Default> RootedArena<T> {
     }
 }
 
+impl<T> RootedArena<T> {
+    #[inline]
+    fn shares_association_page(&self, other: &Self, page: usize) -> bool {
+        Arc::ptr_eq(&self.associations[page], &other.associations[page])
+    }
+
+    #[inline]
+    fn shares_dummy_or_eq(&self, other: &Self) -> bool
+    where
+        T: Eq,
+    {
+        Arc::ptr_eq(&self.dummy, &other.dummy) || *self.dummy == *other.dummy
+    }
+
+    #[inline]
+    fn batches_prefix_covers(&self, prefix: &Self) -> bool {
+        self.batches.len() >= prefix.batches.len()
+            && self
+                .batches
+                .iter()
+                .zip(&prefix.batches)
+                .all(|(left, right)| Arc::ptr_eq(left, right))
+    }
+
+    /// Compare two rooted arenas whose rows satisfy `Eq`, skipping shared
+    /// association pages and shared record references via pointer identity.
+    pub fn eq_shared(&self, other: &Self) -> bool
+    where
+        T: Eq,
+    {
+        if self.length != other.length
+            || self.fresh_generation != other.fresh_generation
+            || self.free_slots != other.free_slots
+            || !self.shares_dummy_or_eq(other)
+        {
+            return false;
+        }
+        let all_batches_shared =
+            self.batches.len() == other.batches.len() && self.batches_prefix_covers(other);
+        if self.associations.len() == other.associations.len() {
+            for (left_page, right_page) in self.associations.iter().zip(&other.associations) {
+                if all_batches_shared && Arc::ptr_eq(left_page, right_page) {
+                    continue;
+                }
+                let left_storage = left_page.storage_view();
+                let right_storage = right_page.storage_view();
+                if left_storage.items.len() != right_storage.items.len() {
+                    return self.stored_rows().zip(other.stored_rows()).all(
+                        |((left, lg, lo), (right, rg, ro))| {
+                            lg == rg && lo == ro && {
+                                let left_row = self.record(*left);
+                                let right_row = other.record(*right);
+                                std::ptr::eq(left_row, right_row) || left_row == right_row
+                            }
+                        },
+                    );
+                }
+                for slot in 0..left_storage.items.len() {
+                    let lg = left_storage
+                        .slots
+                        .map_or(left_storage.fresh_generation, |slots| {
+                            slots.generations[slot]
+                        });
+                    let rg = right_storage
+                        .slots
+                        .map_or(right_storage.fresh_generation, |slots| {
+                            slots.generations[slot]
+                        });
+                    let lo = left_storage.slots.is_none_or(|slots| slots.occupied[slot]);
+                    let ro = right_storage.slots.is_none_or(|slots| slots.occupied[slot]);
+                    if lg != rg || lo != ro {
+                        return false;
+                    }
+                    let left_row = self.record(left_storage.items[slot]);
+                    let right_row = other.record(right_storage.items[slot]);
+                    if !std::ptr::eq(left_row, right_row) && left_row != right_row {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+        self.stored_rows()
+            .zip(other.stored_rows())
+            .all(|((left, lg, lo), (right, rg, ro))| {
+                lg == rg && lo == ro && {
+                    let left_row = self.record(*left);
+                    let right_row = other.record(*right);
+                    std::ptr::eq(left_row, right_row) || left_row == right_row
+                }
+            })
+    }
+}
+
 impl<T: Clone> RootedArena<T> {
     /// Write one member after validating its complete span and position.
     #[track_caller]

@@ -41,12 +41,14 @@ impl ResolvedAllocationExtension {
         if domains.len() < predecessor.semantic_domains.len() {
             return Err("prepared allocation join truncated retained semantic domains".into());
         }
-        for ordinal in 1..=predecessor.semantic_domains.len() {
-            let identity = semantic_vocabulary::SemanticDomainId(ordinal as u32);
-            if domains.name(identity) != predecessor.semantic_domains.name(identity) {
-                return Err(format!(
-                    "prepared allocation join changed retained semantic domain {ordinal}"
-                ));
+        if !domains.starts_with(&predecessor.semantic_domains) {
+            for ordinal in 1..=predecessor.semantic_domains.len() {
+                let identity = semantic_vocabulary::SemanticDomainId(ordinal as u32);
+                if domains.name(identity) != predecessor.semantic_domains.name(identity) {
+                    return Err(format!(
+                        "prepared allocation join changed retained semantic domain {ordinal}"
+                    ));
+                }
             }
         }
         if !service_rows.starts_with(&predecessor.service_reach_rows) {

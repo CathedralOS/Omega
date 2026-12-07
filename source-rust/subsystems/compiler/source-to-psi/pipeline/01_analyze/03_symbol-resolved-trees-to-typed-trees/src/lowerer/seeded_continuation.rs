@@ -8,7 +8,6 @@ use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::machine::MachineBodyStatus;
 use crate::source_state::TypedTrees;
 use crate::source_symbols::SourceScopedTopLevelBinding;
-use crate::source_tables::SemanticDomainTable;
 use diagnostics::{Diagnostic, TypingRefusalKind};
 use semantic_vocabulary::SemanticDomainId;
 use std::sync::Arc;
@@ -267,7 +266,7 @@ fn lower_seeded_extension(
     if !source
         .authored_declaration_selections()
         .rows()
-        .starts_with(destination_ledger.rows())
+        .starts_with_shared(destination_ledger.rows())
     {
         return Err(SeededContinuationError::AuthoredSelectionPrefixChanged);
     }
@@ -344,7 +343,7 @@ fn lower_body_completion(
     if !source
         .authored_declaration_selections()
         .rows()
-        .starts_with(retained.typed.authored_declaration_selections().rows())
+        .starts_with_shared(retained.typed.authored_declaration_selections().rows())
     {
         return Err(Diagnostic::error(
             "internal compiler error: incremental typing lost the typed selection table prefix",
@@ -439,14 +438,6 @@ fn resolved_normalized_prefix_is_retained(
             let handle =
                 crate::source_resolved::types::TypeReferenceHandle::from_arena_index(ordinal);
             old_types.type_reference(handle) == new_types.type_reference(handle)
-        })
-}
-
-fn domain_table_retains(base: &SemanticDomainTable, candidate: &SemanticDomainTable) -> bool {
-    candidate.len() >= base.len()
-        && (1..=base.len()).all(|ordinal| {
-            let identity = SemanticDomainId(ordinal as u32);
-            candidate.name(identity) == base.name(identity)
         })
 }
 
@@ -634,7 +625,7 @@ fn join_resolved_semantics(
     if !source
         .service_reaches
         .definitions()
-        .starts_with(base.service_reaches.definitions())
+        .starts_with_shared(base.service_reaches.definitions())
         || candidate.service_reaches.definitions().len() != base.service_reaches.definitions().len()
     {
         return Err(Diagnostic::error(
@@ -654,7 +645,7 @@ fn join_resolved_semantics(
         )
         .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
     }
-    if !domain_table_retains(&base.semantic_domains, &source.semantic_domains) {
+    if !source.semantic_domains.starts_with(&base.semantic_domains) {
         return Err(Diagnostic::error(
             "internal compiler error: incremental typing changed existing semantic domains",
         )
@@ -662,14 +653,10 @@ fn join_resolved_semantics(
     }
     if !source
         .external_bindings
-        .identities()
-        .take(base.external_bindings.identities().len())
-        .eq(base.external_bindings.identities())
+        .starts_with(&base.external_bindings)
         || !source
             .external_bindings
-            .identities()
-            .take(candidate.external_bindings.identities().len())
-            .eq(candidate.external_bindings.identities())
+            .starts_with(&candidate.external_bindings)
     {
         return Err(Diagnostic::error(
             "internal compiler error: incremental typing changed existing external-binding IDs",
@@ -698,19 +685,26 @@ fn join_resolved_semantics(
             .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
         }
     }
-    for ordinal in 1..=source.semantic_domains.len() {
-        let identity = SemanticDomainId(ordinal as u32);
-        let Some(name) = source.semantic_domains.name(identity) else {
-            return Err(Diagnostic::error(
-                "internal compiler error: incremental typing lost a domain identity",
-            )
-            .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
-        };
-        if candidate.semantic_domains.intern(name) != identity {
-            return Err(Diagnostic::error(
-                "internal compiler error: incremental typing conflicts with a prepared domain identity",
-            )
-            .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
+    if source
+        .semantic_domains
+        .starts_with(&candidate.semantic_domains)
+    {
+        candidate.semantic_domains = source.semantic_domains.clone();
+    } else {
+        for ordinal in 1..=source.semantic_domains.len() {
+            let identity = SemanticDomainId(ordinal as u32);
+            let Some(name) = source.semantic_domains.name(identity) else {
+                return Err(Diagnostic::error(
+                    "internal compiler error: incremental typing lost a domain identity",
+                )
+                .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
+            };
+            if candidate.semantic_domains.intern(name) != identity {
+                return Err(Diagnostic::error(
+                    "internal compiler error: incremental typing conflicts with a prepared domain identity",
+                )
+                .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
+            }
         }
     }
     candidate.symbols = source.symbols.clone();

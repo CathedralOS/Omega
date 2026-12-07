@@ -8,12 +8,22 @@ use semantic_vocabulary::SemanticDomainId;
 use semantic_vocabulary::ServiceReachId;
 use semantic_vocabulary::ServiceReachRowId;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, Default, Eq, record_storage::Record)]
 pub struct ExternalBindingTable {
     identities: arena::RetainedRows<ExternalBindingIdentity>,
 }
 
+impl PartialEq for ExternalBindingTable {
+    fn eq(&self, other: &Self) -> bool {
+        self.identities.eq_shared(&other.identities)
+    }
+}
+
 impl ExternalBindingTable {
+    pub fn starts_with(&self, retained: &Self) -> bool {
+        self.identities.starts_with_shared(&retained.identities)
+    }
+
     pub fn intern(&mut self, identity: ExternalBindingIdentity) -> ExternalBindingId {
         if let Some(index) = self
             .identities
@@ -40,9 +50,15 @@ impl ExternalBindingTable {
             .map(|(index, identity)| (ExternalBindingId(index as u32 + 1), identity))
     }
 }
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, Eq, record_storage::Record)]
 pub struct SemanticDomainTable {
     names: arena::RetainedRows<String>,
+}
+
+impl PartialEq for SemanticDomainTable {
+    fn eq(&self, other: &Self) -> bool {
+        self.names.eq_shared(&other.names)
+    }
 }
 
 impl Default for SemanticDomainTable {
@@ -65,6 +81,10 @@ impl SemanticDomainTable {
 
     pub fn is_empty(&self) -> bool {
         self.names.is_empty()
+    }
+
+    pub fn starts_with(&self, retained: &Self) -> bool {
+        self.names.starts_with_shared(&retained.names)
     }
 
     pub const WRAPPING: SemanticDomainId = SemanticDomainId(1);
@@ -101,9 +121,15 @@ pub(crate) enum ServiceReachRow {
     AbstractBounded(ServiceReachRowId),
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, Default, Eq, record_storage::Record)]
 pub struct ServiceReachRowTable {
     pub(crate) rows: arena::RetainedRows<ServiceReachRow>,
+}
+
+impl PartialEq for ServiceReachRowTable {
+    fn eq(&self, other: &Self) -> bool {
+        self.rows.eq_shared(&other.rows)
+    }
 }
 
 impl ServiceReachRowTable {
@@ -118,7 +144,7 @@ impl ServiceReachRowTable {
     }
 
     pub fn starts_with(&self, retained: &Self) -> bool {
-        self.rows.starts_with(&retained.rows)
+        self.rows.starts_with_shared(&retained.rows)
     }
 
     pub fn intern(&mut self, mut services: Vec<ServiceReachId>) -> ServiceReachRowId {

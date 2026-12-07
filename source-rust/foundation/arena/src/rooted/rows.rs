@@ -129,6 +129,68 @@ impl<'arena, T> RootRows<'arena, T> {
                 .all(|(row, prefix)| row == prefix)
     }
 
+    /// Compare two logical row views whose rows satisfy `Eq`, skipping shared
+    /// association pages and shared record references via pointer identity.
+    pub fn eq_shared(self, other: Self) -> bool
+    where
+        T: Eq,
+    {
+        self.len() == other.len() && self.starts_with_shared(other)
+    }
+
+    /// Check whether `self` starts with `prefix` for `Eq` rows, skipping shared
+    /// association pages and shared record references via pointer identity.
+    pub fn starts_with_shared(self, prefix: Self) -> bool
+    where
+        T: Eq,
+    {
+        let prefix_len = prefix.len();
+        if prefix_len > self.len() {
+            return false;
+        }
+        if prefix_len == 0 {
+            return true;
+        }
+        if let (
+            RowSource::Retained(left_arena, left_span),
+            RowSource::Retained(right_arena, right_span),
+        ) = (self.source, prefix.source)
+        {
+            let left_start = left_span.start().arena_index() as usize - 1;
+            let right_start = right_span.start().arena_index() as usize - 1;
+            if std::ptr::eq(left_arena, right_arena) && left_start == right_start {
+                return true;
+            }
+            if left_start == right_start
+                && left_arena.batches_prefix_covers(right_arena)
+                && left_arena.shares_dummy_or_eq(right_arena)
+            {
+                let end = left_start + prefix_len;
+                let mut slot = left_start;
+                while slot < end {
+                    let page = slot / super::ASSOCIATIONS_PER_PAGE;
+                    let page_end = ((page + 1) * super::ASSOCIATIONS_PER_PAGE).min(end);
+                    if left_arena.shares_association_page(right_arena, page) {
+                        slot = page_end;
+                        continue;
+                    }
+                    for index in slot..page_end {
+                        let left_row = left_arena.record_at_slot(index);
+                        let right_row = right_arena.record_at_slot(index);
+                        if !std::ptr::eq(left_row, right_row) && left_row != right_row {
+                            return false;
+                        }
+                    }
+                    slot = page_end;
+                }
+                return true;
+            }
+        }
+        self.iter()
+            .zip(prefix.iter())
+            .all(|(row, prefix)| std::ptr::eq(row, prefix) || row == prefix)
+    }
+
     pub fn to_vec(self) -> Vec<T>
     where
         T: Clone,

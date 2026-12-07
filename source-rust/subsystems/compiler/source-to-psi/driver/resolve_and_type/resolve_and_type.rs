@@ -733,8 +733,12 @@ fn resolve_eager_bodies(
                     &frontier,
                     body_demand,
                     &mut completed_roots,
-                    matches!(body_demand, BodyDemandRequest::BuildDemand { .. })
-                        .then_some(frontier.trees().authored_declaration_selections()),
+                    matches!(
+                        body_demand,
+                        BodyDemandRequest::BuildDemand { .. }
+                            | BodyDemandRequest::ProductDemand { .. }
+                    )
+                    .then_some(frontier.trees().authored_declaration_selections()),
                 )
             })
             .map_err(|rows| DiagnosticStage::Resolution.attribute(rows))?;
