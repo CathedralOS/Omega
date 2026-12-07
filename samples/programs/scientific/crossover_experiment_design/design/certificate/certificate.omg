@@ -1,5 +1,5 @@
 use design/model/model.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Recount cells, not sequence identifiers. Enforce each subject's permutation,
 // period balance, the directed edge cap, and the declared forbidden edge.

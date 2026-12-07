@@ -531,7 +531,7 @@ machine build(plan: @mutable BuildPlan) blocks? {
 
 fn prepare_stock_filesystem(board: &std::path::Path, library: &std::path::Path) {
     let source = r#"use {omega}/build/dependency.omg;
-use {omega}/language/core/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 machine build(plan: @mutable BuildPlan) {
     let allowed: [BoundaryServiceReference; 4] = [
         Build::service::<|authority|::FilesystemContentRead>(plan),

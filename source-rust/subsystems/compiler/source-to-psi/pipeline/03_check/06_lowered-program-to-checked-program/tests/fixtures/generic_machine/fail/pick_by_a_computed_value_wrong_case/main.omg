@@ -1,7 +1,7 @@
 // The twin of `pass/pick_by_a_computed_value` that claims the zero case's
 // value. `succ(Zero)` is a successor, so the law is refused.
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

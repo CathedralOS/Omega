@@ -1,7 +1,7 @@
 // A bounded shift count shift < 4 on a Wrapping u32 value preserves in-width shift validity and recovers the original scalar across all nine places.
 // Place: local. Both the Wrapping u32 value and bounded shift count are copied into locals.
 // Expected exit: 0
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine shift_round_trip(val: u32 in |numeric_policy|::Wrapping, shift: u32) -> u32 in |numeric_policy|::Wrapping
     requires shift < 4
 {

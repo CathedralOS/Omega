@@ -1,6 +1,6 @@
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // Expected exit: 70.
 // Cross-platform atomics smoke test: exercises atomic read-modify-write plus

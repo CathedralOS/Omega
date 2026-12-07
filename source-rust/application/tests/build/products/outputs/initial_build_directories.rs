@@ -268,7 +268,7 @@ fn initial_build_directory_mappings_isolate_mixed_grants_across_build_and_run() 
     // supplying `{system}` for both stage 2 and the final Product.
     let build_stage_1 = format!(
         r#"use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/filesystem_authority.omg as authority;
+use {{omega}}/language/core/authority/filesystem_authority.omg as authority;
 use helper.omg;
 machine build(plan: @mutable BuildPlan) {{
     let allowed: [BoundaryServiceReference; 4] = [

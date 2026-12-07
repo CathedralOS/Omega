@@ -2,9 +2,9 @@
 // Expected exit: 0
 // Place: local.
 
-use {omega}/language/core/float_meaning.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/float/float_meaning.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 machine forward(left: f32, right: f32) -> f32
 ensures |proof|::Identity::<|float_meaning|::FloatMeaning>(

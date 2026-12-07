@@ -1,8 +1,8 @@
 // Visit the possible payload through a mutable loan.
 // Expected exit: 0
-use {omega}/language/core/never.omg;
-use {omega}/language/core/reflect/reflect.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/types/never.omg;
+use {omega}/language/core/types/reflect.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 data Outcome<T, E> {
     case Value(value: T);

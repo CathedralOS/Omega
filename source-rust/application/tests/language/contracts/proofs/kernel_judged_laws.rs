@@ -630,7 +630,7 @@ machine build(builder: @mutable BuildPlan) {
         ),
     ] {
         let source = format!(
-            r#"use {{omega}}/language/core/nat.omg;
+            r#"use {{omega}}/language/core/math/nat.omg;
 machine advance(at: u64) -> u64
 {entry_bound}
 terminates by 4u64 - at{view} {{

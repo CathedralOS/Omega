@@ -1,6 +1,6 @@
 use audio_playback/audio_playback.omg;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 // audio_playback: the portable play-a-WAV-buffer-on-the-host boundary shared
 // by the audio samples.

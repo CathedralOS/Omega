@@ -1,9 +1,9 @@
 // Read unsigned decimal tokens with at most nine digits. Each token owns
 // one finite record; EOF, a malformed byte, and excess digits reject explicitly.
 use model/records/records.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public machine read_token() -> |records|::Token
 reaches |process_authority|::StandardInput
 invokes |console|::Console

@@ -1,5 +1,5 @@
 use families/windows/filesystem/raw/reparse_native.omg as reparse_io;
-use {omega}/language/core/numeric_conversion.omg as numeric;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 // Decode the actual SubstituteName, never the optional display PrintName.
 // Native offsets/lengths are bytes relative to the kind-specific PathBuffer;

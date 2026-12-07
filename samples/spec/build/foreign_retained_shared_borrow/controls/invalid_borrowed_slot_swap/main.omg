@@ -1,8 +1,8 @@
 // Expected exit: 0. Swapping retained slots preserves the exact 37/91 backing loans.
-use {omega}/language/core/content.omg;
-use {omega}/language/core/drop.omg;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/content.omg;
+use {omega}/language/core/types/drop.omg;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 public data ByteUnit {}
 public data Buffer [linear] dropped by drop_buffer { value: u64; }
 machine drop_buffer(buffer: Buffer) { let Buffer { value as _ } = move buffer; }

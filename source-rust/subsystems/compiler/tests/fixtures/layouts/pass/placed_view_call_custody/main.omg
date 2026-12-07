@@ -1,8 +1,8 @@
 // Source-produced helper custody qualification; no native entry is bound.
 // The embedding test establishes exact backings and checks external effects.
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg;
-use {omega}/language/core/access/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+use {omega}/language/core/memory/access.omg;
 
 public data Registers {
     status: u32;

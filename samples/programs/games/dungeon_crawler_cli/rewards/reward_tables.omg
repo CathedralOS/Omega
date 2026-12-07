@@ -3,7 +3,7 @@ use inventory/items.omg;
 use rewards/rewards.omg;
 use rng/random.omg;
 use rng/random_state.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 data RewardTables {
     rng: |random|::Random;

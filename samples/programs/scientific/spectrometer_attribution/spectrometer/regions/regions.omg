@@ -1,7 +1,7 @@
 use spectrometer/model/model.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/math.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/math/math.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Subtract the supplied linear baseline, clip negative residuals, and retain
 // only bins at or above threshold. Adjacent retained bins form one region:

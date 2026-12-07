@@ -2,7 +2,7 @@
 // Expected exit: 0
 // Shared projected arguments retain their whole anonymous owner until the call
 // returns, then dispose every child under the owner's ordinary cleanup plan.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data CapturedReceipt<'view> dropped by drop_captured_receipt { code: u64; counter: @'view mutable [u64; 1]; }
 machine drop_captured_receipt(receipt: CapturedReceipt) requires receipt.code == 7 {
     let CapturedReceipt { code as _, counter } = move receipt;

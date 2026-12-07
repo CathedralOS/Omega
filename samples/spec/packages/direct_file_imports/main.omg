@@ -1,7 +1,7 @@
 // Expected exit: 0
 use m/value-cell.omg as cell;
 use m/b.omg;
-use {omega}/language/core/numeric_conversion.omg as numeric;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 data Read = machine(value: |cell|::A) -> i32 reaches none;
 data Reader [copy] { read: Read; }

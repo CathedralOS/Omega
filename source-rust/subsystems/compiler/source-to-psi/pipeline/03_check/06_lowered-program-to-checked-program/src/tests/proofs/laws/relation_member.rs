@@ -10,11 +10,11 @@ use crate::RouteVerdict;
 
 const RELATION: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../../../../../source/library/core/relation.omg"
+    "/../../../../../../../source/library/core/proof/relation.omg"
 ));
 
-const PROGRAM: &str = "use {omega}/language/core/relation.omg;
-use {omega}/language/core/foundation.omg as proof;
+const PROGRAM: &str = "use {omega}/language/core/proof/relation.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 data Carrier { code: u32; FIELDS }
 let related(left: Carrier, right: Carrier): |proof|::Strict<0> = left.code == right.code;
 machine related_antisymmetric(left: Carrier, right: Carrier)
@@ -80,7 +80,7 @@ fn a_direct_member_reads_the_identity_its_requirement_ensures() {
 
 #[test]
 fn record_predicate_arguments_keep_the_callers_result_scope() {
-    let source = "use {omega}/language/core/foundation.omg as proof;
+    let source = "use {omega}/language/core/proof/foundation.omg as proof;
         data Carrier { code: u32; }
         let related(left: Carrier, right: Carrier): |proof|::Strict<0> = left.code == right.code;
         let alias(left: Carrier, right: Carrier): |proof|::Strict<0> = related(left, right);

@@ -3,7 +3,7 @@
 //
 // Reject control: k <= 4 allows index + 1 == 5 out of bounds for length 5.
 
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Main requires 0 <= k, k <= 4 {
     arr: [i32 in |numeric_policy|::Wrapping; 5];
     k: u64;

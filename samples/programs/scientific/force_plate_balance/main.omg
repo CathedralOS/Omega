@@ -1,8 +1,8 @@
 use domain/balance/balance.omg;
 use input/frames/frames.omg;
 use output/report/report.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // Expected exit: 0.
 

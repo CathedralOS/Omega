@@ -3,9 +3,9 @@ use mechanics/fixtures/fixtures.omg;
 use mechanics/model/model.omg;
 use mechanics/report/report.omg;
 use mechanics/solve/solve.omg;
-use {omega}/language/core/nat.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // Complete finite laminate workflow. Input selects one declared synthetic stack.
 // Expected exit: 0 (valid 0..4); singular 5 exits 3; invalid input exits 2.

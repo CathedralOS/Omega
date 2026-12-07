@@ -1,5 +1,5 @@
-use {omega}/language/core/nat.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 machine four_term_expansion(a: |nat|::Nat, b: |nat|::Nat, c: |nat|::Nat, d: |nat|::Nat)
 ensures |proof|::Identity::<|nat|::Nat>(

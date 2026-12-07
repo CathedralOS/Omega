@@ -1,5 +1,5 @@
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/process/process_exit.omg;
 // Complete negative control: a strictly ascending elevation interval is
 // required before computing a linear slope. A reversed literal violates it.
 

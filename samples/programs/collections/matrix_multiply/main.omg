@@ -1,5 +1,5 @@
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // 3x3 MATRIX MULTIPLY over invocation-local 2D arrays -- the double-indexed
 // access family end to end: both-runtime reads (`a[i][k]`, `b[k][j]`), a
 // both-runtime write (`c[i][j] = acc`), and state-transition loops

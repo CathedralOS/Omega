@@ -3,7 +3,7 @@ use filesystem_host.omg as paths;
 use families/windows/filesystem/adapter/errors.omg as errors;
 use families/windows/filesystem/adapter/metadata.omg as metadata;
 use families/windows/filesystem_host.omg as win_fs;
-use {omega}/language/core/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 // Namespace operations use non-copying rename. Recursive creation treats drive,
 // UNC and extended UNC roots as existing namespaces, not components to create.

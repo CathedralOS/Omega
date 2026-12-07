@@ -1,8 +1,8 @@
 use study/model/model.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Complete stdin application. Input: replication header, eight digit/m slots, EOF.
 // Expected output contains: crossed_gauge_study: exact crossed random-effects sample; all numbers /32
 

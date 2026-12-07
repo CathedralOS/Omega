@@ -1,6 +1,6 @@
 use stream.omg;
-use {omega}/language/core/process_authority.omg as process;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/process/process_exit.omg;
 
 // The two source tables use the same five words in a version-two deployment.
 // Hold only their descriptors until the complete declared byte arena is read.

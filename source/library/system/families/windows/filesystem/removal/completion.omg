@@ -1,8 +1,8 @@
 use families/windows/filesystem/removal/native.omg as removal_io;
 use families/windows/filesystem/raw/native.omg as win_io;
 use families/windows/filesystem/raw/private_handles.omg as private_handle;
-use {omega}/language/core/filesystem_authority.omg as authority;
-use {omega}/language/core/numeric_conversion.omg as numeric;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 // Dispose the exact opened object, then release that handle once. Namespace
 // mutation includes the close which commits a pending disposition; ordinary

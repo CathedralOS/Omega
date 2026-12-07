@@ -271,7 +271,7 @@ fn generic_layout_policy_retains_its_declared_machine_and_observed_geometry() {
 #[test]
 fn an_applied_policy_must_supply_the_record_callers_exact_lifetime() {
     let source = r#"
-        use {omega}/language/core/layout.omg;
+        use {omega}/language/core/memory/layout.omg;
         data Payload [copy] { value: u64; }
         data Cell<'item, T> [copy] { value: @'item T; }
         Policy<'slot, T> satisfies |layout|::FixedLayout<Cell<'slot, T>> {
@@ -318,7 +318,7 @@ fn an_applied_policy_must_supply_the_record_callers_exact_lifetime() {
 fn a_borrowed_record_field_uses_the_target_pointer_extent() {
     let typed = with_reflection(
         r#"
-        use {omega}/language/core/layout.omg;
+        use {omega}/language/core/memory/layout.omg;
         data Payload [copy] { a: u64; b: u64; c: u64; }
         data Packet<'a> [copy] { witness: @'a Payload; }
         data ScalarLoan<'a> [copy] { witness: @'a u64; }
@@ -514,8 +514,8 @@ fn authored_policy_observes_only_its_invocations_issued_target() {
     // this invocation distinguish their two legitimate placement sizes.
     let program = AUTHORED
         .replace(
-            "use {omega}/language/core/layout.omg;",
-            r#"use {omega}/language/core/layout.omg;
+            "use {omega}/language/core/memory/layout.omg;",
+            r#"use {omega}/language/core/memory/layout.omg;
 machine packet_size<'target>(target: @'target |layout|::LayoutTarget, outer_align: u64, nested_align: u64) -> u64 reaches none {
     let facts: |layout|::LayoutTargetFacts<'target> = |layout|::layout_target_facts(target);
     transition facts.profile.length == 12 && outer_align == 1u64 && nested_align == 1u64 { true -> 16u64, _ -> 24u64 }
@@ -698,7 +698,7 @@ fn record_field_capacity_admits_46_fields_and_refuses_65_fields() {
             fields.push_str(&format!("    f{index}: u64;\n"));
         }
         format!(
-            "use {{omega}}/language/core/c_layout.omg;\n\
+            "use {{omega}}/language/core/memory/c_layout.omg;\n\
              data Wide {{\n{fields}}}\n\
              machine entry() -> u64 reaches none {{\n\
                  let storage: |c_layout|::CLayout<Wide>;\n\

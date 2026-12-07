@@ -1,8 +1,8 @@
 use spectrometer/model/model.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Decimal magnitude is guarded before every multiplication. The signed bound
 // is one million, so Wrapping never wraps on accepted input. Delimiters are

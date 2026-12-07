@@ -1,6 +1,6 @@
 use clock.omg as clock;
 use families/darwin/clock_native.omg as wait;
-use {omega}/language/core/numeric_conversion.omg as numeric;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 // Each wait is one poll with no descriptors, a bounded wait of its timeout.
 // poll reads its timeout as a signed `int`, where -1 waits without bound and

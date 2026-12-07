@@ -1,5 +1,5 @@
 use domain/model/model.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // A separate postcondition walk distrusts search state: duration, every edge,
 // both capacity sums at every tick, and the reported maximum are recomputed.
 public machine verify(problem: @|model|::Problem, schedule: @|model|::Schedule) -> bool terminates? {

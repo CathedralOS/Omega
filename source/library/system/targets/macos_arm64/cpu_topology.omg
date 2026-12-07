@@ -1,5 +1,5 @@
 use cpu_topology.omg as cpu_topology;
-use {omega}/language/core/wait_wake.omg as core_wait;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 
 // Darwin host CPU and cache topology provider over `/usr/lib/libSystem.B.dylib`
 // (`_sysctlbyname`, `_sysconf`), shared by `macos_arm64` and `macos_x86_64`.

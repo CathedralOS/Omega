@@ -1,4 +1,4 @@
-use {omega}/language/core/layout.omg;
+use {omega}/language/core/memory/layout.omg;
 
 data Entry { kind: u32; pages: u64; }
 data Bytes { buf: [u8; 48]; }

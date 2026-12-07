@@ -1,7 +1,7 @@
 use filesystem_host.omg as paths;
 use filesystem.omg as filesystem;
 use families/posix/filesystem_adapter.omg as adapter;
-use {omega}/language/core/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 // Raw POSIX filesystem trait for descriptor-based operating systems (Linux,
 // macOS). Each OS family defines its own raw trait (`WindowsFilesystemHost` is

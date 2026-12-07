@@ -3,8 +3,8 @@
 // at `a - b`. Here `a - b` is the first use of `subtract`, so reading its
 // signature also reads `less_or_equal` for the first time; the call must
 // still be checked against `subtract`.
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/nat.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/math/nat.omg;
 
 machine difference(a: |nat|::Nat, b: |nat|::Nat) -> |nat|::Nat
 {

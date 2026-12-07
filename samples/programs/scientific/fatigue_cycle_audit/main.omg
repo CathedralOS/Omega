@@ -1,8 +1,8 @@
 use domain/cycles/cycles.omg;
 use domain/input/input.omg;
 use domain/report/report.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // Expected exit: 64
 // Empty stdin is the frozen invalid case; valid histories exit 0.

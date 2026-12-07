@@ -3,8 +3,8 @@ use domain/solver/solver.omg;
 use io/decode/decode.omg;
 use io/input/input.omg;
 use io/report/report.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // Expected exit: 0
 // Expected output contains: planar_truss_elasticity

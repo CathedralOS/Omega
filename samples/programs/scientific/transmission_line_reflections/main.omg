@@ -1,10 +1,10 @@
 use io/input/input.omg;
 use io/report/report.omg;
 use physics/model/model.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Expected exit: 64 with empty stdin.
 // Expected output contains: ERROR input:
 // Valid requests in data/*.stdin exit 0 and emit the wave/voltage/energy records.

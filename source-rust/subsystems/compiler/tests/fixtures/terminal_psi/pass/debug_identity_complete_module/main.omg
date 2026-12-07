@@ -1,6 +1,6 @@
 // The debug map must bind the completed declaration and identity tables,
 // not the prefix that executable-body construction initially captured.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine constant() -> i32 { 42 }
 
 machine state_graph() -> u8 in |numeric_policy|::Wrapping {

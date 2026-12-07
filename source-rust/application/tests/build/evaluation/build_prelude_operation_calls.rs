@@ -142,8 +142,8 @@ fn checked_datagram_calls(
     other_family: &str,
     object: &str,
 ) {
-    let build = r#"use {omega}/language/core/external_binding.omg as native;
-use {omega}/language/core/unsafe.omg as trust;
+    let build = r#"use {omega}/language/core/process/external_binding.omg as native;
+use {omega}/language/core/memory/unsafe.omg as trust;
 use main.omg as app;
 machine build(b: @mutable BuildPlan) {
     b.product = BuildProduct::Application { name: "socket_review" };
@@ -156,7 +156,7 @@ machine build(b: @mutable BuildPlan) {
 }"#
     .replace("TARGET", target)
     .replace("LOCATOR", import);
-    let program = r#"use {omega}/language/core/unsafe.omg as trust;
+    let program = r#"use {omega}/language/core/memory/unsafe.omg as trust;
 boundary trait Transport {
     machine open(family: i32, kind: i32, protocol: i32) -> i32 reaches |trust|::ForeignCodeExecution;
 }
@@ -228,7 +228,7 @@ machine main() reaches |trust|::ForeignCodeExecution invokes Transport {
 /// must support that conclusion before Build can certify a physical exclusion.
 #[test]
 fn darwin_poll_exclusions_check_each_invocation() {
-    let build = r#"use {omega}/language/core/external_binding.omg as native;
+    let build = r#"use {omega}/language/core/process/external_binding.omg as native;
 use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "poll_counts" };

@@ -2,8 +2,8 @@ use {dungeon_core}/configuration/configuration.omg;
 use {dungeon_core}/presentation/frame/frame.omg;
 use {dungeon_core}/render.omg;
 use {dungeon_core}/simulation/game/game.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 use {system}/families/windows/gui_host.omg as windows_gui_host;
 

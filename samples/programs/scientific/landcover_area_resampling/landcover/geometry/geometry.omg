@@ -4,7 +4,7 @@
 // Wrapping is explicit storage arithmetic, never the scientific model: admission
 // restricts coordinates to 0..8, cell widths to 1..4, and grid extents to 1..4.
 // Thus all intermediates fit i32. No projection, geographic degrees or smoothing.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Grid [copy] {
     x: i32 in |numeric_policy|::Wrapping; y: i32 in |numeric_policy|::Wrapping;
     width: i32 in |numeric_policy|::Wrapping; height: i32 in |numeric_policy|::Wrapping;

@@ -1,6 +1,6 @@
 // Expected exit: 0.
 // Repeated subtraction preserves a mathematical decimal-state invariant.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine digit(value: u64 in |numeric_policy|::Trapping)
 requires 48 <= value && value <= 57
 { }

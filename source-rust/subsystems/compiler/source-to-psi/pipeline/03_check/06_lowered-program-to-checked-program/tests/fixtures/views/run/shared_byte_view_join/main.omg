@@ -1,4 +1,4 @@
-use {omega}/language/core/byte_observation/byte_observation.omg;
+use {omega}/language/core/collections/byte_observation.omg;
 // Expected exit: 0
 
 domain [u8]::Ascii requires |byte_observation|::ascii_only(@self[..]);

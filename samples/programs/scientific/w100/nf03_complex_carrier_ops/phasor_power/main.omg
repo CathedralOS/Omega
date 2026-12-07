@@ -1,7 +1,7 @@
-use {omega}/language/core/complex/complex.omg;
-use {omega}/language/core/float_accuracy/float_accuracy.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/math/complex.omg;
+use {omega}/language/core/float/float_accuracy.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/process/process_exit.omg;
 // Expected exit: 0
 // Complex power S = V * conjugate(I), with borrowed immutable V and I.
 data Main {

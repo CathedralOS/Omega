@@ -1,4 +1,4 @@
-use {omega}/language/core/extent.omg as extent;
+use {omega}/language/core/memory/extent.omg as extent;
 
 machine keep(storage: |extent|::Extent) -> |extent|::Extent { storage }
 

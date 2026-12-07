@@ -4,8 +4,8 @@ use super::project;
 #[test]
 fn review_identifies_the_owner_of_a_definition_used_by_a_public_invariant() {
     let build = r#"machine build(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: "ranges" }; }"#;
-    let core = "use {omega}/language/core/extent.omg as extent;";
-    let local = r#"use {omega}/language/core/foundation.omg as proof;
+    let core = "use {omega}/language/core/memory/extent.omg as extent;";
+    let local = r#"use {omega}/language/core/proof/foundation.omg as proof;
         let no_wrap(base: address, length: u64): |proof|::Strict<0> =
             embed(base) + embed(length) <= address::Bound;"#;
     for (declaration, predicate, expected) in
@@ -51,7 +51,7 @@ fn review_identifies_the_owner_of_a_definition_used_by_a_public_invariant() {
 #[test]
 fn review_retains_a_core_policy_comparison_in_a_public_contract() {
     let build = r#"machine build(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: "ranges" }; }"#;
-    let core = "use {omega}/language/core/numeric_policy/numeric_policy.omg;
+    let core = "use {omega}/language/core/numeric/numeric_policy.omg;
         public machine bounded(offset: u64 in |numeric_policy|::Trapping) -> u64
         requires offset <= 8
         { offset as - |numeric_policy|::Trapping }";

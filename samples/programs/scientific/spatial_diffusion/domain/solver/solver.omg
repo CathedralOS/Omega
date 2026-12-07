@@ -1,6 +1,6 @@
 use domain/grid/grid.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // CG constructs its CSR only after validating the constructive SPD criteria.
 // Caller-supplied CSR storage is rebuilt, so metadata cannot bless another matrix.
 // Stopping uses freshly recomputed b-Ax, never only the recursive CG residual.

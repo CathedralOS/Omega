@@ -1,10 +1,10 @@
-use {omega}/language/core/filesystem_authority.omg as authority;
-use {omega}/language/core/process_exit.omg as process;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/process/process_exit.omg as process;
 use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as paths;
 use {system}/time.omg;
 use {system}/time_host.omg as clock_host;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // A note-vault workflow over the ERGONOMIC `Filesystem` surface -- the
 // result-enum / `File` layer (Rust system::fs parity), native-correct end to

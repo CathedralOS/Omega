@@ -1,5 +1,5 @@
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/nat.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/math/nat.omg;
 
 // h=6.62607015e-34 J s, c=299792458 m/s, k=1.380649e-23 J/K
 // are exact SI definitions. With x=hc/(lambda k T), exitance is

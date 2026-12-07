@@ -1,4 +1,4 @@
-use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
 use flat_ir.omg as ir;
 
 // A window is expressed in the coordinates of one owned byte array. Slot zero

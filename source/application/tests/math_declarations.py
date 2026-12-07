@@ -12,7 +12,7 @@ machine build(plan: @mutable BuildPlan) {
     Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
 }
 """
-IDENTITY = """use {omega}/language/core/foundation.omg as proof;
+IDENTITY = """use {omega}/language/core/proof/foundation.omg as proof;
 public let id(A: |proof|::Type<0>, x: A): A = x;
 """
 

@@ -1,0 +1,490 @@
+use proof/foundation.omg as proof;
+use float/float_format.omg;
+use float/float_meaning.omg;
+use float/float_operations.omg;
+
+// Type-named numeric helpers (`min`, `max`, `clamp`, `abs`, `sqrt`, `sin`,
+// `cos`, `is_finite`). Fixed-width integer helpers use exact arithmetic and
+// standard bounds contracts; float helpers follow core IEEE semantics,
+// including operand-order-dependent NaNs, signed zeros, and nearest-even
+// square root.
+
+
+// Fixed-width integer helpers using exact arithmetic. Signed `abs` excludes
+// `MIN` (whose negation overflows), and `clamp` requires `lower <= upper`.
+
+public machine min_i8(left: i8, right: i8) -> i8
+ensures result <= left && result <= right &&
+    ((left < right && result == left) || (left >= right && result == right))
+{
+    transition { left < right -> (left), _ -> (right) }
+}
+
+public machine max_i8(left: i8, right: i8) -> i8
+ensures result >= left && result >= right &&
+    ((left > right && result == left) || (left <= right && result == right))
+{
+    transition { left > right -> (left), _ -> (right) }
+}
+
+public machine clamp_i8(value: i8, lower: i8, upper: i8) -> i8
+requires lower <= upper
+ensures result >= lower && result <= upper &&
+    ((value < lower && result == lower) ||
+     (value > upper && result == upper) ||
+     (value >= lower && value <= upper && result == value))
+{
+    transition {
+        value < lower -> (lower),
+        value > upper -> (upper),
+        _ -> (value)
+    }
+}
+
+public machine abs_i8(value: i8) -> i8
+requires value > -128
+ensures result >= 0 &&
+    ((value < 0 && result == 0 - value) || (value >= 0 && result == value))
+{
+    transition { value < 0 -> (0 - value), _ -> (value) }
+}
+
+public machine min_i16(left: i16, right: i16) -> i16
+ensures result <= left && result <= right &&
+    ((left < right && result == left) || (left >= right && result == right))
+{
+    transition { left < right -> (left), _ -> (right) }
+}
+
+public machine max_i16(left: i16, right: i16) -> i16
+ensures result >= left && result >= right &&
+    ((left > right && result == left) || (left <= right && result == right))
+{
+    transition { left > right -> (left), _ -> (right) }
+}
+
+public machine clamp_i16(value: i16, lower: i16, upper: i16) -> i16
+requires lower <= upper
+ensures result >= lower && result <= upper &&
+    ((value < lower && result == lower) ||
+     (value > upper && result == upper) ||
+     (value >= lower && value <= upper && result == value))
+{
+    transition {
+        value < lower -> (lower),
+        value > upper -> (upper),
+        _ -> (value)
+    }
+}
+
+public machine abs_i16(value: i16) -> i16
+requires value > -32768
+ensures result >= 0 &&
+    ((value < 0 && result == 0 - value) || (value >= 0 && result == value))
+{
+    transition { value < 0 -> (0 - value), _ -> (value) }
+}
+
+public machine min_i32(left: i32, right: i32) -> i32
+ensures result <= left && result <= right &&
+    ((left < right && result == left) || (left >= right && result == right))
+{
+    transition { left < right -> (left), _ -> (right) }
+}
+
+public machine max_i32(left: i32, right: i32) -> i32
+ensures result >= left && result >= right &&
+    ((left > right && result == left) || (left <= right && result == right))
+{
+    transition { left > right -> (left), _ -> (right) }
+}
+
+public machine clamp_i32(value: i32, lower: i32, upper: i32) -> i32
+requires lower <= upper
+ensures result >= lower && result <= upper &&
+    ((value < lower && result == lower) ||
+     (value > upper && result == upper) ||
+     (value >= lower && value <= upper && result == value))
+{
+    transition {
+        value < lower -> (lower),
+        value > upper -> (upper),
+        _ -> (value)
+    }
+}
+
+public machine abs_i32(value: i32) -> i32
+requires value > -2147483648
+ensures result >= 0 &&
+    ((value < 0 && result == 0 - value) || (value >= 0 && result == value))
+{
+    transition { value < 0 -> (0 - value), _ -> (value) }
+}
+
+public machine min_i64(left: i64, right: i64) -> i64
+ensures result <= left && result <= right &&
+    ((left < right && result == left) || (left >= right && result == right))
+{
+    transition { left < right -> (left), _ -> (right) }
+}
+
+public machine max_i64(left: i64, right: i64) -> i64
+ensures result >= left && result >= right &&
+    ((left > right && result == left) || (left <= right && result == right))
+{
+    transition { left > right -> (left), _ -> (right) }
+}
+
+public machine clamp_i64(value: i64, lower: i64, upper: i64) -> i64
+requires lower <= upper
+ensures result >= lower && result <= upper &&
+    ((value < lower && result == lower) ||
+     (value > upper && result == upper) ||
+     (value >= lower && value <= upper && result == value))
+{
+    transition {
+        value < lower -> (lower),
+        value > upper -> (upper),
+        _ -> (value)
+    }
+}
+
+public machine abs_i64(value: i64) -> i64
+requires value > -9223372036854775808
+ensures result >= 0 &&
+    ((value < 0 && result == 0 - value) || (value >= 0 && result == value))
+{
+    transition { value < 0 -> (0 - value), _ -> (value) }
+}
+
+public machine min_u8(left: u8, right: u8) -> u8
+ensures result <= left && result <= right &&
+    ((left < right && result == left) || (left >= right && result == right))
+{
+    transition { left < right -> (left), _ -> (right) }
+}
+
+public machine max_u8(left: u8, right: u8) -> u8
+ensures result >= left && result >= right &&
+    ((left > right && result == left) || (left <= right && result == right))
+{
+    transition { left > right -> (left), _ -> (right) }
+}
+
+public machine clamp_u8(value: u8, lower: u8, upper: u8) -> u8
+requires lower <= upper
+ensures result >= lower && result <= upper &&
+    ((value < lower && result == lower) ||
+     (value > upper && result == upper) ||
+     (value >= lower && value <= upper && result == value))
+{
+    transition {
+        value < lower -> (lower),
+        value > upper -> (upper),
+        _ -> (value)
+    }
+}
+
+public machine abs_u8(value: u8) -> u8
+ensures result == value
+{
+    value
+}
+
+public machine min_u16(left: u16, right: u16) -> u16
+ensures result <= left && result <= right &&
+    ((left < right && result == left) || (left >= right && result == right))
+{
+    transition { left < right -> (left), _ -> (right) }
+}
+
+public machine max_u16(left: u16, right: u16) -> u16
+ensures result >= left && result >= right &&
+    ((left > right && result == left) || (left <= right && result == right))
+{
+    transition { left > right -> (left), _ -> (right) }
+}
+
+public machine clamp_u16(value: u16, lower: u16, upper: u16) -> u16
+requires lower <= upper
+ensures result >= lower && result <= upper &&
+    ((value < lower && result == lower) ||
+     (value > upper && result == upper) ||
+     (value >= lower && value <= upper && result == value))
+{
+    transition {
+        value < lower -> (lower),
+        value > upper -> (upper),
+        _ -> (value)
+    }
+}
+
+public machine abs_u16(value: u16) -> u16
+ensures result == value
+{
+    value
+}
+
+public machine min_u32(left: u32, right: u32) -> u32
+ensures result <= left && result <= right &&
+    ((left < right && result == left) || (left >= right && result == right))
+{
+    transition { left < right -> (left), _ -> (right) }
+}
+
+public machine max_u32(left: u32, right: u32) -> u32
+ensures result >= left && result >= right &&
+    ((left > right && result == left) || (left <= right && result == right))
+{
+    transition { left > right -> (left), _ -> (right) }
+}
+
+public machine clamp_u32(value: u32, lower: u32, upper: u32) -> u32
+requires lower <= upper
+ensures result >= lower && result <= upper &&
+    ((value < lower && result == lower) ||
+     (value > upper && result == upper) ||
+     (value >= lower && value <= upper && result == value))
+{
+    transition {
+        value < lower -> (lower),
+        value > upper -> (upper),
+        _ -> (value)
+    }
+}
+
+public machine abs_u32(value: u32) -> u32
+ensures result == value
+{
+    value
+}
+
+public machine min_u64(left: u64, right: u64) -> u64
+ensures result <= left && result <= right &&
+    ((left < right && result == left) || (left >= right && result == right))
+{
+    transition { left < right -> (left), _ -> (right) }
+}
+
+public machine max_u64(left: u64, right: u64) -> u64
+ensures result >= left && result >= right &&
+    ((left > right && result == left) || (left <= right && result == right))
+{
+    transition { left > right -> (left), _ -> (right) }
+}
+
+public machine clamp_u64(value: u64, lower: u64, upper: u64) -> u64
+requires lower <= upper
+ensures result >= lower && result <= upper &&
+    ((value < lower && result == lower) ||
+     (value > upper && result == upper) ||
+     (value >= lower && value <= upper && result == value))
+{
+    transition {
+        value < lower -> (lower),
+        value > upper -> (upper),
+        _ -> (value)
+    }
+}
+
+public machine abs_u64(value: u64) -> u64
+ensures result == value
+{
+    value
+}
+
+// Float helpers state postconditions via `Identity<FloatMeaning>` because
+// `FloatMeaning` is proof-only. `min` and `max` follow core float semantics
+// (the second operand wins on equal or unordered inputs), so `clamp` returns
+// `lower` for NaN inputs and requires `lower <= upper`.
+
+public machine min_f32(left: f32, right: f32) -> f32
+ensures |proof|::Identity::<|float_meaning|::FloatMeaning>(
+    |float_operations|::F32::meaning(result),
+    |float_operations|::FloatSemantics::minimum(|float_operations|::F32::meaning(left), |float_operations|::F32::meaning(right)))
+{
+    |float_operations|::F32::minimum(left, right)
+}
+
+public machine max_f32(left: f32, right: f32) -> f32
+ensures |proof|::Identity::<|float_meaning|::FloatMeaning>(
+    |float_operations|::F32::meaning(result),
+    |float_operations|::FloatSemantics::maximum(|float_operations|::F32::meaning(left), |float_operations|::F32::meaning(right)))
+{
+    |float_operations|::F32::maximum(left, right)
+}
+
+public machine clamp_f32(value: f32, lower: f32, upper: f32) -> f32
+requires lower <= upper
+ensures |proof|::Identity::<|float_meaning|::FloatMeaning>(
+    |float_operations|::F32::meaning(result),
+    |float_operations|::FloatSemantics::minimum(
+        |float_operations|::FloatSemantics::maximum(|float_operations|::F32::meaning(value), |float_operations|::F32::meaning(lower)),
+        |float_operations|::F32::meaning(upper)))
+{
+    |float_operations|::F32::minimum(|float_operations|::F32::maximum(value, lower), upper)
+}
+
+public machine sqrt_f32(value: f32) -> f32
+ensures |proof|::Identity::<|float_meaning|::FloatMeaning>(
+    |float_operations|::F32::meaning(result),
+    |float_operations|::FloatSemantics::square_root(|float_format|::FloatFormat::BINARY32, |float_operations|::F32::meaning(value)))
+{
+    |float_operations|::F32::square_root(value)
+}
+
+public machine abs_f32(value: f32) -> f32
+ensures
+    (value == 0.0 && |proof|::Identity::<|float_meaning|::FloatMeaning>(
+        |float_operations|::F32::meaning(result), |float_operations|::F32::meaning(0.0))) ||
+    (value < 0.0 && |proof|::Identity::<|float_meaning|::FloatMeaning>(
+        |float_operations|::F32::meaning(result),
+        |float_operations|::FloatSemantics::negate(|float_format|::FloatFormat::BINARY32, |float_operations|::F32::meaning(value)))) ||
+    (value != 0.0 && !(value < 0.0) && |proof|::Identity::<|float_meaning|::FloatMeaning>(
+        |float_operations|::F32::meaning(result), |float_operations|::F32::meaning(value)))
+{
+    transition {
+        value == 0.0 -> (0.0),
+        value < 0.0 -> (|float_operations|::F32::negate(value)),
+        _ -> (value)
+    }
+}
+
+public machine min_f64(left: f64, right: f64) -> f64
+ensures |proof|::Identity::<|float_meaning|::FloatMeaning>(
+    |float_operations|::F64::meaning(result),
+    |float_operations|::FloatSemantics::minimum(|float_operations|::F64::meaning(left), |float_operations|::F64::meaning(right)))
+{
+    |float_operations|::F64::minimum(left, right)
+}
+
+public machine max_f64(left: f64, right: f64) -> f64
+ensures |proof|::Identity::<|float_meaning|::FloatMeaning>(
+    |float_operations|::F64::meaning(result),
+    |float_operations|::FloatSemantics::maximum(|float_operations|::F64::meaning(left), |float_operations|::F64::meaning(right)))
+{
+    |float_operations|::F64::maximum(left, right)
+}
+
+public machine clamp_f64(value: f64, lower: f64, upper: f64) -> f64
+requires lower <= upper
+ensures |proof|::Identity::<|float_meaning|::FloatMeaning>(
+    |float_operations|::F64::meaning(result),
+    |float_operations|::FloatSemantics::minimum(
+        |float_operations|::FloatSemantics::maximum(|float_operations|::F64::meaning(value), |float_operations|::F64::meaning(lower)),
+        |float_operations|::F64::meaning(upper)))
+{
+    |float_operations|::F64::minimum(|float_operations|::F64::maximum(value, lower), upper)
+}
+
+// IEEE binary64 square root rounded to nearest-even: preserves signed zero
+// and +infinity, and returns NaN for negative inputs and NaNs.
+public machine sqrt_f64(value: f64) -> f64
+ensures |proof|::Identity::<|float_meaning|::FloatMeaning>(
+    |float_operations|::F64::meaning(result),
+    |float_operations|::FloatSemantics::square_root(|float_format|::FloatFormat::BINARY64, |float_operations|::F64::meaning(value)))
+{
+    |float_operations|::F64::square_root(value)
+}
+
+// Both zeros become positive zero. Negative nonzero values are negated;
+// positive values and NaNs are returned unchanged, retaining NaN payloads.
+public machine abs_f64(value: f64) -> f64
+ensures
+    (value == 0.0 && |proof|::Identity::<|float_meaning|::FloatMeaning>(
+        |float_operations|::F64::meaning(result), |float_operations|::F64::meaning(0.0))) ||
+    (value < 0.0 && |proof|::Identity::<|float_meaning|::FloatMeaning>(
+        |float_operations|::F64::meaning(result),
+        |float_operations|::FloatSemantics::negate(|float_format|::FloatFormat::BINARY64, |float_operations|::F64::meaning(value)))) ||
+    (value != 0.0 && !(value < 0.0) && |proof|::Identity::<|float_meaning|::FloatMeaning>(
+        |float_operations|::F64::meaning(result), |float_operations|::F64::meaning(value)))
+{
+    transition {
+        value == 0.0 -> (0.0),
+        value < 0.0 -> (|float_operations|::F64::negate(value)),
+        _ -> (value)
+    }
+}
+
+// `sin` and `cos` use the same IEEE floating-point operations in both Psi
+// and native code: binary-ladder range reduction into [-pi, pi] (using only
+// compares and subtracts of `2*pi * 2^k`), quadrant folding into
+// [-pi/2, pi/2], and a degree-17 Horner Taylor polynomial (~5e-14 error at
+// |x| = pi/2; range reduction covers |x| up to ~6.7e7, with error growing for
+// large |x|).
+
+public machine sin(x: f64) -> f64 {
+    transition { _ -> reduce(x, 16777216.0, 256) }
+
+    // Subtract 2*pi * k, halving k, until x falls in [-pi, pi]. Bind `hi`,
+    // `lo`, and `step` in locals so the transition guards compare simple names.
+    // `steps` bounds the ladder. Each of its 25 levels takes at most two
+    // steps for |x| up to 2*pi * 2^24, so 256 steps leave that range unchanged.
+    // An argument the ladder cannot reduce in 256 steps, such as an infinity,
+    // goes to the fold unreduced instead of looping forever.
+    machine reduce(x: f64, k: f64, steps: u64) -> f64 terminates by steps {
+        mutable hi: f64 = 3.14159265358979312;
+        hi = hi * k;
+        mutable lo: f64 = 0.0;
+        lo = lo - hi;
+        mutable step: f64 = 6.28318530717958623;
+        step = step * k;
+        transition {
+            k < 1.0 || steps == 0 -> fold(x),
+            x > hi -> reduce(x - step, k, steps - 1),
+            x < lo -> reduce(x + step, k, steps - 1),
+            _ -> reduce(x, k * 0.5, steps - 1)
+        }
+    }
+
+    // Quadrant fold: sin(x) = sin(pi - x) on (pi/2, pi]; mirrored below.
+    machine fold(x: f64) -> f64 {
+        transition {
+            x > 1.57079632679489656 -> poly(3.14159265358979312 - x),
+            x < 0.0 - 1.57079632679489656 -> poly(0.0 - 3.14159265358979312 - x),
+            _ -> poly(x)
+        }
+    }
+
+    // Degree-17 Taylor polynomial in Horner form over x*x. Keep the
+    // accumulator in mutable locals so each step lowers to a short sequence
+    // rather than one deeply nested expression.
+    machine poly(x: f64) -> f64 {
+        let xx: f64 = x * x;
+        // The x^17 coefficient is exactly 1/17!, not ten times that value.
+        // Endpoint error matters when repeated cos(0) butterfly factors accumulate.
+        mutable p: f64 = 0.000000000000002811457254345520763198946;
+        mutable term: f64 = xx * p;
+        p = -0.00000000000076471637318198164759011320 + term;
+        term = xx * p;
+        p = 0.00000000016059043836821614599392377170 + term;
+        term = xx * p;
+        p = -0.00000002505210838544171877505210838544 + term;
+        term = xx * p;
+        p = 0.00000275573192239858906525573192239859 + term;
+        term = xx * p;
+        p = -0.00019841269841269841269841269841269841 + term;
+        term = xx * p;
+        p = 0.00833333333333333333333333333333333333 + term;
+        term = xx * p;
+        p = -0.16666666666666666666666666666666666667 + term;
+        mutable tail: f64 = x * xx;
+        tail = tail * p;
+        transition { _ -> (x + tail) }
+    }
+}
+
+public machine cos(x: f64) -> f64 {
+    // cos(x) = sin(x + pi/2); `sin`'s range reduction handles the shift.
+    let s: f64 = sin(x + 1.57079632679489656);
+    transition { _ -> (s) }
+}
+
+public machine is_finite(x: f64) -> bool {
+    // `x - x == 0.0` holds if and only if `x` is finite (both `inf - inf` and
+    // `NaN - NaN` yield NaN, which compares unequal to 0.0).
+    let d: f64 = x - x;
+    transition d == 0.0 { true -> yes(), _ -> no() }
+    machine yes() -> bool { true }
+    machine no() -> bool { false }
+}

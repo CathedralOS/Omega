@@ -987,7 +987,7 @@ mod tests {
         let core_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../../../../../source/library/core");
         let full =
-            format!("use {{omega}}/language/core/byte_observation/byte_observation.omg;\n{source}");
+            format!("use {{omega}}/language/core/collections/byte_observation.omg;\n{source}");
         let mut sources = crate::source_inputs::SourceMap::default();
         let user = sources
             .add_checked_instance(
@@ -1002,11 +1002,11 @@ mod tests {
             .source_id;
         let byte_obs_text = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../../../../../source/library/core/byte_observation/byte_observation.omg"
+            "/../../../../../../../source/library/core/collections/byte_observation.omg"
         ));
         let byte_obs = sources
             .add_checked_instance(
-                core_root.join("byte_observation/byte_observation.omg"),
+                core_root.join("collections/byte_observation.omg"),
                 byte_obs_text,
                 core_root.clone(),
                 None,
@@ -1017,11 +1017,11 @@ mod tests {
             .source_id;
         let indexing_text = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../../../../../source/library/core/indexing/indexing.omg"
+            "/../../../../../../../source/library/core/collections/indexing.omg"
         ));
         let indexing = sources
             .add_checked_instance(
-                core_root.join("indexing/indexing.omg"),
+                core_root.join("collections/indexing.omg"),
                 indexing_text,
                 core_root.clone(),
                 None,

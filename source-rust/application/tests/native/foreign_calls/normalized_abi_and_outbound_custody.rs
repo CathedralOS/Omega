@@ -126,7 +126,7 @@ fn compile_dylib(directory: &Path, source_name: &str, source: &str, dylib_name: 
 #[test]
 fn opaque_by_value_boundary_abi_executes_native_and_psi_and_rejects_cleanup_and_unclosed() {
     let build_omg = r#"use main.omg as app;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "opaque_by_value_abi" };
     Build::select_representation::<|app|::InternetAddress, |app|::AddressRepresentation>(builder);
@@ -147,7 +147,7 @@ machine build(builder: @mutable BuildPlan) {
 "#;
 
     // 1. Positive: closed nested Inert opaque carrier (move, field replace, sibling intact).
-    let affine_main = r#"use {omega}/language/core/representation.omg;
+    let affine_main = r#"use {omega}/language/core/memory/representation.omg;
 public boundary data InternetAddress;
 public data AddressWord { address: u32; }
 public data AddressCarrier<T> { payload: T; }
@@ -184,7 +184,7 @@ machine main() reaches AddressParts crashes? Trap {
     assert_native_and_psi_exit_zero(positive.path());
 
     // 2. Positive: checked [copy] opaque carrier preserves caller's original across consuming call.
-    let copy_main = r#"use {omega}/language/core/representation.omg;
+    let copy_main = r#"use {omega}/language/core/memory/representation.omg;
 public boundary data InternetAddress [copy];
 public data AddressWord [copy] { address: u32; }
 public AddressRepresentation satisfies |representation|::OpaqueRepresentation<InternetAddress, AddressWord> {}
@@ -306,7 +306,7 @@ void mut_release(Capacity cap) { (void)cap; }
     );
     let shared_build = format!(
         r#"use main.omg as app;
-use {{omega}}/language/core/external_binding.omg as native;
+use {{omega}}/language/core/process/external_binding.omg as native;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "retained_shared" }};
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
@@ -372,7 +372,7 @@ machine main() reaches Reader crashes? Trap {
     // 2. Retained mutable borrow: positive + negative twin (read while live).
     let mut_build = format!(
         r#"use main.omg as app;
-use {{omega}}/language/core/external_binding.omg as native;
+use {{omega}}/language/core/process/external_binding.omg as native;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "retained_mutable" }};
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
@@ -471,7 +471,7 @@ uint64_t snapshot_add(Snapshot s) {
     );
     let build_omg = format!(
         r#"use main.omg as app;
-use {{omega}}/language/core/external_binding.omg as native;
+use {{omega}}/language/core/process/external_binding.omg as native;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "outbound_custody" }};
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
@@ -493,11 +493,11 @@ machine build(builder: @mutable BuildPlan) {{
 
     // 1. Positive: owned-backing transfer (Buffer -> PendingWrite -> Buffer) with Content conservation
     //    AND private snapshot ([copy] Snapshot passed by value without mutating caller's original).
-    let positive_main = r#"use {omega}/language/core/content.omg as algebra;
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/nat.omg as nat;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+    let positive_main = r#"use {omega}/language/core/memory/content.omg as algebra;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/math/nat.omg as nat;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 public data ByteUnit {}
 public data Buffer [linear] dropped by drop_buffer { value: u64; }
@@ -666,7 +666,7 @@ public machine main() reaches CustomSub crashes? Trap {{
     let build_omg = format!(
         r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/external_binding.omg as native;
+use {{omega}}/language/core/process/external_binding.omg as native;
 machine build(plan: @mutable BuildPlan) {{
     plan.product = BuildProduct::Application {{ name: "x9_stack_probe" }};
     let _system: DependencyRegistration = Build::dependency(plan, |dependency|::from_source(Source::Bundled {{ name: "system" }}));

@@ -279,9 +279,9 @@ machine build_entry() terminates? {
 #[test]
 fn synchronously_stepped_workers_can_acquire_released_locks_in_either_order() {
     let template = r#"
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/task.omg;
-use {omega}/language/core/never.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/task.omg;
+use {omega}/language/core/types/never.omg;
 
 data Lock { word: AtomicU32; }
 data Pair { first: Lock; second: Lock; third: Lock; choice: bool; }
@@ -440,7 +440,7 @@ machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
 #[test]
 fn masked_interrupt_work_tracks_unmasked_locks_against_handler_preemption() {
     let source = r#"
-use {omega}/language/core/assembly.omg;
+use {omega}/language/core/hardware/assembly.omg;
 
 data Context { lock: AtomicU32; }
 
@@ -505,7 +505,7 @@ machine build_entry() reaches MachineControl + |assembly|::InterruptControl term
         "",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../../../../../source/library/core/assembly.omg"
+            "/../../../../../../../source/library/core/hardware/assembly.omg"
         )),
     )];
     let verdict =
@@ -551,7 +551,7 @@ machine build_entry() reaches MachineControl + |assembly|::InterruptControl term
 #[test]
 fn helper_mapped_compare_exchange_outcome_detects_missing_release() {
     let source = r#"
-use {omega}/language/core/layout.omg;
+use {omega}/language/core/memory/layout.omg;
 
 data WaitCell { state: AtomicU32; }
 
@@ -622,8 +622,8 @@ machine build_entry() terminates? {
 #[test]
 fn stepped_workers_require_the_signal_before_the_waiting_step() {
     let template = r#"
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 data Signal { ready: AtomicU32; }
 data Pair { a: Signal; b: Signal; }
@@ -973,8 +973,8 @@ machine build_entry() terminates? {
 
     // Attack 7: 3-way circular completion promise across 3 prepared activations.
     let attack_7 = r#"
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 data Signal { ready: AtomicU32; }
 data Trio { a: Signal; b: Signal; c: Signal; }
@@ -1254,8 +1254,8 @@ fn redteam_round3_concurrent_and_guard_deadlocks() {
 
     // Each philosopher releases both locks before the caller steps the next.
     let dining_template = r#"
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 data Lock { word: AtomicU32; }
 data Table { a: Lock; b: Lock; c: Lock; }
@@ -1348,8 +1348,8 @@ machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
 
     // Attack 13: Mixed Lock + Signal wait-while-holding-lock deadlock in BOTH worker orders.
     let mixed_template = r#"
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 data Lock { word: AtomicU32; }
 data Signal { ready: AtomicU32; }
@@ -1468,8 +1468,8 @@ machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
     // W2: await(S2); pub(S1)
     // W3: acquire(L1); pub(S2); release(L1)
     let attack_14 = r#"
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 data Lock { word: AtomicU32; }
 data Signal { ready: AtomicU32; }
@@ -1730,8 +1730,8 @@ fn redteam_round4_conditional_and_mutual_recursion_deadlocks() {
     // Attack 17: Conditional PublishSignal (notifier only publishes on `cond == true`;
     // when `cond == false`, waiter deadlocks forever).
     let attack_17 = r#"
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 data Signal { ready: AtomicU32; }
 data PairRef<'s> { sig: @'s Signal; cond: bool; }
@@ -1792,8 +1792,8 @@ machine build_entry(cond: bool) blocks? crashes? Abort crashes? Trap terminates?
 
     // Attack 18: Early crash before PublishSignal (notifier may abort before publishing).
     let attack_18 = r#"
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 data Signal { ready: AtomicU32; }
 data PairRef<'s> { sig: @'s Signal; cond: bool; }
@@ -1859,8 +1859,8 @@ machine build_entry(cond: bool) blocks? crashes? Abort crashes? Trap terminates?
     // Attack 19: Conditional lock release before WaitSignal (waiter only releases L on `cond == true`,
     // then awaits `done` which notifier needs L to publish).
     let attack_19 = r#"
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 data Lock { word: AtomicU32; }
 data Signal { ready: AtomicU32; }
@@ -2083,8 +2083,8 @@ fn redteam_round5_signal_reset_and_callback_deadlocks() {
     // Attack 21: Signal flicker/reset (notifier publishes 1 then immediately resets to 0;
     // if notifier runs before waiter checks, waiter deadlocks forever).
     let attack_21 = r#"
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 data Signal { ready: AtomicU32; }
 data SigRef<'s> { sig: @'s Signal; }
@@ -2152,8 +2152,8 @@ machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
 
     // Attack 23: Owned Guard<'s> held across WaitSignal (mixed Guard + Signal deadlock).
     let attack_23 = r#"
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 data Lock { word: AtomicU32; }
 data Signal { ready: AtomicU32; }
@@ -2239,8 +2239,8 @@ machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
     // Attack 24: Runtime callback (`callable`) hiding an AB-BA lock cycle while no lock is
     // held at the call site.
     let attack_24 = r#"
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 data Lock { word: AtomicU32; }
 data Pair { first: Lock; second: Lock; }
@@ -2433,8 +2433,8 @@ fn redteam_round6_structural_soundness_boundaries() {
     // Attack 25: Opaque parameterized runtime callback passed into a concurrent worker
     // (resolve_callback_targets cannot see the target, so concurrent composition must fail closed).
     let attack_25 = r#"
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 data Lock { word: AtomicU32; }
 data Pair { first: Lock; second: Lock; }
@@ -2528,8 +2528,8 @@ machine build_entry(cond: bool) blocks? crashes? Abort crashes? Trap terminates?
 
     // Attack 26: Non-literal runtime store resetting a pre-initialized completion signal.
     let attack_26 = r#"
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 data Signal { ready: AtomicU32; }
 data SigRef<'s> { sig: @'s Signal; val: u32; }
@@ -2634,8 +2634,8 @@ fn redteam_round7_final_verification_deadlocks() {
     // Attack 28: Branch-local WaitSignal while holding L on one branch while sibling branch
     // releases L (tests CFG-exact held_locks on WaitSignal + RPO ordering).
     let attack_28 = r#"
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 data Lock { word: AtomicU32; }
 data Signal { ready: AtomicU32; }
@@ -2724,8 +2724,8 @@ machine build_entry(cond: bool) blocks? crashes? Abort crashes? Trap terminates?
 
     // Attack 29: 2-level helper calling maybe_crash before publish_signal.
     let attack_29 = r#"
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 data Signal { ready: AtomicU32; }
 data SigRef<'s> { sig: @'s Signal; cond: bool; }
@@ -2800,8 +2800,8 @@ machine build_entry(cond: bool) blocks? crashes? Abort crashes? Trap terminates?
 
     // Attack 30: Conditional reset of a pre-initialized signal.
     let attack_30 = r#"
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 data Signal { ready: AtomicU32; }
 data SigRef<'s> { sig: @'s Signal; cond: bool; }
@@ -2894,8 +2894,8 @@ machine build_entry() reaches none terminates? {
 
     // Attack 32: 3-worker asymmetric chained deadlock (W1: await S1; W2: await S2, pub S1; W3: await S1, pub S2).
     let attack_32 = r#"
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 data Signal { ready: AtomicU32; }
 data Pair { s1: Signal; s2: Signal; }
@@ -3007,12 +3007,12 @@ fn static_interrupt_work_event_loop_requires_unmasked_cycle_and_enabling_handler
     let make_program = |handler_body: &str, sleep_asm: &str, claim_target: &str| {
         format!(
             r#"
-use {{omega}}/language/core/assembly.omg;
-use {{omega}}/language/core/interrupt.omg;
-use {{omega}}/language/core/layout.omg;
-use {{omega}}/language/core/never.omg;
-use {{omega}}/language/core/static_interrupt.omg;
-use {{omega}}/language/core/reflect/reflect.omg as reflect;
+use {{omega}}/language/core/hardware/assembly.omg;
+use {{omega}}/language/core/hardware/interrupt.omg;
+use {{omega}}/language/core/memory/layout.omg;
+use {{omega}}/language/core/types/never.omg;
+use {{omega}}/language/core/hardware/static_interrupt.omg;
+use {{omega}}/language/core/types/reflect.omg as reflect;
 
 public data WakeState {{
     observed_time: AtomicU64;

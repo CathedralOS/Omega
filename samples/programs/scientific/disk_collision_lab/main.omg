@@ -3,9 +3,9 @@ use data/fixtures/fixtures.omg;
 use physics/events/events.omg;
 use physics/model/model.omg;
 use reporting/ledger/ledger.omg;
-use {omega}/language/core/math.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/math/math.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 
 // Expected exit: 2 (closed stdin).

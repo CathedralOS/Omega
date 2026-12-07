@@ -16,7 +16,7 @@ use project::{omega, stage};
 use std::path::PathBuf;
 use std::process::Output;
 
-const PRINT: &str = "use {omega}/language/core/process_authority.omg;
+const PRINT: &str = "use {omega}/language/core/authority/process_authority.omg;
 use {system}/calling.omg as abi;
 use {system}/families/posix/byte_view_calling.omg as byte_views;
 
@@ -37,7 +37,7 @@ machine main() reaches |process_authority|::StandardOutput crashes? Trap {
 ";
 
 const PRINT_BUILD: &str = "use {omega}/build/dependency.omg;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 use main.omg as app;
 
 machine build(builder: @mutable BuildPlan) {
@@ -52,8 +52,8 @@ machine build(builder: @mutable BuildPlan) {
 
 // Read `/in`, read through the symbolic link `/link`, copy the first byte to a
 // new `/out`, then print both bytes read. A refused open leaves its byte zero.
-const FILES: &str = "use {omega}/language/core/filesystem_authority.omg as authority;
-use {omega}/language/core/process_authority.omg;
+const FILES: &str = "use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/calling.omg as abi;
 use {system}/families/posix/byte_view_calling.omg as byte_views;
 
@@ -112,7 +112,7 @@ public machine main() reaches |authority|::FilesystemContentRead + |authority|::
 
 const FILES_BUILD: &str = "use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: \"contained_files\" };
@@ -129,7 +129,7 @@ machine build(plan: @mutable BuildPlan) {
 ";
 
 // A socket is a live network endpoint, which a contained run never gets.
-const SOCKET: &str = "use {omega}/language/core/network_authority.omg as network;
+const SOCKET: &str = "use {omega}/language/core/authority/network_authority.omg as network;
 use {system}/calling.omg as abi;
 use {system}/families/posix/byte_view_calling.omg as byte_views;
 
@@ -143,7 +143,7 @@ machine main() reaches |network|::NetworkInitiateContact {
 ";
 
 const SOCKET_BUILD: &str = "use {omega}/build/dependency.omg;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 use main.omg as app;
 
 machine build(builder: @mutable BuildPlan) {
@@ -157,7 +157,7 @@ machine build(builder: @mutable BuildPlan) {
 ";
 
 // `fork` starts a host process, which a contained run never gets.
-const LAUNCH: &str = "use {omega}/language/core/program_launch.omg as launch;
+const LAUNCH: &str = "use {omega}/language/core/process/program_launch.omg as launch;
 use {system}/calling.omg as abi;
 use {system}/families/posix/byte_view_calling.omg as byte_views;
 
@@ -171,7 +171,7 @@ machine main() reaches |launch|::ProgramLaunch {
 ";
 
 const LAUNCH_BUILD: &str = "use {omega}/build/dependency.omg;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 use main.omg as app;
 
 machine build(builder: @mutable BuildPlan) {

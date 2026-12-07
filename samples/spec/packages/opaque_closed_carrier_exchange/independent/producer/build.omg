@@ -1,5 +1,5 @@
 use main.omg as app;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 machine build(builder: @mutable BuildPlan) {
  builder.product = BuildProduct::Package { name: "opaque_address_producer" };
  Build::select_representation::<|app|::InternetAddress, |app|::AddressRepresentation>(builder);

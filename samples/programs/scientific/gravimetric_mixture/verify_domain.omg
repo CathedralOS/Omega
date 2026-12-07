@@ -1,6 +1,6 @@
 use domain/mixture/mixture.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // Supplemental runtime numeric checks from frozen data/expected.json.
 // The application is main.omg; this entry verifies the same private domain

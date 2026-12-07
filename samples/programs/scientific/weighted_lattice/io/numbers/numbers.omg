@@ -1,5 +1,5 @@
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
 
 public machine decimal(value: u64) reaches |process_authority|::StandardOutput crashes? Trap {

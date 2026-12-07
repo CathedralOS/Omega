@@ -1,5 +1,5 @@
 //! Core collection indexing, ranging, and array-view primitives declared in
-//! `source/library/core/indexing/indexing.omg`. Direct named calls authenticate
+//! `source/library/core/collections/indexing.omg`. Direct named calls authenticate
 //! their exact sealed declaration, read its authored contract, and lower
 //! directly to the same Terminal Psi primitive as bracket syntax with zero
 //! forwarding call overhead

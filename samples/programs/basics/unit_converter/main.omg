@@ -1,5 +1,5 @@
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // Unit converter. Exercises f64 scalar conversions:
 // temperature (Celsius ↔ Fahrenheit ↔ Kelvin), distance (km ↔ miles),

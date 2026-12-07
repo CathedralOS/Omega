@@ -1,8 +1,8 @@
-use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Caesar cipher: shift each byte of a string by a fixed key and print the result.
 // A real string TRANSFORMATION -- read a carrier, compute a new byte per position,
 // write a new carrier, output it. The shift reads cleanly now that a carrier

@@ -1496,7 +1496,7 @@ mod identity_tests {
         let mut sources = SourceMap::default();
         let core_id = sources
             .add_with_metadata(
-                PathBuf::from("/compiler/core/layout.omg"),
+                PathBuf::from("/compiler/core/memory/layout.omg"),
                 layout_text.to_owned(),
                 PathBuf::from("/compiler/core"),
                 None,
@@ -1514,7 +1514,7 @@ mod identity_tests {
             .source_id;
         let edited_id = sources
             .add_with_metadata(
-                PathBuf::from("/compiler/core/layout.omg"),
+                PathBuf::from("/compiler/core/memory/layout.omg"),
                 format!("{layout_text}\n// edited"),
                 PathBuf::from("/compiler/core"),
                 None,
@@ -1532,7 +1532,7 @@ mod identity_tests {
             .source_id;
         let packaged_id = sources
             .add_with_metadata(
-                PathBuf::from("/compiler/core/layout.omg"),
+                PathBuf::from("/compiler/core/memory/layout.omg"),
                 layout_text.to_owned(),
                 PathBuf::from("/compiler/core"),
                 source_provenance::PackageKeyIdentity::from_digest([7; 32]),

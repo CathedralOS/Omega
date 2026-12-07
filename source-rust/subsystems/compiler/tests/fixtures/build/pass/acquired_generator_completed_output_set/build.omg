@@ -1,5 +1,5 @@
 use {omega}/build/dependency.omg;
-use {omega}/language/core/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 machine build(plan: @mutable BuildPlan) {
     mutable generator: DependencyDescription = |dependency|::from_source(Source::Path { location: "generator" });

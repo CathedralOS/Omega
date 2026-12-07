@@ -1,6 +1,6 @@
-use {omega}/language/core/content.omg;
+use {omega}/language/core/memory/content.omg;
 use {owner}/main.omg as owner;
-use {omega}/language/core/nat.omg;
+use {omega}/language/core/math/nat.omg;
 
 // Importing a qualification does not authorize publishing its projection.
 machine Owned::content(region: @|owner|::Region) -> |content|::CountedQuantity<|owner|::ByteUnit>

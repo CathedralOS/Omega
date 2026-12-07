@@ -2,7 +2,7 @@
 // Place: local. Bounded wrapping product is computed and held in a local variable before subtraction.
 // Expected exit: 0
 
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine compute_prod(lhs: u64, rhs: u64) -> u64
 requires lhs >= 10u64 && lhs <= 20u64
     && rhs >= 5u64 && rhs <= 10u64

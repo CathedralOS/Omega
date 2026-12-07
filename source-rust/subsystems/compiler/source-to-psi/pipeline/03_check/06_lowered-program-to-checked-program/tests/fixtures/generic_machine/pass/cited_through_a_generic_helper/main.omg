@@ -1,8 +1,8 @@
 // A law may cite a generic machine that states nothing: it is read in place
 // with its machine parameter standing for the machine the citation passes.
 // `argue_twice::<id>` cites the generic law at `id`, whose premise holds.
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

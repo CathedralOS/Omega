@@ -5,7 +5,7 @@
 // zero `AddressFamily` is `Unspecified`, and case 0 of every outcome type is
 // `Error(NetworkErrorKind::Other)` so uninitialized results fail closed.
 
-use {omega}/language/core/network_authority.omg as authority;
+use {omega}/language/core/authority/network_authority.omg as authority;
 
 public data NetworkErrorKind [copy] {
     case Other;

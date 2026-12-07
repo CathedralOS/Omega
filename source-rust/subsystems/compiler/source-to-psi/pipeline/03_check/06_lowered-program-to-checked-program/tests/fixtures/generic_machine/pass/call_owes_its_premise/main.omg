@@ -1,8 +1,8 @@
 // A call of a generic mathematical machine that has a premise owes the
 // premise at the machines and arguments it passes. `apply_fixed::<id>(a)`
 // owes `id(a) = a`, which holds by unfolding `id`.
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

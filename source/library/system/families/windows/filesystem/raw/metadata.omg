@@ -4,8 +4,8 @@ use families/windows/filesystem/raw/metadata_native.omg as metadata_io;
 use families/windows/filesystem/raw/native.omg as win_io;
 use families/windows/filesystem/raw/paths.omg as windows_filesystem_paths;
 use families/windows/filesystem_host.omg as win_fs;
-use {omega}/language/core/filesystem_authority.omg as authority;
-use {omega}/language/core/numeric_conversion.omg as numeric;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 // Duplicate the handle with the same access rights to pin one open file object
 // across the three metadata queries. Reopening by path could hit a different

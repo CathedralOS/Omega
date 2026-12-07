@@ -1,7 +1,7 @@
 // The selected cleanup application retains code == 7 and its exclusive output reference through transport, then writes 7 to the original backing exactly once.
 // Place: local.
 // Expected exit: 0.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Seed [copy] { code: u64; }
 data Counter { value: u64; invocations: u64 in |numeric_policy|::Wrapping; }
 data Keeper<'storage> dropped by release_keeper<'storage> { output: @'storage mutable Counter; code: u64; }

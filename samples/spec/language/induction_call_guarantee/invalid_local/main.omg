@@ -2,7 +2,7 @@
 // comparison. The caller reads that record.
 // Place: local.
 // Expected exit: 0
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine gauss(n: u64 in |numeric_policy|::Wrapping, acc: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping
 terminates by n
 ensures result * 2 == acc * 2 + n * (n + 1)

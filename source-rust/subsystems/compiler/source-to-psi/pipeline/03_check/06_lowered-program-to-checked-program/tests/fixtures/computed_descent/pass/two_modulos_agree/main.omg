@@ -3,8 +3,8 @@
 // `saturating_sub(a, b)`, so it is proved by induction on fuel that reaches
 // its ranked formal. Its negative twin cites itself at `a` itself, which
 // does not descend.
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/nat.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
 
 machine mod(a: |nat|::Nat, b: |nat|::Nat) -> |nat|::Nat
 terminates by a

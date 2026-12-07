@@ -5,9 +5,9 @@
 // declared an equivalence by a named conformance whose three rows are
 // proved, and the quotient declaration selects that conformance. A value
 // enters the quotient only by `as`.
-use {omega}/language/core/relation.omg;
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/relation.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Representative {
     case Zero;

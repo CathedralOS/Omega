@@ -353,7 +353,7 @@ public machine exercise() -> u64 reaches BufferIo {
         let package_root = workspace.path().join("pkg");
         std::fs::create_dir_all(&package_root).unwrap();
         let build_source = format!(
-            r#"use {{omega}}/language/core/process_exit.omg as process;
+            r#"use {{omega}}/language/core/process/process_exit.omg as process;
 use main.omg as lib;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Package {{ name: "exit_provider" }};
@@ -364,9 +364,9 @@ machine build(builder: @mutable BuildPlan) {{
         std::fs::write(package_root.join("build.omg"), build_source).unwrap();
         std::fs::write(
             package_root.join("main.omg"),
-            r#"use {omega}/language/core/never.omg;
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/process_exit_native.omg as exit_primitive;
+            r#"use {omega}/language/core/types/never.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/process_exit_native.omg as exit_primitive;
 
 public NativeProcessExit satisfies |process_exit|::ProcessExit {
     machine exit_process(return_code: i32) -> |never|::Never

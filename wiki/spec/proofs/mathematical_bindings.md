@@ -20,12 +20,12 @@ terms, contracts, and assumption closure.
 
 ## Importing the mathematical foundation
 
-The toolchain file `{omega}/language/core/foundation.omg` exports `Level`,
+The toolchain file `{omega}/language/core/proof/foundation.omg` exports `Level`,
 `Type`, `Strict`, `Squash`, `Box`, and `Identity`. Examples below use this
 file-local import:
 
 ```omega
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 ```
 
 Ordinary [file lookup](../language/modules.md#names-and-imports) resolves the

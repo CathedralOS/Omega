@@ -152,7 +152,7 @@ public data Wrapper { slot: |shared_api|::Slot; }
         fs::write(
             consumer.join("build.omg"),
             r#"use {omega}/build/dependency.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/types/reflect.omg as reflect;
 use use_shared.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "consumer" };

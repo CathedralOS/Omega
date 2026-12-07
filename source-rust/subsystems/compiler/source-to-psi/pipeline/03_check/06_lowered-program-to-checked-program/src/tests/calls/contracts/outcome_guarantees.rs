@@ -27,7 +27,7 @@ fn verdict(build: &str) -> String {
 fn program(promised: u32, failure_arm: &str) -> String {
     format!(
         r#"
-use {{omega}}/language/core/foundation.omg as proof;
+use {{omega}}/language/core/proof/foundation.omg as proof;
 data Outcome [copy] {{ case Success; case Failure; }}
 data Gate [copy] {{ threshold: u32; }}
 let above(limit: u32, value: u32): |proof|::Strict<0> = value >= limit;

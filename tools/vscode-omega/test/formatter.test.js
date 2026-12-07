@@ -37,7 +37,7 @@ test('indents nested blocks and normalizes operator spacing', () => {
 
 test('preserves use paths, import aliases, lifetimes, borrows and generics', () => {
   const input = [
-    'use   {omega}/language/core/extent.omg   as   range;',
+    'use   {omega}/language/core/memory/extent.omg   as   range;',
     'use   main.omg   as   backing;',
     '',
     'public data   ActivationClaim   [linear];',
@@ -55,7 +55,7 @@ test('preserves use paths, import aliases, lifetimes, borrows and generics', () 
   ].join('\n');
 
   const expected = [
-    'use {omega}/language/core/extent.omg as range;',
+    'use {omega}/language/core/memory/extent.omg as range;',
     'use main.omg as backing;',
     '',
     'public data ActivationClaim [linear];',

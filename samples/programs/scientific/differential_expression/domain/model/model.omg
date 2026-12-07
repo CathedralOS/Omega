@@ -1,5 +1,5 @@
 use domain/math/math.omg;
-use {omega}/language/core/nat.omg;
+use {omega}/language/core/math/nat.omg;
 
 public data Study {
     groups: [i32; 6]; counts: [f64; 48]; factors: [f64; 6];

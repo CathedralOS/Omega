@@ -1,7 +1,7 @@
 use events/events.omg;
 use rooms/map.omg;
 use text/buffer.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 data Exit [copy] {
     command: |buffer|::ExitCommand;

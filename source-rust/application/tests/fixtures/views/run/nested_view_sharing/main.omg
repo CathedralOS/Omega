@@ -1,7 +1,7 @@
 // Two nested states pass mutable views back and forth unchanged; native code
 // keeps both states' view parameters in one slot, and writes through them
 // still land in the caller's buffers.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Span [copy] { s: u64; d: u64; n: u64; }
 
 machine add_row(raw: @mutable [u8], out: @mutable [u8], r: Span) -> bool terminates? {

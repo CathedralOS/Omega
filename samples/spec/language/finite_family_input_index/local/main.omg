@@ -1,7 +1,7 @@
 // A finite-family result retains the captured ordinary input index through selection, forwarding and storage, and its payload remains 7.
 // Expected exit: 0
 // Place: local.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Indexed<Limit: u32> { value: u32; }
 data FamilyRow = machine<Width: u32>(first: u32, limit: u32, observations: @mutable [u32; 5]) -> Indexed<limit>
     requires Width == 16 || Width == 32

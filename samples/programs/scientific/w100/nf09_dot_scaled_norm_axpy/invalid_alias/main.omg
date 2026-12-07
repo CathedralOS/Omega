@@ -1,4 +1,4 @@
-use {omega}/language/core/linear_algebra/linear_algebra.omg;
+use {omega}/language/core/math/linear_algebra.omg;
 
 // Intended rejection: simultaneous shared/exclusive loans of one backing.
 // The permitted exact self-alias operation is try_axpy_self_f64.

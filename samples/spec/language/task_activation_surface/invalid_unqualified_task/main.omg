@@ -1,4 +1,4 @@
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 machine settle<T>(task: |task|::Task<T>) -> |task|::TaskOutcome<T>
 reaches |task|::TaskLifecycle invokes |task|::TaskLifecycle suspends? blocks? crashes? Trap crashes? Abort

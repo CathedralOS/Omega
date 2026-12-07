@@ -1,8 +1,8 @@
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/cauchy.omg;
-use {omega}/language/core/real.omg;
-use {omega}/language/core/rat.omg;
-use {omega}/language/core/nat.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/cauchy.omg;
+use {omega}/language/core/math/real.omg;
+use {omega}/language/core/math/rat.omg;
+use {omega}/language/core/math/nat.omg;
 
 machine rational(q: |rat|::Rat) -> |cauchy|::Samples {
     |cauchy|::pack::<|rat|::Rat, |cauchy|::repeat>(|cauchy|::constant(q))

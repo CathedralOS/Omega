@@ -32,7 +32,7 @@ fn build(
     let build = format!(
         "use main.omg as app;
 use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/process_authority.omg as streams;
+use {{omega}}/language/core/authority/process_authority.omg as streams;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: \"{application}\" }};
     let allowed: [BoundaryServiceReference; 1] = [Build::service::<|streams|::StandardOutput>(builder)];
@@ -43,7 +43,7 @@ machine build(builder: @mutable BuildPlan) {{
 "
     );
     let main = format!(
-        "use {{omega}}/language/core/process_authority.omg;
+        "use {{omega}}/language/core/authority/process_authority.omg;
 use {{system}}/console.omg;
 data Buffers {{
     input: [u8; {bytes}];

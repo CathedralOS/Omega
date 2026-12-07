@@ -1,6 +1,6 @@
-use {omega}/language/core/content.omg as algebra;
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/nat.omg as nat;
+use {omega}/language/core/memory/content.omg as algebra;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg as nat;
 data Bytes {}
 data Bundle [linear] { count: u64; }
 domain Bundle::Owned;

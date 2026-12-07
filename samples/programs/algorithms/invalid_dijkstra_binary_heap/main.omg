@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 // Intended-invalid control for dijkstra_binary_heap: `pop_heap`'s
 // `requires h.length >= 1` must reject a caller that never established the
 // heap is non-empty — `main.heap.length` is 0 here, so the pop is unproven.

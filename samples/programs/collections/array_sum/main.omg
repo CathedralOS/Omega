@@ -1,8 +1,8 @@
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Overflow-safe reduction: sum a [i32; N] array into an i64 accumulator so a
 // total that would overflow i32 is still correct. 2_000_000_000 + 200_000_000 =
 // 2_200_000_000 exceeds i32's max (2_147_483_647); widening each element to i64

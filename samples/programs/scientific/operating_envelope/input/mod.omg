@@ -1,5 +1,5 @@
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // A complete newline-terminated packet of at most 26 signed decimal integers.
 // Magnitudes are checked before multiplication, so hostile input cannot wrap.

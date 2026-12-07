@@ -2,8 +2,8 @@
 // `alternate::<Step, Other>` applies `Step` and `Other` in turn, by calling
 // itself with the two swapped; its law is an induction whose hypothesis is
 // the law at the swapped machines, so both must fix `a`.
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

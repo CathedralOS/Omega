@@ -1,8 +1,8 @@
 // The worker keeps its token across a suspending call. The separate settle
 // machine consumes a linear task through the selected lifecycle operation.
 
-use {omega}/language/core/task.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/concurrency/task.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 public boundary trait Sleeper {
     machine park(token: i32) reaches none suspends?;

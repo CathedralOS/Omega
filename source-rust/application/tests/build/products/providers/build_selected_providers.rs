@@ -400,9 +400,9 @@ fn a_selected_provider_with_another_answer_traps_at_the_entry_check() {
 /// field accessor with no source declaration of its own.
 fn placed_writer(stored: u64) -> String {
     format!(
-        "use {{omega}}/language/core/access/access.omg;
-use {{omega}}/language/core/layout.omg;
-use {{omega}}/language/core/reflect/reflect.omg;
+        "use {{omega}}/language/core/memory/access.omg;
+use {{omega}}/language/core/memory/layout.omg;
+use {{omega}}/language/core/types/reflect.omg;
 
 public data Cell {{ held: u64; }}
 public domain Cell::Placed access CellAccess;
@@ -645,9 +645,9 @@ fn a_resident_provider_requires_layout_storage_for_its_value_type() {
         return;
     };
     let program = r#"
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
-use {omega}/language/core/access/access.omg as access;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
+use {omega}/language/core/memory/access.omg as access;
 public data Word {}
 public data Other {}
 public data TestMemory {}
@@ -703,7 +703,7 @@ machine storage_probe() {}
         ] {
             let build = format!(
                 r#"use main.omg as app;
-use {{omega}}/language/core/layout.omg as layout;
+use {{omega}}/language/core/memory/layout.omg as layout;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "storage_probe" }};
     Build::accept_boundary::<|layout|::NativeAccess<|app|::{placement}, |app|::{value}, |app|::{storage}, |app|::TestMemory>>(builder);
@@ -735,7 +735,7 @@ fn a_resident_index_alias_preserves_its_imported_value_type() {
     let target = host.target_name();
     let build = format!(
         r#"use main.omg as app;
-use {{omega}}/language/core/layout.omg as layout;
+use {{omega}}/language/core/memory/layout.omg as layout;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "storage_probe" }};
     Build::accept_boundary::<|app|::MemorySupply>(builder);

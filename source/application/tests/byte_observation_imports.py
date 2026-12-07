@@ -9,7 +9,7 @@ from spec_parity import detect_host_target
 
 
 def check_imports(compiler):
-    canonical = "{omega}/language/core/byte_observation/byte_observation.omg"
+    canonical = "{omega}/language/core/collections/byte_observation.omg"
     with scratch_dir() as tmp:
         root = Path(tmp)
         (root / "shadow.omg").write_text(

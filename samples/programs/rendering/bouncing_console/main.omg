@@ -1,5 +1,5 @@
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/clock.omg;
 use {system}/console.omg;
 // A bouncing ball animated in place on one console line -- the first demo of timed

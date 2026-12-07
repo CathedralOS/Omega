@@ -1,4 +1,4 @@
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Frame {
     bytes: [u8; 12];
     frame: u32 in |numeric_policy|::Wrapping;

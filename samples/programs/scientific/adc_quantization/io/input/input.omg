@@ -1,9 +1,9 @@
 // Tokens are bounded signed decimal integers. 2001 = malformed, 2002 = EOF.
 // Neither sentinel is an admitted physical setting or sample.
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 public machine number() -> i64 in |numeric_policy|::Wrapping reaches |process_authority|::StandardInput
 invokes |console|::Console

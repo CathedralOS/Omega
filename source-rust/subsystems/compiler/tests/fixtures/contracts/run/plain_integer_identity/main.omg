@@ -1,4 +1,4 @@
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 machine keep(left: u64, right: u64, other: u64)
 requires |proof|::Identity::<u64>(left, right)

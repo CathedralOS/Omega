@@ -2,7 +2,7 @@
 // Invalid: lhs upper bound 81 allows sum 101, violating verify_sum contract. Place: local.
 // Expected diagnostic: cannot prove requires contract for call verify_sum
 
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine verify_sum(sum: i8) -> i32
 requires sum >= 50i8 && sum <= 100i8
 {

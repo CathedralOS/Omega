@@ -2,8 +2,8 @@
 // `plus_local` computes exactly as the library's `add` does, but no
 // conformance declares laws for it, so nothing licenses reordering its
 // operands. `mul` is still the library's.
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/nat.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
 
 machine plus_local(a: |nat|::Nat, b: |nat|::Nat) -> |nat|::Nat
 terminates by a

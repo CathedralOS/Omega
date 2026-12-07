@@ -7,7 +7,7 @@ use families/windows/filesystem/adapter/locking.omg as locking;
 use families/windows/filesystem/adapter/metadata.omg as metadata;
 use families/windows/filesystem/adapter/paths.omg as filesystem_paths;
 use families/windows/filesystem/adapter/sequences.omg as sequences;
-use {omega}/language/core/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 // Windows implementation of the portable `Filesystem` service, built on
 // `WindowsFilesystemHost`. Operations with no portable Windows equivalent

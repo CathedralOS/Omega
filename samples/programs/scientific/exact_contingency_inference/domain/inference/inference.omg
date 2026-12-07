@@ -1,6 +1,6 @@
 use domain/statistics/statistics.omg;
 use domain/tables/tables.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Enumerate the first two cells; margins determine the remaining four.
 // At most 81 candidates. Structural-zero conditioning renormalizes factorial weights.
 public machine analyze(model: @|tables|::Model) -> |tables|::Inference terminates? {

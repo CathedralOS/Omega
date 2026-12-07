@@ -21,7 +21,7 @@
 // - `last_error` reads thread-local `GetLastError` after a failed `create_file`
 //   or `duplicate_handle`.
 use filesystem_host.omg as paths;
-use {omega}/language/core/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 // Zero-initialized value is `Error(0)`; timestamp `0` is a valid `FILETIME`.
 public data WindowsFileTimeResult {

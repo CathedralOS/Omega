@@ -31,7 +31,7 @@ Part of MARK III Tier 4 Milestone M22
 (`wiki/drafts/designs/mark3/27_m22_diagnostics_unwind_parallel.md`).
 */
 
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
 
 public data LineSpan [copy] {

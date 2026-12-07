@@ -1,5 +1,5 @@
-use {omega}/language/core/external_binding.omg as native;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/process/external_binding.omg as native;
+use {omega}/language/core/types/reflect.omg as reflect;
 use targets/uefi_x86_64/handoff.omg as uefi_handoff;
 use targets/uefi_x86_64/handoff_session.omg as uefi_handoff_session;
 use targets/uefi_x86_64/tables.omg as uefi_tables;

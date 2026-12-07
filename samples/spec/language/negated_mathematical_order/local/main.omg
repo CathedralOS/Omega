@@ -1,4 +1,4 @@
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 // Fact: a named negated integer-order predicate establishes value <= 5 for exact 5u64 - value.
 // Expected exit: 0
 let within(limit: u64, value: u64): |proof|::Strict<0> = !(value > limit);

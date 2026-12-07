@@ -1,8 +1,8 @@
 // The passing program with `plus_comm` proved but no longer declared as the
 // trait's `add_comm`. Regrouping is still licensed; reordering is not, so the
 // four addends of the successor case cannot be brought into one order.
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

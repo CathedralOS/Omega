@@ -18,14 +18,14 @@ const DRAIN: &str =
     include_str!("../../../../tests/fixtures/fuel_recursion/fail/drain_local_data/main.omg");
 const ALGEBRA: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../../../../../source/library/core/algebra.omg"
+    "/../../../../../../../source/library/core/proof/algebra.omg"
 ));
 
 fn proofs(source: &str) -> String {
     let start = source.find("data Peano").expect("the fixture's data");
     let end = source.find("data Main").expect("the fixture's entry state");
     format!(
-        "use {{omega}}/language/core/foundation.omg as proof;\n{}",
+        "use {{omega}}/language/core/proof/foundation.omg as proof;\n{}",
         &source[start..end]
     )
 }
@@ -115,11 +115,11 @@ fn a_machine_that_recurses_on_a_computed_value_of_local_data_is_refused() {
 fn judged_library(files: &[(&str, &str)]) -> Vec<RouteVerdict> {
     let nat = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../../source/library/core/nat.omg"
+        "/../../../../../../../source/library/core/math/nat.omg"
     ));
     let first = nat.find("public data Nat {").expect("the data declaration");
     let nat = format!(
-        "use {{omega}}/language/core/algebra.omg;\nuse {{omega}}/language/core/foundation.omg as proof;\n{}",
+        "use {{omega}}/language/core/proof/algebra.omg;\nuse {{omega}}/language/core/proof/foundation.omg as proof;\n{}",
         &nat[first..]
     );
     judged_library_files(&nat, files)
@@ -136,7 +136,7 @@ pub(in crate::tests) fn judged_library_files(
                 name,
                 text.replacen(
                     "use algebra.omg;",
-                    "use {omega}/language/core/algebra.omg;",
+                    "use {omega}/language/core/proof/algebra.omg;",
                     1,
                 ),
             )
@@ -212,21 +212,21 @@ fn every_law_of_rat_is_judged() {
             "nat_metric.omg",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../../../../../source/library/core/nat_metric.omg"
+                "/../../../../../../../source/library/core/math/nat_metric.omg"
             )),
         ),
         (
             "int.omg",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../../../../../source/library/core/int.omg"
+                "/../../../../../../../source/library/core/math/int.omg"
             )),
         ),
         (
             "rat.omg",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../../../../../source/library/core/rat.omg"
+                "/../../../../../../../source/library/core/math/rat.omg"
             )),
         ),
     ]);
@@ -287,7 +287,7 @@ fn every_law_of_rat_is_judged() {
 
 const CAUCHY: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../../../../../source/library/core/cauchy.omg"
+    "/../../../../../../../source/library/core/math/cauchy.omg"
 ));
 
 fn judged_cauchy(cauchy: &str) -> Vec<RouteVerdict> {
@@ -296,21 +296,21 @@ fn judged_cauchy(cauchy: &str) -> Vec<RouteVerdict> {
             "nat_metric.omg",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../../../../../source/library/core/nat_metric.omg"
+                "/../../../../../../../source/library/core/math/nat_metric.omg"
             )),
         ),
         (
             "int.omg",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../../../../../source/library/core/int.omg"
+                "/../../../../../../../source/library/core/math/int.omg"
             )),
         ),
         (
             "rat.omg",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../../../../../source/library/core/rat.omg"
+                "/../../../../../../../source/library/core/math/rat.omg"
             )),
         ),
         ("cauchy.omg", cauchy),
@@ -573,7 +573,7 @@ fn the_public_real_quotient_requires_convergence_of_the_projected_sequences() {
 #[test]
 fn the_real_sequence_cannot_store_a_large_state_directly() {
     let source = format!(
-        "use {{omega}}/language/core/int.omg;\n{REAL_SEQUENCES}\n{}",
+        "use {{omega}}/language/core/math/int.omg;\n{REAL_SEQUENCES}\n{}",
         r"machine at_large(x: Pair, n: |nat|::Nat) -> |rat|::Rat {
     |rat|::Rat { num: |int|::IntPair { neg: |nat|::Nat::Zero, pos: n }, den: |nat|::Nat::Succ { prev: |nat|::Nat::Zero } }
 }
@@ -769,7 +769,7 @@ ensures |proof|::Identity::<|nat|::Nat>(
 
 /// Natural order over local data, decided as `core/nat.omg` decides it: by
 /// cases on the computed `saturating_sub(left, right)`, answering `bool`.
-const ORDER: &str = "use {omega}/language/core/foundation.omg as proof;
+const ORDER: &str = "use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

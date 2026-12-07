@@ -1,4 +1,4 @@
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/console.omg;
 
 public machine word(value: u64) reaches |process|::StandardOutput {

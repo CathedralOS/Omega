@@ -1,6 +1,6 @@
 // Invalid control for executable custody-free quotient realization.
-use {omega}/language/core/relation.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/relation.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Representative [copy] { value: i32; }
 

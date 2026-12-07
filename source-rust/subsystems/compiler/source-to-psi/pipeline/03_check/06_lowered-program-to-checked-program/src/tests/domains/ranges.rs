@@ -159,7 +159,7 @@ fn an_unsigned_remainder_is_below_a_positive_divisor() {
 fn policy_remainder_is_below_its_own_positive_unsigned_divisor() {
     for policy in ["Wrapping", "Saturating"] {
         let source = format!(
-            "use {{omega}}/language/core/numeric_policy/numeric_policy.omg;
+            "use {{omega}}/language/core/numeric/numeric_policy.omg;
              machine sample(a: u32 in |numeric_policy|::{policy}, divisor: u32 in |numeric_policy|::{policy}, other: u32) -> u32
              requires (divisor as - |numeric_policy|::{policy}) > 0 ensures result < (divisor as - |numeric_policy|::{policy}) {{
                  let dividend: u32 in |numeric_policy|::{policy} = a + 3u32;

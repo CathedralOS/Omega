@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 
 // Expected exit: 0. The program ends through the canonical process-exit
 // requirement, which has no normal return. `require_success` exits on one

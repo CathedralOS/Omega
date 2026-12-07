@@ -2,7 +2,7 @@
 // Consume at most 256 bytes, including trailing whitespace. No decimal syntax,
 // signs, partial records, extra tokens, or silent buffer truncation.
 use domain/model/model.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
 
 public data Input { tokens: [i32; 13]; valid: bool; }

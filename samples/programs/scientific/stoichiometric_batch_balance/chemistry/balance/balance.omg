@@ -1,5 +1,5 @@
 use chemistry/model/model.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // All arithmetic is bounded independently of machine representation: atoms
 // <=16, coefficients <=8, and each elemental side <=256. Wrapping carriers

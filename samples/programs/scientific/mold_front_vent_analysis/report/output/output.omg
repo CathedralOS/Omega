@@ -1,7 +1,7 @@
 use model/fill/fill.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 machine decimal(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput terminates? {
     transition divisor > 0 {

@@ -3,10 +3,10 @@ use domain/ledger/ledger.omg;
 use domain/normalization/normalization.omg;
 use domain/report/report.omg;
 use domain/sequence/sequence.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Complete streamed synthetic variant-normalization application.
 
 data Main { }

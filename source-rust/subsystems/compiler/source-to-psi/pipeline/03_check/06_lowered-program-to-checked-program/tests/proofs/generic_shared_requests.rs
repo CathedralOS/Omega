@@ -14,10 +14,10 @@ mod program;
 
 use program::Program;
 
-const CONVERSION: &str = include_str!("../../../../../../../../../source/library/core/conversion.omg");
+const CONVERSION: &str = include_str!("../../../../../../../../../source/library/core/types/conversion.omg");
 
 const SHARED: &str = r#"
-use {omega}/language/core/conversion.omg;
+use {omega}/language/core/types/conversion.omg;
 
 data Pair [copy] { first: u8; last: u8; }
 data Failure [copy] { case InvalidTag; }
@@ -48,7 +48,7 @@ machine main() crashes? Trap {
 "#;
 
 const EXCLUSIVE: &str = r#"
-use {omega}/language/core/conversion.omg;
+use {omega}/language/core/types/conversion.omg;
 
 data Pair [copy] { first: u8; last: u8; }
 data Failure [copy] { case InvalidTag; }

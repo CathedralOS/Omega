@@ -1,6 +1,6 @@
 use main.omg as app;
 use payload/payload.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data OrdinaryPath {}
 data Visits { value: u64 in |numeric_policy|::Wrapping; }
 machine path(value: @OrdinaryPath, visits: @mutable Visits) -> u64 {

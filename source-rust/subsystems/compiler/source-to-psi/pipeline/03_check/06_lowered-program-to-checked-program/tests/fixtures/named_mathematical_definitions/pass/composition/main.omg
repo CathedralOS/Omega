@@ -1,4 +1,4 @@
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 let compose<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level,
             A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>>(

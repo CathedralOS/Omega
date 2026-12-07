@@ -15,11 +15,11 @@ mod program;
 
 use program::Program;
 
-const FOUNDATION: &str = include_str!("../../../../../../../../../source/library/core/foundation.omg");
+const FOUNDATION: &str = include_str!("../../../../../../../../../source/library/core/proof/foundation.omg");
 
 /// A model whose uniqueness law follows from what `represents` compares.
 const MODEL: &str = r#"
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Pair [copy] { first: u8; last: u8; }
 data FirstFrame [copy] { tag: u8; first: u8; last: u8; }

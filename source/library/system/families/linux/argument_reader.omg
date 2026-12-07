@@ -2,7 +2,7 @@
 // can stop anywhere, including between a word and its terminator. Keep the
 // current word's size across reads even after the caller's output fills.
 use arguments.omg;
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/authority/process_authority.omg as process;
 
 trait ArgumentFile {
     machine open() -> i32 reaches |process|::ProcessArguments;

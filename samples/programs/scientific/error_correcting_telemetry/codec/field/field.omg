@@ -1,7 +1,7 @@
 // Synthetic RS(4,2) over F5, evaluations at x=0,1,2,3.
 // Wrapping arithmetic is private scratch; values are reduced after every
 // bounded operation. It is never used to justify indexing or input validity.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Frame { first: i32 in |numeric_policy|::Wrapping; second: i32 in |numeric_policy|::Wrapping; third: i32 in |numeric_policy|::Wrapping; fourth: i32 in |numeric_policy|::Wrapping; }
 public machine encode(intercept: i32 in |numeric_policy|::Wrapping, slope: i32 in |numeric_policy|::Wrapping) -> Frame {
     Frame { first: intercept % 5, second: (intercept + slope) % 5,

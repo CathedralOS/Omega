@@ -1,7 +1,7 @@
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Expected exit: 10.
 // An infix calculator over standard input. It reads
 // "- ( 3 - 10 ) * 17 % 50 - 3 ^ 2", skips spaces and tabs, tokenizes

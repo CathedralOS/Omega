@@ -1,6 +1,6 @@
 use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "placed_entry_ram" };

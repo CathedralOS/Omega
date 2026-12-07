@@ -15,9 +15,9 @@ use terminal_psi::{StructuralPathSegment, StructuralTypeShape, TargetMachineCall
 
 fn placed_entry_source(entry_body: &str) -> String {
     format!(
-        r#"use {{omega}}/language/core/access/access.omg;
-use {{omega}}/language/core/layout.omg;
-use {{omega}}/language/core/reflect/reflect.omg;
+        r#"use {{omega}}/language/core/memory/access.omg;
+use {{omega}}/language/core/memory/layout.omg;
+use {{omega}}/language/core/types/reflect.omg;
 
 public data Registers {{
     status: u32;

@@ -4,8 +4,8 @@
 // rearrange tier has no license and the shuffle lemma must fence exactly as
 // before the tier existed. Whether a proof compiles must never depend on
 // what happens to be in scope (the Lean CommRing-instance precedent).
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

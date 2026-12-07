@@ -6,7 +6,7 @@
 // length. The empty list has both zero. A longer list has one more element
 // than its tail and its tail's total plus that element, and the law for the
 // tail is the induction hypothesis.
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 
 data Vector<Length: u64, Total: u64>
     requires ((self in Vector::Nil) && (Length == 0 && Total == 0)) || ((self in Vector::Cons) && (self.head <= 10 && embed(self.previous) + 1 == embed(Length)

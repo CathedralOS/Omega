@@ -1,4 +1,4 @@
-use {omega}/language/core/wait_wake.omg as core_wait;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 
 // Atomic-word wait/wake boundary matching `core::wait_wake::WaitWake`.
 //

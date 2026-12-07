@@ -1,7 +1,7 @@
 // Complete target-neutral reproducer. Expected main result: 42.
 // The local byte owner must remain live across the selected case edge.
 // Expected exit: 0
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data ReadOutcome {
     case Complete(count: u64);
     case End(count: u64);

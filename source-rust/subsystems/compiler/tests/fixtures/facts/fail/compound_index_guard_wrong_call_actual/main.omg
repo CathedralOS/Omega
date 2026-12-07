@@ -1,6 +1,6 @@
 // The live fact 0 <= b * 20 + a < 200 permits storing 7 at grid[b * 20 + a].
 // Expected exit: 0
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Main {
     hits: i32 in |numeric_policy|::Wrapping;
     a: i32 in |numeric_policy|::Wrapping;

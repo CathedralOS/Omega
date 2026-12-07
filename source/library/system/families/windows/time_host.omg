@@ -1,6 +1,6 @@
 use time_host.omg as time_host;
 use families/windows/time_host_native.omg as raw_time;
-use {omega}/language/core/numeric_conversion.omg as numeric;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 public WindowsTimeHost satisfies |time_host|::TimeHost {
     // Failed reads return zero; Time owns degraded-clock handling.

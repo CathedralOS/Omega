@@ -28,7 +28,7 @@
       - `Atomic::fence` accepts only `FenceOrdering` values `Receive | Publish | ReceivePublish`.
   - **Multiplicity & domain policy:** `AtomicLoad` and observing `AtomicCompareExchange[Once]` require `[copy]` `T`. `AtomicStore` rejects `[linear]` `T`. `AtomicSwap` and non-observing `AtomicTryExchange[Once]` preserve affine/linear ownership. CAS returns `Mismatched = 0`, `Exchanged = 1`, or `Uncommitted = 2` (for `Once`). Domain `access` allowlists apply: loads need read, stores need write, RMW needs both.
 
-### 1.3 `native_borrows` (`{omega}/language/core/unsafe.omg`)
+### 1.3 `native_borrows` (`{omega}/language/core/memory/unsafe.omg`)
 - **Spec:** `wiki/spec/resources/native_borrows.md#forming-a-borrow`, `#upgrading-an-existing-borrow`, `#build-admission-and-diagnostics`.
 - **Three generic core operations (memberless boundary parent `Unsafe`):**
   - `|unsafe|::borrow_at::<T>(address: address) -> @T` — reaches `RawMemoryRead`.
@@ -165,11 +165,11 @@ public const CHK_WORK_BOUND_EXCEEDED: u8  = 69; // Schedule-1 work exceeds ceili
 ## 3. Pass-by-Pass Implementation Plan
 
 ### 3.1 `lex/lexer.omg`
-- **Zero new reserved keywords:** `access`, `address`, `NoOrdering`, `Receive`, `Publish`, `ReceivePublish`, `GlobalOrder`, and `Unsafe` remain contextual `TOK_IDENT`s matched by `span_eq` or core imports (`{omega}/language/core/unsafe.omg`, `{omega}/language/core/access/access.omg`, `{omega}/language/core/atomic.omg`).
+- **Zero new reserved keywords:** `access`, `address`, `NoOrdering`, `Receive`, `Publish`, `ReceivePublish`, `GlobalOrder`, and `Unsafe` remain contextual `TOK_IDENT`s matched by `span_eq` or core imports (`{omega}/language/core/memory/unsafe.omg`, `{omega}/language/core/memory/access.omg`, `{omega}/language/core/atomic.omg`).
 
 ### 3.2 `pass1_index/index.omg`
 1. **Pre-seed core identities:** Seed `TY_ADDRESS = 22` (`size = 8, align = 8, COPY_COPY`) and `Unsafe` plus its 5 child boundary bits (`2..=7`) in `EffectTable` with parent-mask closure (`boundary_parent_mask[child] = REACH_BIT_UNSAFE | (1 << (bit - 1))`).
-2. **Core module recognizers:** Record import aliases for `{omega}/language/core/unsafe.omg` (`prog.unsafe_import_id`), `{omega}/language/core/access/access.omg` (`prog.access_import_id`), and `{omega}/language/core/atomic.omg` (`prog.atomic_import_id`).
+2. **Core module recognizers:** Record import aliases for `{omega}/language/core/memory/unsafe.omg` (`prog.unsafe_import_id`), `{omega}/language/core/memory/access.omg` (`prog.access_import_id`), and `{omega}/language/core/atomic.omg` (`prog.atomic_import_id`).
 3. **Domain `access` clause (`scan_domain`):** Parse optional `access PolicyName[<args>];` on `domain Carrier::Name [requires ...] [access Policy] [dropped by fn];` and populate `prog.access_policies[dom_bit]`:
    - For `IssuedBy<|reflect|::callable(r)>` and `IssuedByAny<N, [...]>`, set `issuance_kind = ISSUANCE_ONLY` and store exact `DeclId`s in `route_decls[]` (reject ambiguous overloads or implementations named directly instead of their trait requirement).
    - For a named `AccessPolicy`, store `Issuance`, `allow_readers`, `allow_writers`, and `obs_kind` in `AccessPolicyTable`. If `Issuance` is omitted or zeroed, default to `ISSUANCE_ONLY` with `count = 0` (fail closed).

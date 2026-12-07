@@ -1,10 +1,10 @@
 use main.omg as backing;
 use bump/bump.omg as bump;
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/run.omg as run;
-use {omega}/language/core/vec.omg as core_vec;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/memory/run.omg as run;
+use {omega}/language/core/collections/vec.omg as core_vec;
 
-// Dense vector wrappers built on `{omega}/language/core/vec.omg`, adding
+// Dense vector wrappers built on `{omega}/language/core/collections/vec.omg`, adding
 // `Bump`-backed growth and a concrete `u32` vector helper.
 //
 // `Vec<T>` is the core vector over a live `Run` and adjacent vacant spare

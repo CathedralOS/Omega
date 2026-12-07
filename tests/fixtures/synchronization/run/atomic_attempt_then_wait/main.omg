@@ -1,5 +1,5 @@
 // A matched attempt can leave the flag held. Clear it on that return path.
-use {omega}/language/core/layout.omg;
+use {omega}/language/core/memory/layout.omg;
 
 data Flag { held: AtomicU32; }
 

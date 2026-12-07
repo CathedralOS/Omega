@@ -2,8 +2,8 @@ use input/input.omg;
 use model/model.omg;
 use planner/planner.omg;
 use report/report.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // NEW071: exhaustive bounded manufacturing cut planner. All data is synthetic.
 

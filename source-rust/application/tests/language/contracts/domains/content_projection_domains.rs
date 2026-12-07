@@ -1,7 +1,7 @@
 //! Core Content admits the two resource algebras declared in content.omg.
 use super::program;
 
-const ARBITRARY_ALGEBRA: &str = r#"use {omega}/language/core/content.omg as algebra;
+const ARBITRARY_ALGEBRA: &str = r#"use {omega}/language/core/memory/content.omg as algebra;
 data Region { length: u64; }
 domain Region::Owned;
 machine Owned::measure(subject: @Region) -> u64
@@ -23,15 +23,15 @@ fn a_declaring_package_cannot_choose_an_arbitrary_content_algebra() {
 fn a_user_content_trait_keeps_its_declared_algebra() {
     let source = ARBITRARY_ALGEBRA
         .replace(
-            "use {omega}/language/core/content.omg as algebra;",
+            "use {omega}/language/core/memory/content.omg as algebra;",
             "trait Content<Owner, A> { machine project(subject: @Owner) -> A; }",
         )
         .replace("|algebra|::Content", "Content");
     program::assert_silent_return(&source);
 }
 
-const FIELD_PROJECTION: &str = r#"use {omega}/language/core/content.omg as algebra;
-use {omega}/language/core/nat.omg as nat;
+const FIELD_PROJECTION: &str = r#"use {omega}/language/core/memory/content.omg as algebra;
+use {omega}/language/core/math/nat.omg as nat;
 data Bytes {}
 data Region { length: u64; }
 domain Region::Owned;
@@ -150,9 +150,9 @@ fn interval_projection_orders_proof_naturals_before_qualifying_the_resource() {
     );
 }
 
-const REBUILT_RESULT: &str = r#"use {omega}/language/core/content.omg as algebra;
-use {omega}/language/core/nat.omg as nat;
-use {omega}/language/core/foundation.omg as proof;
+const REBUILT_RESULT: &str = r#"use {omega}/language/core/memory/content.omg as algebra;
+use {omega}/language/core/math/nat.omg as nat;
+use {omega}/language/core/proof/foundation.omg as proof;
 data Bytes {}
 data Region [linear] dropped by drop_region { length: u64; }
 domain Region::Owned;
@@ -208,7 +208,7 @@ fn promising_content_membership_requires_a_qualified_returned_value() {
 
 #[test]
 fn installed_core_joins_two_owned_vacant_extents_only_under_its_contract() {
-    let source = r#"use {omega}/language/core/extent.omg as ranges;
+    let source = r#"use {omega}/language/core/memory/extent.omg as ranges;
 machine join(
     left: |ranges|::Extent in |ranges|::Extent::Granted & |ranges|::Extent::Vacant,
     right: |ranges|::Extent in |ranges|::Extent::Granted & |ranges|::Extent::Vacant
@@ -235,7 +235,7 @@ machine main() {}"#;
 
 #[test]
 fn installed_core_can_rejoin_every_admitted_cut() {
-    let source = r#"use {omega}/language/core/extent.omg as ranges;
+    let source = r#"use {omega}/language/core/memory/extent.omg as ranges;
 machine rejoin(
     whole: |ranges|::Extent in |ranges|::Extent::Granted & |ranges|::Extent::Vacant,
     requested: u64
@@ -437,9 +437,9 @@ fn an_interval_residual_can_have_two_disjoint_pieces() {
 
 #[test]
 fn counted_quantity_residual_checks_exact_difference_and_refuses_underflow() {
-    let source = r#"use {omega}/language/core/content.omg as algebra;
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/nat.omg as nat;
+    let source = r#"use {omega}/language/core/memory/content.omg as algebra;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg as nat;
 data Unit {}
 data Bundle [linear] { count: u64; }
 domain Bundle::Owned;
@@ -476,7 +476,7 @@ machine main() {}"#;
 
 #[test]
 fn opening_a_pair_preserves_ownership_of_each_qualified_field() {
-    let source = r#"use {omega}/language/core/extent.omg as ranges;
+    let source = r#"use {omega}/language/core/memory/extent.omg as ranges;
 machine forward(parts: |ranges|::VacantExtentParts) -> |ranges|::VacantExtentParts {
     let { taken, rest } = parts;
     |ranges|::VacantExtentParts { taken: taken, rest: rest }
@@ -492,10 +492,10 @@ machine main() {}"#;
 
 /// Machines that author their own interval laws over a package-local carrier.
 /// Nothing calls them from `main`, so each law is judged from its body alone.
-const AUTHORED_INTERVAL_LAWS: &str = r#"use {omega}/language/core/content.omg;
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/nat.omg;
-use {omega}/language/core/drop.omg;
+const AUTHORED_INTERVAL_LAWS: &str = r#"use {omega}/language/core/memory/content.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/types/drop.omg;
 data Region [linear] dropped by drop_region { base: u64; length: u64; }
 machine drop_region(region: Region) { let Region { base as _, length as _ } = move region; }
 domain Region::Owned;
@@ -752,8 +752,8 @@ fn a_nested_state_conserves_the_content_its_body_returns() {
 
 #[test]
 fn an_issuer_must_conserve_content_when_it_splits_a_claim() {
-    let imports = "use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;";
+    let imports = "use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;";
     let source = format!(
         "{imports}\n{}",
         AUTHORED_INTERVAL_LAWS.replace(
@@ -803,9 +803,9 @@ fn a_cast_cannot_mint_the_root_of_a_content_domain() {
     );
 }
 
-const INDEPENDENT_PARTITION: &str = r#"use {omega}/language/core/content.omg;
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/nat.omg;
+const INDEPENDENT_PARTITION: &str = r#"use {omega}/language/core/memory/content.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
 data Region [linear] dropped by drop_region { base: u64; length: u64; }
 domain Region::First;
 domain Region::Second;
@@ -859,8 +859,8 @@ fn opening_an_input_needs_a_law_for_each_independent_qualification() {
     );
 }
 
-const GENERIC_TRANSFER: &str = r#"use {omega}/language/core/content.omg;
-use {omega}/language/core/foundation.omg as proof;
+const GENERIC_TRANSFER: &str = r#"use {omega}/language/core/memory/content.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 data Units {}
 data Payload {}
 data Region [linear] dropped by cleanup_region { amount: u64; }
@@ -892,7 +892,7 @@ fn a_generic_trait_carries_its_content_guarantee_to_each_implementation() {
 }
 
 fn with_transfer_contract() -> String {
-    let transfer = r#"use {omega}/language/core/foundation.omg as proof;
+    let transfer = r#"use {omega}/language/core/proof/foundation.omg as proof;
 public boundary trait Transfer {
         machine pass(input: Region in Owned) -> Region
         reaches none
@@ -1007,10 +1007,10 @@ fn a_content_guarantee_cannot_borrow_an_unqualified_input_or_an_entry_result() {
     assert!(report.contains("has no entry content"), "{report}");
 }
 
-const FORWARDER: &str = r#"use {omega}/language/core/extent.omg as extent;
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/content.omg;
-use {omega}/language/core/nat.omg;
+const FORWARDER: &str = r#"use {omega}/language/core/memory/extent.omg as extent;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/memory/content.omg;
+use {omega}/language/core/math/nat.omg;
 public boundary trait Move {
     machine pass(storage: |extent|::Extent in |extent|::Extent::Granted) -> |extent|::Extent
     reaches none

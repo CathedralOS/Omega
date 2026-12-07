@@ -4,7 +4,7 @@
 // Factor once; forward/back substitution preserves the authored complex state.
 use domain/complex/complex.omg;
 use domain/model/model.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public machine factor(problem: @mutable |model|::Problem) terminates? {
     transition { _ -> rows(problem, 0) }
     machine rows(problem: @mutable |model|::Problem, row: i32) terminates? {

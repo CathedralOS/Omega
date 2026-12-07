@@ -17,8 +17,8 @@ fn check(source: &str) -> (bool, String) {
 }
 
 const FORWARD: &str = r#"
-use {omega}/language/core/option.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/types/option.omg;
+use {omega}/language/core/concurrency/task.omg;
 machine complete(task: |task|::Task<u32> in |task|::Task::Live<u32>) -> |task|::TaskOutcome<u32>
 reaches |task|::TaskLifecycle invokes |task|::TaskLifecycle suspends? blocks? crashes? Trap crashes? Abort {
     |task|::TaskLifecycle::request_cancel::<u32>(@task);
@@ -60,8 +60,8 @@ fn matching_task_fields_do_not_supply_an_activation() {
 fn a_numeric_task_cannot_issue_its_own_membership() {
     let (accepted, report) = check(
         r#"
-use {omega}/language/core/option.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/types/option.omg;
+use {omega}/language/core/concurrency/task.omg;
 machine mint() -> |task|::Task<u32> in |task|::Task::Live<u32> {
     let task: |task|::Task<u32> = |task|::Task { provider: 1, activation: 2, outcome: |option|::Optional::None };
     task as +Live<u32>
@@ -81,7 +81,7 @@ machine main() {}
 fn a_same_spelled_machine_accepts_its_own_argument() {
     let (accepted, report) = check(
         r#"
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/task.omg;
 data Token { id: u32; }
 machine finish(token: Token) -> u32 { token.id }
 machine main() {}
@@ -147,9 +147,9 @@ fn task_runtime_build_file(select_runtime: bool) -> String {
         r#"
 use main.omg as app;
 use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/process_exit.omg;
-use {{omega}}/language/core/task.omg;
-use {{omega}}/language/core/task_scheduler.omg as task_scheduler;
+use {{omega}}/language/core/process/process_exit.omg;
+use {{omega}}/language/core/concurrency/task.omg;
+use {{omega}}/language/core/concurrency/task_scheduler.omg as task_scheduler;
 
 machine build(plan: @mutable BuildPlan) {{
     plan.product = BuildProduct::Application {{ name: "task_runtime_probe" }};
@@ -169,8 +169,8 @@ fn selected_task_runtime_provider_runs_fixed_activation_with_explicit_authority(
     let target = host_target_name();
     let build = task_runtime_build_file(true);
     let main = r#"
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 machine worker(x: u32) -> u32 reaches none {
     x *% 2u32 +% 1u32
@@ -269,8 +269,8 @@ fn selected_task_runtime_provider_works_when_only_start_is_reached() {
     let target = host_target_name();
     let build = task_runtime_build_file(true);
     let main = r#"
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 machine worker(x: u32) -> u32 reaches none {
     x +% 5u32
@@ -348,7 +348,7 @@ suspends? blocks? crashes? Trap crashes? Abort {
 fn task_runtime_authority_cannot_be_forged_outside_authorized_issuer() {
     let (accepted, report) = check(
         r#"
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/task.omg;
 machine forge() -> |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized {
     let auth: |task|::TaskRuntimeAuthority = |task|::TaskRuntimeAuthority { runtime: 1u64, context: 2u64 };
     auth as +Authorized
@@ -372,7 +372,7 @@ fn task_runtime_launch_requires_explicit_authorized_authority() {
     ] {
         let unqualified = format!(
             r#"
-use {{omega}}/language/core/task.omg;
+use {{omega}}/language/core/concurrency/task.omg;
 machine worker(x: u32) -> u32 reaches none {{ x }}
 machine launch(auth: |task|::TaskRuntimeAuthority) -> |task|::{outcome}
 reaches |task|::TaskRuntime invokes |task|::TaskRuntime blocks? crashes? Trap crashes? Abort {{
@@ -394,8 +394,8 @@ fn task_runtime_launch_without_selected_provider_is_refused() {
     let target = host_target_name();
     let build = task_runtime_build_file(false);
     let main = r#"
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 machine worker(x: u32) -> u32 reaches none { x }
 

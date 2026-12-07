@@ -4,7 +4,7 @@ use families/windows/filesystem/adapter/handles.omg as handles;
 use families/windows/filesystem/adapter/metadata.omg as metadata;
 use families/windows/filesystem/adapter/sequences.omg as sequences;
 use families/windows/filesystem_host.omg as win_fs;
-use {omega}/language/core/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 // Copy the caller-bounded initialized prefix, not an unbounded CopyFileW.
 // Read and close the source before opening the destination; every acquired

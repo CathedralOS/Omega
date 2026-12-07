@@ -2,10 +2,10 @@ use domain/input/input.omg;
 use domain/model/model.omg;
 use domain/solver/solver.omg;
 use domain/verify/verify.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Complete IND02 entrypoint: finite stdin -> validated model -> exact schedule
 // -> independent invariant walk -> machine-readable output. No closing pause.
 // The sample sweep feeds `input.txt` and scores the `expected_*` files; this

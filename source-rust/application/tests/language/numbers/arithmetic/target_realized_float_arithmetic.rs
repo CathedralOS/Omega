@@ -24,9 +24,9 @@ machine build(builder: @mutable BuildPlan) {
             ),
             (
                 "main.omg",
-                r#"use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/process_exit_native.omg;
+                r#"use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/process_exit_native.omg;
 
 // (1 + eps)^2 - (1 + 2*eps) rounds to exact 0.0 under two-rounding
 // multiply_then_add, whereas fused_multiply_add leaves eps^2 > 0.
@@ -123,10 +123,10 @@ machine build(builder: @mutable BuildPlan) {
             ),
             (
                 "main.omg",
-                r#"use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/float_format.omg;
-use {omega}/language/core/float_meaning.omg;
-use {omega}/language/core/float_operations.omg;
+                r#"use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/float/float_format.omg;
+use {omega}/language/core/float/float_meaning.omg;
+use {omega}/language/core/float/float_operations.omg;
 
 // Fused multiply-add performs one rounding and must never prove the
 // two-rounding FloatSemantics::multiply_then_add contract.
@@ -181,7 +181,7 @@ machine build(builder: @mutable BuildPlan) {
             ),
             (
                 "main.omg",
-                r#"use {omega}/language/core/float_operations.omg;
+                r#"use {omega}/language/core/float/float_operations.omg;
 
 machine entry_start() {
     let _value: f64 = |float_operations|::F64::fused_multiply_add_toward_zero(1.5, 2.0, 3.0);
@@ -229,13 +229,13 @@ machine build(builder: @mutable BuildPlan) {
             ),
             (
                 "main.omg",
-                r#"use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/float_format.omg;
-use {omega}/language/core/float_meaning.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/math.omg;
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/process_exit_native.omg;
+                r#"use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/float/float_format.omg;
+use {omega}/language/core/float/float_meaning.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/math/math.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/process_exit_native.omg;
 
 // Helpers prove their `Identity<FloatMeaning>` postconditions from their
 // bodies, and callers compose those contracts across calls.
@@ -496,11 +496,11 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
 }
 "#;
-    let header = r#"use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/float_format.omg;
-use {omega}/language/core/float_meaning.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/math.omg;
+    let header = r#"use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/float/float_format.omg;
+use {omega}/language/core/float/float_meaning.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/math/math.omg;
 "#;
 
     let cases: &[(&str, &str)] = &[
@@ -646,8 +646,8 @@ machine build(builder: @mutable BuildPlan) {{
             ("build.omg", build_omg.as_str()),
             (
                 "main.omg",
-                r#"use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/process_exit_native.omg;
+                r#"use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/process_exit_native.omg;
 
 machine smooth_step(x: f32, target: f32, alpha: f32) -> f32 terminates? {
     let lo: f32 = -1.0f32;

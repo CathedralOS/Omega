@@ -2,8 +2,8 @@
 // at a concrete machine. `plus(n, a)` is `iterate::<succ>(n, a)`, the
 // generic definition applied to `succ`'s, so adding one is proved by
 // unfolding them.
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

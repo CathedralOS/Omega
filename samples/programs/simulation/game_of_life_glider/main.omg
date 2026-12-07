@@ -1,5 +1,5 @@
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/clock.omg;
 use {system}/console.omg;
 // Conway's Game of Life, animated in place: a single GLIDER seeded near the top-left

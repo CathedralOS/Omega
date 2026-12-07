@@ -938,11 +938,11 @@ fn pending_call_result_context_waits_for_the_actual_receiving_type() {
     let mut program = crate::qualified_operator_home_tests::checked(&[
             (
                 "kit/only.omg",
-                "use {omega}/language/core/numeric_policy/numeric_policy.omg; public machine only() -> u32 in |numeric_policy|::Saturating { 0u32 }",
+                "use {omega}/language/core/numeric/numeric_policy.omg; public machine only() -> u32 in |numeric_policy|::Saturating { 0u32 }",
             ),
             (
                 "client.omg",
-                "use {omega}/language/core/numeric_policy/numeric_policy.omg; use kit/only.omg as kit; machine pending() { let selected: u32 in |numeric_policy|::Saturating = |kit|::only(); }",
+                "use {omega}/language/core/numeric/numeric_policy.omg; use kit/only.omg as kit; machine pending() { let selected: u32 in |numeric_policy|::Saturating = |kit|::only(); }",
             ),
         ]).unwrap();
     let (value, target) = program
@@ -969,7 +969,7 @@ fn pending_call_result_context_waits_for_the_actual_receiving_type() {
     let source = crate::source_resolved::SymbolResolvedTrees::default();
     assert_eq!(
         program.normalized_result_dispatch_set(expected).identity(),
-        "declared:declared-domain(name(nominal\\(toolchain-owner\\,path\\(numeric_policy::Saturating\\)\\)),named(name(u32)))"
+        "declared:declared-domain(name(nominal\\(toolchain-owner\\,path\\(Saturating\\)\\)),named(name(u32)))"
     );
     let mut absent = program.clone();
     let absent_owners = crate::expressions::operand_owners::CohortOperandOwners::full(&absent);

@@ -1,5 +1,5 @@
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // Bubble sort -- the first IN-PLACE mutation algorithm Omega can express, and a
 // milestone: it needs every piece of runtime array indexing working together.

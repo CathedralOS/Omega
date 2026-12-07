@@ -1,6 +1,6 @@
 use input/mod.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Sutherland-Hodgman clipping keeps counterclockwise order. Two fixed buffers
 // own all scratch: at most four window corners plus eight additional edges.

@@ -10,7 +10,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[3]
-SOURCE = """use {omega}/language/core/process_authority.omg as process;
+SOURCE = """use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/console.omg;
 use {system}/stderr.omg;
 

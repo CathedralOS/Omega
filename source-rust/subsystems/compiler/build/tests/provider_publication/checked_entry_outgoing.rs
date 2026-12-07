@@ -44,8 +44,8 @@ machine build(b: @mutable BuildPlan) {
     Build::select_provider::<|app|::PublicOutput, |app|::FixedPublicOutput>(b, linux_x86_64);
     Build::select_provider::<|app|::MaintenanceAdmin, |app|::FixedMaintenanceAdmin>(b, linux_x86_64);
 }"#,
-        r#"use {omega}/language/core/network_authority.omg as net;
-use {omega}/language/core/process_authority.omg as process;
+        r#"use {omega}/language/core/authority/network_authority.omg as net;
+use {omega}/language/core/authority/process_authority.omg as process;
 
 public boundary trait PublicOutput {
     machine emit() reaches |process|::StandardOutput;
@@ -187,8 +187,8 @@ machine build(b: @mutable BuildPlan) {
     Build::select_provider::<|app|::AlertSink, |app|::FixedAlertSink>(b, linux_x86_64);
     Build::select_provider::<|app|::AuditSink, |app|::FixedAuditSink>(b, linux_x86_64);
 }"#,
-        r#"use {omega}/language/core/network_authority.omg as net;
-use {omega}/language/core/process_authority.omg as process;
+        r#"use {omega}/language/core/authority/network_authority.omg as net;
+use {omega}/language/core/authority/process_authority.omg as process;
 
 public boundary trait AlertSink {
     machine alert() reaches |net|::NetworkSend;
@@ -312,7 +312,7 @@ fn replaceable_provider_accounts_for_replacement_contract_ceiling() {
     .unwrap();
     std::fs::write(
         supplier_dir.path().join("main.omg"),
-        r#"use {omega}/language/core/network_authority.omg as net;
+        r#"use {omega}/language/core/authority/network_authority.omg as net;
 
 public boundary trait Preview {
     machine render() reaches |net|::NetworkSend;
@@ -341,7 +341,7 @@ public QuietPreview satisfies Preview {
         &app_build,
         format!(
             r#"use {{omega}}/build/dependency.omg as dep;
-use {{omega}}/language/core/network_authority.omg as net;
+use {{omega}}/language/core/authority/network_authority.omg as net;
 use {{preview_pkg}}/main.omg as preview;
 use main.omg as app;
 machine build(b: @mutable BuildPlan) {{
@@ -358,7 +358,7 @@ machine build(b: @mutable BuildPlan) {{
     .unwrap();
     std::fs::write(
         app_dir.path().join("main.omg"),
-        r#"use {omega}/language/core/network_authority.omg as net;
+        r#"use {omega}/language/core/authority/network_authority.omg as net;
 use {preview_pkg}/main.omg as preview;
 
 public machine pure_health() -> u64 reaches none { 7u64 }
@@ -427,8 +427,8 @@ fn opaque_external_call_returns_admitted_contract_and_incomplete_coverage() {
     let checked = check_single_project(
         "checked-entry-opaque-external",
         r#"use main.omg as app;
-use {omega}/language/core/external_binding.omg as native;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/process/external_binding.omg as native;
+use {omega}/language/core/types/reflect.omg as reflect;
 machine build<'selection>(b: @mutable BuildPlan) {
     b.product = BuildProduct::Application { name: "opaque_app" };
     let binding: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
@@ -438,7 +438,7 @@ machine build<'selection>(b: @mutable BuildPlan) {
     Build::bind_native::<|app|::Firmware::write>(b, linux_x86_64, binding);
     Build::bind(b, linux_x86_64::ProgramEntry, |app|::main);
 }"#,
-        r#"use {omega}/language/core/process_authority.omg as process;
+        r#"use {omega}/language/core/authority/process_authority.omg as process;
 
 public data Protocol { output: address; }
 

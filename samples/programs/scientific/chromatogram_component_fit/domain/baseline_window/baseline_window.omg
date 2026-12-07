@@ -1,5 +1,5 @@
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // A four-sample detector scratch splits into a leading baseline window and a
 // trailing peak window. Both arms have length 2. The record carries that

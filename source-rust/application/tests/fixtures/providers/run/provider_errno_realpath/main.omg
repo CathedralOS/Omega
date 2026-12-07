@@ -1,6 +1,6 @@
 // Expected exit: 0.
 // A failed realpath reports ENOENT through the admitted thread-local reference.
-use {omega}/language/core/filesystem_authority.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
 
 boundary trait HostRealpath {
     machine resolve(path: @[u8; 4096], output: @mutable [u8; 4096]) -> u64

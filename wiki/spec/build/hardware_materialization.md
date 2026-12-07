@@ -54,7 +54,7 @@ universal hardware-table or executable typestate algebra.
 
 ## Interrupt-table validation
 
-[`StaticInterruptTableValidation::validate`](../../../source/library/core/static_interrupt.omg)
+[`StaticInterruptTableValidation::validate`](../../../source/library/core/hardware/static_interrupt.omg)
 declares `reaches none` and no crash routes, returning a Boolean satisfying
 `Valid(result, table)`. A policy-justified `false` causes
 `X86StaticInterruptScope::run` to return `false` without publishing the table or

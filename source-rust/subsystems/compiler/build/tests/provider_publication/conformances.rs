@@ -686,7 +686,7 @@ machine build(builder: @mutable BuildPlan) {
     )
     .unwrap();
     let source = r#"
-use {omega}/language/core/byte_observation/byte_observation.omg;
+use {omega}/language/core/collections/byte_observation.omg;
 public domain [u8; 4]::Clean requires |byte_observation|::ascii_only(@self[..]);
 public data Cell [copy] { storage: [u8; 4] in Clean; }
 public boundary trait Probe {

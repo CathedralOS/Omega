@@ -1,5 +1,5 @@
 use chronology/model/model.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Immutable candidate storage keeps the three clock coordinates together.
 data Candidate [copy] { ticks: [i32; 3]; }
 // Exact finite-domain search, independent of the host-side product oracle.

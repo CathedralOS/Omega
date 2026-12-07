@@ -1,6 +1,6 @@
 // Exact squared center-to-segment distance. Endpoints and obstacles are integral;
 // the interior case retains cross^2 / length^2 rather than rounding projection.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Fraction { numerator: i64 in |numeric_policy|::Wrapping; denominator: i64 in |numeric_policy|::Wrapping; }
 public machine distance(ax: i64 in |numeric_policy|::Wrapping, ay: i64 in |numeric_policy|::Wrapping,
                      bx: i64 in |numeric_policy|::Wrapping, by: i64 in |numeric_policy|::Wrapping,

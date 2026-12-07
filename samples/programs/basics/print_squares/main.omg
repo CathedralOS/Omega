@@ -1,9 +1,9 @@
-use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Print the squares 1..9 as DECIMAL TEXT, one per line -- the first sample to output
 // computed NUMBERS (not just text or an exit code). Each square k*k is rendered to a
 // 3-digit [u8;3] carrier by repeated divide/modulo (the itoa pattern) and printed.

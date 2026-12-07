@@ -4,7 +4,7 @@
 // Return the unit count, or -1 for NUL input, malformed UTF-8 or insufficient
 // output. A written prefix never authorizes an OS call after failure.
 // The full Win32 path spans at most 32767 UTF-16 units plus the terminator.
-use {omega}/language/core/numeric_conversion.omg as numeric;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 data WindowsPathCharacter {
     valid: bool;

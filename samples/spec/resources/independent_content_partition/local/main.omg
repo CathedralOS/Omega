@@ -1,12 +1,12 @@
 // Fact: Two independent routed interval claims on one owned region remain independently conserved by one checked split.
 // Expected exit: 0
 // Numeric custody model only; no physical backing or access is granted.
-use {omega}/language/core/content.omg;
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/nat.omg;
-use {omega}/language/core/drop.omg;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/content.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/types/drop.omg;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Region [linear] dropped by drop_region { base: u64; length: u64; }
 domain Region::First access |layout|::IssuedBy<|reflect|::callable(RegionRoots::grant)>;
 domain Region::Second access |layout|::IssuedBy<|reflect|::callable(RegionRoots::grant)>;

@@ -1,8 +1,8 @@
-use {omega}/language/core/filesystem_authority.omg as authority;
-use {omega}/language/core/process_exit.omg as process;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/process/process_exit.omg as process;
 use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as paths;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // A portable filesystem journal: create a directory, write a 17-byte file,
 // inspect it, read its bytes back, rename it, and remove the file/directory.

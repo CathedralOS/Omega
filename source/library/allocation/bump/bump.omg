@@ -1,6 +1,6 @@
 use main.omg as backing;
 use {allocation_bump}/bump/bump.omg as allocator;
-use {omega}/language/core/extent.omg as range;
+use {omega}/language/core/memory/extent.omg as range;
 
 
 // Only `tail` can be carved for new allocations. The recorded original base

@@ -23,8 +23,8 @@ fn matching_linux_host(target: &str) -> bool {
 fn linux_kernel_import_result_chain_propagates_to_next_operation_and_process_exit() {
     let build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/external_binding.omg as native;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/external_binding.omg as native;
+use {omega}/language/core/process/process_exit.omg;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "linux_kernel_import_chain" };
@@ -70,7 +70,7 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
 
-    let main = r#"use {omega}/language/core/process_exit.omg;
+    let main = r#"use {omega}/language/core/process/process_exit.omg;
 use {system}/calling.omg as abi;
 use {system}/families/posix/byte_view_calling.omg as syscall_abi;
 
@@ -167,8 +167,8 @@ reaches KernelWrite + ForeignMath + |process_exit|::ProcessExit
 fn unavailable_linux_syscall_adapter_refuses_before_issuing_any_operation() {
     let build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/external_binding.omg as native;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/external_binding.omg as native;
+use {omega}/language/core/process/process_exit.omg;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "unavailable_linux_syscall" };
@@ -202,7 +202,7 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
 
-    let main = r#"use {omega}/language/core/process_exit.omg;
+    let main = r#"use {omega}/language/core/process/process_exit.omg;
 use {system}/calling.omg as abi;
 use {system}/families/posix/byte_view_calling.omg as syscall_abi;
 
@@ -292,8 +292,8 @@ reaches KernelChain + |process_exit|::ProcessExit
 fn linux_process_identity_chain_runs_on_matching_linux_and_refuses_before_effects_elsewhere() {
     let build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/external_binding.omg as native;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/external_binding.omg as native;
+use {omega}/language/core/process/process_exit.omg;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "linux_process_identity_chain" };
@@ -349,7 +349,7 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
 
-    let main = r#"use {omega}/language/core/process_exit.omg;
+    let main = r#"use {omega}/language/core/process/process_exit.omg;
 use {system}/calling.omg as abi;
 use {system}/families/posix/byte_view_calling.omg as syscall_abi;
 

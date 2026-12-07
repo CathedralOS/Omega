@@ -1,7 +1,7 @@
 // Equivalence lemma trio: `let equivalent(a: Representative, b: Representative): |proof|::Type<0> = Identity(a, b)`
 // declares a proposition WITH a definitional body; reflexive/
 // symmetric/transitive lemma machines give it the equivalence
-// structure {omega}/language/core/relation.omg traits consume.
+// structure {omega}/language/core/proof/relation.omg traits consume.
 //
 //   * `let p(a: Representative, b: Representative): |proof|::Type<0> = <expr>` — body, not just a signature.
 //   * `Representative` is recursive, so it has no executable `==`;
@@ -11,8 +11,8 @@
 // Compile-checked only: declaration surface (lemma bodies are
 // proof objects), no standard-library dependency.
 
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Representative {
     case Zero;
     case Next(previous: Representative);

@@ -248,8 +248,8 @@ fn an_inferred_field_type_keeps_the_borrow_of_its_local_source() {
 #[test]
 fn preparing_two_workers_keeps_the_selected_machine_in_each_return_type() {
     let source = r"
-        use {omega}/language/core/activation.omg;
-        use {omega}/language/core/task.omg;
+        use {omega}/language/core/concurrency/activation.omg;
+        use {omega}/language/core/concurrency/task.omg;
         machine read_left(value: u8) -> u8 reaches none { read_right(value) }
         machine read_right(value: u8) -> u8 reaches none { value }
         machine make_left<'storage>(backing: @'storage mutable [u8])
@@ -342,8 +342,8 @@ fn preparing_two_workers_keeps_the_selected_machine_in_each_return_type() {
 fn preparing_a_child_names_its_worker_and_returns_the_rejected_backing() {
     let mut typed = typed_source(
         r"
-        use {omega}/language/core/activation.omg;
-        use {omega}/language/core/task.omg;
+        use {omega}/language/core/concurrency/activation.omg;
+        use {omega}/language/core/concurrency/task.omg;
         machine worker(input: u8) -> u8 reaches none { input }
         machine make<'storage>(input: u8, backing: @'storage mutable [u8])
             -> |activation|::ActivationPreparation<'storage, u8,
@@ -523,9 +523,9 @@ fn park_requires_the_source_revision_of_its_nominal_reply() {
     use terminal_semantics::calls::owned_activation::park_shape;
 
     let source = r"
-        use {omega}/language/core/activation.omg;
-        use {omega}/language/core/generator.omg;
-        use {omega}/language/core/reply.omg;
+        use {omega}/language/core/concurrency/activation.omg;
+        use {omega}/language/core/concurrency/generator.omg;
+        use {omega}/language/core/concurrency/reply.omg;
         machine await_decision<'slot>(
             request: |reply|::Publication<'slot> in |reply|::Issued<|reply|::RequestRole, |generator|::Decision>
         ) -> |generator|::Decision reaches none suspends? {
@@ -550,7 +550,7 @@ fn park_requires_the_source_revision_of_its_nominal_reply() {
     let shape = park_shape(&module, boundary).unwrap();
     let domain = boundary.structural_parameters[0].qualifications[0];
     let generator =
-        std::fs::read(fixture_repository::root().join("source/library/core/generator.omg"))
+        std::fs::read(fixture_repository::root().join("source/library/core/concurrency/generator.omg"))
             .unwrap();
     let digest = source_provenance::toolchain_owned_identity_digest(
         "core",
@@ -613,9 +613,9 @@ fn fixed_step_and_resume_preserve_the_closed_owner_and_returned_inputs() {
     use terminal_semantics::calls::owned_activation::{preparation_for, resume_shape, step_shape};
 
     let source = r"
-        use {omega}/language/core/activation.omg;
-        use {omega}/language/core/task.omg;
-        use {omega}/language/core/reply.omg;
+        use {omega}/language/core/concurrency/activation.omg;
+        use {omega}/language/core/concurrency/task.omg;
+        use {omega}/language/core/concurrency/reply.omg;
         machine worker(value: u8) -> u8 reaches none { value }
         machine make<'storage>(backing: @'storage mutable [u8])
             -> |activation|::ActivationPreparation<'storage, u8,
@@ -825,8 +825,8 @@ fn fixed_step_and_resume_preserve_the_closed_owner_and_returned_inputs() {
 #[test]
 fn a_prepared_execution_owner_cannot_escape_its_backing() {
     let source = r"
-        use {omega}/language/core/activation.omg;
-        use {omega}/language/core/task.omg;
+        use {omega}/language/core/concurrency/activation.omg;
+        use {omega}/language/core/concurrency/task.omg;
         machine worker(value: u8) -> u8 reaches none { value }
         data MaybeOwner<'storage> {
             case Kept(owner: |activation|::ReadyActivation<'storage, u8, u8, worker, |task|::ActivationStorage::Fixed>);
@@ -894,8 +894,8 @@ fn a_helper_can_write_the_storage_returned_by_a_worker() {
 #[test]
 fn stepping_keeps_the_original_backing_live_in_both_outcomes() {
     let source = r"
-        use {omega}/language/core/activation.omg;
-        use {omega}/language/core/task.omg;
+        use {omega}/language/core/concurrency/activation.omg;
+        use {omega}/language/core/concurrency/task.omg;
         machine worker(value: u8) -> u8 reaches none { value }
         data Outcome<'storage> {
             case Completed(bytes: @'storage mutable [u8]);
@@ -938,9 +938,9 @@ fn stepping_keeps_the_original_backing_live_in_both_outcomes() {
 #[test]
 fn a_stepped_worker_returns_its_input_reference_with_the_original_lifetime() {
     let source = r"
-        use {omega}/language/core/activation.omg;
-        use {omega}/language/core/task.omg;
-        use {omega}/language/core/never.omg;
+        use {omega}/language/core/concurrency/activation.omg;
+        use {omega}/language/core/concurrency/task.omg;
+        use {omega}/language/core/types/never.omg;
 
         data Input<'value> { original: @'value u8; }
         machine worker<'value>(input: Input<'value>) -> @'value u8
@@ -984,8 +984,8 @@ fn a_stepped_worker_returns_its_input_reference_with_the_original_lifetime() {
 #[test]
 fn two_ready_owners_need_independent_live_backing() {
     let source = r"
-        use {omega}/language/core/activation.omg;
-        use {omega}/language/core/task.omg;
+        use {omega}/language/core/concurrency/activation.omg;
+        use {omega}/language/core/concurrency/task.omg;
         machine worker(value: u8) -> u8 reaches none { value }
         data MaybeOwner<'storage> {
             case Kept(owner: |activation|::ReadyActivation<'storage, u8, u8, worker, |task|::ActivationStorage::Fixed>);
@@ -1027,9 +1027,9 @@ fn two_ready_owners_need_independent_live_backing() {
 #[test]
 fn access_plans_can_describe_issuers_that_take_each_others_domains() {
     let source = r#"
-use {omega}/language/core/access/access.omg as access;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 public data First { number: u32; }
 public data Second { number: u32; }
 public domain First::Ready access FirstIssuance;
@@ -2147,7 +2147,7 @@ machine write_number(ticket: @mutable Ticket in Stamped) { ticket.number = 41; }
 #[test]
 fn ordinary_lifetime_invocation_keeps_schema_images_and_refuses_local_escape() {
     let source = r#"
-use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/types/reflect.omg;
         data Cell { value: u32; }
         machine describe() -> |reflect|::TypeSchema { |reflect|::schema::<Cell>() }
         machine carry<'text>(schema: |reflect|::TypeSchema<'text>) -> |reflect|::TypeSchema<'text> { schema }
@@ -2462,9 +2462,9 @@ fn actual_access_plan_normalization_preserves_rules_and_authenticates_descriptio
 #[test]
 fn access_view_accessor_passes_static_reach_during_stage_05_declaration() {
     let source = r#"
-use {omega}/language/core/access/access.omg;
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflection;
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflection;
 
 public data Cell { value: u32; }
 public domain Cell::Mapped access CellPolicy;
@@ -2618,9 +2618,9 @@ fn domain_plan<'a>(
 #[test]
 fn whole_subject_and_field_collection_overloads_match_named_fields_and_reject_foreign_subjects() {
     let base = r#"
-use {omega}/language/core/access/access.omg;
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 
 public data Account { balance: u32; limit: u32; }
 public data Other { value: u32; }
@@ -2834,9 +2834,9 @@ machine main(
 #[test]
 fn u32_empty_field_selection_differs_from_whole_subject_restriction() {
     let source = r#"
-use {omega}/language/core/access/access.omg;
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 
 public domain u32::EmptySelection access EmptySelectionPolicy;
 public domain u32::WholeScalar access WholeScalarPolicy;
@@ -2897,7 +2897,7 @@ machine main(_empty: u32 in EmptySelection, _whole: u32 in WholeScalar) {}
 #[test]
 fn removed_type_schema_root_is_no_longer_resolved() {
     let source = r#"
-use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/types/reflect.omg;
 machine main() {
     let schema: |reflect|::TypeSchema = |reflect|::schema::<u32>();
     let _region = |reflect|::TypeSchema::root(@schema);
@@ -2918,9 +2918,9 @@ machine main() {
 #[test]
 fn issued_by_and_issued_by_any_policies_enforce_exact_issuers() {
     let positive = r#"
-use {omega}/language/core/access/access.omg as access;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 public data Folder { id: u64; }
 public domain Folder::Writable
@@ -3000,9 +3000,9 @@ public machine main() -> u64 {
 
     // Negative twin 0: cross-domain issuance between two IssuedBy specializations is rejected.
     let cross_issue = r#"
-use {omega}/language/core/access/access.omg as access;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 public data Folder { id: u64; }
 public domain Folder::Writable
@@ -3061,9 +3061,9 @@ public machine read_folder() -> Folder in Writable { Folder { id: 2 } as +Writab
 
     // Negative twin 1: unauthorized machine cannot issue Folder::Writable.
     let forge_writable = r#"
-use {omega}/language/core/access/access.omg as access;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 public data Folder { id: u64; }
 public domain Folder::Writable
@@ -3104,9 +3104,9 @@ public machine forge_folder() -> Folder in Writable {
 
     // Negative twin 2: unauthorized machine cannot issue Handle::Open under IssuedByAny.
     let forge_open = r#"
-use {omega}/language/core/access/access.omg as access;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 public data Handle { fd: u64; }
 public domain Handle::Open
@@ -3143,9 +3143,9 @@ public machine forge_handle() -> Handle in Open { Handle { fd: 9 } as +Open }
 
     // Negative twin 3: IssuedByAny<0, []> admits nobody.
     let forge_empty = r#"
-use {omega}/language/core/access/access.omg as access;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 public data Sealed { tag: u64; }
 public domain Sealed::Empty access |layout|::IssuedByAny<0, []>;
@@ -3178,9 +3178,9 @@ public machine forge_sealed() -> Sealed in Empty { Sealed { tag: 1 } as +Empty }
 
     // Negative twin 4: IssuedByAny with wrong array length is unjudged and rejected.
     let wrong_length = r#"
-use {omega}/language/core/access/access.omg as access;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 public data Handle { fd: u64; }
 public domain Handle::Bad
@@ -3201,9 +3201,9 @@ public machine open_file() -> Handle in Bad { Handle { fd: 3 } as +Bad }
 #[test]
 fn custom_generic_access_policy_sets_issuance_and_reader_rules() {
     let source = r#"
-use {omega}/language/core/access/access.omg as access;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 public CustomPolicy<
     const Issuer: |reflect|::CallableInfo,
@@ -3245,8 +3245,8 @@ public machine main() -> u64 { audit(seal()) }
 #[test]
 fn domain_casts_settle_on_calls_matches_annotated_locals_and_references_end_to_end() {
     let positive = r#"
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 public data Flag { case A; case B; }
 public data Cell { value: u32; }
@@ -3294,9 +3294,9 @@ public machine exercise(flag: Flag, input: @Cell in NonZero) -> u32 {
 #[test]
 fn zero_initialized_locals_enforce_issued_by_access_policies() {
     let positive = r#"
-use {omega}/language/core/access/access.omg as access;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 public data Token { id: u64; }
 public domain Token::Issued
@@ -3392,9 +3392,9 @@ fn whole_subject_reader_and_writer_rules_enforce_records_sums_and_scalars() {
     // 1. Whole-subject reader & writer rules on a sum (discriminant match + whole replacement)
     //    and on a record (field read/write + whole replacement + delegated helper).
     let sum_and_record = r#"
-use {omega}/language/core/access/access.omg as access;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 public data Choice {
     case First(value: u32);
@@ -3466,9 +3466,9 @@ public machine main() -> u32 {
     //    record field reads/writes, delegated helper, whole-record overwrite,
     //    mutable scalar local overwrite, wire round-trip, and tampering refusal.
     let scalar_whole = r#"
-use {omega}/language/core/access/access.omg as access;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 public domain u32::Protected access ProtectedPolicy;
 ProtectedPolicy satisfies |layout|::AccessPolicy {
@@ -3687,7 +3687,7 @@ fn judge_activation_with_layouts(
 
 #[test]
 fn fxstate_layout_storage_alignment_and_field_canonical_round_trip() {
-    const FX_STORAGE_PRELUDE: &str = r#"use {omega}/language/core/layout.omg;
+    const FX_STORAGE_PRELUDE: &str = r#"use {omega}/language/core/memory/layout.omg;
 
 data FxSaveArea {
     bytes: [u8; 512];
@@ -3758,7 +3758,7 @@ FxSaveAreaLayout satisfies |layout|::FixedLayout<FxSaveArea> {
     );
 
     // Negative 2: LayoutStorage align 16 with bytes at offset 8 fails 16-byte alignment check.
-    let misaligned_field = r#"use {omega}/language/core/layout.omg;
+    let misaligned_field = r#"use {omega}/language/core/memory/layout.omg;
 
 data MisalignedFxArea {
     pad: u64;
@@ -3845,10 +3845,10 @@ machine main() reaches none {
 fn view_extent_mut_preserves_extent_descriptor_facts_on_ready_and_rejected() {
     // Positive: `view_extent_mut` preserves `Extent::Granted` (`no_wrap`) and
     // caller facts on `base`/`length` across both `Ready` and `Rejected`.
-    let positive = r#"use {omega}/language/core/extent.omg;
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/access/access.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+    let positive = r#"use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 public data Region { words: [u64; 8]; }
 public data RegionStorage = |layout|::LayoutStorage<Region, RegionLayout>;
@@ -3916,7 +3916,7 @@ reaches |layout|::ResourceProfileSupply<MappedMem>
     // Negative twin: returning a mutable reference to `Extent.length` wrapped
     // in a struct can mutate the descriptor and must not preserve stale
     // `destination.length` facts when that loan ends.
-    let negative = r#"use {omega}/language/core/extent.omg;
+    let negative = r#"use {omega}/language/core/memory/extent.omg;
 
 data LengthBorrow<'a> {
     len: @'a mutable u64;

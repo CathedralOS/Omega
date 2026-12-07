@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 // Intended-invalid control: calling find on an out-of-range
 // element (64, violating element < 64) must be rejected at compile time.
 

@@ -1,8 +1,8 @@
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/nat.omg;
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Walk three firmware-style records at a stride loaded from the map. A
 // shared view reads each record directly from the 48-byte buffer. The layout
 // aligns its start, each stored stride preserves eight-byte alignment, and

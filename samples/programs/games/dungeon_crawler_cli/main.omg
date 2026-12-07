@@ -1,7 +1,7 @@
 use game/game.omg;
-use {omega}/language/core/process_authority.omg as streams;
-use {omega}/language/core/process_exit.omg as process;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/authority/process_authority.omg as streams;
+use {omega}/language/core/process/process_exit.omg as process;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Interactive dungeon crawler. With closed stdin (the runtime harness, EOF on the
 // first prompt) the game loop reads an empty command and exits cleanly via

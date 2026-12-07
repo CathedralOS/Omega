@@ -6,7 +6,7 @@
 //   * The callee's writes (`room.exit_count + 1`)
 //     observe through the loaned element only.
 
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Room {
     exit_count: u32 in |numeric_policy|::Wrapping;
 }

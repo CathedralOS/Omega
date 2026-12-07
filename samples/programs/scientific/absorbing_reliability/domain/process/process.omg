@@ -1,7 +1,7 @@
 // Exact finite Markov evolution: transition rows contain integer quarters.
 // The absorbing row is (0,0,4). Distribution numerators share denominator.
 // At horizon <= 8 every intermediate is below 2^24, so Wrapping never wraps.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Process {
     healthy: u64 in |numeric_policy|::Wrapping;
     degraded: u64 in |numeric_policy|::Wrapping;

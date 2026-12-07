@@ -1,5 +1,5 @@
 use main.omg as app;
-use {omega}/language/core/unsafe.omg as unsafe;
+use {omega}/language/core/memory/unsafe.omg as unsafe;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "spec_native_borrow_unsafe_positive" };
     Build::enable_unsafe::<|unsafe|::BorrowMutabilityUpgrade>(builder);

@@ -471,7 +471,7 @@ impl PolicySource<'_> {
                 reviewed.push(boundary.id);
                 continue;
             }
-            // Sealed core owned-activation primitives (`{omega}/language/core/activation.omg`)
+            // Sealed core owned-activation primitives (`{omega}/language/core/concurrency/activation.omg`)
             // are compiler-owned operations carrying no independent service reach.
             if boundary.owning_service.is_none()
                 && boundary.published_service_ceiling.is_empty()

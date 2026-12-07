@@ -1,6 +1,6 @@
 // Expected exit: 0
 // Fact: upgrade_mutability::<[u32]> preserves slice start and length and requires specific BorrowMutabilityUpgrade admission.
-use {omega}/language/core/unsafe.omg as unsafe;
+use {omega}/language/core/memory/unsafe.omg as unsafe;
 machine main() reaches |unsafe|::BorrowMutabilityUpgrade crashes? Trap {
     mutable items: [u32; 3] = [10u32, 20u32, 30u32];
     let part: @[u32] = @items[1..3];

@@ -5,7 +5,7 @@
 
 > **Spec alignment note:** Omega adds **no** `theorem`, `forall`, `exists`, `implies`, `claim`, or `proposition` keywords (`mathematical_bindings.md#scope`, `contracts.md#machines-and-bundles`). Instead:
 > - **Theorems and lemmas** are resultless `machine` declarations with `requires`/`ensures` (and `terminates [by ...]` if recursive). **Math functions and predicates** are top-level `let f(x: A): R = expr;` definitions (`boundary let` for assumptions).
-> - **Strict propositions (`Prop`)** use `|proof|::Strict<v>` from `{omega}/language/core/foundation.omg as proof;` (with `Level`, `Type`, `Squash`, `Box`, `Identity`).
+> - **Strict propositions (`Prop`)** use `|proof|::Strict<v>` from `{omega}/language/core/proof/foundation.omg as proof;` (with `Level`, `Type`, `Squash`, `Box`, `Identity`).
 > - **Universal hypotheses** use generic parameters typed by callable aliases (`data H = machine(x: A) requires P(x) ensures Q(x);`) and dependent arrows `(x: A) -> B(x)`.
 > - **Existentials** use witness records (`data Witness<...> requires P(value) { value: A; }`), or `|proof|::Squash<Witness<...>>` to hide the witness.
 
@@ -130,11 +130,11 @@ public const CHK_QUANTIFIER_FAIL: u8        = 62; // Hypothesis alias contract m
 
 ### 3.1 `lex/lexer.omg`
 - **Zero new reserved keywords** (matching `mathematical_bindings.md#scope`):
-  - `erased` (inside `[erased]`), `embed`, `Int`, `Nat`, `Rat`, and core-imported `Level`, `Type`, `Strict`, `Squash`, `Box`, `Identity` stay `TOK_IDENT`, matched by `span_eq` or resolved through the `{omega}/language/core/foundation.omg` import alias.
+  - `erased` (inside `[erased]`), `embed`, `Int`, `Nat`, `Rat`, and core-imported `Level`, `Type`, `Strict`, `Squash`, `Box`, `Identity` stay `TOK_IDENT`, matched by `span_eq` or resolved through the `{omega}/language/core/proof/foundation.omg` import alias.
   - Existing tokens `TOK_LET`, `TOK_DATA`, `TOK_MACHINE`, `TOK_BOUNDARY`, `TOK_REQUIRES`, `TOK_ENSURES`, `TOK_LBRACKET`, `TOK_RBRACKET`, `TOK_ARROW`, `TOK_BAR` already cover all proof syntax.
 
 ### 3.2 `pass1_index/index.omg`
-1. **Core foundation recognition:** When Pass 1 scans `use {omega}/language/core/foundation.omg as <alias>;`, it records `prog.proof_import_id` so `|<alias>|::{Level, Type, Strict, Squash, Box, Identity}` resolves to core proof types and constructors without polluting ordinary namespaces.
+1. **Core foundation recognition:** When Pass 1 scans `use {omega}/language/core/proof/foundation.omg as <alias>;`, it records `prog.proof_import_id` so `|<alias>|::{Level, Type, Strict, Squash, Box, Identity}` resolves to core proof types and constructors without polluting ordinary namespaces.
 2. **Scanning `[erased]`:**
    - In `scan_params`, allow optional `[erased]` between the parameter name and `:` (`x [erased]: T`), setting `Param.flags |= PARAM_ERASED`.
    - In `scan_data` fields, allow optional `[erased]` between the field name and `:`, setting `Member.flags |= MEMBER_ERASED`.

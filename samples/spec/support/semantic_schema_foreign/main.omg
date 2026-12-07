@@ -1,2 +1,2 @@
-use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/types/reflect.omg;
 public machine describe<T>() -> |reflect|::TypeSchema { |reflect|::schema::<T>() }

@@ -1,9 +1,9 @@
 use domain/input/input.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Decimal byte output avoids imposing a text-domain proof on dynamic numbers.
 public machine integer(reader: @mutable |input|::Reader, value: i32)

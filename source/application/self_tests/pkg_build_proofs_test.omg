@@ -689,7 +689,7 @@ machine g9_r2_twins_clk_fs(
     // R2-B1: Collision-free excl_std_mask for Clock, Filesystem::exists (MetadataQuery vs ContentWrite), and Unsafe parent -> BorrowMutabilityUpgrade
     let p_clk: @[u8] = "system/clock.omgmain.omgpublic boundary trait Clock { machine sleep(ms: u64) reaches Clock; } public NoopClk satisfies Clock { machine sleep(ms: u64) reaches none {} }machine main() {}";
     let b_clk: @[u8] = "use {system}/clock.omg; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|clock|::Clock, |clock|::NoopClk>(builder, windows_x86_64); Build::exclude_service::<|clock|::Clock>(builder); }";
-    let b_delay: @[u8] = "use {system}/clock.omg; use {omega}/language/core/time_authority.omg as ta; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|clock|::Clock, |clock|::NoopClk>(builder, windows_x86_64); Build::exclude_service::<|ta|::ExecutionDelay>(builder); }";
+    let b_delay: @[u8] = "use {system}/clock.omg; use {omega}/language/core/authority/time_authority.omg as ta; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|clock|::Clock, |clock|::NoopClk>(builder, windows_x86_64); Build::exclude_service::<|ta|::ExecutionDelay>(builder); }";
     |arena|::reset_program(prog);
     let sc_clk: bool = |index|::scan_file_in_pkg(p_clk, |arena|::PKG_OMEGA, 0, 0, 16, 24, 143, ts, prog)
         && |index|::scan_file_in_pkg(p_clk, |arena|::PKG_ROOT, 0, 16, 8, 167, 17, ts, prog);
@@ -719,8 +719,8 @@ machine g9_r2_twins_clk_fs(
         && |cli|::verify_excluded_services_closure_with_facts_ex(p_clk, prog, prov, ef, true, 0, 0, 0, 0, std_m) == 0;
 
     let p_fs: @[u8] = "system/filesystem.omgmain.omgpublic boundary trait Filesystem { machine exists(p: u64) reaches Filesystem; } public NoopFs satisfies Filesystem { machine exists(p: u64) reaches none {} }machine main() {}";
-    let b_fs_mq: @[u8] = "use {system}/filesystem.omg as fs; use {omega}/language/core/filesystem_authority.omg as fsa; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|fs|::Filesystem, |fs|::NoopFs>(builder, windows_x86_64); Build::exclude_service::<|fsa|::FilesystemMetadataQuery>(builder); }";
-    let b_fs_wr: @[u8] = "use {system}/filesystem.omg as fs; use {omega}/language/core/filesystem_authority.omg as fsa; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|fs|::Filesystem, |fs|::NoopFs>(builder, windows_x86_64); Build::exclude_service::<|fsa|::FilesystemContentWrite>(builder); }";
+    let b_fs_mq: @[u8] = "use {system}/filesystem.omg as fs; use {omega}/language/core/authority/filesystem_authority.omg as fsa; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|fs|::Filesystem, |fs|::NoopFs>(builder, windows_x86_64); Build::exclude_service::<|fsa|::FilesystemMetadataQuery>(builder); }";
+    let b_fs_wr: @[u8] = "use {system}/filesystem.omg as fs; use {omega}/language/core/authority/filesystem_authority.omg as fsa; machine build(builder: @mutable BuildPlan) { Build::select_provider::<|fs|::Filesystem, |fs|::NoopFs>(builder, windows_x86_64); Build::exclude_service::<|fsa|::FilesystemContentWrite>(builder); }";
     |arena|::reset_program(prog);
     let sc_fs: bool = |index|::scan_file_in_pkg(p_fs, |arena|::PKG_OMEGA, 0, 0, 21, 29, 157, ts, prog)
         && |index|::scan_file_in_pkg(p_fs, |arena|::PKG_ROOT, 0, 21, 8, 186, 17, ts, prog);
@@ -771,7 +771,7 @@ machine g9_r2_twins_alias_ambig(
     mutable ep: u64 = 0;
 
     // R2-B1 + R2-B5: default `|unsafe|` and `|process_exit|` aliases + Unsafe parent expansion
-    let b_un_par: @[u8] = "use {omega}/language/core/unsafe.omg; use {omega}/language/core/process_exit.omg; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|unsafe|::Unsafe>(builder); Build::exclude_service::<|process_exit|::ProcessExit>(builder); }";
+    let b_un_par: @[u8] = "use {omega}/language/core/memory/unsafe.omg; use {omega}/language/core/process/process_exit.omg; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|unsafe|::Unsafe>(builder); Build::exclude_service::<|process_exit|::ProcessExit>(builder); }";
     let p_empty: @[u8] = "machine main() {}";
     |arena|::reset_program(prog);
     svc_m = 0; std_m = 0;
@@ -871,7 +871,7 @@ machine g9_r3_twins_f1_b1(
 
     // R3-B1: all 5 fixed length-bucket stdlib traits resolve cleanly under `Build::exclude_service`
     let p_empty: @[u8] = "machine main() {}";
-    let b_r3b1: @[u8] = "use {omega}/language/core/filesystem_authority.omg as fsa; use {omega}/language/core/network_authority.omg as na; use {omega}/language/core/presentation_authority.omg as pa; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|fsa|::FilesystemContentRead>(builder); Build::exclude_service::<|na|::NetworkSend>(builder); Build::exclude_service::<|na|::NetworkInitiateContact>(builder); Build::exclude_service::<|pa|::WindowEventDispatch>(builder); Build::exclude_service::<|pa|::WindowEventObservation>(builder); }";
+    let b_r3b1: @[u8] = "use {omega}/language/core/authority/filesystem_authority.omg as fsa; use {omega}/language/core/authority/network_authority.omg as na; use {omega}/language/core/authority/presentation_authority.omg as pa; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|fsa|::FilesystemContentRead>(builder); Build::exclude_service::<|na|::NetworkSend>(builder); Build::exclude_service::<|na|::NetworkInitiateContact>(builder); Build::exclude_service::<|pa|::WindowEventDispatch>(builder); Build::exclude_service::<|pa|::WindowEventObservation>(builder); }";
     |arena|::reset_program(prog);
     svc_m = 0; std_m = 0;
     let r3b1_ok: bool = |index|::scan_file(p_empty, ts, prog)
@@ -904,7 +904,7 @@ machine g9_r3_twins_b2_b3(
     mutable ep: u64 = 0;
 
     // R3-B2: PKG_ROOT user boundary trait reaching skipped core authorities (`ExecutionDelay` / `FilesystemMetadataQuery`)
-    let p_r3b2: @[u8] = "use {omega}/language/core/time_authority.omg as ta; use {omega}/language/core/filesystem_authority.omg as fsa; public boundary trait MyDelay { machine pause() reaches MyDelay + |ta|::ExecutionDelay; } public boundary trait MyFs { machine check_it() reaches MyFs + |fsa|::FilesystemMetadataQuery; } machine main() reaches MyDelay + MyFs { MyDelay::pause(); MyFs::check_it(); }";
+    let p_r3b2: @[u8] = "use {omega}/language/core/authority/time_authority.omg as ta; use {omega}/language/core/authority/filesystem_authority.omg as fsa; public boundary trait MyDelay { machine pause() reaches MyDelay + |ta|::ExecutionDelay; } public boundary trait MyFs { machine check_it() reaches MyFs + |fsa|::FilesystemMetadataQuery; } machine main() reaches MyDelay + MyFs { MyDelay::pause(); MyFs::check_it(); }";
     |arena|::reset_program(prog);
     let sc_r3b2: bool = |index|::scan_file(p_r3b2, ts, prog);
     let op_delay_d: u64 = match sc_r3b2 { true -> g9_find_first_bnd_op(prog, 1), _ -> 0 };
@@ -921,9 +921,9 @@ machine g9_r3_twins_b2_b3(
         },
         _ -> {}
     };
-    let b_ta: @[u8] = "use {omega}/language/core/time_authority.omg as ta; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|ta|::ExecutionDelay>(builder); }";
-    let b_fsq: @[u8] = "use {omega}/language/core/filesystem_authority.omg as fsa; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|fsa|::FilesystemMetadataQuery>(builder); }";
-    let b_fsw: @[u8] = "use {omega}/language/core/filesystem_authority.omg as fsa; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|fsa|::FilesystemContentWrite>(builder); }";
+    let b_ta: @[u8] = "use {omega}/language/core/authority/time_authority.omg as ta; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|ta|::ExecutionDelay>(builder); }";
+    let b_fsq: @[u8] = "use {omega}/language/core/authority/filesystem_authority.omg as fsa; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|fsa|::FilesystemMetadataQuery>(builder); }";
+    let b_fsw: @[u8] = "use {omega}/language/core/authority/filesystem_authority.omg as fsa; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|fsa|::FilesystemContentWrite>(builder); }";
     svc_m = 0; std_m = 0;
     let r3b2_ta_neg: bool = rec_r3b2_ok
         && |cli|::parse_build_file(b_ta, ts, cfg, prov)
@@ -981,7 +981,7 @@ machine g9_r3_twins_b4(
     |arena|::reset_program(prog);
     let sc_2f: bool = |index|::scan_file_in_pkg(src_2f, |arena|::PKG_ROOT, 0, 0, 9, 17, 65, ts, prog)
         && |index|::scan_file_in_pkg(src_2f, |arena|::PKG_ROOT, 0, 9, 8, 82, 153, ts, prog);
-    let b_36: @[u8] = "use other.omg as other; use main.omg as app; use {omega}/language/core/unsafe.omg as unsafe; machine build(builder: @mutable BuildPlan) { h34(builder); } machine m0() {} machine m1() {} machine m2() {} machine m3() {} machine m4() {} machine m5() {} machine m6() {} machine m7() {} machine m8() {} machine m9() {} machine m10() {} machine m11() {} machine m12() {} machine m13() {} machine m14() {} machine m15() {} machine m16() {} machine m17() {} machine m18() {} machine m19() {} machine m20() {} machine m21() {} machine m22() {} machine m23() {} machine m24() {} machine m25() {} machine m26() {} machine m27() {} machine m28() {} machine m29() {} machine m30() {} machine m31() {} machine h34(b: @mutable BuildPlan) { Build::exclude_service::<|app|::TermOut>(b); Build::enable_unsafe::<|unsafe|::BorrowMutabilityUpgrade>(b); } machine h35(b: @mutable BuildPlan) { Build::exclude_service::<|other|::TermOut>(b); }";
+    let b_36: @[u8] = "use other.omg as other; use main.omg as app; use {omega}/language/core/memory/unsafe.omg as unsafe; machine build(builder: @mutable BuildPlan) { h34(builder); } machine m0() {} machine m1() {} machine m2() {} machine m3() {} machine m4() {} machine m5() {} machine m6() {} machine m7() {} machine m8() {} machine m9() {} machine m10() {} machine m11() {} machine m12() {} machine m13() {} machine m14() {} machine m15() {} machine m16() {} machine m17() {} machine m18() {} machine m19() {} machine m20() {} machine m21() {} machine m22() {} machine m23() {} machine m24() {} machine m25() {} machine m26() {} machine m27() {} machine m28() {} machine m29() {} machine m30() {} machine m31() {} machine h34(b: @mutable BuildPlan) { Build::exclude_service::<|app|::TermOut>(b); Build::enable_unsafe::<|unsafe|::BorrowMutabilityUpgrade>(b); } machine h35(b: @mutable BuildPlan) { Build::exclude_service::<|other|::TermOut>(b); }";
     let b_36_last: @[u8] = "use main.omg as app; machine h0(b: @mutable BuildPlan) { Build::exclude_service::<|app|::TermOut>(b); } machine m0() {} machine m1() {} machine m2() {} machine m3() {} machine m4() {} machine m5() {} machine m6() {} machine m7() {} machine m8() {} machine m9() {} machine m10() {} machine m11() {} machine m12() {} machine m13() {} machine m14() {} machine m15() {} machine m16() {} machine m17() {} machine m18() {} machine m19() {} machine m20() {} machine m21() {} machine m22() {} machine m23() {} machine m24() {} machine m25() {} machine m26() {} machine m27() {} machine m28() {} machine m29() {} machine m30() {} machine m31() {} machine m32() {} machine build(builder: @mutable BuildPlan) {}";
     svc_m = 0; std_m = 0;
     let r3b4_first_ok: bool = sc_2f
@@ -1243,8 +1243,8 @@ machine g9_r5_twins_interp_policy(
     mutable ep: u64 = 0;
 
     let b_interp_sys: @[u8] = "use {omega}/build/dependency.omg; machine build(builder: @mutable BuildPlan) { let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: \"system\" }); _ = |dependency|::add(builder, sys); builder.product = BuildProduct::InterpretedBuild { entry: \"product.omg\" }; }";
-    let b_interp_excl: @[u8] = "use {omega}/language/core/process_authority.omg as pa; machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::InterpretedBuild { entry: \"product.omg\" }; Build::exclude_service::<|pa|::StandardOutput>(builder); }";
-    let b_interp_eu: @[u8] = "use {omega}/language/core/unsafe.omg as native; machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::InterpretedBuild { entry: \"product.omg\" }; Build::enable_unsafe::<|native|::RawMemoryRead>(builder); }";
+    let b_interp_excl: @[u8] = "use {omega}/language/core/authority/process_authority.omg as pa; machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::InterpretedBuild { entry: \"product.omg\" }; Build::exclude_service::<|pa|::StandardOutput>(builder); }";
+    let b_interp_eu: @[u8] = "use {omega}/language/core/memory/unsafe.omg as native; machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::InterpretedBuild { entry: \"product.omg\" }; Build::enable_unsafe::<|native|::RawMemoryRead>(builder); }";
     let b_interp_sel: @[u8] = "use main.omg as app; machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::InterpretedBuild { entry: \"product.omg\" }; Build::select_provider::<|app|::TermOut, |app|::SilentOut>(builder, windows_x86_64); }";
     let b_prod_nosys: @[u8] = "use {system}/console.omg as con; machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Application { name: \"app\" }; Build::exclude_service::<|con|::Console>(builder); }";
 
@@ -1346,10 +1346,10 @@ machine g9_r7_eu_sel(
     mutable ep: u64 = 0;
 
     // B-EU-1: `reaches |un|::RawMemoryRead` without primitive op -> missing unsafe mask catches called helper, ignores uncalled helper.
-    let p_eu_call: @[u8] = "use {omega}/language/core/unsafe.omg as un; machine helper() -> u64 reaches |un|::RawMemoryRead { 0 } machine main() -> u64 reaches |un|::RawMemoryRead { helper() }";
-    let p_eu_uncalled: @[u8] = "use {omega}/language/core/unsafe.omg as un; machine unused_writer() -> u64 reaches |un|::RawMemoryWrite { 0 } machine main() -> u64 { 0 }";
+    let p_eu_call: @[u8] = "use {omega}/language/core/memory/unsafe.omg as un; machine helper() -> u64 reaches |un|::RawMemoryRead { 0 } machine main() -> u64 reaches |un|::RawMemoryRead { helper() }";
+    let p_eu_uncalled: @[u8] = "use {omega}/language/core/memory/unsafe.omg as un; machine unused_writer() -> u64 reaches |un|::RawMemoryWrite { 0 } machine main() -> u64 { 0 }";
     let b_no_eu: @[u8] = "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Application { name: \"app\" }; }";
-    let b_ok_eu: @[u8] = "use {omega}/language/core/unsafe.omg as un; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|un|::RawMemoryRead>(builder); }";
+    let b_ok_eu: @[u8] = "use {omega}/language/core/memory/unsafe.omg as un; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|un|::RawMemoryRead>(builder); }";
     |arena|::reset_program(prog);
     let miss_all: bool = |cli|::parse_build_file_policies(b_no_eu, ts, cfg, prov)
         && |index|::scan_file(p_eu_call, ts, prog)

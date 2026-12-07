@@ -12,12 +12,12 @@ mod program;
 use program::{Program, Verdict};
 use terminal_check_tables::RefusalReason;
 
-const CONVERSION: &str = include_str!("../../../../../../../../../source/library/core/conversion.omg");
+const CONVERSION: &str = include_str!("../../../../../../../../../source/library/core/types/conversion.omg");
 
 /// `WriteSame` implements only `TryFrom`, and its `reaches none` fits the
 /// refinement's `machine * reaches none`. `use_it` calls it through the
 /// refinement binder and is checked against that closed ceiling.
-const FITS: &str = r#"use {omega}/language/core/conversion.omg;
+const FITS: &str = r#"use {omega}/language/core/types/conversion.omg;
 
 data Pair [copy] { first: u8; last: u8; }
 data Failure [copy] { case InvalidTag; }
@@ -179,14 +179,14 @@ Selected<T> satisfies Base<T> {
     );
 }
 
-const FOUNDATION: &str = include_str!("../../../../../../../../../source/library/core/foundation.omg");
+const FOUNDATION: &str = include_str!("../../../../../../../../../source/library/core/proof/foundation.omg");
 
 /// A trait law that calls through its refinement-bounded evidence binder,
 /// and an implementation that discharges it at a selected base record.
 /// The law is a template: each implementation reads it at its own
 /// arguments, so `Encode::try_from` becomes `Write::try_from` there.
-const LAW: &str = r#"use {omega}/language/core/conversion.omg;
-use {omega}/language/core/foundation.omg as proof;
+const LAW: &str = r#"use {omega}/language/core/types/conversion.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Pair [copy] { first: u8; last: u8; }
 data Frame [copy] { tag: u8; first: u8; last: u8; }

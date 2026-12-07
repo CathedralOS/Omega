@@ -1,7 +1,7 @@
 use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/process_authority.omg as process;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/process/process_exit.omg;
 
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "deployment_source_rows" };

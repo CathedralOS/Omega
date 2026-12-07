@@ -490,12 +490,12 @@ mod compiler_machine_tests {
 
     const ATOMIC: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../../source/library/core/Atomic/atomic.omg"
+        "/../../../../../../../source/library/core/concurrency/atomic.omg"
     ));
 
     const ORDERING: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../../source/library/core/fence_ordering.omg"
+        "/../../../../../../../source/library/core/concurrency/fence_ordering.omg"
     ));
 
     fn parse_into(
@@ -653,7 +653,7 @@ mod compiler_machine_tests {
             if origin == SourceOrigin::Toolchain {
                 let assembly = include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../../../../../../source/library/core/assembly.omg"
+                    "/../../../../../../../source/library/core/hardware/assembly.omg"
                 ));
                 syntax.extend_from(&parse_into(
                     &mut sources,
@@ -663,7 +663,7 @@ mod compiler_machine_tests {
                 ));
                 let interrupts = include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../../../../../../source/library/core/interrupt.omg"
+                    "/../../../../../../../source/library/core/hardware/interrupt.omg"
                 ));
                 syntax.extend_from(&parse_into(
                     &mut sources,
@@ -705,7 +705,7 @@ mod compiler_machine_tests {
                 }
                 let representation = include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../../../../../../source/library/core/representation.omg"
+                    "/../../../../../../../source/library/core/memory/representation.omg"
                 ));
                 let mut representation = parse_into(
                     &mut sources,
@@ -798,7 +798,7 @@ mod compiler_machine_tests {
 
     const BYTE_OBSERVATION: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../../source/library/core/byte_observation/byte_observation.omg"
+        "/../../../../../../../source/library/core/collections/byte_observation.omg"
     ));
 
     #[test]
@@ -954,11 +954,11 @@ mod compiler_machine_tests {
     fn existing_catalog_families_use_complete_machine_lowering() {
         const FLOAT: &str = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../../../../../source/library/core/float_operations.omg"
+            "/../../../../../../../source/library/core/float/float_operations.omg"
         ));
         const NAT: &str = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../../../../../source/library/core/nat.omg"
+            "/../../../../../../../source/library/core/math/nat.omg"
         ));
         for (text, path, name, arity) in [
             (FLOAT, "float_operations.omg", "Float::meaning32", 1),
@@ -1005,7 +1005,7 @@ mod compiler_machine_tests {
     fn sealed_integer_conversion_overloads_keep_distinct_machine_symbols() {
         const FLOAT: &str = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../../../../../source/library/core/float_operations.omg"
+            "/../../../../../../../source/library/core/float/float_operations.omg"
         ));
         let trees = resolved(FLOAT, "float_operations.omg", SourceOrigin::Toolchain)
             .expect("the real floating-point declaration family must resolve");

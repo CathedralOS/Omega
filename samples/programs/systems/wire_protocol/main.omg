@@ -1,10 +1,10 @@
-use {omega}/language/core/CompactBinary/compact_binary.omg;
-use {omega}/language/core/fixed_vec.omg;
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/reflect/reflect.omg;
-use {omega}/language/core/wire.omg;
+use {omega}/language/core/wire/compact_binary.omg;
+use {omega}/language/core/collections/fixed_vec.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/types/reflect.omg;
+use {omega}/language/core/wire/wire.omg;
 use {system}/console.omg;
 // Wire protocol sample: encode a sensor packet containing a nested header,
 // a repeated (packed) sample array, and a scalar depth field; then decode

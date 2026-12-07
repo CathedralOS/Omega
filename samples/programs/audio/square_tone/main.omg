@@ -1,8 +1,8 @@
 use {audio_playback}/audio_playback/audio_playback.omg;
-use {omega}/language/core/filesystem_authority.omg;
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // A 444 Hz square wave rendered as a canonical 8-bit WAV file: one fixed
 // [u8; 8044] buffer holds the 44-byte RIFF header followed by 8000 unsigned

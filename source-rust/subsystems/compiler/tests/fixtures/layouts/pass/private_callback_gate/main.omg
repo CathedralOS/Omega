@@ -1,5 +1,5 @@
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 public boundary trait FatalVector00 { machine enter() reaches none crashes? Abort ensures false; }
 public data InterruptGate { selector: u16; ist: u8; attributes: u8; reserved: u32; }
 

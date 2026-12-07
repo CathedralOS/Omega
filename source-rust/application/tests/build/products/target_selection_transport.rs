@@ -262,7 +262,7 @@ machine build(builder: @mutable BuildPlan) {{
 "#
     );
 
-    let main_ok = r#"use {omega}/language/core/numeric_policy/numeric_policy.omg;
+    let main_ok = r#"use {omega}/language/core/numeric/numeric_policy.omg;
 boundary trait Selector {
     machine choose<'a, 'b>(left: @'a u32, right: @'b u32) -> @'a u32 reaches none;
     machine bump<'a>(slot: @'a mutable u32) reaches none;
@@ -331,7 +331,7 @@ machine build(builder: @mutable BuildPlan) {{
 "#
     );
 
-    let main_ok = r#"use {omega}/language/core/numeric_policy/numeric_policy.omg;
+    let main_ok = r#"use {omega}/language/core/numeric/numeric_policy.omg;
 trait Step {
     machine next(x: u64) -> u64 reaches none;
 }
@@ -466,7 +466,7 @@ machine build(builder: @mutable BuildPlan) {{
 "#
     );
 
-    let main_ok = r#"use {omega}/language/core/numeric_policy/numeric_policy.omg;
+    let main_ok = r#"use {omega}/language/core/numeric/numeric_policy.omg;
 boundary trait Helper {
     machine bump(x: u64) -> u64 reaches none;
 }
@@ -532,7 +532,7 @@ machine entry()
     run_psi_and_native(dir_ok.path());
 
     // Negative twin A: provider exceeding requirement's `invokes` ceiling must reject.
-    let main_missing_invokes = r#"use {omega}/language/core/numeric_policy/numeric_policy.omg;
+    let main_missing_invokes = r#"use {omega}/language/core/numeric/numeric_policy.omg;
 boundary trait Helper {
     machine bump(x: u64) -> u64 reaches none;
 }

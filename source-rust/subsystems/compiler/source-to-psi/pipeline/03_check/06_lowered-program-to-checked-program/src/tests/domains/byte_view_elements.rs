@@ -697,14 +697,14 @@ fn prefix_domain_cast_reestablishes_the_predicate_after_explicit_removal() {
     );
     let typed = crate::prepare_fixture(crate::tests::build_purpose::frontier_with_core(
         "machine product_entry() {}",
-        &format!("use {{omega}}/language/core/byte_observation/byte_observation.omg;\n{source}"),
+        &format!("use {{omega}}/language/core/collections/byte_observation.omg;\n{source}"),
         source_provenance::DependencyScope::Build,
         &[(
             "byte_observation/byte_observation.omg",
             "byte_observation",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../../../../../source/library/core/byte_observation/byte_observation.omg"
+                "/../../../../../../../source/library/core/collections/byte_observation.omg"
             )),
         )],
     ));

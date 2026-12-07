@@ -16,10 +16,10 @@
 //    `targets/uefi_x86_64/handoff.omg`, gated on
 //    `@EfiRuntimeServicesSession in PhysicalMode` up to `SetVirtualAddressMap`.
 
-use {omega}/language/core/access/access.omg as access;
-use {omega}/language/core/extent.omg as extent;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/memory/extent.omg as extent;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 use targets/uefi_x86_64/tables.omg as tables;
 use targets/uefi_x86_64/session.omg as session;
 

@@ -277,7 +277,7 @@ fn offline_local_packages_supply_each_roots_native_output() {
                     "build.omg",
                     r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "consumer" };
     mutable local: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
@@ -293,7 +293,7 @@ machine build(builder: @mutable BuildPlan) {
                     "main.omg",
                     r#"use {kit}/main.omg as kit;
 use {system}/console.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 machine main() reaches |process_authority|::StandardOutput {
     |console|::Console::write_byte(|kit|::value());
 }"#,

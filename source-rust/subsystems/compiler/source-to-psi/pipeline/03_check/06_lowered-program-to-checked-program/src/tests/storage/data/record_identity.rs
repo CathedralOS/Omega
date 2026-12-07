@@ -49,7 +49,7 @@ fn judged(source: &str) -> RouteVerdict {
 fn a_finite_sum_field_replays_identity_at_its_declared_inductive_type() {
     let program = |premises: &str| {
         format!(
-            "use {{omega}}/language/core/foundation.omg as proof;
+            "use {{omega}}/language/core/proof/foundation.omg as proof;
 data Side {{ case Heads; case Tails; }}
 data Coin {{ side: Side; }}
 machine same(a: Coin, b: Coin) requires {premises}
@@ -120,7 +120,7 @@ ensures |proof|::Identity::<Coin>(a, b) {{}}"
 /// the payload is an unknown input. The opposite tag has no such proof.
 #[test]
 fn a_payload_constructor_identity_determines_the_tag_of_a_selected_call() {
-    let source = r#"use {omega}/language/core/foundation.omg as proof;
+    let source = r#"use {omega}/language/core/proof/foundation.omg as proof;
 data Answer [copy] { case Ok(value: u8); case Err; }
 trait Map { machine apply(byte: u8) -> Answer reaches none; }
 machine establish<const Selected: Map>(byte: u8) reaches none
@@ -156,7 +156,7 @@ ensures Selected::apply(byte) in Answer::Ok
 fn a_record_is_identical_to_its_fields_rebuilt_and_not_to_other_fields() {
     let program = |last: &str| {
         format!(
-            "use {{omega}}/language/core/foundation.omg as proof;
+            "use {{omega}}/language/core/proof/foundation.omg as proof;
 data Pair [copy] {{ first: u8; last: u8; }}
 machine rebuilt<'value>(value: @'value Pair) reaches none
 ensures |proof|::Identity::<Pair>(value, Pair {{ first: value.first, last: {last} }}) {{ }}
@@ -296,7 +296,7 @@ fn a_record_field_of_a_record_is_identical_by_its_own_fields() {
 #[test]
 fn a_citation_supplies_a_missing_scalar_or_record_field_identity() {
     let scalar_citation = "
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
         data Point {
             x: i32;
@@ -327,7 +327,7 @@ use {omega}/language/core/foundation.omg as proof;
     ));
 
     let record_citation = "
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
         data Coordinate {
             value: i32;
@@ -368,7 +368,7 @@ fn records_with_bounded_sum_and_array_fields_prove_when_all_fields_hold_and_name
     let cases = [
         (
             "bounded",
-            "use {omega}/language/core/foundation.omg as proof;
+            "use {omega}/language/core/proof/foundation.omg as proof;
 
 domain u8::Small requires self < 10;
              data Pair { x: i32; y: u8 in Small; }
@@ -381,7 +381,7 @@ domain u8::Small requires self < 10;
         ),
         (
             "sum",
-            "use {omega}/language/core/foundation.omg as proof;
+            "use {omega}/language/core/proof/foundation.omg as proof;
 
 data Tag { case Left; case Right; }
              data Tagged { x: i32; tag: Tag; }
@@ -394,7 +394,7 @@ data Tag { case Left; case Right; }
         ),
         (
             "array",
-            "use {omega}/language/core/foundation.omg as proof;
+            "use {omega}/language/core/proof/foundation.omg as proof;
 
 data Bucket { x: i32; items: [u8; 2]; }
              machine same(a: Bucket, b: Bucket)
@@ -617,7 +617,7 @@ fn records_with_reference_view_atomic_or_erased_fields_refuse_at_the_unproved_fi
 fn equal_addresses_stale_observation_and_user_comparison_do_not_prove_record_identity() {
     // 1. Equal addresses do not substitute for a missing field identity.
     let equal_addresses = "
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
         data Point { x: i32; y: i32; }
         machine same_point(a: Point, b: Point, addr_a: address, addr_b: address)
@@ -642,7 +642,7 @@ use {omega}/language/core/foundation.omg as proof;
     //    record identity at exit. A `@mutable` formal's referent at entry is
     //    not a value a clause can keep, so the clause itself is refused.
     let stale_observation = "
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
         data Point { x: i32; y: i32; }
         machine mutate_y(a: @mutable Point, b: @Point)
@@ -667,7 +667,7 @@ use {omega}/language/core/foundation.omg as proof;
     // 3. A true user-defined comparison does not substitute for a missing
     //    field identity without an identity bridge.
     let user_comparison = "
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
         data Point { x: i32; y: i32; }
         boundary trait UserCompare {
@@ -702,7 +702,7 @@ fn structural_result_identity_postconditions_and_twins() {
     // and passing the unmodified call result to a helper whose `requires`
     // states `Identity::<Inner>(got, outer.inner)` all prove.
     let positive = "
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
         data Inner [copy] { value: i32; }
         data Outer [copy] { inner: Inner; other: Inner; }
@@ -743,7 +743,7 @@ use {omega}/language/core/foundation.omg as proof;
     // Negative twin 1: mutating the local call result invalidates the imported
     // Identity guarantee from `pick(outer)`.
     let mutated_after_call = "
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
         data Inner [copy] { value: i32; }
         data Outer [copy] { inner: Inner; other: Inner; }
@@ -771,7 +771,7 @@ use {omega}/language/core/foundation.omg as proof;
     // Negative twin 2: returning a different field does not prove
     // `Identity::<Inner>(result, outer.inner)`.
     let wrong_field = "
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
         data Inner [copy] { value: i32; }
         data Outer [copy] { inner: Inner; other: Inner; }
@@ -801,7 +801,7 @@ fn check_implementation(source: &str) -> RouteVerdict {
 
 #[test]
 fn a_generic_requirement_keeps_the_carrier_selected_by_its_implementation() {
-    let program = "use {omega}/language/core/foundation.omg as proof;
+    let program = "use {omega}/language/core/proof/foundation.omg as proof;
 trait Law<T> {
     machine check(a: T, b: T) ensures |proof|::Identity::<T>(a, a);
 }
@@ -820,7 +820,7 @@ BoolLaw satisfies Law<bool> { machine check(a: bool, b: bool) {} }";
 fn selected_operations_return_their_value_at_the_actual_scalar_inputs() {
     for carrier in ["bool", "u32"] {
         let source = format!(
-            "use {{omega}}/language/core/foundation.omg as proof;
+            "use {{omega}}/language/core/proof/foundation.omg as proof;
 trait Choice<T> {{
     machine pick(a: T, b: T) -> T reaches none;
     machine law(a: @T, b: @T) ensures |proof|::Identity::<T>(pick($a, $b), $a);
@@ -852,7 +852,7 @@ First satisfies Choice<{carrier}> {{
 fn selected_operations_use_the_value_of_a_literal_argument() {
     for (carrier, literal, other) in [("bool", "true", "false"), ("u32", "7u32", "8u32")] {
         let source = format!(
-            "use {{omega}}/language/core/foundation.omg as proof;
+            "use {{omega}}/language/core/proof/foundation.omg as proof;
 trait Choice<T> {{
     machine pick(a: T, b: {carrier}) -> {carrier} reaches none;
     machine law(a: @T) ensures |proof|::Identity::<{carrier}>(pick($a, {literal}), {literal});
@@ -887,7 +887,7 @@ Second satisfies Choice<{carrier}> {{
 
 #[test]
 fn a_guarded_identity_needs_the_guard_that_excludes_the_other_alternative() {
-    let program = "use {omega}/language/core/foundation.omg as proof;
+    let program = "use {omega}/language/core/proof/foundation.omg as proof;
 public machine law(a: bool, b: bool, guard: bool)
 requires (guard || |proof|::Identity::<bool>(a,b)), !guard
 ensures |proof|::Identity::<bool>(a,b) {}";
@@ -903,7 +903,7 @@ ensures |proof|::Identity::<bool>(a,b) {}";
         "{refused:?}"
     );
 
-    let overwritten = "use {omega}/language/core/foundation.omg as proof;
+    let overwritten = "use {omega}/language/core/proof/foundation.omg as proof;
 public machine law(a: @mutable bool, b: bool, guard: bool)
 requires (guard || |proof|::Identity::<bool>($a,b)), !guard
 ensures |proof|::Identity::<bool>($a,b)
@@ -917,7 +917,7 @@ ensures |proof|::Identity::<bool>($a,b)
 
 #[test]
 fn identity_transfer_preserves_pure_fields_and_extents_without_view_contents() {
-    let base = r#"use {omega}/language/core/foundation.omg as proof;
+    let base = r#"use {omega}/language/core/proof/foundation.omg as proof;
 
 data Pair [copy] {
     first: u8;

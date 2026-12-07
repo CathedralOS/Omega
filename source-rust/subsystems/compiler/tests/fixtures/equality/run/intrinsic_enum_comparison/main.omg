@@ -1,4 +1,4 @@
-use {omega}/language/core/equality.omg;
+use {omega}/language/core/proof/equality.omg;
 // Expected exit: 0. Equality observes both values once, in source order.
 data Signal [copy] {
     case Ready;

@@ -257,8 +257,8 @@ machine main() crashes? Trap {
 
 #[test]
 fn an_omitted_issuer_controlled_field_requires_a_value_from_its_issuer() {
-    let source = r#"use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+    let source = r#"use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 domain u8::Stamped requires self > 0u8 access |layout|::IssuedBy<|reflect|::callable(issue)>;
 data Packet { id: u8 in Stamped; }
 machine issue() -> u8 in Stamped { 3u8 as +Stamped }

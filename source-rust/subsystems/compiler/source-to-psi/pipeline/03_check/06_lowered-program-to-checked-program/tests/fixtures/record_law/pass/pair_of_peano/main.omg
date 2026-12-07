@@ -1,7 +1,7 @@
 // Laws about a record of two Peano numbers: field access, a record written
 // from its fields, and equality of whole records proved field by field.
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

@@ -1,11 +1,11 @@
 use physics/model/model.omg;
 use reporting/numbers/numbers.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/nat.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Closed stdin is an invalid empty request; the generic sample harness uses EOF.
 // Expected exit: 64.
 // Expected output contains: INVALID expected M 0D with M=1..6 density=1..8

@@ -1,7 +1,7 @@
 // Expected error: missing ordinary-conversion upper bound
 // Named 16-bit conversions retain toward-zero results, policy and guarded failures.
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine signed32_plain(value: f32) -> i16
 requires value == value && value > -32769.0f32
  {

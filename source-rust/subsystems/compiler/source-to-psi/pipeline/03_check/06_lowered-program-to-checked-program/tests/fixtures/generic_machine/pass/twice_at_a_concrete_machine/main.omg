@@ -1,8 +1,8 @@
 // A clause may pass a concrete machine to a machine generic over machines.
 // `twice::<succ>(a)` is the definition of `twice` applied to the definition
 // of `succ`, so the law that it adds two is proved by unfolding both.
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

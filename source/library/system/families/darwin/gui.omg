@@ -1,15 +1,15 @@
 use families/darwin/image.omg as image;
 use families/posix/filesystem_host.omg as raw_fs;
-use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
-use {omega}/language/core/filesystem_authority.omg as authority;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/native_execution_authority.omg as native_execution;
-use {omega}/language/core/numeric_conversion.omg as numeric;
-use {omega}/language/core/presentation_authority.omg as presentation;
-use {omega}/language/core/process_authority.omg as process;
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/time_authority.omg as time;
-use {omega}/language/core/unsafe.omg as trust;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/authority/native_execution_authority.omg as native_execution;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/authority/time_authority.omg as time;
+use {omega}/language/core/memory/unsafe.omg as trust;
 
 // Application-owned macOS window state and Cocoa/CoreGraphics wrappers.
 // `Window` holds the live Cocoa handles; each operation keeps temporary values

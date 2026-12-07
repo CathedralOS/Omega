@@ -8,9 +8,9 @@ use source_provenance::DependencyScope;
 use terminal_psi::{BoundaryContentGuarantee, StructuralPlaceDeclaration};
 
 const SOURCE: &str = r#"
-use {omega}/language/core/content.omg;
-use {omega}/language/core/nat.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/memory/content.omg;
+use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 data Bytes {}
 data Region { length: u64; }
 domain Region::Owned;
@@ -156,22 +156,22 @@ fn the_boundary_and_declaration_keep_the_same_input_and_result_content() {
 
 fn with_content(source: &str) -> crate::source_state::TypedTrees {
     const ACCESS: &str =
-        include_str!("../../../../../../../../../../source/library/core/access/access.omg");
+        include_str!("../../../../../../../../../../source/library/core/memory/access.omg");
     const CONTENT: &str =
-        include_str!("../../../../../../../../../../source/library/core/content.omg");
-    const DEVICE: &str = include_str!("../../../../../../../../../../source/library/core/device.omg");
-    const DROP: &str = include_str!("../../../../../../../../../../source/library/core/drop.omg");
-    const EXTENT: &str = include_str!("../../../../../../../../../../source/library/core/extent.omg");
+        include_str!("../../../../../../../../../../source/library/core/memory/content.omg");
+    const DEVICE: &str = include_str!("../../../../../../../../../../source/library/core/hardware/device.omg");
+    const DROP: &str = include_str!("../../../../../../../../../../source/library/core/types/drop.omg");
+    const EXTENT: &str = include_str!("../../../../../../../../../../source/library/core/memory/extent.omg");
     const FOUNDATION: &str =
-        include_str!("../../../../../../../../../../source/library/core/foundation.omg");
-    const LAYOUT: &str = include_str!("../../../../../../../../../../source/library/core/layout.omg");
-    const NAT: &str = include_str!("../../../../../../../../../../source/library/core/nat.omg");
-    const OPTION: &str = include_str!("../../../../../../../../../../source/library/core/option.omg");
+        include_str!("../../../../../../../../../../source/library/core/proof/foundation.omg");
+    const LAYOUT: &str = include_str!("../../../../../../../../../../source/library/core/memory/layout.omg");
+    const NAT: &str = include_str!("../../../../../../../../../../source/library/core/math/nat.omg");
+    const OPTION: &str = include_str!("../../../../../../../../../../source/library/core/types/option.omg");
     const REFLECT: &str =
-        include_str!("../../../../../../../../../../source/library/core/reflect/reflect.omg");
-    const RUN: &str = include_str!("../../../../../../../../../../source/library/core/run.omg");
+        include_str!("../../../../../../../../../../source/library/core/types/reflect.omg");
+    const RUN: &str = include_str!("../../../../../../../../../../source/library/core/memory/run.omg");
     const ALGEBRA: &str =
-        include_str!("../../../../../../../../../../source/library/core/algebra.omg");
+        include_str!("../../../../../../../../../../source/library/core/proof/algebra.omg");
     let mut typed = frontier_with_core(
         source,
         "machine builder() {}",
@@ -673,11 +673,11 @@ fn cross_projection_provider_conservation_accepts_candidate_and_rejects_mismatch
     let source = |retained_magnitude: &str| {
         format!(
             r#"
-use {{omega}}/language/core/content.omg;
-use {{omega}}/language/core/foundation.omg as proof;
-use {{omega}}/language/core/layout.omg as layout;
-use {{omega}}/language/core/nat.omg;
-use {{omega}}/language/core/reflect/reflect.omg as reflect;
+use {{omega}}/language/core/memory/content.omg;
+use {{omega}}/language/core/proof/foundation.omg as proof;
+use {{omega}}/language/core/memory/layout.omg as layout;
+use {{omega}}/language/core/math/nat.omg;
+use {{omega}}/language/core/types/reflect.omg as reflect;
 
 public data ByteUnit {{}}
 public data Buffer [linear] {{ pointer: address; }}

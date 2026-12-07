@@ -1,5 +1,5 @@
 use {matrix_layout}/main.omg as matrix_layout;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 // Expected exit: 73
 data Main { }
 machine main(context: @mutable Main) reaches |process_exit|::ProcessExit {

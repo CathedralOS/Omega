@@ -26,7 +26,7 @@ following machines require those same coordinates from the returned storage, so 
 equality guard cannot substitute for the operation preserving its static contract.
 
 The optimized fixed-base producer at `7e13cc9e1d505` rejects at import resolution:
-`failed to resolve .../../source/library/core/run.omg` (file not found). This was
+`failed to resolve .../../source/library/core/memory/run.omg` (file not found). This was
 measured before compiler changes. All four hosted targets are bound, but only
 actual host executions count as evidence.
 

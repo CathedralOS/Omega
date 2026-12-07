@@ -2,8 +2,8 @@
 // cite `gcd_step`. Its two sides are Euclid's algorithm at two different
 // bounds, and without the law that sufficient bounds agree nothing proves
 // them equal, so the compiler refuses its ensures.
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/nat.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
 
 // zero divisor: gcd(5, 0) = 5.
 machine gcd_5_0() -> |nat|::Nat

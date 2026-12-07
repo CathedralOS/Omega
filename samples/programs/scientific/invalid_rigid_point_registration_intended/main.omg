@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 // Expected: reject source coordinate access without an index bound.
 machine coordinate(source: @[f64; 48], index: u64) -> f64 {
     source[index]

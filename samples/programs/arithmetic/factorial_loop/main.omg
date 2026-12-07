@@ -1,6 +1,6 @@
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Accumulator factorial via a SELF-TRANSITION LOOP (`-> fact(n - 1, acc * n)`
 // re-enters the entry state -- a jump with re-bound arguments; Omega has NO
 // recursion). The loop-carried arguments stage through scratch so the multiply

@@ -1,6 +1,6 @@
 // Recorded flows are simultaneous transfers, not iterative population dynamics.
 // A cycle conserves raw energy once per edge and creates no external supply.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Web {
     external: [i32 in |numeric_policy|::Saturating; 3];
     maintenance: [i32 in |numeric_policy|::Saturating; 3];

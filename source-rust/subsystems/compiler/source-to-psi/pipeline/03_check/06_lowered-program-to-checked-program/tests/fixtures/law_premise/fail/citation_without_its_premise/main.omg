@@ -1,7 +1,7 @@
 // The passing program, and a law that cites the cancellation law where its
 // premise does not hold.
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

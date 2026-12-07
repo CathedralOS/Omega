@@ -401,7 +401,7 @@ machine main() reaches |signals|::Samples crashes? Trap {{
     );
 
     let granted = receiver.replace("use main.omg as app;",
-        "use main.omg as app;\nuse {omega}/language/core/filesystem_authority.omg as auth;")
+        "use main.omg as app;\nuse {omega}/language/core/authority/filesystem_authority.omg as auth;")
         .replace("let registered: DependencyRegistration = Build::dependency(build, dependency);",
         "let allowed: [BoundaryServiceReference; 1] = [Build::service::<|auth|::FilesystemContentRead>(build)];\n    let registered: DependencyRegistration = |dependency|::add(build, dependency, @allowed[..]);");
     fs::write(&root, granted).unwrap();

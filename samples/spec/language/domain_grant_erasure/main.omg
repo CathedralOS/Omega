@@ -1,8 +1,8 @@
 // The issuer returns a qualified token. The scalar grants below establish
 // their own predicates. Each removal names the domain its value gives up.
 
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Token [copy] {
     value: u64;
 }

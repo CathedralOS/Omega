@@ -10,8 +10,8 @@ use rooms/map.omg;
 use rooms/room_lookup.omg;
 use rooms/rooms.omg;
 use text/buffer.omg;
-use {omega}/language/core/math.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/math/math.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 data Dungeon {
     generator: |dungeon_generator|::DungeonGenerator;

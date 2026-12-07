@@ -15,7 +15,7 @@ each lane of a fixed-size vector.
 
 `min`, `max`, `abs`, `clamp`, and `sqrt` are ordinary bundled-library machines,
 not language keywords or compiler-known source builtins. They live in `core`'s
-math surface (`source/library/core/math.omg`), which holds foundational
+math surface (`source/library/core/math/math.omg`), which holds foundational
 language-facing helpers; `system` holds only execution-environment adapters.
 They resolve through normal imports and declaration identity and publish their
 types, preconditions, and postconditions as ordinary contracts. A missing
@@ -39,7 +39,7 @@ allows `core` to depend on `system`.
 ## Core integer and float APIs
 
 Carrier queries and floating representation utilities live in the ordinary core
-modules `{omega}/language/core/integer/integer.omg` and
+modules `{omega}/language/core/numeric/integer.omg` and
 `{omega}/language/core/float/float.omg`, not a catch-all limits module or an
 auto-imported primitive namespace. Importing both with their default aliases
 provides `|integer|::max::<u32>()` and `|float|::max::<f32>()`. These
@@ -62,7 +62,7 @@ of an arbitrary domain, mint qualifications, nor assign extrema to unbounded
 integers. Carrier-family classification below is a separate total query, not an
 extrema query or a compiler-recognized name per width.
 
-Ordinary checked declarations in `{omega}/language/core/integer/integer.omg`
+Ordinary checked declarations in `{omega}/language/core/numeric/integer.omg`
 provide the integer query surface, including exact carrier refinement and
 static evaluation, and `{omega}/language/core/float/float.omg` provides the
 floating query and representation surface below.
@@ -240,7 +240,7 @@ host scalar limits, and published encodings must preserve them losslessly.
 
 ### Integer carrier families
 
-Ordinary checked machines in `{omega}/language/core/integer/integer.omg`
+Ordinary checked machines in `{omega}/language/core/numeric/integer.omg`
 provide these total type queries taking a type argument and returning `bool`:
 
 | Query | Accepted computational carriers |
@@ -782,7 +782,7 @@ is `k - countdown`.
 After `n` successors, the invariant `countdown <= k` and
 `n = quotient * b + (k - countdown)` holds, so projecting the two results gives
 `mod(a, b) < b` and `div(a, b) * b + mod(a, b) = a`.
-[Core arithmetic](../../../source/library/core/nat.omg) ·
+[Core arithmetic](../../../source/library/core/math/nat.omg) ·
 [Rocq algorithm](https://github.com/rocq-prover/rocq/blob/master/theories/Corelib/Init/Nat.v#L268-L295)
 
 ### Shift counts
@@ -887,7 +887,7 @@ only when `a > b`; both return the second operand on unordered or equal inputs
 using IEEE-2019 NaN-propagating `minimum` or non-NaN-wins rules.
 
 Sorting and keying use `F32::TotalOrder` or `F64::TotalOrder` in
-`{omega}/language/core/float_order.omg`, implementing IEEE totalOrder over raw
+`{omega}/language/core/float/float_order.omg`, implementing IEEE totalOrder over raw
 representation bits (including NaN sign/payload order and `-0.0 < +0.0`)
 without changing arithmetic comparison.
 

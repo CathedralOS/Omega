@@ -21,7 +21,7 @@ const BYTE_OBSERVATION_SOURCE: &[(&str, &str, &str)] = &[(
     "byte_observation",
     include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../../source/library/core/byte_observation/byte_observation.omg"
+        "/../../../../../../../source/library/core/collections/byte_observation.omg"
     )),
 )];
 
@@ -29,7 +29,7 @@ pub(in crate::tests) fn judge_build(
     build: &str,
 ) -> Result<RouteVerdict, crate::CompilationRefusal> {
     let source =
-        format!("use {{omega}}/language/core/byte_observation/byte_observation.omg;\n{build}");
+        format!("use {{omega}}/language/core/collections/byte_observation.omg;\n{build}");
     crate::tests::build_purpose::judge_build_with_core(&source, BYTE_OBSERVATION_SOURCE)
 }
 
@@ -87,7 +87,7 @@ machine build_entry() {{
 fn judge_portable_byte_build(source: &str) -> Result<RouteVerdict, crate::CompilationRefusal> {
     use crate::tests::build_purpose::{frontier_with_core, package, roster, symbol};
     let source =
-        format!("use {{omega}}/language/core/byte_observation/byte_observation.omg;\n{source}");
+        format!("use {{omega}}/language/core/collections/byte_observation.omg;\n{source}");
     let typed = crate::prepare_fixture(frontier_with_core(
         "machine product_entry() { }",
         &source,
@@ -768,7 +768,7 @@ fn byte_predicate_spelling_needs_its_exact_domain_call() {
         rejection("valid_utf8", "plain").replace(r"|byte_observation|::valid_utf8", r"valid_utf8")
     );
     let source =
-        format!("use {{omega}}/language/core/byte_observation/byte_observation.omg;\n{shadowed}");
+        format!("use {{omega}}/language/core/collections/byte_observation.omg;\n{shadowed}");
     let typed = crate::tests::build_purpose::frontier_with_core(
         "machine product_entry() {}",
         &source,
@@ -1097,7 +1097,7 @@ fn a_shared_byte_view_join_checks_the_bytes_from_each_branch() {
     let build_source = |source: &str| {
         source
             .replace(
-                "use {omega}/language/core/byte_observation/byte_observation.omg;",
+                "use {omega}/language/core/collections/byte_observation.omg;",
                 "",
             )
             .replace("machine entry_start()", "machine build_entry()")
@@ -1138,7 +1138,7 @@ fn a_shared_array_prefix_uses_its_own_backing_membership() {
     let build_source = |source: &str| {
         source
             .replace(
-                "use {omega}/language/core/byte_observation/byte_observation.omg;",
+                "use {omega}/language/core/collections/byte_observation.omg;",
                 "",
             )
             .replace("machine entry_start()", "machine build_entry()")
@@ -1206,7 +1206,7 @@ fn a_variable_byte_store_preserves_the_buffers_utf8_domain() {
         "/tests/fixtures/views/run/mutable_domain_buffer/main.omg"
     ))
     .replace(
-        "use {omega}/language/core/byte_observation/byte_observation.omg;",
+        "use {omega}/language/core/collections/byte_observation.omg;",
         "",
     )
     .replace("machine main()", "machine build_entry()");

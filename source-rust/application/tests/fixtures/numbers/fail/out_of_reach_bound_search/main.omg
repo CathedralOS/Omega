@@ -1,6 +1,6 @@
 // The unsigned subtraction takes at most `shift` away from `shift`. The signed
 // subtraction can underflow when `max_bits` is already at its minimum.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Decoder [copy] {
     value: u32;
     range: u32;

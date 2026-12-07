@@ -28,7 +28,7 @@ that can report an error (like a file) is an explicit call instead.
 ## Disposing early and taking values apart
 
 ```omega
-use {omega}/language/core/drop.omg;
+use {omega}/language/core/types/drop.omg;
 
 |drop|::drop(guard);                                         // run automatic cleanup now
 let closed: CloseResult = blocks? File::close(move file);    // explicit fallible consumer

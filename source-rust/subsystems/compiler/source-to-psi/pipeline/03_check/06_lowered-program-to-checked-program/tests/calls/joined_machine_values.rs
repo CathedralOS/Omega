@@ -514,7 +514,7 @@ fn owned_provider_get_retains_owner_loan_across_projected_callables_and_helpers(
         Program::try_of(&[
             (
                 "core/provider.omg",
-                include_str!("../../../../../../../../../source/library/core/provider.omg"),
+                include_str!("../../../../../../../../../source/library/core/types/provider.omg"),
             ),
             ("product/main.omg", main),
         ])
@@ -523,7 +523,7 @@ fn owned_provider_get_retains_owner_loan_across_projected_callables_and_helpers(
         |main: &str| try_with_provider(main).unwrap_or_else(|refusal| panic!("{refusal:?}"));
 
     let header = r#"
-use {omega}/language/core/provider.omg as provider;
+use {omega}/language/core/types/provider.omg as provider;
 
 trait Preview {
     machine read() -> i32 reaches none;
@@ -693,7 +693,7 @@ crashes? Trap {{
 
     // Negative twin 7: Provider<R> rejects non-trait and non-materializable arguments.
     let non_trait = r#"
-use {omega}/language/core/provider.omg as provider;
+use {omega}/language/core/types/provider.omg as provider;
 machine bad_scalar(p: @|provider|::Provider<u32>) {}
 "#;
     let refusal = try_with_provider(non_trait)
@@ -705,7 +705,7 @@ machine bad_scalar(p: @|provider|::Provider<u32>) {}
     );
 
     let open_generic_trait = r#"
-use {omega}/language/core/provider.omg as provider;
+use {omega}/language/core/types/provider.omg as provider;
 trait OpenGeneric<T> { machine id(x: T) -> T reaches none; }
 machine bad_open(p: @|provider|::Provider<OpenGeneric>) {}
 "#;

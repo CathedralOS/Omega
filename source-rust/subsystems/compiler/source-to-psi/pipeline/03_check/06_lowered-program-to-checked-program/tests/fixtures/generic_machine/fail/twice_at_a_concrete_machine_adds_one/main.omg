@@ -1,8 +1,8 @@
 // The twin of `pass/twice_at_a_concrete_machine` that claims applying
 // `succ` twice adds one. Unfolding both definitions gives two successors,
 // so the law is refused.
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

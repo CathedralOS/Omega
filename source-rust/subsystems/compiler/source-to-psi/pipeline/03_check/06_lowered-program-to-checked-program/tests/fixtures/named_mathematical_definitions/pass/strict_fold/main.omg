@@ -1,4 +1,4 @@
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data List<A> { case Nil; case Cons(head: A, tail: List<A>); }
 

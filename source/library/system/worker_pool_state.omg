@@ -1,5 +1,5 @@
 use wait_wake.omg as sys_wait;
-use {omega}/language/core/wait_wake.omg as core_wait;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 
 // Fixed-size lock-free WorkerPool shared state and worker loop.
 //

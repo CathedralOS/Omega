@@ -1,7 +1,7 @@
 // All arithmetic is private to ADD01. Input magnitudes are capped at 1,000,000;
 // loads at 1000 N. These bounds keep every product below 2^63, so Wrapping
 // operations agree with mathematical integers. CoP remains an exact ratio.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Frame { values: [i64; 7]; }
 // These are first moments Qx,Qy (N mm), not torque-axis components.
 public data Balance {

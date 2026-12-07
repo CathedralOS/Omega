@@ -1178,7 +1178,7 @@ mod tests {
             AuthoredDeclarationSelectionKind as Kind, AuthoredDeclarationSelectionTarget as Target,
         };
         use crate::source_state::expression::ExpressionNode;
-        let source = "use {omega}/language/core/equality.omg; data Point [copy] { x: i32; } PointEquality satisfies |equality|::Equatable<Point> {}\n\
+        let source = "use {omega}/language/core/proof/equality.omg; data Point [copy] { x: i32; } PointEquality satisfies |equality|::Equatable<Point> {}\n\
             data Custom [copy] { x: i32; } CustomEquality satisfies |equality|::Equatable<Custom> {\n\
                 machine equals(left: @Custom, right: @Custom) -> bool { false } }\n\
             machine point_equal(left: Point, right: Point) -> bool { left == right }\n\
@@ -1234,7 +1234,7 @@ mod tests {
 
     #[test]
     fn a_new_synthesized_conformance_is_checked_without_new_comparisons() {
-        let source = "use {omega}/language/core/equality.omg;
+        let source = "use {omega}/language/core/proof/equality.omg;
             data Inner [copy] { x: i32; }
             data Outer [copy] { inner: Inner; }
             Equality satisfies |equality|::Equatable<Outer> {
@@ -1288,7 +1288,7 @@ mod tests {
 
     #[test]
     fn an_authored_row_cannot_replace_missing_quotient_observer_evidence() {
-        let source = "use {omega}/language/core/equality.omg; data Point [copy] { x: i32; } Equality satisfies |equality|::Equatable<Point> { machine equals(left: @Point, right: @Point) -> bool { false } }";
+        let source = "use {omega}/language/core/proof/equality.omg; data Point [copy] { x: i32; } Equality satisfies |equality|::Equatable<Point> { machine equals(left: @Point, right: @Point) -> bool { false } }";
         let mut program =
             crate::qualified_operator_home_tests::checked_with_equality(&[("main.omg", source)])
                 .unwrap();
@@ -1350,7 +1350,7 @@ mod tests {
         rival: Option<&str>,
     ) -> Result<crate::source_state::TypedTrees, diagnostics::Diagnostic> {
         let geo = format!(
-            "use {{omega}}/language/core/equality.omg; public data Point [copy] {{ x: i32; }} {comparison} satisfies |equality|::Equatable<Point> {{ machine equals(left: @Point, right: @Point) -> bool {{ left.x == right.x }} }}"
+            "use {{omega}}/language/core/proof/equality.omg; public data Point [copy] {{ x: i32; }} {comparison} satisfies |equality|::Equatable<Point> {{ machine equals(left: @Point, right: @Point) -> bool {{ left.x == right.x }} }}"
         );
         let app = "use {dep}/geo/point.omg as geo; machine same(left: |geo|::Point, right: |geo|::Point) -> bool { left == right }";
         let mut units = vec![(31, "geo/point.omg", geo.as_str()), (32, "app.omg", app)];
@@ -1406,14 +1406,14 @@ mod tests {
 
     #[test]
     fn an_unimported_packages_comparison_is_no_rival() {
-        let rival = "use {omega}/language/core/equality.omg; use {dep}/geo/point.omg as geo; public RivalEq satisfies |equality|::Equatable<|geo|::Point> { machine equals(left: @|geo|::Point, right: @|geo|::Point) -> bool { false } }";
+        let rival = "use {omega}/language/core/proof/equality.omg; use {dep}/geo/point.omg as geo; public RivalEq satisfies |equality|::Equatable<|geo|::Point> { machine equals(left: @|geo|::Point, right: @|geo|::Point) -> bool { false } }";
         let program = compare_points_across_packages("public PointEq", Some(rival)).unwrap();
         assert_eq!(selected_comparison(&program), Some("PointEq"));
     }
 
     #[test]
     fn preparing_the_family_keeps_reference_arguments_distinct() {
-        let source = "use {omega}/language/core/equality.omg; data Point [copy] { x: i32; } ValueEquality satisfies |equality|::Equatable<Point> { machine equals(left: @Point, right: @Point) -> bool { false } } ReferenceEquality satisfies |equality|::Equatable<Point> { machine equals(left: @Point, right: @Point) -> bool { true } }";
+        let source = "use {omega}/language/core/proof/equality.omg; data Point [copy] { x: i32; } ValueEquality satisfies |equality|::Equatable<Point> { machine equals(left: @Point, right: @Point) -> bool { false } } ReferenceEquality satisfies |equality|::Equatable<Point> { machine equals(left: @Point, right: @Point) -> bool { true } }";
         let mut program =
             crate::qualified_operator_home_tests::checked_with_equality(&[("main.omg", source)])
                 .unwrap();
@@ -1453,7 +1453,7 @@ mod tests {
 
     #[test]
     fn substituted_type_fields_and_explicit_rows_keep_one_comparison_owner() {
-        let source = "use {omega}/language/core/equality.omg; data Holder<T [copy]> [copy] { value: T; } HolderEquality satisfies |equality|::Equatable<Holder<i32>> { } data Coin [copy] { value: i32; } CoinStructural satisfies |equality|::Equatable<Coin> { } CoinFalse satisfies |equality|::Equatable<Coin> { machine equals(left: @Coin, right: @Coin) -> bool { false } } machine compare(left: Holder<i32>, right: Holder<i32>) -> bool { left == right } machine invoke(left: Coin, right: Coin) -> bool { CoinStructural::equals(@left, @right) }";
+        let source = "use {omega}/language/core/proof/equality.omg; data Holder<T [copy]> [copy] { value: T; } HolderEquality satisfies |equality|::Equatable<Holder<i32>> { } data Coin [copy] { value: i32; } CoinStructural satisfies |equality|::Equatable<Coin> { } CoinFalse satisfies |equality|::Equatable<Coin> { machine equals(left: @Coin, right: @Coin) -> bool { false } } machine compare(left: Holder<i32>, right: Holder<i32>) -> bool { left == right } machine invoke(left: Coin, right: Coin) -> bool { CoinStructural::equals(@left, @right) }";
         let checked =
             crate::qualified_operator_home_tests::checked_with_equality(&[("main.omg", source)]);
         assert!(checked.is_ok(), "{checked:?}");
@@ -1475,7 +1475,7 @@ mod tests {
 
     #[test]
     fn qualified_rows_do_not_share_a_comparison_with_each_other_or_the_plain_record() {
-        let source = "use {omega}/language/core/equality.omg; data Point [copy] { x: i32; } domain Point::A; domain Point::B; AEquality satisfies |equality|::Equatable<Point in A> { machine equals(left: @Point in A, right: @Point in A) -> bool { false } } BEquality satisfies |equality|::Equatable<Point in B> { machine equals(left: @Point in B, right: @Point in B) -> bool { true } }";
+        let source = "use {omega}/language/core/proof/equality.omg; data Point [copy] { x: i32; } domain Point::A; domain Point::B; AEquality satisfies |equality|::Equatable<Point in A> { machine equals(left: @Point in A, right: @Point in A) -> bool { false } } BEquality satisfies |equality|::Equatable<Point in B> { machine equals(left: @Point in B, right: @Point in B) -> bool { true } }";
         let mut program =
             crate::qualified_operator_home_tests::checked_with_equality(&[("main.omg", source)])
                 .unwrap();

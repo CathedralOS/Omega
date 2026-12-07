@@ -1,5 +1,5 @@
 use domain/model/model.omg;
-use {omega}/language/core/math.omg;
+use {omega}/language/core/math/math.omg;
 
 // Integer units are 1/16 degree C from an artificial ADC, [0,4095].
 // Quantize onto the origin-anchored grid (2*E+1), ties impossible, clipping

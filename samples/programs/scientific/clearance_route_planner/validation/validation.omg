@@ -1,7 +1,7 @@
 use fixtures/fixtures.omg;
 use geometry/geometry.omg;
 use graph/graph.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Re-evaluate the emitted path, rather than trusting adjacency or stored cost.
 public machine route(scene: @|fixtures|::Scene, planner: @|graph|::Planner,
                   radius: i64 in |numeric_policy|::Wrapping) -> bool terminates? {

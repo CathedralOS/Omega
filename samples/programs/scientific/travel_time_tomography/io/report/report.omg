@@ -1,10 +1,10 @@
 // Signed micro-units avoid dependence on a floating-point text library.
 // Values truncate toward zero; validation allows one micro-unit quantization.
 use domain/model/model.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Output { }
 public machine write_scaled(output: @mutable Output, value: f64) terminates? reaches |process_authority|::StandardOutput
 invokes |console|::Console

@@ -21,9 +21,9 @@
 //
 // Expected exit: 0.
 
-use {omega}/language/core/device.omg;
-use {omega}/language/core/extent.omg;
-use {omega}/language/core/representation.omg;
+use {omega}/language/core/hardware/device.omg;
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/representation.omg;
 
 // The byte representation `DeviceLoan` materializes across the provider
 // boundary: a carrier the opaque proxy selects through

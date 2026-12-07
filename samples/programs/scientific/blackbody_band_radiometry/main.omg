@@ -1,8 +1,8 @@
 use io/protocol/protocol.omg;
 use model/planck/planck.omg;
-use {omega}/language/core/math.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/math/math.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // Expected exit: 0.
 // Expected output contains: emitted_W,ambient_W,net_W,emission_fraction

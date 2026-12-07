@@ -2,7 +2,7 @@
 // linear valve branches r1*q1=r2*q2=H-static, q1+q2=Q.
 // Validated coefficients keep every intermediate below 2^40. Wrapping is
 // explicit carrier policy; accepted inputs never approach a wrapping boundary.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Network [copy] {
     a: i64 in |numeric_policy|::Wrapping;
     b: i64 in |numeric_policy|::Wrapping;

@@ -7,7 +7,7 @@ records, sums, locals, constants, and byte strings.
 
 ```omega
 use {system}/console.omg;
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/authority/process_authority.omg as process;
 
 public machine start()
 reaches |process|::StandardOutput

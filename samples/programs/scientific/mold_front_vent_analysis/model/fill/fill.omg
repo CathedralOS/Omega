@@ -1,7 +1,7 @@
 // Integer cellular model. Four-neighbour air closure and synchronous resin
 // batches are distinct: a row-major budget cut never lets new resin advance
 // twice in one tick. Trapped air is excluded forever after losing its vent.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Cavity {
     walls: i32 in |numeric_policy|::Wrapping;
     gates: i32 in |numeric_policy|::Wrapping;

@@ -1,7 +1,7 @@
 // The passing program without the citation for the record's right field. The
 // left field is proved; the right one is not.
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

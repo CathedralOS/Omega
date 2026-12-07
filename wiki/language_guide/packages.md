@@ -42,7 +42,7 @@ message and builds a Linux editor—both sharing `generated.omg`.
 
 ```omega
 // build.omg
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/build/dependency.omg;
 use {system}/console.omg;
 
@@ -67,7 +67,7 @@ stage without `build.omg` calling the console itself.
 
 ```omega
 // build_0.omg
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/build/dependency.omg;
 use generated.omg;
 use main.omg as editor;
@@ -86,7 +86,7 @@ machine build(build: @mutable BuildPlan) {
 
 ```omega
 // generated.omg, supplied in the frozen source view of both programs
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/console.omg;
 
 public machine announce(message: @[u8]) reaches |process|::StandardOutput {
@@ -96,7 +96,7 @@ public machine announce(message: @[u8]) reaches |process|::StandardOutput {
 
 ```omega
 // main.omg
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/authority/process_authority.omg as process;
 use generated.omg;
 
 machine main() reaches |process|::StandardOutput {

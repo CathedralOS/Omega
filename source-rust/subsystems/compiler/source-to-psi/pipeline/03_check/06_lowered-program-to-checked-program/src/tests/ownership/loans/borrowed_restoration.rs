@@ -17,7 +17,7 @@ const DATA: &str = "data Inner { value: u32; }\ndata Holder { inner: Inner; tag:
 
 fn verdict(body: &str) -> Result<Vec<String>, String> {
     let imports = if body.contains("|layout|") {
-        "use {omega}/language/core/layout.omg;\nuse {omega}/language/core/reflect/reflect.omg as reflect;\n"
+        "use {omega}/language/core/memory/layout.omg;\nuse {omega}/language/core/types/reflect.omg as reflect;\n"
     } else {
         ""
     };
@@ -1500,7 +1500,7 @@ fn a_dead_borrowed_block_address_still_owes_its_missing_field() {
 #[test]
 fn replacing_a_borrowed_sum_returns_only_the_new_tags_claims() {
     let source = r#"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Token [linear] { value: u64; }
 data Choice { case Left(token: Token); case Right(token: Token); }
 data Boxed { marker: u64; choice: Choice; }

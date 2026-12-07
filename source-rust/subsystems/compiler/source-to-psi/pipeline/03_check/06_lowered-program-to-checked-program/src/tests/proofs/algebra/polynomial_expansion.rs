@@ -29,17 +29,17 @@ const PEANO: &str =
     include_str!("../../../../tests/fixtures/ring_law/pass/peano_left_distributivity/main.omg");
 const NAT: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../../../../../source/library/core/nat.omg"
+    "/../../../../../../../source/library/core/math/nat.omg"
 ));
 const ALGEBRA: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../../../../../source/library/core/algebra.omg"
+    "/../../../../../../../source/library/core/proof/algebra.omg"
 ));
 
 /// The fixture's proofs, without the entry that needs the standard library.
 fn proofs(source: &str) -> String {
     let end = source.find("data Main").expect("the fixture's entry state");
-    source[..end].replace("use {omega}/language/core/process_exit.omg;\n", "")
+    source[..end].replace("use {omega}/language/core/process/process_exit.omg;\n", "")
 }
 
 /// The recovered program without its entry state, its exit machine and its
@@ -57,7 +57,7 @@ fn without_entry(source: &str) -> String {
         .find("// The entry owns")
         .map_or(rest, |entry| &rest[..entry]);
     format!("{}{rest}", &source[..start])
-        .replace("use {omega}/language/core/process_exit.omg;\n", "")
+        .replace("use {omega}/language/core/process/process_exit.omg;\n", "")
 }
 
 fn compile(source: &str, core: &[(&str, &str, &str)]) -> Vec<RouteVerdict> {

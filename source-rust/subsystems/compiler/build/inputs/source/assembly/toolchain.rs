@@ -179,7 +179,7 @@ pub(super) fn seed_core_vocabulary(
 ) {
     // Checked assembly reaches its catalog service even when source omits an
     // authored ceiling and contains no qualified reference to the service.
-    for file in ["assembly.omg", "code_layout.omg", "indexing/indexing.omg"] {
+    for file in ["hardware/assembly.omg", "hardware/code_layout.omg", "collections/indexing.omg"] {
         imports.seed(core_root.join(file), scope);
     }
 }

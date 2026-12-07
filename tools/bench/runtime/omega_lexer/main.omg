@@ -16,11 +16,11 @@
 //   nothing can be dead-code-eliminated.
 
 use {bench_runtime_harness}/harness.omg as h;
-use {omega}/language/core/byte_observation/byte_observation.omg as byte_obs;
-use {omega}/language/core/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
-use {omega}/language/core/process_authority.omg as proc_auth;
-use {omega}/language/core/process_exit.omg as proc_exit;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/numeric/numeric_policy.omg;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega_source}/lexer.omg as lex;
 use {system}/arguments.omg as args_svc;
 use {system}/console.omg as console;

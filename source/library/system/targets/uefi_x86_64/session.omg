@@ -6,9 +6,9 @@
 // with no Omega establishment routes so ordinary code cannot forge them by
 // matching field values. Pre-exit return consumes `EfiBootSession in Active`
 // into `EfiReturn in PreExitReturn` (`RAX`).
-use {omega}/language/core/access/access.omg as access;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 use targets/uefi_x86_64/tables.omg as tables;
 
 public data EfiBootSession [linear] {

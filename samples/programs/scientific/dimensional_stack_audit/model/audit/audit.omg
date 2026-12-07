@@ -3,7 +3,7 @@
 // Saturating arithmetic is explicit; validated bounds keep all operations exact:
 // three contributors, |nominal|<=1000, tolerance<=100, |coefficients|<=10,
 // |temperature|<=100, |offset|<=10 imply |any endpoint|<=7200.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Contributor [copy] {
     nominal: i32 in |numeric_policy|::Saturating;
     tolerance: i32 in |numeric_policy|::Saturating;

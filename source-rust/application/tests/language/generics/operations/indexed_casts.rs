@@ -3,8 +3,8 @@
 use super::program;
 
 const ISSUER: &str = r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Tag {}
 data Other {}
 data Cell { value: u32; }

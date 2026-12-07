@@ -1,10 +1,10 @@
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/generator.omg;
-use {omega}/language/core/never.omg;
-use {omega}/language/core/option.omg;
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/reply.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/generator.omg;
+use {omega}/language/core/types/never.omg;
+use {omega}/language/core/types/option.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/concurrency/reply.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 // The producer and its receiver share only atomic state. The ready flag publishes the preceding item store.
 public data Mailbox { item: AtomicU32; full: AtomicU32; }

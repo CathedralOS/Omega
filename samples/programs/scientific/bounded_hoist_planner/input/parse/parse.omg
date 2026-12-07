@@ -1,5 +1,5 @@
 use clearance/model/model.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Ten ASCII digits: H0 HE F1 C1 F2 C2 F3 C3 F4 C4.
 // Only complete ten-digit records are admitted by the entrypoint.

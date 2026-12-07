@@ -3,7 +3,7 @@ use families/windows/filesystem/raw/native.omg as win_io;
 use families/windows/filesystem/raw/position_native.omg as position_io;
 use families/windows/filesystem/raw/transfer.omg as transfer;
 use families/windows/filesystem/raw/transfer_native.omg as transfer_io;
-use {omega}/language/core/numeric_conversion.omg as numeric;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 // Shared acquisition and cleanup for positioned transfers on the caller's own
 // file object. Duplicating pins the original object with unchanged access and

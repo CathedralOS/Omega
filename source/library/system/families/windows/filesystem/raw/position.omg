@@ -2,7 +2,7 @@ use families/windows/filesystem/raw/control.omg as control;
 use families/windows/filesystem/raw/position_pins.omg as pins;
 use families/windows/filesystem/raw/transfer.omg as transfer;
 use families/windows/filesystem/raw/transfer_native.omg as transfer_io;
-use {omega}/language/core/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 // Positioned transfers run on a synchronous duplicate of the caller's file
 // object rather than `ReOpenFile`, because `ReOpenFile` opens a distinct file

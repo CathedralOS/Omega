@@ -1,0 +1,265 @@
+use concurrency/activation.omg;
+use types/never.omg;
+use types/option.omg;
+use concurrency/reply.omg;
+use concurrency/task.omg;
+
+// Cooperative task scheduling built on owned activations and typed reply
+// slots. The scheduler keeps execution control; workers check cancellation at
+// explicit yield points and run normal cleanup before exiting.
+public data TaskControl [copy] {
+    case Continue;
+    case Cancel;
+}
+
+public data CancelFlag {
+    requested: AtomicU32;
+}
+
+public data TaskSlot {
+    reply: |reply|::ReplySlot;
+    cancel: CancelFlag;
+}
+
+public machine empty_slot() -> TaskSlot reaches none {
+    mutable flag: CancelFlag;
+    flag.requested.store(0u32, Publish);
+    TaskSlot {
+        reply: |reply|::ReplySlot { anchor: 0u8 },
+        cancel: move flag
+    }
+}
+
+public data YieldPoint<'slot> {
+    request: |reply|::Publication<'slot> in |reply|::Issued<|reply|::RequestRole, TaskControl>;
+    cancel: @'slot CancelFlag;
+}
+
+public data ResumePermit<'slot> {
+    permit: |reply|::Publication<'slot> in |reply|::Issued<|reply|::AnswerRole, TaskControl>;
+    cancel: @'slot CancelFlag;
+}
+
+public data TaskChannel<'slot> {
+    yield_point: YieldPoint<'slot>;
+    permit: ResumePermit<'slot>;
+}
+
+public machine open_channel<'slot>(slot: @'slot mutable TaskSlot) -> TaskChannel<'slot>
+reaches none {
+    let halves: |reply|::ReplyPair<'slot, TaskControl> =
+        |reply|::new_reply_pair::<TaskControl>(@mutable slot.reply);
+    TaskChannel {
+        yield_point: YieldPoint {
+            request: move halves.request,
+            cancel: @slot.cancel
+        },
+        permit: ResumePermit {
+            permit: move halves.permit,
+            cancel: @slot.cancel
+        }
+    }
+}
+
+// Cooperatively park the current worker and return the scheduler's control
+// decision (`Continue` or `Cancel`).
+public machine yield_now<'slot>(point: YieldPoint<'slot>) -> TaskControl
+reaches none suspends? {
+    suspends? |activation|::park::<TaskControl>(move point.request)
+}
+
+public machine is_cancelled<'slot>(point: @YieldPoint<'slot>) -> bool reaches none {
+    point.cancel.requested.load(Receive) != 0u32
+}
+
+// Sets the cooperative cancel flag without unwinding frames or taking control
+// away from the scheduler. The worker sees the request at its next yield point.
+public machine request_cancel<'slot>(permit: @ResumePermit<'slot>) reaches none {
+    permit.cancel.requested.store(1u32, Publish);
+}
+
+public machine pending_control<'slot>(permit: @ResumePermit<'slot>) -> TaskControl reaches none {
+    match permit.cancel.requested.load(Receive) == 0u32 {
+        true -> TaskControl::Continue,
+        false -> TaskControl::Cancel
+    }
+}
+
+public data TaskStart<'storage, Arguments, ReadyOwner> {
+    case Started(owner: ReadyOwner);
+    case Rejected(
+        arguments: Arguments,
+        retained: @'storage mutable [u8],
+        reason: |task|::StartRejection
+    );
+}
+
+machine trap_task_runtime() -> |never|::Never reaches none crashes? Trap {
+    crash Trap;
+}
+
+data FixedRunAttempt<T, Arguments> {
+    case Completed(value: T);
+    case Rejected(unconsumed: Arguments);
+}
+
+machine run_fixed_worker<'back, T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(
+    job: Arguments,
+    stack: @'back mutable [u8]
+) -> T
+blocks? crashes? Trap crashes? Abort {
+    let ready: |activation|::ReadyActivation<'back, Arguments, T, Target, |task|::ActivationStorage::Fixed> =
+        match |activation|::prepare::<Arguments, T, Target, |task|::ActivationStorage::Fixed>(
+            move job,
+            stack
+        ) {
+            |activation|::ActivationPreparation::Ready { owner } -> move owner,
+            |activation|::ActivationPreparation::Rejected { arguments, retained } -> trap_task_runtime()
+        };
+    match blocks? |activation|::step_fixed_progress::<Arguments, T, Target>(move ready) {
+        |activation|::ActivationStep::Returned { value, retained } -> move value,
+        |activation|::ActivationStep::Parked { owner } -> trap_task_runtime()
+    }
+}
+
+machine try_run_fixed_worker<'back, T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(
+    job: Arguments,
+    stack: @'back mutable [u8]
+) -> FixedRunAttempt<T, Arguments>
+blocks? crashes? Trap crashes? Abort {
+    match |activation|::prepare::<Arguments, T, Target, |task|::ActivationStorage::Fixed>(
+        move job,
+        stack
+    ) {
+        |activation|::ActivationPreparation::Ready { owner } -> {
+            match blocks? |activation|::step_fixed_progress::<Arguments, T, Target>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } ->
+                    FixedRunAttempt::<T, Arguments>::Completed { value: move value },
+                |activation|::ActivationStep::Parked { .. } -> trap_task_runtime()
+            }
+        },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } ->
+            FixedRunAttempt::<T, Arguments>::Rejected { unconsumed: move arguments }
+    }
+}
+
+// Default `TaskRuntimeAuthorityIssuer` that requires non-zero `runtime` and
+// `context` IDs before issuing `Authorized`.
+public CheckedTaskRuntimeAuthorityIssuer satisfies |task|::TaskRuntimeAuthorityIssuer {
+    machine authorize(
+        runtime: u64,
+        context: u64
+    ) -> |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized
+    reaches none crashes? Trap crashes? Abort {
+        let authority: |task|::TaskRuntimeAuthority = match runtime != 0u64 && context != 0u64 {
+            true -> |task|::TaskRuntimeAuthority {
+                runtime: runtime,
+                context: context
+            },
+            false -> trap_task_runtime()
+        };
+        authority as +Authorized
+    }
+}
+
+// `TaskRuntime` provider backed by fixed-stack activations. Requires an
+// `Authorized` handle on every launch and rejects `ActivationStorage::Split`
+// instead of silently falling back to `Fixed`.
+public FixedTaskRuntime satisfies |task|::TaskRuntime {
+    machine start<
+        T,
+        Arguments,
+        const Target: |task|::TaskWorker<Arguments, T>,
+        const Plan: |task|::ActivationStorage
+    >(
+        authority: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized,
+        job: Arguments
+    ) -> |task|::Task<T> in |task|::Task::Live<T>
+    ensures true reaches none
+    blocks? crashes? Trap crashes? Abort {
+        let provider: u64 = authority.runtime;
+        let activation_id: u64 = authority.context;
+        let task: |task|::Task<T> = match Plan {
+            |task|::ActivationStorage::Fixed -> {
+                mutable stack: [u8; 65536];
+                let result: T = blocks? run_fixed_worker::<T, Arguments, Target>(
+                    move job,
+                    @mutable stack[..]
+                );
+                |task|::Task::<T> {
+                    provider: provider,
+                    activation: activation_id,
+                    outcome: |option|::Optional::<|task|::TaskOutcome<T>>::Some {
+                        value: |task|::TaskOutcome::<T>::Returned { value: move result }
+                    }
+                }
+            },
+            |task|::ActivationStorage::Split -> trap_task_runtime()
+        };
+        task as +Live<T>
+    }
+
+    machine try_start<
+        T,
+        Arguments,
+        const Target: |task|::TaskWorker<Arguments, T>,
+        const Plan: |task|::ActivationStorage
+    >(
+        authority: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized,
+        job: Arguments
+    ) -> |task|::StartOutcome<T, Arguments>
+    ensures true reaches none
+    blocks? crashes? Trap crashes? Abort {
+        let provider: u64 = authority.runtime;
+        let activation_id: u64 = authority.context;
+        match Plan {
+            |task|::ActivationStorage::Fixed -> {
+                mutable stack: [u8; 65536];
+                let attempt: FixedRunAttempt<T, Arguments> =
+                    blocks? try_run_fixed_worker::<T, Arguments, Target>(
+                        move job,
+                        @mutable stack[..]
+                    );
+                match move attempt {
+                    FixedRunAttempt::Completed { value } -> |task|::StartOutcome::<T, Arguments>::Started {
+                        task: (|task|::Task::<T> {
+                            provider: provider,
+                            activation: activation_id,
+                            outcome: |option|::Optional::<|task|::TaskOutcome<T>>::Some {
+                                value: |task|::TaskOutcome::<T>::Returned { value: move value }
+                            }
+                        }) as +Live<T>
+                    },
+                    FixedRunAttempt::Rejected { unconsumed } -> |task|::StartOutcome::<T, Arguments>::Rejected {
+                        arguments: move unconsumed,
+                        reason: |task|::StartRejection { code: -3i32 }
+                    }
+                }
+            },
+            |task|::ActivationStorage::Split -> |task|::StartOutcome::<T, Arguments>::Rejected {
+                arguments: move job,
+                reason: |task|::StartRejection { code: -2i32 }
+            }
+        }
+    }
+}
+
+// `TaskLifecycle` provider paired with `FixedTaskRuntime`.
+public FixedTaskLifecycle satisfies |task|::TaskLifecycle {
+    machine request_cancel<T>(task: @|task|::Task<T> in |task|::Task::Live<T>)
+    reaches none crashes? Trap crashes? Abort {
+        let _activation: u64 = task.activation;
+    }
+
+    machine finish<T>(task: |task|::Task<T> in |task|::Task::Live<T>) -> |task|::TaskOutcome<T>
+    reaches none suspends? blocks? crashes? Trap crashes? Abort {
+        let raw: |task|::Task<T> = move task as -Live<T>;
+        let |task|::Task { provider, activation, outcome } = move raw;
+        match move outcome {
+            |option|::Optional::Some { value } -> move value,
+            |option|::Optional::None -> |task|::TaskOutcome::Failed {
+                receipt: |task|::TaskFailureReceipt { provider: provider, code: -1i32 }
+            }
+        }
+    }
+}

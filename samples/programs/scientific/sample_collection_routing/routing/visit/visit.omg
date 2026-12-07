@@ -1,5 +1,5 @@
 use routing/model/model.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 machine travel(tour: @mutable |model|::Tour, destination: i32 in |numeric_policy|::Saturating) {
     // Snapshot before transferring the mutable tour to the successor.

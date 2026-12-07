@@ -246,7 +246,7 @@ impl DescriptorControlOperation {
     }
 }
 
-/// Core collection contract read from `source/library/core/indexing/indexing.omg`
+/// Core collection contract read from `source/library/core/collections/indexing.omg`
 /// and passed from Stage 05 reading to lowering
 /// (`wiki/spec/language/expressions.md#contract-gated-core-operations`).
 #[derive(Debug, Clone, PartialEq, Eq)]

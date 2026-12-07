@@ -9,8 +9,8 @@ use input.omg as input_packet;
 use input_reader.omg as reader;
 use build_sources.omg as build_sources;
 use alpha_compiler.omg as alpha;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 
 machine copy_buffer(
     packet: @|input_packet|::ConstructionInput,

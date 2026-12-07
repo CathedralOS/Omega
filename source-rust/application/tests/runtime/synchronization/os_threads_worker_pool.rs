@@ -43,7 +43,7 @@ fn write_worker_pool_project(dir: &std::path::Path) {
         dir.join("main.omg"),
         r#"use {system}/worker_pool.omg as worker_pool;
 use {system}/worker_pool_state.omg as pool_state;
-use {omega}/language/core/wait_wake.omg as core_wait;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 
 machine fail() reaches none crashes? Trap {
     crash Trap;
@@ -91,7 +91,7 @@ crashes? Trap crashes? Abort {
         dir.join("build.omg"),
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/wait_wake.omg as core_wait;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "worker_pool_test" };

@@ -1,8 +1,8 @@
 // The positive twin with the operands of its `<=` swapped. `difference`
 // now holds `a <= b`, which is not the `b <= a` that core's `-` requires at
 // `a - b`, so the checker refuses the call's premise.
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/nat.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/math/nat.omg;
 
 machine difference(a: |nat|::Nat, b: |nat|::Nat) -> |nat|::Nat
 requires a <= b

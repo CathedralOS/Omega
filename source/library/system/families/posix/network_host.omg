@@ -7,7 +7,7 @@
 // - Transfer calls return byte counts (`>= 0`) or negated `errno`.
 
 use network.omg as net;
-use {omega}/language/core/network_authority.omg as authority;
+use {omega}/language/core/authority/network_authority.omg as authority;
 
 public const POSIX_EINTR: i32        = 4;
 public const POSIX_EAGAIN: i32       = 11;

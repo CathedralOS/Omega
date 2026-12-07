@@ -26,7 +26,7 @@ impl SealedIntrinsicCatalog {
 /// A matching name outside these bytes grants no numeric primitive custody.
 pub fn float_operations_source() -> (&'static str, &'static [u8]) {
     (
-        "float_operations.omg",
+        "float/float_operations.omg",
         crate::bytes(BundledFile::CoreFloatOperations),
     )
 }
@@ -36,16 +36,16 @@ pub fn float_operations_source() -> (&'static str, &'static [u8]) {
 pub fn hosted_process_exit_sources() -> [(&'static str, &'static str, &'static [u8]); 3] {
     [
         (
-            "process_exit_native.omg",
+            "process/process_exit_native.omg",
             "ProcessExitPrimitive",
             crate::bytes(BundledFile::CoreProcessExitNative),
         ),
         (
-            "process_exit.omg",
+            "process/process_exit.omg",
             "ProcessExit",
             crate::bytes(BundledFile::CoreProcessExit),
         ),
-        ("never.omg", "Never", crate::bytes(BundledFile::CoreNever)),
+        ("types/never.omg", "Never", crate::bytes(BundledFile::CoreNever)),
     ]
 }
 
@@ -102,7 +102,7 @@ mod tests {
         ] {
             assert_eq!(
                 SealedIntrinsicCatalog::classify(site(
-                    "byte_observation/byte_observation.omg",
+                    "collections/byte_observation.omg",
                     declaration,
                     crate::bytes(BundledFile::CoreByteObservation),
                 )),
@@ -124,7 +124,7 @@ mod tests {
             edited.push(b' ');
             assert_eq!(
                 SealedIntrinsicCatalog::classify(site(
-                    "byte_observation/byte_observation.omg",
+                    "collections/byte_observation.omg",
                     declaration,
                     &edited,
                 )),
@@ -133,7 +133,7 @@ mod tests {
             let foreign_member = format!("Lookalike::{declaration}");
             assert_eq!(
                 SealedIntrinsicCatalog::classify(site(
-                    "byte_observation/byte_observation.omg",
+                    "collections/byte_observation.omg",
                     &foreign_member,
                     crate::bytes(BundledFile::CoreByteObservation),
                 )),
@@ -142,7 +142,7 @@ mod tests {
         }
         assert_eq!(
             SealedIntrinsicCatalog::classify(site(
-                "byte_observation/byte_observation.omg",
+                "collections/byte_observation.omg",
                 "unknown_predicate",
                 crate::bytes(BundledFile::CoreByteObservation),
             )),
@@ -172,13 +172,13 @@ mod tests {
     fn rows_match_only_their_exact_file_declaration_and_source() {
         let run = crate::bytes(BundledFile::CoreRun);
         assert_eq!(
-            SealedIntrinsicCatalog::classify(site("run.omg", "retire_empty", run)),
+            SealedIntrinsicCatalog::classify(site("memory/run.omg", "retire_empty", run)),
             Some(SealedIntrinsic::EmptyRunRelease)
         );
         for lookalike in [
-            site("run.omg", "release_empty", run),
+            site("memory/run.omg", "release_empty", run),
             site("other.omg", "retire_empty", run),
-            site("run.omg", "retire_empty", b"edited"),
+            site("memory/run.omg", "retire_empty", b"edited"),
         ] {
             assert_eq!(SealedIntrinsicCatalog::classify(lookalike), None);
         }
@@ -188,7 +188,7 @@ mod tests {
         ] {
             assert_eq!(
                 SealedIntrinsicCatalog::classify(site(
-                    "layout.omg",
+                    "memory/layout.omg",
                     placement,
                     crate::bytes(BundledFile::CoreLayout)
                 )),
@@ -197,7 +197,7 @@ mod tests {
         }
         assert_eq!(
             SealedIntrinsicCatalog::classify(site(
-                "layout.omg",
+                "memory/layout.omg",
                 "layout_plan_place_private",
                 b"authored lookalike"
             )),
@@ -205,7 +205,7 @@ mod tests {
         );
         assert_eq!(
             SealedIntrinsicCatalog::classify(site(
-                "task.omg",
+                "concurrency/task.omg",
                 "TaskRuntime::start",
                 crate::bytes(BundledFile::CoreTask)
             )),
@@ -236,12 +236,12 @@ mod tests {
             None
         );
         assert_eq!(
-            SealedIntrinsicCatalog::classify(site("task.omg", "TaskRuntime::start", b"edited")),
+            SealedIntrinsicCatalog::classify(site("concurrency/task.omg", "TaskRuntime::start", b"edited")),
             None
         );
         assert_eq!(
             SealedIntrinsicCatalog::classify(site(
-                "float_operations.omg",
+                "float/float_operations.omg",
                 "Float",
                 crate::bytes(BundledFile::CoreFloatOperations)
             )),
@@ -264,7 +264,7 @@ mod tests {
         ] {
             assert_eq!(
                 SealedIntrinsicCatalog::classify(site(
-                    "uefi_handoff_termination.omg",
+                    "process/uefi_handoff_termination.omg",
                     declaration,
                     bytes,
                 )),
@@ -280,7 +280,7 @@ mod tests {
             edited.push(b' ');
             assert_eq!(
                 SealedIntrinsicCatalog::classify(site(
-                    "uefi_handoff_termination.omg",
+                    "process/uefi_handoff_termination.omg",
                     declaration,
                     &edited,
                 )),
@@ -289,7 +289,7 @@ mod tests {
         }
         assert_eq!(
             SealedIntrinsicCatalog::classify(site(
-                "uefi_handoff_termination.omg",
+                "process/uefi_handoff_termination.omg",
                 "Lookalike::transfer",
                 bytes,
             )),

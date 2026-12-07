@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 // Complete negative control: unconstrained denominator cannot prove nonzero.
 machine unsafe_center(moment: i64, force: i64) -> i64 { moment / force }
 data Main { }

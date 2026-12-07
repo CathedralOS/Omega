@@ -1,6 +1,6 @@
 use terrain/model/model.omg;
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Global is_horizontal edges 0..5, then vertical edges 6..11. Increasing
 // coordinates determine interpolation direction regardless of traversal.
 public machine crossings(terrain: @|model|::Terrain, graph: @mutable |model|::Contours) terminates? {

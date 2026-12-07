@@ -124,7 +124,7 @@ machine main() reaches Source invokes Source crashes? Trap {
         root.join("build.omg"),
         format!(
             r#"use main.omg as app;
-use {{omega}}/language/core/external_binding.omg as native;
+use {{omega}}/language/core/process/external_binding.omg as native;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "provider_reference" }};
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
@@ -302,10 +302,10 @@ struct issued provide(uint32_t slot) { return (struct issued){tables[slot & 1]};
         "TABLE_1 { global: provide; local: *; };",
     );
     let program = r"
-use {omega}/language/core/access/access.omg as policy;
-use {omega}/language/core/c_layout.omg as abi;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflection;
+use {omega}/language/core/memory/access.omg as policy;
+use {omega}/language/core/memory/c_layout.omg as abi;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflection;
 public data ProtocolFields { marker: u8; apply: address; }
 public data Protocol = |abi|::CLayout<ProtocolFields>;
 public domain ProtocolFields::Initialized access ProtocolIssuance;
@@ -335,8 +335,8 @@ public machine main() reaches none crashes? Trap {
 ";
     std::fs::write(root.join("main.omg"), program).unwrap();
     let build = r#"use main.omg as app;
-use {omega}/language/core/external_binding.omg as native;
-use {omega}/language/core/reflect/reflect.omg as reflection;
+use {omega}/language/core/process/external_binding.omg as native;
+use {omega}/language/core/types/reflect.omg as reflection;
 machine build<'selection>(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "table_calls" };
     Build::bind(builder, TARGET::ProgramEntry, |app|::main);
@@ -513,10 +513,10 @@ fn entry_supplied_function_table_forwards_through_helper_and_survives_saved_psi(
     let target = target::TargetProfile::host().target_name();
 
     let program = r"
-use {omega}/language/core/access/access.omg as policy;
-use {omega}/language/core/c_layout.omg as abi;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflection;
+use {omega}/language/core/memory/access.omg as policy;
+use {omega}/language/core/memory/c_layout.omg as abi;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflection;
 
 public boundary trait TableService {}
 
@@ -550,8 +550,8 @@ public machine plugin_apply(value: i32, table: @Protocol in ProtocolFields::Init
 ";
     let build = format!(
         r#"use main.omg as app;
-use {{omega}}/language/core/external_binding.omg as native;
-use {{omega}}/language/core/reflect/reflect.omg as reflection;
+use {{omega}}/language/core/process/external_binding.omg as native;
+use {{omega}}/language/core/types/reflect.omg as reflection;
 
 machine build<'selection>(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::SharedLibrary {{ name: "entry_table_plugin" }};
@@ -813,7 +813,7 @@ int main(int argc, char **argv) {
     // 7. Negative twin E: an unrestricted predicate domain (`requires true`,
     //    no `AccessPolicy` issuer restriction) allows constructing a lookalike
     //    table in source, so native provenance verification must reject it.
-    let fake_predicate_program = r#"use {omega}/language/core/c_layout.omg as abi;
+    let fake_predicate_program = r#"use {omega}/language/core/memory/c_layout.omg as abi;
 
 public boundary trait TableService {}
 

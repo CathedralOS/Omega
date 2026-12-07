@@ -246,7 +246,7 @@ fn the_plan_cannot_return_a_name_borrowed_from_its_own_stack_frame() {
 fn a_queried_declaration_keeps_its_product_identity() {
     let first = r#"use main.omg as model;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/types/reflect.omg as reflect;
 machine build(plan: @mutable BuildPlan) crashes? Trap {
     plan.product = BuildProduct::Package { name: "first" };
     mutable description: DependencyDescription = |dependency|::from_source(Source::Path { location: "library" });
@@ -315,7 +315,7 @@ machine build(plan: @mutable BuildPlan) crashes? Trap {
 #[test]
 fn a_product_member_description_keeps_the_closed_data_application() {
     let source = r#"use {omega}/build/dependency.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/types/reflect.omg as reflect;
 use {api}/main.omg as outcomes;
 use {api}/types.omg as model;
 machine build(plan: @mutable BuildPlan) crashes? Trap {
@@ -376,7 +376,7 @@ machine ready_case<Payload>() -> |reflect|::CaseInfo {
 #[test]
 fn product_member_selectors_preserve_the_declaring_helpers_lifetime() {
     let source = r#"use {omega}/build/dependency.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/types/reflect.omg as reflect;
 use {api}/main.omg as outcomes;
 machine build(plan: @mutable BuildPlan) crashes? Trap {
     plan.product = BuildProduct::Package { name: "client" };
@@ -562,7 +562,7 @@ fn only_executed_core_unsafe_opt_ins_admit_the_returned_product() {
     let name = target.target_name();
     let build = format!(
         r#"use main.omg as app;
-use {{omega}}/language/core/unsafe.omg as native;
+use {{omega}}/language/core/memory/unsafe.omg as native;
         boundary trait RawMemoryRead {{}}
         machine build(plan: @mutable BuildPlan) {{
             plan.product = BuildProduct::Application {{ name: "reader" }};
@@ -570,7 +570,7 @@ use {{omega}}/language/core/unsafe.omg as native;
             Build::bind(plan, {name}::ProgramEntry, |app|::main);
         }}"#
     );
-    let program = r#"use {omega}/language/core/unsafe.omg as native;
+    let program = r#"use {omega}/language/core/memory/unsafe.omg as native;
         machine main() reaches |native|::RawMemoryRead { inspect(); }
         machine inspect() reaches |native|::RawMemoryRead {}
         machine unused_writer() reaches |native|::RawMemoryWrite {}"#;
@@ -770,7 +770,7 @@ machine build(builder: @mutable BuildPlan) {
             ),
             (
                 "firmware/main.omg",
-                r#"use {omega}/language/core/extent.omg as memory;
+                r#"use {omega}/language/core/memory/extent.omg as memory;
 use {bundled_system}/targets/uefi_x86_64/entry.omg as firmware;
 use {bundled_system}/targets/uefi_x86_64/handoff.omg as boot;
 use {bundled_system}/targets/uefi_x86_64/integrity.omg as integrity;
@@ -840,7 +840,7 @@ machine build(builder: @mutable BuildPlan) {
             ),
             (
                 "main.omg",
-                r#"use {omega}/language/core/extent.omg as memory;
+                r#"use {omega}/language/core/memory/extent.omg as memory;
 use {system}/targets/uefi_x86_64/entry.omg as fake;
 SpoofArrival satisfies |fake|::UefiPhysicalEntry {
     machine enter(image_handle: |fake|::EfiImageHandle, system_table: @|fake|::EfiSystemTable) -> |fake|::EfiStatus {

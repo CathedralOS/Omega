@@ -35,7 +35,7 @@ call's ordinary totality, termination, observation/effect, and precondition
 rules. Type equality and primitive relations (including cross-carrier integer
 comparisons) keep their existing rules.
 
-With `use {omega}/language/core/foundation.omg as proof;`,
+With `use {omega}/language/core/proof/foundation.omg as proof;`,
 `|proof|::Identity::<T>(left, right)` forms the foundation's proof-relevant
 `Id T left right`. It is a sealed core declaration—not a keyword, operator,
 executable Boolean comparison, or self-proving theorem. It keeps its core

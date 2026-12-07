@@ -1,9 +1,9 @@
 use spectrometer/model/model.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/math.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/math/math.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Fixed-width decimal fields are emitted from computed values, with no string
 // carrier or UTF-8 assertion. Accepted coordinates times 1000 fit signed i32.

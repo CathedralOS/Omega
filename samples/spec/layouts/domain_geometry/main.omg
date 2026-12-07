@@ -1,4 +1,4 @@
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 // Expected exit: 0
 // An admitted no-wrap domain predicate proves base + requested fits address when requested < length.
 // Geometry is numeric evidence, not a storage claim.

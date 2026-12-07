@@ -1,7 +1,7 @@
 // Nested states pass a copyable record on unchanged; native code keeps it in
 // the first state's parameter instead of copying it on every transition. A
 // state that changes its record still sees its own copy.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Span [copy] { s: u64; n: u64; step: u64; }
 
 machine sum_row(raw: @[u8], r: Span) -> u64 terminates? {

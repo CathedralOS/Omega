@@ -2,8 +2,8 @@
 // applies a machine parameter two times. If that machine leaves a value as
 // it is, so does applying it twice. Nothing instantiates either machine:
 // each is checked once, for any terminating machine from `Peano` to `Peano`.
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

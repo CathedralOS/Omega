@@ -1,5 +1,5 @@
 use model/audit/audit.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Authored fixture data, independent of the reference and expected outputs.
 public machine load(assembly: @mutable |audit|::Assembly, profile: i32 in |numeric_policy|::Saturating) {
     transition profile {

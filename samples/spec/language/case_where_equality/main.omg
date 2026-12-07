@@ -11,7 +11,7 @@
 //     arm's contributed equality.
 //   * `hits` records the reached arm.
 
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Interval
     requires (self in Interval::Empty) || ((self in Interval::Point) && (self.lo == self.hi))
 {

@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 // Single-source shortest paths over a fixed weighted digraph held in CSR
 // form (offsets + targets + weights), using a generic fixed-capacity binary
 // min-heap parameterized by an ordering machine binder.

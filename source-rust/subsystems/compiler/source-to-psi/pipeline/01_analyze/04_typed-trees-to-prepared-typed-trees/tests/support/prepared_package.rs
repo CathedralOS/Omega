@@ -72,7 +72,7 @@ pub fn typed(files: &[(&str, &str)]) -> TypedTrees {
 
 fn typed_with_imports(files: &[(&str, &str)], imports: &[(&str, &str, &str)]) -> TypedTrees {
     const INDEXING: &str =
-        include_str!("../../../../../../../../../source/library/core/indexing/indexing.omg");
+        include_str!("../../../../../../../../../source/library/core/collections/indexing.omg");
     let package = PackageKeyIdentity::from_digest(PACKAGE).unwrap();
     let mut sources = SourceMap::default();
     let mut syntax = None;

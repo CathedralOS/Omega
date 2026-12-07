@@ -1,6 +1,6 @@
 // Private decimal parser. One line, exactly fifteen signed integers.
 // Limit the accumulator BEFORE multiplying: malformed input cannot wrap.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data TransportInput { values: [i32; 15]; }
 
 public machine parse_transport(bytes: @[u8], input: @mutable TransportInput) -> bool terminates? {

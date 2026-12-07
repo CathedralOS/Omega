@@ -258,8 +258,8 @@ fn a_forged_completion_cannot_issue_a_domain_whose_issuer_set_is_empty() {
 }
 
 const DOMAIN: &str = r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 domain i64::Classified
 requires self != -1
 access |layout|::IssuedBy<|reflect|::callable(issue)>;
@@ -827,8 +827,8 @@ fn an_exclusive_view_requires_authority_to_restore_an_issued_domain() {
     let source = |body: &str| {
         format!(
             r#"
-use {{omega}}/language/core/layout.omg;
-use {{omega}}/language/core/reflect/reflect.omg as reflect;
+use {{omega}}/language/core/memory/layout.omg;
+use {{omega}}/language/core/types/reflect.omg as reflect;
 domain [u16; 2]::Claimed access |layout|::IssuedBy<|reflect|::callable(authorized)>;
 machine authorized(path: @mutable [u16; 2] in Claimed) -> [u16; 2] in Claimed {{
     (path as -Claimed)[0] = 0;
@@ -1373,7 +1373,7 @@ requires index < 16
 #[test]
 fn a_variable_byte_index_keeps_its_type_and_restoration_obligation() {
     let source = r#"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 domain [u8; 8]::Terminated requires self[7] == 0;
 data Packet { before: u8; bytes: [u8; 8] in Terminated; index: i32 in |numeric_policy|::Wrapping; after: u8; }
 machine entry(packet: @mutable Packet)
@@ -1444,7 +1444,7 @@ machine entry(packet: @mutable Packet, again: bool) terminates? {
 }
 
 const CYCLIC_BYTE_WRITE: &str = r#"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 domain [u8; 8]::Terminated requires self[7] == 0;
 data Packet { bytes: [u8; 8] in Terminated; index: i32 in |numeric_policy|::Wrapping; }
 machine observe(bytes: @[u8]) requires bytes.length == 8u64 {}
@@ -1520,7 +1520,7 @@ fn literal_arms_over_a_policy_qualified_subject_compare_their_carrier_values() {
     // in a guard. The arms then check like any transition: the result
     // contract holds, and an arm value outside it fails.
     let source = r#"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine entry(value: i32 in |numeric_policy|::Wrapping) -> i32
 ensures result == 10i32 || result == 20i32
 {
@@ -1580,7 +1580,7 @@ fn a_contract_tests_a_named_constants_membership() {
 #[test]
 fn a_domain_on_an_arithmetic_policy_carrier_requires_that_policy() {
     let positive = "
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data WrapU32 = u32 in |numeric_policy|::Wrapping;
 domain WrapU32::Marked;
 
@@ -1670,7 +1670,7 @@ machine entry() -> u32 {
     };
 
     let missing_policy = "
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data WrapU32 = u32 in |numeric_policy|::Wrapping;
 domain WrapU32::Marked;
 
@@ -1686,7 +1686,7 @@ machine entry() -> u32 in Marked {
     );
 
     let wrong_policy = "
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data WrapU32 = u32 in |numeric_policy|::Wrapping;
 domain WrapU32::Marked;
 
@@ -1702,7 +1702,7 @@ machine entry() -> u32 in |numeric_policy|::Saturating & Marked {
     );
 
     let stripped_policy = "
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data WrapU32 = u32 in |numeric_policy|::Wrapping;
 domain WrapU32::Marked;
 
@@ -1727,7 +1727,7 @@ machine entry() -> u32 in Marked {
 #[test]
 fn a_predicated_domain_on_an_arithmetic_policy_carrier_keeps_self_qualification() {
     let positive = "
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data WrapU32 = u32 in |numeric_policy|::Wrapping;
 domain WrapU32::NonZeroWrap requires (self as - |numeric_policy|::Wrapping) != 0u32;
 
@@ -1783,7 +1783,7 @@ machine entry() -> u32 {
 #[test]
 fn computed_integer_width_rejects_qualified_u64_carrier() {
     let positive = "
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine width() -> u64
 ensures result == 16u64 {
     16u64
@@ -1807,7 +1807,7 @@ requires Extra <= 16u64 {
     for width_expr in ["width()", "width() + Extra"] {
         let qualified_width = format!(
             "
-use {{omega}}/language/core/numeric_policy/numeric_policy.omg;
+use {{omega}}/language/core/numeric/numeric_policy.omg;
 machine width() -> u64 in |numeric_policy|::Wrapping {{
     16u64 as + |numeric_policy|::Wrapping
 }}
@@ -1873,7 +1873,7 @@ ensures result > 0u64 {
 #[test]
 fn declared_measure_body_rejects_qualified_scalar_mismatch() {
     let positive = "
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 measure countdown(n: u64) -> u64 { n }
 
 machine entry(n: u64) -> u64
@@ -1890,7 +1890,7 @@ terminates by n -> countdown {
     );
 
     let qualified_body = "
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 measure countdown(n: u64 in |numeric_policy|::Wrapping) -> u64 { n }
 
 machine entry(n: u64 in |numeric_policy|::Wrapping) -> u64
@@ -1916,7 +1916,7 @@ terminates by n -> countdown {
 #[test]
 fn computed_array_length_rejects_qualified_integer_carrier() {
     let positive = "
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine extent() -> u64
 ensures result == 4u64 {
     4u64
@@ -1938,7 +1938,7 @@ requires Extra <= 4u64 {
     );
 
     let qualified_extent = "
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine extent() -> u64 in |numeric_policy|::Wrapping {
     4u64 as + |numeric_policy|::Wrapping
 }

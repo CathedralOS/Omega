@@ -1,6 +1,6 @@
 // Fact: Selected buffered conversions preserve caller output custody and establish a destination only with sufficient capacity.
 // Expected exit: 0
-use {omega}/language/core/conversion.omg;
+use {omega}/language/core/types/conversion.omg;
 
 data Pair [copy] { first: u8; last: u8; }
 data Request<'buffer, Value> { value: Value; output: @'buffer mutable [u8]; }

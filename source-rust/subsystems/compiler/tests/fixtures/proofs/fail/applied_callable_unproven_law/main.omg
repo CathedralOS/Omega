@@ -1,5 +1,5 @@
 // NEGATIVE 1: the law satisfier proves NOTHING (no ensures) -> must error.
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano { case Zero; case Succ(pred: Peano); }
 trait RingOps2<T> {

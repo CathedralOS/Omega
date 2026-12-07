@@ -112,8 +112,8 @@ fn const_implementation_and_callable_info_parameters_resolve_on_data_and_traits(
 
     let files = bundled_core_sources();
     let app = r#"
-        use {omega}/language/core/layout.omg as layout;
-        use {omega}/language/core/reflect/reflect.omg as reflect;
+        use {omega}/language/core/memory/layout.omg as layout;
+        use {omega}/language/core/types/reflect.omg as reflect;
 
         public data Packet { value: u64; }
         public boundary trait Timer {
@@ -499,7 +499,7 @@ public machine call_direct(value: u64) -> u64 reaches none {
 fn layout_storage_domain_in_trait_preceding_core_layout_types_and_rejects_mismatch() {
     let files = bundled_core_sources();
     let base = r#"
-        use {omega}/language/core/layout.omg as layout;
+        use {omega}/language/core/memory/layout.omg as layout;
 
         public data Packet { value: u64; }
         public data Other { value: u64; }

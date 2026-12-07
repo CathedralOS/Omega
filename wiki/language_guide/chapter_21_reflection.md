@@ -7,7 +7,7 @@ ordinary typed code.
 ## Visit a record's fields
 
 ```omega
-use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/types/reflect.omg;
 
 data Player {
     health: u32;

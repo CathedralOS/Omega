@@ -1,7 +1,7 @@
 // Fact: Authorized declaration inspection describes every field, including erased bindings, with its exact type and owner application while borrowing its context once.
 // Expected exit: 0
-use {omega}/language/core/reflect/reflect.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/types/reflect.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Subject { first: u64; second: bool; proof[erased]: u64; }
 data Counts [copy] { fields: u64; erased: u64; order: u64; evaluations: u64; valid: bool; }
 machine once<'input>(counts: @'input mutable Counts) -> @'input mutable Counts {

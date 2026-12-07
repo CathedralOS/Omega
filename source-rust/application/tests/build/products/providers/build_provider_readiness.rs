@@ -184,7 +184,7 @@ fn the_installed_provider_survives_a_product_dependency_wait() {
 #[test]
 fn an_untaken_arm_still_requires_its_supplied_backing() {
     let source = r#"use main.omg as app;
-use {omega}/language/core/program_image.omg as image;
+use {omega}/language/core/process/program_image.omg as image;
 use {images}/main.omg as backing;
 machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "untaken_readiness" };

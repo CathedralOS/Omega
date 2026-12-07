@@ -3,8 +3,8 @@
 // exact satisfaction edges. The same POSIX body serves all POSIX targets;
 // target defaults choose the implementation and its raw closure, not a source
 // routing value or a different portable reach row.
-use {omega}/language/core/filesystem_authority.omg as authority;
-use {omega}/language/core/numeric_conversion.omg as numeric;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 use {system}/filesystem_host.omg as paths;
 use {system}/families/posix/filesystem_host.omg as posix;
 use {system}/families/windows/filesystem_host.omg as windows;

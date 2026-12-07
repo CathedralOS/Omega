@@ -1,6 +1,6 @@
 // Two records are identical when every corresponding field is: the checker
 // rebuilds each `Point` from its two fields.
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Point {
     x: i32;

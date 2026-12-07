@@ -3,8 +3,8 @@
 // `Quotient::lift` with the constant `3i32`, which meets `representative`'s
 // `requires amount == 3i32`. The program crashes unless the lift returns 3.
 
-use {omega}/language/core/relation.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/relation.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Representative [copy] { value: i32; }
 

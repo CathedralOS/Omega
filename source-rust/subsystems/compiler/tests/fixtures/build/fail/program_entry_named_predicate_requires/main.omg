@@ -1,6 +1,6 @@
 // Expected diagnostic contains: cannot prove requires contract for call launch.
 // The installed arrival establishes the named source predicate before invocation.
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 let is_zero(value: u32): |proof|::Strict<0> = value == 0u32;
 

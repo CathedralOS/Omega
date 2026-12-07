@@ -276,7 +276,7 @@ machine main() crashes? Trap {
         ),
         (
             "policy_same_carrier",
-            "use {omega}/language/core/numeric_policy/numeric_policy.omg;
+            "use {omega}/language/core/numeric/numeric_policy.omg;
              machine main() {
                  let x: i32 in |numeric_policy|::Wrapping = 5 as + |numeric_policy|::Wrapping;
                  let _p: i32 = x as i32;
@@ -389,7 +389,7 @@ machine main() crashes? Trap {
 fn operators_and_contracts_agree_on_psi_and_native() {
     assert_source_silent_return(
         r"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 domain u16::Small requires self < 100u16;
 
@@ -449,8 +449,8 @@ machine main() crashes? Trap {
 fn mutable_and_shared_views_agree_on_psi_and_native() {
     assert_source_silent_return(
         r"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Trip { v: i32; }
 domain Trip::Km;
 domain Trip::Positive requires self.v > 0;
@@ -594,8 +594,8 @@ machine main() crashes? Trap {
         ),
         (
             "routed_record_outside_route",
-            "use {omega}/language/core/layout.omg;
-             use {omega}/language/core/reflect/reflect.omg as reflect;
+            "use {omega}/language/core/memory/layout.omg;
+             use {omega}/language/core/types/reflect.omg as reflect;
              data Token { id: u32; }
              domain Token::Issued access |layout|::IssuedBy<|reflect|::callable(make)>;
              machine make() -> Token in Issued { Token { id: 1u32 } as +Issued }
@@ -607,8 +607,8 @@ machine main() crashes? Trap {
         ),
         (
             "routed_scalar_outside_route",
-            "use {omega}/language/core/layout.omg;
-             use {omega}/language/core/reflect/reflect.omg as reflect;
+            "use {omega}/language/core/memory/layout.omg;
+             use {omega}/language/core/types/reflect.omg as reflect;
              domain u32::Issued access |layout|::IssuedBy<|reflect|::callable(make)>;
              machine make() -> u32 in Issued { 1u32 as +Issued }
              machine touch(t: @mutable u32) { $t = 2u32; }
@@ -821,8 +821,8 @@ machine main() crashes? Trap {
         ),
         (
             "routed_element_removal_outside_route",
-            "use {omega}/language/core/layout.omg;
-             use {omega}/language/core/reflect/reflect.omg as reflect;
+            "use {omega}/language/core/memory/layout.omg;
+             use {omega}/language/core/types/reflect.omg as reflect;
              domain u32::Issued access |layout|::IssuedBy<|reflect|::callable(make)>;
              machine make() -> u32 in Issued { 1u32 as +Issued }
              machine touch(s: @mutable [u32]) requires s.length > 0 { s[0] = 2u32; }
@@ -833,8 +833,8 @@ machine main() crashes? Trap {
         ),
         (
             "routed_element_addition_outside_route",
-            "use {omega}/language/core/layout.omg;
-             use {omega}/language/core/reflect/reflect.omg as reflect;
+            "use {omega}/language/core/memory/layout.omg;
+             use {omega}/language/core/types/reflect.omg as reflect;
              domain u32::Issued access |layout|::IssuedBy<|reflect|::callable(make)>;
              machine make() -> u32 in Issued { 1u32 as +Issued }
              machine bad<'a>(s: @'a [u32]) -> @'a [u32 in Issued] {
@@ -844,9 +844,9 @@ machine main() crashes? Trap {
         ),
         (
             "access_policy_element_removal",
-            "use {omega}/language/core/layout.omg as layout;
-             use {omega}/language/core/access/access.omg as plans;
-             use {omega}/language/core/reflect/reflect.omg as reflection;
+            "use {omega}/language/core/memory/layout.omg as layout;
+             use {omega}/language/core/memory/access.omg as plans;
+             use {omega}/language/core/types/reflect.omg as reflection;
              data Ticket { number: u64; }
              domain Ticket::Controlled access TicketAccess;
              TicketAccess satisfies |layout|::AccessPolicy {
@@ -871,7 +871,7 @@ machine main() crashes? Trap {
 #[test]
 fn a_domain_checks_its_predicate_at_each_supplied_carrier() {
     const SOURCE: &str = r"
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 domain<T> T::Accepted requires |proof|::Identity::<T>(self, self);
 data Envelope<T [copy]> [copy] { payload: T; }

@@ -99,7 +99,7 @@ impl Program {
     /// refused them, with what message, at what text.
     pub fn try_of(files: &[(&str, &str)]) -> Result<Self, EarlierRefusal> {
         const INDEXING: &str =
-            include_str!("../../../../../../../../../source/library/core/indexing/indexing.omg");
+            include_str!("../../../../../../../../../source/library/core/collections/indexing.omg");
         let mut seeded = files.to_vec();
         if !seeded
             .iter()
@@ -109,7 +109,7 @@ impl Program {
         }
         if files
             .iter()
-            .any(|(_, text)| text.contains("use {omega}/language/core/layout.omg"))
+            .any(|(_, text)| text.contains("use {omega}/language/core/memory/layout.omg"))
         {
             macro_rules! core_file {
                 ($file:literal) => {
@@ -142,19 +142,19 @@ impl Program {
         }
         if seeded
             .iter()
-            .any(|(_, text)| text.contains("use {omega}/language/core/numeric_policy/"))
+            .any(|(_, text)| text.contains("use {omega}/language/core/numeric/numeric_policy.omg"))
         {
             for (path, text) in [
                 (
                     "core/integer/integer.omg",
                     include_str!(
-                        "../../../../../../../../../source/library/core/integer/integer.omg"
+                        "../../../../../../../../../source/library/core/numeric/integer.omg"
                     ),
                 ),
                 (
                     "core/numeric_policy/numeric_policy.omg",
                     include_str!(
-                        "../../../../../../../../../source/library/core/numeric_policy/numeric_policy.omg"
+                        "../../../../../../../../../source/library/core/numeric/numeric_policy.omg"
                     ),
                 ),
             ] {

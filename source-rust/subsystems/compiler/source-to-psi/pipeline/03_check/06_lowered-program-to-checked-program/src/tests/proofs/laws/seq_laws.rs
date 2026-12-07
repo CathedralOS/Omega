@@ -10,11 +10,11 @@ use crate::tests::*;
 
 const SEQ: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../../../../../source/library/core/seq.omg"
+    "/../../../../../../../source/library/core/math/seq.omg"
 ));
 const ALGEBRA: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../../../../../source/library/core/algebra.omg"
+    "/../../../../../../../source/library/core/proof/algebra.omg"
 ));
 
 /// The file's declarations from `Seq<T>` on, compiled as one program with
@@ -380,7 +380,7 @@ fn a_false_law_of_a_machine_generic_over_types_is_refused() {
 #[test]
 fn a_law_over_open_list_elements_requires_a_proof_without_any_callers() {
     const SOURCE: &str = r#"
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 public data List<T> { case Nil; case Cons(head: T, tail: List<T>); }
 public machine same<T>(xs: List<T>, ys: List<T>)
 ensures |proof|::Identity::<List<T>>(xs, xs) {}

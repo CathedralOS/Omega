@@ -97,7 +97,7 @@ fn adopted_discovery_parse_equals_a_fresh_parse_at_admitted_coordinates() {
             .unwrap();
         assert_eq!(offered, 1);
         assert_eq!(actual, expected, "{}", path.display());
-        if path.file_name().is_some_and(|name| name == "extent.omg") {
+        if path.file_name().is_some_and(|name| name == "memory/extent.omg") {
             // Equality alone would miss both paths dropping mathematical roots.
             for forest in [&fresh.trees, &adopted.trees] {
                 let handle = forest

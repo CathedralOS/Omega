@@ -1,7 +1,7 @@
 use domain/model/model.omg;
 use domain/selection/selection.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // Numeric output is computed at runtime through the settled byte console provider.
 // Fixed three-digit fields make reports exact byte oracles without floating tolerance.

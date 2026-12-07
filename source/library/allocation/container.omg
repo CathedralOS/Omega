@@ -1,7 +1,7 @@
 use main.omg as backing;
 use bump/bump.omg as bump;
-use {omega}/language/core/allocator.omg as alloc;
-use {omega}/language/core/extent.omg as range;
+use {omega}/language/core/memory/allocator.omg as alloc;
+use {omega}/language/core/memory/extent.omg as range;
 
 // Container storage management over qualified `Allocation` and explicit-instance
 // `Bump` allocators.

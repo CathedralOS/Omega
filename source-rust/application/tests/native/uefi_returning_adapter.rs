@@ -47,9 +47,9 @@ machine build(plan: @mutable BuildPlan) {
 
     let configure = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/extent.omg as storage;
-use {omega}/language/core/process_authority.omg as process;
-use {omega}/language/core/program_image.omg as program_image;
+use {omega}/language/core/memory/extent.omg as storage;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/process/program_image.omg as program_image;
 use {system}/targets/uefi_x86_64/application.omg as uefi_app;
 use {system}/targets/uefi_x86_64/entry.omg as firmware;
 use {system}/targets/uefi_x86_64/handoff.omg as boot;
@@ -77,8 +77,8 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
 
-    let main = r#"use {omega}/language/core/extent.omg as storage;
-use {omega}/language/core/process_authority.omg as process;
+    let main = r#"use {omega}/language/core/memory/extent.omg as storage;
+use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/targets/uefi_x86_64/entry.omg as firmware;
 use {system}/targets/uefi_x86_64/handoff.omg as boot;
 
@@ -370,9 +370,9 @@ machine build(plan: @mutable BuildPlan) {
     let configure = format!(
         r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/extent.omg as storage;
-use {{omega}}/language/core/process_authority.omg as process;
-use {{omega}}/language/core/program_image.omg as program_image;
+use {{omega}}/language/core/memory/extent.omg as storage;
+use {{omega}}/language/core/authority/process_authority.omg as process;
+use {{omega}}/language/core/process/program_image.omg as program_image;
 use {{system}}/targets/uefi_x86_64/application.omg as uefi_app;
 use {{system}}/targets/uefi_x86_64/entry.omg as firmware;
 use {{system}}/targets/uefi_x86_64/handoff.omg as boot;
@@ -400,9 +400,9 @@ machine build(builder: @mutable BuildPlan) {{
 "#
     );
 
-    let main = r#"use {omega}/language/core/extent.omg as storage;
-use {omega}/language/core/process_authority.omg as process;
-use {omega}/language/core/program_image.omg as program_image;
+    let main = r#"use {omega}/language/core/memory/extent.omg as storage;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/process/program_image.omg as program_image;
 use {system}/targets/uefi_x86_64/application.omg as uefi_app;
 use {system}/targets/uefi_x86_64/entry.omg as firmware;
 use {system}/targets/uefi_x86_64/handoff.omg as boot;
@@ -829,7 +829,7 @@ public machine main()
 fn returning_uefi_adapter_compile_time_negative_twins_reject() {
     let build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/extent.omg as storage;
+use {omega}/language/core/memory/extent.omg as storage;
 use {system}/targets/uefi_x86_64/entry.omg as firmware;
 
 machine build(builder: @mutable BuildPlan) {
@@ -845,8 +845,8 @@ machine build(builder: @mutable BuildPlan) {
 "#;
 
     // Negative twin A: forging an ungranted Extent to UefiApplicationEntry::enter must be refused.
-    let ungranted_main = r#"use {omega}/language/core/extent.omg as storage;
-use {omega}/language/core/process_authority.omg as process;
+    let ungranted_main = r#"use {omega}/language/core/memory/extent.omg as storage;
+use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/targets/uefi_x86_64/entry.omg as firmware;
 use {system}/targets/uefi_x86_64/handoff.omg as boot;
 
@@ -888,7 +888,7 @@ machine semantic_entry(
 "#;
 
     // Negative twin B: exceeding UefiPhysicalEntry's published reaches ceiling must be refused.
-    let exceed_ceiling_main = r#"use {omega}/language/core/extent.omg as storage;
+    let exceed_ceiling_main = r#"use {omega}/language/core/memory/extent.omg as storage;
 use {system}/targets/uefi_x86_64/entry.omg as firmware;
 use {system}/targets/uefi_x86_64/handoff.omg as boot;
 
@@ -922,7 +922,7 @@ machine semantic_entry(
 
     // Negative twin C: calling UefiApplicationEntry::enter without declaring `reaches StandardOutput`
     // and `invokes UefiApplicationEntry` must be refused.
-    let missing_effect_main = r#"use {omega}/language/core/extent.omg as storage;
+    let missing_effect_main = r#"use {omega}/language/core/memory/extent.omg as storage;
 use {system}/targets/uefi_x86_64/entry.omg as firmware;
 use {system}/targets/uefi_x86_64/handoff.omg as boot;
 
@@ -1001,8 +1001,8 @@ machine semantic_entry(
     // `StandardOutput` on the `system` dependency must be refused by dependency reach.
     let missing_stdout_reach_build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/extent.omg as storage;
-use {omega}/language/core/program_image.omg as program_image;
+use {omega}/language/core/memory/extent.omg as storage;
+use {omega}/language/core/process/program_image.omg as program_image;
 use {system}/targets/uefi_x86_64/application.omg as uefi_app;
 use {system}/targets/uefi_x86_64/entry.omg as firmware;
 
@@ -1018,8 +1018,8 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, uefi_x86_64::ProgramEntry, |app|::semantic_entry);
 }
 "#;
-    let missing_stdout_main = r#"use {omega}/language/core/extent.omg as storage;
-use {omega}/language/core/process_authority.omg as process;
+    let missing_stdout_main = r#"use {omega}/language/core/memory/extent.omg as storage;
+use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/targets/uefi_x86_64/entry.omg as firmware;
 use {system}/targets/uefi_x86_64/handoff.omg as boot;
 

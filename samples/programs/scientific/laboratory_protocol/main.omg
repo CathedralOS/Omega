@@ -1,9 +1,9 @@
 use protocol/model/model.omg;
 use protocol/report/report.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Offline stdin interpreter. At most 64 commands; each line is exactly an
 // uppercase opcode and one digit. Overlong lines are drained and rejected
 // atomically. EOF commits a final unterminated line. No equipment is accessed.

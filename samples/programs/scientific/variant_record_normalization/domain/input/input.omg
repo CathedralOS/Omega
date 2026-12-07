@@ -1,5 +1,5 @@
 use domain/sequence/sequence.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // LF-delimited R<contig>:<reference> or V<contig>:<position>:<ref>:<alt>:<source>.
 // Coordinates and source ids are single decimal digits. '-' is an empty allele.
 public data Input {

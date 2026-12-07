@@ -1,9 +1,9 @@
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/clock.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // A 2D ball bouncing in a box under GRAVITY, animated in place -- the first physics
 // SIMULATION (a continuous state integrated over time), as opposed to the
 // static-per-frame fractals. Each frame homes the cursor (\x1b[H), redraws a 24x12

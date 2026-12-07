@@ -1,5 +1,5 @@
 use controller/model/model.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Mirrored input fixtures.
 public machine load_case(problem: @mutable |model|::Problem, selector: i32) terminates? {
     transition selector {

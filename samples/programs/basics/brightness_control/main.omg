@@ -1,5 +1,5 @@
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // A brightness controller whose command cases publish ordinary predicates.
 // Matching SetLevel supplies its level bounds; matching Dim supplies the

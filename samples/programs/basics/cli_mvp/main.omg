@@ -1,5 +1,5 @@
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // The minimal Omega program -- "hello world". `main` prints a line through the system
 // console boundary and exits cleanly. This is the simplest end-to-end smoke test

@@ -10,7 +10,7 @@
 //
 // Expected exit: 0
 
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 
 machine admit(value: f64) -> f64

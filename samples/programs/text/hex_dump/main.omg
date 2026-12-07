@@ -1,8 +1,8 @@
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Hex dump -- renders a fixed 16-byte record as one canonical dump line:
 // offset, sixteen lowercase hex pairs, then an ASCII gutter that maps every
 // byte outside 32..126 to '.'. Bytes are streamed through Console::write_byte

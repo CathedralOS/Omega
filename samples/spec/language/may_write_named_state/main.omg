@@ -2,7 +2,7 @@
 // Expected exit: 0
 // Place: root.
 
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine choose<'storage>(chosen: @'storage mutable u64, other: @'storage mutable u64, pick_chosen: bool) -> @'storage mutable u64 {
     transition pick_chosen {
         true -> chosen,

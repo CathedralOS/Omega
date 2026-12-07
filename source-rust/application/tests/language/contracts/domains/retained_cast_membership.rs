@@ -26,7 +26,7 @@ fn assert_denied(source: &str, domain: &str) {
 
 #[test]
 fn a_vacancy_removed_from_the_extent_type_can_be_restored_to_the_same_extent() {
-    let source = r#"use {omega}/language/core/extent.omg as extent;
+    let source = r#"use {omega}/language/core/memory/extent.omg as extent;
 machine carry(original: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant)
     -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
 {
@@ -50,7 +50,7 @@ machine main() {}
 
 #[test]
 fn an_erased_vacancy_cannot_be_restored_on_another_extent() {
-    let source = r#"use {omega}/language/core/extent.omg as extent;
+    let source = r#"use {omega}/language/core/memory/extent.omg as extent;
 data Pair {
     first: |extent|::Extent in |extent|::Extent::Granted;
     second: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant;
@@ -66,8 +66,8 @@ machine main() {}
 
 #[test]
 fn erasing_a_scalar_membership_preserves_its_fact_on_the_original_value() {
-    let source = r#"use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+    let source = r#"use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 domain u64::Stamped access |layout|::IssuedBy<|reflect|::callable(Source::issue)>;
 boundary trait Source { machine issue() -> u64 in Stamped reaches none; }
 machine carry(original: u64 in Stamped) -> u64 in Stamped {

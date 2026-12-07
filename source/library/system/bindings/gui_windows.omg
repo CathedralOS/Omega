@@ -1,4 +1,4 @@
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 use families/windows/gui.omg as windows_gui_impl;
 
 // Win32 GUI leaves: window and message pumps on user32, device-context and

@@ -1,8 +1,8 @@
 use {audio_playback}/audio_playback/audio_playback.omg;
-use {omega}/language/core/filesystem_authority.omg;
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // A two-second C-major scale as a canonical 8-bit WAV file: eight square-wave
 // notes of 2000 samples (0.25 s) each, rendered into one fixed [u8; 16044]

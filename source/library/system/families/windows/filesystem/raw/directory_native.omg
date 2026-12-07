@@ -1,6 +1,6 @@
 use families/windows/filesystem/raw/native.omg as win_io;
 use families/windows/filesystem/raw/private_handles.omg as private_handle;
-use {omega}/language/core/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 // Names-only enumeration has no metadata-query reach. Its fixed native record
 // starts WCHAR data at byte 12; the leading QWORD supplies native alignment

@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 // Complete intended-invalid control: the bin at index 9 is outside the fixed extent.
 data Main { }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit {

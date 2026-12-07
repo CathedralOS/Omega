@@ -1,7 +1,7 @@
 // Strict ASCII grammar: unsigned stimulus, one space, unsigned response, LF.
 // Read-line bounds storage; the accumulator cap prevents long decimal input
 // from wrapping into a valid number. No sign, CR, blank line or suffix accepted.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Input {
     case Invalid;
     case Sample(stimulus: i32 in |numeric_policy|::Wrapping, observed: i32 in |numeric_policy|::Wrapping);

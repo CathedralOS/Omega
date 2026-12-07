@@ -101,7 +101,7 @@ historical source identities; the fresh run above validates the corrected free
 helper declarations.
 
 The existing public `CompactBinary::encode` and `CompactBinary::scalar_field`
-entries in `source/library/core/wire.omg` still use the library’s older
+entries in `source/library/core/wire/wire.omg` still use the library’s older
 qualification. That is separate migration debt under the same task, with no
 syntax exemption or full library-closure claim. This client adds no such
 declaration and leaves that public API unchanged.

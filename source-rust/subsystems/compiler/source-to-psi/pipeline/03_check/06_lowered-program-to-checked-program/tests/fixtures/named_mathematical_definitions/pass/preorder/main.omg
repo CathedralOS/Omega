@@ -1,4 +1,4 @@
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 let use_trans<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>>(
     r: A -> A -> |proof|::Strict<v>,

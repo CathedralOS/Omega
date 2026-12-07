@@ -1,5 +1,5 @@
-use {omega}/language/core/wait_wake.omg as core_wait;
-use {omega}/language/core/filesystem_authority.omg as filesystem;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem;
 
 // Portable runtime host CPU and cache topology query. Linux reads sysfs
 // files to produce the complete result, including for the individual accessors.

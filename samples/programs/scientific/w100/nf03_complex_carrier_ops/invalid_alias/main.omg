@@ -1,5 +1,5 @@
-use {omega}/language/core/complex/complex.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/math/complex.omg;
+use {omega}/language/core/process/process_exit.omg;
 // Must reject: a live mutable destination overlaps a shared input.
 data Main { value: |complex|::Complex<f64>; other: |complex|::Complex<f64>; }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit {

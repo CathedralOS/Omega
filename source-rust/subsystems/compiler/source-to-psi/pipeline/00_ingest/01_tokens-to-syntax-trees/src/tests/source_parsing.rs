@@ -300,7 +300,7 @@ machine build(builder: @mutable Build) {
 #[test]
 fn a_description_uses_the_file_selected_by_the_query_alias() {
     use syntax_trees::item::{FileQualifierRole::*, UseItem};
-    let text = "use {omega}/language/core/reflect/reflect.omg as describe;
+    let text = "use {omega}/language/core/types/reflect.omg as describe;
         use fake.omg as reflect;
         use {package}/types.omg as types;
         machine run() {
@@ -508,7 +508,7 @@ fn applied_reflection_records_each_file_qualified_type_in_its_operand() {
     use syntax_trees::item::{FileQualifierRole, Item, UseItem};
     let parsed = crate::tests::parse_source(
         r#"
-        use {omega}/language/core/reflect/reflect.omg as reflection;
+        use {omega}/language/core/types/reflect.omg as reflection;
         use {api}/types.omg as model;
         machine inspect(input: |model|::Visible) -> |reflection|::FieldInfo {
             |reflection|::field(|model|::Outcome::<[|model|::Visible; 2]>::Ready::value)

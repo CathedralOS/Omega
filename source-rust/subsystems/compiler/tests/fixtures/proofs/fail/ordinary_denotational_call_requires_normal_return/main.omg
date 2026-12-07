@@ -1,4 +1,4 @@
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine partial(value: f32) -> u8 in |numeric_policy|::Saturating
 crashes? Trap {
     let discarded: u8 in |numeric_policy|::Trapping = (255u8 as u8 + |numeric_policy|::Trapping) + (1u8 as u8 + |numeric_policy|::Trapping);

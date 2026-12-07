@@ -274,7 +274,7 @@ fn a_private_atomic_update_reads_the_word_supplied_on_its_branch() {
 #[test]
 fn a_single_exchange_joins_the_possible_residents_of_each_outcome() {
     let safe = format!(
-        "use {{omega}}/language/core/layout.omg;
+        "use {{omega}}/language/core/memory/layout.omg;
         {CELL} {AWAIT_CLEAR}
         machine build_entry(input: u32) terminates? {{
             mutable cell: Cell;

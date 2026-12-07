@@ -1,6 +1,6 @@
 // Fact: authorized typed visitation borrows each non-erased field with its exact type and invokes the selected callback once in declaration order.
 // Expected rejection: the callback excludes the first field’s u8 type.
-use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/types/reflect.omg;
 data FortyFields [copy] {
     field_0: u8;
     field_1: u16;

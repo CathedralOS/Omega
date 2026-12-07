@@ -2,9 +2,9 @@ use domain/filter/filter.omg;
 use domain/matrix/matrix.omg;
 use io/input/input.omg;
 use io/trace/trace.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // Expected exit: 64 (empty stdin is a missing configuration).
 // A complete stream application.

@@ -2,7 +2,7 @@
 // No vertex may equal the level. Edge interpolation is exact at scale 2520.
 // Saddles deliberately use a categorical connectivity policy, not an
 // asymptotic decider. Each shared geometric edge has one canonical identity.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Terrain {
     heights: [i32 in |numeric_policy|::Wrapping; 9];
     level: i32 in |numeric_policy|::Wrapping;

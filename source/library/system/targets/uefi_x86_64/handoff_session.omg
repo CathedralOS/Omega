@@ -18,10 +18,10 @@
 //    session and the post-exit runtime table extent into
 //    `EfiRuntimeServicesVirtual in VirtualMapped` through the package-private
 //    `UefiRuntimeServicesLeaf` `FunctionFieldBinding`.
-use {omega}/language/core/access/access.omg as access;
-use {omega}/language/core/extent.omg as extent;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/memory/extent.omg as extent;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 use calling.omg as abi;
 use targets/uefi_x86_64/calling.omg as uefi_calling;
 use targets/uefi_x86_64/session.omg as session;

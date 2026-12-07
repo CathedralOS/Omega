@@ -1,7 +1,7 @@
 // Expected exit: 0
 // A plain byte view preserves Utf8 and the storage beside its changed byte.
-use {omega}/language/core/byte_observation/byte_observation.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/collections/byte_observation.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 domain [u8; 28]::Utf8 requires |byte_observation|::valid_utf8(@self[..]);
 data Packet {

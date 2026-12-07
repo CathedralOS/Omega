@@ -1,8 +1,8 @@
 use domain/input/input.omg;
 use domain/output/output.omg;
 use domain/regions/regions.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // Runtime grayscale analysis. No dependency on shared numeric algorithms.
 // Expected exit: 2 (EOF from the generic sample harness is invalid input).

@@ -1,4 +1,4 @@
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 public let reflexive(value: f64): |proof|::Strict<0> = value == value;
 machine claim(value: f64) ensures reflexive(value) {}

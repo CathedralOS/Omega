@@ -35,7 +35,7 @@ fn run_omega(source: &str) -> Output {
 #[test]
 fn integer_quotient_remainder_and_computational_bridges_run_in_psi() {
     let source = r#"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 
 machine signs()
 ensures
@@ -159,7 +159,7 @@ fn integer_quotient_remainder_rejects_zero_divisors_and_unproved_premises() {
         (
             "literal zero divisor in quotient",
             r#"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 machine bad()
 ensures |integer|::quotient(embed(7i32), 0) == 0
 {}
@@ -169,7 +169,7 @@ machine main() { bad(); }
         (
             "literal zero divisor hidden by multiply by zero",
             r#"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 machine bad()
 ensures |integer|::quotient(embed(7i32), 0) * 0 == 0
 {}
@@ -188,7 +188,7 @@ machine main() { bad(); }
         (
             "symbolic divisor without nonzero premise in quotient",
             r#"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 public machine bad(divisor: i32)
 ensures |integer|::quotient(embed(7i32), embed(divisor)) == |integer|::quotient(embed(7i32), embed(divisor))
 {}
@@ -207,7 +207,7 @@ machine main() { bad(2i32); }
         (
             "wrong sign on negative quotient",
             r#"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 machine bad()
 ensures |integer|::quotient(embed(-7i32), 2) == -4
 {}
@@ -217,7 +217,7 @@ machine main() { bad(); }
         (
             "wrong sign on negative remainder",
             r#"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 machine bad()
 ensures |integer|::remainder(embed(-7i32), 2) == 1
 {}

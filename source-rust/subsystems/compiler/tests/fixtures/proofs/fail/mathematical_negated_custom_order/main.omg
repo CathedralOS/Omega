@@ -1,4 +1,4 @@
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Number [copy] { value: u64; }
 machine > Number::greater(left: Number, right: Number) -> bool { false }

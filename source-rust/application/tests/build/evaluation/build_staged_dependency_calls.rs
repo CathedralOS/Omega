@@ -1502,7 +1502,7 @@ machine build(builder: @mutable BuildPlan) suspends? {
 #[test]
 fn reflection_can_describe_a_product_file_without_a_host_import() {
     let build = r#"use {kit}/main.omg as api;
-use {omega}/language/core/reflect/reflect.omg as describe;
+use {omega}/language/core/types/reflect.omg as describe;
 use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) crashes? Trap {
     builder.product = BuildProduct::Package { name: "query" };

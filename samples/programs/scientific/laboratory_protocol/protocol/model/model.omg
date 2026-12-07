@@ -1,6 +1,6 @@
 // One vessel has one lease. An abort retains that lease until explicit recovery;
 // cancellation can never make the vessel available to a competing owner.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Laboratory [copy] {
     owner: i32;
     phase: i32;

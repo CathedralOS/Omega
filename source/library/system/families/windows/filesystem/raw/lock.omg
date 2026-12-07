@@ -2,7 +2,7 @@ use families/windows/filesystem/raw/control.omg as control;
 use families/windows/filesystem/raw/lock_native.omg as lock_io;
 use families/windows/filesystem/raw/transfer.omg as transfer;
 use families/windows/filesystem/raw/transfer_native.omg as transfer_io;
-use {omega}/language/core/numeric_conversion.omg as numeric;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 // Whole-file locks belong to the same live file object, process and range.
 // Duplicate with unchanged access, never ReOpenFile: reopening would change

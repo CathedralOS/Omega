@@ -1,6 +1,6 @@
 use thread.omg as thread;
 use worker_pool_state.omg as pool_state;
-use {omega}/language/core/wait_wake.omg as core_wait;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 
 // Windows OS thread provider over `kernel32.dll`, shared by `windows_x86_64`
 // and `windows_arm64`.

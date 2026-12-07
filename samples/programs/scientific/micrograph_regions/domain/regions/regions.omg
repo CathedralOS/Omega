@@ -1,5 +1,5 @@
 use domain/input/input.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Row-major seeds, FIFO flood, mark before enqueue: a pixel enters the
 // private 64-slot queue at most once. Bounds guards prove every array access.

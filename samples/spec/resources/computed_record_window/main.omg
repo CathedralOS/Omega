@@ -7,8 +7,8 @@
 // record.
 //
 // Expected exit: 0
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 data Held<'samples> { values: @'samples mutable [f64]; }
 data Holder { which: i64; samples: [f64; 4]; }

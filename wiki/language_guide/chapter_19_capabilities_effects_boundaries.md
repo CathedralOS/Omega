@@ -194,7 +194,7 @@ a raw `address`, `borrow_at::<T>` and `borrow_mutable_at::<T>` turn it into a
 checked borrow, and `upgrade_mutability::<T>` promotes a shared borrow:
 
 ```omega
-use {omega}/language/core/unsafe.omg as native;
+use {omega}/language/core/memory/unsafe.omg as native;
 
 machine clear_status(location: address) {
     let status: @mutable u16 = |native|::borrow_mutable_at::<u16>(location);

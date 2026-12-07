@@ -600,8 +600,8 @@ mod tests {
     fn revision(namespace: &str, file: &str) -> [u8; 32] {
         source_provenance::toolchain_owned_identity_digest(
             namespace,
-            vec![file.to_owned()],
-            include_bytes!("../../../../../../source/library/core/filesystem_authority.omg"),
+            file.split('/').map(str::to_owned).collect(),
+            include_bytes!("../../../../../../source/library/core/authority/filesystem_authority.omg"),
         )
         .unwrap()
     }
@@ -613,7 +613,7 @@ mod tests {
         let declaration = identities.intern(&nominal(
             byte_atom(
                 OwnerForm::ToolchainSource,
-                &revision("core", "filesystem_authority.omg"),
+                &revision("core", "authority/filesystem_authority.omg"),
             ),
             site.declaration,
         ));
@@ -673,7 +673,7 @@ mod tests {
 
     #[test]
     fn filesystem_services_refuse_foreign_owners_and_changed_source_coordinates() {
-        let exact = revision("core", "filesystem_authority.omg");
+        let exact = revision("core", "authority/filesystem_authority.omg");
         let mut changed = exact;
         changed[0] ^= 1;
         let path = "FilesystemMetadataQuery";
@@ -688,7 +688,7 @@ mod tests {
             nominal(
                 byte_atom(
                     OwnerForm::ToolchainSource,
-                    &revision("foreign", "filesystem_authority.omg"),
+                    &revision("foreign", "authority/filesystem_authority.omg"),
                 ),
                 path,
             ),
@@ -811,7 +811,7 @@ mod tests {
         let mut module = TerminalModule::declarations();
         let revision = source_provenance::toolchain_owned_identity_digest(
             "core",
-            vec![file.to_owned()],
+            file.split('/').map(str::to_owned).collect(),
             source_bytes,
         )
         .unwrap();
@@ -863,8 +863,8 @@ mod tests {
     #[test]
     fn core_operand_bounded_services_accept_wait_wake_and_process_services_and_refuse_tampering() {
         let wait_module = core_fixture(
-            "wait_wake.omg",
-            include_bytes!("../../../../../../source/library/core/wait_wake.omg"),
+            "concurrency/wait_wake.omg",
+            include_bytes!("../../../../../../source/library/core/concurrency/wait_wake.omg"),
             "WaitWake",
             &["wait"],
         );
@@ -877,8 +877,8 @@ mod tests {
             "ProcessArguments",
         ] {
             let proc_module = core_fixture(
-                "process_authority.omg",
-                include_bytes!("../../../../../../source/library/core/process_authority.omg"),
+                "authority/process_authority.omg",
+                include_bytes!("../../../../../../source/library/core/authority/process_authority.omg"),
                 proc_name,
                 &[],
             );

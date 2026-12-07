@@ -791,7 +791,7 @@ fn coordinates(
     use language_core::bundled_files::{BundledFile, core_revision};
     use language_core::sealed_intrinsics::{SealedIntrinsic, SealedIntrinsicCatalog};
     if SealedIntrinsicCatalog::match_declaration(
-        std::path::Path::new("float_operations.omg"),
+        std::path::Path::new("float/float_operations.omg"),
         declaration,
         |file| file == BundledFile::CoreFloatOperations,
     ) != Some(SealedIntrinsic::FloatOperationRequirement)

@@ -1,4 +1,4 @@
-use {omega}/language/core/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {system}/calling.omg as abi;
 use {system}/families/posix/byte_view_calling.omg as byte_views;
 

@@ -1,7 +1,7 @@
 // Private fixed-margin model. Every accepted margin is positive; N <= 8.
 // Wrapping marks arithmetic whose full boundedness is established by input validation.
 // No shared numerical package is imported.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Table [copy] { cells: [u64 in |numeric_policy|::Wrapping; 6]; }
 public data Model [copy] {
     rows: [u64 in |numeric_policy|::Wrapping; 2];

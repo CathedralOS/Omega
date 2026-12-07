@@ -1348,7 +1348,7 @@ fn judge_with_byte_observation(source: &str) -> crate::RouteVerdict {
     let core_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../../../../../source/library/core");
     let full =
-        format!("use {{omega}}/language/core/byte_observation/byte_observation.omg;\n{source}");
+        format!("use {{omega}}/language/core/collections/byte_observation.omg;\n{source}");
     let mut sources = crate::source_inputs::SourceMap::default();
     let user = sources
         .add_checked_instance(
@@ -1363,7 +1363,7 @@ fn judge_with_byte_observation(source: &str) -> crate::RouteVerdict {
         .source_id;
     let byte_obs_text = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../../source/library/core/byte_observation/byte_observation.omg"
+        "/../../../../../../../source/library/core/collections/byte_observation.omg"
     ));
     let byte_obs = sources
         .add_checked_instance(
@@ -1378,7 +1378,7 @@ fn judge_with_byte_observation(source: &str) -> crate::RouteVerdict {
         .source_id;
     let indexing_text = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../../source/library/core/indexing/indexing.omg"
+        "/../../../../../../../source/library/core/collections/indexing.omg"
     ));
     let indexing = sources
         .add_checked_instance(
@@ -1690,7 +1690,7 @@ fn judge_with_float_ops(source: &str) -> crate::RouteVerdict {
     use std::sync::Arc;
     let core_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../../../../../source/library/core");
-    let full = format!("use {{omega}}/language/core/float_operations.omg;\n{source}");
+    let full = format!("use {{omega}}/language/core/float/float_operations.omg;\n{source}");
     let mut sources = crate::source_inputs::SourceMap::default();
     let user = sources
         .add_checked_instance(

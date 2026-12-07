@@ -1,8 +1,8 @@
-use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // A dice-roll frequency chart -- a data-analytics output: roll 60 dice from the xorshift32
 // PRNG, tally how often each face 1..6 comes up, and render the distribution as a labeled
 // bar chart. Distinct from samples/histogram (which only counts and exits a number) and

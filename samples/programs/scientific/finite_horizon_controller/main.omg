@@ -2,8 +2,8 @@ use controller/model/model.omg;
 use controller/search/search.omg;
 use data/fixtures/fixtures.omg;
 use io/render/render.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // Offline controller: input selection, validation, exhaustive search, reporting.
 // No source outside this application supplies any controller algorithm.

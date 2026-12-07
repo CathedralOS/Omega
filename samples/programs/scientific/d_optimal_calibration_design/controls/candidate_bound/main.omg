@@ -1,4 +1,4 @@
 // Intended source-invalid: candidate index 12 exceeds the fixed 12-slot bound.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Candidates { settings: [i64 in |numeric_policy|::Wrapping; 12]; }
 machine outside(candidates: @Candidates) -> i64 in |numeric_policy|::Wrapping { candidates.settings[12] }

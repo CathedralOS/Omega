@@ -7,7 +7,7 @@ board own each boundary below.
 
 ## Selected plans and target features
 
-Core [float requirements](../../../source/library/core/float_operations.omg)
+Core [float requirements](../../../source/library/core/float/float_operations.omg)
 have native implementations for arithmetic, comparison, classification,
 conversion, square root, min/max, negate, and multiply-then-add. Directed
 add, subtract, multiply, divide, and square root work on all four native

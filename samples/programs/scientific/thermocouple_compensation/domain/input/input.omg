@@ -1,8 +1,8 @@
 // Bounded ASCII signed integer tokens. Each value is scaled by 0.001.
 // The byte budget includes separators and trailing whitespace. EOF is accepted
 // only after a complete token; malformed, truncated and over-budget input reject.
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
 
 public data Reader { consumed: i32; }

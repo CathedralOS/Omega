@@ -5,10 +5,10 @@
 // Expected exit: 4.
 
 use {system}/console.omg;
-use {omega}/language/core/byte_observation/byte_observation.omg as observations;
-use {omega}/language/core/process_authority.omg as streams;
-use {omega}/language/core/process_exit.omg as process;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/collections/byte_observation.omg as observations;
+use {omega}/language/core/authority/process_authority.omg as streams;
+use {omega}/language/core/process/process_exit.omg as process;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 domain [u8; 12]::Utf8 requires |observations|::valid_utf8(@self[..]);
 

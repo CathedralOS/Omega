@@ -1,8 +1,8 @@
 use clearance/model/model.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Fixed-width decimal keeps every output field easy to compare as raw bytes.
 machine number(value: i32 in |numeric_policy|::Saturating) reaches |process_authority|::StandardOutput

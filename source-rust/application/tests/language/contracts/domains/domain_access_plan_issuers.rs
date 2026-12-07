@@ -88,9 +88,9 @@ fn assert_denied_cast(report: &str, source: &str, domain: &str) {
 
 #[test]
 fn scalar_casts_name_the_denied_issuer_and_its_cast() {
-    let source = r#"use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/access/access.omg as plans;
-use {omega}/language/core/reflect/reflect.omg as reflection;
+    let source = r#"use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/memory/access.omg as plans;
+use {omega}/language/core/types/reflect.omg as reflection;
 domain i64::Stamped requires self != -1 access StampAccess;
 StampAccess satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflection|::TypeSchema) -> |layout|::AccessPlan {
@@ -195,9 +195,9 @@ machine main() crashes? Trap {
         ],
     );
     let issued = "|plans|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflection|::callable(stamp)] })";
-    let source = r#"use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/access/access.omg as plans;
-use {omega}/language/core/reflect/reflect.omg as reflection;
+    let source = r#"use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/memory/access.omg as plans;
+use {omega}/language/core/types/reflect.omg as reflection;
 public boundary trait Probe {
     machine probe() -> i64 reaches none;
 }
@@ -256,9 +256,9 @@ fn omitted_issuance_argument_rejects_and_omitted_or_zeroed_plan_admits_nobody() 
         "build.omg",
         "build.omg",
     ];
-    let header = r#"use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/access/access.omg as plans;
-use {omega}/language/core/reflect/reflect.omg as reflection;
+    let header = r#"use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/memory/access.omg as plans;
+use {omega}/language/core/types/reflect.omg as reflection;
 data Ticket { number: u64; }
 domain Ticket::Stamped access StampAccess;
 StampAccess satisfies |layout|::AccessPolicy {
@@ -329,9 +329,9 @@ fn child_domain_of_restricted_parent_stays_restricted_under_unrestricted_child_p
         "build.omg",
         "build.omg",
     ];
-    let base = r#"use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/access/access.omg as plans;
-use {omega}/language/core/reflect/reflect.omg as reflection;
+    let base = r#"use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/memory/access.omg as plans;
+use {omega}/language/core/types/reflect.omg as reflection;
 data Ticket [copy] { number: u64; }
 domain Ticket::Parent access ParentAccess;
 domain Ticket::Parent::Child requires self.number > 0u64 access OpenAccess;
@@ -419,8 +419,8 @@ fn issued_by_and_issued_by_any_accept_machines_and_requirements_and_reject_inval
     // Positive: IssuedBy with machine, IssuedBy with requirement (checked and boundary),
     // IssuedByAny with both machine and requirement descriptors, and IssuedByAny<0, []>
     // allowing existing qualified values to forward.
-    let positive = r#"use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+    let positive = r#"use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 public data Ticket [copy] { number: u64; }
 public trait Grants {
     machine grant(n: u64) -> Ticket in Req reaches none;
@@ -464,8 +464,8 @@ machine main() crashes? Trap {
     }
 
     // Negative 1: unauthorized machine calling `as +One` under `IssuedBy` is rejected.
-    let unauthorized_one = r#"use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+    let unauthorized_one = r#"use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Ticket [copy] { number: u64; }
 domain Ticket::One access |layout|::IssuedBy<|reflect|::callable(mint_one)>;
 machine mint_one() -> Ticket in One { (Ticket { number: 1u64 }) as +One }
@@ -482,8 +482,8 @@ machine main() { let _t: Ticket in One = rogue(); }
     );
 
     // Negative 2: unauthorized machine under `IssuedByAny<2, [...]>` is rejected.
-    let unauthorized_any = r#"use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+    let unauthorized_any = r#"use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Ticket [copy] { number: u64; }
 trait Grants {
     machine grant(n: u64) -> Ticket in Either;
@@ -519,8 +519,8 @@ machine main() { let _t: Ticket in Either = rogue(); }
         ),
     ] {
         let invalid = format!(
-            r#"use {{omega}}/language/core/layout.omg as layout;
-use {{omega}}/language/core/reflect/reflect.omg as reflect;
+            r#"use {{omega}}/language/core/memory/layout.omg as layout;
+use {{omega}}/language/core/types/reflect.omg as reflect;
 data Ticket [copy] {{ number: u64; }}
 domain Ticket::Bad access {bad_policy};
 machine mint() -> Ticket in Bad {{ (Ticket {{ number: 1u64 }}) as +Bad }}
@@ -544,8 +544,8 @@ machine build(b: @mutable BuildPlan) {
     Build::bind(b, linux_x86_64::ProgramEntry, |app|::main);
     Build::select_provider::<|app|::Writer, |app|::Selected>(b, linux_x86_64);
 }"#;
-    let source = r#"use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+    let source = r#"use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Cell { value: i32; }
 domain Cell::Issued access |layout|::IssuedByAny<2, [|reflect|::callable(issue), |reflect|::callable(Writer::write)]>;
 domain Cell::Other access |layout|::IssuedBy<|reflect|::callable(other)>;

@@ -1,9 +1,9 @@
 // Bounded decimal tokens. No allocation, wrapping or unbounded token storage.
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 public data Raw { values: [u32; 16]; count: u32; }
 public data Input {

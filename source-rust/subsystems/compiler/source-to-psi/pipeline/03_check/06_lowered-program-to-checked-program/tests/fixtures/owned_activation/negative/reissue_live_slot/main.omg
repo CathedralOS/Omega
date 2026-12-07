@@ -1,5 +1,5 @@
-use {omega}/language/core/reply.omg;
-use {omega}/language/core/activation.omg;
+use {omega}/language/core/concurrency/reply.omg;
+use {omega}/language/core/concurrency/activation.omg;
 
 data ReusedSlot<'slot> {
     first: |reply|::ReplyPair<'slot, u8>;

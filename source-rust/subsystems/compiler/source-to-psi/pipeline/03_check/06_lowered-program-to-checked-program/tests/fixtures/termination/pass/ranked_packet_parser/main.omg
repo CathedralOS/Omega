@@ -1,5 +1,5 @@
 // Both engines return the XOR of the three consumed bytes (88).
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 
 machine entry_start() reaches |process_exit|::ProcessExit {
     let bytes: [u8; 3] = [17, 42, 99];

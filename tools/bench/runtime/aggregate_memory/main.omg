@@ -8,9 +8,9 @@
 // forwarding, and bounds-check overhead.
 
 use {bench_runtime_harness}/harness.omg as h;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
-use {omega}/language/core/process_authority.omg as proc_auth;
-use {omega}/language/core/process_exit.omg as proc_exit;
+use {omega}/language/core/numeric/numeric_policy.omg;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {system}/arguments.omg as args_svc;
 use {system}/console.omg as console;
 use {system}/time.omg as time;

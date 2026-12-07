@@ -6,7 +6,7 @@
 // crossings is still the toolchain's next edge.
 
 use main.omg as app;
-use {omega}/language/core/device.omg;
+use {omega}/language/core/hardware/device.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "device_extent_access" };
     Build::select_representation::<|device|::DeviceLoan, |app|::DeviceLoanRepresentation>(builder);

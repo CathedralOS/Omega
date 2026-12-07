@@ -1,10 +1,10 @@
 use chronology/input/input.omg;
 use chronology/model/model.omg;
 use chronology/solver/solver.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // One-record chronology CLI; EOF without a record is an input error.
 // Expected exit: 2.
 // Expected output contains: invalid input

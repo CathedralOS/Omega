@@ -5,8 +5,8 @@
 // does not descend and the compiler refuses it there. Defined on fuel
 // without that check, `mod` would still satisfy its bound for every amount
 // of fuel and the program would compile.
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/nat.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
 
 machine mod(a: |nat|::Nat, b: |nat|::Nat) -> |nat|::Nat
 terminates by a

@@ -603,7 +603,7 @@ mod tests {
 
     #[test]
     fn a_contract_call_selects_the_fixed_core_identity_like_a_body_call() {
-        let text = "use {omega}/language/core/foundation.omg as logic;\n\
+        let text = "use {omega}/language/core/proof/foundation.omg as logic;\n\
                     use foundation.omg as user;\n\
                     machine user_witness(value: |user|::Identity) {}\n\
                     machine same(value: f64) -> f64\n\
@@ -617,7 +617,7 @@ mod tests {
             .add("app/identity.omg".into(), text.into())
             .source_id;
         sources.add_with_metadata(
-            "core/foundation.omg".into(),
+            "core/proof/foundation.omg".into(),
             std::str::from_utf8(bundled_declarations::bytes(
                 language_core::bundled_files::BundledFile::CoreFoundation,
             ))

@@ -1,5 +1,5 @@
 use filesystem.omg;
-use {omega}/language/core/numeric_conversion.omg as numeric;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 // Portable translation of real Win32 failures. Unknown codes remain Other;
 // neither a zero last-error nor a malformed raw status can manufacture success.

@@ -2,8 +2,8 @@
 // `Step(n)`: the dispatch is a definition of its own over the machine
 // parameter and the formals. At `succ`, `Step(Zero)` is a successor, so
 // `pick_by::<succ>(Zero, a)` is that successor's field, `Zero`.
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

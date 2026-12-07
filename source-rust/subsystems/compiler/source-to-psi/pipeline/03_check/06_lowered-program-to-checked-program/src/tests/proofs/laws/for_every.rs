@@ -10,7 +10,7 @@ use crate::laws::UnprovedLaw;
 use crate::tests::*;
 
 const NUMBERS: &str = r"
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data N {
     case Z;

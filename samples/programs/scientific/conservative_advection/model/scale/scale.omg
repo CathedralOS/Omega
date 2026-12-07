@@ -1,7 +1,7 @@
 // Decimal scale separates finite operands before product/quotient evaluation.
 // This avoids rejecting CFL=1 when equal subnormal spacing/timestep would
 // overflow velocity/spacing, or underflowing a ratio before multiplication.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Scale { mantissa:f64; exponent:i32 in |numeric_policy|::Wrapping; }
 public machine normalize(value:f64,result:@mutable Scale) terminates? {
  result.mantissa=value; result.exponent=(0 as + |numeric_policy|::Wrapping);

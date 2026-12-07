@@ -1,6 +1,6 @@
 use model/model.omg;
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Fixed grammar: SSS RRR K LLL LLL LLL LLL, followed by LF or EOF.
 public machine parse(bytes: @[u8; 32], orders: @mutable |model|::Orders) -> bool terminates? {
     let z: i32 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;

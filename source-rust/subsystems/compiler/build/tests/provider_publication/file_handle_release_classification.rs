@@ -60,7 +60,7 @@ fn linux_build(
     exclusion: &str,
 ) -> String {
     format!(
-        r#"use {{omega}}/language/core/external_binding.omg as native;
+        r#"use {{omega}}/language/core/process/external_binding.omg as native;
 use main.omg as app;
 machine build(b: @mutable BuildPlan) {{
     b.product = BuildProduct::Application {{ name: "linux_file_release" }};
@@ -81,7 +81,7 @@ machine build(b: @mutable BuildPlan) {{
 
 fn linux_main(calling: &str, body: &str) -> String {
     format!(
-        r#"use {{omega}}/language/core/filesystem_authority.omg as fs;
+        r#"use {{omega}}/language/core/authority/filesystem_authority.omg as fs;
 use calling.omg as abi;
 use families/posix/byte_view_calling.omg as byte_views;
 
@@ -255,7 +255,7 @@ fn linux_x86_64_and_arm64_classify_bounded_close_and_refuse_unproved_twins() {
 
 fn darwin_build(exclusion: &str) -> String {
     format!(
-        r#"use {{omega}}/language/core/external_binding.omg as native;
+        r#"use {{omega}}/language/core/process/external_binding.omg as native;
 use main.omg as app;
 machine build(b: @mutable BuildPlan) {{
     b.product = BuildProduct::Application {{ name: "darwin_file_release" }};
@@ -284,7 +284,7 @@ machine build(b: @mutable BuildPlan) {{
 
 fn darwin_main(body: &str) -> String {
     format!(
-        r#"use {{omega}}/language/core/filesystem_authority.omg as fs;
+        r#"use {{omega}}/language/core/authority/filesystem_authority.omg as fs;
 
 public boundary trait DarwinFileIo {{
     machine c_open(path: @[u8; 4], flags: i32) -> i32
@@ -365,7 +365,7 @@ fn macos_arm64_classifies_bounded_close_and_refuses_unproved_twins() {
 
 fn windows_build(target_name: &str, exclusion: &str) -> String {
     format!(
-        r#"use {{omega}}/language/core/external_binding.omg as native;
+        r#"use {{omega}}/language/core/process/external_binding.omg as native;
 use main.omg as app;
 machine build(b: @mutable BuildPlan) {{
     b.product = BuildProduct::Application {{ name: "windows_file_release" }};
@@ -390,7 +390,7 @@ machine build(b: @mutable BuildPlan) {{
 
 fn windows_main(body: &str) -> String {
     format!(
-        r#"use {{omega}}/language/core/filesystem_authority.omg as fs;
+        r#"use {{omega}}/language/core/authority/filesystem_authority.omg as fs;
 
 public boundary trait WinFileIo {{
     machine c_create_file(

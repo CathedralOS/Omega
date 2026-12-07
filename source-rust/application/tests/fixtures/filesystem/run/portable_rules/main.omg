@@ -15,8 +15,8 @@
 // 12     remove_dir_all removes a tree 21 directories deep.
 // 13     remove_dir_all removes a directory of more than 4096 entries.
 // 14     A single open cursor returns all 4200 files over multiple native pages.
-use {omega}/language/core/filesystem_authority.omg as authority;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/filesystem.omg;
 use {system}/filesystem_host.omg as paths;
 

@@ -7,7 +7,7 @@ use diagnostics::{RefusalKind, TypingRefusalKind};
 fn a_relation_family_ends_in_core_type() {
     let source_for = |result: &str| {
         format!(
-            "use {{omega}}/language/core/foundation.omg as proof;
+            "use {{omega}}/language/core/proof/foundation.omg as proof;
                  trait Reflexive<C, R: C -> C -> {result}> {{
                      machine reflexive(value: C) ensures R(value, value);
                  }}"
@@ -21,7 +21,7 @@ fn a_relation_family_ends_in_core_type() {
                     "foundation.omg",
                     include_str!(concat!(
                         env!("CARGO_MANIFEST_DIR"),
-                        "/../../../../../../../source/library/core/foundation.omg"
+                        "/../../../../../../../source/library/core/proof/foundation.omg"
                     )),
                 ),
                 (31, "relation.omg", source),

@@ -1,6 +1,6 @@
 // Private bounded sequence storage. A,C,G,T use codes 1,2,3,4; zero is absent.
 // Accessors keep physical array bounds explicit even for rejected runtime inputs.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Sequence [copy] {
     bases: [u64 in |numeric_policy|::Wrapping; 12];
     length: u64 in |numeric_policy|::Wrapping;

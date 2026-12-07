@@ -2,7 +2,7 @@
 // Only the acquisition touches the Win32 command line. Parsing owns its copy.
 use arguments.omg;
 use families/windows/arguments.omg as parser;
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/authority/process_authority.omg as process;
 
 boundary trait WindowsWideCommandLine {
     machine get() -> u64 reaches |process|::ProcessArguments;

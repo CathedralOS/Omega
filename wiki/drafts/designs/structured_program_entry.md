@@ -76,7 +76,7 @@ public machine windows() {
 }
 
 // tool/main.omg
-use {omega}/language/core/process_exit.omg as process;
+use {omega}/language/core/process/process_exit.omg as process;
 
 public machine main(help: bool) {
     // An observable result for the example. The hosted profile supplies ProcessExit.
@@ -122,7 +122,7 @@ view below while preparing them.
 
 ```omega
 // Indexed access to the Linux backing used by the adapter
-use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
 
 public boundary data Arguments;
 
@@ -268,7 +268,7 @@ a function's signature alone never changes the platform contract.
 UEFI illustrates the trust boundary: firmware hands an image handle and
 system-table borrow to the physical entry, and the adapter delegates only the
 qualified operations valid for that phase. Core's
-[semantic entry](../../../source/library/core/extent.omg) receives image and
+[semantic entry](../../../source/library/core/memory/extent.omg) receives image and
 initial-storage extents that require real image mappings, separate storage,
 disjointness, and stack exclusion — none of which parameter layouts or matching
 addresses can prove. See the

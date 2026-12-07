@@ -342,7 +342,7 @@ fn references_and_loans_of_policy_qualified_integers_check_and_run() {
     };
 
     let positive = r#"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 data Counter {
     count: u32 in |numeric_policy|::Wrapping;
@@ -422,7 +422,7 @@ machine main() -> u32 {
         (
             "plain lender for wrapping reference",
             r#"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine bump_wrapping(v: @mutable u32 in |numeric_policy|::Wrapping) {
     $v = $v + (1u32 as + |numeric_policy|::Wrapping);
 }
@@ -435,7 +435,7 @@ machine main() {
         (
             "wrapping lender for plain reference",
             r#"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine bump_plain(v: @mutable u32) {
     $v = 1u32;
 }
@@ -448,7 +448,7 @@ machine main() {
         (
             "wrapping lender for saturating reference",
             r#"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine bump_sat(v: @mutable u32 in |numeric_policy|::Saturating) {
     $v = $v + (1u32 as + |numeric_policy|::Saturating);
 }
@@ -461,7 +461,7 @@ machine main() {
         (
             "immutable wrapping local lent mutably",
             r#"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine bump_wrapping(v: @mutable u32 in |numeric_policy|::Wrapping) {
     $v = $v + (1u32 as + |numeric_policy|::Wrapping);
 }
@@ -474,7 +474,7 @@ machine main() {
         (
             "plain record field lent to wrapping reference",
             r#"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data PlainCounter { count: u32; }
 machine bump_wrapping(v: @mutable u32 in |numeric_policy|::Wrapping) {
     $v = $v + (1u32 as + |numeric_policy|::Wrapping);

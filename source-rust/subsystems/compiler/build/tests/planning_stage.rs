@@ -760,7 +760,7 @@ machine build(builder: @mutable BuildPlan) {
     std::fs::write(
         directory.path().join("main.omg"),
         r#"use {omega}/language/core/sandbox/streams.omg as sandbox;
-use {omega}/language/core/process_authority.omg as streams;
+use {omega}/language/core/authority/process_authority.omg as streams;
 public machine main() reaches |streams|::StandardOutput {
     |sandbox|::SandboxOutput::write("outside the Build");
 }"#,
@@ -977,7 +977,7 @@ fn shared_library_product_records_typed_foreign_exports_and_rejects_invalid_loca
     };
 
     let build_source = r#"
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "audio_plugin" };
@@ -1061,7 +1061,7 @@ machine build(builder: @mutable BuildPlan) {
 
     // Negative twin 1: empty PeByName export name rejects.
     let bad_empty_name = r#"
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "audio_plugin" };
@@ -1079,7 +1079,7 @@ machine build(builder: @mutable BuildPlan) {
 
     // Negative twin 2: zero PeByOrdinal ordinal rejects.
     let bad_zero_ordinal = r#"
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "audio_plugin" };
@@ -1098,7 +1098,7 @@ machine build(builder: @mutable BuildPlan) {
 
     // Negative twin 3: Build::export_native on a Package product rejects.
     let bad_package_role = r#"
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "not_a_dll" };
@@ -1116,7 +1116,7 @@ machine build(builder: @mutable BuildPlan) {
 
     // Negative twin 4: mismatched target format (PE locator on Linux target) rejects.
     let bad_target_format = r#"
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "audio_plugin" };
@@ -1134,7 +1134,7 @@ machine build(builder: @mutable BuildPlan) {
 
     // Negative twin 5: duplicate export symbol name on the same target rejects.
     let bad_duplicate_symbol = r#"
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "audio_plugin" };

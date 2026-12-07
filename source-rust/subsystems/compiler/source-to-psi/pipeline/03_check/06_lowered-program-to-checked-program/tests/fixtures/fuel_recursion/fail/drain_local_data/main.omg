@@ -7,7 +7,7 @@
 // `drain` rather than define it on fuel without the check. The same kind of
 // recursion over core `Nat`, with its descent cited, compiles
 // (`computed_descent/pass`).
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

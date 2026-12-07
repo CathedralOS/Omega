@@ -9,7 +9,7 @@
 // - Transfer calls return byte counts (`>= 0`) or negated Winsock error codes.
 
 use network.omg as net;
-use {omega}/language/core/network_authority.omg as authority;
+use {omega}/language/core/authority/network_authority.omg as authority;
 
 public const WSA_EINTR: i32          = 10004;
 public const WSA_EACCES: i32         = 10013;

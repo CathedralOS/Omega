@@ -1,5 +1,5 @@
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Exact bounded vertex enumeration. Bounds are integer nanoflux values.
 // Each ternary assignment fixes reactions at lower/upper bounds or leaves them
 // free. A full-column-rank free system gives one vertex; all vertices occur.

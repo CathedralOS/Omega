@@ -1,5 +1,5 @@
 // A mismatch keeps the old word and retries. Only a committed exchange acquires it.
-use {omega}/language/core/layout.omg;
+use {omega}/language/core/memory/layout.omg;
 
 data Flag { held: AtomicU32; }
 

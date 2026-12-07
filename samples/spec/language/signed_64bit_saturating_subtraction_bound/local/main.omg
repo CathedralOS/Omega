@@ -2,7 +2,7 @@
 // Place: local. The difference is stored within an intermediate local variable before arithmetic interval checks.
 // Expected exit: 0
 
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine subtract_local(lhs: i64, rhs: i64) -> i32
     requires lhs >= 80i64 && lhs <= 120i64
     requires rhs >= 20i64 && rhs <= 40i64

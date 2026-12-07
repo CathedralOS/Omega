@@ -1,6 +1,6 @@
 use physics/model/model.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/math.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/math/math.omg;
 
 // Recompute all pair candidates after each impulse. Scan lexicographically;
 // strict replacement preserves pair order for equal times. Tangencies record

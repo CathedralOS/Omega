@@ -1,7 +1,7 @@
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Expected exit: 70.
 // Sieve of Eratosthenes over a bitset: bit k of a u32 means "k is composite". Starting empty (all
 // bits 0 = all candidates prime), walk k = 2..30; if k is unmarked it is prime, so mark every

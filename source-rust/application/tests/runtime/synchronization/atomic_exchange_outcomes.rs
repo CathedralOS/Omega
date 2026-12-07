@@ -23,7 +23,7 @@ fn try_exchange_returns_the_proposal_or_displaced_value() {
 fn a_lookalike_result_cannot_receive_an_atomic_outcome() {
     let source = OBSERVING
         .replace(
-            "use {omega}/language/core/layout.omg;",
+            "use {omega}/language/core/memory/layout.omg;",
             "data AtomicCompareExchangeOnceOutcome<T [copy]> [copy] {
         case Mismatched(observed: T);
         case Exchanged;
@@ -58,7 +58,7 @@ fn an_authored_record_can_require_a_copyable_type_argument() {
     assert!(output.status.success(), "{report}");
 }
 
-const ORDERED_ASSIGNMENT: &str = "use {omega}/language/core/layout.omg;
+const ORDERED_ASSIGNMENT: &str = "use {omega}/language/core/memory/layout.omg;
 data Cells { value: AtomicU32; calls: AtomicU32; }
 machine next(cells: @Cells) -> u32 {
     let previous: u32 = cells.calls.fetch_add(1, NoOrdering);
@@ -105,7 +105,7 @@ fn a_saved_program_can_replace_its_owned_exchange_result() {
 #[test]
 fn a_decisive_non_observing_exchange_returns_only_the_owned_operand() {
     let source = r#"
-        use {omega}/language/core/layout.omg;
+        use {omega}/language/core/memory/layout.omg;
         data State { word: AtomicU32; }
         machine check(state: @State, expected: u32) -> bool {
             state.word.store(17, Publish);

@@ -3,7 +3,7 @@
 // Invalid control: lhs upper bound widened to 21u64, allowing prod up to 210u64 and failing exact headroom subtraction.
 // Expected rejection: may overflow `u64`
 
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine multiply_local(lhs: u64, rhs: u64) -> i32
     requires lhs >= 10u64 && lhs <= 21u64
     requires rhs >= 5u64 && rhs <= 10u64

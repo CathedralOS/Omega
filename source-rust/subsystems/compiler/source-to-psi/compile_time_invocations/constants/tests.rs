@@ -1941,7 +1941,7 @@ fn static_argument_canonicalization_uses_checked_evidence_for_predicates_and_pre
 fn typed_source_with_code_layout(text: &str) -> TypedTrees {
     let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0x52; 32]).unwrap();
     let code_layout_path =
-        crate::test_support::fixture_repository::root().join("source/library/core/code_layout.omg");
+        crate::test_support::fixture_repository::root().join("source/library/core/hardware/code_layout.omg");
     let code_layout_text = std::fs::read_to_string(&code_layout_path).unwrap();
     let mut sources = crate::source_inputs::SourceMap::default();
     let core_source = sources

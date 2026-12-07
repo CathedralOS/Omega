@@ -1,6 +1,6 @@
 use console.omg;
-use {omega}/language/core/numeric_conversion.omg as numeric;
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
+use {omega}/language/core/authority/process_authority.omg as process;
 
 // The Alpha target environment supplies these two scalar stream operations.
 // The tape reader supplies 0..255 or -1 at EOF. Any other word is an input

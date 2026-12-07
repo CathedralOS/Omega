@@ -1,5 +1,5 @@
 use input/sequence/sequence.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Private fixed-capacity score/trace arena. Row zero and column zero are ZII.
 // Scores and directions are a nested 17 by 17 matrix. Cell reads travel through

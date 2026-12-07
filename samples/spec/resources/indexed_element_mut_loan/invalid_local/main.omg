@@ -1,7 +1,7 @@
 // A runtime index below 2 exclusively loans one Room to bump; its count increases once and its neighbor is unchanged.
 // Place: local.
 // Invalid: the selected element already has a live exclusive loan at bump.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Room { exit_count: u32 in |numeric_policy|::Wrapping; }
 machine bump(room: @mutable Room) {
     room.exit_count = room.exit_count + 1;

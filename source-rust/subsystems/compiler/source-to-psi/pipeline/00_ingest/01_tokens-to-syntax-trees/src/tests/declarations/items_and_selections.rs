@@ -1068,7 +1068,7 @@ fn proposition_declarations_reject_retired_brace_evidence_with_migration_guidanc
 #[test]
 fn parses_a_trait_relation_family_from_its_mathematical_type() {
     let source = r#"
-        use {omega}/language/core/foundation.omg as proof;
+        use {omega}/language/core/proof/foundation.omg as proof;
         trait Reflexive<C, R: C -> C -> |proof|::Type> {
         }
     "#;

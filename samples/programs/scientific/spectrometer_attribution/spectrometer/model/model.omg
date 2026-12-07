@@ -1,6 +1,6 @@
 // Fixed capacities bound memory and work: sixteen bins and four reference lines.
 // Zero initialization means no open region and no matching candidates.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Spectrometer {
     raw: [i32 in |numeric_policy|::Wrapping; 27];
     spectrum: Spectrum;

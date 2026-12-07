@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 // Complete intended-invalid application: violates its data invariant.
 // The write opens an invariant window that the helper's normal return must
 // close when it hands the borrowed instrument back; exiting the process

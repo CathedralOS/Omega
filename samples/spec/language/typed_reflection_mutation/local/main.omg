@@ -1,6 +1,6 @@
 // Fact: authorized typed mutation lends each non-erased field exclusively to the selected callback once and restores the caller's access afterward.
 // Expected exit: 0
-use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/types/reflect.omg;
 data Subject [copy] { first: u64; second: u64; third: u64; }
 machine increment<Kind>(count: @mutable u64, info: @|reflect|::FieldInfo, value: @mutable Kind)
 requires Kind == u64

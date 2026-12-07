@@ -2,9 +2,9 @@ use {omega}/build/dependency.omg;
 use main.omg as app;
 use {audio_playback}/audio_playback/audio_playback.omg;
 use {wav_output}/wav_output/wav_output.omg as output;
-use {omega}/language/core/filesystem_authority.omg as authority;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "sine_tone" };

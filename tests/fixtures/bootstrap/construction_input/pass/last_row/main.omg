@@ -1,5 +1,5 @@
 use input.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 
 public machine entry_start() -> u8 reaches |process_exit|::ProcessExit {
     mutable packet: |input|::ConstructionInput;

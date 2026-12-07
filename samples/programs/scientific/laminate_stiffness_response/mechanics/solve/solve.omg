@@ -1,7 +1,7 @@
 // Bounded partial-pivot Gauss-Jordan elimination of the 6x6 ABD system.
 // Absolute pivot floor is meaningful only for the declared synthetic units.
 use mechanics/model/model.omg;
-use {omega}/language/core/nat.omg;
+use {omega}/language/core/math/nat.omg;
 public machine solve(model: @mutable |model|::Laminate) {
     transition { _ -> pivot(model,0) }
     machine pivot(model: @mutable |model|::Laminate,pivot_index: u64) requires pivot_index <= 5 terminates by pivot_index * 60 -> |nat|::Nat::IncreasingTo(359) {

@@ -1,8 +1,8 @@
 // A body that is not generic may cite a dispatching generic law at a
 // concrete machine. `id` leaves its argument as it is, so the law's premise
 // holds at `id` by unfolding it, and `iterate::<id>` keeps every value.
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

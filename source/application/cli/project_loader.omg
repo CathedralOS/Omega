@@ -42,8 +42,8 @@ use {compiler_psi_to_native}/representations/regalloc_plan.omg as ra;
 use {compiler_psi_to_native}/driver/driver.omg as native;
 use cli/standalone.omg as cli;
 use cli/stream_code.omg as stream_code;
-use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
-use {omega}/language/core/filesystem_authority.omg as fsauth;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as fshost;
 
@@ -1146,7 +1146,7 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let total: u64 = pathbuf_append(probe, pfx_len, "source/library/core/process_exit.omg");
+        let total: u64 = pathbuf_append(probe, pfx_len, "source/library/core/process/process_exit.omg");
         transition total <= PATH_BUF_CAP {
             true -> blocks? test_it(pool, depth, probe, pfx_len, total),
             _ -> {}
@@ -1185,7 +1185,7 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let total: u64 = pathbuf_append(probe, sib_pfx, "source/library/core/process_exit.omg");
+        let total: u64 = pathbuf_append(probe, sib_pfx, "source/library/core/process/process_exit.omg");
         transition total <= PATH_BUF_CAP {
             true -> blocks? check_sib(pool, depth, probe, sib_pfx, total),
             _ -> blocks? walk(pool, depth + 1, probe)
@@ -2112,25 +2112,25 @@ machine lookup_build_use(buf: @[u8; 262144], uses: @BuildUseMap, alias_s: u64, a
 
 public machine is_scannable_omega_rel(buf: @[u8; 262144], rel_s: u64, rel_l: u64) -> bool terminates? {
     rel_l >= 5 && rel_s <= POOL_CAP && rel_l <= POOL_CAP - rel_s
-        && !buf_span_eq_lit(buf, rel_s, rel_l, "language/core/numeric_policy/numeric_policy.omg")
-        && !buf_span_eq_lit(buf, rel_s, rel_l, "language/core/nat.omg")
-        && !buf_span_eq_lit(buf, rel_s, rel_l, "language/core/foundation.omg")
+        && !buf_span_eq_lit(buf, rel_s, rel_l, "language/core/numeric/numeric_policy.omg")
+        && !buf_span_eq_lit(buf, rel_s, rel_l, "language/core/math/nat.omg")
+        && !buf_span_eq_lit(buf, rel_s, rel_l, "language/core/proof/foundation.omg")
 }
 
 public machine is_emittable_bundled_rel(buf: @[u8; 262144], rel_s: u64, rel_l: u64) -> bool terminates? {
-    buf_span_eq_lit(buf, rel_s, rel_l, "language/core/blake3/blake3.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/numeric_conversion.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/byte_observation/byte_observation.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/sha256/sha256.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/math.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/conversion.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/equality.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/option.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/int.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/nat.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/slice.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/array.omg")
-        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/wire.omg")
+    buf_span_eq_lit(buf, rel_s, rel_l, "language/core/crypto/blake3.omg")
+        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/numeric/numeric_conversion.omg")
+        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/collections/byte_observation.omg")
+        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/crypto/sha256.omg")
+        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/math/math.omg")
+        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/types/conversion.omg")
+        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/proof/equality.omg")
+        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/types/option.omg")
+        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/math/int.omg")
+        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/math/nat.omg")
+        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/collections/slice.omg")
+        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/collections/array.omg")
+        || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/wire/wire.omg")
         || buf_span_eq_lit(buf, rel_s, rel_l, "network.omg")
         || buf_span_eq_lit(buf, rel_s, rel_l, "windows_network_host.omg")
         || buf_span_eq_lit(buf, rel_s, rel_l, "posix_network_host.omg")

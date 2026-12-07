@@ -1,6 +1,6 @@
 use domain/model/model.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 
 // Render actual computed integers through the existing byte provider.

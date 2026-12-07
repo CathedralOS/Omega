@@ -22,7 +22,7 @@
 //     no import thunk.
 //   * `utf16"..."` is the CHAR16 text UEFI expects.
 
-use {omega}/language/core/extent.omg as storage;
+use {omega}/language/core/memory/extent.omg as storage;
 use {system}/targets/uefi_x86_64/entry.omg as firmware;
 use {system}/targets/uefi_x86_64/handoff.omg as boot;
 use {system}/targets/uefi_x86_64/integrity.omg as integrity;

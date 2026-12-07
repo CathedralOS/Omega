@@ -21,7 +21,7 @@
 //
 // Expected exit: 0
 
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine main() terminates? crashes? Trap {
     transition { _ -> loop_(0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping) }
 

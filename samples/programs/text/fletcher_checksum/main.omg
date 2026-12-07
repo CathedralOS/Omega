@@ -1,7 +1,7 @@
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Fletcher-16 checksum over a byte sequence. Two running sums mod 255: sum1
 // accumulates the bytes, sum2 accumulates sum1 (so position-sensitive, unlike a
 // plain sum). The 16-bit checksum is sum2 * 256 + sum1; here we report sum2, the

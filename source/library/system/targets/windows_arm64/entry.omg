@@ -1,6 +1,6 @@
 use calling.omg as abi;
 use entry_shapes.omg as shapes;
-use {omega}/language/core/extent.omg as storage;
+use {omega}/language/core/memory/extent.omg as storage;
 
 // Windows enters a PE32+ ARM64 executable at `AddressOfEntryPoint` under
 // AAPCS64: argument registers carry no defined input, the stack is 16-byte

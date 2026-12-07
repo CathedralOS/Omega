@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 // Complete intended-invalid source: an unguarded seventeenth slot must fail.
 data Main { records: [i32; 16]; }
 machine main(context: @mutable Main) reaches |process_exit|::ProcessExit {

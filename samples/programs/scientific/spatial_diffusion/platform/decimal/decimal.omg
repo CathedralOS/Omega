@@ -1,6 +1,6 @@
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Decimal output keeps its own bounded divisor loop; no formatter package.
 public machine number(value: i64 in |numeric_policy|::Wrapping)

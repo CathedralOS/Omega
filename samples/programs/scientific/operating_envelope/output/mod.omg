@@ -1,8 +1,8 @@
 use geometry/mod.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Integer text emission uses the existing byte provider; decimal coordinates
 // and areas are emitted in micro-units, with truncation error below one unit.

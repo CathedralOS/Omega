@@ -41,12 +41,12 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
     let app_main = r#"
-use {omega}/language/core/Atomic/atomic.omg;
-use {omega}/language/core/fence_ordering.omg;
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/task.omg;
-use {omega}/language/core/never.omg;
+use {omega}/language/core/concurrency/atomic.omg;
+use {omega}/language/core/concurrency/fence_ordering.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/task.omg;
+use {omega}/language/core/types/never.omg;
 
 data Cells {
     b: AtomicBool;

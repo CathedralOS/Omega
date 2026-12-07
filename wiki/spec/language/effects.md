@@ -88,7 +88,7 @@ fit every requirement ceiling even when its own clause is omitted. Foreign
 boundary authors declare what services the operation can reach—for example, a
 Windows binding for `kernel32.dll!RemoveDirectoryW` declares
 `reaches |authority|::FilesystemNamespaceMutation` (with `authority` bound to
-`{omega}/language/core/filesystem_authority.omg`), and callers inherit that
+`{omega}/language/core/authority/filesystem_authority.omg`), and callers inherit that
 reach normally. Writing `reaches none` for a foreign routine that removes a
 directory is a false contract that lets callers pass source checks while
 mutating the filesystem; the
@@ -287,8 +287,8 @@ reports each atom along with `Unsafe`. Admission and diagnostics follow the
 ## Native images and foreign calls
 
 Core defines `NativeImageLoad` in
-`{omega}/language/core/native_execution_authority.omg` and
-`ForeignCodeExecution` in `{omega}/language/core/unsafe.omg`. `NativeImageLoad`
+`{omega}/language/core/authority/native_execution_authority.omg` and
+`ForeignCodeExecution` in `{omega}/language/core/memory/unsafe.omg`. `NativeImageLoad`
 covers loading a native executable image into the running process or execution
 environment; `ForeignCodeExecution` covers entering an implementation across a
 foreign boundary. Declare the union of everything the interface permits,

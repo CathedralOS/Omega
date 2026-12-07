@@ -1,8 +1,8 @@
 // Unsigned decimal integer tokens (1-3 digits), ASCII whitespace and EOF.
 // The complete stream is bounded to 4096 bytes, including trailing whitespace.
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 public data Reader { consumed: i32; }
 public data Number [copy] { valid: bool; value: i32 in |numeric_policy|::Wrapping; }

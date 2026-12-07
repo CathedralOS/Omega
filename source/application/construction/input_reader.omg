@@ -1,6 +1,6 @@
 use input.omg as input_packet;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 use {wire}/codec.omg;
 

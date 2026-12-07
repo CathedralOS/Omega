@@ -8,8 +8,8 @@ use families/windows/filesystem/raw/native.omg as win_io;
 use families/windows/filesystem/raw/path_query_native.omg as path_io;
 use families/windows/filesystem/raw/private_handles.omg as private_handle;
 use families/windows/filesystem_host.omg as win_fs;
-use {omega}/language/core/filesystem_authority.omg as authority;
-use {omega}/language/core/numeric_conversion.omg as numeric;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 // Ordinal selection owns one private directory object and skips only dot rows.
 // Metadata comes from that enumeration record, not a second pathname lookup

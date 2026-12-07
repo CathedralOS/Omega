@@ -124,7 +124,7 @@ machine build(plan: @mutable BuildPlan) {
     fs::write(
         library.join("build.omg"),
         r#"use main.omg as api;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Package { name: "probe" };
     Build::bind_native::<|api|::Probe::read<4>>(plan, windows_x86_64,
@@ -210,7 +210,7 @@ machine build(plan: @mutable BuildPlan) {
     fs::write(
         library.join("build.omg"),
         r#"use main.omg as api;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Package { name: "windows" };
     Build::bind_native::<|api|::WindowsFilesystemUtf8Io::utf8>(plan, windows_x86_64,
@@ -405,7 +405,7 @@ fn linux_openat_calling_policy_missing_policy_refusal_unannotated_boundary_and_f
     let system_case = TemporaryDirectory::create("linux-system-calling-policies", false).unwrap();
     fs::write(
         system_case.path().join("main.omg"),
-        r#"use {omega}/language/core/filesystem_authority.omg as authority;
+        r#"use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {system}/clock.omg as clock;
 use {system}/families/posix/filesystem_host.omg as raw_fs;
 
@@ -436,7 +436,7 @@ machine build(plan: @mutable BuildPlan) {
         system_case.path().join("product.omg"),
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {system}/clock.omg as clock;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "linux_system_probe" };
@@ -513,7 +513,7 @@ public machine main_arm64() {
         positive.path().join("build.omg"),
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "openat_probe" };
     let _system: DependencyRegistration = Build::dependency(plan, |dependency|::from_source(Source::Bundled { name: "system" }));
@@ -561,7 +561,7 @@ public machine main() {
     fs::write(
         missing_policy.path().join("build.omg"),
         r#"use main.omg as app;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "openat_missing_policy" };
     Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
@@ -665,7 +665,7 @@ public machine main() crashes? Trap {{
         format!(
             r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/external_binding.omg as native;
+use {{omega}}/language/core/process/external_binding.omg as native;
 machine build(plan: @mutable BuildPlan) {{
     plan.product = BuildProduct::Application {{ name: "r10_stack_probe" }};
     let _system: DependencyRegistration = Build::dependency(plan, |dependency|::from_source(Source::Bundled {{ name: "system" }}));
@@ -838,7 +838,7 @@ machine build(plan: @mutable BuildPlan) {{
         locator_mismatch.path().join("build.omg"),
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "r10_stack_syscall_mismatch" };
     let _system: DependencyRegistration = Build::dependency(plan, |dependency|::from_source(Source::Bundled { name: "system" }));
@@ -1026,7 +1026,7 @@ public machine main() crashes? Trap {{
     };
     let build_omg = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "r10_stack_win_probe" };
     let _system: DependencyRegistration = Build::dependency(plan, |dependency|::from_source(Source::Bundled { name: "system" }));
@@ -1224,7 +1224,7 @@ reaches none invokes Registrar {
         provider.join("build.omg"),
         format!(
             r#"use main.omg as api;
-use {{omega}}/language/core/external_binding.omg as native;
+use {{omega}}/language/core/process/external_binding.omg as native;
 machine build(plan: @mutable BuildPlan) {{
     plan.product = BuildProduct::Package {{ name: "timer_pkg" }};
     Build::bind_native::<|api|::Registrar::register<|api|::TimerHandler::call>>(plan, {target},

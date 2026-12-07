@@ -1,7 +1,7 @@
 use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/filesystem_authority.omg as authority;
-use {omega}/language/core/process_exit.omg as process;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/process/process_exit.omg as process;
 use {system}/time_host.omg as clock_host;
 
 machine build(builder: @mutable BuildPlan) {

@@ -7,7 +7,7 @@
 //     `requires position < values.length`.
 //   * `hits` records the reached arm.
 
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine combine_fixed(
     values: [u64; 4],
     index_u8: u8,

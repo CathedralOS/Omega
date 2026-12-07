@@ -832,7 +832,7 @@ machine main() -> u64 {
 #[test]
 fn value_index_argument_rejects_qualified_scalar_slot() {
     let positive = r#"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Index<Limit: u32> [copy] requires value < Limit {
     value: u32;
 }
@@ -847,7 +847,7 @@ machine main() -> u32 {
     assert_eq!(verdict(positive), "accepted");
 
     let qualified_slot = r#"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Index<Limit: u32> [copy] requires value < Limit {
     value: u32;
 }

@@ -1,7 +1,7 @@
 // Expected exit: 0
 use {omega}/language/core/float/float.omg;
-use {omega}/language/core/float_accuracy/float_accuracy.omg;
-use {omega}/language/core/float_operations.omg;
+use {omega}/language/core/float/float_accuracy.omg;
+use {omega}/language/core/float/float_operations.omg;
 
 machine main() crashes? Trap {
     let additive_exact32: |float_accuracy|::ReferenceAdditiveTolerance32 = |float_accuracy|::ReferenceAdditiveTolerance32 { atol: 0.0f32, rtol: 0.0f32 };

@@ -1,7 +1,7 @@
 // The twin of `pass/call_owes_its_premise` at `succ`. The call owes
 // `succ(a) = a`, which does not hold, so the obligation is refused.
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

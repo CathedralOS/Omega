@@ -1,4 +1,4 @@
-use {omega}/language/core/unsafe.omg as trust;
+use {omega}/language/core/memory/unsafe.omg as trust;
 
 // The C runtime owns one initialized error number per thread. Each helper
 // finishes using its borrowed slot before the next foreign call.

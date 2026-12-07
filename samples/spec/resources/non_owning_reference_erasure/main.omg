@@ -1,7 +1,7 @@
 // Expected exit: 0
 // Fact: explicit non-owning reference erasure writes 73 to the original record without minting routed membership.
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Storage { left_canary: u32; value: u32; right_canary: u32; }
 
 data Output<'view> { storage: @'view write Storage; }

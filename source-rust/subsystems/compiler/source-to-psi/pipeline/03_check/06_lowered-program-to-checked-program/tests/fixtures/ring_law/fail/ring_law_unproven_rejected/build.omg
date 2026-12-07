@@ -1,5 +1,5 @@
 use {omega}/build/dependency.omg;
-use {omega}/language/core/process_exit.omg as process;
+use {omega}/language/core/process/process_exit.omg as process;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "ring_law_unproven_rejected" };

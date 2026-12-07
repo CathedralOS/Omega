@@ -1,4 +1,4 @@
-use {omega}/language/core/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 // Stock Build sandbox filesystem interface (wiki/spec/build/scoped_execution.md#build-sandbox-bindings).
 // The driver installs exact host bindings for this toolchain companion before

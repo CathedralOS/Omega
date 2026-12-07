@@ -14,15 +14,15 @@ mod program;
 
 use program::Program;
 
-const CONVERSION: &str = include_str!("../../../../../../../../../source/library/core/conversion.omg");
-const FOUNDATION: &str = include_str!("../../../../../../../../../source/library/core/foundation.omg");
+const CONVERSION: &str = include_str!("../../../../../../../../../source/library/core/types/conversion.omg");
+const FOUNDATION: &str = include_str!("../../../../../../../../../source/library/core/proof/foundation.omg");
 
 const CITED: &str = r#"
 // Fact: Selected representation agreement preserves every semantic field through its exact fallible maps and rejects malformed frames.
 // Expected exit: 0
-use {omega}/language/core/conversion.omg;
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/representation.omg;
+use {omega}/language/core/types/conversion.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/memory/representation.omg;
 
 data Pair [copy] { first: u8; last: u8; }
 data FirstFrame [copy] { tag: u8; first: u8; last: u8; }

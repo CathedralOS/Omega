@@ -1,6 +1,6 @@
 # Native borrows and mutability upgrades
 
-Omega provides three generic operations in `{omega}/language/core/unsafe.omg`
+Omega provides three generic operations in `{omega}/language/core/memory/unsafe.omg`
 for forming a borrow from a native address or upgrading an existing borrow. The
 trust decision happens at the call that creates the borrow; ordinary Omega
 rules check every use of the returned reference.
@@ -23,7 +23,7 @@ initialized byte can pass its address to this machine; `$byte` writes the
 referent under ordinary mutable-borrow rules.
 
 ```omega
-use {omega}/language/core/unsafe.omg as unsafe;
+use {omega}/language/core/memory/unsafe.omg as unsafe;
 
 machine clear_byte(address: address) {
     let byte: @mutable u8 = |unsafe|::borrow_mutable_at::<u8>(address);

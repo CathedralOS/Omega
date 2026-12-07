@@ -1,6 +1,6 @@
 // A const write of 41 at grid[1][2] becomes 42 after grid[i][j] = grid[i][j] + 1 with i == 1 and j == 2, and rows[2].cells[1] becomes 42 after the same increment while rows[2].tag stays 7.
 // Expected exit: 0
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Row { tag: i32 in |numeric_policy|::Wrapping; cells: [i32 in |numeric_policy|::Wrapping; 2]; }
 machine main() crashes? Trap {
     mutable grid: [[i32 in |numeric_policy|::Wrapping; 4]; 3];

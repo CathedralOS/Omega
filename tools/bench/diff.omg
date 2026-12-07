@@ -5,7 +5,7 @@
 // classifying whether a slowdown came from more input work vs slower per-unit
 // processing, and flagging scaling-ratio regressions on `scale_files` / `scale_joins`.
 
-use {omega}/language/core/process_authority.omg as proc_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {system}/console.omg as console;
 use text.omg as text;
 use report.omg as report;

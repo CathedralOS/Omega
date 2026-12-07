@@ -1,9 +1,9 @@
 use domain/input/input.omg;
 use domain/model/model.omg;
 use domain/report/report.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // Complete supplied-calibration compensation application; see README for units.
 

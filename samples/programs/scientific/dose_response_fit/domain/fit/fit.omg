@@ -1,7 +1,7 @@
 use domain/mathematics/mathematics.omg;
 use domain/model/model.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/nat.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/math/nat.omg;
 
 // Variable projection solves the two bounded linear asymptotes exactly for
 // every nonlinear shape. Enumerating each box face also covers corners. Shape

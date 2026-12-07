@@ -1,5 +1,5 @@
 use landcover/geometry/geometry.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Private area buckets: no-data is class 0; classes 1..3 are categorical.
 // Outside coverage is distinct from source no-data and participates in closure.
 public data Areas [copy] {

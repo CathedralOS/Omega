@@ -1,7 +1,7 @@
-use {omega}/language/core/access/access.omg as access;
-use {omega}/language/core/allocator.omg as alloc;
-use {omega}/language/core/extent.omg as range;
-use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/memory/allocator.omg as alloc;
+use {omega}/language/core/memory/extent.omg as range;
+use {omega}/language/core/memory/layout.omg as layout;
 
 // Linear owning handles over resident storage (`Extent in Granted & Resident<Placement, T>`).
 //

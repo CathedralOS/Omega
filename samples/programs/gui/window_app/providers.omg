@@ -3,8 +3,8 @@
 // implementations keep the existing Cocoa facades. Window is the shared
 // application-owned state.
 use main.omg as app;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/families/darwin/gui.omg as macos_gui;
 use {system}/families/darwin/image.omg as macos_image;
 use {system}/families/windows/gui.omg as windows_gui_impl;

@@ -1,6 +1,6 @@
 // Centered periodic H: output[i] = sum_j kernel[j] input[i+width/2-j].
 // The adjoint reverses that offset; asymmetric kernels must preserve this sign.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public machine convolve(input: @[f64; 32], output: @mutable [f64; 32], kernel: @[f64; 5], length: i32 in |numeric_policy|::Wrapping, width: i32 in |numeric_policy|::Wrapping, adjoint: bool) terminates? {
     transition { _ -> row(input, output, kernel, length, width, adjoint, 0 as + |numeric_policy|::Wrapping) }
     machine row(input: @[f64; 32], output: @mutable [f64; 32], kernel: @[f64; 5], length: i32 in |numeric_policy|::Wrapping, width: i32 in |numeric_policy|::Wrapping, adjoint: bool, index: i32 in |numeric_policy|::Wrapping) terminates? {

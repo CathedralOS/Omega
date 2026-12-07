@@ -1,7 +1,7 @@
 // The existing Window owner carries the platform resource set. Windows uses
 // only window (HWND); its unused Cocoa handles are zero, never invoked there.
 use main.omg as app;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/families/darwin/gui.omg as macos_gui;
 use {system}/families/darwin/image.omg as macos_image;
 use {system}/families/windows/gui.omg as windows_gui_impl;

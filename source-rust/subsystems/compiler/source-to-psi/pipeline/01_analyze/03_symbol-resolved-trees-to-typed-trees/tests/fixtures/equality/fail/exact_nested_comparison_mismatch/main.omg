@@ -1,4 +1,4 @@
-use {omega}/language/core/equality.omg;
+use {omega}/language/core/proof/equality.omg;
 use points/points.omg;
 ForeignEquality satisfies |equality|::Equatable<|points|::Point> { }
 data Position = |points|::Point;

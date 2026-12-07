@@ -16,7 +16,7 @@ mod program;
 
 use program::Program;
 
-const CONVERSION: &str = include_str!("../../../../../../../../../source/library/core/conversion.omg");
+const CONVERSION: &str = include_str!("../../../../../../../../../source/library/core/types/conversion.omg");
 
 const HELPER: &str = r#"
 data Frame [copy] { tag: u8; first: u8; }
@@ -38,7 +38,7 @@ machine main() crashes? Trap {
 "#;
 
 const MEMBER: &str = r#"
-use {omega}/language/core/conversion.omg;
+use {omega}/language/core/types/conversion.omg;
 
 data Frame [copy] { tag: u8; first: u8; }
 data Failure [copy] { case InvalidTag; }

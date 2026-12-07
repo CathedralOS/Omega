@@ -55,8 +55,8 @@ fn copy_transfer_calling_files(directory: &Path) {
 // read byte plus `1` if both escapes were refused (`0` otherwise).
 const DEFAULT_FILES_MAIN: &str = r#"use calling.omg as abi;
 use targets/windows_x86_64/filesystem_calling.omg as transfer_abi;
-use {omega}/language/core/filesystem_authority.omg as authority;
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/process_authority.omg as process;
 
 public boundary trait WinFs {
     machine create_file(path: @[u16; 64], access: u32, share: u32, security: u64, disposition: u32, flags: u32, template: u64) -> i64
@@ -168,7 +168,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
 "#;
 
 const WIN_FILES_BUILD: &str = r#"use main.omg as app;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "windows_mapped_files" };
@@ -205,8 +205,8 @@ machine build(plan: @mutable BuildPlan) {
 // then write the byte read from `/r/x` to `/w/y` and print it to stdout.
 const MIXED_MOUNTS_MAIN: &str = r#"use calling.omg as abi;
 use targets/windows_x86_64/filesystem_calling.omg as transfer_abi;
-use {omega}/language/core/filesystem_authority.omg as authority;
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/process_authority.omg as process;
 
 public boundary trait WinFs {
     machine create_file(path: @[u16; 64], access: u32, share: u32, security: u64, disposition: u32, flags: u32, template: u64) -> i64
@@ -518,7 +518,7 @@ fn a_preparing_build_cannot_read_a_product_only_run_directory_grant() {
         .replace('\\', "/");
     let build_stage_1 = format!(
         r#"use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/filesystem_authority.omg as authority;
+use {{omega}}/language/core/authority/filesystem_authority.omg as authority;
 machine build(plan: @mutable BuildPlan) {{
     let allowed: [BoundaryServiceReference; 4] = [
         Build::service::<|authority|::FilesystemContentRead>(plan),
@@ -534,7 +534,7 @@ machine build(plan: @mutable BuildPlan) {{
 "#
     );
     let configure_stage_2 = r#"use main.omg as app;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 use {system}/filesystem.omg as files;
 use {system}/filesystem_host.omg as paths;
 
@@ -651,7 +651,7 @@ fn unconfinable_provider_and_cross_target_filesystem_refuse_before_guest_effects
     // 1. A Windows program that prints "E" to stdout and binds an unconfinable
     //    native DLL function (`kernel32.dll::GetCurrentProcessId`) must be
     //    refused BEFORE any guest effects occur.
-    const UNCONFINABLE_MAIN: &str = r#"use {omega}/language/core/process_authority.omg as process;
+    const UNCONFINABLE_MAIN: &str = r#"use {omega}/language/core/authority/process_authority.omg as process;
 
 public boundary trait Streams {
     machine write(fd: i32, byte: @mutable u8, count: u32) -> i32
@@ -671,7 +671,7 @@ public machine main() reaches |process|::StandardOutput {
 }
 "#;
     const UNCONFINABLE_BUILD: &str = r#"use main.omg as app;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "unconfinable_native" };
@@ -710,8 +710,8 @@ machine build(plan: @mutable BuildPlan) {
 
     // 2. Cross-target filesystem binding (Linux syscall `openat` requested on
     //    this Windows host) must also be refused before any guest effects.
-    const LINUX_FS_MAIN: &str = r#"use {omega}/language/core/filesystem_authority.omg as authority;
-use {omega}/language/core/process_authority.omg as process;
+    const LINUX_FS_MAIN: &str = r#"use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/calling.omg as abi;
 use {system}/families/posix/byte_view_calling.omg as syscall_abi;
 
@@ -739,7 +739,7 @@ public machine main() reaches |process|::StandardOutput + |authority|::Filesyste
 "#;
     const LINUX_FS_BUILD: &str = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "cross_target_fs" };

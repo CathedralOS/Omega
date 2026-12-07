@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 data Main { status: i32; }
 
 machine require_success(status: i32) ensures status == 0 reaches |process_exit|::ProcessExit {

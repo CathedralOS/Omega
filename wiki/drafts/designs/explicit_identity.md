@@ -56,7 +56,7 @@ A comparison-implies-identity law alone does not prove an old identity premise
 implies the new Boolean premise. Abstract types need uniform evidence, not
 facts for one instantiation. Review the rest manually.
 
-Update identity-based algebra laws—including `source/library/core/algebra.omg`
+Update identity-based algebra laws—including `source/library/core/proof/algebra.omg`
 and its satisfiers—to explicit `core::Identity`, plus `core/int.omg`
 integer-pair relations, proof wrappers, literal zero/one laws, and generic
 normalization rules. Law recognizers must check actual identity evidence and

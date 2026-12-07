@@ -1,5 +1,5 @@
-use {omega}/language/core/nat.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/process/process_exit.omg;
 // Verified sorted insertion into a fixed-capacity table.
 //
 // `sorted` is a pure predicate machine over a sixteen-cell array; `seed`

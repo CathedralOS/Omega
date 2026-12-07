@@ -1,5 +1,5 @@
 use chemistry/model/model.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 machine minimum(left: i64 in |numeric_policy|::Wrapping, right: i64 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping {
     transition left < right { true -> left, false -> right }

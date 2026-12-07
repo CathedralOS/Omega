@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 // Complete intended-invalid control: a literal violates the callee contract.
 data Main { }
 machine nonnegative_tolerance(value: i32) -> i32 requires value >= 0 { value }

@@ -2,8 +2,8 @@ use native_record.omg as directory_io;
 use families/windows/filesystem_host.omg as win_fs;
 use filesystem_host.omg as paths;
 use control.omg as control;
-use {omega}/language/core/filesystem_authority.omg as authority;
-use {omega}/language/core/numeric_conversion.omg as numeric;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 use private_handle.omg;
 
 // The handles select deterministic native name streams. The production scan,

@@ -199,7 +199,7 @@ fn an_adapter_observes_returned_values_and_mutated_fields_across_both_engines() 
     };
     let build = format!(
         r#"use main.omg as app;
-{build_imports}use {{omega}}/language/core/external_binding.omg as native;
+{build_imports}use {{omega}}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "observed_value_and_field" }};
@@ -210,7 +210,7 @@ machine build(builder: @mutable BuildPlan) {{
 }}"#
     );
     let product = format!(
-        r#"use {{omega}}/language/core/process_authority.omg;
+        r#"use {{omega}}/language/core/authority/process_authority.omg;
 {calling_imports}
 boundary trait Out{calling_clause} {{
     {write_sig} reaches |process_authority|::StandardOutput;

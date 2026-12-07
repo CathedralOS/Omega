@@ -8,24 +8,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let core = Path::new("../../../../../source/library/core");
     let mut constants = String::new();
     for (name, components) in [
-        ("ACTIVATION", &["activation.omg"][..]),
-        ("EXTENT", &["extent.omg"]),
-        ("FILESYSTEM_AUTHORITY", &["filesystem_authority.omg"]),
-        ("FLOAT_OPERATIONS", &["float_operations.omg"]),
-        ("LAYOUT", &["layout.omg"]),
-        ("NUMERIC_POLICY", &["numeric_policy", "numeric_policy.omg"]),
-        ("PROCESS_AUTHORITY", &["process_authority.omg"]),
-        ("PROCESS_EXIT", &["process_exit.omg"]),
-        ("PROCESS_EXIT_NATIVE", &["process_exit_native.omg"]),
-        ("PROGRAM_IMAGE", &["program_image.omg"]),
-        ("PROGRAM_LAUNCH", &["program_launch.omg"]),
-        ("REPLY", &["reply.omg"]),
+        ("ACTIVATION", &["concurrency", "activation.omg"][..]),
+        ("EXTENT", &["memory", "extent.omg"]),
+        ("FILESYSTEM_AUTHORITY", &["authority", "filesystem_authority.omg"]),
+        ("FLOAT_OPERATIONS", &["float", "float_operations.omg"]),
+        ("LAYOUT", &["memory", "layout.omg"]),
+        ("NUMERIC_POLICY", &["numeric", "numeric_policy.omg"]),
+        ("PROCESS_AUTHORITY", &["authority", "process_authority.omg"]),
+        ("PROCESS_EXIT", &["process", "process_exit.omg"]),
+        ("PROCESS_EXIT_NATIVE", &["process", "process_exit_native.omg"]),
+        ("PROGRAM_IMAGE", &["process", "program_image.omg"]),
+        ("PROGRAM_LAUNCH", &["process", "program_launch.omg"]),
+        ("REPLY", &["concurrency", "reply.omg"]),
         (
             "UEFI_HANDOFF_TERMINATION",
-            &["uefi_handoff_termination.omg"],
+            &["process", "uefi_handoff_termination.omg"],
         ),
-        ("UNSAFE", &["unsafe.omg"]),
-        ("WAIT_WAKE", &["wait_wake.omg"]),
+        ("UNSAFE", &["memory", "unsafe.omg"]),
+        ("WAIT_WAKE", &["concurrency", "wait_wake.omg"]),
     ] {
         let mut path = core.to_path_buf();
         for component in components {

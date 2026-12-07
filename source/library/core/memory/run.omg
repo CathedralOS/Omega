@@ -1,0 +1,277 @@
+use memory/access.omg as access;
+use memory/extent.omg;
+use memory/layout.omg;
+use types/reflect.omg as reflect;
+
+// Contiguous sequence of initialized `T` elements in caller-supplied storage.
+// The descriptor has constant size and tracks live element ownership through
+// `Live<P, T>` rather than per-element occupancy flags. Constructing a `Run`
+// directly or changing `count` does not grant `Live`.
+
+public data Run<P, T> [linear] {
+    storage: |extent|::Extent in |extent|::Extent::Granted;
+    count: u64;
+}
+
+public RunLiveAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(
+            @schema,
+            |layout|::Issuance::Only {
+                routes: [
+                    |reflect|::callable(empty),
+                    |reflect|::callable(Run::initialize_from_profile),
+                    |reflect|::callable(Run::relocate_from_profiles),
+                    |reflect|::callable(split),
+                    |reflect|::callable(merge),
+                    |reflect|::callable(Run::initialize_zeroed_bytes)
+                ]
+            }
+        );
+        |access|::allow_writers(@mutable plan, schema, []);
+        plan
+    }
+}
+
+public domain<P, T> Run<P, T>::Live<P, T>
+access RunLiveAccess;
+
+// Creates an empty `Live` run over a zero-length `Granted & Vacant` extent.
+public machine empty<P, T>(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant)
+    -> Run<P, T> in Live<P, T>
+requires storage.length == 0
+ensures result.count == 0, result.storage.base == storage.base,
+    result.storage.length == storage.length
+{
+    let result: Run<P, T> = Run { storage: storage as = |extent|::Extent::Granted - |extent|::Extent::Vacant, count: 0 };
+    result as +Run::Live<P, T>
+}
+
+// Turns an empty `Live` run back into its `Granted & Vacant` extent without
+// inspecting `T` or freeing memory. The caller remains responsible for
+// returning the extent to its allocator.
+public machine release_empty<P, T>(run: Run<P, T> in Live<P, T>)
+    -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+requires run.count == 0, run.storage.length == 0
+ensures result.base == run.storage.base, result.length == run.storage.length
+{
+    retire_empty::<P, T>(run)
+}
+
+boundary machine retire_empty<P, T>(run: Run<P, T> in Live<P, T>)
+    -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+reaches none
+requires run.count == 0, run.storage.length == 0
+ensures result.base == run.storage.base, result.length == run.storage.length;
+
+// Borrow a live contiguous run under ordinary native Stable RAM placement as an
+// immutable element slice of its populated cell count.
+public boundary machine Run::as_slice<'backing, P, T>(
+    run: @'backing Run<P, T> in Live<P, T>
+) -> @'backing [T]
+reaches none
+ensures result.length == run.count;
+
+// Borrow a live contiguous run under ordinary native Stable RAM placement as an
+// exclusive mutable element slice of its populated cell count.
+public boundary machine Run::as_mut_slice<'backing, P, T>(
+    run: @'backing mutable Run<P, T> in Live<P, T>
+) -> @'backing mutable [T]
+reaches none
+ensures result.length == run.count;
+
+// Adopt a zero-filled `Granted & Vacant` OS page extent as a live byte run
+// covering every byte of `storage`.
+public boundary machine Run::initialize_zeroed_bytes<P>(
+    storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+) -> Run<P, u8> in Live<P, u8>
+reaches none
+ensures
+    result.storage.base == storage.base,
+    result.storage.length == storage.length,
+    result.count == storage.length;
+
+// Retire a live byte run directly into its full `Granted & Vacant` storage
+// extent without element-by-element extraction (`u8` carries no drop state).
+public boundary machine Run::retire_byte_run<P>(
+    run: Run<P, u8> in Live<P, u8>
+) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+reaches none
+ensures
+    result.base == run.storage.base,
+    result.length == run.storage.length;
+
+// Two disjoint `Live` runs returned by `split`, preserving their elements
+// and backing extents.
+public data RunParts<P, T> [linear] {
+    left: Run<P, T> in Live<P, T>;
+    right: Run<P, T> in Live<P, T>;
+}
+
+// Splits a `Live` run at `cut` elements without touching element payloads or
+// calling a storage provider.
+public machine split<P, T>(run: Run<P, T> in Live<P, T>, cut: u64)
+    -> RunParts<P, T>
+reaches none
+
+requires cut <= run.count
+ensures
+    result.left.count == cut,
+    result.right.count == run.count - cut,
+    result.left.storage.base == run.storage.base,
+    result.left.storage.length <= run.storage.length,
+    result.right.storage.length <= run.storage.length,
+    embed(result.left.storage.length) + embed(result.right.storage.length) == embed(run.storage.length),
+    embed(result.left.storage.length) * embed(run.count) == embed(run.storage.length) * embed(cut),
+    cut != 0 || result.left.storage.length == 0,
+    cut != run.count || result.right.storage.length == 0,
+    result.left.storage.length != 0 || result.right.storage.base == run.storage.base,
+    result.right.storage.length == 0 || embed(result.right.storage.base) == embed(run.storage.base) + embed(result.left.storage.length),
+    result.right.storage.length != 0 || result.right.storage.base == run.storage.base;
+
+// Merges two adjacent `Live` runs without touching element payloads. Empty
+// byte ranges keep a representable base even for zero-sized element types,
+// preserving logical element order independently of byte addresses.
+public machine merge<P, T>(left: Run<P, T> in Live<P, T>, right: Run<P, T> in Live<P, T>)
+    -> Run<P, T> in Live<P, T>
+reaches none
+
+requires
+    embed(left.count) + embed(right.count) <= 18446744073709551615,
+    embed(left.storage.length) + embed(right.storage.length) <= 18446744073709551615,
+    left.storage.length == 0 || right.storage.length == 0 || embed(right.storage.base) == embed(left.storage.base) + embed(left.storage.length)
+ensures
+    embed(result.count) == embed(left.count) + embed(right.count),
+    embed(result.storage.length) == embed(left.storage.length) + embed(right.storage.length),
+    left.storage.length == 0 || result.storage.base == left.storage.base,
+    left.storage.length != 0 || result.storage.base == right.storage.base;
+
+// Marks a `Run` as holding exactly one element (`count == 1`), paired with
+// `Live<P, T>` after `initialize_cell`.
+public domain<P, T> Run<P, T>::Singleton<P, T>
+requires self.count == 1;
+
+public machine forget_singleton<P, T>(run: Run<P, T> in Live<P, T> & Singleton<P, T>)
+    -> Run<P, T> in Live<P, T>
+reaches none
+
+ensures result.count == 1, result.count == run.count, result.storage.base == run.storage.base,
+    result.storage.length == run.storage.length
+{
+    run as = Run::Live<P, T> - Run::Singleton<P, T>
+}
+
+public machine initialize_cell<P, T, Role>(
+    storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, value: T
+) -> |layout|::AccessOutcome<
+    Run<P, T> in Live<P, T> & Singleton<P, T>,
+    |layout|::AccessReturn<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>,
+    |layout|::AccessInitializationFailure
+>
+ensures (match result {
+    |layout|::AccessOutcome::Ready { view } -> view.storage.base == storage.base && view.storage.length == storage.length,
+    |layout|::AccessOutcome::Rejected { returned, reason } -> returned.source.base == storage.base && returned.source.length == storage.length,
+})
+{
+    let profile: |layout|::ResourceProfile = |layout|::ResourceProfileSupply::<Role>::profile(
+        @storage as @|extent|::Extent in |extent|::Extent::Granted
+    );
+    Run::initialize_from_profile::<P, T, Role>(storage, value, @profile)
+}
+
+public machine extract_cell<P, T, Role>(run: Run<P, T> in Live<P, T>)
+    -> |layout|::AccessExtraction<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>
+requires run.count == 1
+ensures (match result {
+    |layout|::AccessExtraction::Moved { storage, value } -> storage.base == run.storage.base && storage.length == run.storage.length,
+})
+{
+    let profile: |layout|::ResourceProfile = |layout|::ResourceProfileSupply::<Role>::profile(@run.storage);
+    Run::extract_from_profile::<P, T, Role>(run, @profile)
+}
+
+// Compiler primitives called by `initialize_cell` and `extract_cell` after
+// querying `ResourceProfileSupply<Role>::profile`. Each binds the returned
+// profile to the extent's backing and checks element layout before moving
+// values in or out.
+boundary machine Run::initialize_from_profile<P, T, Role>(
+    storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, value: T, profile: @|layout|::ResourceProfile
+) -> |layout|::AccessOutcome<
+    Run<P, T> in Live<P, T> & Singleton<P, T>,
+    |layout|::AccessReturn<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>,
+    |layout|::AccessInitializationFailure
+>
+reaches none
+ensures (match result {
+    |layout|::AccessOutcome::Ready { view } -> view.storage.base == storage.base && view.storage.length == storage.length,
+    |layout|::AccessOutcome::Rejected { returned, reason } -> returned.source.base == storage.base && returned.source.length == storage.length,
+});
+
+boundary machine Run::extract_from_profile<P, T, Role>(
+    run: Run<P, T> in Live<P, T>, profile: @|layout|::ResourceProfile
+) -> |layout|::AccessExtraction<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>
+reaches none
+requires run.count == 1
+ensures (match result {
+    |layout|::AccessExtraction::Moved { storage, value } -> storage.base == run.storage.base && storage.length == run.storage.length,
+});
+
+// Result of relocating a `Live` run into a new extent: pairs the moved run
+// (with the same element count) with the old now-vacant extent. Does not
+// allocate or free memory.
+public data RunRelocation<P, T> {
+    run: Run<P, T> in Live<P, T>;
+    vacated: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant;
+}
+
+public machine relocate<P, T, SourceRole, DestinationRole>(
+    run: Run<P, T> in Live<P, T>, destination: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+) -> |layout|::AccessOutcome<
+    RunRelocation<P, T>,
+    |layout|::AccessReturn<Run<P, T> in Live<P, T>, |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant>,
+    |layout|::AccessInitializationFailure
+>
+ensures (match result {
+    |layout|::AccessOutcome::Ready { view } ->
+        view.run.count == run.count &&
+        view.run.storage.base == destination.base && view.run.storage.length == destination.length &&
+        view.vacated.base == run.storage.base && view.vacated.length == run.storage.length,
+    |layout|::AccessOutcome::Rejected { returned, reason } ->
+        returned.source.count == run.count &&
+        returned.source.storage.base == run.storage.base && returned.source.storage.length == run.storage.length &&
+        returned.custody.base == destination.base && returned.custody.length == destination.length,
+})
+{
+    let source_profile: |layout|::ResourceProfile = |layout|::ResourceProfileSupply::<SourceRole>::profile(@run.storage);
+    let destination_profile: |layout|::ResourceProfile = |layout|::ResourceProfileSupply::<DestinationRole>::profile(
+        @destination as @|extent|::Extent in |extent|::Extent::Granted
+    );
+    Run::relocate_from_profiles::<P, T, SourceRole, DestinationRole>(
+        run, destination, @source_profile, @destination_profile
+    )
+}
+
+// Compiler primitive called by `relocate` after querying both source and
+// destination resource profiles. Returns both inputs unchanged on failure,
+// or moves the live elements into `destination` and marks the old extent
+// `Vacant`.
+boundary machine Run::relocate_from_profiles<P, T, SourceRole, DestinationRole>(
+    run: Run<P, T> in Live<P, T>, destination: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
+    source_profile: @|layout|::ResourceProfile, destination_profile: @|layout|::ResourceProfile
+) -> |layout|::AccessOutcome<
+    RunRelocation<P, T>,
+    |layout|::AccessReturn<Run<P, T> in Live<P, T>, |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant>,
+    |layout|::AccessInitializationFailure
+>
+reaches none
+ensures (match result {
+    |layout|::AccessOutcome::Ready { view } ->
+        view.run.count == run.count &&
+        view.run.storage.base == destination.base && view.run.storage.length == destination.length &&
+        view.vacated.base == run.storage.base && view.vacated.length == run.storage.length,
+    |layout|::AccessOutcome::Rejected { returned, reason } ->
+        returned.source.count == run.count &&
+        returned.source.storage.base == run.storage.base && returned.source.storage.length == run.storage.length &&
+        returned.custody.base == destination.base && returned.custody.length == destination.length,
+});

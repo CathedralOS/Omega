@@ -1,5 +1,5 @@
-use {omega}/language/core/relation.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/relation.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Key [copy] { value: i32; }
 data Tagged<T [copy]> [copy] { key: Key; payload: T; }

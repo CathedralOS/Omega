@@ -5,8 +5,8 @@
 // `euclid_at` states Euclid's step, gcd(a, b) = gcd(b, mod(a, b)) for a
 // positive `b`, and proves it by citing core's `gcd_step`. The negative
 // twin drops that citation.
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/nat.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
 
 // zero divisor: gcd(5, 0) = 5.
 machine gcd_5_0() -> |nat|::Nat

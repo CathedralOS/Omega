@@ -1,5 +1,5 @@
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // vending_machine: a coin-and-change vending flow written in the VALUE-CALL
 // style the compiler now supports end to end (all shapes below are also
 // pinned by discriminating canaries; this sample keeps them exercised as

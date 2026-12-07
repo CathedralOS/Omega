@@ -2,7 +2,7 @@
 
 use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/process_exit.omg as process;
+use {omega}/language/core/process/process_exit.omg as process;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "peano_right_distributivity" };

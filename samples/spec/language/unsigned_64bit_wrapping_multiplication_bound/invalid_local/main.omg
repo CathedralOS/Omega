@@ -1,7 +1,7 @@
 // Fact: 64-bit unsigned wrapping multiplication lhs *% rhs with bounded interval 50u64 <= prod <= 200u64 establishes 50u64 <= prod <= 200u64 across all nine places so exact subtractions 200u64 - prod and prod - 50u64 are safe.
 // Place: local (invalid twin).
 
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine compute_prod(lhs: u64, rhs: u64) -> u64
 requires lhs >= 10u64 && lhs <= 21u64
     && rhs >= 5u64 && rhs <= 10u64

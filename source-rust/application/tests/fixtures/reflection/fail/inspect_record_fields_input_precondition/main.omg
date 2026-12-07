@@ -4,7 +4,7 @@
 // two fields), but a callback must satisfy the binder as published, not only
 // the calls one record happens to need. The run twin
 // `run/reflection/inspect_record_fields` differs only in this precondition.
-use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/types/reflect.omg;
 data Reading { value: u64; flag: bool; }
 data Notes { last: u64; first_seen: bool; }
 machine note<Kind>(notes: @mutable Notes, field: @|reflect|::FieldInfo)

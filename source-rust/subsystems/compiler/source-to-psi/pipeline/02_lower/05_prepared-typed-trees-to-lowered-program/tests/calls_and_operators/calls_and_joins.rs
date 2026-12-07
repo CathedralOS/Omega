@@ -200,9 +200,9 @@ fn a_discard_drops_one_call_result_and_cannot_drop_a_linear_one() {
 /// The other case still owns a linear ticket on every normal return.
 #[test]
 fn returning_a_borrowed_field_disposes_only_the_matched_payload() {
-    const NEVER: &str = include_str!("../../../../../../../../../source/library/core/never.omg");
+    const NEVER: &str = include_str!("../../../../../../../../../source/library/core/types/never.omg");
     let source = r#"
-        use {omega}/language/core/never.omg;
+        use {omega}/language/core/types/never.omg;
         data Ticket [linear] { marker: u8; }
         data Outcome<'value, 'back> {
             case Returned(value: @'value u8, retained: @'back mutable [u8]);

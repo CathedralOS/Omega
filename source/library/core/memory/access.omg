@@ -1,0 +1,296 @@
+// Static helpers for building `AccessPlan` values and opening checked views
+// over memory and extents (machines.md, "Static declarations and explicit
+// state"). All inputs are passed as explicit parameters.
+
+use memory/extent.omg;
+use memory/layout.omg;
+use types/reflect.omg;
+
+// Creates an `AccessPlan` for `schema` with the given `issuance` rule and no
+// field overrides, caller restrictions, or boundary reaches yet.
+public machine new_plan<'text>(
+    schema: @|reflect|::TypeSchema<'text>, issuance: |layout|::Issuance<'text>
+) -> |layout|::AccessPlan<'text>
+reaches none
+
+ensures result.field_count == 0, result.reader_count == 0,
+    result.writer_count == 0, result.reach.service_count == 0
+{
+    let fields: [|layout|::AccessFieldEntry; 32];
+    let readers: [|layout|::AccessCallerRule; 32];
+    let writers: [|layout|::AccessCallerRule; 32];
+    let reach: |layout|::BoundaryReach;
+    |layout|::AccessPlan {
+        schema: |reflect|::TypeSchema { storage: schema.storage },
+        issuance: issuance,
+        fields: fields, field_count: 0,
+        readers: readers, reader_count: 0,
+        writers: writers, writer_count: 0,
+        reach: reach
+    }
+}
+
+// Appends a reader restriction for `region`. An empty `callers` list denies
+// reads on that region; omitting a rule adds no restriction. Multiple rules on
+// overlapping regions are all kept and intersected during validation.
+public machine allow_readers<'text>(
+    plan: @mutable |layout|::AccessPlan<'text>,
+    region: |layout|::AccessRegion<'text>,
+    callers: [|reflect|::CallableInfo<'text>]
+)
+reaches none
+
+requires plan.reader_count < 32
+ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1
+{
+    let index: u64 = plan.reader_count;
+    plan.readers[index] = |layout|::AccessCallerRule { region: region, callers: callers };
+    plan.reader_count = index + 1;
+}
+
+public machine allow_readers<'text>(
+    plan: @mutable |layout|::AccessPlan<'text>,
+    schema: |reflect|::TypeSchema<'text>,
+    callers: [|reflect|::CallableInfo<'text>]
+)
+reaches none
+
+requires plan.reader_count < 32
+ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1
+{
+    allow_readers(plan, |layout|::AccessRegion::Subject { schema: schema }, callers);
+}
+
+public machine allow_readers<'text>(
+    plan: @mutable |layout|::AccessPlan<'text>,
+    field: |reflect|::FieldInfo<'text>,
+    callers: [|reflect|::CallableInfo<'text>]
+)
+reaches none
+
+requires plan.reader_count < 32
+ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1
+{
+    allow_readers(plan, |layout|::AccessRegion::Field { field: field }, callers);
+}
+
+public machine allow_readers<'text>(
+    plan: @mutable |layout|::AccessPlan<'text>,
+    fields: |reflect|::FieldCollection<'text>,
+    callers: [|reflect|::CallableInfo<'text>]
+)
+reaches none
+
+requires plan.reader_count < 32
+ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1
+{
+    allow_readers(plan, |layout|::AccessRegion::Fields { fields: fields }, callers);
+}
+
+public machine allow_readers<'text>(
+    plan: @mutable |layout|::AccessPlan<'text>,
+    fields: [|reflect|::FieldInfo<'text>],
+    callers: [|reflect|::CallableInfo<'text>]
+)
+reaches none
+
+requires plan.reader_count < 32
+ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1
+{
+    allow_readers(plan, |layout|::AccessRegion::FieldList { fields: fields }, callers);
+}
+
+public machine allow_writers<'text>(
+    plan: @mutable |layout|::AccessPlan<'text>,
+    region: |layout|::AccessRegion<'text>,
+    callers: [|reflect|::CallableInfo<'text>]
+)
+reaches none
+
+requires plan.writer_count < 32
+ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1
+{
+    let index: u64 = plan.writer_count;
+    plan.writers[index] = |layout|::AccessCallerRule { region: region, callers: callers };
+    plan.writer_count = index + 1;
+}
+
+public machine allow_writers<'text>(
+    plan: @mutable |layout|::AccessPlan<'text>,
+    schema: |reflect|::TypeSchema<'text>,
+    callers: [|reflect|::CallableInfo<'text>]
+)
+reaches none
+
+requires plan.writer_count < 32
+ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1
+{
+    allow_writers(plan, |layout|::AccessRegion::Subject { schema: schema }, callers);
+}
+
+public machine allow_writers<'text>(
+    plan: @mutable |layout|::AccessPlan<'text>,
+    field: |reflect|::FieldInfo<'text>,
+    callers: [|reflect|::CallableInfo<'text>]
+)
+reaches none
+
+requires plan.writer_count < 32
+ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1
+{
+    allow_writers(plan, |layout|::AccessRegion::Field { field: field }, callers);
+}
+
+public machine allow_writers<'text>(
+    plan: @mutable |layout|::AccessPlan<'text>,
+    fields: |reflect|::FieldCollection<'text>,
+    callers: [|reflect|::CallableInfo<'text>]
+)
+reaches none
+
+requires plan.writer_count < 32
+ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1
+{
+    allow_writers(plan, |layout|::AccessRegion::Fields { fields: fields }, callers);
+}
+
+public machine allow_writers<'text>(
+    plan: @mutable |layout|::AccessPlan<'text>,
+    fields: [|reflect|::FieldInfo<'text>],
+    callers: [|reflect|::CallableInfo<'text>]
+)
+reaches none
+
+requires plan.writer_count < 32
+ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1
+{
+    allow_writers(plan, |layout|::AccessRegion::FieldList { fields: fields }, callers);
+}
+
+// Appends a field access requirement for `field`. Repeated entries for the
+// same field are all preserved and must all be satisfied during validation.
+public machine observe<'text>(plan: @mutable |layout|::AccessPlan<'text>, field: |reflect|::FieldInfo<'text>, access: |layout|::FieldAccess)
+reaches none
+
+requires plan.field_count < 32
+ensures embed(plan.field_count) == embed(old(plan.field_count)) + 1
+{
+    let index: u64 = plan.field_count;
+    plan.fields[index] = |layout|::AccessFieldEntry { field: field, access: access };
+    plan.field_count = index + 1;
+}
+
+public machine with_reach(plan: |layout|::AccessPlan, reach: |layout|::BoundaryReach) -> |layout|::AccessPlan
+reaches none
+
+{
+    mutable updated: |layout|::AccessPlan = plan;
+    updated.reach = reach;
+    updated
+}
+
+// Opens a shared or mutable access view of type `View` over `source`. The
+// compiler checks that `View`'s access policy, layout, backing, and borrow
+// lifetime match `source`; passing a different `View` checks compatibility
+// rather than coercing bytes.
+public boundary machine view<Source, View>(source: @Source) -> @View
+reaches none;
+public boundary machine view_mut<Source, View>(source: @mutable Source) -> @mutable View
+reaches none;
+
+// Opens a mutable access view over a `Resident<P, Source>` extent while
+// keeping its `Resident` state intact after the borrow ends.
+public boundary machine view_resident_mut<P, Source, View>(
+    storage: @mutable |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, Source>
+) -> @mutable View reaches none;
+
+// Queries `ResourceProfileSupply<Role>::profile` and opens a shared `View`
+// over external content in `storage` without claiming `Resident` or `Vacant`.
+// The returned borrow is tied to `storage`'s lifetime `'storage`.
+public machine view_extent<'storage, View, Role>(
+    storage: @'storage |extent|::Extent in |extent|::Extent::Granted
+) -> |layout|::AccessOutcome<
+    @'storage View, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure
+>
+{
+    let profile: |layout|::ResourceProfile = |layout|::ResourceProfileSupply::<Role>::profile(storage);
+    view_from_profile::<View, Role>(storage, @profile)
+}
+
+boundary machine view_from_profile<'storage, View, Role>(
+    storage: @'storage |extent|::Extent in |extent|::Extent::Granted,
+    profile: @|layout|::ResourceProfile
+) -> |layout|::AccessOutcome<
+    @'storage View, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure
+>
+reaches none;
+
+// Mutable counterpart to `view_extent`: queries the same resource profile and
+// returns an exclusive `@'storage mutable View` permitting profile-allowed
+// writes.
+public machine view_extent_mut<'storage, View, Role>(
+    storage: @'storage mutable |extent|::Extent in |extent|::Extent::Granted
+) -> |layout|::AccessOutcome<
+    @'storage mutable View, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure
+>
+{
+    let profile: |layout|::ResourceProfile = |layout|::ResourceProfileSupply::<Role>::profile(storage);
+    view_mut_from_profile::<View, Role>(storage, @profile)
+}
+
+boundary machine view_mut_from_profile<'storage, View, Role>(
+    storage: @'storage mutable |extent|::Extent in |extent|::Extent::Granted,
+    profile: @|layout|::ResourceProfile
+) -> |layout|::AccessOutcome<
+    @'storage mutable View, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure
+>
+reaches none;
+
+// Internal compiler primitives that bind a completed `ResourceProfile` query
+// to `storage` before writing a new `Resident<P, T>` value or extracting an
+// existing one.
+boundary machine initialize_from_profile<P, T, Storage, Role>(
+    storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
+    value: T,
+    profile: @|layout|::ResourceProfile
+) -> |layout|::AccessOutcome<
+    |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, T>,
+    |layout|::AccessReturn<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>,
+    |layout|::AccessInitializationFailure
+>
+reaches none;
+
+boundary machine extract_resident<P, T, Storage, Role>(
+    storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, T>,
+    profile: @|layout|::ResourceProfile
+) -> |layout|::AccessExtraction<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>
+reaches none;
+
+// Initializes `value` into a `Granted & Vacant` extent via `AccessLifecycle`.
+// Returns the range as `Resident<P, T>` after writing all fields, or returns
+// both `storage` and `value` unchanged on `Rejected`.
+public machine initialize_owned<P, T>(
+    storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
+    value: T
+) -> |layout|::AccessOutcome<
+    |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, T>,
+    |layout|::AccessReturn<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>,
+    |layout|::AccessInitializationFailure
+>
+{
+    |layout|::AccessLifecycle::<P, T>::initialize(storage, value)
+}
+
+// Moves the owned `T` out of a `Resident<P, T>` extent and returns both the
+// extracted value and the original extent marked `Vacant`. Disallowed while
+// borrows or partial moves are active.
+public machine move_out_owned<P, T>(
+    storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, T>
+)
+    -> |layout|::AccessReturn<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>
+{
+    transition |layout|::AccessLifecycle::<P, T>::move_out(storage) {
+        |layout|::AccessExtraction::Moved { storage as vacant, value } ->
+            |layout|::AccessReturn { source: vacant, custody: value }
+    }
+}

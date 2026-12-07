@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 use control.omg;
 use {omega}/build/dependency.omg;
 

@@ -1,6 +1,6 @@
 // Fact: A supplied static callable retains its exact applied type requirements through mutable values and calls without runtime operands.
 // Expected exit: 0
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine increment32(value: @mutable u32) { $value = (($value as u32 + |numeric_policy|::Wrapping) + (1u32 as u32 + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping; }
 machine increment64(value: @mutable u64) { $value = (($value as u64 + |numeric_policy|::Wrapping) + (1u64 as u64 + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping; }
 machine increment<Kind>(value: @mutable Kind)

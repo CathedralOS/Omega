@@ -27,14 +27,14 @@ mod program;
 use program::Program;
 use source_compiler::representations::source_state::expression::{ExpressionNode, MemberSelection};
 
-const CONVERSION: &str = include_str!("../../../../../../../../../source/library/core/conversion.omg");
-const FOUNDATION: &str = include_str!("../../../../../../../../../source/library/core/foundation.omg");
+const CONVERSION: &str = include_str!("../../../../../../../../../source/library/core/types/conversion.omg");
+const FOUNDATION: &str = include_str!("../../../../../../../../../source/library/core/proof/foundation.omg");
 const REPRESENTATION: &str =
-    include_str!("../../../../../../../../../source/library/core/representation.omg");
+    include_str!("../../../../../../../../../source/library/core/memory/representation.omg");
 
 const FORWARDED: &str = r#"
-use {omega}/language/core/conversion.omg;
-use {omega}/language/core/representation.omg;
+use {omega}/language/core/types/conversion.omg;
+use {omega}/language/core/memory/representation.omg;
 
 data Pair [copy] { first: u8; last: u8; }
 data NoResources [copy] { }
@@ -61,8 +61,8 @@ machine main() { }
 "#;
 
 const DECODED: &str = r#"
-use {omega}/language/core/conversion.omg;
-use {omega}/language/core/representation.omg;
+use {omega}/language/core/types/conversion.omg;
+use {omega}/language/core/memory/representation.omg;
 
 data Pair [copy] { first: u8; last: u8; }
 data NoResources [copy] { }
@@ -89,8 +89,8 @@ machine main() { }
 "#;
 
 const FORWARDED_IDENTITY: &str = r#"
-use {omega}/language/core/conversion.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/types/conversion.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Failure [copy] { case Bad; }
 trait Pure<Source, Destination, Error> = |conversion|::TryFrom<Source, Destination, Error> {

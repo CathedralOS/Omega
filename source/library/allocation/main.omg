@@ -1,4 +1,4 @@
-use {omega}/language/core/extent.omg as range;
+use {omega}/language/core/memory/extent.omg as range;
 
 // Both strategies receive backing granted by its owner and free of live values.
 // Splitting or rejoining that backing must conserve each qualification.

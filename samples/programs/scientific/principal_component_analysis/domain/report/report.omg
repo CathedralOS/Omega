@@ -1,9 +1,9 @@
 use domain/model/model.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Scientific output retains twelve significant decimal places at every scale.
 public machine number(value: f64)
 invokes |console|::Console reaches |process_authority|::StandardOutput terminates? {

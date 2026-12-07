@@ -122,7 +122,7 @@ general historical quantification. `separate(a, b, ...)` is proof-only partial
 n-ary algebra composition that generates compatibility and separation
 obligations. Both are compiler-owned call-shaped operations that are erased
 rather than executed or overridden by packages. With
-`use {omega}/language/core/foundation.omg as proof;`, an extent's `Granted`
+`use {omega}/language/core/proof/foundation.omg as proof;`, an extent's `Granted`
 projection to `IntervalSet<Nat>` can appear in a conservation clause:
 
 ```omega

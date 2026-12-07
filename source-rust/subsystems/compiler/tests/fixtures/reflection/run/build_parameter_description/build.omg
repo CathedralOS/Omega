@@ -1,8 +1,8 @@
 use main.omg as app;
 use {api}/main.omg as api;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/reflect/reflect.omg;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/types/reflect.omg;
+use {omega}/language/core/process/external_binding.omg as native;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "build_parameter_description" };
     mutable description: DependencyDescription = |dependency|::from_source(Source::Path { location: "library" });

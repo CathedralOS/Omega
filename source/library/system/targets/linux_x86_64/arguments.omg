@@ -2,7 +2,7 @@ use arguments.omg;
 use families/linux/argument_reader.omg as reader;
 use calling.omg as abi;
 use families/posix/byte_view_calling.omg as byte_views;
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/authority/process_authority.omg as process;
 
 // Linux x86-64 command-line provider over `/proc/self/cmdline` via direct
 // syscalls (`openat` = 257, `read` = 0, `close` = 3). Zero `Unsafe`: every

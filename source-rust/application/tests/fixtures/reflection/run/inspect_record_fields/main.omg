@@ -7,7 +7,7 @@
 // published callback binder is still met. The fail twin
 // `fail/reflection/inspect_record_fields_input_precondition` differs only in
 // a precondition on `note`'s inputs.
-use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/types/reflect.omg;
 data Reading { value: u64; flag: bool; }
 data Notes { last: u64; first_seen: bool; }
 machine note<Kind>(notes: @mutable Notes, field: @|reflect|::FieldInfo)

@@ -13,10 +13,10 @@ mod program;
 
 use program::Program;
 
-const FOUNDATION: &str = include_str!("../../../../../../../../../source/library/core/foundation.omg");
+const FOUNDATION: &str = include_str!("../../../../../../../../../source/library/core/proof/foundation.omg");
 
 const MODEL: &str = r#"
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 data Pair [copy] { first: u8; last: u8; }
 trait Model<Value, Frame> {
     machine represents<'view, 'value>(frame: @'view Frame, value: @'value Value) -> bool

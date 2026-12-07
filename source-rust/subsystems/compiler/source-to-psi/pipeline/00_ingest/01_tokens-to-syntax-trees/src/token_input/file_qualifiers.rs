@@ -347,7 +347,7 @@ impl<'source> FileQualifiers<'source> {
                         .identifier_path_members(*components)
                         .iter()
                         .map(|part| part.as_str(trees))
-                        .eq(["language", "core", "reflect", "reflect"]) =>
+                        .eq(["language", "core", "types", "reflect"]) =>
                 {
                     description_apis.insert(alias.as_str(trees));
                 }

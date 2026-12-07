@@ -237,7 +237,7 @@ fn two_variable_policy_arithmetic_through_requalification_reaches_its_verdict() 
     let program = |policy: &str, op: &str, lhs_hi: u64, rhs_lo: u64, rhs_hi: u64, max: u64| {
         format!(
             r#"
-use {{omega}}/language/core/numeric_policy/numeric_policy.omg;
+use {{omega}}/language/core/numeric/numeric_policy.omg;
 
 machine compute(lhs: u64, rhs: u64) -> u64
 requires lhs >= 80u64 && lhs <= {lhs_hi}u64 && rhs >= {rhs_lo}u64 && rhs <= {rhs_hi}u64

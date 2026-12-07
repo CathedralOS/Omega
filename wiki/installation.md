@@ -123,7 +123,7 @@ source commit printed by `omega --version`.
 ```omega
 use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/process_exit.omg as process;
+use {omega}/language/core/process/process_exit.omg as process;
 
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "first_program" };
@@ -147,7 +147,7 @@ machine build(plan: @mutable BuildPlan) {
 `main.omg`
 
 ```omega
-use {omega}/language/core/process_exit.omg as process;
+use {omega}/language/core/process/process_exit.omg as process;
 
 public machine start()
 reaches |process|::ProcessExit

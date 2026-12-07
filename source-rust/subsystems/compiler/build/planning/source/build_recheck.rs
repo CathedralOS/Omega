@@ -547,8 +547,8 @@ mod tests {
         let entry = root.join("build.omg");
         std::fs::write(
             &entry,
-            r#"use {omega}/language/core/float_format.omg as formats;
-use {omega}/language/core/units.omg;
+            r#"use {omega}/language/core/float/float_format.omg as formats;
+use {omega}/language/core/math/units.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "dep_pkg" };
     let _f: |formats|::FloatFormat = |formats|::FloatFormat::BINARY32;

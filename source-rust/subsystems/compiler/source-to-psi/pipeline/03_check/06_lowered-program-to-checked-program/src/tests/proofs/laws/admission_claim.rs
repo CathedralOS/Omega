@@ -10,16 +10,16 @@ use crate::RouteVerdict;
 
 const NAT: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../../../../../source/library/core/nat.omg"
+    "/../../../../../../../source/library/core/math/nat.omg"
 ));
 
 const ALGEBRA: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../../../../../source/library/core/algebra.omg"
+    "/../../../../../../../source/library/core/proof/algebra.omg"
 ));
 
-const PROGRAM: &str = "use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/nat.omg;
+const PROGRAM: &str = "use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
 boundary machine mul_zero_claim(a: |nat|::Nat, b: |nat|::Nat) -> |nat|::Nat
 reaches none
 ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(a, b), |nat|::Nat::Zero);

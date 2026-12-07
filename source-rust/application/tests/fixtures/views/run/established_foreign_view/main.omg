@@ -1,4 +1,4 @@
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/calling.omg;
 use {system}/families/posix/byte_view_calling.omg as posix_byte_view_calling;
 boundary trait Output: |calling|::Calling<|posix_byte_view_calling|::LinuxX86ByteViewCalling> {

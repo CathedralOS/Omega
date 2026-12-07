@@ -6,7 +6,7 @@ use families/windows/filesystem/raw/directory_entry.omg as directory_entry;
 use families/windows/filesystem/raw/directory_native.omg as directory_io;
 use families/windows/filesystem/raw/native.omg as win_io;
 use families/windows/filesystem/raw/private_handles.omg as private_handle;
-use {omega}/language/core/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 // Depth-first deletion retains opened directory objects in invocation-owned
 // storage. A native name opens relative to its retained parent; only actual

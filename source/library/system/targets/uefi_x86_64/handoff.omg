@@ -1,5 +1,5 @@
-use {omega}/language/core/never.omg;
-use {omega}/language/core/uefi_handoff_termination.omg as handoff_termination;
+use {omega}/language/core/types/never.omg;
+use {omega}/language/core/process/uefi_handoff_termination.omg as handoff_termination;
 use calling.omg as abi;
 use targets/uefi_x86_64/calling.omg as uefi_calling;
 use targets/uefi_x86_64/tables.omg as tables;

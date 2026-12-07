@@ -1,6 +1,6 @@
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/nat.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // An axiom about an unproven shape, cited by a lemma: the citation delivers
 // the accepted fact into the lemma's hypothesis base.
 boundary machine mul_comm_axiom(a: |nat|::Nat, b: |nat|::Nat) -> |nat|::Nat

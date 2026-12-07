@@ -96,7 +96,7 @@ fn assert_source_silent_return(source: &str) {
 #[test]
 fn a_named_exact_shift_checks_its_declared_count_before_removing_the_policy() {
     const SOURCE: &str = r"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine value() -> u8 {
     |numeric_policy|::Wrapping::shl_plain_left_wrapping::<u8, u8>(
         4u8, 1u8 as + |numeric_policy|::Wrapping)
@@ -126,7 +126,7 @@ machine main() crashes? Trap {
 #[test]
 fn a_record_invariant_uses_the_arithmetic_policy_of_its_fields() {
     const SOURCE: &str = r"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Pair [copy] requires embed(left + right) == 0 {
     left: u8 in |numeric_policy|::Wrapping;
     right: u8 in |numeric_policy|::Wrapping;
@@ -154,7 +154,7 @@ machine main() {
 fn imported_core_policy_domains_run_arithmetic_and_comparisons_on_psi_and_native() {
     assert_source_silent_return(
         r"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 machine main() crashes? Trap {
     let wa: u8 in |numeric_policy|::Wrapping = 250u8 as + |numeric_policy|::Wrapping;
@@ -233,7 +233,7 @@ machine main() crashes? Trap {
 fn imported_core_policy_domain_and_same_named_local_domain_select_their_own_operators() {
     assert_source_silent_return(
         r"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 domain u32::Wrapping;
 
@@ -265,7 +265,7 @@ machine main() crashes? Trap {
     // Mixing the imported core domain with a same-named local domain has no declared `+`.
     let (out, report) = invoke_source(
         r"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 domain u32::Wrapping;
 
@@ -288,7 +288,7 @@ machine mixed(
     // A same-named local domain with no `+` declaration is refused instead of falling back to core.
     let (out, report) = invoke_source(
         r"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 domain u32::Saturating;
 
@@ -307,7 +307,7 @@ fn invalid_imported_core_policy_uses_are_refused() {
     // Mixing two distinct imported core policies has no declared `+`.
     let (out, report) = invoke_source(
         r"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 machine mixed(
     left: u32 in |numeric_policy|::Wrapping,
@@ -328,7 +328,7 @@ machine mixed(
         ("u", "an ineligible carrier application is rejected"),
     ] {
         let source = format!(
-            "use {{omega}}/language/core/numeric_policy/numeric_policy.omg;\n\
+            "use {{omega}}/language/core/numeric/numeric_policy.omg;\n\
              machine bad(value: {carrier} in |numeric_policy|::Wrapping) -> {carrier} in |numeric_policy|::Wrapping {{ value }}\n"
         );
         let (out, report) = invoke_source(&source, &["--check"]);
@@ -339,7 +339,7 @@ machine mixed(
     // Imported Wrapping and Saturating division still enforce a nonzero divisor.
     for domain in ["Wrapping", "Saturating"] {
         let source = format!(
-            "use {{omega}}/language/core/numeric_policy/numeric_policy.omg;\n\
+            "use {{omega}}/language/core/numeric/numeric_policy.omg;\n\
              machine divide_by_zero(value: u32 in |numeric_policy|::{domain}) -> u32 in |numeric_policy|::{domain} {{\n\
                  value / 0u32\n\
              }}\n"
@@ -370,7 +370,7 @@ fn bare_policy_names_without_declaration_are_refused() {
         // Even when numeric_policy is imported, a bare policy spelling without
         // its file qualifier (`|numeric_policy|::...`) has no declaration in scope.
         let imported_but_bare = format!(
-            "use {{omega}}/language/core/numeric_policy/numeric_policy.omg;\n\
+            "use {{omega}}/language/core/numeric/numeric_policy.omg;\n\
              machine bad(value: u32 in {domain}) -> u32 in {domain} {{ value }}\n"
         );
         let (out, report) = invoke_source(&imported_but_bare, &["--check"]);
@@ -385,7 +385,7 @@ fn bare_policy_names_without_declaration_are_refused() {
 fn arbitrary_width_core_policy_operations_agree_on_psi_and_native_and_refuse_zero_divisors() {
     assert_source_silent_return(
         r"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 machine main() crashes? Trap {
     let wu_a: u13 in |numeric_policy|::Wrapping = 8190u13 as + |numeric_policy|::Wrapping;
@@ -441,7 +441,7 @@ machine main() crashes? Trap {
     // Negative twin: generic Wrapping and Saturating division still refuse a zero divisor on i13.
     for domain in ["Wrapping", "Saturating"] {
         let source = format!(
-            "use {{omega}}/language/core/numeric_policy/numeric_policy.omg;\n\
+            "use {{omega}}/language/core/numeric/numeric_policy.omg;\n\
              machine divide_by_zero_i13(value: i13 in |numeric_policy|::{domain}) -> i13 in |numeric_policy|::{domain} {{\n\
                  value / 0i13\n\
              }}\n"

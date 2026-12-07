@@ -1,5 +1,5 @@
 // Expected exit: 0
-use {omega}/language/core/layout.omg;
+use {omega}/language/core/memory/layout.omg;
 data Payload [copy] { first: u64; value: u64; }
 Policy<const Marker: u64> satisfies |layout|::FixedLayout<Payload> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {

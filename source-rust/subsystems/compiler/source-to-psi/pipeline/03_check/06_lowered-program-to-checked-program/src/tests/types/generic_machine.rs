@@ -45,7 +45,7 @@ fn proofs(source: &str) -> String {
     let start = source.find("data Peano").expect("the fixture's data");
     let end = source.find("data Main").expect("the fixture's entry state");
     format!(
-        "use {{omega}}/language/core/foundation.omg as proof;\n{}",
+        "use {{omega}}/language/core/proof/foundation.omg as proof;\n{}",
         &source[start..end]
     )
 }
@@ -382,11 +382,11 @@ fn a_generic_machine_calls_itself_at_other_machines() {
 fn gcd_then(claimed: &str, cite_bound: bool) -> Vec<RouteVerdict> {
     let nat = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../../source/library/core/nat.omg"
+        "/../../../../../../../source/library/core/math/nat.omg"
     ));
     let first = nat.find("public data Nat {").expect("the data declaration");
     let nat = format!(
-        "use {{omega}}/language/core/algebra.omg;\nuse {{omega}}/language/core/foundation.omg as proof;\n{}
+        "use {{omega}}/language/core/proof/algebra.omg;\nuse {{omega}}/language/core/proof/foundation.omg as proof;\n{}
 data NatTotalStep = machine(a: Nat) -> Nat;
 machine gcd_then<const Step: NatTotalStep>(a: Nat, b: Nat) -> Nat
 terminates by b

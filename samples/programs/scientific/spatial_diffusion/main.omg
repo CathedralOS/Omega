@@ -1,11 +1,11 @@
 use domain/grid/grid.omg;
 use domain/solver/solver.omg;
 use platform/decimal/decimal.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Expected exit: 0 with input.txt (one byte 0). Empty stdin exits 64.
 // Expected output contains: CONVERGED
 // A transition dispatch covers its subject. The converged residual takes the

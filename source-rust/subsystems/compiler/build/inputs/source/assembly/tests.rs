@@ -16,7 +16,7 @@ fn collection_catalog_keeps_its_build_product_and_query_source_cohorts() {
         .canonicalize()
         .expect("the existing scalar fixture's exact source path");
     let core = crate::source::source_imports::bundled_core_root().unwrap();
-    let indexing = core.join("indexing/indexing.omg");
+    let indexing = core.join("collections/indexing.omg");
     let collection_source = |parsed: &source_compiler::ParsedStageSources, scope| {
         let files = parsed
             .files
@@ -33,7 +33,7 @@ fn collection_catalog_keeps_its_build_product_and_query_source_cohorts() {
             file.source.as_ref(),
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../../../source/library/core/indexing/indexing.omg"
+                "/../../../../../source/library/core/collections/indexing.omg"
             ))
         );
         file.source_id

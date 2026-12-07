@@ -39,8 +39,8 @@ machine main() {}
         .unwrap();
         let root = scratch.path().join("build.omg");
         let build = r#"use main.omg as app;
-use {omega}/language/core/external_binding.omg as native;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/process/external_binding.omg as native;
+use {omega}/language/core/types/reflect.omg as reflect;
 machine build<'selection>(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "firmware" };
     let binding: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
@@ -104,8 +104,8 @@ fn uefi_boot_services_and_console_output_carry_checked_function_fields_through_s
     std::fs::write(
         &console_build,
         r#"use main.omg as app;
-use {omega}/language/core/external_binding.omg as native;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/process/external_binding.omg as native;
+use {omega}/language/core/types/reflect.omg as reflect;
 machine build<'selection>(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "uefi_console" };
     let binding: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
@@ -192,8 +192,8 @@ public boundary trait TextOutput {
     let boot_build = boot_scratch.path().join("build.omg");
     std::fs::write(
         &boot_build,
-        r#"use {omega}/language/core/external_binding.omg as native;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+        r#"use {omega}/language/core/process/external_binding.omg as native;
+use {omega}/language/core/types/reflect.omg as reflect;
 use targets/uefi_x86_64/handoff_session.omg as uefi_handoff_session;
 use targets/uefi_x86_64/tables.omg as uefi_tables;
 use targets/uefi_x86_64/handoff.omg as uefi_handoff;

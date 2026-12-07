@@ -1,12 +1,12 @@
-use {omega}/language/core/numeric_conversion.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
 // Retain exact bounded decimal coefficients. Floating conversion happens once,
 // after the coefficient and decimal exponent are complete; boundary decisions
 // never depend on repeated floating-point digit addition or exponent scaling.
 use model/scale/scale.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Input {
  values:[f64;69]; mantissas:[f64;69]; powers:[i32 in |numeric_policy|::Wrapping;69];
  coefficients:[u64 in |numeric_policy|::Wrapping;69]; negative:[bool;69]; count:u32 in |numeric_policy|::Saturating;

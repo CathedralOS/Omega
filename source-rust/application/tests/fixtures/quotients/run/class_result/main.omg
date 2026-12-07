@@ -5,8 +5,8 @@
 // program crashes unless a class built from 11 and one built from 13 come
 // back as 11 and 13.
 
-use {omega}/language/core/relation.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/relation.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Representative [copy] { value: i32; }
 

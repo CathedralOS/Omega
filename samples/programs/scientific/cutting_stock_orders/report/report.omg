@@ -1,7 +1,7 @@
 use model/model.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Four decimal digits per integer. Inputs bound every reported sum below 10000.
 machine number(value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
     |console|::Console::write_byte((value / 1000 % 10 + 48) as - |numeric_policy|::Wrapping);

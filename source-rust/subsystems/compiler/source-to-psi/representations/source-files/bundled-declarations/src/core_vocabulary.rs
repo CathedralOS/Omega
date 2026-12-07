@@ -76,7 +76,7 @@ mod tests {
 
     #[test]
     fn physical_stream_class_names_do_not_designate_core_services() {
-        let file = "process_authority.omg";
+        let file = "authority/process_authority.omg";
         let source = crate::bytes(BundledFile::CoreProcessAuthority);
         for name in ["ProcessInput", "ProcessOutput"] {
             assert_eq!(
@@ -102,7 +102,7 @@ mod tests {
     fn never_identifies_only_the_exact_bundled_ordinary_declaration() {
         assert_eq!(
             CoreVocabularyCatalog::classify(site(
-                "never.omg",
+                "types/never.omg",
                 "Never",
                 crate::bytes(BundledFile::CoreNever)
             )),
@@ -110,8 +110,8 @@ mod tests {
         );
         for candidate in [
             site("other.omg", "Never", crate::bytes(BundledFile::CoreNever)),
-            site("never.omg", "Other", crate::bytes(BundledFile::CoreNever)),
-            site("never.omg", "Never", b"public data Never {}"),
+            site("types/never.omg", "Other", crate::bytes(BundledFile::CoreNever)),
+            site("types/never.omg", "Never", b"public data Never {}"),
         ] {
             assert_eq!(CoreVocabularyCatalog::classify(candidate), None);
         }
@@ -121,7 +121,7 @@ mod tests {
     fn rows_match_only_their_exact_file_declaration_and_source() {
         assert_eq!(
             CoreVocabularyCatalog::classify(site(
-                "assembly.omg",
+                "hardware/assembly.omg",
                 "MachineControl",
                 crate::bytes(BundledFile::CoreAssembly)
             )),
@@ -129,7 +129,7 @@ mod tests {
         );
         assert_eq!(
             CoreVocabularyCatalog::classify(site(
-                "data_segment.omg",
+                "hardware/data_segment.omg",
                 "read_gs_selector",
                 crate::bytes(BundledFile::CoreDataSegment)
             )),
@@ -140,25 +140,25 @@ mod tests {
         // A selector name in the other segment file is not that primitive.
         assert_eq!(
             CoreVocabularyCatalog::classify(site(
-                "code_segment.omg",
+                "hardware/code_segment.omg",
                 "read_gs_selector",
                 crate::bytes(BundledFile::CoreCodeSegment)
             )),
             None
         );
         assert_eq!(
-            CoreVocabularyCatalog::classify(site("assembly.omg", "MachineControl", b"edited")),
+            CoreVocabularyCatalog::classify(site("hardware/assembly.omg", "MachineControl", b"edited")),
             None
         );
         assert_eq!(
             CoreVocabularyCatalog::source(
-                Path::new("Atomic/atomic.omg"),
+                Path::new("concurrency/atomic.omg"),
                 crate::bytes(BundledFile::CoreAtomic)
             ),
             Some(CoreSource::Atomic)
         );
         assert_eq!(
-            CoreVocabularyCatalog::source(Path::new("Atomic/atomic.omg"), b"edited"),
+            CoreVocabularyCatalog::source(Path::new("concurrency/atomic.omg"), b"edited"),
             None
         );
         assert_eq!(
@@ -167,7 +167,7 @@ mod tests {
         );
         assert_eq!(
             CoreVocabularyCatalog::classify(site(
-                "extent.omg",
+                "memory/extent.omg",
                 "Extent::Resident",
                 crate::bytes(BundledFile::CoreExtent)
             )),
@@ -177,18 +177,18 @@ mod tests {
         // so the bare member name is no declaration of `extent.omg`.
         assert_eq!(
             CoreVocabularyCatalog::classify(site(
-                "extent.omg",
+                "memory/extent.omg",
                 "Resident",
                 crate::bytes(BundledFile::CoreExtent)
             )),
             None
         );
-        // `reflect.omg` declares `module reflect`: rows use the full
-        // package path, and the bare name matches nothing.
+        // Bundled core declarations use folder-independent file-local names,
+        // so adding a folder prefix matches nothing.
         assert_eq!(
             CoreVocabularyCatalog::classify(site(
-                "reflect/reflect.omg",
-                "reflect::inspect_record_fields",
+                "types/reflect.omg",
+                "inspect_record_fields",
                 crate::bytes(BundledFile::CoreReflect)
             )),
             Some(CoreVocabulary::Reflection(
@@ -197,8 +197,8 @@ mod tests {
         );
         assert_eq!(
             CoreVocabularyCatalog::classify(site(
-                "reflect/reflect.omg",
-                "inspect_record_fields",
+                "types/reflect.omg",
+                "types::inspect_record_fields",
                 crate::bytes(BundledFile::CoreReflect)
             )),
             None
@@ -207,8 +207,8 @@ mod tests {
         // the family queries built on it are ordinary machines with no row.
         assert_eq!(
             CoreVocabularyCatalog::classify(site(
-                "integer/integer.omg",
-                "integer::carrier",
+                "numeric/integer.omg",
+                "carrier",
                 crate::bytes(BundledFile::CoreInteger)
             )),
             Some(CoreVocabulary::IntegerCarrier(
@@ -217,8 +217,8 @@ mod tests {
         );
         assert_eq!(
             CoreVocabularyCatalog::classify(site(
-                "integer/integer.omg",
-                "integer::bounds",
+                "numeric/integer.omg",
+                "bounds",
                 crate::bytes(BundledFile::CoreInteger)
             )),
             Some(CoreVocabulary::IntegerCarrier(
@@ -227,8 +227,8 @@ mod tests {
         );
         assert_eq!(
             CoreVocabularyCatalog::classify(site(
-                "integer/integer.omg",
-                "integer::quotient",
+                "numeric/integer.omg",
+                "quotient",
                 crate::bytes(BundledFile::CoreInteger)
             )),
             Some(CoreVocabulary::IntegerMath(
@@ -237,8 +237,8 @@ mod tests {
         );
         assert_eq!(
             CoreVocabularyCatalog::classify(site(
-                "integer/integer.omg",
-                "integer::remainder",
+                "numeric/integer.omg",
+                "remainder",
                 crate::bytes(BundledFile::CoreInteger)
             )),
             Some(CoreVocabulary::IntegerMath(
@@ -246,17 +246,17 @@ mod tests {
             ))
         );
         for unrecognized in [
-            "carrier",
-            "bounds",
-            "integer::is_integer",
-            "integer::is_signed",
-            "integer::width_bits",
-            "integer::min",
-            "integer::max",
+            "numeric::carrier",
+            "numeric::bounds",
+            "is_integer",
+            "is_signed",
+            "width_bits",
+            "min",
+            "max",
         ] {
             assert_eq!(
                 CoreVocabularyCatalog::classify(site(
-                    "integer/integer.omg",
+                    "numeric/integer.omg",
                     unrecognized,
                     crate::bytes(BundledFile::CoreInteger)
                 )),
@@ -266,15 +266,15 @@ mod tests {
         }
         assert_eq!(
             CoreVocabularyCatalog::classify(site(
-                "integer/integer.omg",
-                "integer::carrier",
+                "numeric/integer.omg",
+                "carrier",
                 b"edited"
             )),
             None
         );
         assert_eq!(
             CoreVocabularyCatalog::classify(site(
-                "reflect/reflect.omg",
+                "types/reflect.omg",
                 "core::reflect::inspect_record_fields",
                 crate::bytes(BundledFile::CoreReflect)
             )),
@@ -285,15 +285,15 @@ mod tests {
     fn never_recognition_requires_its_unchanged_core_declaration() {
         let source = crate::bytes(BundledFile::CoreNever);
         assert_eq!(
-            CoreVocabularyCatalog::classify(site("never.omg", "Never", source)),
+            CoreVocabularyCatalog::classify(site("types/never.omg", "Never", source)),
             Some(CoreVocabulary::Never),
         );
         assert_eq!(
-            CoreVocabularyCatalog::classify(site("never.omg", "Other", source)),
+            CoreVocabularyCatalog::classify(site("types/never.omg", "Other", source)),
             None
         );
         assert_eq!(
-            CoreVocabularyCatalog::classify(site("never.omg", "Never", b"public data Never {}")),
+            CoreVocabularyCatalog::classify(site("types/never.omg", "Never", b"public data Never {}")),
             None
         );
     }

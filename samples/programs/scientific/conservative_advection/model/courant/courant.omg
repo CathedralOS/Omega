@@ -3,9 +3,9 @@
 // powers affecting length, so neither integer overflow nor f64 rounding can
 // admit an unstable request or reject an exact CFL-one boundary.
 use io/input/input.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Digits { values:[u64 in |numeric_policy|::Wrapping;36]; length:u32 in |numeric_policy|::Saturating; }
 machine digits(coefficient:u64 in |numeric_policy|::Wrapping,result:@mutable Digits) terminates? {
  result.length=(0 as + |numeric_policy|::Saturating);

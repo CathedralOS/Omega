@@ -2,9 +2,9 @@
 // Expected exit: 0
 // Place: local.
 
-use {omega}/language/core/CompactBinary/compact_binary.omg;
-use {omega}/language/core/reflect/reflect.omg;
-use {omega}/language/core/wire.omg;
+use {omega}/language/core/wire/compact_binary.omg;
+use {omega}/language/core/types/reflect.omg;
+use {omega}/language/core/wire/wire.omg;
 
 data Value { #0 value: u64; }
 data Counter<'a> { slot: @'a mutable u64; }

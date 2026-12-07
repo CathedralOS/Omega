@@ -36,8 +36,8 @@ machine build(builder: @mutable BuildPlan) {
     .unwrap();
     fs::write(
         dir.path().join("main.omg"),
-        r#"use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+        r#"use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 public data Ticket [copy] { number: u64; }
 public domain Ticket::ParamOnly access |layout|::IssuedBy<|reflect|::callable(mint_param)>;
@@ -162,8 +162,8 @@ fn review_highlights_restricted_to_unrestricted_domain_issuance_change() {
     )
     .unwrap();
 
-    let v1 = r#"use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+    let v1 = r#"use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 public data Ticket [copy] { number: u64; }
 public domain Ticket::Stamped access |layout|::IssuedBy<|reflect|::callable(stamp)>;
@@ -191,9 +191,9 @@ public machine read_ticket(t: Ticket in Stamped) -> u64 reaches none { t.number 
     assert!(lock.contains("row domain_issuance"), "{lock}");
 
     // Change v2 so Ticket::Stamped becomes unrestricted (and so do its child and alias).
-    let v2 = r#"use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/access/access.omg as access;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+    let v2 = r#"use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 public data Ticket [copy] { number: u64; }
 public domain Ticket::Stamped access OpenAccess;

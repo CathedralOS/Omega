@@ -1,6 +1,6 @@
 use arguments.omg;
-use {omega}/language/core/numeric_conversion.omg as numeric;
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
+use {omega}/language/core/authority/process_authority.omg as process;
 
 // macOS (arm64 and x86_64) command-line provider over `libSystem.B.dylib`
 // (`_getpid` + `_sysctl` with `CTL_KERN = 1`, `KERN_PROCARGS2 = 49`).

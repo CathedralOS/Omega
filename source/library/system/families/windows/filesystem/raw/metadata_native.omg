@@ -2,10 +2,10 @@ use families/windows/filesystem_host.omg as win_fs;
 use families/windows/filesystem/raw/directory_entry.omg as directory;
 use families/windows/filesystem/raw/metadata.omg as classifier;
 use families/windows/filesystem/raw/native.omg as win_io;
-use {omega}/language/core/access/access.omg as access;
-use {omega}/language/core/filesystem_authority.omg as authority;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 // GetFileInformationByHandleEx owns synchronous output completion. Its class
 // selects the complete record, not an untyped byte-count promise. The x64 SDK

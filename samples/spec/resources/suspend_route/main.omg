@@ -1,7 +1,7 @@
 // The caller keeps its token while a selected Sleeper operation suspends.
 // The token's AcrossSuspend domain proves its ID is positive.
 
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public boundary trait Sleeper {
     machine park(token: i32) reaches none suspends?;
 }

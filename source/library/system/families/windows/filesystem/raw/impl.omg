@@ -11,7 +11,7 @@ use families/windows/filesystem/raw/position.omg as position;
 use families/windows/filesystem/raw/reparse.omg as reparse;
 use families/windows/filesystem/raw/transfer.omg as transfer;
 use families/windows/filesystem_host.omg as win_fs;
-use {omega}/language/core/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 // Native `WindowsFilesystemHost` implementation.
 // Control and path operations live in `windows_filesystem_control.omg`;

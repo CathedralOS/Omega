@@ -1,5 +1,5 @@
 use model/model.omg;
-use {omega}/language/core/math.omg;
+use {omega}/language/core/math/math.omg;
 
 public machine accepted(lab:@|model|::Measurements,choice:i32)->bool {
  transition choice {0 -> test(lab), _ -> rejected()}

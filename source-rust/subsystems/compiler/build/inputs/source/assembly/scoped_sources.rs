@@ -174,7 +174,7 @@ impl DeferredProductSources {
             source_provenance::DependencyScope::Product,
         ] {
             if sources_mention_floats(&storage, scope) {
-                imports.seed(core_root.join("float_operations.omg"), scope);
+                imports.seed(core_root.join("float/float_operations.omg"), scope);
             }
         }
         load_source_frontiers(
@@ -311,7 +311,7 @@ impl super::ImmutableSourceParseCheckpoint {
         );
         if sources_mention_floats(&storage, source_provenance::DependencyScope::Build) {
             imports.seed(
-                core_root.join("float_operations.omg"),
+                core_root.join("float/float_operations.omg"),
                 source_provenance::DependencyScope::Build,
             );
         }

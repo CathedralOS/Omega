@@ -1,7 +1,7 @@
 // Private bounded sample model: y = grand + part + operator + interaction + error.
 // All arithmetic intermediates fit signed i32 for eight observations in 0..9.
 // Reports are exact numerators over 32; Wrapping never actually wraps here.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Study {
     values: [i32 in |numeric_policy|::Wrapping; 8];
     present: [i32 in |numeric_policy|::Wrapping; 8];

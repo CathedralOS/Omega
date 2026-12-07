@@ -8,7 +8,7 @@ use crate::program;
 #[test]
 fn trait_operation_record_and_ordinary_data_record_accept_checked_evidence_citations() {
     let positive = r#"
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 let positive_number(value: u32): |proof|::Strict<0> = value > 0u32;
 let above_limit(limit: u32, value: u32): |proof|::Strict<0> = value > limit;
@@ -76,7 +76,7 @@ machine main() crashes? Trap {
 fn general_evidence_citation_rejects_wrong_encoder_extra_premise_and_operational_reset() {
     // Negative twin 1: wrong-encoder evidence in a trait operation record.
     let wrong_encoder_trait = r#"
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 let positive_number(value: u32): |proof|::Strict<0> = value > 0u32;
 
@@ -119,7 +119,7 @@ machine main() {
 
     // Negative twin 2: mismatched bound in an ordinary data record.
     let wrong_bound_data = r#"
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 let positive_number(value: u32): |proof|::Strict<0> = value > 0u32;
 let above_limit(limit: u32, value: u32): |proof|::Strict<0> = value > limit;
@@ -156,7 +156,7 @@ machine main() {
 
     // Negative twin 3: unaccounted premise on cited theorem.
     let extra_premise = r#"
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 let positive_number(value: u32): |proof|::Strict<0> = value > 0u32;
 
@@ -194,7 +194,7 @@ machine main() {
 
     // Negative twin 4: operational reset through @mutable cannot supply mathematical evidence.
     let operational_reset = r#"
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 let positive_number(value: u32): |proof|::Strict<0> = value > 0u32;
 
@@ -227,7 +227,7 @@ machine main() {
 
     // Negative twin 5: result-returning machine cannot substitute for logical evidence.
     let result_returning = r#"
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 let positive_number(value: u32): |proof|::Strict<0> = value > 0u32;
 
@@ -259,7 +259,7 @@ machine main() {
 
     // Negative twin 6: non-machine literal cannot supply mathematical evidence.
     let literal_supply = r#"
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 let positive_number(value: u32): |proof|::Strict<0> = value > 0u32;
 
@@ -282,7 +282,7 @@ machine main() {
 
     // Negative twin 7: omitting a mathematical evidence field rejects.
     let missing_field = r#"
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 let positive_number(value: u32): |proof|::Strict<0> = value > 0u32;
 

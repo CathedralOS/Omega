@@ -1,8 +1,8 @@
 use geometry/mod.omg as geometry_mod;
 use input/mod.omg;
 use output/mod.omg as output_mod;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // Runtime operating envelope: one stdin packet, one fully certified polygon.
 // The generic sample harness supplies EOF; it must reject a missing packet.

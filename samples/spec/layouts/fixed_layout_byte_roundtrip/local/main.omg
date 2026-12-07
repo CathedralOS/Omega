@@ -1,7 +1,7 @@
 // Fact: A byte roundtrip through an explicit fixed layout lends a decoded view only after its payload bound is established, preserving every field and neighboring storage.
 // Expected exit: 0
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/option.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/option.omg;
 
 data Payload [copy] requires self.second >= 42u64 {
     first: u8;

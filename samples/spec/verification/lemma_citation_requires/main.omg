@@ -1,6 +1,6 @@
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/nat.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Citing a REQUIRES-bearing lemma works when the citer's own hypotheses
 // establish the instantiated requires verbatim.
 machine minus(a: |nat|::Nat, b: |nat|::Nat) -> |nat|::Nat {

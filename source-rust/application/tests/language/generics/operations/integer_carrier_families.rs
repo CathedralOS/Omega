@@ -235,7 +235,7 @@ machine wrap<const W: u64>(x: u<W>) -> u<W> in Tag requires W > 0u64 {
 fn carrier_generic_domain_admits_integers_and_checks_eligibility_before_value_predicate() {
     program::assert_silent_return(
         r"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 
 domain<T> T::NonZero requires |integer|::is_integer::<T>() && self != 0;
 
@@ -264,7 +264,7 @@ machine main() crashes? Trap {
     // Value predicate still fails on an eligible carrier when `self == 0`.
     let (out, report) = program::invoke(
         r"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 
 domain<T> T::NonZero requires |integer|::is_integer::<T>() && self != 0;
 
@@ -286,35 +286,35 @@ machine main() {
     for (source, expected) in [
         (
             r"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 domain<T> T::NonZero requires |integer|::is_integer::<T>() && self != 0;
 machine bad(x: bool in NonZero) -> bool in NonZero { x }",
             "an ineligible carrier application is rejected, not an empty domain",
         ),
         (
             r"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 domain<T> T::NonZero requires self != 0 && |integer|::is_integer::<T>();
 machine bad(x: bool in NonZero) -> bool in NonZero { x }",
             "an ineligible carrier application is rejected, not an empty domain",
         ),
         (
             r"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 domain<T> T::NonZero requires |integer|::is_integer::<T>() && self != 0;
 machine bad(x: f64 in NonZero) -> f64 in NonZero { x }",
             "an ineligible carrier application is rejected, not an empty domain",
         ),
         (
             r"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 domain<T> T::UnsignedNonZero requires |integer|::is_unsigned_integer::<T>() && self != 0;
 machine bad(x: i32 in UnsignedNonZero) -> i32 in UnsignedNonZero { x }",
             "an ineligible carrier application is rejected, not an empty domain",
         ),
         (
             r"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 domain<T> T::NonZero requires |integer|::is_integer::<T>() && self != 0;
 machine bad<T>(x: T in NonZero) -> T { x as -NonZero }",
             "does not establish admission requirement",
@@ -331,7 +331,7 @@ fn carrier_generic_domain_checks_definition_across_admitted_families() {
     // `self >= 1` fits every unsigned integer carrier including `u1` ({0, 1}).
     program::assert_silent_return(
         r"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 
 domain<T> T::AtLeastOne requires |integer|::is_unsigned_integer::<T>() && self >= 1;
 
@@ -350,7 +350,7 @@ machine main() crashes? Trap {
     // An empty domain over an admitted carrier family is still valid.
     let (out, report) = program::invoke(
         r"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 
 domain<T> T::EmptyInt requires |integer|::is_integer::<T>() && self != self;
 
@@ -363,7 +363,7 @@ machine keep(x: u32 in EmptyInt) -> u32 in EmptyInt { x }",
     // writing `1` must reject at its declaration even when only used at `i32`.
     let (out, report) = program::invoke(
         r"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 
 domain<T> T::SignedOne requires |integer|::is_signed_integer::<T>() && self >= 1;
 
@@ -388,7 +388,7 @@ machine keep(x: u32 in Bad) -> u32 in Bad { x }",
 fn ordinary_value_calls_and_generic_carrier_family_definitions() {
     program::assert_silent_return(
         r"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 
 machine is_negative<T>(x: T) -> bool
 requires |integer|::is_signed_integer::<T>() {
@@ -433,7 +433,7 @@ machine main() crashes? Trap {
     // once at the definition (overflow and `1` not fitting `i1`).
     let (out, report) = program::invoke(
         r"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 
 machine bad_add<T>(x: T) -> T requires |integer|::is_integer::<T>() {
     x + 1
@@ -591,7 +591,7 @@ fn core_fixed_width_queries_cover_every_positive_width_aliases_open_callers_and_
     // constrained to `u8 || i8`, and parameterized `u<N>`.
     program::assert_silent_return(
         r"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 
 data Word13 = u13;
 data WideSigned = i257;
@@ -674,21 +674,21 @@ machine main() crashes? Trap {
         (
             "qualified domain on width_bits",
             r"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 domain u8::Pos requires self > 0u8;
 machine main() { let _: u64 = |integer|::width_bits::<u8 in Pos>(); }",
         ),
         (
             "qualified policy on max",
             r"
-use {omega}/language/core/integer/integer.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/integer.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine main() { let _: u8 in |numeric_policy|::Wrapping = |integer|::max::<u8 in |numeric_policy|::Wrapping>(); }",
         ),
         (
             "qualified alias on min",
             r"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 domain u8::Pos requires self > 0u8;
 data PosByte = u8 in Pos;
 machine main() { let _: PosByte = |integer|::min::<PosByte>(); }",
@@ -696,45 +696,45 @@ machine main() { let _: PosByte = |integer|::min::<PosByte>(); }",
         (
             "qualified domain on is_signed",
             r"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 domain i13::NonZero requires self != 0i13;
 machine main() { let _: bool = |integer|::is_signed::<i13 in NonZero>(); }",
         ),
         (
             "unbounded u on width_bits",
             r"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 machine main() { let _: u64 = |integer|::width_bits::<u>(); }",
         ),
         (
             "unbounded i on max",
             r"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 machine main() { let _: i = |integer|::max::<i>(); }",
         ),
         (
             "bool on width_bits",
             r"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 machine main() { let _: u64 = |integer|::width_bits::<bool>(); }",
         ),
         (
             "f64 on is_signed",
             r"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 machine main() { let _: bool = |integer|::is_signed::<f64>(); }",
         ),
         (
             "nominal record on width_bits",
             r"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 data Wrap { value: u8; }
 machine main() { let _: u64 = |integer|::width_bits::<Wrap>(); }",
         ),
         (
             "open fixed_width without unqualified premise",
             r"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 machine bad<T>() -> u64
 requires |integer|::is_fixed_width_integer::<T>()
 {

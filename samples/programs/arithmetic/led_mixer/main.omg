@@ -1,7 +1,7 @@
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // LED channel mixer -- brightness math that cannot overflow. Decision-17
 // SATURATING domains do the clamping in the TYPE, not in hand-written guards:
 // two light sources sum onto a u8 channel and clamp at full brightness (255),

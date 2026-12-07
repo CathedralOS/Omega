@@ -1,6 +1,6 @@
 use time_host.omg as time_host;
-use {omega}/language/core/numeric_conversion.omg as numeric;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Monotonic and wall-clock time types (`Duration`, `Instant`, `SystemTime`) and
 // clock-read machines built on the `TimeHost` boundary trait.

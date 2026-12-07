@@ -585,8 +585,8 @@ fn judge_authored_product(
 #[test]
 fn a_machine_index_selects_an_opaque_owner_without_giving_a_field_record_runtime_layout() {
     let declarations = r"
-        use {omega}/language/core/activation.omg;
-        use {omega}/language/core/task.omg;
+        use {omega}/language/core/concurrency/activation.omg;
+        use {omega}/language/core/concurrency/task.omg;
         data Worker = machine(x: u8) -> u8 reaches none;
         machine identity(x: u8) -> u8 reaches none { x }
     ";
@@ -666,7 +666,7 @@ fn a_trait_requirement_keeps_the_record_that_supplied_its_type_arguments() {
 #[test]
 fn a_cast_of_an_integer_field_publishes_its_exact_core_conversion() {
     let source = r"
-use {omega}/language/core/float_operations.omg;
+use {omega}/language/core/float/float_operations.omg;
 data Reading { samples: [i32; 2]; }
 machine main(reading: @Reading) -> f64 { reading.samples[1] as f64 }
 ";
@@ -693,9 +693,9 @@ fn a_float_meaning_wrapper_must_hold_before_call_arguments_are_supplied() {
         // Both implementations compute the same result at the sole call.
         // Only the first establishes observe's guarantee for every input.
         let source = r"
-use {omega}/language/core/float_meaning.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/float/float_meaning.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
             machine observe(value: f32, other: f32) -> |float_meaning|::FloatMeaning
             ensures |proof|::Identity::<|float_meaning|::FloatMeaning>(result, |float_operations|::F32::meaning(value))
             ensures |proof|::Identity::<|float_meaning|::FloatMeaning>(|float_operations|::F32::meaning(other), |float_operations|::F32::meaning(OTHER_VALUE))
@@ -733,10 +733,10 @@ use {omega}/language/core/foundation.omg as proof;
 #[test]
 fn a_float_meaning_equation_keeps_the_precision_of_its_materialized_format() {
     let source = r"
-use {omega}/language/core/float_meaning.omg;
-use {omega}/language/core/float_format.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/float/float_meaning.omg;
+use {omega}/language/core/float/float_format.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
         machine main(value: f64) -> f64
         ensures |proof|::Identity::<|float_meaning|::FloatMeaning>(
             |float_operations|::F64::meaning(result),
@@ -764,7 +764,7 @@ fn an_open_schema_retains_the_subjects_type_parameters_even_when_a_field_does_no
     let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0x47; 32]).unwrap();
     let library = crate::test_support::fixture_repository::root().join("source/library");
     let typed = crate::test_support::schema_customer_source::source_with_core(&library, r"
-use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/types/reflect.omg;
 data Ledger<T, Tag> { balance: T; previous: T; }
 machine describe<Marker, Balance>() -> |reflect|::TypeSchema { |reflect|::schema::<Ledger<Balance, Marker>>() }
 machine other<Balance, Marker>() {}

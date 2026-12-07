@@ -1,5 +1,5 @@
 use text/buffer.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 data EnemyKind [copy] {
     case Bat;

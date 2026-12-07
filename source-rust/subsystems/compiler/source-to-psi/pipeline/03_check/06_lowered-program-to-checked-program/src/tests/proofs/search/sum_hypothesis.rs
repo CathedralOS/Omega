@@ -19,7 +19,7 @@ fn proofs(source: &str) -> String {
     let start = source.find("data Peano").expect("the fixture's data");
     let end = source.find("data Main").expect("the fixture's entry state");
     format!(
-        "use {{omega}}/language/core/foundation.omg as proof;\n{}",
+        "use {{omega}}/language/core/proof/foundation.omg as proof;\n{}",
         &source[start..end]
     )
 }

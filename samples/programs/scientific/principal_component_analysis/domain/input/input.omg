@@ -1,9 +1,9 @@
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/nat.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Input {
  values: [f64; 67]; count: u64 in |numeric_policy|::Wrapping; bytes: u64 in |numeric_policy|::Wrapping; length: u64 in |numeric_policy|::Wrapping;
  token: [i32 in |numeric_policy|::Wrapping; 64]; valid: bool;
