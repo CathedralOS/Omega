@@ -1364,6 +1364,20 @@ impl DescriptorSlotKind {
         }
     }
 
+    pub(crate) fn borrows_inline_storage_indexed(
+        self,
+        types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+        place: PlaceId,
+        structural_type: StructuralTypeId,
+    ) -> bool {
+        self.owned_inventory_indexed(types, place, structural_type)
+            .is_some_and(|inventory| {
+                !inventory
+                    .into_observations()
+                    .any(|slot| slot.path.is_empty())
+            })
+    }
+
     pub(crate) fn owned_slots_indexed(
         self,
         types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,

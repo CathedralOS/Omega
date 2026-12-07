@@ -102,7 +102,8 @@ pub use private_parameters::PrivateStorage;
 pub(crate) mod provider_invocation;
 pub use provider_invocation::{owned_activation_prepare_invocation, provider_invocation};
 pub(crate) use provider_invocation::{
-    provider_invocation_with_write_effect, provider_outputs_cover_writable_slots,
+    provider_invocation_with_write_effect_indexed, provider_outputs_cover_writable_slots,
+    provider_outputs_cover_writable_slots_indexed,
 };
 mod definitions;
 #[path = "terminal_flow/terminal_flow.rs"]
@@ -111,7 +112,10 @@ pub use invocation::{
     DescriptorMachineSignature, machine_invocation_for_signature, public_invocation,
     writable_descriptor_slots,
 };
-pub(crate) use invocation::{machine_invocation, public_result_slots};
+pub(crate) use invocation::{
+    machine_invocation, public_invocation_indexed, public_result_slots,
+    public_result_slots_indexed, writable_descriptor_slots_indexed,
+};
 pub use replay::{
     DescriptorAnalysis, DescriptorResultContents, DescriptorSlotInventory, DescriptorSlotKind,
     DescriptorSourceObservation, DescriptorSourceObservations, DescriptorStoredEffect,
@@ -308,12 +312,10 @@ pub fn is_borrowed_view_source<'a>(
     }
 }
 
-pub fn descriptor_value_access<'a>(
-    types: impl IntoIterator<Item = &'a StructuralTypeDeclaration>,
-    structural_type: StructuralTypeId,
+pub(crate) fn descriptor_value_access_declaration(
+    declaration: &StructuralTypeDeclaration,
     multiplicity: StructuralMultiplicity,
 ) -> Option<StructuralAccess> {
-    let declaration = exactly_one(types.into_iter(), |item| item.id == structural_type)?;
     if multiplicity == StructuralMultiplicity::Linear {
         return None;
     }
@@ -339,6 +341,15 @@ pub fn descriptor_value_access<'a>(
         }
         _ => None,
     }
+}
+
+pub fn descriptor_value_access<'a>(
+    types: impl IntoIterator<Item = &'a StructuralTypeDeclaration>,
+    structural_type: StructuralTypeId,
+    multiplicity: StructuralMultiplicity,
+) -> Option<StructuralAccess> {
+    let declaration = exactly_one(types.into_iter(), |item| item.id == structural_type)?;
+    descriptor_value_access_declaration(declaration, multiplicity)
 }
 
 pub(crate) fn is_shared_descriptor<'a>(
@@ -1339,14 +1350,14 @@ pub fn reconstruct_call_origins(
     replay::call_origins(types, machines, caller, result)
 }
 
-pub(crate) fn external_backing(
-    types: &[StructuralTypeDeclaration],
+pub(crate) fn external_backing<'a>(
+    types: impl crate::StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> bool {
     (0..=path.len()).any(|length| {
         let Some(declaration) =
-            crate::runtime_structural_path_tip(types.iter(), root, &path[..length])
+            crate::runtime_structural_path_tip(types.clone(), root, &path[..length])
         else {
             return false;
         };

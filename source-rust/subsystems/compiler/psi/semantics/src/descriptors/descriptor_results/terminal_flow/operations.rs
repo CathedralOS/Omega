@@ -143,8 +143,8 @@ impl FlowAdapter<'_> {
                     self.machine,
                     *address,
                 );
-                self.graph.native_address_borrow(
-                    &self.module.types.structural_types,
+                self.graph.native_address_borrow_indexed(
+                    self.zeroed_cases.types(),
                     position,
                     &mut step,
                     operation.id,
@@ -156,8 +156,8 @@ impl FlowAdapter<'_> {
                 )?;
             }
             OperationKind::UpgradeMutability { source } => {
-                self.graph.mutability_upgrade(
-                    &self.module.types.structural_types,
+                self.graph.mutability_upgrade_indexed(
+                    self.zeroed_cases.types(),
                     position,
                     &mut step,
                     source,
