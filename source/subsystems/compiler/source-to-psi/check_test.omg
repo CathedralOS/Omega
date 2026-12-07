@@ -2310,6 +2310,62 @@ machine test_check_write_only_standing_invariants(ts: @mutable |lex|::TokenStrea
     ok_direct && ok_rel_win && ok_inv_st && ok_rel_debt && ok_forbid && ok_win_ok && ok_read_wr && ok_prem_reb
 }
 
+machine test_check_math_app_forwarding_core(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+    // Positive 1: proof-only `let` predicate forwarded unchanged from caller to callee.
+    let pos_direct: [u8; 271] = "let no_wrap(base: address, length: u64): Prop = embed(base) + embed(length) <= address::Bound; machine callee(base: address, length: u64) requires no_wrap(base, length) {} machine caller(base: address, length: u64) requires no_wrap(base, length) { callee(base, length); }";
+    let ok_p1: bool = check_decl_id(@pos_direct[..], 3, ts, prog, mono, ir, cs) && cs.ok;
+
+    // Positive 2: forwarding preserved through local copy bindings.
+    let pos_copy: [u8; 311] = "let no_wrap(base: address, length: u64): Prop = embed(base) + embed(length) <= address::Bound; machine callee(base: address, length: u64) requires no_wrap(base, length) {} machine caller(base: address, length: u64) requires no_wrap(base, length) { let b2: address = base; let l2: u64 = length; callee(b2, l2); }";
+    let ok_p2: bool = check_decl_id(@pos_copy[..], 3, ts, prog, mono, ir, cs) && cs.ok;
+
+    // Positive 3: conjunction with numeric facts forwards both the math predicate and range fact.
+    let pos_conj: [u8; 207] = "let ordered(a: u64, b: u64): Prop = embed(a) <= embed(b); machine callee(a: u64, b: u64) requires ordered(a, b) && a < 100 {} machine caller(a: u64, b: u64) requires ordered(a, b) && a < 50 { callee(a, b); }";
+    let ok_p3: bool = check_decl_id(@pos_conj[..], 3, ts, prog, mono, ir, cs) && cs.ok;
+
+    // Negative 1: missing caller premise refused with CHK_CALL_PRECOND.
+    let neg_missing: [u8; 240] = "let no_wrap(base: address, length: u64): Prop = embed(base) + embed(length) <= address::Bound; machine callee(base: address, length: u64) requires no_wrap(base, length) {} machine caller(base: address, length: u64) { callee(base, length); }";
+    let ok_n1: bool = !check_decl_id(@neg_missing[..], 3, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    // Negative 2: swapped/reordered arguments refused with CHK_CALL_PRECOND.
+    let neg_swapped: [u8; 186] = "let ordered(a: u64, b: u64): Prop = embed(a) <= embed(b); machine callee(a: u64, b: u64) requires ordered(a, b) {} machine caller(a: u64, b: u64) requires ordered(a, b) { callee(b, a); }";
+    let ok_n2: bool = !check_decl_id(@neg_swapped[..], 3, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    // Negative 3: different mathematical declaration refused with CHK_CALL_PRECOND.
+    let neg_mismatch: [u8; 224] = "let p(a: u64, b: u64): Prop = embed(a) <= embed(b); let q(a: u64, b: u64): Prop = embed(a) <= embed(b) + 1; machine callee(a: u64, b: u64) requires p(a, b) {} machine caller(a: u64, b: u64) requires q(a, b) { callee(a, b); }";
+    let ok_n3: bool = !check_decl_id(@neg_mismatch[..], 4, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    // Negative 4: executable-position call to mathematical let refused.
+    let neg_exec: [u8; 111] = "let ordered(a: u64, b: u64): Prop = embed(a) <= embed(b); machine bad(a: u64, b: u64) -> bool { ordered(a, b) }";
+    let ok_n4: bool = !check_decl_id(@neg_exec[..], 2, ts, prog, mono, ir, cs);
+
+    ok_p1 && ok_p2 && ok_p3 && ok_n1 && ok_n2 && ok_n3 && ok_n4
+}
+
+machine test_check_math_app_forwarding_mutations(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+    // Positive 4: mutating an unrelated record field preserves predicate on untouched fields.
+    let pos_field_other: [u8; 304] = "data Span [copy] { base: address; length: u64; tag: u64; } let ok(b: address, l: u64): Prop = embed(b) + embed(l) <= address::Bound; machine callee(b: address, l: u64) requires ok(b, l) {} machine caller(s: Span) requires ok(s.base, s.length) { mutable m: Span = s; m.tag = 9; callee(m.base, m.length); }";
+    let ok_p4: bool = check_decl_id(@pos_field_other[..], 4, ts, prog, mono, ir, cs) && cs.ok;
+
+    // Negative 5: mutating an argument field invalidates the forwarded predicate.
+    let neg_field_mut: [u8; 307] = "data Span [copy] { base: address; length: u64; tag: u64; } let ok(b: address, l: u64): Prop = embed(b) + embed(l) <= address::Bound; machine callee(b: address, l: u64) requires ok(b, l) {} machine caller(s: Span) requires ok(s.base, s.length) { mutable m: Span = s; m.length = 2; callee(m.base, m.length); }";
+    let ok_n5: bool = !check_decl_id(@neg_field_mut[..], 4, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    // Negative 6: local overwrite invalidates the forwarded predicate.
+    let neg_local_mut: [u8; 228] = "let ordered(a: u64, b: u64): Prop = embed(a) <= embed(b); machine callee(a: u64, b: u64) requires ordered(a, b) {} machine caller(a: u64, b: u64) requires ordered(a, b) && a < 100 { mutable x: u64 = a; x = x + 1; callee(x, b); }";
+    let ok_n6: bool = !check_decl_id(@neg_local_mut[..], 3, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    // Negative 7: mutation through `@mutable` borrow invalidates the forwarded predicate.
+    let neg_borrow_mut: [u8; 268] = "let ordered(a: u64, b: u64): Prop = embed(a) <= embed(b); machine bump(p: @mutable u64) { $p = 999; } machine callee(a: u64, b: u64) requires ordered(a, b) {} machine caller(a: u64, b: u64) requires ordered(a, b) { mutable x: u64 = a; bump(@mutable x); callee(x, b); }";
+    let ok_n7: bool = !check_decl_id(@neg_borrow_mut[..], 4, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    // Negative 8: one-branch CFG overwrite invalidates the forwarded predicate at join.
+    let neg_cfg_mut: [u8; 268] = "let ordered(a: u64, b: u64): Prop = embed(a) <= embed(b); machine callee(a: u64, b: u64) requires ordered(a, b) {} machine caller(a: u64, b: u64, flag: bool) requires ordered(a, b) { mutable x: u64 = a; match flag { true -> { x = 999; }, false -> {} }; callee(x, b); }";
+    let ok_n8: bool = !check_decl_id(@neg_cfg_mut[..], 3, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    ok_p4 && ok_n5 && ok_n6 && ok_n7 && ok_n8
+}
+
 public machine run_shard_0_diag(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
     transition {
         !|chk|::lifecycle_example() -> 1,
@@ -2320,6 +2376,8 @@ public machine run_shard_0_diag(ts: @mutable |lex|::TokenStream, prog: @mutable 
         !test_check_shift_and_bitwise_bounds(ts, prog, mono, ir, cs) -> 103,
         !test_check_bitnot_wrap_trap_rel_bounds(ts, prog, mono, ir, cs) -> 104,
         !test_check_write_only_standing_invariants(ts, prog, mono, ir, cs) -> 105,
+        !test_check_math_app_forwarding_core(ts, prog, mono, ir, cs) -> 106,
+        !test_check_math_app_forwarding_mutations(ts, prog, mono, ir, cs) -> 107,
         !test_check_pos_const_add(ts, prog, mono, ir, cs) -> 2,
         !test_check_pos_mutable_flow(ts, prog, mono, ir, cs) -> 3,
         !test_check_neg_overflow_and_underflow(ts, prog, mono, ir, cs) -> 4,

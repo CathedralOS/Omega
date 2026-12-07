@@ -444,7 +444,7 @@ requires c_idx < 4092 terminates? {
     let n_idx: u64 = c_idx + 1;
     let p_idx: u64 = c_idx + 2;
     let k_after: u16 = tok_kind(ts, p_idx);
-    let first_f: u64 = match prog.member_count < 127 { true -> prog.member_count + 1, _ -> 0 };
+    let first_f: u64 = match prog.member_count < 511 { true -> prog.member_count + 1, _ -> 0 };
     transition tok_kind(ts, c_idx) == |lex|::TOK_CASE && tok_kind(ts, n_idx) == |lex|::TOK_IDENT && first_f > 0 {
         true -> dispatch(src, ts, n_idx, p_idx, k_after, tag_val, first_f, prog),
         _ -> fail_zero(prog, tok_start(ts, c_idx))
@@ -1454,8 +1454,29 @@ requires dom_idx < 4091 terminates? {
             k == |lex|::TOK_LBRACKET -> scan_bracket_carrier(src, ts, c_idx, c_idx + 1, 1, dom_idx, flags, prog),
             k == |lex|::TOK_IDENT && tok_kind(ts, c_idx + 1) == |lex|::TOK_COLON2 && tok_kind(ts, c_idx + 2) == |lex|::TOK_IDENT
                 -> walk_path(src, ts, c_idx + 2, tok_start(ts, c_idx), ts.tokens[c_idx].len, tok_start(ts, c_idx + 2), 0, 0, flags, prog),
+            k == |lex|::TOK_IDENT && tok_kind(ts, c_idx + 1) == |lex|::TOK_LT
+                -> skip_carrier_args(src, ts, c_idx, c_idx + 2, 1, dom_idx, flags, prog),
             _ -> fail_zero(prog, tok_start(ts, dom_idx))
         }
+    }
+
+    machine skip_carrier_args(src: @[u8], ts: @|lex|::TokenStream, c_idx: u64, cur: u64, depth: u64, dom_idx: u64, flags: u8, prog: @mutable |arena|::ProgramArena) -> u64
+    requires c_idx < 4091 terminates? {
+        let k: u16 = tok_kind(ts, cur);
+        transition {
+            depth == 0 && cur < 4093 && k == |lex|::TOK_COLON2 && tok_kind(ts, cur + 1) == |lex|::TOK_IDENT
+                -> finish_carrier_args(src, ts, c_idx, cur, flags, prog),
+            k == |lex|::TOK_LT && depth < 16 && cur < 4094 -> skip_carrier_args(src, ts, c_idx, cur + 1, depth + 1, dom_idx, flags, prog),
+            k == |lex|::TOK_GT && depth > 0 && cur < 4094 -> skip_carrier_args(src, ts, c_idx, cur + 1, depth - 1, dom_idx, flags, prog),
+            k == |lex|::TOK_SHR && depth >= 2 && cur < 4094 -> skip_carrier_args(src, ts, c_idx, cur + 1, depth - 2, dom_idx, flags, prog),
+            depth > 0 && k != |lex|::TOK_EOF && cur <= ts.count && cur < 4094 -> skip_carrier_args(src, ts, c_idx, cur + 1, depth, dom_idx, flags, prog),
+            _ -> fail_zero(prog, tok_start(ts, dom_idx))
+        }
+    }
+
+    machine finish_carrier_args(src: @[u8], ts: @|lex|::TokenStream, c_idx: u64, cc_i: u64, flags: u8, prog: @mutable |arena|::ProgramArena) -> u64
+    requires c_idx < 4091, cc_i < 4093 terminates? {
+        walk_path(src, ts, cc_i + 1, tok_start(ts, c_idx), ts.tokens[c_idx].len, tok_start(ts, cc_i + 1), 0, 0, flags, prog)
     }
 
     machine scan_bracket_carrier(src: @[u8], ts: @|lex|::TokenStream, c_start: u64, cur: u64, depth: u64, dom_idx: u64, flags: u8, prog: @mutable |arena|::ProgramArena) -> u64
@@ -3943,10 +3964,10 @@ requires start <= end, end <= src.length terminates? {
             c == 47 && i + 1 < end && src[i + 1] == 47 -> skip_c(src, i + 2, end, depth, bdepth),
             c == 47 && i + 1 < end && src[i + 1] == 42 -> skip_blk(src, i + 2, end, 1, depth, bdepth),
             c == 123 && depth < 1000000 -> scan(src, i + 1, end, depth + 1, bdepth, false),
-            c == 125 && depth == 1 -> after_rbrace(src, i + 1, end),
-            c == 125 && depth > 1 -> scan(src, i + 1, end, depth - 1, bdepth, false),
-            c == 91 && bdepth < 1000000 -> scan(src, i + 1, end, depth, bdepth + 1, false),
-            c == 93 && bdepth > 0 -> scan(src, i + 1, end, depth, bdepth - 1, false),
+            c == 125 && depth == 1 && bdepth == 0 -> after_rbrace(src, i + 1, end),
+            c == 125 && depth > 0 -> scan(src, i + 1, end, depth - 1, bdepth, false),
+            (c == 91 || c == 40) && bdepth < 1000000 -> scan(src, i + 1, end, depth, bdepth + 1, false),
+            (c == 93 || c == 41) && bdepth > 0 -> scan(src, i + 1, end, depth, bdepth - 1, false),
             c == 59 && depth == 0 && bdepth == 0 -> (i + 1),
             _ -> scan(src, i + 1, end, depth, bdepth, false)
         }
@@ -7109,9 +7130,34 @@ machine resolve_route_decl_id(src: @[u8], prog: @|arena|::ProgramArena, s0: u64,
     }
     machine lookup_route(src: @[u8], prog: @|arena|::ProgramArena, s: u64, e: u64) -> u64 terminates? {
         transition s < e && e <= src.length {
-            true -> do_lr(src, prog, s, e),
+            true -> check_qual(src, prog, s, e),
             _ -> 0
         }
+    }
+    // Cross-file `|mod|::...` routes resolve when the target module is already
+    // indexed in `prog`; otherwise return 65535 so `ISSUANCE_ONLY` stays closed
+    // without failing on cyclic core imports or streaming batches.
+    machine check_qual(src: @[u8], prog: @|arena|::ProgramArena, s: u64, e: u64) -> u64
+    requires s < e, e <= src.length terminates? {
+        let s1: u64 = match s < 1000000000 { true -> s + 1, _ -> e };
+        transition src[s] == 124 && s1 < e {
+            true -> strip_qual(src, prog, s1, e),
+            _ -> do_lr(src, prog, s, e)
+        }
+    }
+    machine strip_qual(src: @[u8], prog: @|arena|::ProgramArena, s1: u64, e: u64) -> u64
+    requires s1 < e, e <= src.length terminates? {
+        let p2: u64 = find_byte_in_span(src, s1, e, 124); // '|'
+        let s3: u64 = match p2 < 1000000000 { true -> p2 + 3, _ -> e };
+        transition p2 > s1 && p2 < 1000000000 && s3 < e && p2 + 2 < e && src[p2 + 1] == 58 && src[p2 + 2] == 58 {
+            true -> resolve_qual_rest(src, prog, s3, e),
+            _ -> 0
+        }
+    }
+    machine resolve_qual_rest(src: @[u8], prog: @|arena|::ProgramArena, s: u64, e: u64) -> u64
+    requires s < e, e <= src.length terminates? {
+        let did: u64 = do_lr(src, prog, s, e);
+        match did > 0 { true -> did, _ -> 65535 }
     }
     machine do_lr(src: @[u8], prog: @|arena|::ProgramArena, s: u64, e: u64) -> u64
     requires s < e, e <= src.length terminates? {
@@ -7195,9 +7241,11 @@ machine parse_access_route_list(src: @[u8], prog: @mutable |arena|::ProgramArena
         let comma: u64 = find_byte_in_span(src, p, end, 44); // ','
         let did: u64 = resolve_route_decl_id(src, prog, p, comma);
         let next_cur: u64 = match comma < end { true -> comma + 1, _ -> end };
-        let ok: bool = did > 0 && cnt < 255 && |arena|::push_access_route(@mutable prog.access_policies, did);
+        let is_def: bool = did == 65535;
+        let ok: bool = is_def || (did > 0 && cnt < 255 && |arena|::push_access_route(@mutable prog.access_policies, did));
+        let next_cnt: u8 = match is_def { true -> cnt, _ -> match cnt < 255 { true -> cnt + 1, _ -> cnt } };
         transition ok {
-            true -> walk(src, prog, next_cur, end, first, cnt + 1),
+            true -> walk(src, prog, next_cur, end, first, next_cnt),
             _ -> fail_rl(prog, p)
         }
     }
@@ -7262,10 +7310,12 @@ requires bit >= 4, bit < 64 terminates? {
     machine commit_single(src: @[u8], prog: @mutable |arena|::ProgramArena, bit: u64, s: u64, e: u64) -> bool
     requires bit >= 4, bit < 64, e <= src.length terminates? {
         let did: u64 = resolve_route_decl_id(src, prog, s, e);
-        let first: u16 = match prog.access_policies.route_count < 255 { true -> prog.access_policies.route_count + 1, _ -> 0 };
-        let ok: bool = did > 0 && first > 0 && |arena|::push_access_route(@mutable prog.access_policies, did);
-        transition ok {
-            true -> write_single(prog, bit, first),
+        let is_def: bool = did == 65535;
+        let first: u16 = match !is_def && prog.access_policies.route_count < 255 { true -> prog.access_policies.route_count + 1, _ -> 0 };
+        let ok: bool = is_def || (did > 0 && first > 0 && |arena|::push_access_route(@mutable prog.access_policies, did));
+        transition {
+            is_def -> set_only_empty(prog, bit),
+            ok -> write_single(prog, bit, first),
             _ -> |arena|::fail_program(prog, s)
         }
     }

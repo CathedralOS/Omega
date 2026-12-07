@@ -6553,6 +6553,7 @@ machine emit_simd_packed_mem(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb:
             156 -> emit_m18_op(out, vb, ins),                     // OP_ASM_HALT
             157 -> emit_m18_op(out, vb, ins),                     // OP_PTR_MARSHAL
             177 -> emit_byte_obs(out, vb, ins),                   // OP_BYTE_OBS
+            178 -> true,                                          // OP_MATH_APP (INST_ERASED)
             _  -> false
         }
         }

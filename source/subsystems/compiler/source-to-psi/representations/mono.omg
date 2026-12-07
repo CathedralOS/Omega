@@ -1598,6 +1598,7 @@ public machine resolve_fast_builtin(src: @[u8], s: u64, l: u64) -> u16 terminate
         3 -> match s < 1000000000 && s + 3 <= src.length { true -> check3(src, s), _ -> 0 },
         4 -> match s < 1000000000 && s + 4 <= src.length { true -> check4(src, s), _ -> 0 },
         5 -> match s < 1000000000 && s + 5 <= src.length { true -> check5(src, s), _ -> 0 },
+        7 -> match s < 1000000000 && s + 7 <= src.length { true -> check7(src, s), _ -> 0 },
         _ -> 0
     }
     machine check2(src: @[u8], s: u64) -> u16
@@ -1651,6 +1652,15 @@ public machine resolve_fast_builtin(src: @[u8], s: u64, l: u64) -> u16 terminate
     requires s < 1000000000, s + 5 <= src.length terminates? {
         transition src[s] == 78 && src[s + 1] == 101 && src[s + 2] == 118 && src[s + 3] == 101 && src[s + 4] == 114 {
             true -> |fir|::TY_NEVER,
+            _ -> 0
+        }
+    }
+    machine check7(src: @[u8], s: u64) -> u16
+    requires s < 1000000000, s + 7 <= src.length terminates? {
+        transition src[s] == 97 && src[s + 1] == 100 && src[s + 2] == 100 && src[s + 3] == 114
+            && src[s + 4] == 101 && src[s + 5] == 115 && src[s + 6] == 115
+        {
+            true -> |fir|::TY_ADDRESS,
             _ -> 0
         }
     }
