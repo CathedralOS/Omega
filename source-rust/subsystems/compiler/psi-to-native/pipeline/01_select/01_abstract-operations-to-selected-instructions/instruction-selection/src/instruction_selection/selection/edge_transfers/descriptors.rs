@@ -268,10 +268,16 @@ fn memory_pointer(
     byte_size: u32,
 ) -> Result<(VirtualRegisterId, u32), SelectedInstructionError> {
     let function = emission.function;
-    if emission
-        .environment
-        .admits_pointer_displacement(byte_offset, byte_size)
-    {
+    let admits = if byte_size == 16 {
+        emission
+            .environment
+            .admits_packed_vector_displacement(byte_offset, byte_size)
+    } else {
+        emission
+            .environment
+            .admits_pointer_displacement(byte_offset, byte_size)
+    };
+    if admits {
         return Ok((pointer, byte_offset));
     }
     let key = emission
@@ -295,7 +301,17 @@ fn copy(emission: &mut Emission<'_>, extent: CopyExtent) -> Result<(), SelectedI
     if extent.byte_size > extent_copy::INLINE_MAX_BYTES {
         return bulk_copy(emission, extent);
     }
-    for (cursor, width) in extent_copy::chunks(extent.byte_size) {
+    let vector128_keys = (extent.byte_size >= extent_copy::VECTOR128_MIN_BYTES
+        && emission.environment.target().architecture == target::Architecture::Aarch64)
+        .then(|| {
+            Some((
+                emission.constraints.keys.packed_load_128?,
+                emission.constraints.keys.packed_store_128?,
+            ))
+        })
+        .flatten();
+    let max_width = if vector128_keys.is_some() { 16 } else { 8 };
+    for (cursor, width) in extent_copy::chunks_with_max(extent.byte_size, max_width) {
         let byte_offset = extent
             .source_offset
             .checked_add(cursor)
@@ -311,16 +327,40 @@ fn copy(emission: &mut Emission<'_>, extent: CopyExtent) -> Result<(), SelectedI
             .lineage_offset
             .checked_add(cursor)
             .ok_or_else(|| invalid(function))?;
-        let (kind, key) = load_transfer(&emission.constraints.keys, u32::from(width), displacement)
-            .ok_or_else(|| invalid(function))?;
-        let value = emission.emit(
-            kind,
-            key.ok_or_else(|| invalid(function))?,
-            &[source],
-            extent.lineage_place,
-            lineage_offset,
-            None,
-        )?;
+        let value = if width == 16
+            && let Some((load128_key, _)) = vector128_keys
+        {
+            let scalar_type = semantic_vocabulary::ScalarType::Integer(
+                semantic_vocabulary::IntegerType::new(
+                    semantic_vocabulary::IntegerSign::Unsigned,
+                    128,
+                )
+                .map_err(|_| invalid(function))?,
+            );
+            emission.emit_typed(
+                SelectedInstructionKind::PackedLoad128 {
+                    byte_offset: displacement,
+                },
+                load128_key,
+                &[source],
+                extent.lineage_place,
+                lineage_offset,
+                scalar_type,
+                None,
+            )?
+        } else {
+            let (kind, key) =
+                load_transfer(&emission.constraints.keys, u32::from(width), displacement)
+                    .ok_or_else(|| invalid(function))?;
+            emission.emit(
+                kind,
+                key.ok_or_else(|| invalid(function))?,
+                &[source],
+                extent.lineage_place,
+                lineage_offset,
+                None,
+            )?
+        };
         if let Some(binding) = extent.read_binding {
             let load = emission
                 .instructions
@@ -348,9 +388,17 @@ fn copy(emission: &mut Emission<'_>, extent: CopyExtent) -> Result<(), SelectedI
             u32::from(width),
         )?;
         let store = emission.instruction_id()?;
-        emission.instructions.push(
-            crate::instruction_selection::selection::constraints::instruction(
-                store,
+        let (store_kind, store_key) = if width == 16
+            && let Some((_, store128_key)) = vector128_keys
+        {
+            (
+                SelectedInstructionKind::PackedStore128 {
+                    byte_offset: displacement,
+                },
+                store128_key,
+            )
+        } else {
+            (
                 SelectedInstructionKind::Store {
                     byte_offset: displacement,
                     byte_size: width,
@@ -360,6 +408,13 @@ fn copy(emission: &mut Emission<'_>, extent: CopyExtent) -> Result<(), SelectedI
                     .keys
                     .store
                     .ok_or_else(|| invalid(function))?,
+            )
+        };
+        emission.instructions.push(
+            crate::instruction_selection::selection::constraints::instruction(
+                store,
+                store_kind,
+                store_key,
                 &[destination, value],
                 provenance(emission.edge),
                 emission.catalog,

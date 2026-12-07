@@ -62,7 +62,17 @@ pub(crate) fn copy(
             provenance,
         );
     }
-    for (cursor, width) in extent_copy::chunks(byte_size) {
+    let vector128_keys = (byte_size >= extent_copy::VECTOR128_MIN_BYTES
+        && builder.environment.target().architecture == target::Architecture::Aarch64)
+        .then(|| {
+            Some((
+                builder.constraints.keys.packed_load_128?,
+                builder.constraints.keys.packed_store_128?,
+            ))
+        })
+        .flatten();
+    let max_width = if vector128_keys.is_some() { 16 } else { 8 };
+    for (cursor, width) in extent_copy::chunks_with_max(byte_size, max_width) {
         let offset = from
             .byte_offset
             .checked_add(cursor)
@@ -76,6 +86,43 @@ pub(crate) fn copy(
                 u32::from(width),
                 provenance.clone(),
             )?;
+        if width == 16
+            && let Some((load128_key, store128_key)) = vector128_keys
+        {
+            let value = vector128_transport_register(builder, load128_key, from.place, offset)?;
+            access(builder, origin, &from, cursor, 16, Written::None)?;
+            builder.emit(
+                SelectedInstructionKind::PackedLoad128 {
+                    byte_offset: displacement,
+                },
+                load128_key,
+                &[input, value],
+                provenance.clone(),
+            )?;
+            let offset = to
+                .byte_offset
+                .checked_add(cursor)
+                .ok_or_else(SelectedInstructionError::custody)?;
+            let (output, displacement) =
+                crate::instruction_selection::selection::construction::scalar_graph::structural::displaced_memory_pointer(
+                    builder,
+                    to.place,
+                    to.pointer,
+                    offset,
+                    16,
+                    provenance.clone(),
+                )?;
+            access(builder, origin, &to, cursor, 16, Written::Structural)?;
+            builder.emit(
+                SelectedInstructionKind::PackedStore128 {
+                    byte_offset: displacement,
+                },
+                store128_key,
+                &[output, value],
+                provenance.clone(),
+            )?;
+            continue;
+        }
         let value = transport_register(builder, from.place, offset)?;
         access(
             builder,
@@ -117,6 +164,57 @@ pub(crate) fn copy(
         builder.emit_store(displacement, width, output, value, provenance.clone())?;
     }
     Ok(())
+}
+
+pub(crate) fn vector128_transport_register(
+    builder: &mut Builder<'_>,
+    load128_key: register_model::RegisterConstraintKey,
+    place: PlaceId,
+    byte_offset: u32,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let instruction = selected_instructions::SelectedInstructionId(
+        builder
+            .instructions
+            .len()
+            .try_into()
+            .map_err(|_| SelectedInstructionError::custody())?,
+    );
+    let constraint_row = builder
+        .catalog
+        .catalog()
+        .constraint(load128_key)
+        .ok_or(SelectedInstructionError::MissingConstraint(load128_key))?;
+    let class = constraint_row
+        .operands
+        .get(1)
+        .ok_or_else(SelectedInstructionError::custody)?
+        .class;
+    let id = VirtualRegisterId(
+        builder
+            .registers
+            .len()
+            .try_into()
+            .map_err(|_| SelectedInstructionError::custody())?,
+    );
+    let scalar_type = semantic_vocabulary::ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 128)
+            .map_err(|_| SelectedInstructionError::custody())?,
+    );
+    builder
+        .registers
+        .push(selected_instructions::VirtualRegister {
+            id,
+            scalar_type,
+            class,
+            origin: selected_instructions::VirtualRegisterOrigin::AbiTransport {
+                instruction,
+                place,
+                byte_offset,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+    Ok(id)
 }
 
 fn address(

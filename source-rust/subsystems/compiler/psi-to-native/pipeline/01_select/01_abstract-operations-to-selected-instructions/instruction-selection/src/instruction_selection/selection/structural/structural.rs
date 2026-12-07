@@ -596,10 +596,16 @@ pub(crate) fn displaced_memory_pointer(
     byte_size: u32,
     provenance: SelectedInstructionProvenance,
 ) -> Result<(VirtualRegisterId, u32), SelectedInstructionError> {
-    if builder
-        .environment
-        .admits_pointer_displacement(byte_offset, byte_size)
-    {
+    let admits = if byte_size == 16 {
+        builder
+            .environment
+            .admits_packed_vector_displacement(byte_offset, byte_size)
+    } else {
+        builder
+            .environment
+            .admits_pointer_displacement(byte_offset, byte_size)
+    };
+    if admits {
         return Ok((pointer, byte_offset));
     }
     if provenance.as_data().work.is_empty()
