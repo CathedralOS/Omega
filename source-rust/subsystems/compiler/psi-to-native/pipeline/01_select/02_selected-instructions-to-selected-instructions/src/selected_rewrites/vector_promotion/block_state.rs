@@ -11,6 +11,7 @@ pub(super) struct BlockCtx<'a> {
     pub(super) raw_read_blocks: &'a HashMap<LocalStorageSlotId, HashSet<usize>>,
     pub(super) structural_edge_read_slots: &'a HashMap<usize, HashSet<LocalStorageSlotId>>,
     pub(super) multi_def_vregs: &'a HashSet<VirtualRegisterId>,
+    pub(super) vreg_use_blocks: &'a HashMap<VirtualRegisterId, HashSet<usize>>,
     pub(super) next_inst_id: &'a mut u32,
     pub(super) next_vreg_id: &'a mut u32,
     pub(super) added_vregs: &'a mut Vec<VirtualRegister>,

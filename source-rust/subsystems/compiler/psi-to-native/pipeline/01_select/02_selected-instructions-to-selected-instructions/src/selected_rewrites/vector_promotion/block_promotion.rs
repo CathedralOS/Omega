@@ -854,6 +854,13 @@ impl<'a> BlockCtx<'a> {
         if self.multi_def_vregs.contains(&loaded_vreg) {
             return false;
         }
+        if self
+            .vreg_use_blocks
+            .get(&loaded_vreg)
+            .is_some_and(|blocks| blocks.iter().any(|&b| b != self.current_block_idx))
+        {
+            return false;
+        }
         let term = terminator_instruction(&block.terminator);
         if term
             .operands
@@ -1027,6 +1034,13 @@ impl<'a> BlockCtx<'a> {
         is_high_vec: bool,
         is_const: bool,
     ) -> bool {
+        if self
+            .vreg_use_blocks
+            .get(&vreg)
+            .is_some_and(|blocks| blocks.iter().any(|&b| b != self.current_block_idx))
+        {
+            return false;
+        }
         let term = terminator_instruction(&block.terminator);
         if term.operands.iter().any(|op| op.virtual_register == vreg) {
             return false;
