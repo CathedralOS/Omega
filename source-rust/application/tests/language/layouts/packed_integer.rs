@@ -125,20 +125,19 @@ fn dependent_additions_wrap_each_lane() {
 #[test]
 fn byte_xor_and_carryless_fold_match_all_sixteen_bytes() {
     let source = r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u8x16.omg as packed;
+use {system}/arch/x86_64.omg as x86;
 
 public machine main() crashes? Trap {
     let left: [u8; 16] = [129u8, 162u8, 54u8, 196u8, 2u8, 215u8, 165u8, 193u8, 243u8, 194u8, 153u8, 100u8, 192u8, 203u8, 105u8, 128u8];
     let right: [u8; 16] = [113u8, 8u8, 52u8, 18u8, 73u8, 61u8, 176u8, 227u8, 69u8, 193u8, 35u8, 171u8, 119u8, 176u8, 21u8, 252u8];
-    let a: |simd|::Lanes<u8, 16> = |packed|::load(@left);
-    let b: |simd|::Lanes<u8, 16> = |packed|::load(@right);
-    let xor: |simd|::Lanes<u8, 16> = |packed|::bit_xor(@a, @b);
-    let fold: |simd|::Lanes<u8, 16> = |packed|::clmul_step(@a, @b);
+    let a: |x86|::M128i = |x86|::mm_load_si128(@left);
+    let b: |x86|::M128i = |x86|::mm_load_si128(@right);
+    let xor: |x86|::M128i = |x86|::mm_xor_si128(@a, @b);
+    let fold: |x86|::M128i = |x86|::mm_clmul_fold_si128(@a, @b);
     mutable x: [u8; 16];
     mutable product: [u8; 16];
-    |packed|::store(@mutable x, @xor);
-    |packed|::store(@mutable product, @fold);
+    |x86|::mm_store_si128(@mutable x, @xor);
+    |x86|::mm_store_si128(@mutable product, @fold);
     transition x[0] == 240u8 && x[1] == 170u8 && x[2] == 2u8 && x[3] == 214u8
                && x[4] == 75u8 && x[5] == 234u8 && x[6] == 21u8 && x[7] == 34u8
                && x[8] == 182u8 && x[9] == 3u8 && x[10] == 186u8 && x[11] == 207u8
@@ -691,11 +690,10 @@ public machine main() {
 #[test]
 fn u8x16_eq_gt_signed_bit_and_movemask_match_psi_and_native() {
     let source = r#"
-use {system}/simd/simd.omg as simd;
-use {system}/simd/u8x16.omg as u8x16;
+use {system}/arch/x86_64.omg as x86;
 
 public machine main() crashes? Trap {
-    // 1. eq_mask + movemask: match ASCII space (0x20) across a 16-byte chunk.
+    // 1. mm_cmpeq_epi8 + mm_movemask_epi8: match ASCII space (0x20) across a 16-byte chunk.
     // Spaces at lanes 0, 5, 11, 15 -> mask = (1<<0)|(1<<5)|(1<<11)|(1<<15) = 0x8821 = 34849u32.
     let chunk: [u8; 16] = [
         32u8, 97u8, 98u8, 99u8, 100u8, 32u8, 120u8, 121u8,
@@ -705,14 +703,14 @@ public machine main() crashes? Trap {
         32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8,
         32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8
     ];
-    let vc: |simd|::Lanes<u8, 16> = |u8x16|::load(@chunk);
-    let vs: |simd|::Lanes<u8, 16> = |u8x16|::load(@spaces);
-    let eq_spaces: |simd|::Lanes<u8, 16> = |u8x16|::eq_mask(@vc, @vs);
+    let vc: |x86|::M128i = |x86|::mm_load_si128(@chunk);
+    let vs: |x86|::M128i = |x86|::mm_load_si128(@spaces);
+    let eq_spaces: |x86|::M128i = |x86|::mm_cmpeq_epi8(@vc, @vs);
     mutable eq_out: [u8; 16];
-    |u8x16|::store(@mutable eq_out, @eq_spaces);
-    let space_mask: u32 = |u8x16|::movemask(@eq_spaces);
+    |x86|::mm_store_si128(@mutable eq_out, @eq_spaces);
+    let space_mask: u32 = |x86|::mm_movemask_epi8(@eq_spaces);
 
-    // 2. gt_signed_mask: test signed 8-bit boundary (0x7F=127 > 0x80=-128 -> 0xFF;
+    // 2. mm_cmpgt_epi8: test signed 8-bit boundary (0x7F=127 > 0x80=-128 -> 0xFF;
     //    0x80=-128 > 0x7F=127 -> 0x00; 0xFF=-1 > 0x80=-128 -> 0xFF; 0x00=0 > 0xFF=-1 -> 0xFF;
     //    equal lanes -> 0x00).
     let left_s: [u8; 16] = [
@@ -741,14 +739,14 @@ public machine main() crashes? Trap {
     // 14: 1 > 0 => T (bit 14)
     // 15: -1 > 0 => F
     // Expected movemask = 0x554D = 21837u32.
-    let vl: |simd|::Lanes<u8, 16> = |u8x16|::load(@left_s);
-    let vr: |simd|::Lanes<u8, 16> = |u8x16|::load(@right_s);
-    let gt_res: |simd|::Lanes<u8, 16> = |u8x16|::gt_signed_mask(@vl, @vr);
+    let vl: |x86|::M128i = |x86|::mm_load_si128(@left_s);
+    let vr: |x86|::M128i = |x86|::mm_load_si128(@right_s);
+    let gt_res: |x86|::M128i = |x86|::mm_cmpgt_epi8(@vl, @vr);
     mutable gt_out: [u8; 16];
-    |u8x16|::store(@mutable gt_out, @gt_res);
-    let gt_mask: u32 = |u8x16|::movemask(@gt_res);
+    |x86|::mm_store_si128(@mutable gt_out, @gt_res);
+    let gt_mask: u32 = |x86|::mm_movemask_epi8(@gt_res);
 
-    // 3. bit_and + gt_signed_mask: classify lowercase ASCII ('a'..'z' = 97..=122)
+    // 3. mm_and_si128 + mm_cmpgt_epi8: classify lowercase ASCII ('a'..'z' = 97..=122)
     //    via (chunk > 96) & (123 > chunk).
     //    In `chunk`, lowercase letters are at lanes 1, 2, 3, 4, 6, 7, 8 -> mask = 0x01DE = 478u32.
     let lo_bound: [u8; 16] = [
@@ -759,26 +757,26 @@ public machine main() crashes? Trap {
         123u8, 123u8, 123u8, 123u8, 123u8, 123u8, 123u8, 123u8,
         123u8, 123u8, 123u8, 123u8, 123u8, 123u8, 123u8, 123u8
     ];
-    let vlo: |simd|::Lanes<u8, 16> = |u8x16|::load(@lo_bound);
-    let vhi: |simd|::Lanes<u8, 16> = |u8x16|::load(@hi_bound);
-    let gt_lo: |simd|::Lanes<u8, 16> = |u8x16|::gt_signed_mask(@vc, @vlo);
-    let lt_hi: |simd|::Lanes<u8, 16> = |u8x16|::gt_signed_mask(@vhi, @vc);
-    let is_lower: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@gt_lo, @lt_hi);
-    let lower_mask: u32 = |u8x16|::movemask(@is_lower);
+    let vlo: |x86|::M128i = |x86|::mm_load_si128(@lo_bound);
+    let vhi: |x86|::M128i = |x86|::mm_load_si128(@hi_bound);
+    let gt_lo: |x86|::M128i = |x86|::mm_cmpgt_epi8(@vc, @vlo);
+    let lt_hi: |x86|::M128i = |x86|::mm_cmpgt_epi8(@vhi, @vc);
+    let is_lower: |x86|::M128i = |x86|::mm_and_si128(@gt_lo, @lt_hi);
+    let lower_mask: u32 = |x86|::mm_movemask_epi8(@is_lower);
 
     // 4. movemask edge cases: all-0, all-FF, lane 0 only, lane 15 only.
     let zeros: [u8; 16] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     let ones: [u8; 16] = [255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8];
     let lane0: [u8; 16] = [128u8, 127u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 127u8];
     let lane15: [u8; 16] = [127u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 128u8];
-    let vz: |simd|::Lanes<u8, 16> = |u8x16|::load(@zeros);
-    let vo: |simd|::Lanes<u8, 16> = |u8x16|::load(@ones);
-    let v0: |simd|::Lanes<u8, 16> = |u8x16|::load(@lane0);
-    let v15: |simd|::Lanes<u8, 16> = |u8x16|::load(@lane15);
-    let mz: u32 = |u8x16|::movemask(@vz);
-    let mo: u32 = |u8x16|::movemask(@vo);
-    let m0: u32 = |u8x16|::movemask(@v0);
-    let m15: u32 = |u8x16|::movemask(@v15);
+    let vz: |x86|::M128i = |x86|::mm_load_si128(@zeros);
+    let vo: |x86|::M128i = |x86|::mm_load_si128(@ones);
+    let v0: |x86|::M128i = |x86|::mm_load_si128(@lane0);
+    let v15: |x86|::M128i = |x86|::mm_load_si128(@lane15);
+    let mz: u32 = |x86|::mm_movemask_epi8(@vz);
+    let mo: u32 = |x86|::mm_movemask_epi8(@vo);
+    let m0: u32 = |x86|::mm_movemask_epi8(@v0);
+    let m15: u32 = |x86|::mm_movemask_epi8(@v15);
 
     transition eq_out[0] == 255u8 && eq_out[1] == 0u8 && eq_out[5] == 255u8 && eq_out[15] == 255u8 &&
                space_mask == 34849u32 &&
@@ -1071,19 +1069,19 @@ public machine main() crashes? Trap {{
 fn unsigned_dot_product_groups_four_full_range_byte_products() {
     assert_silent_return_under_each_selection(
         r#"
-use {system}/simd/u8x16.omg as bytes;
-use {system}/simd/u32x4.omg as words;
-use {system}/simd/simd.omg as simd;
+use {system}/arch/aarch64.omg as neon;
 
 
 public machine main() crashes? Trap {
     let a: [u8; 16] = [255u8, 255u8, 255u8, 255u8, 255u8, 0u8, 128u8, 1u8, 1u8, 2u8, 3u8, 4u8, 7u8, 11u8, 13u8, 17u8];
     let b: [u8; 16] = [255u8, 255u8, 255u8, 255u8, 128u8, 255u8, 127u8, 254u8, 64u8, 63u8, 62u8, 61u8, 1u8, 1u8, 1u8, 1u8];
-    let left: |simd|::Lanes<u8, 16> = |bytes|::load(@a);
-    let right: |simd|::Lanes<u8, 16> = |bytes|::load(@b);
-    let dots: |simd|::Lanes<u32, 4> = |words|::udot_u8x16(@left, @right);
+    let z: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let left: |neon|::Uint8x16 = |neon|::vld1q_u8_array(@a);
+    let right: |neon|::Uint8x16 = |neon|::vld1q_u8_array(@b);
+    let zero: |neon|::Uint32x4 = |neon|::vld1q_u32_array(@z);
+    let dots: |neon|::Uint32x4 = |neon|::vdotq_u32(@zero, @left, @right);
     mutable lanes: [u32; 4];
-    |words|::store(@mutable lanes, @dots);
+    |neon|::vst1q_u32_array(@mutable lanes, @dots);
     transition lanes[0u64] == 260100u32 && lanes[1u64] == 49150u32 && lanes[2u64] == 620u32 && lanes[3u64] == 48u32 {
         true -> done(),
         false -> wrong()

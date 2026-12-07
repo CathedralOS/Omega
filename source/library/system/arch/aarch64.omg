@@ -164,7 +164,43 @@ public machine vreinterpretq_u32_s32(a: @Int32x4) -> Uint32x4 {
     }
 }
 
-// --- Safe checked-slice loads and stores (including NEON ld3/st3/ld4/st4) ---
+// --- Safe checked-slice and fixed-array loads and stores (including NEON ld3/st3/ld4/st4) ---
+
+public machine vld1q_u8_array(source: @[u8; 16]) -> Uint8x16 {
+    Uint8x16 { lanes: $source }
+}
+
+public machine vst1q_u8_array(destination: @mutable [u8; 16], value: @Uint8x16) {
+    $destination = value.lanes;
+}
+
+public machine vld1q_u32_array(source: @[u32; 4]) -> Uint32x4 {
+    Uint32x4 { lanes: $source }
+}
+
+public machine vst1q_u32_array(destination: @mutable [u32; 4], value: @Uint32x4) {
+    $destination = value.lanes;
+}
+
+public machine vld3q_u8_planar(source: @[u8; 48], destination: @mutable [u8; 48]) {
+    asm { vdeinterleave3_u8x16 $destination, source }
+}
+
+public machine vst3q_u8_planar(source: @[u8; 48], destination: @mutable [u8; 48]) {
+    asm { vinterleave3_u8x16 $destination, source }
+}
+
+public machine vld4q_u8_planar(source: @[u8; 64], destination: @mutable [u8; 64]) {
+    asm { vdeinterleave4_u8x16 $destination, source }
+}
+
+public machine vst4q_u8_planar(source: @[u8; 64], destination: @mutable [u8; 64]) {
+    asm { vinterleave4_u8x16 $destination, source }
+}
+
+public machine vst4_u8_planar(source: @[u8; 32], destination: @mutable [u8; 32]) {
+    asm { vinterleave4_u8x8 $destination, source }
+}
 
 public machine vld1q_u8(source: @[u8], offset: u64) -> Uint8x16
 requires source.length >= 16u64 && offset <= source.length - 16u64 {
