@@ -1616,6 +1616,8 @@ data OmegaParser {
     arm_scope_ends: [i32; 16384];
     match_ends: [i32; 16384];
     active_arm_scope: i32;
+    transition_arm_scopes: [i32; 128];
+    transition_arm_depth: i32;
     call_statements: [OmegaCallStatementSyntax; 16384];
     call_expressions: [OmegaCallExpressionSyntax; 16384];
     cast_expressions: [OmegaCastExpressionSyntax; 16384];
