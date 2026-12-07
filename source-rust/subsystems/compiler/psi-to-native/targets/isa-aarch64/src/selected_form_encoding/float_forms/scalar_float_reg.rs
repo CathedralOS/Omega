@@ -70,6 +70,7 @@ pub(in crate::selected_form_encoding) fn try_encode(
         Kind::ScalarFloatBinaryReg { .. }
             | Kind::ScalarFloatUnaryReg { .. }
             | Kind::ScalarFloatCompareReg { .. }
+            | Kind::ScalarFloatCompareFlags { .. }
     ) {
         return None;
     }
@@ -153,9 +154,12 @@ fn encode(
             let double = !form.is_binary32();
             let word = match form.operation {
                 Op::SquareRoot => f_one(double, 0b00_0011, dst, src),
-                Op::ConvertFormat => {
-                    f_one(!double, if double { 0b00_0101 } else { 0b00_0100 }, dst, src)
-                }
+                Op::ConvertFormat => f_one(
+                    !double,
+                    if double { 0b00_0101 } else { 0b00_0100 },
+                    dst,
+                    src,
+                ),
                 _ => return Err(Error::EncodedFormMismatch),
             };
             let mut encoded = MachineEncodedEffects::fallthrough_v1(vec![0], vec![1]);
@@ -209,6 +213,35 @@ fn encode(
                 footprint: Footprint {
                     register_reads: vec![lhs_v, rhs_v],
                     register_writes: vec![dst_v],
+                    writes_nzcv: true,
+                    encoded,
+                },
+            })
+        }
+        Kind::ScalarFloatCompareFlags { format } => {
+            if alternative
+                != (MachineAlternativeKey {
+                    family: Fam::ScalarFloatCompareFlags,
+                    variant: 0,
+                })
+            {
+                return Err(Error::AlternativeMismatch);
+            }
+            let &[lhs_v, rhs_v] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let lhs = resolve_vec128(physical, lhs_v)?;
+            let rhs = resolve_vec128(physical, rhs_v)?;
+            let double = matches!(format, semantic_vocabulary::IeeeFloatFormat::Binary64);
+            let word = fcmp(double, lhs, rhs);
+            let mut encoded = MachineEncodedEffects::fallthrough_v1(vec![0, 1], vec![]);
+            encoded.implicit_unit_uses = fpcr;
+            encoded.implicit_unit_defs = named_units("nzcv");
+            Ok(Encoded {
+                bytes: word.to_le_bytes().to_vec(),
+                footprint: Footprint {
+                    register_reads: vec![lhs_v, rhs_v],
+                    register_writes: vec![],
                     writes_nzcv: true,
                     encoded,
                 },

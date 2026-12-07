@@ -484,6 +484,32 @@ pub(crate) fn build(
             {
                 inverted ^= std::mem::take(&mut builder.branch_compare_inverted);
                 (predicate, operand_type)
+            } else if let Some(row) = comparison
+                && let Some((_, cmp)) = super::super::ieee_float_arithmetic::fusable_branch_compare(
+                    row,
+                    environment.target(),
+                )
+            {
+                builder.branch_compare_inverted = false;
+                match cmp {
+                    semantic_vocabulary::IeeeFloatComparisonOperation::Equal => (
+                        Comparison::Equal,
+                        semantic_vocabulary::ClosedScalarType::Boolean,
+                    ),
+                    semantic_vocabulary::IeeeFloatComparisonOperation::NotEqual => {
+                        inverted = !inverted;
+                        (
+                            Comparison::Equal,
+                            semantic_vocabulary::ClosedScalarType::Boolean,
+                        )
+                    }
+                    semantic_vocabulary::IeeeFloatComparisonOperation::Less
+                    | semantic_vocabulary::IeeeFloatComparisonOperation::Greater => (
+                        Comparison::LessThan,
+                        semantic_vocabulary::ClosedScalarType::Boolean,
+                    ),
+                    _ => return Err(invalid()),
+                }
             } else {
                 builder.branch_compare_inverted = false;
                 let (_, input, _, scalar_type) = builder.resolve(base).ok_or_else(invalid)?;
@@ -914,9 +940,19 @@ fn terminator_requires_value(
 /// that result, but later negations can still use the branch flags. Dead pure
 /// scalar instructions (such as proof-only `BooleanNot` in a false successor)
 /// will not be emitted and do not prevent fusing the comparison.
+#[cfg(test)]
 pub(crate) fn branch_suffix_start(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     block: &LegalizedScalarBlock,
+    is_required: impl Fn(semantic_vocabulary::ValueId) -> bool,
+) -> usize {
+    branch_suffix_start_with_float(source, block, None, is_required)
+}
+
+pub(crate) fn branch_suffix_start_with_float(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    block: &LegalizedScalarBlock,
+    float_branch_target: Option<target::NativeTarget>,
     is_required: impl Fn(semantic_vocabulary::ValueId) -> bool,
 ) -> usize {
     let mut start = block.instructions.len();
@@ -960,7 +996,7 @@ pub(crate) fn branch_suffix_start(
             }
             break;
         }
-        let preceding = match row.kind {
+        let preceding = match &row.kind {
             LegalizedScalarInstructionKind::Compare {
                 operand_type,
                 right_operand_type,
@@ -970,9 +1006,17 @@ pub(crate) fn branch_suffix_start(
             {
                 None
             }
+            LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { .. }
+                if float_branch_target.is_some_and(|target| {
+                    super::super::ieee_float_arithmetic::fusable_branch_compare(row, target)
+                        .is_some()
+                }) =>
+            {
+                None
+            }
             LegalizedScalarInstructionKind::BooleanNot { operand } => (result.scalar_type
                 == semantic_vocabulary::ClosedScalarType::Boolean)
-                .then_some(operand),
+                .then_some(*operand),
             _ => break,
         };
         if source.blocks.iter().any(|owner| {
@@ -1876,5 +1920,109 @@ mod tests {
                 .is_err()
             );
         });
+    }
+
+    #[test]
+    fn branch_suffix_start_with_float_fuses_strict_and_eq_only_on_aarch64() {
+        use super::branch_suffix_start_with_float;
+        use selected_instructions::IeeeFloatArithmeticOperation as FloatOp;
+        use semantic_vocabulary::{
+            BoundaryMachineId, IeeeFloatComparisonOperation as Rel, IeeeFloatFormat,
+        };
+        use target::NativeTarget;
+        use target_vocabulary::NearestIeeeFloatArithmeticRealization;
+
+        let v_lhs = ValueId::new(1).unwrap();
+        let v_rhs = ValueId::new(2).unwrap();
+        let v_cond = ValueId::new(3).unwrap();
+        let effect = operation_evidence::provenance::EffectLink {
+            input: 0,
+            output: 0,
+        };
+        let b1 = BlockId::new(1).unwrap();
+        let b2 = BlockId::new(2).unwrap();
+        let b3 = BlockId::new(3).unwrap();
+        let make_block = |cmp: Rel| LegalizedScalarBlock {
+            id: b1,
+            parameters: vec![],
+            structural_parameters: Default::default(),
+            instructions: vec![LegalizedScalarInstruction {
+                operation: OperationId::new(1).unwrap(),
+                result: Some(LegalizedValueDefinition {
+                    value: v_cond,
+                    definition_site: operation_evidence::provenance::ValueDefinitionSite::Node {
+                        block: b1,
+                        node: 0,
+                    },
+                    scalar_type: ClosedScalarType::Boolean,
+                }),
+                kind: LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic {
+                    boundary: BoundaryMachineId::new(1).unwrap(),
+                    realization: NearestIeeeFloatArithmeticRealization {
+                        operation: FloatOp::Compare(cmp),
+                        format: IeeeFloatFormat::Binary64,
+                        x86_scalar_fma: None,
+                    },
+                    arguments: vec![v_lhs, v_rhs],
+                },
+                work: vec![],
+                effect,
+                ownership: vec![],
+            }],
+            terminator: LegalizedScalarTerminator::Conditional {
+                condition: v_cond,
+                when_true: LegalizedScalarSuccessor {
+                    edge: EdgeId::new(1).unwrap(),
+                    target: b2,
+                    bindings: vec![],
+                    work: vec![],
+                    structural_bindings: vec![],
+                    cleanup_calls: vec![],
+                },
+                when_false: LegalizedScalarSuccessor {
+                    edge: EdgeId::new(2).unwrap(),
+                    target: b3,
+                    bindings: vec![],
+                    work: vec![],
+                    structural_bindings: vec![],
+                    cleanup_calls: vec![],
+                },
+                effect,
+                ownership: vec![],
+            },
+        };
+        let call_plan = evaluate_call_plan(
+            CallingPolicy::native_for_target(NativeTarget::macos_arm64()),
+            &CallSignature {
+                parameters: vec![],
+                result: None,
+            },
+        )
+        .unwrap();
+        let geometry = NativeGeometry::new(&[], NativeTarget::macos_arm64()).unwrap();
+        let run = |cmp: Rel, target: Option<NativeTarget>| {
+            let block = make_block(cmp);
+            let function = LegalizedScalarFunction {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                call_plan: call_plan.clone(),
+                parameters: vec![],
+                entry_block: b1,
+                structural: None,
+                blocks: vec![block],
+            };
+            let source = NativeFunction::new(&function, &geometry);
+            branch_suffix_start_with_float(&source, &function.blocks[0], target, |_| true)
+        };
+        let arm = Some(NativeTarget::macos_arm64());
+        assert_eq!(run(Rel::Less, arm), 0);
+        assert_eq!(run(Rel::Greater, arm), 0);
+        assert_eq!(run(Rel::Equal, arm), 0);
+        assert_eq!(run(Rel::NotEqual, arm), 0);
+        // Negative: <=, >=, and disabled target must not fuse.
+        assert_eq!(run(Rel::LessOrEqual, arm), 1);
+        assert_eq!(run(Rel::GreaterOrEqual, arm), 1);
+        assert_eq!(run(Rel::Less, None), 1);
     }
 }

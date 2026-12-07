@@ -824,6 +824,7 @@ fn is_non_writing_instruction(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::ScalarFloatBinaryReg { .. }
             | SelectedInstructionKind::ScalarFloatUnaryReg { .. }
             | SelectedInstructionKind::ScalarFloatCompareReg { .. }
+            | SelectedInstructionKind::ScalarFloatCompareFlags { .. }
             | SelectedInstructionKind::FloatResultPolicy { .. }
             | SelectedInstructionKind::ScanByteSequence { .. }
             | SelectedInstructionKind::CompareByteSequences

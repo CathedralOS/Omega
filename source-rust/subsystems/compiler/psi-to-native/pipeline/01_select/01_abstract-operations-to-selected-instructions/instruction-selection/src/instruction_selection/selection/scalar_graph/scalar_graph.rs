@@ -298,11 +298,27 @@ pub(crate) fn select_function(
         .function_abi(source.machine)
         .and_then(|abi| abi.assembly_hardware_entry);
     structural::indirect_results::entry(source, environment, &mut builder)?;
+    builder.scalar_float_plan = ieee_float_arithmetic::ScalarFloatPlan::analyze(
+        source,
+        environment.target(),
+        &constraints.keys,
+        catalog,
+        &builder.required_values,
+        &assembly_values,
+        hardware_entry.is_none(),
+    );
+    let float_branch_target = builder
+        .scalar_float_plan
+        .keys
+        .and_then(|keys| keys.compare_flags_key)
+        .map(|_| environment.target());
     let branch_suffix_starts: Vec<usize> = source
         .blocks
         .iter()
         .map(|block| {
-            control::branch_suffix_start(source, block, |v| builder.required_values.contains(&v))
+            control::branch_suffix_start_with_float(source, block, float_branch_target, |v| {
+                builder.required_values.contains(&v)
+            })
         })
         .collect();
     let immediate_capabilities = integer_arithmetic::ImmediateCapabilities {
@@ -323,15 +339,6 @@ pub(crate) fn select_function(
         &branch_suffix_starts,
         &assembly_values,
         &builder.required_values,
-    );
-    builder.scalar_float_plan = ieee_float_arithmetic::ScalarFloatPlan::analyze(
-        source,
-        environment.target(),
-        &constraints.keys,
-        catalog,
-        &builder.required_values,
-        &assembly_values,
-        hardware_entry.is_none(),
     );
     structural::entry(function, source, hardware_entry, environment, &mut builder)?;
     if let Some(hardware_entry) = hardware_entry {
@@ -806,6 +813,10 @@ pub(crate) fn select_function(
                         ieee_comparison::emit(operation, &mut builder)?
                     }
                     LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { .. } => {
+                        if operation_index >= branch_suffix {
+                            ieee_float_arithmetic::emit_branch_compare(operation, &mut builder)?;
+                            continue;
+                        }
                         match ieee_float_arithmetic::emit(operation, &mut builder)? {
                             Some(output) => output,
                             None => continue,

@@ -417,6 +417,8 @@ pub const AARCH64_VECTOR128_TO_FLOAT64: RegisterConstraintKey =
     RegisterConstraintKey::instruction(1089);
 pub const AARCH64_MATERIALIZE_SCALAR_FLOAT_IMMEDIATE: RegisterConstraintKey =
     RegisterConstraintKey::instruction(1090);
+pub const AARCH64_SCALAR_FLOAT_COMPARE_FLAGS: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1091);
 
 pub const AARCH64_STORE: RegisterConstraintKey = RegisterConstraintKey::instruction(15);
 
@@ -429,7 +431,7 @@ pub const AARCH64_FRAME_ADDRESS: RegisterConstraintKey = RegisterConstraintKey::
 pub const AARCH64_BYTE_LITERAL_IMAGE_ADDRESS: RegisterConstraintKey =
     RegisterConstraintKey::instruction(791);
 
-pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 252] = [
+pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 253] = [
     AARCH64_AAPCS64_CALL,
     AARCH64_DARWIN_CALL,
     AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64,
@@ -682,6 +684,7 @@ pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 252] = 
     AARCH64_FLOAT64_TO_VECTOR128,
     AARCH64_VECTOR128_TO_FLOAT64,
     AARCH64_MATERIALIZE_SCALAR_FLOAT_IMMEDIATE,
+    AARCH64_SCALAR_FLOAT_COMPARE_FLAGS,
 ];
 
 pub const AARCH64_SYSTEM_REGISTER_READ: RegisterConstraintKey =

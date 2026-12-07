@@ -108,6 +108,7 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | ScalarFloatBinaryReg { .. }
         | ScalarFloatUnaryReg { .. }
         | ScalarFloatCompareReg { .. }
+        | ScalarFloatCompareFlags { .. }
         | PackedSubF32x4Reg
         | PackedMulF32x4Reg
         | PackedFmaF32x4Reg => UnrosteredReach::Private,
