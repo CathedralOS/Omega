@@ -587,9 +587,34 @@ pub struct LockOrderSummary {
     /// Exact formal atomic fields unconditionally written (non-CAS, non-noop)
     /// before every normal return path, with no preceding crash risk.
     pub(in crate::storage::synchronization) guaranteed_writes: Vec<LockSubject>,
-    /// Subset of `guaranteed_writes` that also excludes known constant-zero
-    /// stores/swaps, used to prove interrupt-handler wake-enabling writes.
-    pub(in crate::storage::synchronization) guaranteed_enabling_writes: Vec<LockSubject>,
+    /// Exact write effects (`StoreConst`, `FetchOrConst`, `FetchAndConst`, or
+    /// fail-closed `Unknown`) guaranteed on formal atomic fields before every
+    /// normal return path, with no preceding crash risk.
+    pub(in crate::storage::synchronization) guaranteed_write_effects:
+        Vec<(LockSubject, crate::storage::synchronization::sync_model::WriteEffect)>,
+    /// Exact wait predicates required on formal atomic cells observed in an
+    /// interrupt-wait cycle (e.g. `(prior & 1) == 1` from `claim_pending`).
+    pub(in crate::storage::synchronization) interrupt_wait_predicates:
+        Vec<(LockSubject, crate::storage::synchronization::sync_model::ValuePredicate)>,
+    /// Predicates on formal atomic cells proved whenever this machine returns
+    /// a specific structural sum case (and whether the read strictly consumed
+    /// the cell to zero via `fetch_and(0)` or `swap(0)`).
+    pub(in crate::storage::synchronization) returned_case_predicates:
+        Vec<ReturnedCasePredicate<LockSubject>>,
+    /// When every normal return path of this machine returns the exact same
+    /// structural sum case (e.g. a helper constructing `WakeClaim::Claimed`),
+    /// carries that case so callers can associate branch predicates with it.
+    pub(in crate::storage::synchronization) returned_case:
+        Option<semantic_vocabulary::StructuralCaseId>,
+}
+
+/// Predicate on an atomic cell proved when a machine returns `case`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(in crate::storage::synchronization) struct ReturnedCasePredicate<S> {
+    pub case: semantic_vocabulary::StructuralCaseId,
+    pub subject: S,
+    pub predicate: crate::storage::synchronization::sync_model::ValuePredicate,
+    pub consumed_to_zero: bool,
 }
 
 /// One field-level atomic mutation backed by a spawned asynchronous worker.
@@ -770,11 +795,34 @@ impl LockOrderSummary {
         }
         self.guaranteed_writes.sort();
         self.guaranteed_writes.dedup();
-        for subject in &mut self.guaranteed_enabling_writes {
+        let mut mapped_effects: Vec<(
+            LockSubject,
+            crate::storage::synchronization::sync_model::WriteEffect,
+        )> = Vec::new();
+        for (mut subject, effect) in std::mem::take(&mut self.guaranteed_write_effects) {
+            map_one(&mut subject)?;
+            if let Some((_, existing)) = mapped_effects.iter_mut().find(|(s, _)| *s == subject) {
+                *existing = existing.meet(effect);
+            } else {
+                mapped_effects.push((subject, effect));
+            }
+        }
+        mapped_effects.sort();
+        self.guaranteed_write_effects = mapped_effects;
+        for (subject, _) in &mut self.interrupt_wait_predicates {
             map_one(subject)?;
         }
-        self.guaranteed_enabling_writes.sort();
-        self.guaranteed_enabling_writes.dedup();
+        self.interrupt_wait_predicates.sort();
+        self.interrupt_wait_predicates.dedup();
+        let mut mapped_cases: Vec<ReturnedCasePredicate<LockSubject>> = Vec::new();
+        for mut entry in std::mem::take(&mut self.returned_case_predicates) {
+            if map_one(&mut entry.subject).is_some() {
+                mapped_cases.push(entry);
+            }
+        }
+        mapped_cases.sort();
+        mapped_cases.dedup();
+        self.returned_case_predicates = mapped_cases;
         Some(())
     }
 }

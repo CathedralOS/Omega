@@ -3340,4 +3340,33 @@ terminates?
         "StaticInterruptWork waiting on private local atomic instead of @Context",
         &v_local,
     );
+
+    // Negative twin 4 (R11_01b): handler writes wake_pending with bit 1
+    // (`fetch_or(2)`) while `claim_pending` tests `(prior & 1) == 1`.
+    let wrong_bitmask = make_program(
+        "context.wake.observed_time.store(1u64, NoOrdering); let _prior: u32 = context.wake.wake_pending.fetch_or(2, Publish);",
+        "asm { sti; hlt }",
+        "@context.wake",
+    );
+    let v_wrong_mask = lower_and_judge(&wrong_bitmask);
+    assert_sync_rejected(
+        "R11_01b: StaticInterruptWork handler writing wrong wake bitmask",
+        &v_wrong_mask,
+    );
+
+    // Negative twin 5 (R11_02): event-loop SCC contains a sibling `sleep`
+    // block with `sti; hlt`, but also contains a masked inner sub-cycle
+    // `wait -> choose -> masked_spin -> wait` that never unmasks interrupts.
+    let masked_inner_cycle = positive.replace(
+        "WakeClaim::Idle -> sleep(context, local_wake, previous),",
+        "WakeClaim::Idle -> choose(context, local_wake, previous),",
+    ).replace(
+        "machine sleep(context: @InterruptContext, local_wake: @WakeState, previous: u64) -> |never|::Never",
+        "machine choose(context: @InterruptContext, local_wake: @WakeState, previous: u64) -> |never|::Never\n    terminates? {\n        transition previous == 0u64 {\n            true -> sleep(context, local_wake, previous),\n            false -> masked_spin(context, local_wake, previous)\n        }\n    }\n\n    machine masked_spin(context: @InterruptContext, local_wake: @WakeState, previous: u64) -> |never|::Never\n    terminates? {\n        transition { _ -> wait(context, local_wake, previous) }\n    }\n\n    machine sleep(context: @InterruptContext, local_wake: @WakeState, previous: u64) -> |never|::Never",
+    );
+    let v_inner_cycle = lower_and_judge(&masked_inner_cycle);
+    assert_sync_rejected(
+        "R11_02: StaticInterruptWork event loop with masked inner sub-cycle",
+        &v_inner_cycle,
+    );
 }
