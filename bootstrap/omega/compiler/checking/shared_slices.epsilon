@@ -679,6 +679,7 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
                 self.ordered_scalar_cell(source, state_index, before, a, 1, 1),
                 self.ordered_scalar_cell(source, state_index, before, b, 1, 1), 0, guard, truth, needed > 0) ||
                 (self.checked_field_upper(source, state_index, before, left, right, guard, truth, strict) == 1) ||
+                (self.checked_place_order(a, b, guard, truth, needed > 0) == 1) ||
                 (self.sum_implies_scalar_order(state_index, left, right, strict, guard, truth) == 1)
             _ -> return 0
         }

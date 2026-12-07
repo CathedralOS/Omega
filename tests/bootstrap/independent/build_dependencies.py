@@ -454,3 +454,39 @@ def deployments():
     ]:
         wire, roots, entry_start, _ = case(left + right, entry=body)
         yield cname, wire, roots, b'\0' + struct.pack('<II', 2, entry_start + body.index(marker))
+
+    # Guarded field-to-field unsigned subtraction (e.g. input_reader.omg:126).
+    field_sub_ok = (
+        b'use {left}/one.omg; use {right}/two.omg; '
+        b'data Span { start: u32; end: u32; } '
+        b'machine check_span(x: @mutable Span) -> u8 { '
+        b'transition x.start < x.end && x.end - x.start <= 256 { '
+        b'true -> |two|::two(|one|::one()), _ -> 0 } } '
+        b'public machine entry_start() -> u8 { '
+        b'mutable s: Span; s.start = 10; s.end = 52; check_span(@mutable s) }'
+    )
+    wire, roots, _, _ = case(left + right, entry=field_sub_ok)
+    yield 'field-order-subtraction', wire, roots, 42
+
+    field_sub_mutated = (
+        b'use {left}/one.omg; use {right}/two.omg; '
+        b'data Span { start: u32; end: u32; } '
+        b'machine check_span(x: @mutable Span) -> u8 { '
+        b'transition x.start < x.end { '
+        b'true -> { x.start = 99; let d: u32 = x.end - x.start; 0 }, _ -> 0 } } '
+        b'public machine entry_start() -> u8 { '
+        b'mutable s: Span; s.start = 10; s.end = 52; check_span(@mutable s) }'
+    )
+    for cname, body, marker in [
+        ('field-order-subtraction-unguarded-refused',
+         field_sub_ok.replace(b'x.start < x.end && ', b''),
+         b'- x.start'),
+        ('field-order-subtraction-reversed-refused',
+         field_sub_ok.replace(b'x.start < x.end', b'x.end < x.start'),
+         b'- x.start'),
+        ('field-order-subtraction-mutated-refused',
+         field_sub_mutated,
+         b'- x.start'),
+    ]:
+        wire, roots, entry_start, _ = case(left + right, entry=body)
+        yield cname, wire, roots, b'\0' + struct.pack('<II', 2, entry_start + body.index(marker))
