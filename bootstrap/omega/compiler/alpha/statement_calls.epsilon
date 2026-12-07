@@ -11,6 +11,12 @@ machine OmegaScalarCompiler::emit_checked_statement_call(@mutable self, statemen
         transition callee == -101 {
             true -> return (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) &&
                 (self.tape.emit_r(18, 0) == 1)
+            _ -> exit_call(callee, call)
+        }
+    }
+    machine exit_call(callee: i32, call: OmegaCallStatementSyntax) {
+        transition callee == -102 {
+            true -> return self.emit_process_terminal(self.parser.call_arguments[call.first_argument])
             _ -> return self.emit_value_call(callee, call.first_argument, call.argument_count)
         }
     }

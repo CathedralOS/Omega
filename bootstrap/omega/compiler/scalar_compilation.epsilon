@@ -6026,7 +6026,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine emit_process_terminal(index: i32, state_index: i32) {
-        transition self.emit_process_terminal(self.state_targets[state_index]) {
+        transition self.emit_process_terminal(self.state_targets[self.local_state_row(state_index)]) {
             1 -> emit_state(index, state_index + 1)
             _ -> emission_failure()
         }
