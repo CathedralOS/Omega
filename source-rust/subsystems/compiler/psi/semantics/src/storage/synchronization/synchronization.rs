@@ -15,6 +15,8 @@ mod progress;
 mod selected;
 #[path = "spin/spin.rs"]
 mod spin;
+#[path = "sync_model/sync_model.rs"]
+mod sync_model;
 
 pub use component::{component_lock_order, component_normal_effects, component_spin_wait};
 pub use composition::{

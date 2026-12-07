@@ -1,8 +1,13 @@
+use super::types::ReturnedCasePredicate;
 use super::*;
+use crate::storage::synchronization::sync_model::{
+    MaskedCfgEdge, ValuePredicate, WriteEffect, masked_subgraph_is_acyclic, scalar_to_u64,
+};
 
 pub(super) struct ObservedSpinState {
     observed_atomics: Option<Vec<LockSubject>>,
     callee_interrupt_wait_subjects: Option<Vec<LockSubject>>,
+    callee_interrupt_wait_predicates: Vec<(LockSubject, ValuePredicate)>,
     has_callee_interrupt_wait: bool,
     non_interrupt_unresolved: bool,
 }
@@ -12,6 +17,7 @@ impl ObservedSpinState {
         Self {
             observed_atomics: Some(Vec::new()),
             callee_interrupt_wait_subjects: Some(Vec::new()),
+            callee_interrupt_wait_predicates: Vec::new(),
             has_callee_interrupt_wait: false,
             non_interrupt_unresolved: false,
         }
@@ -100,6 +106,22 @@ impl ObservedSpinState {
                 actuals,
                 places,
             );
+            let bindings: Vec<_> = actuals
+                .iter()
+                .map(|arg| capture_argument_binding(places, arg))
+                .collect();
+            for (subject, predicate) in &summary.interrupt_wait_predicates {
+                if let Some(mapped) = substitute_in_bindings(subject, &bindings) {
+                    for resource in mapped.resources() {
+                        if let Some(formal) = resource.as_formal() {
+                            let entry = (formal.clone(), *predicate);
+                            if !self.callee_interrupt_wait_predicates.contains(&entry) {
+                                self.callee_interrupt_wait_predicates.push(entry);
+                            }
+                        }
+                    }
+                }
+            }
         } else {
             self.non_interrupt_unresolved = true;
         }
@@ -430,12 +452,16 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             vec![None; block_count];
         let mut block_guaranteed_writes: Vec<Option<Vec<LockResource>>> = vec![None; block_count];
         let mut block_path_writes: Vec<Option<Vec<LockResource>>> = vec![None; block_count];
-        let mut block_guaranteed_enabling_writes: Vec<Option<Vec<LockResource>>> =
+        let mut block_guaranteed_write_effects: Vec<Option<Vec<(LockResource, WriteEffect)>>> =
             vec![None; block_count];
         let mut block_may_have_crashed = vec![false; block_count];
         let mut block_must_unmasked: Vec<Option<bool>> = vec![None; block_count];
         let mut block_saw_must_unmasked: Vec<Option<bool>> = vec![None; block_count];
-        let mut block_definitely_unmasked_in_block = vec![false; block_count];
+        let mut block_incoming_predicate: Vec<Option<Option<(LockResource, ValuePredicate, bool)>>> =
+            vec![None; block_count];
+        let mut block_masked_edges: Vec<Vec<(MaskedCfgEdge, Option<LockResource>)>> =
+            vec![Vec::new(); block_count];
+        let mut non_zero_written_resources: Vec<LockResource> = Vec::new();
 
         reachable[entry_idx] = true;
         block_stores[entry_idx] = Some(Vec::new());
@@ -444,9 +470,10 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         block_async_backed[entry_idx] = Some(Vec::new());
         block_guaranteed_writes[entry_idx] = Some(Vec::new());
         block_path_writes[entry_idx] = Some(Vec::new());
-        block_guaranteed_enabling_writes[entry_idx] = Some(Vec::new());
+        block_guaranteed_write_effects[entry_idx] = Some(Vec::new());
         block_must_unmasked[entry_idx] = Some(entry_mask == MaskState::MayUnmasked);
         block_saw_must_unmasked[entry_idx] = Some(entry_mask == MaskState::MayUnmasked);
+        block_incoming_predicate[entry_idx] = Some(None);
 
         let mut worklist = vec![entry_idx];
         let mut in_queue = vec![false; block_count];
@@ -462,8 +489,25 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let mut exit_mask: Option<MaskState> = None;
         let mut exit_async_backed: Option<Vec<AsyncBackedField<LockResource>>> = None;
         let mut exit_guaranteed_writes: Option<Vec<LockResource>> = None;
-        let mut exit_guaranteed_enabling_writes: Option<Vec<LockResource>> = None;
+        let mut exit_guaranteed_write_effects: Option<Vec<(LockResource, WriteEffect)>> = None;
         let mut exit_saw_must_unmasked: Option<bool> = None;
+        let mut returned_case_preds: Vec<(
+            semantic_vocabulary::StructuralCaseId,
+            Option<(LockResource, ValuePredicate, bool)>,
+        )> = Vec::new();
+        let mut exit_returned_case: Option<Option<semantic_vocabulary::StructuralCaseId>> = None;
+        let mut wait_predicates: Vec<(LockResource, ValuePredicate)> = Vec::new();
+        let mut const_u64: Facts<ValueId, u64> = Facts::default();
+        let mut const_bool: Facts<ValueId, bool> = Facts::default();
+        let mut atomic_origins: Facts<ValueId, (LockResource, bool)> = Facts::default();
+        let mut masked_origins: Facts<ValueId, (LockResource, u64, bool)> = Facts::default();
+        let mut value_predicates: Facts<ValueId, (LockResource, ValuePredicate, bool)> =
+            Facts::default();
+        let mut place_case: Facts<PlaceId, semantic_vocabulary::StructuralCaseId> = Facts::default();
+        let mut place_returned_case_preds: Facts<
+            PlaceId,
+            Vec<ReturnedCasePredicate<LockResource>>,
+        > = Facts::default();
         let mut unknown_while_holding: Option<(MachineId, OperationId)> = None;
         let self_enabling_spin = self
             .spins
@@ -532,7 +576,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             let mut async_backed = block_async_backed[b_idx].clone().unwrap_or_default();
             let mut guaranteed_writes = block_guaranteed_writes[b_idx].clone().unwrap_or_default();
             let mut path_writes = block_path_writes[b_idx].clone().unwrap_or_default();
-            let mut guaranteed_enabling_writes = block_guaranteed_enabling_writes[b_idx]
+            let mut guaranteed_write_effects = block_guaranteed_write_effects[b_idx]
                 .clone()
                 .unwrap_or_default();
             let mut must_unmasked =
@@ -544,11 +588,18 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             let mut events: Vec<ProtocolEvent<LockResource>> = Vec::new();
             let mut may_have_crashed = block_may_have_crashed[b_idx];
             let alloc_base = next_alloc_base[b_idx];
+            block_masked_edges[b_idx].clear();
 
             for (op_idx, op) in block.operations.iter().enumerate() {
                 if let Some(value) = constant(op) {
                     if let Some(res) = op.result.scalar() {
                         scalars.insert(res.id, value);
+                        if let Some(n) = scalar_to_u64(value) {
+                            const_u64.insert(res.id, n);
+                        }
+                        if let Scalar::Boolean(b) = value {
+                            const_bool.insert(res.id, b);
+                        }
                     }
                     continue;
                 }
@@ -591,7 +642,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         &mut async_backed,
                         &mut guaranteed_writes,
                         &mut path_writes,
-                        &mut guaranteed_enabling_writes,
+                        &mut guaranteed_write_effects,
+                        &mut place_case,
+                        &mut place_returned_case_preds,
                         &mut call_definitely_enables,
                         &mut spawns_async_callbacks,
                         may_have_crashed,
@@ -724,11 +777,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                             &places,
                                             &mut guaranteed_writes,
                                         );
-                                        record_guaranteed_writes_from_summary(
-                                            &callee.summary.guaranteed_enabling_writes,
+                                        record_write_effects_from_summary(
+                                            &callee.summary.guaranteed_write_effects,
                                             call.structural_arguments,
                                             &places,
-                                            &mut guaranteed_enabling_writes,
+                                            &mut guaranteed_write_effects,
                                         );
                                     }
                                     record_async_worker_subjects(
@@ -957,11 +1010,120 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             }
                         }
                     }
+                    OperationKind::EstablishStructuralCase { result_case, .. }
+                    | OperationKind::EstablishScalarCase { result_case, .. } => {
+                        if let Some(res) = op.result.structural() {
+                            place_case.insert(res.place, *result_case);
+                        }
+                    }
                     OperationKind::MoveStructuralValue { source } => {
-                        if let Some(res) = op.result.structural()
-                            && let Some(binding) = capture_argument_binding(&places, source)
-                        {
-                            places.insert(res.place, binding);
+                        if let Some(res) = op.result.structural() {
+                            if let Some(binding) = capture_argument_binding(&places, source) {
+                                places.insert(res.place, binding);
+                            }
+                            if source.path.is_empty() {
+                                if let Some(&case) = place_case.get(&source.place) {
+                                    place_case.insert(res.place, case);
+                                }
+                                if let Some(preds) =
+                                    place_returned_case_preds.get(&source.place).cloned()
+                                {
+                                    place_returned_case_preds.insert(res.place, preds);
+                                }
+                            }
+                        }
+                    }
+                    OperationKind::IntegerBitwiseAnd { left, right } => {
+                        if let Some(res) = op.result.scalar() {
+                            for (origin_val, const_val) in [(left, right), (right, left)] {
+                                if let Some((lock, consumed)) = atomic_origins.get(origin_val)
+                                    && let Some(&mask) = const_u64.get(const_val)
+                                {
+                                    masked_origins.insert(res.id, (lock.clone(), mask, *consumed));
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    OperationKind::IntegerEqual { left, right } => {
+                        if let Some(res) = op.result.scalar() {
+                            for (lhs, rhs) in [(left, right), (right, left)] {
+                                if let Some((lock, mask, consumed)) = masked_origins.get(lhs)
+                                    && let Some(&expected) = const_u64.get(rhs)
+                                {
+                                    value_predicates.insert(
+                                        res.id,
+                                        (
+                                            lock.clone(),
+                                            ValuePredicate::MaskEq {
+                                                mask: *mask,
+                                                expected,
+                                            },
+                                            *consumed,
+                                        ),
+                                    );
+                                    break;
+                                }
+                                if let Some((lock, consumed)) = atomic_origins.get(lhs)
+                                    && let Some(&expected) = const_u64.get(rhs)
+                                {
+                                    value_predicates.insert(
+                                        res.id,
+                                        (lock.clone(), ValuePredicate::Eq(expected), *consumed),
+                                    );
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    OperationKind::BooleanEqual { left, right } => {
+                        if let Some(res) = op.result.scalar() {
+                            for (lhs, rhs) in [(left, right), (right, left)] {
+                                if let Some(&expected) = const_bool.get(rhs) {
+                                    if let Some((lock, pred, consumed)) =
+                                        value_predicates.get(lhs).cloned()
+                                    {
+                                        value_predicates.insert(
+                                            res.id,
+                                            (
+                                                lock,
+                                                if expected { pred } else { pred.negate() },
+                                                consumed,
+                                            ),
+                                        );
+                                        break;
+                                    }
+                                    if let Some((lock, consumed)) =
+                                        atomic_origins.get(lhs).cloned()
+                                    {
+                                        value_predicates.insert(
+                                            res.id,
+                                            (
+                                                lock,
+                                                ValuePredicate::Eq(u64::from(expected)),
+                                                consumed,
+                                            ),
+                                        );
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    OperationKind::BooleanNot { operand } => {
+                        if let Some(res) = op.result.scalar() {
+                            if let Some((lock, pred, consumed)) =
+                                value_predicates.get(operand).cloned()
+                            {
+                                value_predicates.insert(res.id, (lock, pred.negate(), consumed));
+                            } else if let Some((lock, consumed)) =
+                                atomic_origins.get(operand).cloned()
+                            {
+                                value_predicates.insert(
+                                    res.id,
+                                    (lock, ValuePredicate::Eq(0), consumed),
+                                );
+                            }
                         }
                     }
                     OperationKind::StoreStructuralField {
@@ -971,6 +1133,16 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         value,
                         ..
                     } => {
+                        if path.is_empty() && field.is_none() && value.path.is_empty() {
+                            if let Some(&case) = place_case.get(&value.place) {
+                                place_case.insert(*destination, case);
+                            }
+                            if let Some(preds) =
+                                place_returned_case_preds.get(&value.place).cloned()
+                            {
+                                place_returned_case_preds.insert(*destination, preds);
+                            }
+                        }
                         let mut full_path = path.clone();
                         if let Some(field_id) = field
                             && let Some(root_ty) = machine.structural_place_type(*destination)
@@ -1074,12 +1246,62 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         if !matches!(event, AtomicAccessEvent::Store { .. }) {
                             if let Some(target) = &resolved {
                                 spin_state.record_atomic_observation(target);
+                                if let Some(res) = op.result.scalar()
+                                    && let Some(lock) = target.exact()
+                                {
+                                    let consumed_to_zero = match event {
+                                        AtomicAccessEvent::ReadModifyWrite {
+                                            operation: terminal_psi::AtomicReadModifyWrite::FetchAnd,
+                                            operand,
+                                            ..
+                                        }
+                                        | AtomicAccessEvent::Swap { value: operand, .. } => {
+                                            scalars
+                                                .get(operand)
+                                                .copied()
+                                                .and_then(scalar_to_u64)
+                                                == Some(0)
+                                        }
+                                        _ => false,
+                                    };
+                                    atomic_origins
+                                        .insert(res.id, (lock.clone(), consumed_to_zero));
+                                }
                             } else {
                                 spin_state.mark_unknown_observation();
                             }
                         }
                         if !matches!(event, AtomicAccessEvent::Load { .. }) {
                             if let Some(target) = resolved {
+                                // Any non-zero write to a cell invalidates prior
+                                // `consumed_to_zero` flags on that cell in this block.
+                                let clears_to_zero = matches!(
+                                    event,
+                                    AtomicAccessEvent::ReadModifyWrite {
+                                        operation: terminal_psi::AtomicReadModifyWrite::FetchAnd,
+                                        operand,
+                                        ..
+                                    } | AtomicAccessEvent::Swap { value: operand, .. }
+                                        | AtomicAccessEvent::Store { value: operand, .. }
+                                        if scalars
+                                            .get(operand)
+                                            .copied()
+                                            .and_then(scalar_to_u64)
+                                            == Some(0)
+                                );
+                                if !clears_to_zero {
+                                    for res in target.resources() {
+                                        insert_resource(&mut non_zero_written_resources, res.clone());
+                                        place_returned_case_preds.retain(|_, preds| {
+                                            for entry in preds.iter_mut() {
+                                                if entry.subject.conflicts_with(res) {
+                                                    entry.consumed_to_zero = false;
+                                                }
+                                            }
+                                            true
+                                        });
+                                    }
+                                }
                                 if let Some(lock) = target.exact() {
                                     match event {
                                         AtomicAccessEvent::Store { value, .. }
@@ -1090,22 +1312,76 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                                     &mut guaranteed_writes,
                                                     lock.clone(),
                                                 );
-                                                if scalars
+                                                let eff = scalars
                                                     .get(value)
-                                                    .is_none_or(|&s| !is_zero_scalar(s))
-                                                {
+                                                    .copied()
+                                                    .and_then(scalar_to_u64)
+                                                    .map_or(
+                                                        WriteEffect::Unknown,
+                                                        WriteEffect::StoreConst,
+                                                    );
+                                                insert_write_effect(
+                                                    &mut guaranteed_write_effects,
+                                                    lock.clone(),
+                                                    eff,
+                                                );
+                                            }
+                                        }
+                                        AtomicAccessEvent::ReadModifyWrite {
+                                            operation:
+                                                terminal_psi::AtomicReadModifyWrite::FetchOr,
+                                            operand,
+                                            ..
+                                        } => {
+                                            let const_op = scalars
+                                                .get(operand)
+                                                .copied()
+                                                .and_then(scalar_to_u64);
+                                            if const_op != Some(0) {
+                                                insert_resource(&mut path_writes, lock.clone());
+                                                if !may_have_crashed {
                                                     insert_resource(
-                                                        &mut guaranteed_enabling_writes,
+                                                        &mut guaranteed_writes,
                                                         lock.clone(),
+                                                    );
+                                                    let eff = const_op.map_or(
+                                                        WriteEffect::Unknown,
+                                                        WriteEffect::FetchOrConst,
+                                                    );
+                                                    insert_write_effect(
+                                                        &mut guaranteed_write_effects,
+                                                        lock.clone(),
+                                                        eff,
                                                     );
                                                 }
                                             }
                                         }
                                         AtomicAccessEvent::ReadModifyWrite {
                                             operation:
+                                                terminal_psi::AtomicReadModifyWrite::FetchAnd,
+                                            operand,
+                                            ..
+                                        } => {
+                                            if !may_have_crashed {
+                                                let eff = scalars
+                                                    .get(operand)
+                                                    .copied()
+                                                    .and_then(scalar_to_u64)
+                                                    .map_or(
+                                                        WriteEffect::Unknown,
+                                                        WriteEffect::FetchAndConst,
+                                                    );
+                                                insert_write_effect(
+                                                    &mut guaranteed_write_effects,
+                                                    lock.clone(),
+                                                    eff,
+                                                );
+                                            }
+                                        }
+                                        AtomicAccessEvent::ReadModifyWrite {
+                                            operation:
                                                 terminal_psi::AtomicReadModifyWrite::FetchAdd
                                                 | terminal_psi::AtomicReadModifyWrite::FetchSub
-                                                | terminal_psi::AtomicReadModifyWrite::FetchOr
                                                 | terminal_psi::AtomicReadModifyWrite::FetchXor,
                                             operand,
                                             ..
@@ -1119,9 +1395,10 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                                     &mut guaranteed_writes,
                                                     lock.clone(),
                                                 );
-                                                insert_resource(
-                                                    &mut guaranteed_enabling_writes,
+                                                insert_write_effect(
+                                                    &mut guaranteed_write_effects,
                                                     lock.clone(),
+                                                    WriteEffect::Unknown,
                                                 );
                                             }
                                         }
@@ -1175,7 +1452,6 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     _ => {}
                 }
             }
-            block_definitely_unmasked_in_block[b_idx] = saw_must_unmasked;
             let cleanup_op = block
                 .operations
                 .last()
@@ -1193,6 +1469,29 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 | Terminator::ReturnStructural {
                     cleanup_actions, ..
                 } => {
+                    if let Terminator::ReturnStructural { source, .. } = &block.terminator {
+                        let this_case = place_case.get(source).copied();
+                        exit_returned_case = Some(match exit_returned_case {
+                            None => this_case,
+                            Some(prev) if prev == this_case => prev,
+                            Some(_) => None,
+                        });
+                        if let Some(case_id) = this_case {
+                            let incoming_pred =
+                                block_incoming_predicate[b_idx].as_ref().and_then(|o| o.clone());
+                            if let Some((_, existing)) =
+                                returned_case_preds.iter_mut().find(|(c, _)| *c == case_id)
+                            {
+                                if *existing != incoming_pred {
+                                    *existing = None;
+                                }
+                            } else {
+                                returned_case_preds.push((case_id, incoming_pred));
+                            }
+                        }
+                    } else {
+                        exit_returned_case = Some(None);
+                    }
                     let prev_len = events.len();
                     let cleanup_may_fail = self.apply_cleanups(
                         cleanup_actions,
@@ -1230,9 +1529,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     intersect_stores(&mut exit_stores, &def_stores);
                     intersect_async_backed(&mut exit_async_backed, &async_backed);
                     intersect_resources(&mut exit_guaranteed_writes, &guaranteed_writes);
-                    intersect_resources(
-                        &mut exit_guaranteed_enabling_writes,
-                        &guaranteed_enabling_writes,
+                    intersect_write_effects(
+                        &mut exit_guaranteed_write_effects,
+                        &guaranteed_write_effects,
                     );
                     exit_saw_must_unmasked = Some(
                         exit_saw_must_unmasked.map_or(saw_must_unmasked_path, |prev| {
@@ -1326,6 +1625,22 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             &mut worklist,
                             &mut in_queue,
                         );
+                        for (param, arg) in machine.blocks[successor]
+                            .structural_parameters
+                            .iter()
+                            .zip(edge.structural_arguments.iter())
+                        {
+                            if arg.path.is_empty() {
+                                if let Some(&case) = place_case.get(&arg.place) {
+                                    place_case.insert(param.place, case);
+                                }
+                                if let Some(preds) =
+                                    place_returned_case_preds.get(&arg.place).cloned()
+                                {
+                                    place_returned_case_preds.insert(param.place, preds);
+                                }
+                            }
+                        }
                         let async_changed = intersect_async_backed(
                             &mut block_async_backed[successor],
                             &async_backed,
@@ -1336,10 +1651,76 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         );
                         let path_written_changed =
                             intersect_resources(&mut block_path_writes[successor], &path_writes);
-                        let enabling_changed = intersect_resources(
-                            &mut block_guaranteed_enabling_writes[successor],
-                            &guaranteed_enabling_writes,
+                        let enabling_changed = intersect_write_effects(
+                            &mut block_guaranteed_write_effects[successor],
+                            &guaranteed_write_effects,
                         );
+                        let edge_incoming_pred: Option<(LockResource, ValuePredicate, bool)> =
+                            match &block.terminator {
+                                Terminator::Conditional {
+                                    condition,
+                                    when_true,
+                                    when_false,
+                                } => value_predicates.get(condition).and_then(|(res, pred, c)| {
+                                    if edge.target == when_true.target
+                                        && (when_true.target != when_false.target || arm == 0)
+                                    {
+                                        Some((res.clone(), *pred, *c))
+                                    } else if edge.target == when_false.target {
+                                        Some((res.clone(), pred.negate(), *c))
+                                    } else {
+                                        None
+                                    }
+                                }),
+                                Terminator::Jump { .. } => block_incoming_predicate[b_idx]
+                                    .as_ref()
+                                    .and_then(|o| o.clone()),
+                                _ => None,
+                            };
+                        let incoming_pred_changed = match &mut block_incoming_predicate[successor] {
+                            None => {
+                                block_incoming_predicate[successor] = Some(edge_incoming_pred);
+                                true
+                            }
+                            Some(existing) => {
+                                if *existing != edge_incoming_pred {
+                                    let changed = existing.is_some();
+                                    *existing = None;
+                                    changed
+                                } else {
+                                    false
+                                }
+                            }
+                        };
+                        let mut consumed_wake_subject: Option<LockResource> = None;
+                        if let Terminator::StructuralCase { source, cases, .. } = &block.terminator
+                            && let Some(case_edge) = cases.get(arm)
+                            && let Some(preds) = place_returned_case_preds.get(source)
+                        {
+                            for entry in preds.iter().filter(|p| p.case == case_edge.case) {
+                                if entry.consumed_to_zero
+                                    && WriteEffect::StoreConst(0)
+                                        .implies(entry.predicate.negate())
+                                {
+                                    let wp = (entry.subject.clone(), entry.predicate);
+                                    if !wait_predicates.contains(&wp) {
+                                        wait_predicates.push(wp);
+                                    }
+                                    if multi_arm {
+                                        consumed_wake_subject = Some(entry.subject.clone());
+                                    }
+                                }
+                            }
+                        }
+                        block_masked_edges[b_idx].push((
+                            MaskedCfgEdge {
+                                from: b_idx,
+                                to: successor,
+                                must_unmask: saw_must_unmasked,
+                                consumed_wake_edge: consumed_wake_subject.is_some(),
+                            },
+                            consumed_wake_subject,
+                        ));
                         let crash_changed = may_have_crashed && !block_may_have_crashed[successor];
                         if crash_changed {
                             block_may_have_crashed[successor] = true;
@@ -1370,6 +1751,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             || written_changed
                             || path_written_changed
                             || enabling_changed
+                            || incoming_pred_changed
                             || crash_changed
                             || must_unmasked_changed
                             || saw_unmasked_changed)
@@ -1472,11 +1854,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 &places,
                                 &mut guaranteed_writes,
                             );
-                            record_guaranteed_writes_from_summary(
-                                &callee_body.summary.guaranteed_enabling_writes,
+                            record_write_effects_from_summary(
+                                &callee_body.summary.guaranteed_write_effects,
                                 structural_arguments,
                                 &places,
-                                &mut guaranteed_enabling_writes,
+                                &mut guaranteed_write_effects,
                             );
                         }
                         record_async_worker_subjects(
@@ -1592,7 +1974,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     block_may_crash[b_idx] = true;
                     machine_may_crash = true;
                     intersect_resources(&mut exit_guaranteed_writes, &[]);
-                    intersect_resources(&mut exit_guaranteed_enabling_writes, &[]);
+                    intersect_write_effects(&mut exit_guaranteed_write_effects, &[]);
                     exit_saw_must_unmasked = Some(false);
                     if !held.is_empty() {
                         unknown_while_holding.get_or_insert((machine.id, cleanup_op));
@@ -1846,35 +2228,62 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             .collect();
         formal_guaranteed_writes.sort();
         formal_guaranteed_writes.dedup();
-        let mut formal_guaranteed_enabling_writes: Vec<LockSubject> =
-            exit_guaranteed_enabling_writes
+        let mut formal_guaranteed_write_effects: Vec<(LockSubject, WriteEffect)> =
+            exit_guaranteed_write_effects
                 .unwrap_or_default()
                 .into_iter()
-                .filter_map(|res| res.as_formal().cloned())
+                .filter_map(|(res, eff)| res.as_formal().cloned().map(|s| (s, eff)))
                 .collect();
-        formal_guaranteed_enabling_writes.sort();
-        formal_guaranteed_enabling_writes.dedup();
+        formal_guaranteed_write_effects.sort();
+        formal_guaranteed_write_effects.dedup();
+        let mut formal_returned_case_predicates: Vec<ReturnedCasePredicate<LockSubject>> =
+            returned_case_preds
+                .into_iter()
+                .filter_map(|(case, pred_opt)| {
+                    let (res, predicate, consumed_to_zero) = pred_opt?;
+                    let subject = res.as_formal().cloned()?;
+                    Some(ReturnedCasePredicate {
+                        case,
+                        subject,
+                        predicate,
+                        consumed_to_zero,
+                    })
+                })
+                .collect();
+        formal_returned_case_predicates.sort();
+        formal_returned_case_predicates.dedup();
         let own_cycle_wait = spin_cycle_failure.is_some() || own_shared_cycle;
+        let all_masked_edges: Vec<MaskedCfgEdge> = block_masked_edges
+            .into_iter()
+            .flatten()
+            .map(|(mut edge, subject)| {
+                if let Some(subj) = subject
+                    && non_zero_written_resources
+                        .iter()
+                        .any(|w| w.conflicts_with(&subj))
+                {
+                    edge.consumed_wake_edge = false;
+                }
+                edge
+            })
+            .collect();
         let has_unmasked_cycle = own_cycle_wait
-            && crate::control_graph::control_cycle_members(machine)
-                .ok()
-                .is_some_and(|cycles| {
-                    !cycles.is_empty()
-                        && cycles.iter().all(|scc| {
-                            let any_reachable = scc
-                                .iter()
-                                .any(|id| block_indices.get(id).is_some_and(|&idx| reachable[idx]));
-                            !any_reachable
-                                || scc.iter().any(|id| {
-                                    block_indices.get(id).is_some_and(|&idx| {
-                                        reachable[idx] && block_definitely_unmasked_in_block[idx]
-                                    })
-                                })
-                        })
-                });
+            && masked_subgraph_is_acyclic(block_count, &reachable, &all_masked_edges);
         if let Some(failure) = spin_cycle_failure {
             unresolved_binding.get_or_insert(failure);
         }
+        let mut formal_interrupt_wait_predicates: Vec<(LockSubject, ValuePredicate)> =
+            wait_predicates
+                .into_iter()
+                .filter_map(|(res, pred)| res.as_formal().cloned().map(|s| (s, pred)))
+                .collect();
+        for entry in &spin_state.callee_interrupt_wait_predicates {
+            if !formal_interrupt_wait_predicates.contains(entry) {
+                formal_interrupt_wait_predicates.push(entry.clone());
+            }
+        }
+        formal_interrupt_wait_predicates.sort();
+        formal_interrupt_wait_predicates.dedup();
         let interrupt_wait_subjects = if !spin_state.non_interrupt_unresolved
             && (unresolved_binding.is_some() || !cycle_wait_formals.is_empty())
             && (!own_cycle_wait || has_unmasked_cycle)
@@ -1941,7 +2350,10 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 cycle_wait_formals,
                 spawns_async_workers_on: formal_async_spawns,
                 guaranteed_writes: formal_guaranteed_writes,
-                guaranteed_enabling_writes: formal_guaranteed_enabling_writes,
+                guaranteed_write_effects: formal_guaranteed_write_effects,
+                interrupt_wait_predicates: formal_interrupt_wait_predicates,
+                returned_case_predicates: formal_returned_case_predicates,
+                returned_case: exit_returned_case.flatten(),
             },
             all_constraints,
             all_protocol_events,
@@ -1978,7 +2390,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         async_backed: &mut Vec<AsyncBackedField<LockResource>>,
         guaranteed_writes: &mut Vec<LockResource>,
         path_writes: &mut Vec<LockResource>,
-        guaranteed_enabling_writes: &mut Vec<LockResource>,
+        guaranteed_write_effects: &mut Vec<(LockResource, WriteEffect)>,
+        place_case: &mut Facts<PlaceId, semantic_vocabulary::StructuralCaseId>,
+        place_returned_case_preds: &mut Facts<PlaceId, Vec<ReturnedCasePredicate<LockResource>>>,
         call_definitely_enables: &mut bool,
         spawns_async_callbacks: &mut bool,
         may_have_crashed: bool,
@@ -2176,12 +2590,26 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             places,
                             guaranteed_writes,
                         );
-                        record_guaranteed_writes_from_summary(
-                            &callee.summary.guaranteed_enabling_writes,
+                        record_write_effects_from_summary(
+                            &callee.summary.guaranteed_write_effects,
                             call.structural_arguments,
                             places,
-                            guaranteed_enabling_writes,
+                            guaranteed_write_effects,
                         );
+                    }
+                    if let Some(res) = op.result.structural() {
+                        if let Some(case_id) = callee.summary.returned_case {
+                            place_case.insert(res.place, case_id);
+                        }
+                        if !callee.summary.returned_case_predicates.is_empty() {
+                            record_returned_case_predicates_from_summary(
+                                &callee.summary.returned_case_predicates,
+                                call.structural_arguments,
+                                places,
+                                res.place,
+                                place_returned_case_preds,
+                            );
+                        }
                     }
                     *call_definitely_enables |= callee.summary.definitely_enables_interrupts;
                     *spawns_async_callbacks |= callee.spawns_async_callbacks
@@ -2517,12 +2945,26 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         places,
                         guaranteed_writes,
                     );
-                    record_guaranteed_writes_from_summary(
-                        &summary.guaranteed_enabling_writes,
+                    record_write_effects_from_summary(
+                        &summary.guaranteed_write_effects,
                         call.structural_arguments,
                         places,
-                        guaranteed_enabling_writes,
+                        guaranteed_write_effects,
                     );
+                }
+                if let Some(res) = op.result.structural() {
+                    if let Some(case_id) = summary.returned_case {
+                        place_case.insert(res.place, case_id);
+                    }
+                    if !summary.returned_case_predicates.is_empty() {
+                        record_returned_case_predicates_from_summary(
+                            &summary.returned_case_predicates,
+                            call.structural_arguments,
+                            places,
+                            res.place,
+                            place_returned_case_preds,
+                        );
+                    }
                 }
                 record_async_worker_subjects(
                     &summary.spawns_async_workers_on,
@@ -2966,6 +3408,112 @@ fn record_guaranteed_writes_from_summary(
         if let Some(extended) = exact.extended(&subject.path) {
             insert_resource(dest, extended);
         }
+    }
+}
+
+fn insert_write_effect(
+    dest: &mut Vec<(LockResource, WriteEffect)>,
+    resource: LockResource,
+    effect: WriteEffect,
+) {
+    if let Some((_, existing)) = dest.iter_mut().find(|(r, _)| *r == resource) {
+        *existing = match (*existing, effect) {
+            (WriteEffect::FetchOrConst(a), WriteEffect::FetchOrConst(b)) => {
+                WriteEffect::FetchOrConst(a | b)
+            }
+            _ => effect,
+        };
+    } else {
+        dest.push((resource, effect));
+    }
+}
+
+fn intersect_write_effects(
+    slot: &mut Option<Vec<(LockResource, WriteEffect)>>,
+    incoming: &[(LockResource, WriteEffect)],
+) -> bool {
+    match slot {
+        None => {
+            *slot = Some(incoming.to_vec());
+            true
+        }
+        Some(existing) => {
+            let mut changed = false;
+            existing.retain_mut(|(res, eff)| {
+                if let Some((_, inc_eff)) = incoming.iter().find(|(r, _)| r == res) {
+                    let next = eff.meet(*inc_eff);
+                    if next != *eff {
+                        *eff = next;
+                        changed = true;
+                    }
+                    true
+                } else {
+                    changed = true;
+                    false
+                }
+            });
+            changed
+        }
+    }
+}
+
+fn record_write_effects_from_summary(
+    effects: &[(LockSubject, WriteEffect)],
+    actuals: &[StructuralArgument],
+    places: &Facts<PlaceId, LockBinding>,
+    dest: &mut Vec<(LockResource, WriteEffect)>,
+) {
+    for (subject, effect) in effects {
+        let Some(arg) = actuals.get(subject.parameter) else {
+            continue;
+        };
+        let Some(binding) = capture_argument_binding(places, arg) else {
+            continue;
+        };
+        let Some(targets) = binding.targets_at(&[]) else {
+            continue;
+        };
+        let Some(exact) = targets.exact() else {
+            continue;
+        };
+        if let Some(extended) = exact.extended(&subject.path) {
+            insert_write_effect(dest, extended, *effect);
+        }
+    }
+}
+
+fn record_returned_case_predicates_from_summary(
+    preds: &[ReturnedCasePredicate<LockSubject>],
+    actuals: &[StructuralArgument],
+    places: &Facts<PlaceId, LockBinding>,
+    dest_place: PlaceId,
+    dest: &mut Facts<PlaceId, Vec<ReturnedCasePredicate<LockResource>>>,
+) {
+    let mut mapped = Vec::new();
+    for entry in preds {
+        let Some(arg) = actuals.get(entry.subject.parameter) else {
+            continue;
+        };
+        let Some(binding) = capture_argument_binding(places, arg) else {
+            continue;
+        };
+        let Some(targets) = binding.targets_at(&[]) else {
+            continue;
+        };
+        let Some(exact) = targets.exact() else {
+            continue;
+        };
+        if let Some(extended) = exact.extended(&entry.subject.path) {
+            mapped.push(ReturnedCasePredicate {
+                case: entry.case,
+                subject: extended,
+                predicate: entry.predicate,
+                consumed_to_zero: entry.consumed_to_zero,
+            });
+        }
+    }
+    if !mapped.is_empty() {
+        dest.insert(dest_place, mapped);
     }
 }
 
