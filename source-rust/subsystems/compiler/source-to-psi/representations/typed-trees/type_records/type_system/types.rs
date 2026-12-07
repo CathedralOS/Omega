@@ -507,6 +507,9 @@ impl TypeReferenceTable {
 
     pub fn has_resolved_operand_lifetimes(&self, reference: TypeReferenceHandle) -> bool {
         let lifetimes = self.operand_lifetimes(reference);
+        if lifetimes.is_empty() {
+            return false;
+        }
         let expected = match self.type_reference(reference) {
             TypeReferenceNode::Generic {
                 lifetime_arguments, ..
@@ -516,9 +519,7 @@ impl TypeReferenceTable {
             } => 1,
             _ => 0,
         };
-        !lifetimes.is_empty()
-            && lifetimes.len() == expected
-            && lifetimes.iter().all(|region| region.declaration.is_valid())
+        lifetimes.len() == expected && lifetimes.iter().all(|region| region.declaration.is_valid())
     }
 
     pub fn retain_operand_lifetimes(
