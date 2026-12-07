@@ -72,7 +72,7 @@ pub struct TargetInstallationCall {
     pub role: crate::InstallationCallRole,
     pub callee: MachineId,
     pub call_plan: CallPlan,
-    pub argument: TargetStructuralArgument,
+    pub arguments: Vec<TargetStructuralArgument>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

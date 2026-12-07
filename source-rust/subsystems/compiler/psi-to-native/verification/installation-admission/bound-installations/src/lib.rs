@@ -38,7 +38,7 @@ pub struct BoundInterruptInstallation {
     pub service: ServiceId,
     pub operation: OperationId,
     pub boundary: BoundaryMachineId,
-    pub arguments: [StructuralArgument; 6],
+    pub arguments: Vec<StructuralArgument>,
     pub table_type: StructuralTypeId,
     pub context_type: StructuralTypeId,
     pub validator: MachineId,
@@ -90,7 +90,7 @@ impl BoundInterruptInstallation {
     pub const fn boundary(&self) -> BoundaryMachineId {
         self.boundary
     }
-    pub const fn arguments(&self) -> &[StructuralArgument; 6] {
+    pub fn arguments(&self) -> &[StructuralArgument] {
         &self.arguments
     }
     pub const fn table_type(&self) -> StructuralTypeId {

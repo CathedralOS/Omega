@@ -167,9 +167,9 @@ pub(super) fn prepare(
                 "boundary has operation {execution:?}, expected Install"
             )));
         }
-        if declaration.structural_parameters.len() != 6 {
+        if !matches!(declaration.structural_parameters.len(), 6 | 7) {
             return Err(failure(format!(
-                "expected six structural formals, found {}",
+                "expected six or seven structural formals, found {}",
                 declaration.structural_parameters.len()
             )));
         }
@@ -180,10 +180,10 @@ pub(super) fn prepare(
                 operation.result
             )));
         }
-        let arguments: [terminal_psi::StructuralArgument; 6] = structural_arguments
-            .clone()
-            .try_into()
-            .map_err(|_| "installation must retain all six ordinary operands")?;
+        let arguments: Vec<terminal_psi::StructuralArgument> = structural_arguments.clone();
+        if arguments.len() != declaration.structural_parameters.len() {
+            return Err("installation must retain all six or seven ordinary operands".into());
+        }
         if arguments
             .iter()
             .zip(&declaration.structural_parameters)
@@ -192,9 +192,13 @@ pub(super) fn prepare(
             || arguments[1].access != StructuralAccess::MutableBorrow
             || arguments[2].access != StructuralAccess::SharedBorrow
             || arguments[5].access != StructuralAccess::SharedBorrow
+            || arguments
+                .get(6)
+                .is_some_and(|state| state.access != StructuralAccess::MutableBorrow)
         {
             return Err(
-                "installation changed its exclusive table/GDT or shared TSS/context loans".into(),
+                "installation changed its exclusive table/GDT/state or shared TSS/context loans"
+                    .into(),
             );
         }
         let validator =
@@ -211,11 +215,15 @@ pub(super) fn prepare(
         )?;
         let table_type = declaration.structural_parameters[0].structural_type;
         let context_type = declaration.structural_parameters[5].structural_type;
+        let work_state_type = declaration
+            .structural_parameters
+            .get(6)
+            .map(|param| param.structural_type);
         for entry in &ordered_entries[first..last] {
             require_table_destination(module, entry, table_type)?;
         }
         require_helper_input(module, validator, table_type, HelperResult::Boolean)?;
-        require_helper_input(module, work, context_type, HelperResult::UnitOrEmpty)?;
+        require_work_input(module, work, context_type, work_state_type)?;
         require_retained_work(module, work)?;
         let mut configuration = ConfigurationLease::new(registration.service);
         let work_closure = calls.from_root(work)?;
@@ -485,6 +493,34 @@ enum HelperResult {
     UnitOrEmpty,
 }
 
+fn valid_helper_result(
+    module: &terminal_psi::TerminalModule,
+    result: &terminal_psi::TerminalMachineResult,
+    expected_result: HelperResult,
+) -> Result<bool, String> {
+    Ok(match expected_result {
+        HelperResult::Boolean => {
+            matches!(result, terminal_psi::TerminalMachineResult::Scalar(result)
+                if result.scalar_type == semantic_vocabulary::ScalarType::Boolean)
+        }
+        HelperResult::UnitOrEmpty => match result {
+            terminal_psi::TerminalMachineResult::Unit => true,
+            terminal_psi::TerminalMachineResult::Structural(result) => {
+                let contracts = terminal_semantics::inhabitation::TerminalContracts::new(
+                    &module.types.structural_types,
+                );
+                let inhabitation = terminal_semantics::inhabitation::Inhabitation::prepare(
+                    &contracts,
+                )
+                .map_err(|error| format!("installation helper type contracts: {error:?}"))?;
+                inhabitation.status(result.structural_type)
+                    == terminal_semantics::inhabitation::Status::ProvedEmpty
+            }
+            terminal_psi::TerminalMachineResult::Scalar(_) => false,
+        },
+    })
+}
+
 fn require_helper_input(
     module: &terminal_psi::TerminalModule,
     helper: semantic_vocabulary::MachineId,
@@ -503,29 +539,42 @@ fn require_helper_input(
     {
         return Err("installation helper changed its retained table/context input".into());
     }
-    let valid_result = match expected_result {
-        HelperResult::Boolean => {
-            matches!(body.result, terminal_psi::TerminalMachineResult::Scalar(result)
-                if result.scalar_type == semantic_vocabulary::ScalarType::Boolean)
-        }
-        HelperResult::UnitOrEmpty => match &body.result {
-            terminal_psi::TerminalMachineResult::Unit => true,
-            terminal_psi::TerminalMachineResult::Structural(result) => {
-                let contracts = terminal_semantics::inhabitation::TerminalContracts::new(
-                    &module.types.structural_types,
-                );
-                let inhabitation = terminal_semantics::inhabitation::Inhabitation::prepare(
-                    &contracts,
-                )
-                .map_err(|error| format!("installation helper type contracts: {error:?}"))?;
-                inhabitation.status(result.structural_type)
-                    == terminal_semantics::inhabitation::Status::ProvedEmpty
-            }
-            terminal_psi::TerminalMachineResult::Scalar(_) => false,
-        },
-    };
-    if !valid_result {
+    if !valid_helper_result(module, &body.result, expected_result)? {
         return Err("installation helper changed its checked result".into());
+    }
+    Ok(())
+}
+
+fn require_work_input(
+    module: &terminal_psi::TerminalModule,
+    work: semantic_vocabulary::MachineId,
+    context_type: semantic_vocabulary::StructuralTypeId,
+    state_type: Option<semantic_vocabulary::StructuralTypeId>,
+) -> Result<(), String> {
+    let Some(state_type) = state_type else {
+        return require_helper_input(module, work, context_type, HelperResult::UnitOrEmpty);
+    };
+    let body = module
+        .machine(work)
+        .ok_or("installation work body is missing")?;
+    let [context, state] = body.structural_parameters.as_slice() else {
+        return Err(
+            "installation work with state must receive shared context and exclusive state borrows"
+                .into(),
+        );
+    };
+    if !body.parameters.is_empty()
+        || context.structural_type != context_type
+        || context.access != StructuralAccess::SharedBorrow
+        || state.structural_type != state_type
+        || state.access != StructuralAccess::MutableBorrow
+    {
+        return Err(
+            "installation work changed its retained context or exclusive state input".into(),
+        );
+    }
+    if !valid_helper_result(module, &body.result, HelperResult::UnitOrEmpty)? {
+        return Err("installation work changed its checked result".into());
     }
     Ok(())
 }

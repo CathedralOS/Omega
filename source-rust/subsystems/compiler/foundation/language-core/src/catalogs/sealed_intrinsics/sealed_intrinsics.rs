@@ -1776,6 +1776,12 @@ const ROWS: &[SealedIntrinsicRow] = &[
     },
     SealedIntrinsicRow {
         file: "hardware/static_interrupt.omg",
+        declaration: SealedDeclaration::Exact("X86StaticInterruptScope::run_with_state"),
+        source: BundledFile::CoreStaticInterrupt,
+        intrinsic: SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::Install),
+    },
+    SealedIntrinsicRow {
+        file: "hardware/static_interrupt.omg",
         declaration: SealedDeclaration::Exact("view_static_interrupt_context"),
         source: BundledFile::CoreStaticInterrupt,
         intrinsic: SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::Context),

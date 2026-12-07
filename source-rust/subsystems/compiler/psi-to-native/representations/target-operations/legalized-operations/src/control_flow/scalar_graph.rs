@@ -514,8 +514,8 @@ pub enum LegalizedSaturatingOperator {
 pub enum LegalizedScalarInstructionKind {
     InstallStaticInterrupt {
         boundary: BoundaryMachineId,
-        arguments: [terminal_psi::StructuralArgument; 6],
-        indices: [Vec<LegalizedRuntimeIndexOperand>; 6],
+        arguments: Vec<terminal_psi::StructuralArgument>,
+        indices: Vec<Vec<LegalizedRuntimeIndexOperand>>,
         calls: [crate::LegalizedScalarCall; 2], // Independently retained order is Validate followed by Work.
     },
     StaticInterrupt {

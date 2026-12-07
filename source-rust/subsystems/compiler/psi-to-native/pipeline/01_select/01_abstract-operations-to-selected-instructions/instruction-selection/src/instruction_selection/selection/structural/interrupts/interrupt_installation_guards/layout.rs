@@ -32,15 +32,18 @@ fn argument_type(
 
 pub(crate) fn prepare(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    arguments: &[terminal_psi::StructuralArgument; 6],
+    arguments: &[terminal_psi::StructuralArgument],
 ) -> Result<Layout, SelectedInstructionError> {
+    if !matches!(arguments.len(), 6 | 7) {
+        return Err(failure("installation argument roster changed"));
+    }
     source
         .structural
         .as_ref()
         .ok_or_else(|| failure("installation has no structural declarations"))?;
     let declarations = source.geometry();
     let mut types = Vec::with_capacity(6);
-    for argument in arguments {
+    for argument in &arguments[..6] {
         types.push(argument_type(source, argument)?);
     }
     Layout::derive(

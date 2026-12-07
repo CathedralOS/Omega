@@ -63,23 +63,27 @@ pub(crate) fn lower(
             "installation declaration or settled execution differs from its admitted operation",
         ));
     }
-    if scope.boundary() != *boundary || scope.arguments().as_slice() != structural_arguments {
+    if scope.boundary() != *boundary || scope.arguments() != structural_arguments.as_slice() {
         return Err(invalid(
             "installation substituted its admitted boundary or actual references",
         ));
     }
     let result_home = super::primitive_storage::retain_result(*psi_operation, *result, site.live)?;
+    let mut indices = Vec::with_capacity(scope.arguments().len());
+    for argument in scope.arguments() {
+        indices.push(super::scalar_sources::projection_indices(
+            site.function,
+            site.types,
+            site.live,
+            argument,
+        )?);
+    }
     site.operations
         .push(TargetUnitOperation::InstallStaticInterrupt {
             psi_operation: *psi_operation,
             boundary: *boundary,
-            arguments: scope.arguments().clone(),
-            indices: super::scalar_sources::argument_indices(
-                site.function,
-                site.types,
-                site.live,
-                scope.arguments().each_ref(),
-            )?,
+            arguments: scope.arguments().to_vec(),
+            indices,
             calls,
             result_home,
         });

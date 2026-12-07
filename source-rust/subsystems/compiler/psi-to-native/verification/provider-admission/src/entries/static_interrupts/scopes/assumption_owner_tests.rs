@@ -1131,3 +1131,75 @@ fn software_interrupt_cr3_and_handler_privilege_exit_enforce_scope_rules() {
         .is_err()
     );
 }
+
+#[test]
+fn work_with_state_enforces_shared_context_and_exclusive_state_borrows() {
+    use super::require_work_input;
+    use semantic_vocabulary::{PlaceId, StructuralTypeId};
+    use terminal_psi::{StructuralAccess, StructuralMultiplicity, StructuralParameterDeclaration};
+
+    let ctx_type = StructuralTypeId::new(1).unwrap();
+    let state_type = StructuralTypeId::new(2).unwrap();
+    let other_type = StructuralTypeId::new(3).unwrap();
+    let boundary = BoundaryMachineId::new(1).unwrap();
+
+    let make_work = |id: u64, params: Vec<StructuralParameterDeclaration>| {
+        let mut m = machine(id, boundary);
+        m.structural_parameters = params;
+        m
+    };
+
+    let param = |position: u32, ty: StructuralTypeId, access: StructuralAccess| {
+        StructuralParameterDeclaration {
+            place: PlaceId::new(u64::from(position) + 1).unwrap(),
+            position,
+            structural_type: ty,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        }
+    };
+
+    let work_ok_id = MachineId::new(1).unwrap();
+    let work_shared_state_id = MachineId::new(2).unwrap();
+    let work_wrong_type_id = MachineId::new(3).unwrap();
+    let work_single_arg_id = MachineId::new(4).unwrap();
+
+    let mut module = TerminalModule::declarations();
+    module.machines = vec![
+        make_work(
+            1,
+            vec![
+                param(0, ctx_type, StructuralAccess::SharedBorrow),
+                param(1, state_type, StructuralAccess::MutableBorrow),
+            ],
+        ),
+        make_work(
+            2,
+            vec![
+                param(0, ctx_type, StructuralAccess::SharedBorrow),
+                param(1, state_type, StructuralAccess::SharedBorrow),
+            ],
+        ),
+        make_work(
+            3,
+            vec![
+                param(0, ctx_type, StructuralAccess::SharedBorrow),
+                param(1, other_type, StructuralAccess::MutableBorrow),
+            ],
+        ),
+        make_work(4, vec![param(0, ctx_type, StructuralAccess::SharedBorrow)]),
+    ];
+
+    // Positive: run_with_state accepts (@Context, @mutable State), and run accepts (@Context).
+    assert!(require_work_input(&module, work_ok_id, ctx_type, Some(state_type)).is_ok());
+    assert!(require_work_input(&module, work_single_arg_id, ctx_type, None).is_ok());
+
+    // Negative: shared second borrow, mismatched state type, or mismatched arity are rejected.
+    assert!(require_work_input(&module, work_shared_state_id, ctx_type, Some(state_type)).is_err());
+    assert!(require_work_input(&module, work_wrong_type_id, ctx_type, Some(state_type)).is_err());
+    assert!(require_work_input(&module, work_single_arg_id, ctx_type, Some(state_type)).is_err());
+    assert!(require_work_input(&module, work_ok_id, ctx_type, None).is_err());
+}

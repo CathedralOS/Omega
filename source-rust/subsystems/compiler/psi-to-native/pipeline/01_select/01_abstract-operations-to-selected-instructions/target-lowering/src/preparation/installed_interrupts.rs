@@ -86,7 +86,7 @@ pub(crate) fn authorize_target(
                     ));
                 };
                 if scope.boundary() != *boundary
-                    || scope.arguments() != arguments
+                    || scope.arguments() != arguments.as_slice()
                     || calls[0].role != InstallationCallRole::Validate
                     || calls[0].callee != scope.validator()
                     || calls[1].role != InstallationCallRole::Work
