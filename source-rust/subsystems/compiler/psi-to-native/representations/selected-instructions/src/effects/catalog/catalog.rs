@@ -146,6 +146,7 @@ machine_semantic_kinds! {
     { fixed PackedMaterializeZero },
     { fixed PackedFromGpr64ZeroExtend },
     { fixed PackedToGpr64 },
+    { fixed PackedHighToGpr64 },
     { fixed Float64ToVector128 },
     { fixed Vector128ToFloat64 },
     { fixed MaterializeScalarFloatImmediate },
@@ -564,6 +565,7 @@ pub enum MachineAlternativeFamily {
     PackedMaterializeZero,
     PackedFromGpr64ZeroExtend,
     PackedToGpr64,
+    PackedHighToGpr64,
     Float64ToVector128,
     Vector128ToFloat64,
     MaterializeScalarFloatImmediate,
@@ -885,6 +887,7 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedMaterializeZero => Self::PackedMaterializeZero,
             MachineSemanticKind::PackedFromGpr64ZeroExtend => Self::PackedFromGpr64ZeroExtend,
             MachineSemanticKind::PackedToGpr64 => Self::PackedToGpr64,
+            MachineSemanticKind::PackedHighToGpr64 => Self::PackedHighToGpr64,
             MachineSemanticKind::Float64ToVector128 => Self::Float64ToVector128,
             MachineSemanticKind::Vector128ToFloat64 => Self::Vector128ToFloat64,
             MachineSemanticKind::MaterializeScalarFloatImmediate => {

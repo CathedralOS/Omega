@@ -471,6 +471,8 @@ fn encoded_effects(
         | Semantic::PackedCopy256Reg
         | Semantic::PackedSplatF32x8Reg
         | Semantic::PackedFromGpr64ZeroExtend
+        | Semantic::PackedToGpr64
+        | Semantic::PackedHighToGpr64
         | Semantic::PackedShiftRightArithmeticI16x8Reg
         | Semantic::PackedWidenU8x8ToI16x8Reg
         | Semantic::PackedNarrowI16x8ToU8x8SaturatingReg
@@ -682,7 +684,6 @@ fn encoded_effects(
         | Semantic::SaveFloatingControl
         | Semantic::RestoreFloatingControl
         | Semantic::HostedWriteByteI32
-        | Semantic::PackedToGpr64
         | Semantic::Float64ToVector128
         | Semantic::Vector128ToFloat64
         | Semantic::MaterializeScalarFloatImmediate
@@ -813,8 +814,10 @@ fn size(semantic: Semantic) -> Size {
             crate::encoder_resolved(4, Some(5))
         }
         Semantic::PackedFromGpr64ZeroExtend
+        | Semantic::PackedToGpr64
         | Semantic::PackedWidenU8x8ToI16x8Reg
         | Semantic::PackedAbsI16x8Reg => Size::ExactBytes(5),
+        Semantic::PackedHighToGpr64 => Size::ExactBytes(6),
         Semantic::PackedFromGpr64Pair => Size::ExactBytes(11),
         Semantic::PackedShiftRightArithmeticI16x8Reg
         | Semantic::PackedShiftRightArithmeticI32x4Reg
@@ -909,7 +912,6 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::SaveFloatingControl
         | Semantic::RestoreFloatingControl
         | Semantic::HostedWriteByteI32
-        | Semantic::PackedToGpr64
         | Semantic::Float64ToVector128
         | Semantic::Vector128ToFloat64
         | Semantic::MaterializeScalarFloatImmediate

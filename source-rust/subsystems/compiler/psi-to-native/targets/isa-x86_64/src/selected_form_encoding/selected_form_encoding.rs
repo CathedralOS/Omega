@@ -183,6 +183,8 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedStore32 { .. }
             | SelectedInstructionKind::PackedMaterializeZero
             | SelectedInstructionKind::PackedFromGpr64ZeroExtend
+            | SelectedInstructionKind::PackedToGpr64
+            | SelectedInstructionKind::PackedHighToGpr64
             | SelectedInstructionKind::PackedFromGpr64Pair
             | SelectedInstructionKind::PackedAddI16x8Reg
             | SelectedInstructionKind::PackedSubI16x8Reg

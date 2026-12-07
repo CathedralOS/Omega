@@ -216,6 +216,15 @@ pub enum Instruction {
         destination_xmm: u8,
         source_gpr: u8,
     },
+    VmovqToGpr {
+        destination_gpr: u8,
+        source_xmm: u8,
+    },
+    Vpextrq {
+        destination_gpr: u8,
+        source_xmm: u8,
+        lane: u8,
+    },
     Vpinsrq {
         destination_xmm: u8,
         source_xmm: u8,
@@ -664,6 +673,35 @@ impl Instruction {
                 rm: source_gpr,
                 mem_disp: None,
                 imm8: None,
+            }),
+            Self::VmovqToGpr {
+                destination_gpr,
+                source_xmm,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: true,
+                vvvv: 0,
+                opcode: 0x7e,
+                reg: source_xmm,
+                rm: destination_gpr,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpextrq {
+                destination_gpr,
+                source_xmm,
+                lane,
+            } => Some(VexSpec {
+                map: 3,
+                pp: 1,
+                w: true,
+                vvvv: 0,
+                opcode: 0x16,
+                reg: source_xmm,
+                rm: destination_gpr,
+                mem_disp: None,
+                imm8: Some(lane),
             }),
             Self::Vpinsrq {
                 destination_xmm,
@@ -2014,6 +2052,27 @@ impl Instruction {
                     },
                     after_modrm,
                 ),
+                (1, 1, true, 0x7e) if vvvv == 0 => (
+                    Self::VmovqToGpr {
+                        destination_gpr: rm,
+                        source_xmm: reg,
+                    },
+                    after_modrm,
+                ),
+                (3, 1, true, 0x16) if vvvv == 0 => {
+                    let (&lane, tail) = after_modrm.split_first()?;
+                    if lane >= 2 {
+                        return None;
+                    }
+                    (
+                        Self::Vpextrq {
+                            destination_gpr: rm,
+                            source_xmm: reg,
+                            lane,
+                        },
+                        tail,
+                    )
+                }
                 (3, 1, true, 0x22) => {
                     let (&lane, tail) = after_modrm.split_first()?;
                     if lane >= 2 {
@@ -3079,6 +3138,15 @@ mod tests {
                     VmovqFromGpr {
                         destination_xmm: r0,
                         source_gpr: r1,
+                    },
+                    VmovqToGpr {
+                        destination_gpr: r1,
+                        source_xmm: r0,
+                    },
+                    Vpextrq {
+                        destination_gpr: r1,
+                        source_xmm: r0,
+                        lane: 1,
                     },
                     Vpinsrq {
                         destination_xmm: r0,

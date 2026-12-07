@@ -97,6 +97,25 @@ pub(crate) fn establish(
             builder.transport.pointers.push((result.place, pointer));
             return Ok(());
         }
+        let forwarded: Vec<_> = builder
+            .transport
+            .fragments
+            .iter()
+            .filter(|fragment| fragment.place == arg.place)
+            .copied()
+            .collect();
+        if !forwarded.is_empty() {
+            builder.pending_provenance.operations.push(row.operation);
+            builder
+                .pending_provenance
+                .work
+                .extend(row.work.iter().cloned());
+            for mut fragment in forwarded {
+                fragment.place = result.place;
+                builder.transport.fragments.push(fragment);
+            }
+            return Ok(());
+        }
     }
     if establish_in_fragments(source, row, builder, result, initializers, &fields, *shape)? {
         return Ok(());

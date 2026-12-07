@@ -1626,6 +1626,35 @@ fn spec(
                 1,
             ))
         }
+        Kind::PackedToGpr64 => {
+            check_alt(physical, alternative, Family::PackedToGpr64)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            Ok(pure_spec(
+                vec![Insn::VmovqToGpr {
+                    destination_gpr: resolve_gpr(physical, dst_id)?,
+                    source_xmm: resolve_xmm(physical, src_id)?,
+                }],
+                operands,
+                1,
+            ))
+        }
+        Kind::PackedHighToGpr64 => {
+            check_alt(physical, alternative, Family::PackedHighToGpr64)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            Ok(pure_spec(
+                vec![Insn::Vpextrq {
+                    destination_gpr: resolve_gpr(physical, dst_id)?,
+                    source_xmm: resolve_xmm(physical, src_id)?,
+                    lane: 1,
+                }],
+                operands,
+                1,
+            ))
+        }
         Kind::PackedFromGpr64Pair => {
             check_alt(physical, alternative, Family::PackedFromGpr64Pair)?;
             let &[lo_id, hi_id, dst_id] = operands else {
