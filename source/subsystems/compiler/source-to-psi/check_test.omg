@@ -2435,6 +2435,67 @@ machine test_check_byte_obs_clauses_mutations(ts: @mutable |lex|::TokenStream, p
     ok_p1 && ok_p2 && ok_n1 && ok_n2 && ok_n3 && ok_n4
 }
 
+machine test_check_independent_contract_guards_pos(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+    let p_rev: [u8; 93] = "machine inspect(v: u16) requires 10u16 / v > 0 && v != 0 {} machine main() { inspect(2u16); }";
+    let ok1: bool = compile_and_check_mono(@p_rev[..], ts, prog, mono, ir, cs);
+
+    let p_fwd: [u8; 93] = "machine inspect(v: u16) requires v != 0 && 10u16 / v > 0 {} machine main() { inspect(2u16); }";
+    let ok2: bool = compile_and_check_mono(@p_fwd[..], ts, prog, mono, ir, cs);
+
+    let p_comma: [u8; 91] = "machine inspect(v: u16) requires 10u16 / v > 0, v != 0 {} machine main() { inspect(2u16); }";
+    let ok3: bool = compile_and_check_mono(@p_comma[..], ts, prog, mono, ir, cs);
+
+    let p_mod: [u8; 94] = "machine inspect(v: u16) requires 10u16 % v == 0 && v != 0 {} machine main() { inspect(2u16); }";
+    let ok4: bool = compile_and_check_mono(@p_mod[..], ts, prog, mono, ir, cs);
+
+    let p_chain: [u8; 127] = "machine inspect(a: u16, b: u16) requires 10u16 / b > 0 && b == a + 1u16 && a < 10u16 {} machine main() { inspect(1u16, 2u16); }";
+    let ok5: bool = compile_and_check_mono(@p_chain[..], ts, prog, mono, ir, cs);
+
+    let p_not: [u8; 96] = "machine inspect(v: u16) requires 10u16 / v > 0 && !(v == 0) {} machine main() { inspect(2u16); }";
+    let ok6: bool = compile_and_check_mono(@p_not[..], ts, prog, mono, ir, cs);
+
+    let p_dom: [u8; 140] = "domain u16::DivTen requires 10u16 / self > 0 && self != 0; machine inspect(v: u16) requires v in DivTen {} machine main() { inspect(2u16); }";
+    let ok7: bool = compile_and_check_mono(@p_dom[..], ts, prog, mono, ir, cs);
+
+    ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7
+}
+
+machine test_check_independent_contract_guards_neg(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+    // Calling the valid reversed-guard machine with 0 must reject at the callee's requires.
+    let n_zero: [u8; 93] = "machine inspect(v: u16) requires 10u16 / v > 0 && v != 0 {} machine main() { inspect(0u16); }";
+    let ok1: bool = !compile_and_check_mono(@n_zero[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    // Missing independent nonzero guard must fail during formation.
+    let n_miss: [u8; 49] = "machine inspect(v: u16) requires 10u16 / v > 0 {}";
+    let ok2: bool = !compile_and_check_mono(@n_miss[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DIV_ZERO;
+
+    // Contradictory zero guard must not form division.
+    let n_eq0: [u8; 59] = "machine inspect(v: u16) requires v == 0 && 10u16 / v > 0 {}";
+    let ok3: bool = !compile_and_check_mono(@n_eq0[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DIV_ZERO;
+
+    // Circular division clauses supply no independent evidence.
+    let n_circ: [u8; 66] = "machine inspect(a: u16, b: u16) requires a / b > 0 && b / a > 0 {}";
+    let ok4: bool = !compile_and_check_mono(@n_circ[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DIV_ZERO;
+
+    // Self-circular division clauses supply no independent evidence.
+    let n_self: [u8; 67] = "machine inspect(v: u16) requires 10u16 / v > 0 && 10u16 / v != 0 {}";
+    let ok5: bool = !compile_and_check_mono(@n_self[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DIV_ZERO;
+
+    // Disjunction cannot lend one arm's guard to the other arm.
+    let n_disj: [u8; 63] = "machine inspect(v: u16) requires (10u16 / v > 0) || (v != 0) {}";
+    let ok6: bool = !compile_and_check_mono(@n_disj[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DIV_ZERO;
+
+    // Tautology disjunction permits zero and supplies no nonzero evidence.
+    let n_taut: [u8; 71] = "machine inspect(v: u16) requires 10u16 / v > 0 && (v != 0 || v == 0) {}";
+    let ok7: bool = !compile_and_check_mono(@n_taut[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DIV_ZERO;
+
+    // Domain predicate missing nonzero guard fails during formation.
+    let n_dom: [u8; 87] = "domain u16::Bad requires 10u16 / self > 0; machine inspect(v: u16) requires v in Bad {}";
+    let ok8: bool = !compile_and_check_mono(@n_dom[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DIV_ZERO;
+
+    ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8
+}
+
 public machine run_shard_0_diag(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
     transition {
         !|chk|::lifecycle_example() -> 1,
@@ -2449,6 +2510,8 @@ public machine run_shard_0_diag(ts: @mutable |lex|::TokenStream, prog: @mutable 
         !test_check_math_app_forwarding_mutations(ts, prog, mono, ir, cs) -> 107,
         !test_check_byte_obs_clauses_views(ts, prog, mono, ir, cs) -> 108,
         !test_check_byte_obs_clauses_mutations(ts, prog, mono, ir, cs) -> 109,
+        !test_check_independent_contract_guards_pos(ts, prog, mono, ir, cs) -> 110,
+        !test_check_independent_contract_guards_neg(ts, prog, mono, ir, cs) -> 111,
         !test_check_pos_const_add(ts, prog, mono, ir, cs) -> 2,
         !test_check_pos_mutable_flow(ts, prog, mono, ir, cs) -> 3,
         !test_check_neg_overflow_and_underflow(ts, prog, mono, ir, cs) -> 4,

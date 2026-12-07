@@ -83,6 +83,8 @@ def check(compilers, directory, entry, name, accepted,
 
 
 def guarded_contracts(compilers, directory):
+    precond = ("cannot prove requires contract for call inspect", "callee requires precondition not proved")
+    formation = ("contract arithmetic is not proved total", "division or remainder by zero not ruled out")
     for condition, value, accepted in (
         ("v != 0 && 10u16 / v > 0", 2, True),
         ("v != 0 && 10u16 / v > 0", 0, False),
@@ -90,6 +92,14 @@ def guarded_contracts(compilers, directory):
         ("10u16 / v > 0 && v != 0", 2, True),
         ("10u16 / v > 0 && v != 0", 0, False),
         ("10u16 / v > 0 && v != 0", 11, False),
+        ("10u16 / v > 0, v != 0", 2, True),
+        ("10u16 / v > 0, v != 0", 0, False),
+        ("10u16 / v > 0, v != 0", 11, False),
+        ("10u16 % v == 0 && v != 0", 2, True),
+        ("10u16 % v == 0 && v != 0", 0, False),
+        ("10u16 % v == 0 && v != 0", 3, False),
+        ("10u16 / v > 0 && !(v == 0)", 2, True),
+        ("10u16 / v > 0 && !(v == 0)", 0, False),
         ("(10u16 / v > 0 && (v < 10 && v != 0))", 2, True),
         ("(v != 0 && (10u16 / v > 0 && v < 10))", 2, True),
         ("v == 0 && v == 1 || v == 2", 2, True),
@@ -99,20 +109,71 @@ def guarded_contracts(compilers, directory):
             f"machine inspect(v: u16) requires {condition} {{}} "
             f"machine main() {{ inspect({value}u16); }}"
         )
-        check(compilers, directory, "main.omg", f"{condition} at {value}", accepted,
-              ("cannot prove requires contract for call inspect", "callee requires precondition not proved"))
+        check(compilers, directory, "main.omg", f"{condition} at {value}", accepted, precond)
+
+    for a, b, accepted in ((1, 2, True), (1, 0, False)):
+        (directory / "main.omg").write_text(
+            "machine inspect(a: u16, b: u16) "
+            "requires 10u16 / b > 0 && b == a + 1u16 && a < 10u16 {} "
+            f"machine main() {{ inspect({a}u16, {b}u16); }}"
+        )
+        check(compilers, directory, "main.omg", f"chained arithmetic guard ({a}, {b})", accepted, precond)
+
+    for value, accepted in ((2, True), (0, False)):
+        (directory / "main.omg").write_text(
+            "domain u16::DivTen requires 10u16 / self > 0 && self != 0; "
+            "machine inspect(v: u16) requires v in DivTen {} "
+            f"machine main() {{ inspect({value}u16); }}"
+        )
+        check(compilers, directory, "main.omg", f"reversed domain guard at {value}", accepted, precond)
 
     for condition in (
         "10u16 / v > 0",
         "v == 0 && 10u16 / v > 0",
         "10u16 / v > 0 && 10u16 / v != 0",
         "10u16 / v > 0 && (v != 0 || v == 0)",
+        "(10u16 / v > 0) || (v != 0)",
     ):
         (directory / "main.omg").write_text(
             f"machine inspect(v: u16) requires {condition} {{}} machine main() {{ inspect(0u16); }}"
         )
-        check(compilers, directory, "main.omg", condition, False,
-              ("contract arithmetic is not proved total", "division or remainder by zero not ruled out"))
+        check(compilers, directory, "main.omg", condition, False, formation)
+
+    (directory / "main.omg").write_text(
+        "machine inspect(a: u16, b: u16) requires a / b > 0 && b / a > 0 {} "
+        "machine main() { inspect(2u16, 2u16); }"
+    )
+    check(compilers, directory, "main.omg", "circular two-variable division", False, formation)
+
+    (directory / "main.omg").write_text(
+        "domain u16::Bad requires 10u16 / self > 0; "
+        "machine inspect(v: u16) requires v in Bad {} machine main() { inspect(2u16); }"
+    )
+    check(compilers, directory, "main.omg", "domain predicate missing guard", False, formation)
+
+    # Verify both written orders execute identically under Psi on valid input.
+    (directory / "build.omg").write_text(
+        "use main.omg as app;\n"
+        'machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Application { name: "guards" }; '
+        "Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main); }\n"
+    )
+    for label, condition in (
+        ("forward guard run", "v != 0 && 10u16 / v > 0"),
+        ("reversed guard run", "10u16 / v > 0 && v != 0"),
+    ):
+        (directory / "main.omg").write_text(
+            f"machine inspect(v: u16) -> u16 requires {condition} {{ 10u16 / v }} "
+            "machine main() crashes? Trap { "
+            "transition inspect(2u16) == 5u16 { true -> ok(), _ -> bad() } "
+            "machine ok() {} machine bad() crashes Trap { crash Trap; } }\n"
+        )
+        for compiler in compilers:
+            result = subprocess.run(
+                [compiler, "run", "--target", "windows_x86_64", "build.omg"],
+                cwd=directory, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
+            )
+            if result.returncode:
+                raise AssertionError(f"{label}, {compiler}: exit {result.returncode}\n{result.stdout}{result.stderr}")
 
 
 def executable_membership(compilers, samples, directory):
