@@ -282,6 +282,11 @@ field!(
         }
         semantic_vocabulary::PackedIntegerBinaryOperation::UnpackLowQuadwordsU32x4 => bytes.u8(31),
         semantic_vocabulary::PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4 => bytes.u8(32),
+        semantic_vocabulary::PackedIntegerBinaryOperation::WrappingSubU8x16 => bytes.u8(33),
+        semantic_vocabulary::PackedIntegerBinaryOperation::MinU8x16 => bytes.u8(34),
+        semantic_vocabulary::PackedIntegerBinaryOperation::MaxU8x16 => bytes.u8(35),
+        semantic_vocabulary::PackedIntegerBinaryOperation::CmpEqU32x4 => bytes.u8(36),
+        semantic_vocabulary::PackedIntegerBinaryOperation::CmpGtI32x4 => bytes.u8(37),
     }
 );
 field!(

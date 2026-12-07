@@ -477,6 +477,8 @@ pub(crate) fn is_branch_reader(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::ConditionalBranchZero
             | SelectedInstructionKind::ConditionalBranchU64LessThan
             | SelectedInstructionKind::ConditionalBranchI64LessThan
+            | SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual
+            | SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual
     )
 }
 

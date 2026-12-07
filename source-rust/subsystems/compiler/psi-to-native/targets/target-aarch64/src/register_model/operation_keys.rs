@@ -420,6 +420,26 @@ pub const AARCH64_MATERIALIZE_SCALAR_FLOAT_IMMEDIATE: RegisterConstraintKey =
 pub const AARCH64_SCALAR_FLOAT_COMPARE_FLAGS: RegisterConstraintKey =
     RegisterConstraintKey::instruction(1091);
 pub const AARCH64_COPY_FLOAT64: RegisterConstraintKey = RegisterConstraintKey::instruction(1092);
+pub const AARCH64_PACKED_SUB_U8X16: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1093);
+pub const AARCH64_PACKED_MIN_U8X16: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1094);
+pub const AARCH64_PACKED_MAX_U8X16: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1095);
+pub const AARCH64_PACKED_CMPEQ_U32X4: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1096);
+pub const AARCH64_PACKED_CMPGT_I32X4: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1097);
+pub const AARCH64_PACKED_SUB_U8X16_REG: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1098);
+pub const AARCH64_PACKED_MIN_U8X16_REG: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1099);
+pub const AARCH64_PACKED_MAX_U8X16_REG: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1100);
+pub const AARCH64_PACKED_CMPEQ_U32X4_REG: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1101);
+pub const AARCH64_PACKED_CMPGT_I32X4_REG: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1102);
 
 pub const AARCH64_STORE: RegisterConstraintKey = RegisterConstraintKey::instruction(15);
 
@@ -432,7 +452,7 @@ pub const AARCH64_FRAME_ADDRESS: RegisterConstraintKey = RegisterConstraintKey::
 pub const AARCH64_BYTE_LITERAL_IMAGE_ADDRESS: RegisterConstraintKey =
     RegisterConstraintKey::instruction(791);
 
-pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 254] = [
+pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 264] = [
     AARCH64_AAPCS64_CALL,
     AARCH64_DARWIN_CALL,
     AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64,
@@ -687,6 +707,16 @@ pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 254] = 
     AARCH64_MATERIALIZE_SCALAR_FLOAT_IMMEDIATE,
     AARCH64_SCALAR_FLOAT_COMPARE_FLAGS,
     AARCH64_COPY_FLOAT64,
+    AARCH64_PACKED_SUB_U8X16,
+    AARCH64_PACKED_MIN_U8X16,
+    AARCH64_PACKED_MAX_U8X16,
+    AARCH64_PACKED_CMPEQ_U32X4,
+    AARCH64_PACKED_CMPGT_I32X4,
+    AARCH64_PACKED_SUB_U8X16_REG,
+    AARCH64_PACKED_MIN_U8X16_REG,
+    AARCH64_PACKED_MAX_U8X16_REG,
+    AARCH64_PACKED_CMPEQ_U32X4_REG,
+    AARCH64_PACKED_CMPGT_I32X4_REG,
 ];
 
 pub const AARCH64_SYSTEM_REGISTER_READ: RegisterConstraintKey =

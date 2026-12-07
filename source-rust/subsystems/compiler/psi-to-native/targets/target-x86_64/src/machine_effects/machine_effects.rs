@@ -514,6 +514,11 @@ fn encoded_effects(
         | Semantic::PackedBitAndNotU32x4Reg
         | Semantic::PackedBitXorU32x4Reg
         | Semantic::PackedBitOrU32x4Reg
+        | Semantic::PackedSubU8x16Reg
+        | Semantic::PackedMinU8x16Reg
+        | Semantic::PackedMaxU8x16Reg
+        | Semantic::PackedCmpEqU32x4Reg
+        | Semantic::PackedCmpGtI32x4Reg
         | Semantic::PackedSubF32x4Reg
         | Semantic::PackedMulF32x4Reg => plain(vec![0, 1], vec![2]),
         Semantic::PackedUdotU8x16ToU32x4Reg => {
@@ -772,6 +777,11 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedBitAndNotU32x4Reg
         | Semantic::PackedBitXorU32x4Reg
         | Semantic::PackedBitOrU32x4Reg
+        | Semantic::PackedSubU8x16Reg
+        | Semantic::PackedMinU8x16Reg
+        | Semantic::PackedMaxU8x16Reg
+        | Semantic::PackedCmpEqU32x4Reg
+        | Semantic::PackedCmpGtI32x4Reg
         | Semantic::PackedSubF32x4Reg
         | Semantic::PackedMulF32x4Reg => crate::encoder_resolved(4, Some(5)),
         Semantic::PackedFmaF32x4Reg | Semantic::PackedMulAddI32x4Reg => {

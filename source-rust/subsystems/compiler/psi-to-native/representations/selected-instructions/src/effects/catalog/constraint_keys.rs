@@ -351,6 +351,11 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedBitAndNotU32x4 => return self.rows.packed_bit_andnot_u32x4,
             MachineSemanticKind::PackedBitXorU32x4 => return self.rows.packed_bit_xor_u32x4,
             MachineSemanticKind::PackedBitOrU32x4 => return self.rows.packed_bit_or_u32x4,
+            MachineSemanticKind::PackedSubU8x16 => return self.rows.packed_sub_u8x16,
+            MachineSemanticKind::PackedMinU8x16 => return self.rows.packed_min_u8x16,
+            MachineSemanticKind::PackedMaxU8x16 => return self.rows.packed_max_u8x16,
+            MachineSemanticKind::PackedCmpEqU32x4 => return self.rows.packed_cmpeq_u32x4,
+            MachineSemanticKind::PackedCmpGtI32x4 => return self.rows.packed_cmpgt_i32x4,
             MachineSemanticKind::PackedMulI32x4 => return self.rows.packed_mul_i32x4,
             MachineSemanticKind::PackedShiftRightArithmeticI32x4 => {
                 return self.rows.packed_shift_right_i32x4;
@@ -501,6 +506,11 @@ impl SelectedConstraintKeys {
             }
             MachineSemanticKind::PackedBitXorU32x4Reg => return self.rows.packed_bit_xor_u32x4_reg,
             MachineSemanticKind::PackedBitOrU32x4Reg => return self.rows.packed_bit_or_u32x4_reg,
+            MachineSemanticKind::PackedSubU8x16Reg => return self.rows.packed_sub_u8x16_reg,
+            MachineSemanticKind::PackedMinU8x16Reg => return self.rows.packed_min_u8x16_reg,
+            MachineSemanticKind::PackedMaxU8x16Reg => return self.rows.packed_max_u8x16_reg,
+            MachineSemanticKind::PackedCmpEqU32x4Reg => return self.rows.packed_cmpeq_u32x4_reg,
+            MachineSemanticKind::PackedCmpGtI32x4Reg => return self.rows.packed_cmpgt_i32x4_reg,
             MachineSemanticKind::PackedMulI32x4Reg => return self.rows.packed_mul_i32x4_reg,
             MachineSemanticKind::PackedShiftRightArithmeticI32x4Reg => {
                 return self.rows.packed_shift_right_i32x4_reg;

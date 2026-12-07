@@ -236,6 +236,16 @@ fn keys() -> SelectedConstraintKeys {
             packed_hsum_f32x8_to_f32_reg: Some(instruction(1054)),
             packed_stepup_f32x64: Some(instruction(1055)),
             packed_sincdot2_f32x8: Some(instruction(1056)),
+            packed_sub_u8x16: Some(instruction(1100)),
+            packed_min_u8x16: Some(instruction(1101)),
+            packed_max_u8x16: Some(instruction(1102)),
+            packed_cmpeq_u32x4: Some(instruction(1103)),
+            packed_cmpgt_i32x4: Some(instruction(1104)),
+            packed_sub_u8x16_reg: Some(instruction(1105)),
+            packed_min_u8x16_reg: Some(instruction(1106)),
+            packed_max_u8x16_reg: Some(instruction(1107)),
+            packed_cmpeq_u32x4_reg: Some(instruction(1108)),
+            packed_cmpgt_i32x4_reg: Some(instruction(1109)),
             copy_bytes: Some(instruction(40)),
             zero_bytes: Some(instruction(60)),
             scan_byte_sequence: Some(instruction(41)),
@@ -925,7 +935,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 312] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 322] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1189,6 +1199,16 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 312] = [
     ),
     (MachineAlternativeFamily::ScalarFloatCompareFlags, 431),
     (MachineAlternativeFamily::CopyFloat64, 432),
+    (MachineAlternativeFamily::PackedSubU8x16, 436),
+    (MachineAlternativeFamily::PackedMinU8x16, 437),
+    (MachineAlternativeFamily::PackedMaxU8x16, 438),
+    (MachineAlternativeFamily::PackedCmpEqU32x4, 439),
+    (MachineAlternativeFamily::PackedCmpGtI32x4, 440),
+    (MachineAlternativeFamily::PackedSubU8x16Reg, 441),
+    (MachineAlternativeFamily::PackedMinU8x16Reg, 442),
+    (MachineAlternativeFamily::PackedMaxU8x16Reg, 443),
+    (MachineAlternativeFamily::PackedCmpEqU32x4Reg, 444),
+    (MachineAlternativeFamily::PackedCmpGtI32x4Reg, 445),
     (MachineAlternativeFamily::CopyBytes, 59),
     (MachineAlternativeFamily::BitwiseAndI64, 51),
     (MachineAlternativeFamily::BitwiseXorI64, 52),

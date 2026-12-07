@@ -231,6 +231,11 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedAbsDiffI16x8
             | SelectedInstructionKind::PackedBitOrU8x16
             | SelectedInstructionKind::PackedBitOrU32x4
+            | SelectedInstructionKind::PackedSubU8x16
+            | SelectedInstructionKind::PackedMinU8x16
+            | SelectedInstructionKind::PackedMaxU8x16
+            | SelectedInstructionKind::PackedCmpEqU32x4
+            | SelectedInstructionKind::PackedCmpGtI32x4
             | SelectedInstructionKind::PackedAddU32x4
             | SelectedInstructionKind::PackedAddU8x16Reg
             | SelectedInstructionKind::PackedMinI16x8Reg
@@ -268,6 +273,11 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedAbsDiffI16x8Reg
             | SelectedInstructionKind::PackedBitOrU8x16Reg
             | SelectedInstructionKind::PackedBitOrU32x4Reg
+            | SelectedInstructionKind::PackedSubU8x16Reg
+            | SelectedInstructionKind::PackedMinU8x16Reg
+            | SelectedInstructionKind::PackedMaxU8x16Reg
+            | SelectedInstructionKind::PackedCmpEqU32x4Reg
+            | SelectedInstructionKind::PackedCmpGtI32x4Reg
             | SelectedInstructionKind::PackedAddU32x4Reg
             | SelectedInstructionKind::PackedCopy128Reg
             | SelectedInstructionKind::VZeroUpper

@@ -262,6 +262,24 @@ public machine mm_add_epi8(a: @M128i, b: @M128i) -> M128i {
     M128i { bytes: out }
 }
 
+public machine mm_sub_epi8(a: @M128i, b: @M128i) -> M128i {
+    mutable out: [u8; 16];
+    asm { vpsubb out, a.bytes, b.bytes }
+    M128i { bytes: out }
+}
+
+public machine mm_min_epu8(a: @M128i, b: @M128i) -> M128i {
+    mutable out: [u8; 16];
+    asm { vpminub out, a.bytes, b.bytes }
+    M128i { bytes: out }
+}
+
+public machine mm_max_epu8(a: @M128i, b: @M128i) -> M128i {
+    mutable out: [u8; 16];
+    asm { vpmaxub out, a.bytes, b.bytes }
+    M128i { bytes: out }
+}
+
 public machine mm_cmpeq_epi8(a: @M128i, b: @M128i) -> M128i {
     mutable out: [u8; 16];
     asm { vpcmpeqb out, a.bytes, b.bytes }
@@ -384,6 +402,26 @@ public machine mm_sub_epi32(a: @M128i, b: @M128i) -> M128i {
     mutable out: [i32; 4];
     asm { vpsubd_i32 out, la, lb }
     i32x4_to_m128i(@out)
+}
+
+public machine mm_cmpeq_epi32(a: @M128i, b: @M128i) -> M128i {
+    let ua: [u32; 4] = m128i_to_u32x4(a);
+    let ub: [u32; 4] = m128i_to_u32x4(b);
+    mutable out: [u32; 4];
+    asm { vpcmpeqd out, ua, ub }
+    u32x4_to_m128i(@out)
+}
+
+public machine mm_cmpgt_epi32(a: @M128i, b: @M128i) -> M128i {
+    let la: [i32; 4] = m128i_to_i32x4(a);
+    let lb: [i32; 4] = m128i_to_i32x4(b);
+    mutable out: [i32; 4];
+    asm { vpcmpgtd out, la, lb }
+    i32x4_to_m128i(@out)
+}
+
+public machine mm_cmplt_epi32(a: @M128i, b: @M128i) -> M128i {
+    mm_cmpgt_epi32(b, a)
 }
 
 public machine mm_slli_epi32<const Count: u64>(a: @M128i) -> M128i

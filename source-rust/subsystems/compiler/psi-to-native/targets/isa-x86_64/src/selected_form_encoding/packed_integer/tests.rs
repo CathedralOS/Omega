@@ -322,6 +322,81 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             &[0xc5, 0xf1, 0xdb, 0xc2],
         ),
         (
+            Kind::PackedSubU8x16,
+            Family::PackedSubU8x16,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0xf8, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedMinU8x16,
+            Family::PackedMinU8x16,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0xda, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedMaxU8x16,
+            Family::PackedMaxU8x16,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0xde, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedCmpEqU32x4,
+            Family::PackedCmpEqU32x4,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0x76, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedCmpGtI32x4,
+            Family::PackedCmpGtI32x4,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0x66, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedSubU8x16Reg,
+            Family::PackedSubU8x16Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0xf8, 0xc2],
+        ),
+        (
+            Kind::PackedMinU8x16Reg,
+            Family::PackedMinU8x16Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0xda, 0xc2],
+        ),
+        (
+            Kind::PackedMaxU8x16Reg,
+            Family::PackedMaxU8x16Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0xde, 0xc2],
+        ),
+        (
+            Kind::PackedCmpEqU32x4Reg,
+            Family::PackedCmpEqU32x4Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0x76, 0xc2],
+        ),
+        (
+            Kind::PackedCmpGtI32x4Reg,
+            Family::PackedCmpGtI32x4Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0x66, 0xc2],
+        ),
+        (
             Kind::PackedShiftLeftU32x4 { count: 0 },
             Family::PackedShiftLeftU32x4,
             &["rdi", "rsi"],

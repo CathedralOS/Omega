@@ -232,6 +232,46 @@ pub(crate) fn emit(
                         .packed_bit_or_u32x4
                         .ok_or_else(invalid)?,
                 ),
+                PackedIntegerBinaryOperation::WrappingSubU8x16 => (
+                    SelectedInstructionKind::PackedSubU8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_sub_u8x16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::MinU8x16 => (
+                    SelectedInstructionKind::PackedMinU8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_min_u8x16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::MaxU8x16 => (
+                    SelectedInstructionKind::PackedMaxU8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_max_u8x16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::CmpEqU32x4 => (
+                    SelectedInstructionKind::PackedCmpEqU32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_cmpeq_u32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::CmpGtI32x4 => (
+                    SelectedInstructionKind::PackedCmpGtI32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_cmpgt_i32x4
+                        .ok_or_else(invalid)?,
+                ),
                 PackedIntegerBinaryOperation::UnpackLowDoublewordsU32x4 => (
                     SelectedInstructionKind::PackedShuffleI16x8 {
                         lanes: [0, 1, 8, 9, 2, 3, 10, 11],

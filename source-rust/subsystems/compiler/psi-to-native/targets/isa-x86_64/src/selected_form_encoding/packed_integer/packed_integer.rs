@@ -417,6 +417,11 @@ fn spec(
         | Kind::PackedBitXorU32x4
         | Kind::PackedBitOrU8x16
         | Kind::PackedBitOrU32x4
+        | Kind::PackedSubU8x16
+        | Kind::PackedMinU8x16
+        | Kind::PackedMaxU8x16
+        | Kind::PackedCmpEqU32x4
+        | Kind::PackedCmpGtI32x4
         | Kind::PackedAddU32x4 => {
             let (family, op) = match kind {
                 Kind::PackedAddI16x8 => (
@@ -478,6 +483,41 @@ fn spec(
                 Kind::PackedCmpGtI8x16 => (
                     Family::PackedCmpGtI8x16,
                     Insn::CompareGreaterBytesSigned {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedSubU8x16 => (
+                    Family::PackedSubU8x16,
+                    Insn::SubBytes {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedMinU8x16 => (
+                    Family::PackedMinU8x16,
+                    Insn::MinBytesUnsigned {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedMaxU8x16 => (
+                    Family::PackedMaxU8x16,
+                    Insn::MaxBytesUnsigned {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedCmpEqU32x4 => (
+                    Family::PackedCmpEqU32x4,
+                    Insn::CompareEqualDoublewords {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedCmpGtI32x4 => (
+                    Family::PackedCmpGtI32x4,
+                    Insn::CompareGreaterDoublewordsSigned {
                         destination_xmm: 0,
                         source_xmm: 1,
                     },
@@ -1483,6 +1523,11 @@ fn spec(
         | Kind::PackedBitXorU32x4Reg
         | Kind::PackedBitOrU8x16Reg
         | Kind::PackedBitOrU32x4Reg
+        | Kind::PackedSubU8x16Reg
+        | Kind::PackedMinU8x16Reg
+        | Kind::PackedMaxU8x16Reg
+        | Kind::PackedCmpEqU32x4Reg
+        | Kind::PackedCmpGtI32x4Reg
         | Kind::PackedAddU32x4Reg
         | Kind::PackedConcatU8x8Reg => {
             let family = match kind {
@@ -1508,6 +1553,11 @@ fn spec(
                 Kind::PackedBitXorU32x4Reg => Family::PackedBitXorU32x4Reg,
                 Kind::PackedBitOrU8x16Reg => Family::PackedBitOrU8x16Reg,
                 Kind::PackedBitOrU32x4Reg => Family::PackedBitOrU32x4Reg,
+                Kind::PackedSubU8x16Reg => Family::PackedSubU8x16Reg,
+                Kind::PackedMinU8x16Reg => Family::PackedMinU8x16Reg,
+                Kind::PackedMaxU8x16Reg => Family::PackedMaxU8x16Reg,
+                Kind::PackedCmpEqU32x4Reg => Family::PackedCmpEqU32x4Reg,
+                Kind::PackedCmpGtI32x4Reg => Family::PackedCmpGtI32x4Reg,
                 Kind::PackedAddU32x4Reg => Family::PackedAddU32x4Reg,
                 Kind::PackedConcatU8x8Reg => Family::PackedConcatU8x8Reg,
                 _ => Family::PackedBitAndNotI16x8Reg,
@@ -1563,6 +1613,31 @@ fn spec(
                     right_xmm: r,
                 },
                 Kind::PackedCmpGtI8x16Reg => Insn::Vpcmpgtb {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedSubU8x16Reg => Insn::Vpsubb {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMinU8x16Reg => Insn::Vpminub {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMaxU8x16Reg => Insn::Vpmaxub {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedCmpEqU32x4Reg => Insn::Vpcmpeqd {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedCmpGtI32x4Reg => Insn::Vpcmpgtd {
                     destination_xmm: d,
                     left_xmm: l,
                     right_xmm: r,

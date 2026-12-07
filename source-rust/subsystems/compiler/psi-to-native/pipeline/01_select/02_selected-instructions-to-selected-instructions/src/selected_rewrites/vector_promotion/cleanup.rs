@@ -861,6 +861,8 @@ pub(super) fn fold_boolean_branches(
                 | SelectedTerminator::ConditionalBranchZero { .. }
                 | SelectedTerminator::ConditionalBranchU64LessThan { .. }
                 | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+                | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
         );
         let mut remove_indices = Vec::new();
         for idx in (0..block.instructions.len()).rev() {

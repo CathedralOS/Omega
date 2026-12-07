@@ -314,6 +314,24 @@ public machine vaddq_u8(a: @Uint8x16, b: @Uint8x16) -> Uint8x16 {
     Uint8x16 { lanes: out }
 }
 
+public machine vsubq_u8(a: @Uint8x16, b: @Uint8x16) -> Uint8x16 {
+    mutable out: [u8; 16];
+    asm { vpsubb out, a.lanes, b.lanes }
+    Uint8x16 { lanes: out }
+}
+
+public machine vminq_u8(a: @Uint8x16, b: @Uint8x16) -> Uint8x16 {
+    mutable out: [u8; 16];
+    asm { vpminub out, a.lanes, b.lanes }
+    Uint8x16 { lanes: out }
+}
+
+public machine vmaxq_u8(a: @Uint8x16, b: @Uint8x16) -> Uint8x16 {
+    mutable out: [u8; 16];
+    asm { vpmaxub out, a.lanes, b.lanes }
+    Uint8x16 { lanes: out }
+}
+
 public machine vceqq_u8(a: @Uint8x16, b: @Uint8x16) -> Uint8x16 {
     mutable out: [u8; 16];
     asm { vpcmpeqb out, a.lanes, b.lanes }
@@ -401,6 +419,25 @@ public machine vaddq_u32(a: @Uint32x4, b: @Uint32x4) -> Uint32x4 {
     mutable out: [u32; 4];
     asm { vpaddd out, a.lanes, b.lanes }
     Uint32x4 { lanes: out }
+}
+
+public machine vceqq_u32(a: @Uint32x4, b: @Uint32x4) -> Uint32x4 {
+    mutable out: [u32; 4];
+    asm { vpcmpeqd out, a.lanes, b.lanes }
+    Uint32x4 { lanes: out }
+}
+
+public machine vcgtq_s32(a: @Int32x4, b: @Int32x4) -> Uint32x4 {
+    mutable out: [i32; 4];
+    asm { vpcmpgtd out, a.lanes, b.lanes }
+    Uint32x4 {
+        lanes: [
+            |convert|::narrow_i32_to_u32_wrapping(out[0]),
+            |convert|::narrow_i32_to_u32_wrapping(out[1]),
+            |convert|::narrow_i32_to_u32_wrapping(out[2]),
+            |convert|::narrow_i32_to_u32_wrapping(out[3])
+        ]
+    }
 }
 
 public machine vaddq_s32(a: @Int32x4, b: @Int32x4) -> Int32x4 {

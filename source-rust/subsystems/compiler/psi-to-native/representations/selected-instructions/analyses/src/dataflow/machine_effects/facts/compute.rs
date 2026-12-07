@@ -640,6 +640,11 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedBitAndNotU32x4 => MachineSemanticKind::PackedBitAndNotU32x4,
         SelectedInstructionKind::PackedBitXorU32x4 => MachineSemanticKind::PackedBitXorU32x4,
         SelectedInstructionKind::PackedBitOrU32x4 => MachineSemanticKind::PackedBitOrU32x4,
+        SelectedInstructionKind::PackedSubU8x16 => MachineSemanticKind::PackedSubU8x16,
+        SelectedInstructionKind::PackedMinU8x16 => MachineSemanticKind::PackedMinU8x16,
+        SelectedInstructionKind::PackedMaxU8x16 => MachineSemanticKind::PackedMaxU8x16,
+        SelectedInstructionKind::PackedCmpEqU32x4 => MachineSemanticKind::PackedCmpEqU32x4,
+        SelectedInstructionKind::PackedCmpGtI32x4 => MachineSemanticKind::PackedCmpGtI32x4,
         SelectedInstructionKind::PackedMulI32x4 => MachineSemanticKind::PackedMulI32x4,
         SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. } => {
             MachineSemanticKind::PackedShiftRightArithmeticI32x4
@@ -782,6 +787,11 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         }
         SelectedInstructionKind::PackedBitXorU32x4Reg => MachineSemanticKind::PackedBitXorU32x4Reg,
         SelectedInstructionKind::PackedBitOrU32x4Reg => MachineSemanticKind::PackedBitOrU32x4Reg,
+        SelectedInstructionKind::PackedSubU8x16Reg => MachineSemanticKind::PackedSubU8x16Reg,
+        SelectedInstructionKind::PackedMinU8x16Reg => MachineSemanticKind::PackedMinU8x16Reg,
+        SelectedInstructionKind::PackedMaxU8x16Reg => MachineSemanticKind::PackedMaxU8x16Reg,
+        SelectedInstructionKind::PackedCmpEqU32x4Reg => MachineSemanticKind::PackedCmpEqU32x4Reg,
+        SelectedInstructionKind::PackedCmpGtI32x4Reg => MachineSemanticKind::PackedCmpGtI32x4Reg,
         SelectedInstructionKind::PackedMulI32x4Reg => MachineSemanticKind::PackedMulI32x4Reg,
         SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { .. } => {
             MachineSemanticKind::PackedShiftRightArithmeticI32x4Reg

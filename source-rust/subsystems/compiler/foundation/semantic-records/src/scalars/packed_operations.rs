@@ -34,6 +34,11 @@ pub enum PackedIntegerBinaryOperation {
     UnpackHighDoublewordsU32x4,
     UnpackLowQuadwordsU32x4,
     UnpackHighQuadwordsU32x4,
+    WrappingSubU8x16,
+    MinU8x16,
+    MaxU8x16,
+    CmpEqU32x4,
+    CmpGtI32x4,
 }
 
 /// One read-only packed array produces a fresh fixed array.

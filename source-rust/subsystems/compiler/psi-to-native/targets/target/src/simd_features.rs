@@ -122,7 +122,12 @@ pub const fn packed_primitive_features(
         | P::UnpackLowDoublewordsU32x4
         | P::UnpackHighDoublewordsU32x4
         | P::UnpackLowQuadwordsU32x4
-        | P::UnpackHighQuadwordsU32x4 => SimdTargetFeatureRequirement {
+        | P::UnpackHighQuadwordsU32x4
+        | P::WrappingSubU8x16
+        | P::MinU8x16
+        | P::MaxU8x16
+        | P::CmpEqU32x4
+        | P::CmpGtI32x4 => SimdTargetFeatureRequirement {
             x86_64: sse2,
             aarch64: neon,
         },
