@@ -1,0 +1,195 @@
+use simd/mask.omg as mask;
+use simd/simd.omg as simd;
+use simd/u32x8.omg as u32x8;
+
+// Portable 16-lane unsigned 32-bit SIMD operations (512-bit width).
+
+public machine low(input: @|simd|::Lanes<u32, 16>) -> |simd|::Lanes<u32, 8> {
+    |simd|::Lanes {
+        values: [
+            input.values[0], input.values[1], input.values[2], input.values[3],
+            input.values[4], input.values[5], input.values[6], input.values[7]
+        ]
+    }
+}
+
+public machine high(input: @|simd|::Lanes<u32, 16>) -> |simd|::Lanes<u32, 8> {
+    |simd|::Lanes {
+        values: [
+            input.values[8], input.values[9], input.values[10], input.values[11],
+            input.values[12], input.values[13], input.values[14], input.values[15]
+        ]
+    }
+}
+
+public machine from_halves(
+    lo: @|simd|::Lanes<u32, 8>,
+    hi: @|simd|::Lanes<u32, 8>
+) -> |simd|::Lanes<u32, 16> {
+    |simd|::Lanes {
+        values: [
+            lo.values[0], lo.values[1], lo.values[2], lo.values[3],
+            lo.values[4], lo.values[5], lo.values[6], lo.values[7],
+            hi.values[0], hi.values[1], hi.values[2], hi.values[3],
+            hi.values[4], hi.values[5], hi.values[6], hi.values[7]
+        ]
+    }
+}
+
+public machine load(source: @[u32; 16]) -> |simd|::Lanes<u32, 16> {
+    |simd|::Lanes { values: $source }
+}
+
+public machine store(destination: @mutable [u32; 16], value: @|simd|::Lanes<u32, 16>) {
+    $destination = value.values;
+}
+
+public machine splat(value: u32) -> |simd|::Lanes<u32, 16> {
+    let half: |simd|::Lanes<u32, 8> = |u32x8|::splat(value);
+    from_halves(@half, @half)
+}
+
+public machine from_le_bytes(source: @[u8], offset: u64) -> |simd|::Lanes<u32, 16>
+requires source.length >= 64u64 && offset <= source.length - 64u64 {
+    let lo: |simd|::Lanes<u32, 8> = |u32x8|::from_le_bytes(source, offset);
+    let hi: |simd|::Lanes<u32, 8> = |u32x8|::from_le_bytes(source, offset + 32u64);
+    from_halves(@lo, @hi)
+}
+
+public machine swap_bytes(input: @|simd|::Lanes<u32, 16>) -> |simd|::Lanes<u32, 16> {
+    let lo: |simd|::Lanes<u32, 8> = low(input);
+    let hi: |simd|::Lanes<u32, 8> = high(input);
+    let o0: |simd|::Lanes<u32, 8> = |u32x8|::swap_bytes(@lo);
+    let o1: |simd|::Lanes<u32, 8> = |u32x8|::swap_bytes(@hi);
+    from_halves(@o0, @o1)
+}
+
+public machine wrapping_add(
+    left: @|simd|::Lanes<u32, 16>,
+    right: @|simd|::Lanes<u32, 16>
+) -> |simd|::Lanes<u32, 16> {
+    let l0: |simd|::Lanes<u32, 8> = low(left);
+    let r0: |simd|::Lanes<u32, 8> = low(right);
+    let l1: |simd|::Lanes<u32, 8> = high(left);
+    let r1: |simd|::Lanes<u32, 8> = high(right);
+    let o0: |simd|::Lanes<u32, 8> = |u32x8|::wrapping_add(@l0, @r0);
+    let o1: |simd|::Lanes<u32, 8> = |u32x8|::wrapping_add(@l1, @r1);
+    from_halves(@o0, @o1)
+}
+
+public machine wrapping_sub(
+    left: @|simd|::Lanes<u32, 16>,
+    right: @|simd|::Lanes<u32, 16>
+) -> |simd|::Lanes<u32, 16> {
+    let l0: |simd|::Lanes<u32, 8> = low(left);
+    let r0: |simd|::Lanes<u32, 8> = low(right);
+    let l1: |simd|::Lanes<u32, 8> = high(left);
+    let r1: |simd|::Lanes<u32, 8> = high(right);
+    let o0: |simd|::Lanes<u32, 8> = |u32x8|::wrapping_sub(@l0, @r0);
+    let o1: |simd|::Lanes<u32, 8> = |u32x8|::wrapping_sub(@l1, @r1);
+    from_halves(@o0, @o1)
+}
+
+public machine bit_and(
+    left: @|simd|::Lanes<u32, 16>,
+    right: @|simd|::Lanes<u32, 16>
+) -> |simd|::Lanes<u32, 16> {
+    let l0: |simd|::Lanes<u32, 8> = low(left);
+    let r0: |simd|::Lanes<u32, 8> = low(right);
+    let l1: |simd|::Lanes<u32, 8> = high(left);
+    let r1: |simd|::Lanes<u32, 8> = high(right);
+    let o0: |simd|::Lanes<u32, 8> = |u32x8|::bit_and(@l0, @r0);
+    let o1: |simd|::Lanes<u32, 8> = |u32x8|::bit_and(@l1, @r1);
+    from_halves(@o0, @o1)
+}
+
+public machine bit_or(
+    left: @|simd|::Lanes<u32, 16>,
+    right: @|simd|::Lanes<u32, 16>
+) -> |simd|::Lanes<u32, 16> {
+    let l0: |simd|::Lanes<u32, 8> = low(left);
+    let r0: |simd|::Lanes<u32, 8> = low(right);
+    let l1: |simd|::Lanes<u32, 8> = high(left);
+    let r1: |simd|::Lanes<u32, 8> = high(right);
+    let o0: |simd|::Lanes<u32, 8> = |u32x8|::bit_or(@l0, @r0);
+    let o1: |simd|::Lanes<u32, 8> = |u32x8|::bit_or(@l1, @r1);
+    from_halves(@o0, @o1)
+}
+
+public machine bit_xor(
+    left: @|simd|::Lanes<u32, 16>,
+    right: @|simd|::Lanes<u32, 16>
+) -> |simd|::Lanes<u32, 16> {
+    let l0: |simd|::Lanes<u32, 8> = low(left);
+    let r0: |simd|::Lanes<u32, 8> = low(right);
+    let l1: |simd|::Lanes<u32, 8> = high(left);
+    let r1: |simd|::Lanes<u32, 8> = high(right);
+    let o0: |simd|::Lanes<u32, 8> = |u32x8|::bit_xor(@l0, @r0);
+    let o1: |simd|::Lanes<u32, 8> = |u32x8|::bit_xor(@l1, @r1);
+    from_halves(@o0, @o1)
+}
+
+public machine cmp_eq(
+    left: @|simd|::Lanes<u32, 16>,
+    right: @|simd|::Lanes<u32, 16>
+) -> |mask|::Mask<u32, 16> {
+    let l0: |simd|::Lanes<u32, 8> = low(left);
+    let r0: |simd|::Lanes<u32, 8> = low(right);
+    let l1: |simd|::Lanes<u32, 8> = high(left);
+    let r1: |simd|::Lanes<u32, 8> = high(right);
+    let o0: |mask|::Mask<u32, 8> = |u32x8|::cmp_eq(@l0, @r0);
+    let o1: |mask|::Mask<u32, 8> = |u32x8|::cmp_eq(@l1, @r1);
+    |mask|::join_u32x16(@o0, @o1)
+}
+
+public machine cmp_ne(
+    left: @|simd|::Lanes<u32, 16>,
+    right: @|simd|::Lanes<u32, 16>
+) -> |mask|::Mask<u32, 16> {
+    let eq: |mask|::Mask<u32, 16> = cmp_eq(left, right);
+    |mask|::not_u32x16(@eq)
+}
+
+public machine cmp_gt(
+    left: @|simd|::Lanes<u32, 16>,
+    right: @|simd|::Lanes<u32, 16>
+) -> |mask|::Mask<u32, 16> {
+    let l0: |simd|::Lanes<u32, 8> = low(left);
+    let r0: |simd|::Lanes<u32, 8> = low(right);
+    let l1: |simd|::Lanes<u32, 8> = high(left);
+    let r1: |simd|::Lanes<u32, 8> = high(right);
+    let o0: |mask|::Mask<u32, 8> = |u32x8|::cmp_gt(@l0, @r0);
+    let o1: |mask|::Mask<u32, 8> = |u32x8|::cmp_gt(@l1, @r1);
+    |mask|::join_u32x16(@o0, @o1)
+}
+
+public machine cmp_lt(
+    left: @|simd|::Lanes<u32, 16>,
+    right: @|simd|::Lanes<u32, 16>
+) -> |mask|::Mask<u32, 16> {
+    cmp_gt(right, left)
+}
+
+public machine cmp_ge(
+    left: @|simd|::Lanes<u32, 16>,
+    right: @|simd|::Lanes<u32, 16>
+) -> |mask|::Mask<u32, 16> {
+    let lt: |mask|::Mask<u32, 16> = cmp_gt(right, left);
+    |mask|::not_u32x16(@lt)
+}
+
+public machine cmp_le(
+    left: @|simd|::Lanes<u32, 16>,
+    right: @|simd|::Lanes<u32, 16>
+) -> |mask|::Mask<u32, 16> {
+    let gt: |mask|::Mask<u32, 16> = cmp_gt(left, right);
+    |mask|::not_u32x16(@gt)
+}
+
+public machine select(
+    m: @|mask|::Mask<u32, 16>,
+    when_true: @|simd|::Lanes<u32, 16>,
+    when_false: @|simd|::Lanes<u32, 16>
+) -> |simd|::Lanes<u32, 16> {
+    |mask|::select_u32x16(m, when_true, when_false)
+}

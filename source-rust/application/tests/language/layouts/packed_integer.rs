@@ -2828,3 +2828,212 @@ public machine main() crashes? Trap {
         }
     }
 }
+
+#[test]
+fn portable_simd_256_and_512_bit_widths_match_psi_and_native() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/mask.omg as mask;
+use {system}/simd/u8x32.omg as u8x32;
+use {system}/simd/u8x64.omg as u8x64;
+use {system}/simd/u32x8.omg as u32x8;
+use {system}/simd/u32x16.omg as u32x16;
+use {system}/simd/u64x4.omg as u64x4;
+use {system}/simd/u64x8.omg as u64x8;
+use {system}/simd/f32x8.omg as f32x8;
+use {system}/simd/f32x16.omg as f32x16;
+use {system}/simd/f64x4.omg as f64x4;
+use {system}/simd/f64x8.omg as f64x8;
+
+public machine main() crashes? Trap {
+    // 256-bit u8x32: add, compare, bitmask, shift_elements_left, reduce_max
+    let b32_a: |simd|::Lanes<u8, 32> = |u8x32|::load(@[
+        1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8,
+        9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8,
+        17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8,
+        25u8, 26u8, 27u8, 28u8, 29u8, 30u8, 31u8, 32u8
+    ]);
+    let b32_sum: |simd|::Lanes<u8, 32> = |u8x32|::wrapping_add(@b32_a, @|u8x32|::splat(10u8));
+    let b32_gt: |mask|::Mask<u8, 32> = |u8x32|::cmp_gt(@b32_sum, @|u8x32|::splat(40u8));
+    // lanes 30 (41) and 31 (42) > 40 => bits 30 and 31 => (1<<30)|(1<<31) = 3221225472
+    let b32_bits: u64 = |mask|::to_bitmask_u8x32(@b32_gt);
+    let b32_shl: |simd|::Lanes<u8, 32> = |u8x32|::shift_elements_left(@b32_a, 2u64);
+
+    // 512-bit u8x64: cmp_eq across 64 bytes -> 64-bit bitmask
+    let b64: |simd|::Lanes<u8, 64> = |u8x64|::from_halves(@b32_a, @b32_sum);
+    let b64_eq: |mask|::Mask<u8, 64> = |u8x64|::cmp_eq(@b64, @|u8x64|::splat(17u8));
+    // b32_a[16] == 17 (bit 16), b32_sum[6] == 17 -> lane 38 (bit 38)
+    let b64_bits: u64 = |mask|::to_bitmask_u8x64(@b64_eq);
+    let b64_expected: u64 = (1u64 << 16u64) | (1u64 << 38u64);
+
+    // 256-bit f32x8 (hardware AVX YMM) + 512-bit f32x16
+    let fa8: |simd|::Lanes<f32, 8> = |f32x8|::splat(2.0f32);
+    let fb8: |simd|::Lanes<f32, 8> = |f32x8|::load(@[1.0f32, 2.0f32, 3.0f32, 4.0f32, 5.0f32, 6.0f32, 7.0f32, 8.0f32]);
+    let fc8: |simd|::Lanes<f32, 8> = |f32x8|::splat(1.0f32);
+    let fma8: |simd|::Lanes<f32, 8> = |f32x8|::fma(@fa8, @fb8, @fc8);
+    // [3, 5, 7, 9, 11, 13, 15, 17] -> sum = 80.0
+    let sum8: f32 = |f32x8|::reduce_sum(@fma8);
+    let f16: |simd|::Lanes<f32, 16> = |f32x16|::from_halves(@fma8, @fb8);
+    // 80.0 + 36.0 = 116.0
+    let sum16: f32 = |f32x16|::reduce_sum(@f16);
+
+    // 256-bit u32x8 + 512-bit u32x16
+    let u32_8: |simd|::Lanes<u32, 8> = |u32x8|::load(@[1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32, 8u32]);
+    let u32_16: |simd|::Lanes<u32, 16> = |u32x16|::from_halves(@u32_8, @|u32x8|::wrapping_add(@u32_8, @|u32x8|::splat(10u32)));
+    let u32_m16: |mask|::Mask<u32, 16> = |u32x16|::cmp_ge(@u32_16, @|u32x16|::splat(15u32));
+    // lanes 12..15 (15, 16, 17, 18) => bits 12..15 => 0xF000 = 61440
+    let u32_bits16: u64 = |mask|::to_bitmask_u32x16(@u32_m16);
+
+    // 256-bit u64x4 + 512-bit u64x8 + f64x4 + f64x8
+    let u64_4: |simd|::Lanes<u64, 4> = |u64x4|::load(@[100u64, 200u64, 300u64, 400u64]);
+    let u64_8: |simd|::Lanes<u64, 8> = |u64x8|::from_halves(@u64_4, @|u64x4|::wrapping_add(@u64_4, @|u64x4|::splat(400u64)));
+    let u64_m8: |mask|::Mask<u64, 8> = |u64x8|::cmp_gt(@u64_8, @|u64x8|::splat(450u64));
+    // lanes 4..7 => 0xF0 = 240
+    let u64_bits8: u64 = |mask|::to_bitmask_u64x8(@u64_m8);
+
+    let d4: |simd|::Lanes<f64, 4> = |f64x4|::load(@[-1.5f64, 2.5f64, -3.5f64, 4.5f64]);
+    let d8: |simd|::Lanes<f64, 8> = |f64x8|::abs(@|f64x8|::from_halves(@d4, @d4));
+    let d8_sum: f64 = |f64x8|::reduce_sum(@d8);
+
+    let ok: bool =
+        b32_bits == 3221225472u64
+        && b32_shl.values[0] == 3u8 && b32_shl.values[29] == 32u8 && b32_shl.values[30] == 0u8
+        && |u8x32|::reduce_max(@b32_sum) == 42u8
+        && b64_bits == b64_expected
+        && sum8 == 80.0f32
+        && sum16 == 116.0f32
+        && |u32x8|::reduce_sum(@u32_8) == 36u32
+        && u32_bits16 == 61440u64
+        && |u64x4|::reduce_sum(@u64_4) == 1000u64
+        && u64_bits8 == 240u64
+        && d8_sum == 24.0f64;
+
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn squalr_style_memory_and_pointer_scanner_matches_psi_and_native() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/mask.omg as mask;
+use {system}/simd/u8x32.omg as u8x32;
+use {system}/simd/u32x16.omg as u32x16;
+use {system}/simd/u64x8.omg as u64x8;
+use {system}/simd/f32x8.omg as f32x8;
+
+public machine main() crashes? Trap {
+    // Pattern 1: 32-byte aligned byte-value scan + overlapping unaligned 2-byte sequence scan
+    // Target 2-byte pattern: [0xAB, 0xCD] at offsets 5 and 27.
+    let mem: [u8; 32] = [
+        0u8, 1u8, 2u8, 3u8, 4u8, 171u8, 205u8, 7u8,
+        8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8,
+        16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 171u8, 0u8,
+        24u8, 25u8, 26u8, 171u8, 205u8, 29u8, 30u8, 31u8
+    ];
+    let cur_bytes: |simd|::Lanes<u8, 32> = |u8x32|::from_slice(@mem[..], 0u64);
+    let m_first: |mask|::Mask<u8, 32> = |u8x32|::cmp_eq(@cur_bytes, @|u8x32|::splat(171u8));
+    let shifted: |simd|::Lanes<u8, 32> = |u8x32|::shift_elements_left(@cur_bytes, 1u64);
+    let m_second: |mask|::Mask<u8, 32> = |u8x32|::cmp_eq(@shifted, @|u8x32|::splat(205u8));
+    let m_pair: |mask|::Mask<u8, 32> = |mask|::and_u8x32(@m_first, @m_second);
+    let pair_hits: u64 = |mask|::to_bitmask_u8x32(@m_pair);
+    let expected_pair_hits: u64 = (1u64 << 5u64) | (1u64 << 27u64);
+
+    // Pattern 2: 32-byte f32x8 tolerance scan (`|cur - 100.0| <= 0.5`) using hardware 256-bit sub_f32x8
+    let hp_vals: |simd|::Lanes<f32, 8> = |f32x8|::load(@[
+        99.25f32, 99.5f32, 100.0f32, 100.5f32, 101.0f32, 50.0f32, 99.75f32, 100.25f32
+    ]);
+    let diff: |simd|::Lanes<f32, 8> = |f32x8|::abs(@|f32x8|::sub(@hp_vals, @|f32x8|::splat(100.0f32)));
+    let tol_mask: |mask|::Mask<u32, 8> = |f32x8|::cmp_le(@diff, @|f32x8|::splat(0.5f32));
+    // lanes 1, 2, 3, 6, 7 match => bits 1,2,3,6,7 = 2+4+8+64+128 = 206
+    let tol_hits: u64 = |mask|::to_bitmask_u32x8(@tol_mask);
+
+    // Pattern 3: 64-byte big-endian u32x16 swap_bytes + range scan (`1000 <= v <= 2000`)
+    // Little-endian representation of big-endian 1500 (0x000005DC) is 0xDC050000 = 3691315200u32.
+    let be_raw: |simd|::Lanes<u32, 16> = |u32x16|::load(@[
+        0u32, 3691315200u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32,
+        0u32, 0u32, 3691315200u32, 0u32, 0u32, 0u32, 0u32, 3691315200u32
+    ]);
+    let host_u32: |simd|::Lanes<u32, 16> = |u32x16|::swap_bytes(@be_raw);
+    let in_lo: |mask|::Mask<u32, 16> = |u32x16|::cmp_ge(@host_u32, @|u32x16|::splat(1000u32));
+    let in_hi: |mask|::Mask<u32, 16> = |u32x16|::cmp_le(@host_u32, @|u32x16|::splat(2000u32));
+    let be_hits: u64 = |mask|::to_bitmask_u32x16(@|mask|::and_u32x16(@in_lo, @in_hi));
+    // lanes 1, 10, 15 => 2 + 1024 + 32768 = 33794
+
+    // Pattern 4: 64-byte u64x8 sorted pointer-table range search (`[0x1000..=0x1400]`)
+    let ptrs: |simd|::Lanes<u64, 8> = |u64x8|::load(@[
+        0x0800u64, 0x0FF0u64, 0x1000u64, 0x1180u64,
+        0x1400u64, 0x1408u64, 0x2000u64, 0x4000u64
+    ]);
+    let p_ge: |mask|::Mask<u64, 8> = |u64x8|::cmp_ge(@ptrs, @|u64x8|::splat(0x1000u64));
+    let p_le: |mask|::Mask<u64, 8> = |u64x8|::cmp_le(@ptrs, @|u64x8|::splat(0x1400u64));
+    // lanes 2, 3, 4 => 4 + 8 + 16 = 28
+    let ptr_hits: u64 = |mask|::to_bitmask_u64x8(@|mask|::and_u64x8(@p_ge, @p_le));
+
+    let ok: bool =
+        pair_hits == expected_pair_hits
+        && tol_hits == 206u64
+        && be_hits == 33794u64
+        && ptr_hits == 28u64;
+
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+}
+
+#[test]
+fn portable_simd_u8x64_from_slice_rejects_out_of_bounds_at_compile_time() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u8x64.omg as u8x64;
+
+public machine main() {
+    let raw: [u8; 64] = [
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+    ];
+    let _v: |simd|::Lanes<u8, 64> = |u8x64|::from_slice(@raw[..], 1u64);
+}
+"#;
+    let scratch = project_source(source);
+    let (output, report) = observations::run(&scratch, &["--check"], &["build.omg"]);
+    assert!(
+        !output.status.success(),
+        "out-of-bounds u8x64::from_slice must be refused at compile time:\n{report}"
+    );
+}
