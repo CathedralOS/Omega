@@ -108,6 +108,7 @@ impl<'a> ImmediateConstants<'a> {
             required_values,
             publication,
             None,
+            &[],
         )
     }
 
@@ -121,6 +122,7 @@ impl<'a> ImmediateConstants<'a> {
         byte_slice_aliases: Option<
             &crate::instruction_selection::selection::construction::scalar_graph::structural::aggregates::scalar_array::ByteSliceArrayAliasPlan,
         >,
+        absorbed_branch_constants: &[semantic_vocabulary::OperationId],
     ) -> Self {
         let mut entries = Vec::new();
         let mut subslice_byte_places = Vec::new();
@@ -180,7 +182,8 @@ impl<'a> ImmediateConstants<'a> {
                 use_counts[slot] = use_counts[slot].saturating_add(2);
             }
         }
-        for block in &source.blocks {
+        for (block_index, block) in source.blocks.iter().enumerate() {
+            let branch_suffix = branch_suffix_starts[block_index];
             for (index, instruction) in block.instructions.iter().enumerate() {
                 if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
                     instruction,
@@ -188,13 +191,20 @@ impl<'a> ImmediateConstants<'a> {
                 ) || crate::instruction_selection::selection::value_transport::is_pooled_scalar_array(
                     instruction,
                     publication,
-                ) || byte_slice_aliases.is_some_and(|plan| {
-                    plan.is_aliased_array(instruction.operation)
-                        || (plan.is_elidable_read(instruction.operation)
-                            && instruction
-                                .result
-                                .is_some_and(|res| !required_values.contains(&res.value)))
-                }) {
+                ) || absorbed_branch_constants
+                    .binary_search(&instruction.operation)
+                    .is_ok()
+                    || (index >= branch_suffix
+                        && super::super::control::boolean_constant_equality(source, instruction)
+                            .is_some())
+                    || byte_slice_aliases.is_some_and(|plan| {
+                        plan.is_aliased_array(instruction.operation)
+                            || (plan.is_elidable_read(instruction.operation)
+                                && instruction
+                                    .result
+                                    .is_some_and(|res| !required_values.contains(&res.value)))
+                    })
+                {
                     continue;
                 }
                 instruction.visit_scalar_operands(|value| {
@@ -223,16 +233,25 @@ impl<'a> ImmediateConstants<'a> {
                 ) || crate::instruction_selection::selection::value_transport::is_pooled_scalar_array(
                     instruction,
                     publication,
-                ) || byte_slice_aliases.is_some_and(|plan| {
-                    plan.is_aliased_array(instruction.operation)
-                        || (plan.is_elidable_read(instruction.operation)
-                            && instruction
-                                .result
-                                .is_some_and(|res| !required_values.contains(&res.value)))
-                }) {
+                ) || absorbed_branch_constants
+                    .binary_search(&instruction.operation)
+                    .is_ok()
+                    || (index >= branch_suffix
+                        && super::super::control::boolean_constant_equality(source, instruction)
+                            .is_some())
+                    || byte_slice_aliases.is_some_and(|plan| {
+                        plan.is_aliased_array(instruction.operation)
+                            || (plan.is_elidable_read(instruction.operation)
+                                && instruction
+                                    .result
+                                    .is_some_and(|res| !required_values.contains(&res.value)))
+                    })
+                {
                     continue;
                 }
-                let is_branch_compare = index == branch_suffix;
+                let is_branch_compare = index == branch_suffix
+                    && super::super::control::boolean_constant_equality(source, instruction)
+                        .is_none();
                 let Some(constant_value) = selected_constant_for(
                     instruction,
                     &entries,

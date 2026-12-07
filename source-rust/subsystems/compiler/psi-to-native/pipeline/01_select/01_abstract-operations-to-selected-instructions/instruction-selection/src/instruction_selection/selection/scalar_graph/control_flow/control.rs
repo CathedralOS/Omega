@@ -23,6 +23,8 @@ pub(crate) fn build(
     let invalid = || SelectedInstructionError::unsupported_shape(function);
     let constraints = builder.constraints;
     let keys = &constraints.keys;
+    let absorbed_constants =
+        branch_absorbed_constants(source, block, |v| builder.required_values.contains(&v));
     match &block.terminator {
         LegalizedScalarTerminator::InvokeNoNormal { .. } => {
             super::super::no_normal::build(function, source, block, builder, environment)
@@ -461,23 +463,40 @@ pub(crate) fn build(
                 if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
                     previous,
                     &builder.required_values,
-                ) {
+                ) || absorbed_constants
+                    .binary_search(&previous.operation)
+                    .is_ok()
+                {
                     suffix_start -= 1;
                     continue;
                 }
-                let LegalizedScalarInstructionKind::BooleanNot { operand } = previous.kind else {
-                    break;
-                };
-                if previous.result.as_ref().is_none_or(|result| {
-                    result.value != base
-                        || result.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean
-                }) {
-                    return Err(invalid());
+                if let LegalizedScalarInstructionKind::BooleanNot { operand } = previous.kind {
+                    if previous.result.as_ref().is_none_or(|result| {
+                        result.value != base
+                            || result.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean
+                    }) {
+                        return Err(invalid());
+                    }
+                    base = operand;
+                    inverted = !inverted;
+                    not_rows.push(previous);
+                    suffix_start -= 1;
+                    continue;
                 }
-                base = operand;
-                inverted = !inverted;
-                not_rows.push(previous);
-                suffix_start -= 1;
+                if let Some((other, _const_val, flip, _const_op)) =
+                    boolean_constant_equality(source, previous)
+                    && previous.result.as_ref().is_some_and(|result| {
+                        result.value == base
+                            && result.scalar_type == semantic_vocabulary::ClosedScalarType::Boolean
+                    })
+                {
+                    base = other;
+                    inverted ^= flip;
+                    not_rows.push(previous);
+                    suffix_start -= 1;
+                    continue;
+                }
+                break;
             }
             not_rows.reverse();
             let comparison = block.instructions[..suffix_start]
@@ -487,7 +506,7 @@ pub(crate) fn build(
                     !crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
                         row,
                         &builder.required_values,
-                    )
+                    ) && absorbed_constants.binary_search(&row.operation).is_err()
                 })
                 .filter(|row| {
                     if builder.resolve(base).is_some() {
@@ -1084,6 +1103,196 @@ pub(crate) fn branch_suffix_start(
     branch_suffix_start_with_float(source, block, None, is_required)
 }
 
+/// If `row` compares a `bool` value for equality with a boolean constant `0`
+/// (`false`) or `1` (`true`), return `(other_operand, const_value, flip_polarity, const_op)`.
+/// `b == true` has `flip_polarity = false`; `b == false` has `flip_polarity = true`.
+pub(crate) fn boolean_constant_equality(
+    source: &legalized_operations::LegalizedScalarFunction,
+    row: &legalized_operations::LegalizedScalarInstruction,
+) -> Option<(
+    semantic_vocabulary::ValueId,
+    semantic_vocabulary::ValueId,
+    bool,
+    semantic_vocabulary::OperationId,
+)> {
+    let LegalizedScalarInstructionKind::Compare {
+        predicate: Comparison::Equal,
+        operand_type: semantic_vocabulary::ClosedScalarType::Boolean,
+        right_operand_type: semantic_vocabulary::ClosedScalarType::Boolean,
+        left,
+        right,
+    } = row.kind
+    else {
+        return None;
+    };
+    if !row.ownership.is_empty()
+        || left == right
+        || row
+            .result
+            .is_none_or(|r| r.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean)
+    {
+        return None;
+    }
+    let find_bool_const = |target: semantic_vocabulary::ValueId| {
+        source.blocks.iter().find_map(|b| {
+            b.instructions.iter().find_map(|inst| {
+                let LegalizedScalarInstructionKind::Constant(
+                    semantic_vocabulary::IntegerValue::Unsigned(raw),
+                ) = inst.kind
+                else {
+                    return None;
+                };
+                if raw <= 1
+                    && inst.ownership.is_empty()
+                    && inst.result.is_some_and(|r| {
+                        r.value == target
+                            && r.scalar_type == semantic_vocabulary::ClosedScalarType::Boolean
+                    })
+                {
+                    Some((raw == 0, inst.operation))
+                } else {
+                    None
+                }
+            })
+        })
+    };
+    if let Some((flip, const_op)) = find_bool_const(right) {
+        Some((left, right, flip, const_op))
+    } else if let Some((flip, const_op)) = find_bool_const(left) {
+        Some((right, left, flip, const_op))
+    } else {
+        None
+    }
+}
+
+fn value_only_consumed_by(
+    source: &legalized_operations::LegalizedScalarFunction,
+    consumer_block: semantic_vocabulary::BlockId,
+    consumer_index: usize,
+    value: semantic_vocabulary::ValueId,
+    is_required: &impl Fn(semantic_vocabulary::ValueId) -> bool,
+) -> bool {
+    !source.blocks.iter().any(|owner| {
+        owner
+            .instructions
+            .iter()
+            .enumerate()
+            .any(|(index, consumer)| {
+                (owner.id != consumer_block || index != consumer_index)
+                    && !crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar_with(
+                        consumer,
+                        is_required,
+                    )
+                    && consumer.references_value(value)
+            })
+            || terminator_requires_value(&owner.terminator, value, is_required)
+    })
+}
+
+/// Collect single-use boolean `Constant(0|1)` operations whose only consumer is
+/// a `Compare(Equal, bool, const)` absorbed into a block's conditional branch
+/// suffix. Returns a sorted deduplicated list of `OperationId`s.
+pub(crate) fn function_absorbed_branch_constants(
+    source: &legalized_operations::LegalizedScalarFunction,
+    is_required: impl Fn(semantic_vocabulary::ValueId) -> bool,
+) -> Vec<semantic_vocabulary::OperationId> {
+    let mut ops = Vec::new();
+    for block in &source.blocks {
+        ops.extend(branch_absorbed_constants(source, block, &is_required));
+    }
+    ops.sort_unstable();
+    ops.dedup();
+    ops
+}
+
+fn branch_absorbed_constants(
+    source: &legalized_operations::LegalizedScalarFunction,
+    block: &LegalizedScalarBlock,
+    is_required: impl Fn(semantic_vocabulary::ValueId) -> bool,
+) -> Vec<semantic_vocabulary::OperationId> {
+    let mut ops = Vec::new();
+    let LegalizedScalarTerminator::Conditional {
+        condition,
+        when_true,
+        when_false,
+        ..
+    } = &block.terminator
+    else {
+        return ops;
+    };
+    if [when_true, when_false].into_iter().any(|edge| {
+        edge.bindings.iter().any(|binding| {
+            is_required(binding.parameter)
+                && binding.argument == *condition
+                && binding.scalar_type != semantic_vocabulary::ScalarType::Boolean
+        }) || edge.structural_bindings.iter().any(|binding| {
+            binding
+                .indices
+                .iter()
+                .any(|index| index.operand.value == *condition)
+        })
+    }) {
+        return ops;
+    }
+    let mut required = *condition;
+    let mut start = block.instructions.len();
+    let mut next_live_position = block.instructions.len();
+    for (position, row) in block.instructions.iter().enumerate().rev() {
+        let Some(result) = row.result else { break };
+        if result.value != required {
+            if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar_with(
+                row,
+                &is_required,
+            ) || ops.contains(&row.operation)
+            {
+                continue;
+            }
+            break;
+        }
+        let (preceding, const_candidate) = if let Some((other, const_val, _flip, const_op)) =
+            boolean_constant_equality(source, row)
+        {
+            (Some(other), Some((const_val, const_op)))
+        } else if let LegalizedScalarInstructionKind::BooleanNot { operand } = row.kind
+            && result.scalar_type == semantic_vocabulary::ClosedScalarType::Boolean
+        {
+            (Some(operand), None)
+        } else {
+            break;
+        };
+        if source.blocks.iter().any(|owner| {
+            owner
+                .instructions
+                .iter()
+                .enumerate()
+                .any(|(index, consumer)| {
+                    (owner.id != block.id || index != next_live_position)
+                        && !crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar_with(
+                            consumer,
+                            &is_required,
+                        )
+                        && consumer.references_value(required)
+                })
+                || ((owner.id != block.id || start != block.instructions.len())
+                    && terminator_requires_value(&owner.terminator, required, &is_required))
+        }) {
+            break;
+        }
+        if let Some((const_val, const_op)) = const_candidate
+            && value_only_consumed_by(source, block.id, position, const_val, &is_required)
+        {
+            ops.push(const_op);
+        }
+        start = position;
+        next_live_position = position;
+        let Some(operand) = preceding else { break };
+        required = operand;
+    }
+    ops.sort_unstable();
+    ops.dedup();
+    ops
+}
+
 pub(crate) fn branch_suffix_start_with_float(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     block: &LegalizedScalarBlock,
@@ -1120,39 +1329,48 @@ pub(crate) fn branch_suffix_start_with_float(
     }
     let mut required = *condition;
     let mut next_live_position = block.instructions.len();
+    let mut absorbed_consts: Vec<semantic_vocabulary::OperationId> = Vec::new();
     for (position, row) in block.instructions.iter().enumerate().rev() {
         let Some(result) = row.result else { break };
         if result.value != required {
             if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar_with(
                 row,
                 &is_required,
-            ) {
+            ) || absorbed_consts.contains(&row.operation)
+            {
                 continue;
             }
             break;
         }
-        let preceding = match &row.kind {
-            LegalizedScalarInstructionKind::Compare {
-                operand_type,
-                right_operand_type,
-                ..
-            } if operand_type == right_operand_type
-                && !matches!(operand_type, semantic_vocabulary::ClosedScalarType::Integer(i) if i.bits() > 64) =>
-            {
-                None
-            }
-            LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { .. }
-                if float_branch_target.is_some_and(|target| {
-                    super::super::ieee_float_arithmetic::fusable_branch_compare(row, target)
-                        .is_some()
-                }) =>
-            {
-                None
-            }
-            LegalizedScalarInstructionKind::BooleanNot { operand } => (result.scalar_type
-                == semantic_vocabulary::ClosedScalarType::Boolean)
-                .then_some(*operand),
-            _ => break,
+        let (preceding, const_candidate) = if let Some((other, const_val, _flip, const_op)) =
+            boolean_constant_equality(source, row)
+        {
+            (Some(other), Some((const_val, const_op)))
+        } else {
+            let p = match &row.kind {
+                LegalizedScalarInstructionKind::Compare {
+                    operand_type,
+                    right_operand_type,
+                    ..
+                } if operand_type == right_operand_type
+                    && !matches!(operand_type, semantic_vocabulary::ClosedScalarType::Integer(i) if i.bits() > 64) =>
+                {
+                    None
+                }
+                LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { .. }
+                    if float_branch_target.is_some_and(|target| {
+                        super::super::ieee_float_arithmetic::fusable_branch_compare(row, target)
+                            .is_some()
+                    }) =>
+                {
+                    None
+                }
+                LegalizedScalarInstructionKind::BooleanNot { operand } => (result.scalar_type
+                    == semantic_vocabulary::ClosedScalarType::Boolean)
+                    .then_some(*operand),
+                _ => break,
+            };
+            (p, None)
         };
         if source.blocks.iter().any(|owner| {
             owner
@@ -1172,6 +1390,11 @@ pub(crate) fn branch_suffix_start_with_float(
         }) {
             break;
         }
+        if let Some((const_val, const_op)) = const_candidate
+            && value_only_consumed_by(source, block.id, position, const_val, &is_required)
+        {
+            absorbed_consts.push(const_op);
+        }
         start = position;
         next_live_position = position;
         let Some(operand) = preceding else { break };
@@ -1187,6 +1410,7 @@ pub(crate) fn branch_suffix_start_with_float(
 /// condition. Lowering `x <= k` as `x < k + 1` at that site lets the branch
 /// reuse the comparison's live flags directly after `MaterializeBoolean*`.
 pub(crate) fn materialized_branch_compare_index(
+    source: &legalized_operations::LegalizedScalarFunction,
     block: &LegalizedScalarBlock,
     branch_suffix: usize,
     is_required: impl Fn(semantic_vocabulary::ValueId) -> bool,
@@ -1194,6 +1418,7 @@ pub(crate) fn materialized_branch_compare_index(
     let LegalizedScalarTerminator::Conditional { condition, .. } = &block.terminator else {
         return None;
     };
+    let absorbed_constants = branch_absorbed_constants(source, block, &is_required);
     let mut base = *condition;
     let mut suffix_start = block.instructions.len();
     while suffix_start > branch_suffix {
@@ -1201,21 +1426,35 @@ pub(crate) fn materialized_branch_compare_index(
         if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar_with(
             previous,
             &is_required,
-        ) {
+        ) || absorbed_constants
+            .binary_search(&previous.operation)
+            .is_ok()
+        {
             suffix_start -= 1;
             continue;
         }
-        let LegalizedScalarInstructionKind::BooleanNot { operand } = previous.kind else {
-            return None;
-        };
-        if previous.result.as_ref().is_none_or(|result| {
-            result.value != base
-                || result.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean
-        }) {
-            return None;
+        if let LegalizedScalarInstructionKind::BooleanNot { operand } = previous.kind {
+            if previous.result.as_ref().is_none_or(|result| {
+                result.value != base
+                    || result.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean
+            }) {
+                return None;
+            }
+            base = operand;
+            suffix_start -= 1;
+            continue;
         }
-        base = operand;
-        suffix_start -= 1;
+        if let Some((other, _, _, _)) = boolean_constant_equality(source, previous)
+            && previous.result.as_ref().is_some_and(|result| {
+                result.value == base
+                    && result.scalar_type == semantic_vocabulary::ClosedScalarType::Boolean
+            })
+        {
+            base = other;
+            suffix_start -= 1;
+            continue;
+        }
+        return None;
     }
     let (index, row) = block.instructions[..suffix_start]
         .iter()
@@ -1225,7 +1464,7 @@ pub(crate) fn materialized_branch_compare_index(
             !crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar_with(
                 row,
                 &is_required,
-            )
+            ) && absorbed_constants.binary_search(&row.operation).is_err()
         })?;
     match row.kind {
         LegalizedScalarInstructionKind::Compare {
@@ -2305,21 +2544,6 @@ mod tests {
                 ownership: vec![],
             },
         };
-        let block_le = make_block(LegalizedScalarComparison::LessOrEqual);
-        assert_eq!(
-            materialized_branch_compare_index(&block_le, 2, |_| true),
-            Some(1)
-        );
-        assert_eq!(
-            materialized_branch_compare_index(&block_le, 1, |_| true),
-            None
-        );
-        let block_lt = make_block(LegalizedScalarComparison::LessThan);
-        assert_eq!(
-            materialized_branch_compare_index(&block_lt, 2, |_| true),
-            None
-        );
-
         let empty_return = |id: BlockId, edge: u64| LegalizedScalarBlock {
             id,
             parameters: vec![],
@@ -2333,6 +2557,41 @@ mod tests {
                 ownership: vec![],
             }),
         };
+
+        let block_le = make_block(LegalizedScalarComparison::LessOrEqual);
+        let block_lt = make_block(LegalizedScalarComparison::LessThan);
+        let dummy_call_plan = evaluate_call_plan(
+            CallingPolicy::native_for_target(NativeTarget::macos_arm64()),
+            &CallSignature {
+                parameters: vec![calling_conventions::ValueShape::integer(8, 8)],
+                result: None,
+            },
+        )
+        .unwrap();
+        let make_dummy_fn = |b: LegalizedScalarBlock| LegalizedScalarFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan: dummy_call_plan.clone(),
+            parameters: vec![],
+            entry_block: b1,
+            structural: None,
+            blocks: vec![b, empty_return(b2, 3), empty_return(b3, 4)],
+        };
+        let fn_le = make_dummy_fn(block_le.clone());
+        let fn_lt = make_dummy_fn(block_lt.clone());
+        assert_eq!(
+            materialized_branch_compare_index(&fn_le, &block_le, 2, |_| true),
+            Some(1)
+        );
+        assert_eq!(
+            materialized_branch_compare_index(&fn_le, &block_le, 1, |_| true),
+            None
+        );
+        assert_eq!(
+            materialized_branch_compare_index(&fn_lt, &block_lt, 2, |_| true),
+            None
+        );
 
         for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
             let call_plan = evaluate_call_plan(
@@ -2430,6 +2689,196 @@ mod tests {
                     "{target:?}: expected ConditionalBranchU64LessThan, got {terminator:?}"
                 );
             });
+        }
+    }
+
+    #[test]
+    fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
+        use super::{boolean_constant_equality, build, function_absorbed_branch_constants};
+        use crate::instruction_selection::selection::structural::access_lifecycles::tests::with_builder;
+        use operation_evidence::provenance::{EffectLink, ValueDefinitionSite};
+        use selected_instructions::{SelectedInstructionKind, SelectedTerminator};
+        use semantic_vocabulary::IntegerValue;
+        use target::NativeTarget;
+
+        let bool_ty = ClosedScalarType::Boolean;
+        let v_b = ValueId::new(1).unwrap();
+        let v_const = ValueId::new(2).unwrap();
+        let v_eq = ValueId::new(3).unwrap();
+        let b1 = BlockId::new(1).unwrap();
+        let b2 = BlockId::new(2).unwrap();
+        let b3 = BlockId::new(3).unwrap();
+        let effect = EffectLink {
+            input: 0,
+            output: 0,
+        };
+        let empty_return = |id: BlockId, edge: u64| LegalizedScalarBlock {
+            id,
+            parameters: vec![],
+            structural_parameters: Default::default(),
+            instructions: vec![],
+            terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                edge: EdgeId::new(edge).unwrap(),
+                value: LegalizedScalarReturnValue::Unit,
+                work: vec![],
+                effect,
+                ownership: vec![],
+            }),
+        };
+
+        for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+            for (const_val, expect_branch_zero) in [(true, false), (false, true)] {
+                let block = LegalizedScalarBlock {
+                    id: b1,
+                    parameters: Vec::new(),
+                    structural_parameters: Default::default(),
+                    instructions: vec![
+                        LegalizedScalarInstruction {
+                            operation: OperationId::new(1).unwrap(),
+                            kind: LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(
+                                u128::from(const_val),
+                            )),
+                            result: Some(LegalizedValueDefinition {
+                                value: v_const,
+                                definition_site: ValueDefinitionSite::Node { block: b1, node: 0 },
+                                scalar_type: bool_ty,
+                            }),
+                            work: vec![],
+                            effect,
+                            ownership: vec![],
+                        },
+                        LegalizedScalarInstruction {
+                            operation: OperationId::new(2).unwrap(),
+                            kind: LegalizedScalarInstructionKind::Compare {
+                                predicate: LegalizedScalarComparison::Equal,
+                                operand_type: bool_ty,
+                                right_operand_type: bool_ty,
+                                left: v_b,
+                                right: v_const,
+                            },
+                            result: Some(LegalizedValueDefinition {
+                                value: v_eq,
+                                definition_site: ValueDefinitionSite::Node { block: b1, node: 1 },
+                                scalar_type: bool_ty,
+                            }),
+                            work: vec![],
+                            effect,
+                            ownership: vec![],
+                        },
+                    ],
+                    terminator: LegalizedScalarTerminator::Conditional {
+                        condition: v_eq,
+                        when_true: LegalizedScalarSuccessor {
+                            edge: EdgeId::new(1).unwrap(),
+                            target: b2,
+                            bindings: Vec::new(),
+                            work: Vec::new(),
+                            structural_bindings: Vec::new(),
+                            cleanup_calls: Vec::new(),
+                        },
+                        when_false: LegalizedScalarSuccessor {
+                            edge: EdgeId::new(2).unwrap(),
+                            target: b3,
+                            bindings: Vec::new(),
+                            work: Vec::new(),
+                            structural_bindings: Vec::new(),
+                            cleanup_calls: Vec::new(),
+                        },
+                        effect,
+                        ownership: Vec::new(),
+                    },
+                };
+                let call_plan = evaluate_call_plan(
+                    CallingPolicy::native_for_target(target),
+                    &CallSignature {
+                        parameters: vec![calling_conventions::ValueShape::integer(1, 1)],
+                        result: None,
+                    },
+                )
+                .unwrap();
+                let function = LegalizedScalarFunction {
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: Default::default(),
+                    call_plan: call_plan.clone(),
+                    parameters: vec![legalized_operations::LegalizedScalarParameter {
+                        value: v_b,
+                        definition_site: ValueDefinitionSite::FunctionParameter(0),
+                        scalar_type: bool_ty,
+                        placement: call_plan.parameters[0].clone(),
+                    }],
+                    entry_block: b1,
+                    structural: None,
+                    blocks: vec![block, empty_return(b2, 3), empty_return(b3, 4)],
+                };
+                let geometry = NativeGeometry::new(&[], target).unwrap();
+                let source = NativeFunction::new(&function, &geometry);
+                let env =
+                    register_environment::baseline_target_register_environment(target).unwrap();
+
+                assert_eq!(
+                    boolean_constant_equality(&function, &function.blocks[0].instructions[1]),
+                    Some((v_b, v_const, !const_val, OperationId::new(1).unwrap()))
+                );
+                assert_eq!(
+                    function_absorbed_branch_constants(&function, |_| true),
+                    vec![OperationId::new(1).unwrap()]
+                );
+                // Negative check: when `v_const` is also returned from a successor,
+                // it cannot be absorbed as a dead branch-only constant.
+                let mut shared_const_fn = function.clone();
+                shared_const_fn.blocks[1].terminator =
+                    LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                        edge: EdgeId::new(3).unwrap(),
+                        value: LegalizedScalarReturnValue::Value {
+                            value: v_const,
+                            scalar_type: bool_ty,
+                        },
+                        work: vec![],
+                        effect,
+                        ownership: vec![],
+                    });
+                assert!(
+                    function_absorbed_branch_constants(&shared_const_fn, |_| true).is_empty(),
+                    "shared constant must not be absorbed"
+                );
+
+                with_builder(target, |builder, _| {
+                    let b_site = ValueDefinitionSite::FunctionParameter(0);
+                    let b_reg = builder.register(v_b, b_site, bool_ty).unwrap();
+                    builder.definitions.push((v_b, b_reg, b_site, bool_ty));
+                    builder.required_values =
+                        crate::instruction_selection::selection::transport::value_transport::required_values(
+                            &function,
+                            &[],
+                        );
+                    let terminator =
+                        build(0, &source, &function.blocks[0], &[0, 1, 2], builder, &env).unwrap();
+                    assert!(
+                        !builder.instructions.iter().any(|inst| matches!(
+                            inst.kind,
+                            SelectedInstructionKind::MaterializeI64 { .. }
+                                | SelectedInstructionKind::MaterializeBooleanEqual
+                        )),
+                        "{target:?} ({const_val}): expected no materialized constant or boolean, got {:?}",
+                        builder.instructions
+                    );
+                    assert_eq!(
+                        builder
+                            .instructions
+                            .iter()
+                            .filter(|inst| inst.kind == SelectedInstructionKind::CompareI64Zero)
+                            .count(),
+                        1,
+                        "{target:?} ({const_val}): expected single CompareI64Zero"
+                    );
+                    assert_eq!(
+                        matches!(terminator, SelectedTerminator::ConditionalBranchZero { .. }),
+                        expect_branch_zero,
+                        "{target:?} ({const_val}): unexpected terminator polarity {terminator:?}"
+                    );
+                });
+            }
         }
     }
 }

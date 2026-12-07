@@ -354,6 +354,9 @@ pub(crate) fn select_function(
             .constraint(constraints.keys.compare_i64_immediate)
             .is_some(),
     };
+    let absorbed_branch_constants = control::function_absorbed_branch_constants(source, |v| {
+        builder.required_values.contains(&v)
+    });
     let immediate_constants = integer_arithmetic::ImmediateConstants::analyze_with_aliases(
         source,
         immediate_capabilities,
@@ -362,6 +365,7 @@ pub(crate) fn select_function(
         &builder.required_values,
         publication,
         Some(&builder.transport.byte_slice_aliases),
+        &absorbed_branch_constants,
     );
     structural::entry(function, source, hardware_entry, environment, &mut builder)?;
     if let Some(hardware_entry) = hardware_entry {
@@ -678,7 +682,10 @@ pub(crate) fn select_function(
             if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
                 operation,
                 &builder.required_values,
-            ) {
+            ) || absorbed_branch_constants
+                .binary_search(&operation.operation)
+                .is_ok()
+            {
                 builder
                     .pending_provenance
                     .operations
@@ -799,7 +806,7 @@ pub(crate) fn select_function(
             ) && operation_index < branch_suffix
             {
                 let prefer_less_than_flags =
-                    control::materialized_branch_compare_index(block, branch_suffix, |v| {
+                    control::materialized_branch_compare_index(source, block, branch_suffix, |v| {
                         builder.required_values.contains(&v)
                     }) == Some(operation_index);
                 boolean_value::emit(
@@ -946,6 +953,9 @@ pub(crate) fn select_function(
                         structural::element_observation(source, &mut builder, operation)?
                     }
                     LegalizedScalarInstructionKind::Compare { .. } => {
+                        if control::boolean_constant_equality(source, operation).is_some() {
+                            continue;
+                        }
                         boolean_value::emit_branch_comparison(
                             function,
                             operation,
