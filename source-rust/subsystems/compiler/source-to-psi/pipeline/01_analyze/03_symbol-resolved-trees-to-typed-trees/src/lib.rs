@@ -174,6 +174,7 @@ pub(crate) mod tables {
 
 #[cfg(any(test, feature = "test-support"))]
 pub use lowerer::lower_symbol_resolved_trees;
+pub use lowerer::lower_symbol_resolved_trees_owned;
 pub use lowerer::seeded_continuation::{
     SeededTypingBase, lower_symbol_resolved_trees_to_seeded_base,
 };

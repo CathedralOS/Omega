@@ -244,8 +244,8 @@ impl PartialEq for DeferredResolvedFrontier {
             equation_sources,
             declaration_scopes: _,
         } = self;
-        syntax == &other.syntax
-            && trees == &other.trees
+        (Arc::ptr_eq(syntax, &other.syntax) || syntax == &other.syntax)
+            && (Arc::ptr_eq(trees, &other.trees) || trees == &other.trees)
             && pending.len() == other.pending.len()
             && pending
                 .iter()
@@ -290,6 +290,12 @@ impl DeferredResolvedFrontier {
             }
             self = self.advance_machine_bodies(&selected)?;
         }
+    }
+
+    /// Consume this frontier, dropping retained `SyntaxTrees` and deferred
+    /// resolution state and returning the owned `SymbolResolvedTrees`.
+    pub fn into_trees(self) -> SymbolResolvedTrees {
+        Arc::unwrap_or_clone(self.trees)
     }
 
     pub fn trees(&self) -> &SymbolResolvedTrees {
