@@ -258,20 +258,20 @@ impl<'a> DefaultRequirements<'a> {
                 StructuralStorageUse::Element { descriptor, path } => {
                     let selected = if descriptor.field.is_some() {
                         let ty = self.carrier(descriptor.root, &[])?;
-                        let location = crate::descriptor_lifetimes::descriptor_location(
-                            self.types,
-                            descriptor.root,
-                            ty,
-                            descriptor.path,
-                            descriptor.field,
-                        )
-                        .ok_or_else(|| {
-                            self.error("an element write lost its declared descriptor field")
-                        })?;
-                        crate::descriptor_lifetimes::descriptor_path(self.types, ty, &location.path)
+                        let index = references.type_index();
+                        let location = index
+                            .descriptor_location(
+                                descriptor.root,
+                                ty,
+                                descriptor.path,
+                                descriptor.field,
+                            )
                             .ok_or_else(|| {
-                                self.error("an element write lost its descriptor storage path")
-                            })?
+                                self.error("an element write lost its declared descriptor field")
+                            })?;
+                        index.descriptor_path(ty, &location.path).ok_or_else(|| {
+                            self.error("an element write lost its descriptor storage path")
+                        })?
                     } else {
                         descriptor.path.to_vec()
                     };
@@ -588,13 +588,10 @@ impl<'a> DefaultRequirements<'a> {
             && path[crossing + 1..]
                 .iter()
                 .all(|step| matches!(step, StructuralPathSegment::Field(_)))
-            && let Some(descriptor) = crate::descriptor_lifetimes::descriptor_location(
-                self.types,
-                root,
-                ty,
-                &path[..crossing],
-                None,
-            )
+            && let Some(descriptor) =
+                references
+                    .type_index()
+                    .descriptor_location(root, ty, &path[..crossing], None)
             && references
                 .symbolic_source_origins(self.machine.id, before, &descriptor)
                 .is_some_and(|origins| {
@@ -635,11 +632,10 @@ impl<'a> DefaultRequirements<'a> {
         if suffix.contains(&StructuralPathSegment::Referent) {
             return Err(self.error("default restoration crosses an unresolved indexed reference"));
         }
-        let location =
-            crate::descriptor_lifetimes::descriptor_location(self.types, root, ty, prefix, None)
-                .ok_or_else(|| {
-                    self.error("default restoration has no exact descriptor location")
-                })?;
+        let location = references
+            .type_index()
+            .descriptor_location(root, ty, prefix, None)
+            .ok_or_else(|| self.error("default restoration has no exact descriptor location"))?;
         let captured = if payload
             && !prefix.contains(&StructuralPathSegment::Referent)
             && crate::descriptor_results::is_descriptor(
@@ -731,11 +727,12 @@ impl<'a> DefaultRequirements<'a> {
                         .ok_or_else(|| {
                             self.error("default restoration lost its incoming carrier")
                         })?;
-                    let path =
-                        crate::descriptor_lifetimes::descriptor_path(self.types, ty, &unique.path)
-                            .ok_or_else(|| {
-                                self.error("default restoration lost its incoming storage path")
-                            })?;
+                    let path = references
+                        .type_index()
+                        .descriptor_path(ty, &unique.path)
+                        .ok_or_else(|| {
+                            self.error("default restoration lost its incoming storage path")
+                        })?;
                     (unique.root, path)
                 }
             };

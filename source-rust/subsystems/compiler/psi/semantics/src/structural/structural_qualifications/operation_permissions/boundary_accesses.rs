@@ -79,7 +79,7 @@ fn inline_data(module: &TerminalModule, root: StructuralTypeId) -> bool {
     true
 }
 
-impl Permissions<'_> {
+impl Permissions<'_, '_> {
     /// Pure compiler-owned run, access-view, lifecycle, and scalar primitives
     /// whose `ProviderWriteEffect::None` has already been verified by
     /// `boundary_call_write_effect`. They read their structural descriptor or

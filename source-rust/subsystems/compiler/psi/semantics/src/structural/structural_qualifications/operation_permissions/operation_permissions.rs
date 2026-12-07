@@ -88,8 +88,9 @@ enum IncomingAccess<'a> {
     Prepared(DescriptorActualInputs<'a>),
 }
 
-struct Permissions<'a> {
+struct PermissionsContext<'a> {
     module: &'a TerminalModule,
+    any_scalar_rules: bool,
     graph: DescriptorRowView<'a>,
     // Each public requirement accounts for every selected target body.
     routed_providers: Vec<(semantic_vocabulary::BoundaryMachineId, MachineId)>,
@@ -99,7 +100,6 @@ struct Permissions<'a> {
     /// The same rows sorted by machine, for lookup and for checking callers
     /// in a fixed order.
     by_id: Vec<&'a DescriptorMachine>,
-    analysis: DescriptorAnalysis<'a>,
     // One borrowed lookup serves this pass. Source declarations and
     // blocks keep their original order in the module.
     declarations: Vec<(&'a TerminalMachine, Vec<&'a terminal_psi::Block>)>,
@@ -113,6 +113,31 @@ struct Permissions<'a> {
         IncomingAccess<'a>,
     )>,
 }
+
+struct Permissions<'ctx, 'a> {
+    ctx: &'ctx PermissionsContext<'a>,
+    analysis: DescriptorAnalysis<'a>,
+    subject_callers: std::collections::BTreeMap<Subject, Vec<Subject>>,
+}
+
+impl<'a> std::ops::Deref for Permissions<'_, 'a> {
+    type Target = PermissionsContext<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        self.ctx
+    }
+}
+
+impl<'ctx, 'a> Permissions<'ctx, 'a> {
+    fn new(ctx: &'ctx PermissionsContext<'a>, analysis: DescriptorAnalysis<'a>) -> Self {
+        Self {
+            ctx,
+            analysis,
+            subject_callers: std::collections::BTreeMap::new(),
+        }
+    }
+}
+
 fn failure(machine: MachineId, detail: &'static str) -> StructuralQualificationError {
     StructuralQualificationError {
         violation: None,
@@ -120,7 +145,7 @@ fn failure(machine: MachineId, detail: &'static str) -> StructuralQualificationE
         detail,
     }
 }
-impl<'a> Permissions<'a> {
+impl<'a> PermissionsContext<'a> {
     fn declaration(&self, identity: MachineId) -> Judged<usize> {
         self.declarations
             .binary_search_by_key(&identity, |(body, _)| body.id)
@@ -174,6 +199,8 @@ impl<'a> Permissions<'a> {
                 )
             })
     }
+}
+impl<'a> Permissions<'_, 'a> {
     fn requirements(
         &mut self,
         machine: MachineId,
@@ -190,7 +217,7 @@ impl<'a> Permissions<'a> {
             )
         })?;
         query
-            .validate(&self.module.types.structural_types, contract.carrier)
+            .validate_indexed(self.analysis.type_index(), contract.carrier)
             .ok_or_else(|| {
                 failure(
                     machine,
@@ -230,17 +257,14 @@ impl<'a> Permissions<'a> {
                 return Ok(());
             }
         }
-        let selected = contents_membership_path(
-            &self.module.types.structural_types,
-            contract.carrier,
-            &query.steps,
-        )
-        .ok_or_else(|| {
-            failure(
-                machine,
-                "the compiler cannot match this access to its declared field",
-            )
-        })?;
+        let selected =
+            contents_membership_path(self.analysis.type_index(), contract.carrier, &query.steps)
+                .ok_or_else(|| {
+                    failure(
+                        machine,
+                        "the compiler cannot match this access to its declared field",
+                    )
+                })?;
         self.policy_requirements(
             machine,
             &selected,
@@ -284,14 +308,17 @@ impl<'a> Permissions<'a> {
         include_contents: bool,
         requirements: &mut Vec<PolicyRequirement>,
     ) {
-        let types = &self.module.types.structural_types;
+        if !self.any_scalar_rules {
+            return;
+        }
+        let types = self.analysis.type_index();
         let (base_carrier, tail) = match selected
             .iter()
             .rposition(|segment| matches!(segment, StructuralPathSegment::AllElements))
         {
             Some(index) => {
                 let Some(resolved) =
-                    crate::qualification_path_carrier(types.iter(), carrier, &selected[..=index])
+                    crate::qualification_path_carrier(types, carrier, &selected[..=index])
                 else {
                     return;
                 };
@@ -299,14 +326,12 @@ impl<'a> Permissions<'a> {
             }
             None => (carrier, selected),
         };
-        if let Some(field) = crate::runtime_structural_field(types.iter(), base_carrier, tail) {
+        if let Some(field) = crate::runtime_structural_field(types, base_carrier, tail) {
             self.push_scalar_set(
                 crate::scalar_qualifications::field_qualifications(self.module, field.id),
                 requirements,
             );
-        } else if let Some(tip) =
-            crate::runtime_structural_path_tip(types.iter(), base_carrier, tail)
-        {
+        } else if let Some(tip) = crate::runtime_structural_path_tip(types, base_carrier, tail) {
             match &tip.shape {
                 StructuralTypeShape::PrimitiveScalar(_) => {
                     self.push_scalar_set(
@@ -322,7 +347,7 @@ impl<'a> Permissions<'a> {
                             continue;
                         }
                         visited.push(ty_id);
-                        let Some(ty) = self.module.structural_type(ty_id) else {
+                        let Some(ty) = types.find(ty_id) else {
                             continue;
                         };
                         match &ty.shape {
@@ -472,7 +497,7 @@ impl<'a> Permissions<'a> {
             .ok_or_else(|| failure(machine, "memory access backing has no declared carrier"))?;
         query
             .access_bound(
-                &self.module.types.structural_types,
+                self.analysis.type_index(),
                 root,
                 projection,
                 matches!(origin, DescriptorSourceOrigin::IncomingContents { .. }),
@@ -510,7 +535,7 @@ impl<'a> Permissions<'a> {
                 )
             })?;
         let selected = contents_membership_path(
-            &self.module.types.structural_types,
+            self.analysis.type_index(),
             formal.structural_type,
             &query.steps,
         )
@@ -523,6 +548,15 @@ impl<'a> Permissions<'a> {
     }
 
     fn callers(&mut self, subject: &Subject) -> Judged<Vec<Subject>> {
+        if let Some(known) = self.subject_callers.get(subject) {
+            return Ok(known.clone());
+        }
+        let result = self.resolve_callers(subject)?;
+        self.subject_callers.insert(subject.clone(), result.clone());
+        Ok(result)
+    }
+
+    fn resolve_callers(&mut self, subject: &Subject) -> Judged<Vec<Subject>> {
         // Literal storage has no lending activation. Its declaration can be in
         // another machine, so its place cannot be looked up in this frame.
         if matches!(
@@ -1371,11 +1405,7 @@ impl<'a> Permissions<'a> {
                 .place_types
                 .get(source)
                 .and_then(|root_type| {
-                    contents_membership_path(
-                        &self.module.types.structural_types,
-                        *root_type,
-                        &query.steps,
-                    )
+                    contents_membership_path(self.analysis.type_index(), *root_type, &query.steps)
                 })
                 .as_deref()
                 == Some(path)
@@ -1437,7 +1467,7 @@ impl<'a> Permissions<'a> {
                 .copied()
                 .ok_or_else(|| failure(machine, "byte access has no declared carrier"))?;
             let bytes = query
-                .access_byte_carrier(&self.module.types.structural_types, root)
+                .access_byte_carrier_indexed(self.analysis.type_index(), root)
                 .flatten()
                 .ok_or_else(|| failure(machine, "byte access has no checked sequence carrier"))?;
             Some(bytes)
@@ -1539,7 +1569,7 @@ impl<'a> Permissions<'a> {
                 } => {
                     let path = self
                         .descriptor(machine)?
-                        .location_path(&self.module.types.structural_types, &location, None)
+                        .location_path_indexed(self.analysis.type_index(), &location, None)
                         .ok_or_else(|| {
                             failure(machine, "memory access storage has no typed path")
                         })?;
@@ -1559,6 +1589,64 @@ impl<'a> Permissions<'a> {
             };
             check_source(self, source)?;
         }
+        Ok(())
+    }
+    fn check_machine(
+        &mut self,
+        identity: MachineId,
+        check_reads: bool,
+        only_memory_rules: bool,
+        static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
+    ) -> Judged<()> {
+        let unresolved = || failure(identity, "a helper's memory accesses are unresolved");
+        let accesses = match self
+            .analysis
+            .storage_access_frame(identity)
+            .map_err(|detail| failure(identity, detail))?
+        {
+            Some(frame) => frame.to_vec(),
+            None => {
+                let bounded =
+                    self.accesses_through_public_calls(identity, check_reads, only_memory_rules)?;
+                if let Some(frame) = bounded {
+                    frame
+                } else {
+                    // A helper inherits its callers' access rules. Its local proof
+                    // can only account for this standalone generic declaration.
+                    if self
+                        .incoming
+                        .binary_search_by_key(&identity, |row| row.0)
+                        .is_ok()
+                    {
+                        return Err(unresolved());
+                    }
+                    let sites = isolated_requirement::sites(
+                        self.module,
+                        self.machine(identity)?,
+                        self.descriptor(identity)?,
+                        static_parameters,
+                    )
+                    .ok_or_else(unresolved)?;
+                    self.analysis
+                        .accesses_outside_isolated_calls(identity, &sites)
+                        .map_err(|detail| failure(identity, detail))?
+                        .ok_or_else(unresolved)?
+                }
+            }
+        };
+        for (position, input) in accesses {
+            if !check_reads
+                && only_memory_rules
+                && self
+                    .analysis
+                    .storage_access(identity, (position, input))
+                    .is_some_and(|(op, _)| op == AccessOperation::Read)
+            {
+                continue;
+            }
+            self.operation(identity, position, input)?;
+        }
+        let _ = self.descriptor(identity)?;
         Ok(())
     }
 }
@@ -1853,8 +1941,17 @@ pub(super) fn validate(
     if let Some(live) = &live {
         roots.retain(|id| live.binary_search(id).is_ok());
     }
-    let graph = rows
-        .closure(DescriptorSlotKind::BorrowedStorage, roots.iter().copied())
+    let analyses = rows
+        .analyses()
+        .map_err(|error| StructuralQualificationError {
+            violation: None,
+            machine: Some(error.machine()),
+            detail: error
+                .detail()
+                .unwrap_or("memory access storage history cannot be reconstructed"),
+        })?;
+    let graph = analyses
+        .descriptor_closure(DescriptorSlotKind::BorrowedStorage, roots.iter().copied())
         .map_err(|error| StructuralQualificationError {
             violation: None,
             machine: Some(error.machine()),
@@ -1911,23 +2008,20 @@ pub(super) fn validate(
         private_helpers.sort_unstable();
         private_helpers.dedup();
     }
-    let mut permissions = Permissions {
+    let mut ctx = PermissionsContext {
         module,
+        any_scalar_rules,
         routed_providers,
         private_helpers,
         graph: graph.view(),
         by_id: by_id.clone(),
-        analysis: DescriptorAnalysis::with_borrowed_storage_slots(
-            &module.types.structural_types,
-            &graph,
-        ),
         declarations,
         incoming: Vec::new(),
     };
     let applications = std::cell::OnceCell::new();
     for caller in &by_id {
         for (position, call) in caller.known_invocations() {
-            let original = permissions.original_call(caller.id, *position, call.owner);
+            let original = ctx.original_call(caller.id, *position, call.owner);
             // A public result is described by its requirement, but a selected
             // call still executes one concrete body on these actual arguments.
             let selected = original
@@ -1973,24 +2067,24 @@ pub(super) fn validate(
                     .map_err(|detail| failure(caller.id, detail))?;
                     Ok(Some(PublicRequirement::Checked(public.id)))
                 });
-                permissions.incoming.push((
+                ctx.incoming.push((
                     callee,
                     caller.id,
                     *position,
                     call.owner,
                     IncomingAccess::Direct(invocation, call.actual_inputs()),
                 ));
-            } else if let Some(op) = permissions
+            } else if let Some(op) = ctx
                 .block(caller.id, position.0)?
                 .operations
                 .get(position.1 as usize)
                 && call.owner == terminal_psi::InvocationOwner::Operation(op.id)
                 && let OperationKind::BoundaryCall { boundary, .. } = &op.kind
                 && let Some(bodies) =
-                    boundary_accesses::routed_bodies(&permissions.routed_providers, *boundary)
+                    boundary_accesses::routed_bodies(&ctx.routed_providers, *boundary)
             {
                 for &(_, callee) in bodies {
-                    permissions.incoming.push((
+                    ctx.incoming.push((
                         callee,
                         caller.id,
                         *position,
@@ -2020,7 +2114,7 @@ pub(super) fn validate(
                         failure(caller.id, "preparation has no retained stack contents")
                     })?
                     .1;
-                permissions.incoming.push((
+                ctx.incoming.push((
                     worker,
                     caller.id,
                     *position,
@@ -2031,10 +2125,10 @@ pub(super) fn validate(
         }
     }
     if let Some(live) = &live {
-        permissions.incoming.retain(|(callee, caller, ..)| {
+        ctx.incoming.retain(|(callee, caller, ..)| {
             live.binary_search(callee).is_err() || live.binary_search(caller).is_ok()
         });
-    } else if !permissions.private_helpers.is_empty() {
+    } else if !ctx.private_helpers.is_empty() {
         // A private helper folded into an enclosing SCC can leave an uncalled
         // body whose stale calls would otherwise look like unauthorized callers
         // of the SCC entry (both in package mode and in entry/witness closures
@@ -2044,11 +2138,11 @@ pub(super) fn validate(
             .machines
             .iter()
             .map(|machine| machine.id)
-            .filter(|id| permissions.private_helpers.binary_search(id).is_err())
+            .filter(|id| ctx.private_helpers.binary_search(id).is_err())
             .collect();
         let mut reachable: Vec<MachineId> = worklist.clone();
         reachable.sort_unstable();
-        let mut edges: Vec<(MachineId, MachineId)> = permissions
+        let mut edges: Vec<(MachineId, MachineId)> = ctx
             .incoming
             .iter()
             .map(|&(callee, caller, ..)| (caller, callee))
@@ -2072,18 +2166,15 @@ pub(super) fn validate(
                 }
             }
         }
-        permissions.incoming.retain(|(_, caller, ..)| {
-            permissions.private_helpers.binary_search(caller).is_err()
+        ctx.incoming.retain(|(_, caller, ..)| {
+            ctx.private_helpers.binary_search(caller).is_err()
                 || reachable.binary_search(caller).is_ok()
         });
         roots.retain(|id| {
-            permissions.private_helpers.binary_search(id).is_err()
-                || reachable.binary_search(id).is_ok()
+            ctx.private_helpers.binary_search(id).is_err() || reachable.binary_search(id).is_ok()
         });
     }
-    permissions
-        .incoming
-        .sort_by_key(|row| (row.0, row.1, row.2, row.3));
+    ctx.incoming.sort_by_key(|row| (row.0, row.1, row.2, row.3));
     // A dependency used only to recover the worker's eventual result is not
     // an executing helper. Charge the worker's own accesses only when stepped.
     let mut policies = module
@@ -2103,70 +2194,34 @@ pub(super) fn validate(
     let only_memory_rules =
         policies.all(|policy| policy.observations.is_empty() && policy.reach.services().len() == 0);
 
+    let passes_storage_or_handle =
+        |callee: MachineId, call: &crate::descriptor_results::DescriptorInvocation| -> bool {
+            !call.arguments.is_empty()
+                || module.machine(callee).is_none_or(|target| {
+                    !target
+                        .parameters
+                        .iter()
+                        .all(|param| boundary_accesses::non_address_scalar(param.scalar_type))
+                })
+        };
     let mut checked = std::collections::BTreeSet::new();
+    let mut work = Vec::new();
     while let Some(identity) = roots.pop() {
-        if !checked.insert(identity) || permissions.machine(identity)?.blocks.is_empty() {
+        if !checked.insert(identity) {
             continue;
         }
-        let unresolved = || failure(identity, "a helper's memory accesses are unresolved");
-        let accesses = match permissions
-            .analysis
-            .storage_access_frame(identity)
-            .map_err(|detail| failure(identity, detail))?
-        {
-            Some(frame) => frame.to_vec(),
-            None => {
-                let bounded = permissions.accesses_through_public_calls(
-                    identity,
-                    check_reads,
-                    only_memory_rules,
-                )?;
-                if let Some(frame) = bounded {
-                    frame
-                } else {
-                    // A helper inherits its callers' access rules. Its local proof
-                    // can only account for this standalone generic declaration.
-                    if permissions.incoming.iter().any(|row| row.0 == identity) {
-                        return Err(unresolved());
-                    }
-                    let sites = isolated_requirement::sites(
-                        module,
-                        permissions.machine(identity)?,
-                        permissions.descriptor(identity)?,
-                        static_parameters,
-                    )
-                    .ok_or_else(unresolved)?;
-                    permissions
-                        .analysis
-                        .accesses_outside_isolated_calls(identity, &sites)
-                        .map_err(|detail| failure(identity, detail))?
-                        .ok_or_else(unresolved)?
-                }
-            }
-        };
-        for (position, input) in accesses {
-            if !check_reads
-                && only_memory_rules
-                && permissions
-                    .analysis
-                    .storage_access(identity, (position, input))
-                    .is_some_and(|(op, _)| op == AccessOperation::Read)
-            {
+        match ctx.machine(identity) {
+            Ok(body) if body.blocks.is_empty() => continue,
+            Ok(_) => {}
+            Err(error) => {
+                work.push(Err(error));
                 continue;
             }
-            permissions.operation(identity, position, input)?;
         }
-        let machine = permissions.descriptor(identity)?;
-        let passes_storage_or_handle =
-            |callee: MachineId, call: &crate::descriptor_results::DescriptorInvocation| -> bool {
-                !call.arguments.is_empty()
-                    || module.machine(callee).is_none_or(|target| {
-                        !target
-                            .parameters
-                            .iter()
-                            .all(|param| boundary_accesses::non_address_scalar(param.scalar_type))
-                    })
-            };
+        work.push(Ok(identity));
+        let Ok(machine) = ctx.descriptor(identity) else {
+            continue;
+        };
         for (position, call) in machine.known_invocations() {
             if let Some(ActivationAccess::Step(worker)) =
                 machine.activation_access(*position, call.owner)
@@ -2176,12 +2231,59 @@ pub(super) fn validate(
                 if passes_storage_or_handle(callee, call) {
                     roots.push(callee);
                 }
-            } else if let Ok(source) = permissions.original_call(identity, *position, call.owner)
+            } else if let Ok(source) = ctx.original_call(identity, *position, call.owner)
                 && source.required_contract.is_some()
                 && passes_storage_or_handle(source.callee, call)
             {
                 roots.push(source.callee);
             }
+        }
+    }
+    let ctx = &ctx;
+    if worker_budget::current_workers() > 1 && work.len() >= 2 {
+        use rayon::prelude::*;
+        let results: Vec<Judged<()>> = work
+            .into_par_iter()
+            .with_max_len(1)
+            .map_init(
+                || {
+                    Permissions::new(
+                        ctx,
+                        analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph),
+                    )
+                },
+                |permissions, entry| {
+                    let identity = entry?;
+                    let result = permissions.check_machine(
+                        identity,
+                        check_reads,
+                        only_memory_rules,
+                        static_parameters,
+                    );
+                    permissions.subject_callers.clear();
+                    permissions.analysis.release_storage_snapshots();
+                    result
+                },
+            )
+            .collect();
+        for result in results {
+            result?;
+        }
+    } else {
+        let mut permissions = Permissions::new(
+            ctx,
+            analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph),
+        );
+        for entry in work {
+            let identity = entry?;
+            permissions.check_machine(
+                identity,
+                check_reads,
+                only_memory_rules,
+                static_parameters,
+            )?;
+            permissions.subject_callers.clear();
+            permissions.analysis.release_storage_snapshots();
         }
     }
     Ok(())
