@@ -22,10 +22,17 @@ enum SeededContinuationError {
     Lowering(Diagnostic),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, Eq, record_storage::Record)]
 pub struct SeededTypingBase {
     resolved: Arc<SymbolResolvedTrees>,
     typed: Arc<TypedTrees>,
+}
+
+impl PartialEq for SeededTypingBase {
+    fn eq(&self, other: &Self) -> bool {
+        (Arc::ptr_eq(&self.resolved, &other.resolved) || self.resolved == other.resolved)
+            && (Arc::ptr_eq(&self.typed, &other.typed) || self.typed == other.typed)
+    }
 }
 
 impl SeededTypingBase {
@@ -42,7 +49,7 @@ impl SeededTypingBase {
         activation: crate::source_resolved::continuations::ResolvedSourceActivation,
     ) -> Result<Self, Vec<Diagnostic>> {
         let (predecessor, successor) = activation.into_parts();
-        if predecessor != self.resolved {
+        if !Arc::ptr_eq(&predecessor, &self.resolved) && predecessor != self.resolved {
             return Err(vec![
                 Diagnostic::error(
                     "internal compiler error: incremental typing input does not match the recorded resolved predecessor",
@@ -250,7 +257,7 @@ fn lower_seeded_extension(
     retained: SeededTypingBase,
 ) -> Result<SeededTypingBase, SeededContinuationError> {
     let (source, resolved_base) = source.into_typing_continuation_parts();
-    if resolved_base != retained.resolved {
+    if !Arc::ptr_eq(&resolved_base, &retained.resolved) && resolved_base != retained.resolved {
         return Err(SeededContinuationError::CrossPairedResolvedBase);
     }
     if !resolved_root_prefix_is_retained(&source, &resolved_base) {
@@ -322,7 +329,7 @@ fn lower_body_completion(
         predecessor,
         selected,
     } = source;
-    if predecessor != retained.resolved {
+    if !Arc::ptr_eq(&predecessor, &retained.resolved) && predecessor != retained.resolved {
         return Err(Diagnostic::error(
             "internal compiler error: incremental body completion does not match the previous resolved state",
         )
