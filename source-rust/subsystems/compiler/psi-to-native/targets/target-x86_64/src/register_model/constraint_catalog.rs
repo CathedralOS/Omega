@@ -1570,7 +1570,7 @@ pub fn x86_64_register_constraint_catalog(
             super::operand_lane(2, 2),
             merged_units(
                 xmm0_xmm1_xmm2.clone(),
-                &["rax", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7"],
+                &["rax", "r10", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7"],
             ),
         ),
         (
@@ -1578,7 +1578,7 @@ pub fn x86_64_register_constraint_catalog(
             super::operand_lane(2, 2),
             merged_units(
                 xmm0_xmm1_xmm2.clone(),
-                &["rax", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7"],
+                &["rax", "r10", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7"],
             ),
         ),
         (
@@ -2210,7 +2210,10 @@ pub fn x86_64_register_constraint_catalog(
         ],
         implicit_uses: Vec::new(),
         implicit_defs: Vec::new(),
-        clobbers: merged_units(xmm0_xmm1_xmm2.clone(), &["rax", "xmm3", "xmm4", "xmm5"]),
+        clobbers: merged_units(
+            xmm0_xmm1_xmm2.clone(),
+            &["rax", "r10", "xmm3", "xmm4", "xmm5"],
+        ),
     });
     for key in [
         X86_64_PACKED_INTERLEAVE4_U8X16_REGS_TO_MEM,

@@ -534,6 +534,67 @@ fn can_promote_packed_keys(packed_keys: &PackedRegKeys, kind: &SelectedInstructi
     }
 }
 
+fn collect_slot_raw_read_blocks(
+    function: &SelectedFunction,
+    slot_analysis: &SlotAnalysis,
+    packed_keys: &PackedRegKeys,
+) -> HashMap<LocalStorageSlotId, HashSet<usize>> {
+    let mut raw_read_blocks: HashMap<LocalStorageSlotId, HashSet<usize>> = HashMap::new();
+    for (b_idx, block) in function.blocks.iter().enumerate() {
+        if let Some(edge_reads) = slot_analysis.structural_edge_read_slots.get(&b_idx) {
+            for &slot in edge_reads {
+                raw_read_blocks.entry(slot).or_default().insert(b_idx);
+            }
+        }
+        for inst in &block.instructions {
+            if let Some(spec) = packed_op_spec(&inst.kind) {
+                let unpromoted_or_mem_read = !can_promote_packed_keys(packed_keys, &inst.kind)
+                    || matches!(
+                        inst.kind,
+                        SelectedInstructionKind::PackedDeinterleave3U8x16
+                            | SelectedInstructionKind::PackedDeinterleave4U8x16
+                    );
+                if !unpromoted_or_mem_read {
+                    continue;
+                }
+                for (pos, op) in inst.operands.iter().enumerate() {
+                    if matches!(op.access, RegisterOperandAccess::Def) || pos == spec.in_count {
+                        continue;
+                    }
+                    if let Some(&(_, slot, _)) =
+                        slot_analysis.ptr_to_slot_global.get(&op.virtual_register)
+                    {
+                        raw_read_blocks.entry(slot).or_default().insert(b_idx);
+                    }
+                }
+                continue;
+            }
+            for (pos, op) in inst.operands.iter().enumerate() {
+                if matches!(op.access, RegisterOperandAccess::Def) {
+                    continue;
+                }
+                let Some(&(_, slot, _)) =
+                    slot_analysis.ptr_to_slot_global.get(&op.virtual_register)
+                else {
+                    continue;
+                };
+                let writes_through =
+                    pos == 0 && pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes);
+                let derives = pos == 0
+                    && matches!(
+                        inst.kind,
+                        SelectedInstructionKind::CopyI64
+                            | SelectedInstructionKind::AddressOffset { .. }
+                    );
+                if !(writes_through || derives) {
+                    raw_read_blocks.entry(slot).or_default().insert(b_idx);
+                }
+            }
+        }
+    }
+    raw_read_blocks
+}
+
 fn max_used_value_id(function: &SelectedFunction) -> u64 {
     let mut max_id = 0u64;
     for r in &function.virtual_registers {
@@ -1023,6 +1084,7 @@ fn promote_function(
 
     let multi_def_vregs = collect_multi_def_vregs(function);
     let slot_analysis = analyze_non_escaping_slots(function, &slot_sizes, &multi_def_vregs);
+    let raw_read_blocks = collect_slot_raw_read_blocks(function, &slot_analysis, packed_keys);
 
     let mut next_inst_id = function
         .blocks
@@ -1218,7 +1280,10 @@ fn promote_function(
             packed_keys,
             vec128_class,
             gpr64_class,
+            current_block_idx: block_idx,
             local_slots: &slot_analysis.non_escaping_slots,
+            raw_read_blocks: &raw_read_blocks,
+            structural_edge_read_slots: &slot_analysis.structural_edge_read_slots,
             multi_def_vregs: &multi_def_vregs,
             next_inst_id: &mut next_inst_id,
             next_vreg_id: &mut next_vreg_id,

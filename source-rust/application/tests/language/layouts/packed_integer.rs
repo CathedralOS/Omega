@@ -2553,3 +2553,90 @@ public machine main() crashes? Trap {
         }
     }
 }
+
+#[test]
+fn deinterleave3_and_interleave3_preserve_all_three_channels_and_pointer_registers() {
+    let source = r#"
+public machine main() crashes? Trap {
+    let rgb_in: [u8; 48] = [
+        1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8,
+        13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8,
+        25u8, 26u8, 27u8, 28u8, 29u8, 30u8, 31u8, 32u8, 33u8, 34u8, 35u8, 36u8,
+        37u8, 38u8, 39u8, 40u8, 41u8, 42u8, 43u8, 44u8, 45u8, 46u8, 47u8, 48u8
+    ];
+    mutable planar: [u8; 48];
+    asm { vdeinterleave3_u8x16 planar, rgb_in }
+    mutable round_trip: [u8; 48];
+    asm { vinterleave3_u8x16 round_trip, planar }
+
+    // Channel 0 = 1, 4, ..., 46; Channel 1 = 2, 5, ..., 47; Channel 2 = 3, 6, ..., 48.
+    // Check middle-slice elements (indices 5..10 of channel 2 = planar[37..42]) and
+    // full round-trip agreement across unpromoted and vector-promoted lowering.
+    let ok: bool =
+        planar[0] == 1u8 && planar[5] == 16u8 && planar[10] == 31u8 && planar[15] == 46u8
+        && planar[16] == 2u8 && planar[21] == 17u8 && planar[26] == 32u8 && planar[31] == 47u8
+        && planar[32] == 3u8 && planar[33] == 6u8 && planar[36] == 15u8
+        && planar[37] == 18u8 && planar[41] == 30u8 && planar[42] == 33u8 && planar[47] == 48u8
+        && round_trip[0] == 1u8 && round_trip[1] == 2u8 && round_trip[2] == 3u8
+        && round_trip[23] == 24u8 && round_trip[45] == 46u8 && round_trip[47] == 48u8;
+
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+}
+
+#[test]
+fn vector_promotion_flushes_pending_slot_before_cross_block_scalar_read() {
+    let source = r#"
+use {omega}/language/core/float/float.omg as flt;
+
+machine load_u32x4(bytes: @[u8; 16]) -> [u32; 4] {
+    mutable out: [u32; 4];
+    asm { vload_le_u32x4 out, $bytes }
+    out
+}
+
+machine cast_bytes_to_f32x4(bytes: @[u8; 16]) -> [f32; 4] {
+    let u: [u32; 4] = load_u32x4(bytes);
+    [
+        |flt|::from_bits(u[0]),
+        |flt|::from_bits(u[1]),
+        |flt|::from_bits(u[2]),
+        |flt|::from_bits(u[3])
+    ]
+}
+
+public machine main() crashes? Trap {
+    let b0: u32 = |flt|::to_bits(3.125f32);
+    let b1: u32 = |flt|::to_bits(4.25f32);
+    let b2: u32 = |flt|::to_bits(6.5f32);
+    let b3: u32 = |flt|::to_bits(9.0f32);
+    let raw: [u8; 16] = [
+        (b0 & 255u32) as u8, ((b0 >> 8u32) & 255u32) as u8, ((b0 >> 16u32) & 255u32) as u8, (b0 >> 24u32) as u8,
+        (b1 & 255u32) as u8, ((b1 >> 8u32) & 255u32) as u8, ((b1 >> 16u32) & 255u32) as u8, (b1 >> 24u32) as u8,
+        (b2 & 255u32) as u8, ((b2 >> 8u32) & 255u32) as u8, ((b2 >> 16u32) & 255u32) as u8, (b2 >> 24u32) as u8,
+        (b3 & 255u32) as u8, ((b3 >> 8u32) & 255u32) as u8, ((b3 >> 16u32) & 255u32) as u8, (b3 >> 24u32) as u8
+    ];
+    let lanes: [f32; 4] = cast_bytes_to_f32x4(@raw);
+    let ok: bool =
+        lanes[0] == 3.125f32
+        && lanes[1] == 4.25f32
+        && lanes[2] == 6.5f32
+        && lanes[3] == 9.0f32;
+
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+}
