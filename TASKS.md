@@ -22,5 +22,3 @@ Use the [sample loop](AGENTS.md#the-sample-loop) for a repair. Find Rust owners 
   - Preserve input paths containing spaces in [cli_live.omg](source/application/cli_live.omg) by reading [indexed process arguments](source/library/system/arguments.omg) instead of splitting a reconstructed command line.
 
 - **PACKAGES-UPDATE-TIMEOUT.** Fix why `packages update` exceeds the 1,800-second timeout on [pump_network_operating_point](samples/programs/scientific/pump_network_operating_point) and [vapor_liquid_flash](samples/programs/scientific/vapor_liquid_flash), then pass both full Linux x86-64 gates against their frozen cases.
-
-- **REMAINING-RECURSIVE-TERMINATION.** Run `mbx xtask sample-gate --source-only` to check whether any of the four unidentified recursive-cycle projects from the [0b040607 scan](https://github.com/CathedralOS/Omega/pull/8430) still fail termination, fix any that remain, and delete this item.
