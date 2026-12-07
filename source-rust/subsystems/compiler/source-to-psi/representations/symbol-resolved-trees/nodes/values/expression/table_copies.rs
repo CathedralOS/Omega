@@ -9,13 +9,76 @@ use crate::source_resolved::values::expression::{
 };
 use arena::{Handle, HandleSpan};
 
-#[derive(Default)]
+const SMALL_COPY_MAP_INLINE: usize = 16;
+
+enum SmallHandleMap<H> {
+    Inline {
+        entries: [(H, H); SMALL_COPY_MAP_INLINE],
+        len: usize,
+    },
+    Spilled(std::collections::HashMap<H, H, arena::BuildIndexHasher>),
+}
+
+impl<H: Copy + Eq + std::hash::Hash> SmallHandleMap<H> {
+    fn new(empty: H) -> Self {
+        Self::Inline {
+            entries: [(empty, empty); SMALL_COPY_MAP_INLINE],
+            len: 0,
+        }
+    }
+
+    fn get(&self, key: H) -> Option<H> {
+        match self {
+            Self::Inline { entries, len } => entries[..*len]
+                .iter()
+                .find_map(|(original, copied)| (*original == key).then_some(*copied)),
+            Self::Spilled(map) => map.get(&key).copied(),
+        }
+    }
+
+    fn insert(&mut self, key: H, value: H) {
+        match self {
+            Self::Inline { entries, len } => {
+                for (original, copied) in &mut entries[..*len] {
+                    if *original == key {
+                        *copied = value;
+                        return;
+                    }
+                }
+                if *len < SMALL_COPY_MAP_INLINE {
+                    entries[*len] = (key, value);
+                    *len += 1;
+                } else {
+                    let mut map = std::collections::HashMap::with_capacity_and_hasher(
+                        SMALL_COPY_MAP_INLINE * 2,
+                        arena::BuildIndexHasher,
+                    );
+                    for &(original, copied) in &entries[..] {
+                        map.insert(original, copied);
+                    }
+                    map.insert(key, value);
+                    *self = Self::Spilled(map);
+                }
+            }
+            Self::Spilled(map) => {
+                map.insert(key, value);
+            }
+        }
+    }
+}
+
 struct CopyGraph {
-    expressions: Vec<(ExpressionHandle, ExpressionHandle)>,
-    subjects: Vec<(
-        Handle<super::MatchSubjectCapture>,
-        Handle<super::MatchSubjectCapture>,
-    )>,
+    expressions: SmallHandleMap<ExpressionHandle>,
+    subjects: SmallHandleMap<Handle<super::MatchSubjectCapture>>,
+}
+
+impl Default for CopyGraph {
+    fn default() -> Self {
+        Self {
+            expressions: SmallHandleMap::new(Handle::invalid()),
+            subjects: SmallHandleMap::new(Handle::invalid()),
+        }
+    }
 }
 use symbols::SymbolHandle;
 
@@ -78,19 +141,24 @@ impl ExpressionTable {
         if !expression.is_valid() {
             return expression;
         }
-        let position = expression.arena_index() as usize;
-        if let Some((original, copied)) = copies.expressions.get(position)
-            && *original == expression
-        {
-            return *copied;
+        if let Some(copied) = copies.expressions.get(expression) {
+            return copied;
         }
         let origin = source.table(self);
         let source_span = origin.source_span(expression);
         let unresolved_name = origin.unresolved_name(expression);
         let materialization_source = origin.materialization_source(expression);
-        let occurrences = origin
-            .authored_selection_occurrences(expression)
-            .collect::<Vec<_>>();
+        let mut inline_occurrences = [None; 4];
+        let mut inline_occurrence_len = 0usize;
+        let mut extra_occurrences = Vec::new();
+        for occurrence in origin.authored_selection_occurrences(expression) {
+            if inline_occurrence_len < inline_occurrences.len() {
+                inline_occurrences[inline_occurrence_len] = Some(occurrence);
+                inline_occurrence_len += 1;
+            } else {
+                extra_occurrences.push(occurrence);
+            }
+        }
         let authored_exposure = origin.authored_expression_exposure(expression);
         let compiler_partition = origin.compiler_selection_partition(expression);
         let copied = match origin.expression(expression).clone() {
@@ -140,10 +208,7 @@ impl ExpressionTable {
                 }))
             }
             ExpressionNode::SavedSubject(saved) => {
-                let copied_capture = copies
-                    .subjects
-                    .iter()
-                    .find_map(|(original, copied)| (*original == saved.capture).then_some(*copied));
+                let copied_capture = copies.subjects.get(saved.capture);
                 if copied_capture.is_none() && matches!(source, ExpressionSource::Own) {
                     self.insert(ExpressionNode::SavedSubject(saved))
                 } else {
@@ -362,13 +427,17 @@ impl ExpressionTable {
         if let Some(partition) = compiler_partition {
             self.set_compiler_selection_partition(copied, partition);
         }
-        self.attach_authored_selection_occurrences(copied, occurrences);
-        if copies.expressions.len() <= position {
-            copies
-                .expressions
-                .resize(position + 1, (Handle::invalid(), Handle::invalid()));
+        if inline_occurrence_len > 0 {
+            self.attach_authored_selection_occurrences(
+                copied,
+                inline_occurrences[..inline_occurrence_len]
+                    .iter()
+                    .flatten()
+                    .copied()
+                    .chain(extra_occurrences),
+            );
         }
-        copies.expressions[position] = (expression, copied);
+        copies.expressions.insert(expression, copied);
         if materialization_source.is_valid() {
             let authored = self.copy_graph(source, materialization_source, copies);
             self.retain_materialization_source(copied, authored);
@@ -463,11 +532,8 @@ impl ExpressionTable {
         if !capture.is_valid() {
             return capture;
         }
-        let position = capture.arena_index() as usize;
-        if let Some((original, copied)) = copies.subjects.get(position)
-            && *original == capture
-        {
-            return *copied;
+        if let Some(copied) = copies.subjects.get(capture) {
+            return copied;
         }
         let subject = source.table(self).match_subject(capture).subject;
         let subject = self.copy_graph(source, subject, copies);
@@ -475,12 +541,7 @@ impl ExpressionTable {
             super::SubjectCapturePurpose::Match => self.insert_match_subject(subject),
             super::SubjectCapturePurpose::Transition => self.insert_transition_subject(subject),
         };
-        if copies.subjects.len() <= position {
-            copies
-                .subjects
-                .resize(position + 1, (Handle::invalid(), Handle::invalid()));
-        }
-        copies.subjects[position] = (capture, copied);
+        copies.subjects.insert(capture, copied);
         copied
     }
 

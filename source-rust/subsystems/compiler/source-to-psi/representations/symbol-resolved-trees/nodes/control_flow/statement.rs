@@ -665,9 +665,7 @@ impl StatementTable {
                 );
                 self.insert(StatementNode::Call(Box::new(TableCall {
                     callee: if call.callee.is_valid() {
-                        transplant
-                            .source_expressions
-                            .copy_into(expressions, call.callee)
+                        transplant.expression(expressions, call.callee)
                     } else {
                         crate::source_resolved::expression::ExpressionHandle::invalid()
                     },

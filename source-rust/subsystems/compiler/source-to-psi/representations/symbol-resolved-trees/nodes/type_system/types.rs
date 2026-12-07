@@ -598,7 +598,12 @@ impl TypeReferenceTable {
                 })
             }
             TypeReference::ConstExpression(expression) => {
-                let expression = source_expressions.copy_into(expressions, expression.expression);
+                let expression = match source_expressions {
+                    crate::expression::ExpressionSource::Own => expression.expression,
+                    crate::expression::ExpressionSource::Table(_) => {
+                        source_expressions.copy_into(expressions, expression.expression)
+                    }
+                };
                 self.insert(TypeReferenceNode::ConstExpression(expression))
             }
             TypeReference::Callable { contract, .. } => self.insert(TypeReferenceNode::Callable {
