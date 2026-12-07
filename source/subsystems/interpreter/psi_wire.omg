@@ -8,7 +8,7 @@ and bounded portable Psi interpreter (`pass4_psi/psi_wire.omg`).
 Wire layout (fixed-width little-endian, matching `encoding.md`):
   - Header (12 bytes):
       0..8  : Magic `PSITERM\0` ([80, 83, 73, 84, 69, 82, 77, 0])
-      8..10 : `PSI_FORMAT_MARKER: u16 = 315` (LE)
+      8..10 : `PSI_FORMAT_MARKER: u16 = 321` (LE)
      10..12 : `PSI_VOCAB_MARKER: u16 = 143` (LE)
   - Ordered Top-Level Sections:
       1. Entry (`optional callable`): `u8` (0 absent; 1 + `u64` entry_machine_id)
@@ -23,10 +23,10 @@ Wire layout (fixed-width little-endian, matching `encoding.md`):
 
 Fail-closed decoder invariants:
   - Rejects `buf.len > max_input_bytes` or `buf.len < 12` before reading.
-  - Verifies `PSITERM\0`, `FORMAT_MARKER == 315`, `VOCABULARY_MARKER == 143`.
+  - Verifies `PSITERM\0`, `FORMAT_MARKER == 321`, `VOCABULARY_MARKER == 143`.
   - Checks `count <= remaining_bytes` and `count <= table_cap` before every loop.
   - Rejects all unknown and retired operation tags (`51, 55, 57, 61, 67, 71..74,
-    76, 80, 82, 87`) and retired terminator tags (`1, 3, 5, 7, 8, 10`).
+    76, 80, 82, 87, 109, 110`) and retired terminator tags (`1, 3, 5, 7, 8, 10`).
   - Enforces strictly increasing `machine_id` and `block_id`.
   - Rejects any trailing bytes (`buf.pos != buf.len`).
 
@@ -59,7 +59,7 @@ public const PSI_MAX_FRAMES: u64     = 1024;
 public const PSI_MAX_BLKS: u64       = 512;
 public const PSI_MAX_CALL_ARGS: u64  = 512;
 public const PSI_MAX_MACHINES: u64   = 128;
-public const PSI_FORMAT_MARKER: u16  = 315;
+public const PSI_FORMAT_MARKER: u16  = 321;
 public const PSI_VOCAB_MARKER: u16   = 143;
 public const PSI_SEC6_MARKER: u8     = 246; // Optional Section 6 Package Interface Summary tag (M20)
 
@@ -433,7 +433,7 @@ public machine is_valid_psi_op_tag(tag: u8) -> bool terminates? {
         181 -> true,  // OpenSome
         182 -> true,  // TaskStart
         183 -> true,  // TaskControl
-        // Explicitly rejects retired tags 51, 55, 57, 61, 67, 71..74, 76, 80, 82, 87 and all unknown tags:
+        // Explicitly rejects retired tags 51, 55, 57, 61, 67, 71..74, 76, 80, 82, 87, 109, 110 and all unknown tags:
         _   -> false
     }
 }
@@ -1544,22 +1544,20 @@ machine resolve_field_size_at(prog: @|arena|::ProgramArena, owner_did: u64, targ
         let is_m: bool = stk.is_mono[top];
         let toff: u64 = stk.target_off[top];
         let osz: u64 = stk.owner_size[top];
-        transition k < mc && fm < 512 && k < 512 - fm {
+        transition k < mc && fm < 512 && k < 512 && fm + k < 512 {
             true -> check_mem(prog, stk, top, fm, mc, k, is_m, toff, osz),
             _ -> loop_fs(prog, stk, top)
         }
     }
     machine check_mem(prog: @|arena|::ProgramArena, stk: @mutable FieldSearchStack, top: u64, fr_fm: u64, fr_mc: u64, fr_k: u64, fr_is_mono: bool, fr_target_off: u64, fr_owner_size: u64) -> u64
-    requires top < 8, fr_fm < 512, fr_k < 512 - fr_fm terminates? {
-        let mem: |arena|::Member = prog.members[fr_fm + fr_k];
+    requires top < 8, fr_fm < 512, fr_k < 512, fr_fm + fr_k < 512 terminates? {
+        let slot_m: u64 = fr_fm + fr_k;
+        let mem: |arena|::Member = prog.members[slot_m];
         let m_tid: u64 = mem.type_id as u64;
         let use_pt: bool = !fr_is_mono && m_tid > 0 && m_tid < 256;
         let moff: u64 = mem.byte_offset;
-        let next_off: u64 = match fr_k < 511 {
-            true -> match fr_k + 1 < fr_mc && fr_fm + fr_k + 1 < 512 {
-                true -> prog.members[fr_fm + fr_k + 1].byte_offset,
-                _ -> fr_owner_size
-            },
+        let next_off: u64 = match fr_k < 511 && slot_m + 1 < 512 && fr_k + 1 < fr_mc {
+            true -> prog.members[slot_m + 1].byte_offset,
             _ -> fr_owner_size
         };
         let mono_arr_sz: u64 = match fr_is_mono && mem.type_id == |fir|::TY_ARRAY && moff <= next_off {
@@ -1963,7 +1961,7 @@ public machine encode_psi_module(prog: @|arena|::ProgramArena, m: @PsiModule, ou
     }
     machine write_hdr(prog: @|arena|::ProgramArena, m: @PsiModule, out: @mutable PsiBuffer) -> bool
     requires m.machine_count <= 127 terminates? {
-        // Magic "PSITERM\0" + FORMAT_MARKER (315) + VOCABULARY_MARKER (143)
+        // Magic "PSITERM\0" + FORMAT_MARKER (321) + VOCABULARY_MARKER (143)
         let ok0: bool = w_u8(out, 80) && w_u8(out, 83) && w_u8(out, 73) && w_u8(out, 84)
             && w_u8(out, 69) && w_u8(out, 82) && w_u8(out, 77) && w_u8(out, 0)
             && w_u16(out, PSI_FORMAT_MARKER)
@@ -2991,15 +2989,26 @@ requires mid < PSI_MAX_MACHINES, f < PSI_MAX_FRAMES terminates? {
             _ -> 16
         };
         let alloc_sz: u64 = match psz <= PSI_MAX_MEM - 8 { true -> ((psz + 7) / 8) * 8, _ -> PSI_MAX_MEM };
-        transition alloc_sz <= PSI_MAX_MEM - cur_mem {
+        let slot_p: u64 = pb + pid;
+        transition slot_p < PSI_MAX_SLOTS && alloc_sz <= PSI_MAX_MEM - cur_mem {
             true -> {
                 mem_write_le(st, cur_mem, 8, 0);
-                st.place_offs[pb + pid] = cur_mem as u32;
-                st.place_sizes[pb + pid] = psz as u32;
-                st.place_is_ptr[pb + pid] = 0;
+                write_place_slot(st, slot_p, cur_mem as u32, psz as u32);
                 alloc_places(m, st, mid, f, pb, vb, shape, pid + 1, cur_mem + alloc_sz)
             },
             _ -> false
+        }
+    }
+    machine write_place_slot(st: @mutable PsiExecState, slot_p: u64, off: u32, sz: u32) terminates? {
+        transition slot_p < PSI_MAX_SLOTS {
+            true -> do_w(st, slot_p, off, sz),
+            _ -> {}
+        }
+        machine do_w(st: @mutable PsiExecState, s: u64, off: u32, sz: u32)
+        requires s < PSI_MAX_SLOTS terminates? {
+            st.place_offs[s] = off;
+            st.place_sizes[s] = sz;
+            st.place_is_ptr[s] = 0;
         }
     }
     machine end_of(w: FrameWindow, cap: u64) -> u64 {
@@ -3069,7 +3078,7 @@ machine set_place_ptr(st: @mutable PsiExecState, f: u64, pid: u64, flag: u8) req
 }
 
 machine add_addr(base: u64, off: u64) -> u64 terminates? {
-    transition base <= PSI_MAX_MEM && off <= PSI_MAX_MEM - base {
+    transition base <= PSI_MAX_MEM && off <= PSI_MAX_MEM && base + off <= PSI_MAX_MEM {
         true -> (base + off),
         _ -> PSI_MAX_MEM
     }
@@ -3081,18 +3090,18 @@ machine mem_read_le(st: @PsiExecState, addr: u64, sz: u64) -> u64 terminates? {
         true -> walk(st, addr, n, 0, 0),
         _ -> 0
     }
-    machine walk(st: @PsiExecState, addr: u64, n: u64, k: u64, acc: u64) -> u64
-    requires addr <= PSI_MAX_MEM, addr <= PSI_MAX_MEM - n, n <= 8 terminates? {
-        transition k < n && k < 8 {
-            true -> step(st, addr, n, k, acc),
+    machine walk(st: @PsiExecState, pos: u64, n: u64, k: u64, acc: u64) -> u64
+    requires n <= 8 terminates? {
+        transition k < n && k < 8 && pos < PSI_MAX_MEM {
+            true -> step(st, pos, n, k, acc),
             _ -> acc
         }
     }
-    machine step(st: @PsiExecState, addr: u64, n: u64, k: u64, acc: u64) -> u64
-    requires addr <= PSI_MAX_MEM, addr <= PSI_MAX_MEM - n, k < n, k < 8, n <= 8 terminates? {
-        let b: u64 = st.mem[addr + k] as u64;
+    machine step(st: @PsiExecState, pos: u64, n: u64, k: u64, acc: u64) -> u64
+    requires pos < PSI_MAX_MEM, k < n, k < 8, n <= 8 terminates? {
+        let b: u64 = st.mem[pos] as u64;
         let next_acc: u64 = acc | shl_w(b, k * 8);
-        transition { _ -> walk(st, addr, n, k + 1, next_acc) }
+        transition { _ -> walk(st, pos + 1, n, k + 1, next_acc) }
     }
 }
 
@@ -3102,17 +3111,17 @@ machine mem_write_le(st: @mutable PsiExecState, addr: u64, sz: u64, v: u64) term
         true -> walk(st, addr, n, 0, v),
         _ -> {}
     };
-    machine walk(st: @mutable PsiExecState, addr: u64, n: u64, k: u64, v: u64)
-    requires addr <= PSI_MAX_MEM, addr <= PSI_MAX_MEM - n, n <= 8 terminates? {
-        transition k < n && k < 8 {
-            true -> step(st, addr, n, k, v),
+    machine walk(st: @mutable PsiExecState, pos: u64, n: u64, k: u64, v: u64)
+    requires n <= 8 terminates? {
+        transition k < n && k < 8 && pos < PSI_MAX_MEM {
+            true -> step(st, pos, n, k, v),
             _ -> {}
         }
     }
-    machine step(st: @mutable PsiExecState, addr: u64, n: u64, k: u64, v: u64)
-    requires addr <= PSI_MAX_MEM, addr <= PSI_MAX_MEM - n, k < n, k < 8, n <= 8 terminates? {
-        st.mem[addr + k] = ((v >> (k * 8)) & 255) as u8;
-        transition { _ -> walk(st, addr, n, k + 1, v) }
+    machine step(st: @mutable PsiExecState, pos: u64, n: u64, k: u64, v: u64)
+    requires pos < PSI_MAX_MEM, k < n, k < 8, n <= 8 terminates? {
+        st.mem[pos] = ((v >> (k * 8)) & 255) as u8;
+        transition { _ -> walk(st, pos + 1, n, k + 1, v) }
     }
 }
 
@@ -3122,20 +3131,19 @@ machine get_place(st: @PsiExecState, f: u64, pid: u64) -> u64 requires f < PSI_M
 
 machine mem_copy_n(st: @mutable PsiExecState, dst_addr: u64, src_addr: u64, n: u64) terminates? {
     match n > 0 && dst_addr <= PSI_MAX_MEM && src_addr <= PSI_MAX_MEM && n <= PSI_MAX_MEM - dst_addr && n <= PSI_MAX_MEM - src_addr {
-        true -> walk(st, dst_addr, src_addr, n, 0),
+        true -> walk(st, dst_addr, src_addr, n),
         _ -> {}
     };
-    machine walk(st: @mutable PsiExecState, d: u64, s: u64, cnt: u64, k: u64)
-    requires d <= PSI_MAX_MEM, s <= PSI_MAX_MEM, cnt <= PSI_MAX_MEM - d, cnt <= PSI_MAX_MEM - s terminates? {
-        transition k < cnt {
-            true -> step(st, d, s, cnt, k),
+    machine walk(st: @mutable PsiExecState, d: u64, s: u64, rem: u64) terminates? {
+        transition rem > 0 && d < PSI_MAX_MEM && s < PSI_MAX_MEM {
+            true -> step(st, d, s, rem),
             _ -> {}
         }
     }
-    machine step(st: @mutable PsiExecState, d: u64, s: u64, cnt: u64, k: u64)
-    requires d <= PSI_MAX_MEM, s <= PSI_MAX_MEM, cnt <= PSI_MAX_MEM - d, cnt <= PSI_MAX_MEM - s, k < cnt terminates? {
-        st.mem[d + k] = st.mem[s + k];
-        transition { _ -> walk(st, d, s, cnt, k + 1) }
+    machine step(st: @mutable PsiExecState, d: u64, s: u64, rem: u64)
+    requires rem > 0, d < PSI_MAX_MEM, s < PSI_MAX_MEM terminates? {
+        st.mem[d] = st.mem[s];
+        transition { _ -> walk(st, d + 1, s + 1, rem - 1) }
     }
 }
 
@@ -5250,7 +5258,7 @@ requires st.frame_depth >= 1, st.frame_depth <= PSI_MAX_FRAMES terminates? {
     }
     machine check_op_idx(m: @PsiModule, st: @mutable PsiExecState, f: u64, fop: u64, pc: u64) -> StepRes
     requires f < PSI_MAX_FRAMES terminates? {
-        transition fop < 2048 && pc < 2048 - fop {
+        transition fop < 2048 && pc < 2048 && fop + pc < 2048 {
             true -> dispatch_op(m, st, f, fop + pc),
             _ -> StepRes { status: PSI_OUTCOME_FAULTED, exit_code: 0 }
         }
