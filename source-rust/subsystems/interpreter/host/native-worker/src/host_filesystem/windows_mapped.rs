@@ -332,13 +332,53 @@ impl WindowsFilesystem {
             .roots
             .resolve_entry(guest_path)
             .map_err(io_error_to_win32)?;
-        let (parent, leaf) = mapping.bound_parent(suffix).map_err(parent_io_to_win32)?;
+        let (mut parent, _) = mapping.bound_parent(b"").map_err(parent_io_to_win32)?;
+        if suffix.is_empty() {
+            return Ok(ResolvedEntry {
+                guest_path: guest_path.to_vec(),
+                parent,
+                leaf: Vec::new(),
+                mapping: mapping.clone(),
+                root: true,
+            });
+        }
+        let spelling = std::str::from_utf8(suffix).map_err(|_| ERROR_INVALID_NAME)?;
+        let mut components = spelling.split('/');
+        let leaf = components.next_back().ok_or(ERROR_INVALID_NAME)?;
+        // Traverse intermediate directories relative to the retained mount root with
+        // full share access (including FILE_SHARE_DELETE) so open directory handles
+        // carrying DELETE rights (such as remove_dir_all) do not cause sharing violations.
+        for name in components {
+            let wide: Vec<u16> = name.encode_utf16().collect();
+            let child = nt_create_relative(
+                parent.as_raw_handle() as HANDLE,
+                &wide,
+                OBJ_CASE_INSENSITIVE,
+                FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                FILE_ATTRIBUTE_NORMAL,
+                7,
+                FILE_OPEN,
+                FILE_DIRECTORY_FILE
+                    | FILE_OPEN_FOR_BACKUP_INTENT
+                    | FILE_OPEN_REPARSE_POINT
+                    | FILE_SYNCHRONOUS_IO_NONALERT,
+            )
+            .map_err(|code| {
+                if code == ERROR_FILE_NOT_FOUND {
+                    ERROR_PATH_NOT_FOUND
+                } else {
+                    code
+                }
+            })?;
+            verify_opened_object(&child, false)?;
+            parent = File::from(child);
+        }
         Ok(ResolvedEntry {
             guest_path: guest_path.to_vec(),
             parent,
             leaf: leaf.encode_utf16().collect(),
             mapping: mapping.clone(),
-            root: suffix.is_empty(),
+            root: false,
         })
     }
 
