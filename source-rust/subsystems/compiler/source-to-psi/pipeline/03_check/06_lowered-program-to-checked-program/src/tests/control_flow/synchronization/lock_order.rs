@@ -3370,3 +3370,66 @@ terminates?
         &v_inner_cycle,
     );
 }
+
+#[test]
+fn omega_compiler_sync_model_mirror_proof_checks() {
+    let sync_model_src = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../../../../../source/subsystems/compiler/source-to-psi/pipeline/03_check/00_lowered-psi-to-checked-psi/sync_model.omg"
+    ));
+    let harness = format!(
+        r#"{sync_model_src}
+
+public machine verify_sync_model_mirror() -> bool reaches none terminates? {{
+    let claim_pred: ValuePredicate = ValuePredicate {{ kind: PRED_MASK_EQ, mask: 1, value: 1 }};
+    let good_wake: WriteEffect = WriteEffect {{ kind: EFF_FETCH_OR_CONST, value: 1 }};
+    let bad_wake: WriteEffect = WriteEffect {{ kind: EFF_FETCH_OR_CONST, value: 2 }};
+    mutable cfg: MaskedCfg;
+    cfg.node_count = 3;
+    cfg.edge_count = 4;
+    cfg.reachable[0] = true;
+    cfg.reachable[1] = true;
+    cfg.reachable[2] = true;
+    cfg.edges[0] = MaskedCfgEdge {{ from: 0, to: 1, must_unmask: false, consumed_wake_edge: false }};
+    cfg.edges[1] = MaskedCfgEdge {{ from: 1, to: 2, must_unmask: false, consumed_wake_edge: false }};
+    cfg.edges[2] = MaskedCfgEdge {{ from: 1, to: 1, must_unmask: false, consumed_wake_edge: true }};
+    cfg.edges[3] = MaskedCfgEdge {{ from: 2, to: 1, must_unmask: true, consumed_wake_edge: false }};
+    write_effect_implies(good_wake, claim_pred)
+        && !write_effect_implies(bad_wake, claim_pred)
+        && masked_subgraph_is_acyclic(@cfg)
+}}
+"#
+    );
+    let program = crate::tests::build_purpose::frontier_with_core(
+        &harness,
+        "",
+        source_provenance::DependencyScope::Product,
+        &[],
+    );
+    let prepared = crate::preparation::prepare_typed_trees(program, &[], &[])
+        .expect("sync_model.omg mirror must prepare");
+    let entry = crate::tests::build_purpose::symbol(prepared.trees(), "verify_sync_model_mirror");
+    let lowered = crate::lowering::prepare_compilation(
+        &prepared,
+        crate::lowering::Compilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &[entry],
+            subjects: &[],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[],
+        },
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect("sync_model.omg mirror must lower");
+    let verdicts = crate::judge_compilation(lowered.program);
+    assert!(
+        verdicts
+            .iter()
+            .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "sync_model.omg mirror must proof-check cleanly: {verdicts:?}"
+    );
+}

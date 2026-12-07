@@ -376,7 +376,120 @@ pub(in crate::storage::synchronization) fn check_protocol_composition(
         }
     }
 
-    first_capacity.or(first_circular).or(first_unknown)
+    if let Some(failure) = first_capacity.or(first_circular).or(first_unknown) {
+        return Some(failure);
+    }
+    check_capacity_interleaving(pools, participants)
+}
+
+/// Detect non-monotonic interleaving deadlocks over finite capacity pools:
+/// 1. Cross-pool acquisition cycles (`A < B` in one participant, `B < A` in another),
+///    checked via `check_lock_order_acyclic`.
+/// 2. Same-pool multi-permit contention where simultaneous holds leave fewer
+///    permits than the smallest pending re-acquisition.
+fn check_capacity_interleaving(
+    pools: &[CapacityPool],
+    participants: &[ParticipantProtocol],
+) -> Option<PrivateWaitFailure> {
+    if pools.is_empty() || participants.is_empty() {
+        return None;
+    }
+    let mut pool_ids: Vec<PoolId> = pools.iter().map(|p| p.id).collect();
+    pool_ids.sort_unstable();
+    pool_ids.dedup();
+    let pool_index = |id: PoolId| pool_ids.binary_search(&id).ok();
+
+    let mut cross_pool_edges: Vec<LockOrderEdge<PoolId>> = Vec::new();
+    let mut nested_acquires: Vec<Vec<(usize, usize, MachineId, OperationId)>> =
+        vec![Vec::new(); pool_ids.len()];
+
+    for participant in participants {
+        let mut held = vec![0usize; pool_ids.len()];
+        let mut max_nested: Vec<Option<(usize, usize, MachineId, OperationId)>> =
+            vec![None; pool_ids.len()];
+        for step in &participant.steps {
+            match step {
+                ProtocolStep::AcquireCapacity {
+                    pool,
+                    permits,
+                    machine,
+                    operation,
+                } if *permits > 0 => {
+                    let Some(dst) = pool_index(*pool) else {
+                        continue;
+                    };
+                    for (src, &count) in held.iter().enumerate() {
+                        if count > 0 && src != dst {
+                            cross_pool_edges.push(LockOrderEdge {
+                                before: pool_ids[src],
+                                after: pool_ids[dst],
+                                machine: *machine,
+                                operation: *operation,
+                            });
+                        }
+                    }
+                    if held[dst] > 0 {
+                        let candidate = (held[dst], *permits, *machine, *operation);
+                        match max_nested[dst] {
+                            None => max_nested[dst] = Some(candidate),
+                            Some((prev_held, prev_req, _, _))
+                                if held[dst] > prev_held
+                                    || (held[dst] == prev_held && *permits > prev_req) =>
+                            {
+                                max_nested[dst] = Some(candidate);
+                            }
+                            Some(_) => {}
+                        }
+                    }
+                    held[dst] = held[dst].saturating_add(*permits);
+                }
+                ProtocolStep::ReleaseCapacity { pool, permits } => {
+                    if let Some(idx) = pool_index(*pool) {
+                        held[idx] = held[idx].saturating_sub(*permits);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (p_idx, entry) in max_nested.into_iter().enumerate() {
+            if let Some(entry) = entry {
+                nested_acquires[p_idx].push(entry);
+            }
+        }
+    }
+
+    if let Some(failure) = check_lock_order_acyclic(&cross_pool_edges) {
+        return Some(failure);
+    }
+
+    for (p_idx, entries) in nested_acquires.iter().enumerate() {
+        if entries.is_empty() {
+            continue;
+        }
+        let capacity = pools
+            .iter()
+            .find(|p| p.id == pool_ids[p_idx])
+            .map_or(0, |p| p.capacity);
+        let total_held: usize = entries
+            .iter()
+            .fold(0usize, |acc, &(h, _, _, _)| acc.saturating_add(h));
+        let min_req = entries.iter().map(|&(_, req, _, _)| req).min().unwrap_or(0);
+        if total_held.saturating_add(min_req) > capacity {
+            let (_, _, machine, operation) = entries[0];
+            return Some(PrivateWaitFailure {
+                machine,
+                operation,
+                cause: ProgressFailure::CapacityExhausted,
+            });
+        }
+    }
+    None
+}
+
+impl ConflictCheck for PoolId {
+    fn conflicts_with(&self, other: &Self) -> bool {
+        self == other
+    }
 }
 
 #[cfg(test)]

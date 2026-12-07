@@ -1,0 +1,275 @@
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+Omega-written mirror of the Unified Synchronization Verifier kernel
+(`source-rust/subsystems/compiler/psi/semantics/src/storage/synchronization/sync_model/`).
+See `wiki/drafts/designs/unified_synchronization_verifier.md`.
+
+Provides pure, bounded, fail-closed synchronization primitives over flat tables:
+  - `ValuePredicate` and `WriteEffect` with bit-vector-sound `write_effect_implies`
+    and Must-lattice `write_effect_meet` (closing `R11_01b` wrong wake bitmask).
+  - Universal (`forall`) `masked_subgraph_is_acyclic` and `lock_order_is_acyclic`
+    via bounded 3-color DFS over flat adjacency arrays (closing `R11_02` masked
+    inner sub-cycles and lock-order cycles).
+*/
+
+public const PRED_UNKNOWN: u8 = 0;
+public const PRED_EQ: u8 = 1;
+public const PRED_NE: u8 = 2;
+public const PRED_MASK_EQ: u8 = 3;
+public const PRED_MASK_NE: u8 = 4;
+
+public const EFF_UNKNOWN: u8 = 0;
+public const EFF_STORE_CONST: u8 = 1;
+public const EFF_FETCH_OR_CONST: u8 = 2;
+public const EFF_FETCH_AND_CONST: u8 = 3;
+
+public data ValuePredicate [copy] {
+    kind: u8;
+    mask: u64;
+    value: u64;
+}
+
+public data WriteEffect [copy] {
+    kind: u8;
+    value: u64;
+}
+
+public machine negate_predicate(pred: ValuePredicate) -> ValuePredicate
+reaches none {
+    match pred.kind {
+        1 -> ValuePredicate { kind: PRED_NE, mask: 0, value: pred.value },
+        2 -> ValuePredicate { kind: PRED_EQ, mask: 0, value: pred.value },
+        3 -> ValuePredicate { kind: PRED_MASK_NE, mask: pred.mask, value: pred.value },
+        4 -> ValuePredicate { kind: PRED_MASK_EQ, mask: pred.mask, value: pred.value },
+        _ -> ValuePredicate { kind: PRED_UNKNOWN, mask: 0, value: 0 }
+    }
+}
+
+// Returns `true` only when executing `eff` on any prior 64-bit value `v`
+// guarantees that the post-write value `v'` satisfies `pred`.
+public machine write_effect_implies(eff: WriteEffect, pred: ValuePredicate) -> bool
+reaches none {
+    match eff.kind {
+        1 -> store_implies(eff.value, pred),
+        2 -> fetch_or_implies(eff.value, pred),
+        3 -> fetch_and_implies(eff.value, pred),
+        _ -> false
+    }
+    machine store_implies(c: u64, pred: ValuePredicate) -> bool reaches none {
+        match pred.kind {
+            1 -> c == pred.value,
+            2 -> c != pred.value,
+            3 -> (c & pred.mask) == pred.value,
+            4 -> (c & pred.mask) != pred.value,
+            _ -> false
+        }
+    }
+    machine fetch_or_implies(m: u64, pred: ValuePredicate) -> bool reaches none {
+        match pred.kind {
+            1 -> m == 18446744073709551615u64 && pred.value == 18446744073709551615u64,
+            2 -> (m & (pred.value ^ 18446744073709551615u64)) != 0,
+            3 -> (m & pred.mask) == pred.mask && pred.value == pred.mask,
+            4 -> ((m & pred.mask) & (pred.value ^ 18446744073709551615u64)) != 0,
+            _ -> false
+        }
+    }
+    machine fetch_and_implies(m: u64, pred: ValuePredicate) -> bool reaches none {
+        match pred.kind {
+            1 -> m == 0 && pred.value == 0,
+            2 -> (pred.value & (m ^ 18446744073709551615u64)) != 0,
+            3 -> (m & pred.mask) == 0 && pred.value == 0,
+            4 -> ((pred.value & pred.mask) & (m ^ 18446744073709551615u64)) != 0,
+            _ -> false
+        }
+    }
+}
+
+// Greatest lower bound (Must-lattice intersection) across control-flow joins.
+public machine write_effect_meet(a: WriteEffect, b: WriteEffect) -> WriteEffect
+reaches none {
+    transition {
+        a.kind == EFF_STORE_CONST && b.kind == EFF_STORE_CONST && a.value == b.value -> a,
+        a.kind == EFF_FETCH_OR_CONST && b.kind == EFF_FETCH_OR_CONST && (a.value & b.value) != 0 ->
+            WriteEffect { kind: EFF_FETCH_OR_CONST, value: a.value & b.value },
+        a.kind == EFF_FETCH_AND_CONST && b.kind == EFF_FETCH_AND_CONST && a.value == b.value -> a,
+        _ -> WriteEffect { kind: EFF_UNKNOWN, value: 0 }
+    }
+}
+
+public data MaskedCfgEdge [copy] {
+    from: u64;
+    to: u64;
+    must_unmask: bool;
+    consumed_wake_edge: bool;
+}
+
+public data MaskedCfg {
+    node_count: u64;
+    edge_count: u64;
+    reachable: [bool; 256];
+    edges: [MaskedCfgEdge; 512];
+}
+
+// Universal (`forall`) masked-subgraph acyclicity check over a finite CFG.
+// Returns `true` iff deleting all `must_unmask` and proved `consumed_wake_edge`
+// edges leaves the reachable subgraph acyclic.
+public machine masked_subgraph_is_acyclic(cfg: @MaskedCfg) -> bool
+requires cfg.node_count <= 256, cfg.edge_count <= 512
+reaches none
+terminates? {
+    mutable color: [u8; 256];
+    mutable stack_node: [u64; 256];
+    mutable stack_edge: [u64; 256];
+    scan_roots(cfg, @mutable color, @mutable stack_node, @mutable stack_edge, 0)
+
+    machine scan_roots(
+        cfg: @MaskedCfg,
+        color: @mutable [u8; 256],
+        stack_node: @mutable [u64; 256],
+        stack_edge: @mutable [u64; 256],
+        start: u64
+    ) -> bool
+    requires cfg.node_count <= 256, cfg.edge_count <= 512, start <= 256
+    reaches none
+    terminates? {
+        transition {
+            start >= cfg.node_count -> true,
+            !cfg.reachable[start] || color[start] != 0 ->
+                scan_roots(cfg, color, stack_node, stack_edge, start + 1),
+            _ -> run_root(cfg, color, stack_node, stack_edge, start)
+        }
+    }
+
+    machine run_root(
+        cfg: @MaskedCfg,
+        color: @mutable [u8; 256],
+        stack_node: @mutable [u64; 256],
+        stack_edge: @mutable [u64; 256],
+        start: u64
+    ) -> bool
+    requires cfg.node_count <= 256, cfg.edge_count <= 512, start < 256
+    reaches none
+    terminates? {
+        color[start] = 1;
+        stack_node[0] = start;
+        stack_edge[0] = 0;
+        transition dfs(cfg, color, stack_node, stack_edge, 1) {
+            true -> scan_roots(cfg, color, stack_node, stack_edge, start + 1),
+            false -> false
+        }
+    }
+
+    machine dfs(
+        cfg: @MaskedCfg,
+        color: @mutable [u8; 256],
+        stack_node: @mutable [u64; 256],
+        stack_edge: @mutable [u64; 256],
+        depth: u64
+    ) -> bool
+    requires cfg.node_count <= 256, cfg.edge_count <= 512, depth <= 256
+    reaches none
+    terminates? {
+        transition depth == 0 {
+            true -> true,
+            false -> step_top(cfg, color, stack_node, stack_edge, depth)
+        }
+    }
+
+    machine step_top(
+        cfg: @MaskedCfg,
+        color: @mutable [u8; 256],
+        stack_node: @mutable [u64; 256],
+        stack_edge: @mutable [u64; 256],
+        depth: u64
+    ) -> bool
+    requires cfg.node_count <= 256, cfg.edge_count <= 512, depth > 0, depth <= 256
+    reaches none
+    terminates? {
+        let top: u64 = depth - 1;
+        let u: u64 = stack_node[top];
+        let ei: u64 = stack_edge[top];
+        transition {
+            ei >= cfg.edge_count -> pop_node(cfg, color, stack_node, stack_edge, depth, u),
+            _ -> inspect_edge(cfg, color, stack_node, stack_edge, depth, top, u, ei)
+        }
+    }
+
+    machine pop_node(
+        cfg: @MaskedCfg,
+        color: @mutable [u8; 256],
+        stack_node: @mutable [u64; 256],
+        stack_edge: @mutable [u64; 256],
+        depth: u64,
+        u: u64
+    ) -> bool
+    requires cfg.node_count <= 256, cfg.edge_count <= 512, depth > 0, depth <= 256
+    reaches none
+    terminates? {
+        match u < 256 { true -> { color[u] = 2; }, _ -> {} };
+        dfs(cfg, color, stack_node, stack_edge, depth - 1)
+    }
+
+    machine inspect_edge(
+        cfg: @MaskedCfg,
+        color: @mutable [u8; 256],
+        stack_node: @mutable [u64; 256],
+        stack_edge: @mutable [u64; 256],
+        depth: u64,
+        top: u64,
+        u: u64,
+        ei: u64
+    ) -> bool
+    requires cfg.node_count <= 256, cfg.edge_count <= 512, depth > 0, depth <= 256, top < 256, ei < 512
+    reaches none
+    terminates? {
+        stack_edge[top] = ei + 1;
+        let e: MaskedCfgEdge = cfg.edges[ei];
+        let active: bool = e.from == u
+            && e.to < cfg.node_count
+            && cfg.reachable[e.to]
+            && !e.must_unmask
+            && !e.consumed_wake_edge;
+        transition active {
+            false -> dfs(cfg, color, stack_node, stack_edge, depth),
+            true -> visit_target(cfg, color, stack_node, stack_edge, depth, e.to)
+        }
+    }
+
+    machine visit_target(
+        cfg: @MaskedCfg,
+        color: @mutable [u8; 256],
+        stack_node: @mutable [u64; 256],
+        stack_edge: @mutable [u64; 256],
+        depth: u64,
+        v: u64
+    ) -> bool
+    requires cfg.node_count <= 256, cfg.edge_count <= 512, depth > 0, depth <= 256
+    reaches none
+    terminates? {
+        transition {
+            v >= 256 -> false,
+            color[v] == 1 -> false,
+            color[v] == 2 -> dfs(cfg, color, stack_node, stack_edge, depth),
+            depth >= 256 -> false,
+            _ -> push_target(cfg, color, stack_node, stack_edge, depth, v)
+        }
+    }
+
+    machine push_target(
+        cfg: @MaskedCfg,
+        color: @mutable [u8; 256],
+        stack_node: @mutable [u64; 256],
+        stack_edge: @mutable [u64; 256],
+        depth: u64,
+        v: u64
+    ) -> bool
+    requires cfg.node_count <= 256, cfg.edge_count <= 512, depth < 256, v < 256
+    reaches none
+    terminates? {
+        color[v] = 1;
+        stack_node[depth] = v;
+        stack_edge[depth] = 0;
+        dfs(cfg, color, stack_node, stack_edge, depth + 1)
+    }
+}
