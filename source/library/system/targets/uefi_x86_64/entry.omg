@@ -71,7 +71,7 @@ public boundary trait UefiApplicationEntry {
     machine enter(
         image: |storage|::Extent in |storage|::Extent::Granted,
         initial_storage: |storage|::Extent in |storage|::Extent::Granted,
-        console_output: @EfiTextOutputProtocol
+        console_output: @|tables|::EfiTextOutputProtocol
     ) reaches |process|::StandardOutput
       crashes? Trap crashes? Abort;
 }
@@ -79,7 +79,7 @@ public boundary trait UefiApplicationEntry {
 public data UefiConsoleApplicationCallback = machine(
     image: |storage|::Extent in |storage|::Extent::Granted,
     initial_storage: |storage|::Extent in |storage|::Extent::Granted,
-    console_output: @EfiTextOutputProtocol
+    console_output: @|tables|::EfiTextOutputProtocol
 ) reaches |process|::StandardOutput + UefiApplicationEntry
   invokes UefiApplicationEntry
   crashes? Trap crashes? Abort;
@@ -89,22 +89,22 @@ public data UefiConsoleApplicationCallback = machine(
 public boundary trait UefiFirmwareBootstrap {
     machine loaded_image(
         image_handle: EfiImageHandle,
-        system_table: @EfiSystemTable
+        system_table: @|tables|::EfiSystemTable
     ) -> EfiImageMapping
         reaches |boot|::UefiBootServices;
     machine allocate_initial_storage(
-        system_table: @EfiSystemTable,
+        system_table: @|tables|::EfiSystemTable,
         pages: u64
     ) -> EfiStorageAllocation
         reaches |boot|::UefiBootServices;
     machine release_initial_storage(
-        system_table: @EfiSystemTable,
+        system_table: @|tables|::EfiSystemTable,
         base: address,
         pages: u64
     ) -> u64
         reaches |boot|::UefiBootServices;
     machine with_console_output(
-        system_table: @EfiSystemTable,
+        system_table: @|tables|::EfiSystemTable,
         image: |storage|::Extent in |storage|::Extent::Granted,
         initial_storage: |storage|::Extent in |storage|::Extent::Granted,
         body: UefiConsoleApplicationCallback
@@ -117,7 +117,7 @@ public boundary trait UefiFirmwareBootstrap {
 public boundary trait UefiPhysicalEntry {
     machine enter(
         image_handle: EfiImageHandle,
-        system_table: @EfiSystemTable
+        system_table: @|tables|::EfiSystemTable
     ) -> EfiStatus
         reaches |boot|::UefiBootServices
             + |process|::StandardOutput
