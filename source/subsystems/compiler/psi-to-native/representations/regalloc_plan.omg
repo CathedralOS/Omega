@@ -515,6 +515,8 @@ machine op_is_reg_aware(arch: u8, ins: |fir|::Inst) -> bool terminates? {
             12 -> true, // OP_JUMP
             13 -> true, // OP_CALL
             19 -> (ins.imm == 0), // OP_MUL_TRAP (exact)
+            20 -> (ins.imm == 0), // OP_DIV_TRAP (exact)
+            21 -> (ins.imm == 0), // OP_MOD_TRAP (exact)
             22 -> true, // OP_BIT_AND
             23 -> true, // OP_BIT_OR
             24 -> true, // OP_CAST
@@ -1475,7 +1477,7 @@ public machine plan_regalloc(
         };
         let is_shift_foldable: bool = (op == 26 || op == 27) && ins.imm == 0
             && is_const_imm(plan, a1) && val_const_bits(ir, plan, a1) < 64;
-        let is_pow2_divmod: bool = arch == ARCH_A64 && (op == 20 || op == 21) && ins.imm == 0
+        let is_pow2_divmod: bool = (op == 20 || op == 21) && ins.imm == 0
             && !|fir|::is_signed_type(ins.type_id)
             && is_const_imm(plan, a1) && is_pow2_u64(val_const_bits(ir, plan, a1));
         let rhs_hits: bool = (is_rhs_foldable && is_const_imm(plan, a1)) || is_shift_foldable || is_pow2_divmod;
