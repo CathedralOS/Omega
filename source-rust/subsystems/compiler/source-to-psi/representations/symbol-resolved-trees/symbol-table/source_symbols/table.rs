@@ -94,15 +94,26 @@ impl std::fmt::Debug for SymbolTable {
 
 impl PartialEq for SymbolTable {
     fn eq(&self, other: &Self) -> bool {
-        self.symbols.nodes().eq_shared(other.symbols.nodes())
+        let sources_eq = match (&self.sources, &other.sources) {
+            (Some(left), Some(right)) => Arc::ptr_eq(left, right) || left == right,
+            (None, None) => true,
+            _ => false,
+        };
+        self.root == other.root
+            && self.symbols.nodes().eq_shared(other.symbols.nodes())
             && self.names.eq_shared(&other.names)
-            && self.sources == other.sources
-            && self.source_scoped_top_level_bindings == other.source_scoped_top_level_bindings
-            && self.root == other.root
+            && sources_eq
+            && (Arc::ptr_eq(
+                &self.source_scoped_top_level_bindings,
+                &other.source_scoped_top_level_bindings,
+            ) || self.source_scoped_top_level_bindings
+                == other.source_scoped_top_level_bindings)
             && self.supplemental_children == other.supplemental_children
             && self.module_symbols.eq_shared(&other.module_symbols)
-            && self.source_module_index == other.source_module_index
-            && self.inherited_symbols == other.inherited_symbols
+            && (Arc::ptr_eq(&self.source_module_index, &other.source_module_index)
+                || self.source_module_index == other.source_module_index)
+            && (Arc::ptr_eq(&self.inherited_symbols, &other.inherited_symbols)
+                || self.inherited_symbols == other.inherited_symbols)
     }
 }
 
