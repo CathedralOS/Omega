@@ -23,9 +23,10 @@ fn all_five_hosted_targets_build_fixed_stack_transfer() {
     let source = std::fs::read_to_string(fixture.join("main.omg")).unwrap();
     let system = "../../../../../source/library/system";
     let system_path = fixture.join(system).canonicalize().unwrap();
+    let system_location = project::omega_path_literal(&system_path);
     let build = std::fs::read_to_string(fixture.join("build.omg"))
         .unwrap()
-        .replace(system, system_path.to_str().unwrap());
+        .replace(system, &system_location);
     for target in [
         "linux_x86_64",
         "linux_arm64",
@@ -191,7 +192,7 @@ machine build(plan: @mutable BuildPlan) {{
     Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
 }}
 "#,
-        system_path.display()
+        project::omega_path_literal(&system_path)
     );
 
     // Positive: producer borrows an input array across a park, reads from it before
@@ -580,7 +581,7 @@ machine build(plan: @mutable BuildPlan) {{
     Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
 }}
 "#,
-        system_path.display()
+        project::omega_path_literal(&system_path)
     );
 
     let program = suspension_lease_program();
@@ -965,7 +966,7 @@ machine build(plan: @mutable BuildPlan) {{
     Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
 }}
 "#,
-        system_path.display()
+        project::omega_path_literal(&system_path)
     );
 
     let program = per_step_progress_program();
@@ -1372,7 +1373,7 @@ machine build(plan: @mutable BuildPlan) {{
     Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
 }}
 "#,
-        system_path.display()
+        project::omega_path_literal(&system_path)
     );
 
     let program = cooperative_task_scheduler_program();
@@ -1435,11 +1436,7 @@ fn mutable_loans_and_nested_reborrows_stay_valid_across_park_in_psi_and_native()
         .join("../../../../../source/library/system")
         .canonicalize()
         .unwrap();
-    let system_raw = system_path.to_string_lossy();
-    let system_str = system_raw
-        .strip_prefix(r"\\?\")
-        .unwrap_or(&system_raw)
-        .replace('\\', "/");
+    let system_str = project::omega_path_literal(&system_path);
     let build = format!(
         r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;

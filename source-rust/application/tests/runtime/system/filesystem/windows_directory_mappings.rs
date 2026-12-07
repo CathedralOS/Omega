@@ -712,15 +712,17 @@ machine build(plan: @mutable BuildPlan) {
     //    this Windows host) must also be refused before any guest effects.
     const LINUX_FS_MAIN: &str = r#"use {omega}/language/core/filesystem_authority.omg as authority;
 use {omega}/language/core/process_authority.omg as process;
+use {system}/calling.omg as abi;
+use {system}/posix_byte_view_calling.omg as syscall_abi;
 
-public boundary trait Streams {
+public boundary trait Streams: |abi|::Calling<|syscall_abi|::LinuxX86ByteViewCalling> {
     machine write(fd: i32, byte: @[u8; 1], count: u64) -> i64
     requires count <= 1u64
     reaches |process|::StandardOutput
 ;
 }
 
-public boundary trait LinuxFiles {
+public boundary trait LinuxFiles: |abi|::Calling<|syscall_abi|::LinuxX86ByteViewCalling> {
     machine openat(dir: i32, path: @[u8; 64], flags: i32, mode: i32) -> i32
     reaches |authority|::FilesystemContentRead
 ;
@@ -736,10 +738,13 @@ public machine main() reaches |process|::StandardOutput + |authority|::Filesyste
 }
 "#;
     const LINUX_FS_BUILD: &str = r#"use main.omg as app;
+use {omega}/build/dependency.omg;
 use {omega}/language/core/external_binding.omg as native;
 
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "cross_target_fs" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(plan, system);
     Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind_native::<|app|::Streams::write>(plan, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
     Build::bind_native::<|app|::LinuxFiles::openat>(plan, linux_x86_64, |native|::ForeignBinding::Syscall { number: 257 });

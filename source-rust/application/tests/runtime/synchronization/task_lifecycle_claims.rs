@@ -135,7 +135,7 @@ fn task_runtime_build_file(select_runtime: bool) -> String {
         .join("../../source/library/system")
         .canonicalize()
         .expect("bundled system library path");
-    let system_location = system_path.to_str().expect("UTF-8 system library path");
+    let system_location = project::omega_path_literal(&system_path);
     let runtime_selection = if select_runtime {
         format!(
             "    Build::select_provider::<|task|::TaskRuntime, |task_scheduler|::FixedTaskRuntime>(plan, {target});\n"
