@@ -59,27 +59,17 @@ pub fn lower_symbol_resolved_trees(
     )
 }
 
-/// Lower owned `SymbolResolvedTrees` into `TypedTrees`, moving shared tables
-/// out with `std::mem::take` instead of cloning and dropping the resolved tree
-/// immediately on completion.
+/// Lower owned `SymbolResolvedTrees` into `TypedTrees`, dropping the resolved
+/// tree on return once typing completes.
+///
+/// Typing reads `service_reach_rows`, `semantic_domains`, `external_bindings`,
+/// and `authored_declaration_selections` from both `source_trees` and
+/// `typed_trees`, so those tables must stay populated on `symbol_resolved_trees`
+/// until lowering finishes.
 pub fn lower_symbol_resolved_trees_owned(
-    mut symbol_resolved_trees: SymbolResolvedTrees,
+    symbol_resolved_trees: SymbolResolvedTrees,
 ) -> Result<TypedTrees, Diagnostic> {
-    validate_resolved_semantics(&symbol_resolved_trees)?;
-    let symbols = symbol_resolved_trees.symbols.clone();
-    let service_reach_rows = std::mem::take(&mut symbol_resolved_trees.service_reach_rows);
-    let semantic_domains = std::mem::take(&mut symbol_resolved_trees.semantic_domains);
-    let external_bindings = std::mem::take(&mut symbol_resolved_trees.external_bindings);
-    let authored_declaration_selections =
-        symbol_resolved_trees.take_authored_declaration_selections();
-    lower_symbol_resolved_trees_with_tables(
-        &symbol_resolved_trees,
-        symbols,
-        service_reach_rows,
-        semantic_domains,
-        external_bindings,
-        authored_declaration_selections,
-    )
+    lower_symbol_resolved_trees(&symbol_resolved_trees)
 }
 
 fn lower_symbol_resolved_trees_with_tables(
@@ -1372,4 +1362,31 @@ fn rebuild_fresh_typed_trees(typed: TypedTrees, source: &SymbolResolvedTrees) ->
     trees.proof_output_calls = proof_output_calls;
     trees.ranking_expression_custody = ranking_expression_custody;
     trees
+}
+
+#[cfg(test)]
+mod owned_lowering_tests {
+    use super::*;
+
+    #[test]
+    fn owned_lowering_retains_authored_call_selections_and_matches_borrowed_lowering() {
+        let source = "machine helper(value: i32) -> i32 { value }\n\
+                      machine entry(value: i32) -> i32 { helper(value) }";
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let id = sources.add("app.omg".into(), source.to_owned()).source_id;
+        let tokens = crate::frontend_fixture::Lexer::new(source)
+            .tokenize()
+            .unwrap();
+        let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap();
+        let mut request = crate::resolution::ResolutionRequest::new(syntax);
+        request.sources = Some(std::sync::Arc::new(sources));
+        let resolved = crate::resolution::test_support::resolve_complete(request).unwrap();
+        assert!(
+            !resolved.authored_declaration_selections().is_empty(),
+            "test fixture must exercise authored call selection custody"
+        );
+        let borrowed = lower_symbol_resolved_trees(&resolved).unwrap();
+        let owned = lower_symbol_resolved_trees_owned(resolved).unwrap();
+        assert_eq!(owned, borrowed);
+    }
 }
