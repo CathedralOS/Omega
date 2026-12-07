@@ -1361,6 +1361,13 @@ impl Program<'_> {
                         "static arithmetic operand must have a scalar carrier",
                     ));
                 };
+                if left != crate::body::ValueType::plain(left_scalar) {
+                    return Err(crate::reject(
+                        machine,
+                        crate::SourceOrigin::of(table.source_span(binary.left)),
+                        "static arithmetic operand must have an unqualified scalar carrier",
+                    ));
+                }
                 let right = self.template_scalar_expression_type(
                     machine,
                     declaration,
@@ -1368,11 +1375,11 @@ impl Program<'_> {
                     binary.right,
                     Some(left_scalar),
                 )?;
-                if right.scalar() != Some(left_scalar) {
+                if right != crate::body::ValueType::plain(left_scalar) {
                     return Err(crate::reject(
                         machine,
                         crate::SourceOrigin::of(table.source_span(expression)),
-                        "static arithmetic operands must share one scalar carrier",
+                        "static arithmetic operands must share one unqualified scalar carrier",
                     ));
                 }
                 Ok(Some(crate::body::ValueType::plain(left_scalar)))
@@ -1721,7 +1728,7 @@ impl Program<'_> {
                     *expression,
                     Some(width_carrier),
                 )?;
-                if actual.scalar() != Some(width_carrier) {
+                if actual != crate::body::ValueType::plain(width_carrier) {
                     return Err(crate::reject(
                         entry,
                         crate::SourceOrigin::of(typed.expression_table.source_span(*expression)),
