@@ -450,6 +450,14 @@ fn required_integer_theory_tier(
                         }
                     }
                 }
+                Proposition::DeclarationIdentity(clause) => {
+                    for value in &clause.values {
+                        if let semantic_vocabulary::ClauseOperand::Scalar(term) = &value.operand {
+                            scalar_work.push(term);
+                        }
+                    }
+                    scan_scalars(scalar_work, tier);
+                }
                 _ => {}
             }
         }

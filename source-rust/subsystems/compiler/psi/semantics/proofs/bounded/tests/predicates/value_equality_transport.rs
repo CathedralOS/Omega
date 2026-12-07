@@ -1007,3 +1007,165 @@ fn symmetric_ieee_float_equality_transports_across_reordered_operands() {
         }
     }
 }
+
+#[test]
+fn declaration_identity_scalar_operands_transport_with_negative_twins() {
+    use semantic_vocabulary::{
+        ClauseCarrier, ClauseDeclaration, ClauseIdentity, ClauseOperand, ClauseValue, IntegerSign,
+        IntegerType, IntegerValue,
+    };
+    use std::sync::Arc;
+
+    let kept_id = ValueId::new(1).unwrap();
+    let result_id = ValueId::new(2).unwrap();
+    let count_id = ValueId::new(3).unwrap();
+    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let u64_scalar = ScalarType::Integer(u64_ty);
+    let context = PropositionContext::from_value_types([
+        (kept_id, ScalarType::Boolean),
+        (result_id, ScalarType::Boolean),
+        (count_id, u64_scalar),
+    ])
+    .unwrap();
+
+    let kept = ScalarTerm::value(kept_id, ScalarType::Boolean);
+    let result = ScalarTerm::value(result_id, ScalarType::Boolean);
+    let count = ScalarTerm::value(count_id, u64_scalar);
+    let seven = ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(7)).unwrap();
+
+    let ensures_clause = |declaration: &str, arg_bool: ScalarTerm, arg_int: ScalarTerm| {
+        Proposition::DeclarationIdentity(ClauseIdentity {
+            values: vec![
+                ClauseValue {
+                    carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+                    operand: ClauseOperand::Scalar(kept.clone()),
+                },
+                ClauseValue {
+                    carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+                    operand: ClauseOperand::Scalar(arg_bool),
+                },
+                ClauseValue {
+                    carrier: ClauseCarrier::Scalar(u64_scalar),
+                    operand: ClauseOperand::Scalar(arg_int),
+                },
+                ClauseValue {
+                    carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+                    operand: ClauseOperand::Application {
+                        declaration: ClauseDeclaration::selected(
+                            "BoolStep",
+                            declaration,
+                            declaration,
+                        ),
+                        arguments: vec![0, 1, 2],
+                    },
+                },
+                ClauseValue {
+                    carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+                    operand: ClauseOperand::Scalar(ScalarTerm::Boolean(true)),
+                },
+            ],
+            left: 3,
+            right: 4,
+        })
+    };
+
+    let premise = ensures_clause("A::ensures", result.clone(), count.clone());
+    let goal = ensures_clause("A::ensures", ScalarTerm::Boolean(true), seven.clone());
+    let eq_bool = Proposition::Equal(result.clone(), ScalarTerm::Boolean(true));
+    let eq_int = Proposition::Equal(count.clone(), seven.clone());
+
+    // Positive: rewriting both boolean and integer scalar operands via proved
+    // equalities checks cleanly through the mathematical kernel.
+    let proof = ProofNode {
+        conclusion: goal.clone(),
+        rule: ProofRule::ValueEqualityTransport {
+            premise: Arc::new(ProofNode {
+                conclusion: premise.clone(),
+                rule: ProofRule::Assumption { index: 0 },
+            }),
+            equalities: vec![
+                Arc::new(ProofNode {
+                    conclusion: eq_bool.clone(),
+                    rule: ProofRule::Assumption { index: 1 },
+                }),
+                Arc::new(ProofNode {
+                    conclusion: eq_int.clone(),
+                    rule: ProofRule::Assumption { index: 2 },
+                }),
+            ],
+        },
+    };
+    accept_certificate(
+        &context,
+        &goal,
+        &[premise.clone(), eq_bool.clone(), eq_int.clone()],
+        &[],
+        &proof,
+    )
+    .unwrap();
+
+    // Negative twin 1: wrong equality (`result == false`) must be refused.
+    let wrong_eq = Proposition::Equal(result, ScalarTerm::Boolean(false));
+    let bad_eq_proof = ProofNode {
+        conclusion: goal.clone(),
+        rule: ProofRule::ValueEqualityTransport {
+            premise: Arc::new(ProofNode {
+                conclusion: premise.clone(),
+                rule: ProofRule::Assumption { index: 0 },
+            }),
+            equalities: vec![
+                Arc::new(ProofNode {
+                    conclusion: wrong_eq.clone(),
+                    rule: ProofRule::Assumption { index: 1 },
+                }),
+                Arc::new(ProofNode {
+                    conclusion: eq_int.clone(),
+                    rule: ProofRule::Assumption { index: 2 },
+                }),
+            ],
+        },
+    };
+    assert!(
+        accept_certificate(
+            &context,
+            &goal,
+            &[premise.clone(), wrong_eq, eq_int.clone()],
+            &[],
+            &bad_eq_proof,
+        )
+        .is_err()
+    );
+
+    // Negative twin 2: distinct declaration (`B::ensures` vs `A::ensures`) must
+    // never share a skeleton predicate even with valid equalities.
+    let other_decl_goal = ensures_clause("B::ensures", ScalarTerm::Boolean(true), seven);
+    let bad_decl_proof = ProofNode {
+        conclusion: other_decl_goal.clone(),
+        rule: ProofRule::ValueEqualityTransport {
+            premise: Arc::new(ProofNode {
+                conclusion: premise.clone(),
+                rule: ProofRule::Assumption { index: 0 },
+            }),
+            equalities: vec![
+                Arc::new(ProofNode {
+                    conclusion: eq_bool.clone(),
+                    rule: ProofRule::Assumption { index: 1 },
+                }),
+                Arc::new(ProofNode {
+                    conclusion: eq_int.clone(),
+                    rule: ProofRule::Assumption { index: 2 },
+                }),
+            ],
+        },
+    };
+    assert!(
+        accept_certificate(
+            &context,
+            &other_decl_goal,
+            &[premise, eq_bool, eq_int],
+            &[],
+            &bad_decl_proof,
+        )
+        .is_err()
+    );
+}
