@@ -2386,6 +2386,7 @@ mod tests {
                     &[2, 0, 0],
                     &[],
                     &builder.required_values,
+                    None,
                 );
                 let compare_row = &function.blocks[0].instructions[1];
                 let cond_reg =

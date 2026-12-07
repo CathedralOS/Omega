@@ -22,10 +22,12 @@ pub(crate) fn selection_constraints(
                     .collect()
             })
             .unwrap_or_default();
-        let required = crate::instruction_selection::selection::value_transport::required_values(
-            function,
-            &assembly_values,
-        );
+        let required =
+            crate::instruction_selection::selection::value_transport::required_values_with_publication(
+                function,
+                &assembly_values,
+                legalized.plan().publication.function(function.machine),
+            );
         if let Some(hardware_entry) = legalized
             .plan()
             .function_abi(function.machine)

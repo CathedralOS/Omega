@@ -69,14 +69,36 @@ pub(crate) fn is_dead_elidable_scalar(
     is_dead_elidable_scalar_with(instruction, |value| required.contains(&value))
 }
 
+pub(crate) fn is_pooled_scalar_array(
+    instruction: &LegalizedScalarInstruction,
+    publication: Option<&target_vocabulary::NativeFunctionPublication>,
+) -> bool {
+    matches!(
+        instruction.kind,
+        LegalizedScalarInstructionKind::EstablishScalarArray { .. }
+    ) && publication.is_some_and(|pub_fn| pub_fn.byte_literal(instruction.operation).is_some())
+}
+
+#[cfg(test)]
 pub(crate) fn required_values(
     function: &legalized_operations::LegalizedScalarFunction,
     pinned: &[ValueId],
+) -> RequiredValues {
+    required_values_with_publication(function, pinned, None)
+}
+
+pub(crate) fn required_values_with_publication(
+    function: &legalized_operations::LegalizedScalarFunction,
+    pinned: &[ValueId],
+    publication: Option<&target_vocabulary::NativeFunctionPublication>,
 ) -> RequiredValues {
     let mut pending = pinned.to_vec();
     let mut incoming: Vec<(ValueId, ValueId)> = Vec::new();
     for block in &function.blocks {
         for instruction in &block.instructions {
+            if is_pooled_scalar_array(instruction, publication) {
+                continue;
+            }
             if is_elidable_pure_scalar(instruction)
                 && let Some(result) = instruction.result
             {

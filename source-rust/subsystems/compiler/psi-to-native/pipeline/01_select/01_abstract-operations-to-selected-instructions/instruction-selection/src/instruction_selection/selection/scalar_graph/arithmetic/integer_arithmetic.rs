@@ -50,6 +50,13 @@ pub(crate) struct ImmediateCapabilities {
 pub(crate) struct ImmediateConstants<'a> {
     entries: Vec<ConstantEntry<'a>>,
     folded_constant_ops: Vec<semantic_vocabulary::OperationId>,
+    add_i64_immediate: bool,
+}
+
+pub(crate) struct FoldedByteSubsliceIndex<'a> {
+    pub immediate: u16,
+    pub scalar_type: semantic_vocabulary::ClosedScalarType,
+    pub folded_constant: Option<&'a legalized_operations::LegalizedScalarInstruction>,
 }
 
 struct FoldedBitwiseAndMask<'a> {
@@ -90,10 +97,17 @@ impl<'a> ImmediateConstants<'a> {
         branch_suffix_starts: &[usize],
         pinned_values: &[semantic_vocabulary::ValueId],
         required_values: &crate::instruction_selection::selection::value_transport::RequiredValues,
+        publication: Option<&target_vocabulary::NativeFunctionPublication>,
     ) -> Self {
         let mut entries = Vec::new();
+        let mut subslice_byte_places = Vec::new();
         for block in &source.blocks {
             for (index, row) in block.instructions.iter().enumerate() {
+                if let LegalizedScalarInstructionKind::ByteSequenceSubslice { result, .. } =
+                    &row.kind
+                {
+                    subslice_byte_places.push(result.place);
+                }
                 if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
                     row,
                     required_values,
@@ -126,6 +140,8 @@ impl<'a> ImmediateConstants<'a> {
             return Self::default();
         }
         entries.sort_unstable_by_key(|entry| entry.value);
+        subslice_byte_places.sort_unstable();
+        subslice_byte_places.dedup();
 
         let mut use_counts = vec![0u32; entries.len()];
         let mut single_consumer: Vec<
@@ -146,6 +162,9 @@ impl<'a> ImmediateConstants<'a> {
                 if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
                     instruction,
                     required_values,
+                ) || crate::instruction_selection::selection::value_transport::is_pooled_scalar_array(
+                    instruction,
+                    publication,
                 ) {
                     continue;
                 }
@@ -172,13 +191,20 @@ impl<'a> ImmediateConstants<'a> {
                 if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
                     instruction,
                     required_values,
+                ) || crate::instruction_selection::selection::value_transport::is_pooled_scalar_array(
+                    instruction,
+                    publication,
                 ) {
                     continue;
                 }
                 let is_branch_compare = index == branch_suffix;
-                let Some(constant_value) =
-                    selected_constant_for(instruction, &entries, capabilities, is_branch_compare)
-                else {
+                let Some(constant_value) = selected_constant_for(
+                    instruction,
+                    &entries,
+                    capabilities,
+                    is_branch_compare,
+                    &subslice_byte_places,
+                ) else {
                     continue;
                 };
                 let Ok(slot) = entries.binary_search_by_key(&constant_value, |entry| entry.value)
@@ -200,7 +226,39 @@ impl<'a> ImmediateConstants<'a> {
         Self {
             entries,
             folded_constant_ops,
+            add_i64_immediate: capabilities.add_i64_immediate,
         }
+    }
+
+    pub(crate) fn byte_subslice_index(
+        &self,
+        operation: &legalized_operations::LegalizedScalarInstruction,
+    ) -> Option<FoldedByteSubsliceIndex<'a>> {
+        if !self.add_i64_immediate {
+            return None;
+        }
+        let index = match &operation.kind {
+            LegalizedScalarInstructionKind::ByteSequenceRead { source, index, .. }
+            | LegalizedScalarInstructionKind::ByteSequenceWrite {
+                destination: source,
+                index,
+                ..
+            } if source.path.is_empty() => *index,
+            _ => return None,
+        };
+        let entry = self.entry(index)?;
+        let semantic_vocabulary::ClosedScalarType::Integer(integer) = entry.scalar_type else {
+            return None;
+        };
+        if integer.sign() != IntegerSign::Unsigned || integer.bits() != 64 {
+            return None;
+        }
+        let immediate = decode_u12(entry.constant)?;
+        Some(FoldedByteSubsliceIndex {
+            immediate,
+            scalar_type: entry.scalar_type,
+            folded_constant: (entry.folded_into == Some(operation.operation)).then_some(entry.row),
+        })
     }
 
     #[inline]
@@ -536,11 +594,44 @@ fn decode_shift_constant(
     }
 }
 
+fn match_byte_subslice_index<'a>(
+    instruction: &legalized_operations::LegalizedScalarInstruction,
+    entries: &[ConstantEntry<'a>],
+    capabilities: ImmediateCapabilities,
+    subslice_byte_places: &[semantic_vocabulary::PlaceId],
+) -> Option<semantic_vocabulary::ValueId> {
+    if !capabilities.add_i64_immediate {
+        return None;
+    }
+    let (source, index) = match &instruction.kind {
+        LegalizedScalarInstructionKind::ByteSequenceRead { source, index, .. }
+        | LegalizedScalarInstructionKind::ByteSequenceWrite {
+            destination: source,
+            index,
+            ..
+        } => (source, *index),
+        _ => return None,
+    };
+    if !source.path.is_empty() || subslice_byte_places.binary_search(&source.place).is_err() {
+        return None;
+    }
+    let entry = lookup_constant_entry(entries, index)?;
+    let semantic_vocabulary::ClosedScalarType::Integer(integer) = entry.scalar_type else {
+        return None;
+    };
+    if integer.sign() != IntegerSign::Unsigned || integer.bits() != 64 {
+        return None;
+    }
+    decode_u12(entry.constant)?;
+    Some(index)
+}
+
 fn selected_constant_for(
     instruction: &legalized_operations::LegalizedScalarInstruction,
     entries: &[ConstantEntry<'_>],
     capabilities: ImmediateCapabilities,
     is_branch_compare: bool,
+    subslice_byte_places: &[semantic_vocabulary::PlaceId],
 ) -> Option<semantic_vocabulary::ValueId> {
     if let Some((_, constant, _, _, _, _)) =
         match_exact_add_subtract_immediate(instruction, entries, capabilities)
@@ -549,6 +640,11 @@ fn selected_constant_for(
     }
     if let Some((_, constant, _, _, _)) =
         match_compare_immediate(instruction, entries, capabilities, is_branch_compare)
+    {
+        return Some(constant);
+    }
+    if let Some(constant) =
+        match_byte_subslice_index(instruction, entries, capabilities, subslice_byte_places)
     {
         return Some(constant);
     }
@@ -2419,6 +2515,7 @@ mod tests {
             &no_branch,
             &[],
             &required_values,
+            None,
         );
         // Single-use shift count is folded and skipped.
         assert!(aarch64.is_folded_constant(OperationId::new(2).unwrap()));
@@ -2477,6 +2574,7 @@ mod tests {
             &no_branch,
             &[],
             &required_values,
+            None,
         );
         assert!(
             x86.bitwise_and_mask(
@@ -2641,8 +2739,14 @@ mod tests {
                 &func,
                 &all_results,
             );
-        let analyzed =
-            ImmediateConstants::analyze(&func, caps, &branch_suffix, &[v_byte], &required_values);
+        let analyzed = ImmediateConstants::analyze(
+            &func,
+            caps,
+            &branch_suffix,
+            &[v_byte],
+            &required_values,
+            None,
+        );
 
         // v_neg5 + v_x folds to ExactSubtractI64Immediate(5) and elides v_neg5.
         assert!(analyzed.is_folded_constant(OperationId::new(2).unwrap()));
@@ -2798,7 +2902,8 @@ mod tests {
                 &func,
                 &all_results,
             );
-        let analyzed = ImmediateConstants::analyze(&func, caps, &[0usize], &[], &required_values);
+        let analyzed =
+            ImmediateConstants::analyze(&func, caps, &[0usize], &[], &required_values, None);
 
         // Positive: `20 < x` folds to `!(x < 21)` for branch compares only.
         let left_lt = analyzed
@@ -2843,5 +2948,191 @@ mod tests {
                 .compare_immediate(&func.blocks[0].instructions[7], caps, true)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
+        use legalized_operations::{
+            LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
+            LegalizedScalarInstructionKind as Kind, LegalizedScalarReturn,
+            LegalizedScalarReturnValue, LegalizedScalarTerminator, LegalizedValueDefinition,
+        };
+        use operation_evidence::provenance::{EffectLink, ValueDefinitionSite};
+        use semantic_vocabulary::{
+            BlockId, ClosedIntegerType, ClosedScalarType, EdgeId, MachineId, ObligationId,
+            OperationId, PlaceId, StructuralTypeId, ValueId,
+        };
+        use terminal_psi::{
+            StructuralAccess, StructuralArgument, StructuralMultiplicity, StructuralOperationResult,
+        };
+
+        let u8_ty =
+            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+        let u64_ty =
+            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let b1 = BlockId::new(1).unwrap();
+        let effect = EffectLink {
+            input: 0,
+            output: 0,
+        };
+        let root_place = PlaceId::new(1).unwrap();
+        let sub_place = PlaceId::new(2).unwrap();
+        let slice_ty = StructuralTypeId::new(1).unwrap();
+        let ob = ObligationId::new(1).unwrap();
+        let fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]);
+        let v_start = ValueId::new(1).unwrap();
+        let v_end = ValueId::new(2).unwrap();
+        let v_len = ValueId::new(3).unwrap();
+        let v_zero = ValueId::new(4).unwrap();
+        let v_fifteen = ValueId::new(5).unwrap();
+        let v_big = ValueId::new(6).unwrap();
+        let v_unsliced_idx = ValueId::new(7).unwrap();
+        let v_b0 = ValueId::new(8).unwrap();
+        let v_b15 = ValueId::new(9).unwrap();
+        let v_bbig = ValueId::new(10).unwrap();
+        let v_bunsliced = ValueId::new(11).unwrap();
+
+        let mk_const = |op: u64, node: u32, value: ValueId, imm: u128| LegalizedScalarInstruction {
+            operation: OperationId::new(op).unwrap(),
+            kind: Kind::Constant(IntegerValue::Unsigned(imm)),
+            result: Some(LegalizedValueDefinition {
+                value,
+                definition_site: ValueDefinitionSite::Node { block: b1, node },
+                scalar_type: u64_ty,
+            }),
+            work: vec![],
+            effect,
+            ownership: vec![],
+        };
+        let mk_read = |op: u64, node: u32, place: PlaceId, index: ValueId, out: ValueId| {
+            LegalizedScalarInstruction {
+                operation: OperationId::new(op).unwrap(),
+                kind: Kind::ByteSequenceRead {
+                    source: StructuralArgument {
+                        place,
+                        path: vec![],
+                        access: StructuralAccess::SharedBorrow,
+                    },
+                    indices: vec![],
+                    index,
+                    length: v_len,
+                    obligation: ob,
+                    accepted_fact: fact,
+                },
+                result: Some(LegalizedValueDefinition {
+                    value: out,
+                    definition_site: ValueDefinitionSite::Node { block: b1, node },
+                    scalar_type: u8_ty,
+                }),
+                work: vec![],
+                effect,
+                ownership: vec![],
+            }
+        };
+
+        let func = LegalizedScalarFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan: calling_conventions::evaluate_call_plan(
+                calling_conventions::CallingPolicy::native_for_target(
+                    target::NativeTarget::macos_arm64(),
+                ),
+                &calling_conventions::CallSignature {
+                    parameters: vec![],
+                    result: None,
+                },
+            )
+            .unwrap(),
+            parameters: vec![],
+            entry_block: b1,
+            structural: None,
+            blocks: vec![LegalizedScalarBlock {
+                id: b1,
+                parameters: vec![],
+                structural_parameters: Default::default(),
+                instructions: vec![
+                    LegalizedScalarInstruction {
+                        operation: OperationId::new(1).unwrap(),
+                        kind: Kind::ByteSequenceSubslice {
+                            result: StructuralOperationResult {
+                                place: sub_place,
+                                structural_type: slice_ty,
+                                multiplicity: StructuralMultiplicity::Unrestricted,
+                                qualifications: Vec::new(),
+                                projected_qualifications: Vec::new(),
+                                additional_input_qualifications: Vec::new(),
+                                qualification_establishments: Vec::new(),
+                                claims: Vec::new(),
+                            },
+                            source: StructuralArgument {
+                                place: root_place,
+                                path: vec![],
+                                access: StructuralAccess::SharedBorrow,
+                            },
+                            indices: vec![],
+                            start: v_start,
+                            end: v_end,
+                            length: v_len,
+                            obligation: ob,
+                            accepted_fact: fact,
+                        },
+                        result: None,
+                        work: vec![],
+                        effect,
+                        ownership: vec![],
+                    },
+                    mk_const(2, 1, v_zero, 0),
+                    mk_read(3, 2, sub_place, v_zero, v_b0),
+                    mk_const(4, 3, v_fifteen, 15),
+                    mk_read(5, 4, sub_place, v_fifteen, v_b15),
+                    mk_const(6, 5, v_big, 4096),
+                    mk_read(7, 6, sub_place, v_big, v_bbig),
+                    mk_const(8, 7, v_unsliced_idx, 3),
+                    mk_read(9, 8, root_place, v_unsliced_idx, v_bunsliced),
+                ],
+                terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                    edge: EdgeId::new(1).unwrap(),
+                    value: LegalizedScalarReturnValue::Unit,
+                    work: vec![],
+                    effect,
+                    ownership: vec![],
+                }),
+            }],
+        };
+        let caps = ImmediateCapabilities {
+            architecture: target::Architecture::Aarch64,
+            add_i64_immediate: true,
+            subtract_i64_immediate: true,
+            compare_i64_immediate: true,
+        };
+        let required =
+            crate::instruction_selection::selection::value_transport::required_values(&func, &[]);
+        let analyzed =
+            ImmediateConstants::analyze(&func, caps, &[usize::MAX], &[], &required, None);
+
+        // Positive: subslice indices 0 and 15 fold and elide their single-use constants.
+        let zero = analyzed
+            .byte_subslice_index(&func.blocks[0].instructions[2])
+            .unwrap();
+        assert_eq!(zero.immediate, 0);
+        assert!(zero.folded_constant.is_some());
+        assert!(analyzed.is_folded_constant(OperationId::new(2).unwrap()));
+
+        let fifteen = analyzed
+            .byte_subslice_index(&func.blocks[0].instructions[4])
+            .unwrap();
+        assert_eq!(fifteen.immediate, 15);
+        assert!(fifteen.folded_constant.is_some());
+        assert!(analyzed.is_folded_constant(OperationId::new(4).unwrap()));
+
+        // Negative: 4096 exceeds u12, and unsliced root_place is not elided.
+        assert!(
+            analyzed
+                .byte_subslice_index(&func.blocks[0].instructions[6])
+                .is_none()
+        );
+        assert!(!analyzed.is_folded_constant(OperationId::new(6).unwrap()));
+        assert!(!analyzed.is_folded_constant(OperationId::new(8).unwrap()));
     }
 }

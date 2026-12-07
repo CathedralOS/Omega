@@ -375,6 +375,7 @@ pub(crate) fn operation(
     block_start: usize,
     row: &LegalizedScalarInstruction,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    immediate_constants: &crate::instruction_selection::selection::construction::scalar_graph::arithmetic::integer_arithmetic::ImmediateConstants<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<bool, SelectedInstructionError> {
     use crate::instruction_selection::selection::scalar_graph::{normalized_foreign, unit_call};
@@ -396,7 +397,9 @@ pub(crate) fn operation(
         Kind::StructuralByteViewFieldStore { .. } => {
             byte_view_field_store::replace(source, builder, row)?
         }
-        Kind::ByteSequenceWrite { .. } => byte_views::write(source, builder, row)?,
+        Kind::ByteSequenceWrite { .. } => {
+            byte_views::write(source, builder, row, immediate_constants)?
+        }
         Kind::ElementViewWrite { .. } => element_view_write::write(source, builder, row)?,
         Kind::EstablishPrimitiveLocal { .. } | Kind::PrimitiveLocalStore { .. } => {
             primitive_locals::write(source, row, builder)?

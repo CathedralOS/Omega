@@ -17,6 +17,7 @@ pub(crate) fn write(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
+    immediate_constants: &crate::instruction_selection::selection::construction::scalar_graph::arithmetic::integer_arithmetic::ImmediateConstants<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let LegalizedScalarInstructionKind::ByteSequenceWrite {
         ref destination,
@@ -30,7 +31,18 @@ pub(crate) fn write(
     else {
         return Err(invalid());
     };
-    let (_, index_register, _, index_type) = builder.resolve(index).ok_or_else(|| invalid())?;
+    let folded_index =
+        if destination.path.is_empty() && builder.transport.view(destination.place).is_some() {
+            immediate_constants.byte_subslice_index(row)
+        } else {
+            None
+        };
+    let (index_register, index_type) = if let Some(folded) = &folded_index {
+        (None, folded.scalar_type)
+    } else {
+        let (_, register, _, scalar_type) = builder.resolve(index).ok_or_else(|| invalid())?;
+        (Some(register), scalar_type)
+    };
     let (_, value_register, _, value_type) = builder.resolve(value).ok_or_else(|| invalid())?;
     let Some((geometry, terminal_psi::StructuralTypeShape::ByteSequence(_))) =
         crate::instruction_selection::selection::construction::scalar_graph::structural::descriptor_operands::source_geometry(function, destination)
@@ -65,18 +77,29 @@ pub(crate) fn write(
             indices,
         )?
     };
-    let physical_index = if destination.path.is_empty() {
-        backing_index(builder, row, destination.place, index_register)?
+    let (physical_index, zero_offset_folded) = if destination.path.is_empty() {
+        backing_index(
+            builder,
+            row,
+            destination.place,
+            index_register,
+            folded_index.as_ref(),
+        )?
     } else {
-        index_register
+        (index_register.ok_or_else(|| invalid())?, None)
     };
     let address = transport_register(builder, destination.place, 0)?;
-    builder.emit_byte_view_address(
-        pointer,
-        physical_index,
-        address,
-        obligation_provenance(row, &[index, length], &[obligation]),
-    )?;
+    let address_provenance = if let Some((folded_constant, root_length)) = zero_offset_folded {
+        crate::instruction_selection::selection::construction::scalar_graph::arithmetic::integer_arithmetic::merged_operation_provenance(
+            folded_constant,
+            row,
+            vec![index, length, root_length],
+            vec![obligation],
+        )
+    } else {
+        obligation_provenance(row, &[index, length], &[obligation])
+    };
+    builder.emit_byte_view_address(pointer, physical_index, address, address_provenance)?;
     let write_role = SelectedMemoryAccessRole::WriteByteSequence {
         index,
         value,
@@ -116,10 +139,11 @@ pub(crate) fn byte_observation(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
+    immediate_constants: &crate::instruction_selection::selection::construction::scalar_graph::arithmetic::integer_arithmetic::ImmediateConstants<'_>,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     match &row.kind {
         LegalizedScalarInstructionKind::ByteSequenceRead { .. } => {
-            byte_sequence_read(function, builder, row)
+            byte_sequence_read(function, builder, row, immediate_constants)
         }
         LegalizedScalarInstructionKind::ByteSequenceLength {
             source,
@@ -169,6 +193,7 @@ fn byte_sequence_read(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
+    immediate_constants: &crate::instruction_selection::selection::construction::scalar_graph::arithmetic::integer_arithmetic::ImmediateConstants<'_>,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let LegalizedScalarInstructionKind::ByteSequenceRead {
         ref source,
@@ -182,7 +207,17 @@ fn byte_sequence_read(
         return Err(invalid());
     };
     let definition = row.result.ok_or_else(|| invalid())?;
-    let (_, index_register, _, index_type) = builder.resolve(index).ok_or_else(|| invalid())?;
+    let folded_index = if source.path.is_empty() && builder.transport.view(source.place).is_some() {
+        immediate_constants.byte_subslice_index(row)
+    } else {
+        None
+    };
+    let (index_register, index_type) = if let Some(folded) = &folded_index {
+        (None, folded.scalar_type)
+    } else {
+        let (_, register, _, scalar_type) = builder.resolve(index).ok_or_else(|| invalid())?;
+        (Some(register), scalar_type)
+    };
     let Some((geometry, terminal_psi::StructuralTypeShape::ByteSequence(_))) =
         crate::instruction_selection::selection::construction::scalar_graph::structural::descriptor_operands::source_geometry(function, source)
     else {
@@ -215,10 +250,16 @@ fn byte_sequence_read(
             indices,
         )?
     };
-    let physical_index = if source.path.is_empty() {
-        backing_index(builder, row, source.place, index_register)?
+    let (physical_index, zero_offset_folded) = if source.path.is_empty() {
+        backing_index(
+            builder,
+            row,
+            source.place,
+            index_register,
+            folded_index.as_ref(),
+        )?
     } else {
-        index_register
+        (index_register.ok_or_else(|| invalid())?, None)
     };
     let output = builder.register(
         definition.value,
@@ -250,6 +291,16 @@ fn byte_sequence_read(
     } else {
         memory(builder, row, source.place, 0, 1, read_role)?;
     }
+    let read_provenance = if let Some((folded_constant, root_length)) = zero_offset_folded {
+        crate::instruction_selection::selection::construction::scalar_graph::arithmetic::integer_arithmetic::merged_operation_provenance(
+            folded_constant,
+            row,
+            vec![index, length, root_length, definition.value],
+            vec![obligation],
+        )
+    } else {
+        operation_provenance(row, vec![index, length, definition.value])
+    };
     builder.emit(
         SelectedInstructionKind::Load8Indexed,
         builder
@@ -258,7 +309,7 @@ fn byte_sequence_read(
             .load8_indexed
             .ok_or_else(|| invalid())?,
         &[pointer, physical_index, output],
-        operation_provenance(row, vec![index, length, definition.value]),
+        read_provenance,
     )?;
     Ok(output)
 }
@@ -312,14 +363,23 @@ pub(crate) fn unsliced_payload_offset(
     }
 }
 
-fn backing_index(
+fn backing_index<'a>(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
     place: PlaceId,
-    index_register: VirtualRegisterId,
-) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    index_register: Option<VirtualRegisterId>,
+    folded_index: Option<
+        &crate::instruction_selection::selection::construction::scalar_graph::arithmetic::integer_arithmetic::FoldedByteSubsliceIndex<'a>,
+    >,
+) -> Result<
+    (
+        VirtualRegisterId,
+        Option<(Option<&'a LegalizedScalarInstruction>, ValueId)>,
+    ),
+    SelectedInstructionError,
+> {
     let Some(view) = builder.transport.view(place).copied() else {
-        return Ok(index_register);
+        return Ok((index_register.ok_or_else(|| invalid())?, None));
     };
     let (index, length, obligation, accepted_fact) = match row.kind {
         LegalizedScalarInstructionKind::ByteSequenceRead {
@@ -338,6 +398,34 @@ fn backing_index(
         } => (index, length, obligation, accepted_fact),
         _ => return Err(invalid()),
     };
+    if let Some(folded) = folded_index {
+        if folded.immediate == 0 {
+            return Ok((
+                view.byte_offset,
+                Some((folded.folded_constant, view.root_length)),
+            ));
+        }
+        let offset = transport_register(builder, place, 0)?;
+        builder.emit(
+            SelectedInstructionKind::ExactAddI64Immediate {
+                immediate: semantic_vocabulary::IntegerValue::Unsigned(u128::from(
+                    folded.immediate,
+                )),
+                obligation,
+                accepted_fact,
+            },
+            builder.constraints.keys.add_i64_immediate,
+            &[view.byte_offset, offset],
+            crate::instruction_selection::selection::construction::scalar_graph::arithmetic::integer_arithmetic::merged_operation_provenance(
+                folded.folded_constant,
+                row,
+                vec![index, length, view.root_length],
+                vec![obligation],
+            ),
+        )?;
+        return Ok((offset, None));
+    }
+    let index_register = index_register.ok_or_else(|| invalid())?;
     let offset = transport_register(builder, place, 0)?;
     builder.emit(
         SelectedInstructionKind::ExactAddI64 {
@@ -348,7 +436,7 @@ fn backing_index(
         &[view.byte_offset, index_register, offset],
         obligation_provenance(row, &[index, length, view.root_length], &[obligation]),
     )?;
-    Ok(offset)
+    Ok((offset, None))
 }
 
 pub(crate) fn backing_pointer(
@@ -390,6 +478,15 @@ fn byte_sequence_length(
         return Err(invalid());
     }
     if let Some(view) = builder.transport.view(source) {
+        if builder.conversion_alias_plan.can_alias(result.value) {
+            builder.pending_provenance.operations.push(row.operation);
+            builder.pending_provenance.values.push(result.value);
+            builder
+                .pending_provenance
+                .work
+                .extend(row.work.iter().copied());
+            return Ok(view.byte_length);
+        }
         let input = view.byte_length;
         let output = builder.register(result.value, result.definition_site, result.scalar_type)?;
         builder.emit_copy_i64(input, output, operation_provenance(row, vec![result.value]))?;
