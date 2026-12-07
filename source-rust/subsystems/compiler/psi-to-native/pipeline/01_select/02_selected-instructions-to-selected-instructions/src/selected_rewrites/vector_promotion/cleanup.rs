@@ -1449,6 +1449,19 @@ pub(super) fn eliminate_dead_local_stores_cfg(
                 function.blocks[b_idx].terminator,
                 SelectedTerminator::Jump { .. }
             );
+        let has_transfer_host = !can_transfer_to_term
+            && function.blocks[b_idx].instructions.iter().any(|inst| {
+                is_provenance_transfer_host(inst)
+                    && !matches!(
+                        inst.kind,
+                        SelectedInstructionKind::Store64 {
+                            slot: FrameStorageSlotId::Local(_),
+                            ..
+                        }
+                    )
+                    && !pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes)
+            });
+        let can_transfer_work = can_transfer_to_term || has_transfer_host;
         let insts = &mut function.blocks[b_idx].instructions;
         let mut live = live_out[b_idx].clone();
         let mut removed = vec![false; insts.len()];
@@ -1478,7 +1491,7 @@ pub(super) fn eliminate_dead_local_stores_cfg(
                 if off + width <= sz {
                     let slice = &mut live[base + off..base + off + width];
                     let prov_ok = is_pure_provenance(&inst.provenance)
-                        || (can_transfer_to_term
+                        || (can_transfer_work
                             && inst.provenance.obligations.is_empty()
                             && (inst.provenance.edges.is_empty() || can_transfer_edges_to_term));
                     if !slice.iter().any(|&b| b)
@@ -1508,9 +1521,19 @@ pub(super) fn eliminate_dead_local_stores_cfg(
             }
             *insts = keep;
             if !transferred_provs.is_empty() {
-                let tp = term_prov_mut(&mut function.blocks[b_idx].terminator);
-                for p in transferred_provs {
-                    merge_provenance_into(tp, p);
+                if can_transfer_to_term {
+                    let tp = term_prov_mut(&mut function.blocks[b_idx].terminator);
+                    for p in transferred_provs {
+                        merge_provenance_into(tp, p);
+                    }
+                } else if let Some(host) = insts
+                    .iter_mut()
+                    .rev()
+                    .find(|inst| is_provenance_transfer_host(inst))
+                {
+                    for p in transferred_provs {
+                        merge_provenance_into(&mut host.provenance, p);
+                    }
                 }
             }
         }
@@ -1915,6 +1938,44 @@ pub(super) fn dce_and_copy_prop(
             let can_transfer_edges_to_term = can_transfer_to_term
                 && matches!(block.origin, SelectedBlockOrigin::EdgeTransfer { .. })
                 && matches!(block.terminator, SelectedTerminator::Jump { .. });
+            // A surviving ordinary (`Control::None`, non-call) instruction in the
+            // same block can absorb both work and edge provenance from eliminated
+            // dead instructions (`CopyI64`, `FrameAddress`, scalar ops, local loads),
+            // matching Stage 15 `Control::None` attribution.
+            let has_transfer_host = block.instructions.iter().any(|inst| {
+                if !is_provenance_transfer_host(inst) {
+                    return false;
+                }
+                let protected = protected_origin_insts.contains(&inst.id)
+                    || inst
+                        .provenance
+                        .operations
+                        .iter()
+                        .any(|op| protected_foreign_ops.binary_search(op).is_ok());
+                let has_any_def = inst.operands.iter().any(|op| {
+                    matches!(
+                        op.access,
+                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                    )
+                });
+                let has_live_def = inst.operands.iter().any(|op| {
+                    matches!(
+                        op.access,
+                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                    ) && (used.contains(&op.virtual_register)
+                        || multi_def_vregs.contains(&op.virtual_register))
+                });
+                let removable_load = pointer_access(&inst.kind).is_some_and(|(writes, ..)| !writes)
+                    && ((!inst.operands.is_empty()
+                        && frame_slot_ptr.contains_key(&inst.operands[0].virtual_register))
+                        || folded_ext_loads.contains(&inst.id));
+                protected
+                    || !has_any_def
+                    || has_live_def
+                    || (register_op_purity(&inst.kind).is_none() && !removable_load)
+            });
+            let can_transfer_work = can_transfer_to_term || has_transfer_host;
+            let can_transfer_edges = can_transfer_edges_to_term || has_transfer_host;
             let mut transferred_provs: Vec<SelectedInstructionProvenance> = Vec::new();
             let mut keep = Vec::with_capacity(orig_len);
             for inst in std::mem::take(&mut block.instructions) {
@@ -1948,9 +2009,9 @@ pub(super) fn dce_and_copy_prop(
                     Some(true) => {
                         if is_pure_scalar_provenance(&inst.provenance) {
                             Some(false)
-                        } else if can_transfer_to_term
-                            && inst.provenance.edges.is_empty()
+                        } else if can_transfer_work
                             && inst.provenance.obligations.is_empty()
+                            && (inst.provenance.edges.is_empty() || can_transfer_edges)
                         {
                             Some(true)
                         } else {
@@ -1960,9 +2021,9 @@ pub(super) fn dce_and_copy_prop(
                     Some(false) => {
                         if is_pure_provenance(&inst.provenance) {
                             Some(false)
-                        } else if can_transfer_to_term
-                            && inst.provenance.edges.is_empty()
+                        } else if can_transfer_work
                             && inst.provenance.obligations.is_empty()
+                            && (inst.provenance.edges.is_empty() || can_transfer_edges)
                         {
                             Some(true)
                         } else {
@@ -1977,9 +2038,9 @@ pub(super) fn dce_and_copy_prop(
                         {
                             if is_pure_provenance(&inst.provenance) {
                                 Some(false)
-                            } else if can_transfer_to_term
+                            } else if can_transfer_work
                                 && inst.provenance.obligations.is_empty()
-                                && (inst.provenance.edges.is_empty() || can_transfer_edges_to_term)
+                                && (inst.provenance.edges.is_empty() || can_transfer_edges)
                             {
                                 Some(true)
                             } else {
@@ -1998,9 +2059,36 @@ pub(super) fn dce_and_copy_prop(
             }
             block.instructions = keep;
             if !transferred_provs.is_empty() {
-                let tp = term_prov_mut(&mut block.terminator);
+                let mut to_term = Vec::new();
+                let mut to_host = Vec::new();
                 for p in transferred_provs {
-                    merge_provenance_into(tp, p);
+                    let term_ok = if p.edges.is_empty() {
+                        can_transfer_to_term
+                    } else {
+                        can_transfer_edges_to_term
+                    };
+                    if term_ok {
+                        to_term.push(p);
+                    } else {
+                        to_host.push(p);
+                    }
+                }
+                if !to_term.is_empty() {
+                    let tp = term_prov_mut(&mut block.terminator);
+                    for p in to_term {
+                        merge_provenance_into(tp, p);
+                    }
+                }
+                if !to_host.is_empty()
+                    && let Some(host) = block
+                        .instructions
+                        .iter_mut()
+                        .rev()
+                        .find(|inst| is_provenance_transfer_host(inst))
+                {
+                    for p in to_host {
+                        merge_provenance_into(&mut host.provenance, p);
+                    }
                 }
             }
             if block.instructions.len() != orig_len {
@@ -2129,6 +2217,14 @@ pub(super) fn is_pure_provenance(p: &SelectedInstructionProvenance) -> bool {
 
 pub(super) fn is_pure_scalar_provenance(p: &SelectedInstructionProvenance) -> bool {
     p.work.is_empty() && p.edges.is_empty()
+}
+
+fn is_provenance_transfer_host(inst: &SelectedInstruction) -> bool {
+    !is_call_like_inst(&inst.kind)
+        && !matches!(
+            inst.kind,
+            SelectedInstructionKind::NormalizedForeignCall { .. }
+        )
 }
 
 pub(super) fn integer_value_to_u64(v: IntegerValue) -> Option<u64> {

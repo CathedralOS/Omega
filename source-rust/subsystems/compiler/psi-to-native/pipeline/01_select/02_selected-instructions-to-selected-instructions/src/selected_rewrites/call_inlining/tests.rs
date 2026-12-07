@@ -3109,3 +3109,235 @@ fn inlines_tail_call_preserving_cyclic_callee_tail_call_and_refuses_body_call_to
         NativeCallTarget::Machine(mid_machine)
     );
 }
+
+#[test]
+fn merges_consecutive_inlined_operation_continuation_chains() {
+    use operation_evidence::provenance::WorkSettlement;
+    use selected_instructions::SelectedInstructionProvenanceData;
+    use semantic_vocabulary::{BlockId, EdgeId, MachineId, OperationId};
+
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let jump_key = keys.jump;
+    let ret_key = keys.return_unit;
+    let src_block = BlockId::new(1).unwrap();
+    let op1 = OperationId::new(10).unwrap();
+    let op2 = OperationId::new(20).unwrap();
+    let ret_edge = EdgeId::new(1).unwrap();
+
+    let op_jump = |id: u32, op: OperationId, target: u32| SelectedTerminator::Jump {
+        instruction: SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind: SelectedInstructionKind::Jump,
+            constraint: jump_key,
+            operands: vec![],
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance: SelectedInstructionProvenance::from_data(
+                SelectedInstructionProvenanceData {
+                    operations: vec![op],
+                    ..Default::default()
+                },
+            ),
+        },
+        successor: SelectedSuccessor {
+            block: SelectedBlockId(target),
+            role: SelectedSuccessorRole::OperationContinuation { operation: op },
+            source_target: src_block,
+            psi_edge: None,
+            structural_case: None,
+            bindings: vec![],
+            structural_bindings: vec![],
+            work: vec![],
+        },
+    };
+
+    // Simulate two consecutive inlined SIMD helpers in one source block:
+    // B0 (Source) --op1--> B1 (Operation op1) --op1--> B2 (Operation op1) --op2--> B3 (Operation op2) --op2--> B4 (Return)
+    let mut func = SelectedFunction {
+        contracts: Arc::new(selected_instructions::SelectedFunctionContracts {
+            structural_block_parameters: Vec::new(),
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: target_vocabulary::TerminalPsiProvenance {
+                operations: vec![op1, op2],
+                edges: vec![ret_edge],
+            },
+            structural: None,
+            local_storage_slots: vec![],
+            outgoing_arguments: vec![],
+            calls: vec![],
+            normalized_foreign_calls: vec![],
+            memory_accesses: vec![],
+            boundary_settlements: vec![],
+            virtual_registers: vec![],
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: vec![
+            SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(src_block),
+                instructions: vec![],
+                terminator: op_jump(0, op1, 1),
+            },
+            SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Operation {
+                    source: src_block,
+                    operation: op1,
+                },
+                instructions: vec![],
+                terminator: op_jump(1, op1, 2),
+            },
+            SelectedBlock {
+                id: SelectedBlockId(2),
+                origin: SelectedBlockOrigin::Operation {
+                    source: src_block,
+                    operation: op1,
+                },
+                instructions: vec![],
+                terminator: op_jump(2, op2, 3),
+            },
+            SelectedBlock {
+                id: SelectedBlockId(3),
+                origin: SelectedBlockOrigin::Operation {
+                    source: src_block,
+                    operation: op2,
+                },
+                instructions: vec![],
+                terminator: op_jump(3, op2, 4),
+            },
+            SelectedBlock {
+                id: SelectedBlockId(4),
+                origin: SelectedBlockOrigin::Operation {
+                    source: src_block,
+                    operation: op2,
+                },
+                instructions: vec![],
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(4),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: ret_key,
+                        operands: vec![],
+                        implicit_uses: vec![],
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: ret_edge,
+                },
+            },
+        ]
+        .into(),
+    };
+
+    super::merge_single_predecessor_blocks(&mut func);
+
+    assert_eq!(
+        func.blocks.len(),
+        1,
+        "consecutive single-predecessor OperationContinuation jumps must collapse into one block"
+    );
+    let SelectedTerminator::Return { instruction, .. } = &func.blocks[0].terminator else {
+        panic!("expected merged block to terminate in Return");
+    };
+    assert!(instruction.provenance.operations.contains(&op1));
+    assert!(instruction.provenance.operations.contains(&op2));
+    assert!(instruction.provenance.work.is_empty());
+
+    // Negative check: a Jump carrying work cannot be merged into an OperationContinuation
+    // terminator because Stage 15 attribution requires OperationContinuation jumps to have
+    // empty work/edges.
+    let mut work_guarded = SelectedFunction {
+        contracts: Arc::clone(&func.contracts),
+        entry_block: SelectedBlockId(0),
+        blocks: vec![
+            SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(src_block),
+                instructions: vec![],
+                terminator: SelectedTerminator::Jump {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(0),
+                        kind: SelectedInstructionKind::Jump,
+                        constraint: jump_key,
+                        operands: vec![],
+                        implicit_uses: vec![],
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::from_data(
+                            SelectedInstructionProvenanceData {
+                                operations: vec![op1],
+                                work: vec![WorkSettlement {
+                                    site: PsiProvenance::Operation(op1),
+                                    units: 1,
+                                }],
+                                ..Default::default()
+                            },
+                        ),
+                    },
+                    successor: SelectedSuccessor {
+                        block: SelectedBlockId(1),
+                        role: SelectedSuccessorRole::Semantic,
+                        source_target: src_block,
+                        psi_edge: Some(ret_edge),
+                        structural_case: None,
+                        bindings: vec![],
+                        structural_bindings: vec![],
+                        work: vec![],
+                    },
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Operation {
+                    source: src_block,
+                    operation: op2,
+                },
+                instructions: vec![],
+                terminator: op_jump(1, op2, 2),
+            },
+            SelectedBlock {
+                id: SelectedBlockId(2),
+                origin: SelectedBlockOrigin::Operation {
+                    source: src_block,
+                    operation: op2,
+                },
+                instructions: vec![],
+                terminator: SelectedTerminator::Jump {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(2),
+                        kind: SelectedInstructionKind::Jump,
+                        constraint: jump_key,
+                        operands: vec![],
+                        implicit_uses: vec![],
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    successor: SelectedSuccessor {
+                        block: SelectedBlockId(2),
+                        role: SelectedSuccessorRole::Semantic,
+                        source_target: src_block,
+                        psi_edge: Some(ret_edge),
+                        structural_case: None,
+                        bindings: vec![],
+                        structural_bindings: vec![],
+                        work: vec![],
+                    },
+                },
+            },
+        ]
+        .into(),
+    };
+    super::merge_single_predecessor_blocks(&mut work_guarded);
+    assert_eq!(
+        work_guarded.blocks.len(),
+        3,
+        "work-bearing Jump must not merge onto an OperationContinuation terminator"
+    );
+}

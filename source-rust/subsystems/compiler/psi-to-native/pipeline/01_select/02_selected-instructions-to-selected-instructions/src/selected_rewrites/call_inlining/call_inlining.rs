@@ -2942,7 +2942,7 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
                                     SelectedSuccessorRole::OperationContinuation { .. }
                                 ))
                         });
-                    let b2_term_is_semantic = matches!(
+                    let b2_term_is_jump_or_branch = matches!(
                         b2.terminator,
                         SelectedTerminator::Jump { .. }
                             | SelectedTerminator::ConditionalBranch { .. }
@@ -2951,11 +2951,33 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
                             | SelectedTerminator::ConditionalBranchI64LessThan { .. }
                             | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
                             | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
-                            | SelectedTerminator::Return { .. }
-                            | SelectedTerminator::TailCall { .. }
-                    ) && !has_any_continuation;
+                    );
+                    let b2_term_is_semantic = (b2_term_is_jump_or_branch
+                        || matches!(
+                            b2.terminator,
+                            SelectedTerminator::Return { .. } | SelectedTerminator::TailCall { .. }
+                        ))
+                        && !has_any_continuation;
+                    // `OperationContinuation` terminators may absorb extra `operations`/`values`
+                    // from a merged jump while keeping `work`, `edges`, and `obligations` empty
+                    // (matching Stage 15 `implementation_successor` attribution).
+                    let b2_term_accepts_op_only = b2_term_is_jump_or_branch
+                        && terminator_successors(&b2.terminator).iter().all(|next| {
+                            matches!(
+                                next.role,
+                                SelectedSuccessorRole::Semantic
+                                    | SelectedSuccessorRole::OperationContinuation { .. }
+                            )
+                        });
+                    let has_work_or_edge_payload = !jump_inst.provenance.work.is_empty()
+                        || !jump_inst.provenance.edges.is_empty()
+                        || !jump_inst.provenance.obligations.is_empty()
+                        || !successor.work.is_empty();
                     let has_payload_to_transfer =
                         !jump_inst.provenance.is_empty() || !successor.work.is_empty();
+                    let payload_ok = !has_payload_to_transfer
+                        || b2_term_is_semantic
+                        || (!has_work_or_edge_payload && b2_term_accepts_op_only);
                     if b2.id == function.entry_block
                         || pred_counts[b2_idx] != 1
                         || !source_ok
@@ -2970,7 +2992,7 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
                                 | SelectedTerminator::OperationInvokeNoNormal { .. }
                         )
                         || has_nonsemantic_continuation
-                        || (has_payload_to_transfer && !b2_term_is_semantic)
+                        || !payload_ok
                     {
                         break;
                     }
