@@ -1,10 +1,12 @@
 ; Direct macOS ARM64 Mach-O assembler for the Gamma compiler.
 ; x19 owns 256 word registers on the Mach-O stack; x20 owns a 128-GiB private
 ; anonymous mapping reserved with BSD mmap. Scratch host registers never hold
-; language values across instructions. Native calls save x30 on the 8 MiB
-; Mach-O stack and use uniform 4-byte B targets (+-128 MiB reach). Emitted
-; Mach-O images carry zero imports and need no Alpha seed, host compiler, or
-; linker (only ad-hoc codesign before execution on Apple Silicon).
+; language values across instructions. Branch and call fields emit uniform
+; 4-byte BL instructions (+-128 MiB reach); non-leaf helpers and user frames
+; spill x30 onto the 8 MiB Mach-O stack (x28 distinguishes tail calls so tail
+; recursion stays O(1) stack). Emitted Mach-O images carry zero imports and
+; need no Alpha seed, host compiler, or linker (only ad-hoc codesign on Apple
+; Silicon).
 
 ; Each register slot is a single unsigned-offset load or store off x19.
 (def n_load_a ((s Int) (reg Int)) Int
@@ -50,6 +52,11 @@
           (c Int (n_movk_opt b 4072669193 w2)))
       (n_movk_opt c 4074766345 w3))))
 
+; Uniform 4-byte BL sites set x30; helpers that branch or call spill x30 on
+; the 8 MiB stack, and x28 flags tail calls so h62 reuses the caller's slot.
+(def n_push_lr ((s Int)) Int (i_field s 4 4162785278)) ; str x30, [sp, #-16]!
+(def n_pop_lr ((s Int)) Int (i_field s 4 4165011454)) ; ldr x30, [sp], #16
+
 ; Share checked bodies of frequent operations across call sites. Helpers use
 ; native return addresses without entering a Gamma frame. Register 11 carries
 ; a frame byte offset or tail-call argument word count.
@@ -66,13 +73,13 @@
 (def e_store_local ((s Int) (slot Int)) Int
   (i_call (n_load_u32_a s (* slot 16)) 58))
 (def e_branch_if_zero ((s Int) (label Int)) Int
-  (i_address (i_field (i_call s 59) 4 3036676169) label)) ; call 59; cbnz x9, +8; b label
+  (i_address (i_field (i_call s 59) 4 3036676169) label)) ; bl 59; cbnz x9, +8; bl label
 (def e_call_direct ((s Int) (id Int)) Int
   (e_push (i_call (i_call s 60) id)))
 (def e_call_tail ((s Int) (id Int) (argc Int) (parameters Int)) Int
   (i_jmp (i_call (n_load_u32_b (n_load_u32_a s (* parameters 16)) argc) 61) id))
 (def e_enter_frame ((s Int) (parameters Int) (locals Int)) Int
-  (i_call (n_load_u32_b (n_load_u32_a s (* parameters 16)) (* locals 16)) 62))
+  (i_call (n_load_u32_b (n_load_u32_a (i_field s 4 2854093819) (* parameters 16)) (* locals 16)) 62))
 (def e_return ((s Int) (parameters Int)) Int
   (i_jmp (n_load_u32_a s (* parameters 16)) 63))
 
@@ -93,25 +100,25 @@
 
 (def n_forward_cell ((s Int) (top Int) (cell Int) (source_end Int) (forward_tag Int)) Int
   (let ((object Int 183) (tag_address Int 184) (from Int 185) (dest Int 186) (tag Int 188)
-        (entry Int (s_mark s 44))
+        (entry Int (n_push_lr (s_mark s 44)))
         (tag_slot Int (e_add (i_mov entry from cell) from 8))
         (pair_only Int (i_jz (i_load tag_slot tag from) tag 45))
         (loaded Int (i_load pair_only object cell))
         (from_region Int (i_jlt loaded object source_end 46))
-        (unchanged Int (i_ret (s_mark from_region 45)))
+        (unchanged Int (i_ret (n_pop_lr (s_mark from_region 45))))
         (object_tag Int (e_add (i_mov (s_mark unchanged 46) tag_address object) tag_address 8))
         (forwarded Int (i_jeq (i_load object_tag tag tag_address) tag forward_tag 47))
         (save_dest Int (i_mov (n_promotion_room forwarded top) dest top))
         (copied Int (n_copy_pair_words (i_mov save_dest from object) 4 from top))
         (record Int (i_store (i_store copied object dest) tag_address forward_tag))
         (address Int (i_load (s_mark record 47) dest object)))
-    (i_ret (i_store address cell dest))))
+    (i_ret (n_pop_lr (i_store address cell dest)))))
 
 ; Evacuate reachable pairs into the region starting at top. Each stack or
 ; copied child cell is visited once. Label 44 forwards shared references.
 (def n_trace_pairs ((s Int) (top Int) (cell Int)) Int
   (let ((first_copy Int 189)
-        (start Int (i_mov (s_mark s 64) first_copy top))
+        (start Int (i_mov (n_push_lr (s_mark s 64)) first_copy top))
         (stack Int (i_imm start cell (e_value_stack_base)))
         (stack_done Int (i_jeq (s_mark stack 51) cell 246 52))
         (stack_cell Int (i_call stack_done 44))
@@ -120,7 +127,7 @@
         (children_done Int (i_jeq (s_mark children 53) cell top 54))
         (child_cell Int (i_call children_done 44))
         (next Int (i_jmp (e_add child_cell cell 16) 53)))
-    (i_ret (s_mark next 54))))
+    (i_ret (n_pop_lr (s_mark next 54)))))
 
 (def n_old_middle () Int
   (+ (n_young_end) (* 32 (/ (- (e_pair_heap_end) (n_young_end)) 64))))
@@ -134,18 +141,19 @@
   (let ((next_scan Int 179) (limit Int 188)
         (old_base Int (n_young_end)) (growth Int (* 8 (n_young_size)))
         (mid Int (n_old_middle))
-        (floor Int (i_imm (s_mark s 65) limit (+ old_base growth)))
+        (floor Int (i_imm (n_push_lr (s_mark s 65)) limit (+ old_base growth)))
         (small Int (i_jlt floor top limit 67))
         (recent Int (i_jlt small top next_scan 67))
-        (room Int (i_jlt (i_imm recent limit mid) top limit 66))
-        (skip Int (i_ret (s_mark room 67)))
-        (old_end Int (i_mov (s_mark skip 66) source_end top))
+        (room Int (i_jlt (i_imm recent limit mid) top limit 70))
+        (skip Int (i_ret (n_pop_lr (s_mark room 67))))
+        (compact_call Int (i_jmp (i_call (s_mark skip 70) 66) 67))
+        (old_end Int (i_mov (n_push_lr (s_mark compact_call 66)) source_end top))
         (first_pass Int (i_call (i_imm old_end top mid) 64))
         (copy_end Int (i_mov first_pass source_end top))
         (second_pass Int (i_call (i_imm copy_end top old_base) 64))
         (live Int (e_add (i_mov second_pass next_scan top) next_scan (- 0 old_base)))
         (threshold Int (e_add (i_add live next_scan top) next_scan growth)))
-    (i_ret threshold)))
+    (i_ret (n_pop_lr threshold))))
 
 (def n_minor_collection ((s Int)) Int (i_call (i_call s 64) 65))
 
@@ -170,11 +178,11 @@
 ; applies the ordinary tag, arithmetic, input and output checks.
 (def n_primitive_helpers ((s Int) (kind Int)) Int
   (if (eq kind 20) s
-    (let ((entry Int (s_mark s (+ 20 kind)))
+    (let ((entry Int (n_push_lr (s_mark s (+ 20 kind))))
           (space Int (if (eq kind 14)
             (s_mark (i_jeq (i_imm entry 190 (n_young_end)) 248 190 48) 55) entry))
           (body Int (e_primitive_body space kind)))
-      (n_primitive_helpers (i_ret body) (+ kind 1)))))
+      (n_primitive_helpers (i_ret (n_pop_lr body)) (+ kind 1)))))
 
 (def n_slot_helper ((s Int) (store Int)) Int
   (let address Int (i_add (i_mov (s_mark s (+ 40 store)) 10 247) 10 11)
@@ -183,46 +191,45 @@
 ; Labels 56..63 share literal push, local slot access, boolean branch test,
 ; call-depth check, tail-call frame transfer, function entry, and return.
 (def n_frame_helpers ((s Int)) Int
-  (let ((h56 Int (i_jmp (i_imm (n_store (s_mark s 56) 0) 1 0) 14))
-        (h57 Int (i_jmp (e_slot_at (n_store
-          (i_field (n_load_b (s_mark h56 57) 247) 4 2332623177) 10) 0) 14)) ; add x9, x10, x9
-        (h58 Int (i_jmp (e_pop (n_store (s_mark h57 58) 11) 0) 41))
-        (h59 Int (i_ret (n_load_a (i_jnz (e_pop (s_mark h58 59) 0) 1 1) 0)))
+  (let ((h56 Int (i_ret (n_pop_lr (i_call (i_imm (n_store (n_push_lr (s_mark s 56)) 0) 1 0) 14))))
+        (h57 Int (i_ret (n_pop_lr (i_call (e_slot_at (n_store
+          (i_field (n_load_b (n_push_lr (s_mark h56 57)) 247) 4 2332623177) 10) 0) 14)))) ; add x9, x10, x9
+        (h58 Int (i_ret (n_pop_lr (i_call (e_pop (n_store (n_push_lr (s_mark h57 58)) 11) 0) 41))))
+        (h59 Int (i_ret (n_pop_lr (n_load_a (i_jnz (e_pop (n_push_lr (s_mark h58 59)) 0) 1 1) 0))))
         (h60 Int (i_ret (e_bound (e_add (s_mark h59 60) 243 1) 243 131072 2)))
-        (t0 Int (n_store_b (n_store (s_mark h60 61) 11) 13))
+        (t0 Int (n_store_b (n_store (n_push_lr (s_mark h60 61)) 11) 13))
         (t1 Int (i_mov (i_call t0 40) 14 0))
         (t2 Int (i_mov (i_mov t1 8 246) 11 13))
         (t3 Int (i_add (i_mul (i_imm t2 12 -16) 11 12) 8 11))
         (t4 Int (i_add (i_mov (i_mov t3 9 247) 11 13) 11 13))
-        (h61 Int (i_ret (i_mov (i_mov (i_call t4 42) 246 9) 247 14)))
-        (p0 Int (n_store_b (n_store (s_mark h61 62) 11) 14))
+        (t5 Int (i_field (i_mov (i_mov (i_call t4 42) 246 9) 247 14) 4 3531604028)) ; movz x28, #1
+        (h61 Int (i_ret (n_pop_lr t5)))
+        (p_head Int (n_push_lr (i_field (i_field (i_field (s_mark h61 62) 4 3036676188) 4 4162785275) 4 3531603996)))
+        (p0 Int (n_store_b (n_store p_head 11) 14))
         (p1 Int (i_sub (i_mov (i_imm (i_mov p0 0 247) 1 0) 247 246) 247 11))
-        (h62 Int (i_ret (e_bound (i_add (e_push p1) 246 14) 246 134217728 2)))
+        (h62 Int (i_ret (n_pop_lr (e_bound (i_add (e_push p1) 246 14) 246 134217728 2))))
         (r0 Int (i_mov (i_mov (e_pop (n_store (s_mark h62 63) 11) 0) 6 0) 7 1))
         (r1 Int (i_mov (i_mov (i_call r0 40) 246 247) 247 0)))
-    (i_ret (e_add (i_mov (i_mov r1 0 6) 1 7) 243 -1))))
+    (i_ret (n_pop_lr (e_add (i_mov (i_mov r1 0 6) 1 7) 243 -1)))))
 
 (def i_stack_runtime ((s Int)) Int
   (let ((primitives Int (n_primitive_helpers (e_stack_helpers s) 7))
         (slots Int (n_slot_helper (n_slot_helper primitives 0) 1))
-        (loop Int (s_mark slots 42))
+        (entry Int (n_push_lr (s_mark slots 42)))
+        (loop Int (s_mark entry 71))
         (copy Int (e_move_arg_word (i_jz loop 11 43)))
         (next Int (e_add copy 11 -1)))
-    (n_frame_helpers (n_pair_helpers (i_ret (s_mark (i_jmp next 42) 43))))))
+    (n_frame_helpers (n_pair_helpers (i_ret (n_pop_lr (s_mark (i_jmp next 71) 43)))))))
 
-; ARM64 unconditional B encodes a signed 26-bit instruction displacement from
-; its own address (+-128 MiB reach, covering the full 128 MiB image limit).
+; ARM64 BL encodes a signed 26-bit instruction displacement from its own
+; address (+-128 MiB reach, covering the full 128 MiB image limit).
 (def i_target_width () Int 4)
 (def i_target_value ((size Int) (following Int) (suffix Int)) Int
   (let disp Int (/ (+ (- following suffix) 4) 4)
-    (+ 335544320 (if (lt disp 0) (+ disp 67108864) disp)))) ; 0x14000000 | imm26
+    (+ 2483027968 (if (lt disp 0) (+ disp 67108864) disp)))) ; 0x94000000 | imm26
 
 (def i_jmp ((s Int) (label Int)) Int (i_address s label))
-(def i_call ((s Int) (label Int)) Int
-  (let ((a Int (i_field s 4 4162785278)) ; str x30, [sp, #-16]!
-        (b Int (i_field a 4 268435550)) ; adr x30, .+8
-        (c Int (i_address b label))) ; b label
-    (i_field c 4 4165011454))) ; ldr x30, [sp], #16
+(def i_call ((s Int) (label Int)) Int (i_address s label))
 (def i_ret ((s Int)) Int (i_field s 4 3596551104)) ; ret
 
 ; Seal stdin directly into [x20+268435456] with bulk BSD read(0, buf, remaining).
@@ -249,8 +256,9 @@
         (r17 Int (i_field r16 4 2332033717)) ; add x21, x21, x0
         (r18 Int (i_field r17 4 3944153791)) ; cmp x21, x23
         (r19 Int (i_field r18 4 1426062923)) ; b.lt -56 (read_loop)
-        (r20 Int (i_address r19 4))) ; b label 4 (input overflow)
-    (i_field r20 4 4177782389))) ; str x21, [x19, #1992] (reg 249)
+        (r20 Int (i_address r19 4)) ; bl label 4 (input overflow)
+        (r21 Int (i_field r20 4 4177782389))) ; str x21, [x19, #1992] (reg 249)
+    (i_field r21 4 3531603996))) ; movz x28, #0 (clear tail-call flag)
 
 ; Flush [x20+536870912..+reg250] directly with bulk BSD write(1, buf, remaining).
 ; Retries EINTR (4); zero or error write (C=1) exits 3.
