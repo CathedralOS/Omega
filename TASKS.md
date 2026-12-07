@@ -21,4 +21,4 @@ Use the [sample loop](AGENTS.md#the-sample-loop) for a repair. Find Rust owners 
   - Prove byte-observation clauses over actual views (`ascii_only(@self[..])` in [text_greeting](samples/programs/basics/text_greeting), [status_report](samples/programs/systems/status_report), and UTF-8 branch/literal views), with invalid counterparts.
   - Preserve input paths containing spaces in [cli_live.omg](source/application/cli_live.omg) by reading [indexed process arguments](source/library/system/arguments.omg) instead of splitting a reconstructed command line.
 
-- **PACKAGES-UPDATE-TIMEOUT.** Fix why `packages update` exceeds the 1,800-second timeout on [pump_network_operating_point](samples/programs/scientific/pump_network_operating_point) and [vapor_liquid_flash](samples/programs/scientific/vapor_liquid_flash), then pass both full Linux x86-64 gates against their frozen cases.
+- **PACKAGES-UPDATE-TIMEOUT.** Fix why `packages update` exceeds the 1,800-second timeout on [pump_network_operating_point](samples/programs/scientific/pump_network_operating_point), then pass its full Linux x86-64 gate against its frozen cases.
