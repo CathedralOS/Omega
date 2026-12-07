@@ -828,3 +828,44 @@ machine main() -> u64 {
         }
     }
 }
+
+#[test]
+fn value_index_argument_rejects_qualified_scalar_slot() {
+    let positive = r#"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+data Index<Limit: u32> [copy] requires value < Limit {
+    value: u32;
+}
+machine make(limit: u32) -> u32 requires limit > 0u32 {
+    let idx: Index<limit> = Index { value: 0u32 };
+    idx.value
+}
+machine main() -> u32 {
+    make(4u32)
+}
+"#;
+    assert_eq!(verdict(positive), "accepted");
+
+    let qualified_slot = r#"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+data Index<Limit: u32> [copy] requires value < Limit {
+    value: u32;
+}
+machine make(limit: u32 in |numeric_policy|::Wrapping) -> u32 {
+    let idx: Index<limit> = Index { value: 0u32 };
+    idx.value
+}
+machine main() -> u32 {
+    make(4u32 as + |numeric_policy|::Wrapping)
+}
+"#;
+    let rejected = judge_build(&build(qualified_slot));
+    assert!(
+        matches!(
+            rejected,
+            Ok(RouteVerdict::Rejected { ref violations, .. })
+                if violations.iter().any(|v| v.statement.contains("value index argument"))
+        ),
+        "Wrapping-qualified u32 slot as value-index argument must reject as a Violation: {rejected:?}"
+    );
+}
