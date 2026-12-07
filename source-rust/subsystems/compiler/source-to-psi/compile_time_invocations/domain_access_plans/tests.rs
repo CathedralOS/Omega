@@ -554,7 +554,7 @@ fn park_requires_the_source_revision_of_its_nominal_reply() {
             .unwrap();
     let digest = source_provenance::toolchain_owned_identity_digest(
         "core",
-        vec!["generator.omg".into()],
+        vec!["concurrency".into(), "generator.omg".into()],
         &generator,
     )
     .unwrap();

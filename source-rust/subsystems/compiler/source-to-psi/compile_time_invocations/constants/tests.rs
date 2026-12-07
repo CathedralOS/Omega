@@ -1946,7 +1946,7 @@ fn typed_source_with_code_layout(text: &str) -> TypedTrees {
     let mut sources = crate::source_inputs::SourceMap::default();
     let core_source = sources
         .add_checked_instance(
-            "core/code_layout.omg".into(),
+            "core/hardware/code_layout.omg".into(),
             code_layout_text.as_str(),
             "core".into(),
             None,
