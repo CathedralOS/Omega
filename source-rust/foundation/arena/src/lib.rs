@@ -60,6 +60,9 @@ pub use arena::{
 pub use index_map::{BuildIndexHasher, HandleKeyMap, IndexHasher};
 pub use paged::{OwnedInterner, OwnedTextInterner, PagedArenaFrontier, PagedArenaSet};
 
+mod handle_set;
+pub use handle_set::{HandleSet, HandleSetIntoIter};
+
 mod id_table;
 pub use id_table::{IdSet, IdTable, IdTableBuildError, NonDenseIdentities, NumericId};
 

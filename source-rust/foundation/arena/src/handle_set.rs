@@ -1,0 +1,504 @@
+//! Insertion-ordered set of typed arena handles.
+//!
+//! Sets of up to 16 handles stay in a fixed inline array on the stack with no
+//! heap allocation. Larger sets spill to a contiguous vector paired with a
+//! power-of-two open-addressed index table (`buckets: Vec<u32>`, `0` = empty,
+//! `entry - 1` = position in `items`) whose size scales with the number of
+//! inserted handles rather than the highest arena slot index. This preserves
+//! exact `(arena_index, generation)` equality and deterministic insertion order
+//! while retaining spilled capacity across `clear()`.
+
+use crate::Handle;
+use std::fmt;
+
+const INLINE_LIMIT: usize = 16;
+
+#[inline]
+const fn hash_handle<T>(handle: Handle<T>) -> usize {
+    let key = (handle.arena_index() as u64) | ((handle.generation() as u64) << 32);
+    let mixed = key.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    (mixed ^ (mixed >> 32)) as usize
+}
+
+enum Storage<T> {
+    Inline {
+        items: [Handle<T>; INLINE_LIMIT],
+        len: u8,
+    },
+    Spilled {
+        items: Vec<Handle<T>>,
+        /// Power-of-two open-addressed table storing `item_index + 1`, or `0` for empty.
+        buckets: Vec<u32>,
+    },
+}
+
+pub struct HandleSet<T> {
+    storage: Storage<T>,
+}
+
+impl<T> Default for HandleSet<T> {
+    #[inline]
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T> Clone for HandleSet<T> {
+    fn clone(&self) -> Self {
+        Self {
+            storage: match &self.storage {
+                Storage::Inline { items, len } => Storage::Inline {
+                    items: *items,
+                    len: *len,
+                },
+                Storage::Spilled { items, buckets } => Storage::Spilled {
+                    items: items.clone(),
+                    buckets: buckets.clone(),
+                },
+            },
+        }
+    }
+}
+
+impl<T> fmt::Debug for HandleSet<T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_set().entries(self.iter()).finish()
+    }
+}
+
+impl<T> PartialEq for HandleSet<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.len() == other.len() && self.as_slice().iter().all(|handle| other.contains(handle))
+    }
+}
+
+impl<T> Eq for HandleSet<T> {}
+
+impl<T> HandleSet<T> {
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            storage: Storage::Inline {
+                items: [Handle::invalid(); INLINE_LIMIT],
+                len: 0,
+            },
+        }
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[Handle<T>] {
+        match &self.storage {
+            Storage::Inline { items, len } => &items[..*len as usize],
+            Storage::Spilled { items, .. } => items.as_slice(),
+        }
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    #[inline]
+    pub fn contains(&self, handle: &Handle<T>) -> bool {
+        match &self.storage {
+            Storage::Inline { items, len } => items[..*len as usize].contains(handle),
+            Storage::Spilled { items, buckets } => {
+                let mask = buckets.len() - 1;
+                let mut slot = hash_handle(*handle) & mask;
+                loop {
+                    let entry = buckets[slot];
+                    if entry == 0 {
+                        return false;
+                    }
+                    if items[(entry - 1) as usize] == *handle {
+                        return true;
+                    }
+                    slot = (slot + 1) & mask;
+                }
+            }
+        }
+    }
+
+    #[inline]
+    pub fn insert(&mut self, handle: Handle<T>) -> bool {
+        match &mut self.storage {
+            Storage::Inline { items, len } => {
+                let count = *len as usize;
+                if items[..count].contains(&handle) {
+                    return false;
+                }
+                if count < INLINE_LIMIT {
+                    items[count] = handle;
+                    *len = (count + 1) as u8;
+                    return true;
+                }
+                self.spill(handle);
+                true
+            }
+            Storage::Spilled { items, buckets } => Self::insert_spilled(items, buckets, handle),
+        }
+    }
+
+    #[inline]
+    pub fn clear(&mut self) {
+        match &mut self.storage {
+            Storage::Inline { len, .. } => *len = 0,
+            Storage::Spilled { items, buckets } => {
+                items.clear();
+                buckets.fill(0);
+            }
+        }
+    }
+
+    pub fn retain(&mut self, mut predicate: impl FnMut(&Handle<T>) -> bool) {
+        match &mut self.storage {
+            Storage::Inline { items, len } => {
+                let count = *len as usize;
+                let mut kept = 0usize;
+                for position in 0..count {
+                    let handle = items[position];
+                    if predicate(&handle) {
+                        items[kept] = handle;
+                        kept += 1;
+                    }
+                }
+                *len = kept as u8;
+            }
+            Storage::Spilled { items, buckets } => {
+                items.retain(predicate);
+                buckets.fill(0);
+                let mask = buckets.len() - 1;
+                for (position, &handle) in items.iter().enumerate() {
+                    let mut slot = hash_handle(handle) & mask;
+                    while buckets[slot] != 0 {
+                        slot = (slot + 1) & mask;
+                    }
+                    buckets[slot] = (position + 1) as u32;
+                }
+            }
+        }
+    }
+
+    #[inline]
+    pub fn iter(&self) -> std::slice::Iter<'_, Handle<T>> {
+        self.as_slice().iter()
+    }
+
+    #[inline]
+    pub fn difference<'a>(&'a self, other: &'a Self) -> impl Iterator<Item = &'a Handle<T>> {
+        self.iter().filter(move |handle| !other.contains(handle))
+    }
+
+    #[cold]
+    fn spill(&mut self, incoming: Handle<T>) {
+        let Storage::Inline { items: inline, len } = self.storage else {
+            unreachable!("spill is only called from inline storage");
+        };
+        let count = len as usize;
+        let bucket_count = ((count + 1) * 2).next_power_of_two();
+        let mut items = Vec::with_capacity(count + 1);
+        let mut buckets = vec![0u32; bucket_count];
+        let mask = bucket_count - 1;
+        for handle in inline[..count].iter().copied() {
+            items.push(handle);
+            let mut slot = hash_handle(handle) & mask;
+            while buckets[slot] != 0 {
+                slot = (slot + 1) & mask;
+            }
+            buckets[slot] = items.len() as u32;
+        }
+        items.push(incoming);
+        let mut slot = hash_handle(incoming) & mask;
+        while buckets[slot] != 0 {
+            slot = (slot + 1) & mask;
+        }
+        buckets[slot] = items.len() as u32;
+        self.storage = Storage::Spilled { items, buckets };
+    }
+
+    #[inline]
+    fn insert_spilled(
+        items: &mut Vec<Handle<T>>,
+        buckets: &mut Vec<u32>,
+        handle: Handle<T>,
+    ) -> bool {
+        if (items.len() + 1) * 2 > buckets.len() {
+            Self::grow_buckets(items, buckets);
+        }
+        let mask = buckets.len() - 1;
+        let mut slot = hash_handle(handle) & mask;
+        loop {
+            let entry = buckets[slot];
+            if entry == 0 {
+                items.push(handle);
+                buckets[slot] = items.len() as u32;
+                return true;
+            }
+            if items[(entry - 1) as usize] == handle {
+                return false;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    #[cold]
+    fn grow_buckets(items: &[Handle<T>], buckets: &mut Vec<u32>) {
+        let new_len = (buckets.len() * 2).max(64);
+        buckets.clear();
+        buckets.resize(new_len, 0);
+        let mask = new_len - 1;
+        for (position, &handle) in items.iter().enumerate() {
+            let mut slot = hash_handle(handle) & mask;
+            while buckets[slot] != 0 {
+                slot = (slot + 1) & mask;
+            }
+            buckets[slot] = (position + 1) as u32;
+        }
+    }
+}
+
+pub enum HandleSetIntoIter<T> {
+    Inline {
+        items: [Handle<T>; INLINE_LIMIT],
+        front: u8,
+        back: u8,
+    },
+    Spilled(std::vec::IntoIter<Handle<T>>),
+}
+
+impl<T> Iterator for HandleSetIntoIter<T> {
+    type Item = Handle<T>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Inline { items, front, back } => {
+                if *front < *back {
+                    let handle = items[*front as usize];
+                    *front += 1;
+                    Some(handle)
+                } else {
+                    None
+                }
+            }
+            Self::Spilled(iter) => iter.next(),
+        }
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = self.len();
+        (remaining, Some(remaining))
+    }
+}
+
+impl<T> DoubleEndedIterator for HandleSetIntoIter<T> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Inline { items, front, back } => {
+                if *front < *back {
+                    *back -= 1;
+                    Some(items[*back as usize])
+                } else {
+                    None
+                }
+            }
+            Self::Spilled(iter) => iter.next_back(),
+        }
+    }
+}
+
+impl<T> ExactSizeIterator for HandleSetIntoIter<T> {
+    #[inline]
+    fn len(&self) -> usize {
+        match self {
+            Self::Inline { front, back, .. } => (*back - *front) as usize,
+            Self::Spilled(iter) => iter.len(),
+        }
+    }
+}
+
+impl<T> Extend<Handle<T>> for HandleSet<T> {
+    fn extend<I: IntoIterator<Item = Handle<T>>>(&mut self, iter: I) {
+        for handle in iter {
+            self.insert(handle);
+        }
+    }
+}
+
+impl<T> FromIterator<Handle<T>> for HandleSet<T> {
+    fn from_iter<I: IntoIterator<Item = Handle<T>>>(iter: I) -> Self {
+        let mut set = Self::new();
+        set.extend(iter);
+        set
+    }
+}
+
+impl<T> IntoIterator for HandleSet<T> {
+    type Item = Handle<T>;
+    type IntoIter = HandleSetIntoIter<T>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        match self.storage {
+            Storage::Inline { items, len } => HandleSetIntoIter::Inline {
+                items,
+                front: 0,
+                back: len,
+            },
+            Storage::Spilled { items, .. } => HandleSetIntoIter::Spilled(items.into_iter()),
+        }
+    }
+}
+
+impl<'a, T> IntoIterator for &'a HandleSet<T> {
+    type Item = &'a Handle<T>;
+    type IntoIter = std::slice::Iter<'a, Handle<T>>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<T> record_storage::Record for HandleSet<T>
+where
+    Handle<T>: record_storage::Record,
+{
+    fn write(
+        &self,
+        writer: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        let mut handles: Vec<Handle<T>> = self.iter().copied().collect();
+        handles.sort_unstable_by_key(|handle| (handle.arena_index(), handle.generation()));
+        handles.write(writer)
+    }
+
+    fn read<Context>(
+        reader: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        let handles = Vec::<Handle<T>>::read(reader)?;
+        Ok(handles.into_iter().collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Marker;
+
+    #[test]
+    fn inline_and_spilled_sets_preserve_exact_handles_and_reuse_capacity() {
+        let mut set = HandleSet::<Marker>::new();
+        let invalid = Handle::invalid();
+        let malformed = Handle::from_parts(0, 1);
+        let stale = Handle::from_parts(5, 2);
+        let high = Handle::from_parts((1 << 24) + 7, 1);
+
+        assert!(set.insert(invalid));
+        assert!(!set.insert(invalid));
+        assert!(set.insert(malformed));
+        assert!(set.insert(stale));
+        assert!(set.insert(high));
+        assert!(matches!(set.storage, Storage::Inline { len: 4, .. }));
+
+        for index in 1..=32u32 {
+            assert!(set.insert(Handle::from_arena_index(index)));
+            assert!(!set.insert(Handle::from_arena_index(index)));
+        }
+        let Storage::Spilled { items, buckets } = &set.storage else {
+            panic!("expected spilled storage after 36 unique handles");
+        };
+        assert_eq!(buckets.len(), 128);
+        assert_eq!(items.len(), 36);
+
+        assert!(set.contains(&invalid));
+        assert!(set.contains(&malformed));
+        assert!(set.contains(&stale));
+        assert!(set.contains(&Handle::from_arena_index(5)));
+        assert!(set.contains(&high));
+        assert!(!set.contains(&Handle::from_parts(5, 3)));
+        assert_eq!(set.len(), 36);
+
+        let reversed: HandleSet<Marker> = set.iter().copied().rev().collect();
+        assert_eq!(set, reversed);
+
+        let mut other = HandleSet::<Marker>::new();
+        other.insert(invalid);
+        other.insert(Handle::from_arena_index(5));
+        let diff: HandleSet<Marker> = set.difference(&other).copied().collect();
+        assert_eq!(diff.len(), 34);
+        assert!(!diff.contains(&invalid));
+        assert!(diff.contains(&malformed));
+        assert!(diff.contains(&stale));
+
+        let mut retained = set.clone();
+        retained.retain(|handle| handle.arena_index() <= 5);
+        assert!(retained.contains(&invalid));
+        assert!(retained.contains(&malformed));
+        assert!(retained.contains(&stale));
+        assert!(retained.contains(&Handle::from_arena_index(5)));
+        assert!(!retained.contains(&high));
+        assert!(!retained.contains(&Handle::from_arena_index(6)));
+        assert_eq!(retained.len(), 8);
+
+        let (items_capacity, buckets_capacity) = match &set.storage {
+            Storage::Spilled { items, buckets } => (items.capacity(), buckets.capacity()),
+            Storage::Inline { .. } => unreachable!(),
+        };
+        set.clear();
+        assert!(set.is_empty());
+        let Storage::Spilled { items, buckets } = &set.storage else {
+            panic!("expected clear to retain spilled storage");
+        };
+        assert_eq!(items.capacity(), items_capacity);
+        assert_eq!(buckets.capacity(), buckets_capacity);
+        assert!(!set.contains(&invalid));
+        assert!(!set.contains(&stale));
+        assert!(!set.contains(&high));
+        assert!(set.insert(Handle::from_arena_index(5)));
+        assert_eq!(set.len(), 1);
+    }
+
+    #[test]
+    fn high_arena_indices_spill_without_slot_table_explosion() {
+        let mut set = HandleSet::<Marker>::new();
+        for offset in 0..20u32 {
+            assert!(set.insert(Handle::from_arena_index(500_000 + offset)));
+        }
+        assert_eq!(set.len(), 20);
+        let Storage::Spilled { buckets, .. } = &set.storage else {
+            panic!("expected spilled storage");
+        };
+        assert_eq!(buckets.len(), 64);
+        let collected: Vec<_> = set.into_iter().collect();
+        assert_eq!(collected.len(), 20);
+        assert_eq!(collected[0], Handle::from_arena_index(500_000));
+        assert_eq!(collected[19], Handle::from_arena_index(500_019));
+    }
+
+    #[test]
+    fn retain_and_into_iter_work_on_inline_storage() {
+        let mut set = HandleSet::<Marker>::new();
+        for index in 1..=6u32 {
+            set.insert(Handle::from_arena_index(index));
+        }
+        set.retain(|handle| handle.arena_index() % 2 == 0);
+        let values: Vec<_> = set.into_iter().rev().collect();
+        assert_eq!(
+            values,
+            vec![
+                Handle::from_arena_index(6),
+                Handle::from_arena_index(4),
+                Handle::from_arena_index(2),
+            ]
+        );
+    }
+}

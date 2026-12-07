@@ -1354,13 +1354,16 @@ struct StaticArgumentClosure<'a> {
 }
 impl Extend<symbols::SymbolHandle> for StaticArgumentClosure<'_> {
     fn extend<T: IntoIterator<Item = symbols::SymbolHandle>>(&mut self, symbols: T) {
+        if self.open {
+            return;
+        }
         for symbol in symbols {
             if !symbol.is_valid() {
                 continue;
             }
             if !self.program.symbols.symbols().nodes().is_valid(symbol) {
                 self.open = true;
-                continue;
+                return;
             }
             let matches = |(_, (formal, _)): &(
                 usize,
@@ -1389,13 +1392,16 @@ impl Extend<symbols::SymbolHandle> for StaticArgumentClosure<'_> {
                     ),
                     None => (&[][..], &[][..]),
                 };
-                self.open |= !index_argument_is_in_scope(
+                if !index_argument_is_in_scope(
                     self.program,
                     *actual,
                     substitutions,
                     starts,
                     self.rigid_parameters,
-                );
+                ) {
+                    self.open = true;
+                    return;
+                }
             } else if matches!(
                 self.program.symbols.get(symbol).kind,
                 symbols::SymbolKind::TypeParameter
@@ -1404,12 +1410,14 @@ impl Extend<symbols::SymbolHandle> for StaticArgumentClosure<'_> {
                     | symbols::SymbolKind::PropositionParameter
                     | symbols::SymbolKind::Parameter
                     | symbols::SymbolKind::Local
-            ) {
-                self.open |= !self.rigid_parameters.contains(&symbol)
-                    || !matches!(
-                        self.program.symbols.get(symbol).kind,
-                        symbols::SymbolKind::TypeParameter | symbols::SymbolKind::MachineParameter
-                    );
+            ) && (!self.rigid_parameters.contains(&symbol)
+                || !matches!(
+                    self.program.symbols.get(symbol).kind,
+                    symbols::SymbolKind::TypeParameter | symbols::SymbolKind::MachineParameter
+                ))
+            {
+                self.open = true;
+                return;
             }
         }
     }
@@ -1419,6 +1427,9 @@ impl crate::source_state::references::TypedReferences for StaticArgumentClosure<
         &mut self,
         reference: crate::source_state::types::TypeReferenceHandle,
     ) -> bool {
+        if self.open {
+            return false;
+        }
         if !self.program.contains_type_reference(reference) {
             self.open = true;
             return false;
@@ -1429,6 +1440,9 @@ impl crate::source_state::references::TypedReferences for StaticArgumentClosure<
         &mut self,
         expression: crate::source_state::expression::ExpressionHandle,
     ) -> bool {
+        if self.open {
+            return false;
+        }
         if !self
             .program
             .expression_table
