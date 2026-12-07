@@ -1556,6 +1556,8 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         21 -> emit_mod(ir, plan, pc, inst, out),      // OP_MOD_TRAP
         22 -> emit_bin(ir, plan, pc, inst, 5, out),   // OP_BIT_AND
         23 -> emit_bin(ir, plan, pc, inst, 6, out),   // OP_BIT_OR
+        28 -> emit_bin(ir, plan, pc, inst, 5, out),   // OP_LOG_AND
+        29 -> emit_bin(ir, plan, pc, inst, 6, out),   // OP_LOG_OR
         41 -> emit_bin(ir, plan, pc, inst, 7, out),   // OP_BIT_XOR
         26 -> emit_bin(ir, plan, pc, inst, 8, out),   // OP_SHL
         27 -> emit_bin(ir, plan, pc, inst, 9, out),   // OP_SHR
