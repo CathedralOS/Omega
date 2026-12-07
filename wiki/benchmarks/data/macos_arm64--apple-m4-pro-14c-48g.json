@@ -3,14 +3,14 @@
   "machine_id": "apple-m4-pro-14c-48g",
   "host": "Apple M4 Pro \u00b7 14 CPUs \u00b7 48 GiB",
   "os": "macOS 27.0.1 (arm64)",
-  "revision": "898d794f1d2",
+  "revision": "26be61870c9",
   "date": "2026-12-07",
-  "omega_sha256": "fd9330ecf357cce59901e394ea05c7f386135b5e4e4a64aa59614821dec5d0f9",
+  "omega_sha256": "72ae239e11c2933a9ead67fef53846fb4a2522c979b4771b7457a2a872c16d26",
   "profiles": [
     {
       "id": "omega-in-rust",
       "name": "\u03a9 in Rust",
-      "build_wall_s": 62.0,
+      "build_wall_s": 61.0,
       "compile": {
         "passed": 13,
         "total": 13,
@@ -18,28 +18,28 @@
           {
             "name": "floor",
             "status": "PASS",
-            "wall_ms": 708.2,
-            "cpu_ms": 1184.6,
-            "rss_mib": 341.8,
+            "wall_ms": 697.9,
+            "cpu_ms": 1176.9,
+            "rss_mib": 355.7,
             "bin_kib": 32.3,
             "psi_stages": {
               "psi00_lex": 1.4,
-              "psi01_parse": 18.5,
-              "psi02_resolve": 93.7,
-              "psi03_type": 98.5,
-              "psi04_prepare": 231.1,
-              "psi05_lower": 42.4,
-              "psi06_check": 78.7,
+              "psi01_parse": 18.8,
+              "psi02_resolve": 95.5,
+              "psi03_type": 99.0,
+              "psi04_prepare": 236.2,
+              "psi05_lower": 42.8,
+              "psi06_check": 80.0,
               "psi07_publish": 0.0
             },
             "native_stages": {
               "nat00_admit": 0.0,
-              "nat01_bind": 22.4,
+              "nat01_bind": 23.0,
               "nat02_lower": 0.4,
               "nat04_legalize": 0.4,
               "nat05_select": 0.8,
               "nat06_optimize": 0.0,
-              "nat07_allocate": 1.1,
+              "nat07_allocate": 1.0,
               "nat08_regalloc": 0.0,
               "nat09_prepare": 0.0,
               "nat11_encode": 0.0,
@@ -50,60 +50,60 @@
             },
             "stage_metrics": {
               "psi00_lex": {
-                "ms": 1.43,
+                "ms": 1.45,
                 "in_units": 479529,
                 "in_kind": "bytes",
                 "out_units": 141285,
                 "out_kind": "tokens",
-                "rate": 336039943.9
+                "rate": 330709655.2
               },
               "psi01_parse": {
-                "ms": 18.52,
+                "ms": 18.78,
                 "in_units": 141285,
                 "in_kind": "tokens",
                 "out_units": 33483,
                 "out_kind": "syntax_nodes",
-                "rate": 7627955.9
+                "rate": 7521961.3
               },
               "psi02_resolve": {
-                "ms": 93.7,
+                "ms": 95.5,
                 "in_units": 51377,
                 "in_kind": "syntax_nodes",
                 "out_units": 9444,
                 "out_kind": "symbols",
-                "rate": 548325.5
+                "rate": 537967.8
               },
               "psi03_type": {
-                "ms": 98.48,
+                "ms": 99.02,
                 "in_units": 9444,
                 "in_kind": "symbols",
                 "out_units": 51499,
                 "out_kind": "typed_nodes",
-                "rate": 95895.7
+                "rate": 95372.7
               },
               "psi04_prepare": {
-                "ms": 231.05,
+                "ms": 236.17,
                 "in_units": 51499,
                 "in_kind": "typed_nodes",
                 "out_units": 1651,
                 "out_kind": "prepared_bodies",
-                "rate": 222892.1
+                "rate": 218059.0
               },
               "psi05_lower": {
-                "ms": 42.38,
+                "ms": 42.83,
                 "in_units": 1651,
                 "in_kind": "prepared_bodies",
                 "out_units": 460,
                 "out_kind": "lowered_instructions",
-                "rate": 38960.7
+                "rate": 38544.1
               },
               "psi06_check": {
-                "ms": 78.67,
+                "ms": 79.97,
                 "in_units": 460,
                 "in_kind": "lowered_instructions",
                 "out_units": 460,
                 "out_kind": "checked_instructions",
-                "rate": 5847.6
+                "rate": 5751.8
               },
               "psi07_publish": {
                 "ms": 0.01,
@@ -111,7 +111,7 @@
                 "in_kind": "lowered_instructions",
                 "out_units": 148460,
                 "out_kind": "psi_bytes",
-                "rate": 74000000.0
+                "rate": 49333333.3
               },
               "nat00_admit": {
                 "ms": 0.0,
@@ -122,31 +122,31 @@
                 "rate": null
               },
               "nat01_bind": {
-                "ms": 22.37,
+                "ms": 22.96,
                 "in_units": 148460,
                 "in_kind": "psi_bytes",
                 "out_units": 444,
                 "out_kind": "psi_ops",
-                "rate": 6637160.2
+                "rate": 6466591.2
               },
               "nat02_lower": {
-                "ms": 0.41,
+                "ms": 0.4,
                 "in_units": 444,
                 "in_kind": "psi_ops",
                 "out_units": 1,
                 "out_kind": "abstract_ops",
-                "rate": 1077669.9
+                "rate": 1112782.0
               },
               "nat04_legalize": {
-                "ms": 0.36,
+                "ms": 0.37,
                 "in_units": 1,
                 "in_kind": "abstract_ops",
                 "out_units": 0,
                 "out_kind": "target_ops",
-                "rate": 2801.1
+                "rate": 2732.2
               },
               "nat05_select": {
-                "ms": 0.84,
+                "ms": 0.85,
                 "in_units": 0,
                 "in_kind": "target_ops",
                 "out_units": 1,
@@ -154,20 +154,20 @@
                 "rate": null
               },
               "nat06_optimize": {
-                "ms": 0.04,
+                "ms": 0.03,
                 "in_units": 1,
                 "in_kind": "machine_instructions",
                 "out_units": 1,
                 "out_kind": "machine_instructions",
-                "rate": 27777.8
+                "rate": 29411.8
               },
               "nat07_allocate": {
-                "ms": 1.1,
+                "ms": 1.02,
                 "in_units": 1,
                 "in_kind": "machine_instructions",
                 "out_units": 1,
                 "out_kind": "machine_instructions",
-                "rate": 906.6
+                "rate": 982.3
               },
               "nat11_encode": {
                 "ms": 0.04,
@@ -175,7 +175,7 @@
                 "in_kind": "machine_instructions",
                 "out_units": 1,
                 "out_kind": "machine_instructions",
-                "rate": 25000.0
+                "rate": 26315.8
               },
               "nat12_layout": {
                 "ms": 0.06,
@@ -183,7 +183,7 @@
                 "in_kind": "machine_instructions",
                 "out_units": 4,
                 "out_kind": "emitted_bytes",
-                "rate": 17857.1
+                "rate": 17241.4
               },
               "nat15_link": {
                 "ms": 0.15,
@@ -191,107 +191,107 @@
                 "in_kind": "objects",
                 "out_units": 33056,
                 "out_kind": "emitted_bytes",
-                "rate": 6849.3
+                "rate": 6622.5
               }
             }
           },
           {
             "name": "filesystem",
             "status": "PASS",
-            "wall_ms": 5203.6,
-            "cpu_ms": 13561.3,
-            "rss_mib": 1092.0,
+            "wall_ms": 5198.4,
+            "cpu_ms": 13513.3,
+            "rss_mib": 1114.4,
             "bin_kib": 64.3,
             "psi_stages": {
-              "psi00_lex": 2.4,
-              "psi01_parse": 25.5,
-              "psi02_resolve": 261.0,
-              "psi03_type": 220.5,
-              "psi04_prepare": 1171.6,
-              "psi05_lower": 717.2,
-              "psi06_check": 720.5,
+              "psi00_lex": 2.3,
+              "psi01_parse": 25.7,
+              "psi02_resolve": 254.9,
+              "psi03_type": 211.3,
+              "psi04_prepare": 1179.1,
+              "psi05_lower": 701.3,
+              "psi06_check": 711.0,
               "psi07_publish": 0.0
             },
             "native_stages": {
               "nat00_admit": 0.0,
-              "nat01_bind": 249.9,
-              "nat02_lower": 14.0,
-              "nat04_legalize": 9.0,
-              "nat05_select": 2.7,
-              "nat06_optimize": 0.4,
-              "nat07_allocate": 6.1,
+              "nat01_bind": 250.0,
+              "nat02_lower": 13.9,
+              "nat04_legalize": 8.7,
+              "nat05_select": 2.1,
+              "nat06_optimize": 0.5,
+              "nat07_allocate": 6.3,
               "nat08_regalloc": 0.0,
               "nat09_prepare": 0.0,
-              "nat11_encode": 3.9,
-              "nat12_layout": 2.4,
+              "nat11_encode": 4.4,
+              "nat12_layout": 2.2,
               "nat13_place": 0.0,
               "nat14_objects": 0.0,
-              "nat15_link": 2.3
+              "nat15_link": 2.2
             },
             "stage_metrics": {
               "psi00_lex": {
-                "ms": 2.44,
+                "ms": 2.29,
                 "in_units": 842937,
                 "in_kind": "bytes",
                 "out_units": 216952,
                 "out_kind": "tokens",
-                "rate": 346033251.2
+                "rate": 368738845.1
               },
               "psi01_parse": {
-                "ms": 25.48,
+                "ms": 25.72,
                 "in_units": 216952,
                 "in_kind": "tokens",
                 "out_units": 49706,
                 "out_kind": "syntax_nodes",
-                "rate": 8513597.3
+                "rate": 8435475.7
               },
               "psi02_resolve": {
-                "ms": 261.03,
+                "ms": 254.9,
                 "in_units": 101028,
                 "in_kind": "syntax_nodes",
-                "out_units": 20257,
+                "out_units": 20247,
                 "out_kind": "symbols",
-                "rate": 387038.9
+                "rate": 396340.6
               },
               "psi03_type": {
-                "ms": 220.5,
-                "in_units": 20257,
+                "ms": 211.35,
+                "in_units": 20247,
                 "in_kind": "symbols",
                 "out_units": 113816,
                 "out_kind": "typed_nodes",
-                "rate": 91869.7
+                "rate": 95797.1
               },
               "psi04_prepare": {
-                "ms": 1171.6,
+                "ms": 1179.11,
                 "in_units": 113816,
                 "in_kind": "typed_nodes",
                 "out_units": 3432,
                 "out_kind": "prepared_bodies",
-                "rate": 97145.9
+                "rate": 96527.5
               },
               "psi05_lower": {
-                "ms": 717.18,
+                "ms": 701.3,
                 "in_units": 3432,
                 "in_kind": "prepared_bodies",
                 "out_units": 19666,
                 "out_kind": "lowered_instructions",
-                "rate": 4785.4
+                "rate": 4893.7
               },
               "psi06_check": {
-                "ms": 720.51,
+                "ms": 710.96,
                 "in_units": 19666,
                 "in_kind": "lowered_instructions",
                 "out_units": 19666,
                 "out_kind": "checked_instructions",
-                "rate": 27294.6
+                "rate": 27661.2
               },
               "psi07_publish": {
-                "ms": 0.0,
+                "ms": 0.02,
                 "in_units": 14967,
                 "in_kind": "lowered_instructions",
                 "out_units": 7020639,
                 "out_kind": "psi_bytes",
-                "rate": 3741750000.0
+                "rate": 623625000.0
               },
               "nat00_admit": {
                 "ms": 0.0,
@@ -302,245 +302,245 @@
                 "rate": null
               },
               "nat01_bind": {
-                "ms": 249.9,
+                "ms": 250.02,
                 "in_units": 7020639,
                 "in_kind": "psi_bytes",
                 "out_units": 14967,
                 "out_kind": "psi_ops",
-                "rate": 28093681.1
+                "rate": 28079860.3
               },
               "nat02_lower": {
-                "ms": 14.02,
+                "ms": 13.92,
                 "in_units": 14967,
                 "in_kind": "psi_ops",
                 "out_units": 1211,
                 "out_kind": "abstract_ops",
-                "rate": 1067394.1
+                "rate": 1075215.5
               },
               "nat04_legalize": {
-                "ms": 8.96,
+                "ms": 8.72,
                 "in_units": 1211,
                 "in_kind": "abstract_ops",
                 "out_units": 835,
                 "out_kind": "target_ops",
-                "rate": 135156.2
+                "rate": 138892.1
               },
               "nat05_select": {
-                "ms": 2.73,
+                "ms": 2.08,
                 "in_units": 835,
                 "in_kind": "target_ops",
-                "out_units": 3805,
+                "out_units": 3768,
                 "out_kind": "machine_instructions",
-                "rate": 305413.3
+                "rate": 402215.8
               },
               "nat06_optimize": {
-                "ms": 0.42,
-                "in_units": 3805,
+                "ms": 0.46,
+                "in_units": 3768,
                 "in_kind": "machine_instructions",
-                "out_units": 3805,
+                "out_units": 3768,
                 "out_kind": "machine_instructions",
-                "rate": 8974056.6
+                "rate": 8191304.3
               },
               "nat07_allocate": {
-                "ms": 6.14,
-                "in_units": 3805,
+                "ms": 6.26,
+                "in_units": 3768,
                 "in_kind": "machine_instructions",
-                "out_units": 3988,
+                "out_units": 3951,
                 "out_kind": "machine_instructions",
-                "rate": 619807.8
+                "rate": 602013.1
               },
               "nat11_encode": {
-                "ms": 3.89,
-                "in_units": 3988,
+                "ms": 4.36,
+                "in_units": 3951,
                 "in_kind": "machine_instructions",
-                "out_units": 3988,
+                "out_units": 3951,
                 "out_kind": "machine_instructions",
-                "rate": 1025984.0
+                "rate": 906400.6
               },
               "nat12_layout": {
-                "ms": 2.36,
-                "in_units": 3988,
+                "ms": 2.2,
+                "in_units": 3951,
                 "in_kind": "machine_instructions",
-                "out_units": 19904,
+                "out_units": 19696,
                 "out_kind": "emitted_bytes",
-                "rate": 1691263.8
+                "rate": 1795093.1
               },
               "nat15_link": {
-                "ms": 2.33,
+                "ms": 2.2,
                 "in_units": 1,
                 "in_kind": "objects",
                 "out_units": 65888,
                 "out_kind": "emitted_bytes",
-                "rate": 429.6
+                "rate": 453.9
               }
             }
           },
           {
             "name": "compiler_snapshot",
             "status": "PASS",
-            "wall_ms": 1153.7,
-            "cpu_ms": 5776.1,
-            "rss_mib": 662.6,
+            "wall_ms": 1177.3,
+            "cpu_ms": 6145.4,
+            "rss_mib": 656.3,
             "bin_kib": null,
             "psi_stages": {
               "psi00_lex": 1.6,
               "psi01_parse": 18.9,
-              "psi02_resolve": 154.6,
-              "psi03_type": 157.9,
-              "psi04_prepare": 24.2,
-              "psi05_lower": 115.2,
-              "psi06_check": 443.2,
+              "psi02_resolve": 157.6,
+              "psi03_type": 158.5,
+              "psi04_prepare": 26.2,
+              "psi05_lower": 118.9,
+              "psi06_check": 474.4,
               "psi07_publish": 0.0
             },
             "native_stages": null,
             "stage_metrics": {
               "psi00_lex": {
-                "ms": 1.58,
+                "ms": 1.62,
                 "in_units": 479001,
                 "in_kind": "bytes",
                 "out_units": 141151,
                 "out_kind": "tokens",
-                "rate": 303549429.7
+                "rate": 296411509.9
               },
               "psi01_parse": {
-                "ms": 18.87,
+                "ms": 18.9,
                 "in_units": 141151,
                 "in_kind": "tokens",
                 "out_units": 33463,
                 "out_kind": "syntax_nodes",
-                "rate": 7479783.8
+                "rate": 7466726.6
               },
               "psi02_resolve": {
-                "ms": 154.59,
+                "ms": 157.58,
                 "in_units": 71409,
                 "in_kind": "syntax_nodes",
                 "out_units": 13725,
                 "out_kind": "symbols",
-                "rate": 461937.0
+                "rate": 453157.4
               },
               "psi03_type": {
-                "ms": 157.86,
+                "ms": 158.51,
                 "in_units": 13725,
                 "in_kind": "symbols",
                 "out_units": 77500,
                 "out_kind": "typed_nodes",
-                "rate": 86944.7
+                "rate": 86584.9
               },
               "psi04_prepare": {
-                "ms": 24.25,
+                "ms": 26.21,
                 "in_units": 77500,
                 "in_kind": "typed_nodes",
                 "out_units": 1984,
                 "out_kind": "prepared_bodies",
-                "rate": 3196403.5
+                "rate": 2956999.5
               },
               "psi05_lower": {
-                "ms": 115.19,
+                "ms": 118.92,
                 "in_units": 1984,
                 "in_kind": "prepared_bodies",
                 "out_units": 10814,
                 "out_kind": "lowered_instructions",
-                "rate": 17224.5
+                "rate": 16683.3
               },
               "psi06_check": {
-                "ms": 443.25,
+                "ms": 474.37,
                 "in_units": 10814,
                 "in_kind": "lowered_instructions",
                 "out_units": 10814,
                 "out_kind": "checked_instructions",
-                "rate": 24397.2
+                "rate": 22796.4
               }
             }
           },
           {
             "name": "numerical",
             "status": "PASS",
-            "wall_ms": 3274.8,
-            "cpu_ms": 7284.8,
-            "rss_mib": 818.0,
+            "wall_ms": 3251.0,
+            "cpu_ms": 7226.4,
+            "rss_mib": 806.3,
             "bin_kib": 48.3,
             "psi_stages": {
-              "psi00_lex": 2.2,
-              "psi01_parse": 25.4,
-              "psi02_resolve": 305.2,
-              "psi03_type": 243.6,
-              "psi04_prepare": 285.6,
-              "psi05_lower": 233.6,
-              "psi06_check": 308.4,
+              "psi00_lex": 2.1,
+              "psi01_parse": 25.0,
+              "psi02_resolve": 285.8,
+              "psi03_type": 223.7,
+              "psi04_prepare": 290.6,
+              "psi05_lower": 235.4,
+              "psi06_check": 315.7,
               "psi07_publish": 0.0
             },
             "native_stages": {
               "nat00_admit": 0.0,
-              "nat01_bind": 62.4,
-              "nat02_lower": 2.9,
-              "nat04_legalize": 6.5,
-              "nat05_select": 2.0,
-              "nat06_optimize": 0.5,
-              "nat07_allocate": 4.4,
+              "nat01_bind": 64.2,
+              "nat02_lower": 3.0,
+              "nat04_legalize": 7.4,
+              "nat05_select": 2.2,
+              "nat06_optimize": 0.6,
+              "nat07_allocate": 4.6,
               "nat08_regalloc": 0.0,
               "nat09_prepare": 0.0,
-              "nat11_encode": 3.1,
-              "nat12_layout": 1.8,
+              "nat11_encode": 3.3,
+              "nat12_layout": 2.0,
               "nat13_place": 0.0,
               "nat14_objects": 0.0,
               "nat15_link": 0.7
             },
             "stage_metrics": {
               "psi00_lex": {
-                "ms": 2.23,
+                "ms": 2.06,
                 "in_units": 842937,
                 "in_kind": "bytes",
                 "out_units": 216952,
                 "out_kind": "tokens",
-                "rate": 377998654.7
+                "rate": 409988813.2
               },
               "psi01_parse": {
-                "ms": 25.42,
+                "ms": 25.01,
                 "in_units": 216952,
                 "in_kind": "tokens",
                 "out_units": 49706,
                 "out_kind": "syntax_nodes",
-                "rate": 8536040.3
+                "rate": 8675997.8
               },
               "psi02_resolve": {
-                "ms": 305.24,
+                "ms": 285.81,
                 "in_units": 108506,
                 "in_kind": "syntax_nodes",
-                "out_units": 21870,
+                "out_units": 21860,
                 "out_kind": "symbols",
-                "rate": 355483.5
+                "rate": 379637.2
               },
               "psi03_type": {
-                "ms": 243.56,
-                "in_units": 21870,
+                "ms": 223.69,
+                "in_units": 21860,
                 "in_kind": "symbols",
                 "out_units": 123057,
                 "out_kind": "typed_nodes",
-                "rate": 89792.3
+                "rate": 97722.8
               },
               "psi04_prepare": {
-                "ms": 285.6,
+                "ms": 290.64,
                 "in_units": 123057,
                 "in_kind": "typed_nodes",
                 "out_units": 3831,
                 "out_kind": "prepared_bodies",
-                "rate": 430873.4
+                "rate": 423403.0
               },
               "psi05_lower": {
-                "ms": 233.56,
+                "ms": 235.37,
                 "in_units": 3831,
                 "in_kind": "prepared_bodies",
                 "out_units": 5248,
                 "out_kind": "lowered_instructions",
-                "rate": 16402.8
+                "rate": 16276.7
               },
               "psi06_check": {
-                "ms": 308.37,
+                "ms": 315.69,
                 "in_units": 5248,
                 "in_kind": "lowered_instructions",
                 "out_units": 5248,
                 "out_kind": "checked_instructions",
-                "rate": 17018.6
+                "rate": 16624.2
               },
               "psi07_publish": {
                 "ms": 0.01,
@@ -548,7 +548,7 @@
                 "in_kind": "lowered_instructions",
                 "out_units": 2437500,
                 "out_kind": "psi_bytes",
-                "rate": 915600000.0
+                "rate": 416181818.2
               },
               "nat00_admit": {
                 "ms": 0.0,
@@ -559,176 +559,176 @@
                 "rate": null
               },
               "nat01_bind": {
-                "ms": 62.41,
+                "ms": 64.22,
                 "in_units": 2437500,
                 "in_kind": "psi_bytes",
                 "out_units": 4578,
                 "out_kind": "psi_ops",
-                "rate": 39057492.6
+                "rate": 37956056.6
               },
               "nat02_lower": {
-                "ms": 2.91,
+                "ms": 2.97,
                 "in_units": 4578,
                 "in_kind": "psi_ops",
                 "out_units": 1300,
                 "out_kind": "abstract_ops",
-                "rate": 1571575.7
+                "rate": 1541933.3
               },
               "nat04_legalize": {
-                "ms": 6.46,
+                "ms": 7.37,
                 "in_units": 1300,
                 "in_kind": "abstract_ops",
                 "out_units": 865,
                 "out_kind": "target_ops",
-                "rate": 201394.3
+                "rate": 176319.0
               },
               "nat05_select": {
-                "ms": 2.04,
+                "ms": 2.22,
                 "in_units": 865,
                 "in_kind": "target_ops",
-                "out_units": 2995,
+                "out_units": 2959,
                 "out_kind": "machine_instructions",
-                "rate": 424435.7
+                "rate": 389113.8
               },
               "nat06_optimize": {
-                "ms": 0.51,
-                "in_units": 2995,
+                "ms": 0.6,
+                "in_units": 2959,
                 "in_kind": "machine_instructions",
-                "out_units": 2995,
+                "out_units": 2959,
                 "out_kind": "machine_instructions",
-                "rate": 5826848.2
+                "rate": 4915282.4
               },
               "nat07_allocate": {
-                "ms": 4.41,
-                "in_units": 2995,
+                "ms": 4.56,
+                "in_units": 2959,
                 "in_kind": "machine_instructions",
-                "out_units": 2995,
+                "out_units": 2959,
                 "out_kind": "machine_instructions",
-                "rate": 678676.6
+                "rate": 649045.8
               },
               "nat11_encode": {
-                "ms": 3.13,
-                "in_units": 2995,
+                "ms": 3.28,
+                "in_units": 2959,
                 "in_kind": "machine_instructions",
-                "out_units": 2995,
+                "out_units": 2959,
                 "out_kind": "machine_instructions",
-                "rate": 958093.4
+                "rate": 901584.4
               },
               "nat12_layout": {
-                "ms": 1.79,
-                "in_units": 2995,
+                "ms": 2.0,
+                "in_units": 2959,
                 "in_kind": "machine_instructions",
-                "out_units": 12832,
+                "out_units": 12608,
                 "out_kind": "emitted_bytes",
-                "rate": 1670384.8
+                "rate": 1478022.0
               },
               "nat15_link": {
-                "ms": 0.67,
+                "ms": 0.69,
                 "in_units": 1,
                 "in_kind": "objects",
                 "out_units": 49472,
                 "out_kind": "emitted_bytes",
-                "rate": 1488.1
+                "rate": 1457.7
               }
             }
           },
           {
             "name": "proof_heavy",
             "status": "PASS",
-            "wall_ms": 2421.0,
-            "cpu_ms": 5265.9,
-            "rss_mib": 687.1,
+            "wall_ms": 2397.0,
+            "cpu_ms": 5242.3,
+            "rss_mib": 675.7,
             "bin_kib": 32.3,
             "psi_stages": {
               "psi00_lex": 2.2,
               "psi01_parse": 25.6,
-              "psi02_resolve": 109.2,
-              "psi03_type": 111.4,
-              "psi04_prepare": 233.8,
-              "psi05_lower": 68.4,
-              "psi06_check": 309.0,
+              "psi02_resolve": 109.7,
+              "psi03_type": 111.1,
+              "psi04_prepare": 238.2,
+              "psi05_lower": 69.4,
+              "psi06_check": 249.1,
               "psi07_publish": 0.0
             },
             "native_stages": {
               "nat00_admit": 0.0,
-              "nat01_bind": 23.7,
+              "nat01_bind": 24.0,
               "nat02_lower": 0.8,
-              "nat04_legalize": 2.7,
-              "nat05_select": 1.2,
+              "nat04_legalize": 2.9,
+              "nat05_select": 1.3,
               "nat06_optimize": 0.3,
               "nat07_allocate": 2.1,
               "nat08_regalloc": 0.0,
               "nat09_prepare": 0.0,
-              "nat11_encode": 1.1,
-              "nat12_layout": 0.5,
+              "nat11_encode": 1.0,
+              "nat12_layout": 0.6,
               "nat13_place": 0.0,
               "nat14_objects": 0.0,
               "nat15_link": 0.2
             },
             "stage_metrics": {
               "psi00_lex": {
-                "ms": 2.16,
+                "ms": 2.18,
                 "in_units": 842937,
                 "in_kind": "bytes",
                 "out_units": 216952,
                 "out_kind": "tokens",
-                "rate": 390068024.1
+                "rate": 386313932.2
               },
               "psi01_parse": {
-                "ms": 25.62,
+                "ms": 25.65,
                 "in_units": 216952,
                 "in_kind": "tokens",
                 "out_units": 49706,
                 "out_kind": "syntax_nodes",
-                "rate": 8466419.5
+                "rate": 8457178.5
               },
               "psi02_resolve": {
-                "ms": 109.2,
+                "ms": 109.66,
                 "in_units": 56949,
                 "in_kind": "syntax_nodes",
-                "out_units": 10464,
+                "out_units": 10454,
                 "out_kind": "symbols",
-                "rate": 521496.7
+                "rate": 519309.2
               },
               "psi03_type": {
-                "ms": 111.42,
-                "in_units": 10464,
+                "ms": 111.07,
+                "in_units": 10454,
                 "in_kind": "symbols",
                 "out_units": 58667,
                 "out_kind": "typed_nodes",
-                "rate": 93916.6
+                "rate": 94117.4
               },
               "psi04_prepare": {
-                "ms": 233.81,
+                "ms": 238.19,
                 "in_units": 58667,
                 "in_kind": "typed_nodes",
                 "out_units": 1820,
                 "out_kind": "prepared_bodies",
-                "rate": 250918.5
+                "rate": 246308.5
               },
               "psi05_lower": {
-                "ms": 68.41,
+                "ms": 69.38,
                 "in_units": 1820,
                 "in_kind": "prepared_bodies",
                 "out_units": 1141,
                 "out_kind": "lowered_instructions",
-                "rate": 26606.2
+                "rate": 26231.6
               },
               "psi06_check": {
-                "ms": 309.02,
+                "ms": 249.13,
                 "in_units": 1141,
                 "in_kind": "lowered_instructions",
                 "out_units": 1141,
                 "out_kind": "checked_instructions",
-                "rate": 3692.3
+                "rate": 4579.9
               },
               "psi07_publish": {
-                "ms": 0.0,
+                "ms": 0.01,
                 "in_units": 789,
                 "in_kind": "lowered_instructions",
                 "out_units": 362437,
                 "out_kind": "psi_bytes",
-                "rate": 394500000.0
+                "rate": 87666666.7
               },
               "nat00_admit": {
                 "ms": 0.0,
@@ -739,68 +739,68 @@
                 "rate": null
               },
               "nat01_bind": {
-                "ms": 23.73,
+                "ms": 24.01,
                 "in_units": 362437,
                 "in_kind": "psi_bytes",
                 "out_units": 789,
                 "out_kind": "psi_ops",
-                "rate": 15270793.0
+                "rate": 15094623.3
               },
               "nat02_lower": {
-                "ms": 0.83,
+                "ms": 0.82,
                 "in_units": 789,
                 "in_kind": "psi_ops",
                 "out_units": 337,
                 "out_kind": "abstract_ops",
-                "rate": 952898.6
+                "rate": 961023.1
               },
               "nat04_legalize": {
-                "ms": 2.66,
+                "ms": 2.91,
                 "in_units": 337,
                 "in_kind": "abstract_ops",
                 "out_units": 239,
                 "out_kind": "target_ops",
-                "rate": 126596.5
+                "rate": 115847.4
               },
               "nat05_select": {
-                "ms": 1.23,
+                "ms": 1.33,
                 "in_units": 239,
                 "in_kind": "target_ops",
-                "out_units": 614,
+                "out_units": 608,
                 "out_kind": "machine_instructions",
-                "rate": 194784.0
+                "rate": 179160.4
               },
               "nat06_optimize": {
-                "ms": 0.35,
-                "in_units": 614,
+                "ms": 0.28,
+                "in_units": 608,
                 "in_kind": "machine_instructions",
-                "out_units": 614,
+                "out_units": 608,
                 "out_kind": "machine_instructions",
-                "rate": 1769452.4
+                "rate": 2210909.1
               },
               "nat07_allocate": {
-                "ms": 2.11,
-                "in_units": 614,
+                "ms": 2.13,
+                "in_units": 608,
                 "in_kind": "machine_instructions",
-                "out_units": 614,
+                "out_units": 608,
                 "out_kind": "machine_instructions",
-                "rate": 291548.0
+                "rate": 285714.3
               },
               "nat11_encode": {
-                "ms": 1.1,
-                "in_units": 614,
+                "ms": 1.01,
+                "in_units": 608,
                 "in_kind": "machine_instructions",
-                "out_units": 614,
+                "out_units": 608,
                 "out_kind": "machine_instructions",
-                "rate": 557168.8
+                "rate": 600790.5
               },
               "nat12_layout": {
-                "ms": 0.53,
-                "in_units": 614,
+                "ms": 0.57,
+                "in_units": 608,
                 "in_kind": "machine_instructions",
-                "out_units": 3272,
+                "out_units": 3248,
                 "out_kind": "emitted_bytes",
-                "rate": 1154135.3
+                "rate": 1066666.7
               },
               "nat15_link": {
                 "ms": 0.2,
@@ -808,99 +808,99 @@
                 "in_kind": "objects",
                 "out_units": 33056,
                 "out_kind": "emitted_bytes",
-                "rate": 5000.0
+                "rate": 5128.2
               }
             }
           },
           {
             "name": "generics_heavy",
             "status": "PASS",
-            "wall_ms": 876.4,
-            "cpu_ms": 2287.9,
-            "rss_mib": 435.6,
+            "wall_ms": 854.0,
+            "cpu_ms": 2262.9,
+            "rss_mib": 430.2,
             "bin_kib": 32.3,
             "psi_stages": {
-              "psi00_lex": 1.5,
-              "psi01_parse": 18.6,
-              "psi02_resolve": 97.7,
-              "psi03_type": 100.2,
-              "psi04_prepare": 239.5,
-              "psi05_lower": 58.0,
-              "psi06_check": 209.4,
+              "psi00_lex": 1.4,
+              "psi01_parse": 18.5,
+              "psi02_resolve": 92.4,
+              "psi03_type": 93.7,
+              "psi04_prepare": 238.3,
+              "psi05_lower": 60.3,
+              "psi06_check": 197.9,
               "psi07_publish": 0.0
             },
             "native_stages": {
               "nat00_admit": 0.0,
-              "nat01_bind": 23.2,
+              "nat01_bind": 24.2,
               "nat02_lower": 1.0,
-              "nat04_legalize": 3.7,
-              "nat05_select": 1.8,
+              "nat04_legalize": 3.6,
+              "nat05_select": 1.6,
               "nat06_optimize": 0.3,
-              "nat07_allocate": 4.4,
+              "nat07_allocate": 4.2,
               "nat08_regalloc": 0.0,
               "nat09_prepare": 0.0,
               "nat11_encode": 1.9,
-              "nat12_layout": 0.9,
+              "nat12_layout": 1.1,
               "nat13_place": 0.0,
               "nat14_objects": 0.0,
-              "nat15_link": 0.2
+              "nat15_link": 0.3
             },
             "stage_metrics": {
               "psi00_lex": {
-                "ms": 1.48,
+                "ms": 1.45,
                 "in_units": 479529,
                 "in_kind": "bytes",
                 "out_units": 141285,
                 "out_kind": "tokens",
-                "rate": 325104406.8
+                "rate": 330937888.2
               },
               "psi01_parse": {
-                "ms": 18.64,
+                "ms": 18.49,
                 "in_units": 141285,
                 "in_kind": "tokens",
                 "out_units": 33483,
                 "out_kind": "syntax_nodes",
-                "rate": 7578447.7
+                "rate": 7641984.0
               },
               "psi02_resolve": {
-                "ms": 97.69,
+                "ms": 92.4,
                 "in_units": 52156,
                 "in_kind": "syntax_nodes",
                 "out_units": 9611,
                 "out_kind": "symbols",
-                "rate": 533914.8
+                "rate": 564465.0
               },
               "psi03_type": {
-                "ms": 100.17,
+                "ms": 93.67,
                 "in_units": 9611,
                 "in_kind": "symbols",
                 "out_units": 52692,
                 "out_kind": "typed_nodes",
-                "rate": 95944.0
+                "rate": 102610.4
               },
               "psi04_prepare": {
-                "ms": 239.47,
+                "ms": 238.32,
                 "in_units": 52692,
                 "in_kind": "typed_nodes",
                 "out_units": 1735,
                 "out_kind": "prepared_bodies",
-                "rate": 220034.1
+                "rate": 221099.5
               },
               "psi05_lower": {
-                "ms": 58.05,
+                "ms": 60.28,
                 "in_units": 1735,
                 "in_kind": "prepared_bodies",
                 "out_units": 1355,
                 "out_kind": "lowered_instructions",
-                "rate": 29885.5
+                "rate": 28780.4
               },
               "psi06_check": {
-                "ms": 209.36,
+                "ms": 197.94,
                 "in_units": 1355,
                 "in_kind": "lowered_instructions",
                 "out_units": 1355,
                 "out_kind": "checked_instructions",
-                "rate": 6472.2
+                "rate": 6845.4
               },
               "psi07_publish": {
                 "ms": 0.01,
@@ -908,7 +908,7 @@
                 "in_kind": "lowered_instructions",
                 "out_units": 731010,
                 "out_kind": "psi_bytes",
-                "rate": 158285714.3
+                "rate": 85230769.2
               },
               "nat00_admit": {
                 "ms": 0.0,
@@ -919,52 +919,52 @@
                 "rate": null
               },
               "nat01_bind": {
-                "ms": 23.21,
+                "ms": 24.23,
                 "in_units": 731010,
                 "in_kind": "psi_bytes",
                 "out_units": 1108,
                 "out_kind": "psi_ops",
-                "rate": 31494119.2
+                "rate": 30167134.4
               },
               "nat02_lower": {
-                "ms": 1.0,
+                "ms": 1.03,
                 "in_units": 1108,
                 "in_kind": "psi_ops",
                 "out_units": 616,
                 "out_kind": "abstract_ops",
-                "rate": 1112449.8
+                "rate": 1071566.7
               },
               "nat04_legalize": {
-                "ms": 3.69,
+                "ms": 3.62,
                 "in_units": 616,
                 "in_kind": "abstract_ops",
                 "out_units": 448,
                 "out_kind": "target_ops",
-                "rate": 166711.8
+                "rate": 170071.8
               },
               "nat05_select": {
-                "ms": 1.75,
+                "ms": 1.6,
                 "in_units": 448,
                 "in_kind": "target_ops",
                 "out_units": 1280,
                 "out_kind": "machine_instructions",
-                "rate": 256586.5
+                "rate": 279650.4
               },
               "nat06_optimize": {
-                "ms": 0.28,
+                "ms": 0.33,
                 "in_units": 1280,
                 "in_kind": "machine_instructions",
                 "out_units": 1280,
                 "out_kind": "machine_instructions",
-                "rate": 4654545.5
+                "rate": 3878787.9
               },
               "nat07_allocate": {
-                "ms": 4.36,
+                "ms": 4.19,
                 "in_units": 1280,
                 "in_kind": "machine_instructions",
                 "out_units": 1353,
                 "out_kind": "machine_instructions",
-                "rate": 293915.0
+                "rate": 305197.9
               },
               "nat11_encode": {
                 "ms": 1.88,
@@ -972,126 +972,126 @@
                 "in_kind": "machine_instructions",
                 "out_units": 1353,
                 "out_kind": "machine_instructions",
-                "rate": 719680.9
+                "rate": 718916.0
               },
               "nat12_layout": {
-                "ms": 0.89,
+                "ms": 1.06,
                 "in_units": 1353,
                 "in_kind": "machine_instructions",
                 "out_units": 5580,
                 "out_kind": "emitted_bytes",
-                "rate": 1515117.6
+                "rate": 1277620.4
               },
               "nat15_link": {
-                "ms": 0.24,
+                "ms": 0.25,
                 "in_units": 1,
                 "in_kind": "objects",
                 "out_units": 33056,
                 "out_kind": "emitted_bytes",
-                "rate": 4115.2
+                "rate": 3937.0
               }
             }
           },
           {
             "name": "codegen_heavy",
             "status": "PASS",
-            "wall_ms": 3352.5,
-            "cpu_ms": 7986.0,
-            "rss_mib": 833.5,
+            "wall_ms": 3314.3,
+            "cpu_ms": 8041.0,
+            "rss_mib": 821.5,
             "bin_kib": 48.3,
             "psi_stages": {
-              "psi00_lex": 2.2,
-              "psi01_parse": 25.7,
-              "psi02_resolve": 290.7,
-              "psi03_type": 230.8,
-              "psi04_prepare": 281.9,
-              "psi05_lower": 227.8,
-              "psi06_check": 427.9,
+              "psi00_lex": 2.1,
+              "psi01_parse": 25.3,
+              "psi02_resolve": 276.9,
+              "psi03_type": 218.6,
+              "psi04_prepare": 288.6,
+              "psi05_lower": 230.9,
+              "psi06_check": 432.6,
               "psi07_publish": 0.0
             },
             "native_stages": {
               "nat00_admit": 0.0,
-              "nat01_bind": 46.2,
-              "nat02_lower": 2.4,
+              "nat01_bind": 47.0,
+              "nat02_lower": 2.5,
               "nat04_legalize": 5.7,
-              "nat05_select": 1.9,
+              "nat05_select": 1.7,
               "nat06_optimize": 0.3,
-              "nat07_allocate": 5.1,
+              "nat07_allocate": 5.4,
               "nat08_regalloc": 0.0,
               "nat09_prepare": 0.0,
-              "nat11_encode": 1.7,
+              "nat11_encode": 1.9,
               "nat12_layout": 1.1,
               "nat13_place": 0.0,
               "nat14_objects": 0.0,
-              "nat15_link": 0.5
+              "nat15_link": 0.4
             },
             "stage_metrics": {
               "psi00_lex": {
-                "ms": 2.19,
+                "ms": 2.1,
                 "in_units": 842937,
                 "in_kind": "bytes",
                 "out_units": 216952,
                 "out_kind": "tokens",
-                "rate": 384201002.7
+                "rate": 400635456.3
               },
               "psi01_parse": {
-                "ms": 25.7,
+                "ms": 25.27,
                 "in_units": 216952,
                 "in_kind": "tokens",
                 "out_units": 49706,
                 "out_kind": "syntax_nodes",
-                "rate": 8441712.1
+                "rate": 8584339.0
               },
               "psi02_resolve": {
-                "ms": 290.68,
+                "ms": 276.89,
                 "in_units": 107424,
                 "in_kind": "syntax_nodes",
-                "out_units": 21669,
+                "out_units": 21659,
                 "out_kind": "symbols",
-                "rate": 369561.0
+                "rate": 387960.7
               },
               "psi03_type": {
-                "ms": 230.81,
-                "in_units": 21669,
+                "ms": 218.59,
+                "in_units": 21659,
                 "in_kind": "symbols",
                 "out_units": 122005,
                 "out_kind": "typed_nodes",
-                "rate": 93884.0
+                "rate": 99083.7
               },
               "psi04_prepare": {
-                "ms": 281.9,
+                "ms": 288.63,
                 "in_units": 122005,
                 "in_kind": "typed_nodes",
                 "out_units": 3773,
                 "out_kind": "prepared_bodies",
-                "rate": 432799.9
+                "rate": 422709.7
               },
               "psi05_lower": {
-                "ms": 227.83,
+                "ms": 230.94,
                 "in_units": 3773,
                 "in_kind": "prepared_bodies",
                 "out_units": 5108,
                 "out_kind": "lowered_instructions",
-                "rate": 16560.4
+                "rate": 16337.2
               },
               "psi06_check": {
-                "ms": 427.9,
+                "ms": 432.6,
                 "in_units": 5108,
                 "in_kind": "lowered_instructions",
                 "out_units": 5108,
                 "out_kind": "checked_instructions",
-                "rate": 11937.2
+                "rate": 11807.8
               },
               "psi07_publish": {
-                "ms": 0.0,
+                "ms": 0.01,
                 "in_units": 4446,
                 "in_kind": "lowered_instructions",
                 "out_units": 2276374,
                 "out_kind": "psi_bytes",
-                "rate": 1111500000.0
+                "rate": 404181818.2
               },
               "nat00_admit": {
-                "ms": 0.01,
+                "ms": 0.0,
                 "in_units": null,
                 "in_kind": null,
                 "out_units": null,
@@ -1099,104 +1099,104 @@
                 "rate": null
               },
               "nat01_bind": {
-                "ms": 46.18,
+                "ms": 46.96,
                 "in_units": 2276374,
                 "in_kind": "psi_bytes",
                 "out_units": 4446,
                 "out_kind": "psi_ops",
-                "rate": 49295638.6
+                "rate": 48478873.8
               },
               "nat02_lower": {
-                "ms": 2.44,
+                "ms": 2.5,
                 "in_units": 4446,
                 "in_kind": "psi_ops",
                 "out_units": 1052,
                 "out_kind": "abstract_ops",
-                "rate": 1823625.9
+                "rate": 1776978.4
               },
               "nat04_legalize": {
-                "ms": 5.69,
+                "ms": 5.72,
                 "in_units": 1052,
                 "in_kind": "abstract_ops",
                 "out_units": 664,
                 "out_kind": "target_ops",
-                "rate": 185015.8
+                "rate": 183948.2
               },
               "nat05_select": {
-                "ms": 1.9,
+                "ms": 1.74,
                 "in_units": 664,
                 "in_kind": "target_ops",
-                "out_units": 1658,
+                "out_units": 1472,
                 "out_kind": "machine_instructions",
-                "rate": 348922.8
+                "rate": 382048.3
               },
               "nat06_optimize": {
-                "ms": 0.31,
-                "in_units": 1658,
+                "ms": 0.29,
+                "in_units": 1472,
                 "in_kind": "machine_instructions",
-                "out_units": 1658,
+                "out_units": 1472,
                 "out_kind": "machine_instructions",
-                "rate": 5400651.5
+                "rate": 5128919.9
               },
               "nat07_allocate": {
-                "ms": 5.09,
-                "in_units": 1658,
+                "ms": 5.44,
+                "in_units": 1472,
                 "in_kind": "machine_instructions",
-                "out_units": 1697,
+                "out_units": 1511,
                 "out_kind": "machine_instructions",
-                "rate": 325608.8
+                "rate": 270439.1
               },
               "nat11_encode": {
-                "ms": 1.69,
-                "in_units": 1697,
+                "ms": 1.87,
+                "in_units": 1511,
                 "in_kind": "machine_instructions",
-                "out_units": 1697,
+                "out_units": 1511,
                 "out_kind": "machine_instructions",
-                "rate": 1007121.7
+                "rate": 807158.1
               },
               "nat12_layout": {
-                "ms": 1.14,
-                "in_units": 1697,
+                "ms": 1.1,
+                "in_units": 1511,
                 "in_kind": "machine_instructions",
-                "out_units": 7120,
+                "out_units": 6384,
                 "out_kind": "emitted_bytes",
-                "rate": 1491212.7
+                "rate": 1376138.4
               },
               "nat15_link": {
-                "ms": 0.45,
+                "ms": 0.44,
                 "in_units": 1,
                 "in_kind": "objects",
                 "out_units": 49472,
                 "out_kind": "emitted_bytes",
-                "rate": 2227.2
+                "rate": 2288.3
               }
             }
           },
           {
             "name": "scale_files_1x",
             "status": "PASS",
-            "wall_ms": 757.6,
-            "cpu_ms": 1543.3,
-            "rss_mib": 381.5,
+            "wall_ms": 756.1,
+            "cpu_ms": 1552.5,
+            "rss_mib": 377.0,
             "bin_kib": 32.3,
             "psi_stages": {
-              "psi00_lex": 1.5,
-              "psi01_parse": 18.7,
-              "psi02_resolve": 95.1,
-              "psi03_type": 101.5,
-              "psi04_prepare": 234.1,
-              "psi05_lower": 43.0,
-              "psi06_check": 114.4,
+              "psi00_lex": 1.6,
+              "psi01_parse": 18.8,
+              "psi02_resolve": 91.0,
+              "psi03_type": 91.5,
+              "psi04_prepare": 231.4,
+              "psi05_lower": 42.4,
+              "psi06_check": 114.0,
               "psi07_publish": 0.0
             },
             "native_stages": {
               "nat00_admit": 0.0,
-              "nat01_bind": 22.4,
+              "nat01_bind": 23.6,
               "nat02_lower": 0.7,
-              "nat04_legalize": 2.3,
-              "nat05_select": 1.2,
+              "nat04_legalize": 2.2,
+              "nat05_select": 1.3,
               "nat06_optimize": 0.2,
-              "nat07_allocate": 1.6,
+              "nat07_allocate": 1.5,
               "nat08_regalloc": 0.0,
               "nat09_prepare": 0.0,
               "nat11_encode": 0.7,
@@ -1207,60 +1207,60 @@
             },
             "stage_metrics": {
               "psi00_lex": {
-                "ms": 1.49,
+                "ms": 1.58,
                 "in_units": 479529,
                 "in_kind": "bytes",
                 "out_units": 141285,
                 "out_kind": "tokens",
-                "rate": 321184862.7
+                "rate": 302924194.6
               },
               "psi01_parse": {
-                "ms": 18.69,
+                "ms": 18.79,
                 "in_units": 141285,
                 "in_kind": "tokens",
                 "out_units": 33483,
                 "out_kind": "syntax_nodes",
-                "rate": 7559390.0
+                "rate": 7517558.8
               },
               "psi02_resolve": {
-                "ms": 95.07,
+                "ms": 91.04,
                 "in_units": 52170,
                 "in_kind": "syntax_nodes",
                 "out_units": 9590,
                 "out_kind": "symbols",
-                "rate": 548753.6
+                "rate": 573038.5
               },
               "psi03_type": {
-                "ms": 101.53,
+                "ms": 91.54,
                 "in_units": 9590,
                 "in_kind": "symbols",
                 "out_units": 52531,
                 "out_kind": "typed_nodes",
-                "rate": 94457.6
+                "rate": 104767.5
               },
               "psi04_prepare": {
-                "ms": 234.11,
+                "ms": 231.41,
                 "in_units": 52531,
                 "in_kind": "typed_nodes",
                 "out_units": 1667,
                 "out_kind": "prepared_bodies",
-                "rate": 224383.1
+                "rate": 227002.1
               },
               "psi05_lower": {
-                "ms": 43.02,
+                "ms": 42.38,
                 "in_units": 1667,
                 "in_kind": "prepared_bodies",
                 "out_units": 799,
                 "out_kind": "lowered_instructions",
-                "rate": 38746.7
+                "rate": 39334.6
               },
               "psi06_check": {
-                "ms": 114.43,
+                "ms": 114.04,
                 "in_units": 799,
                 "in_kind": "lowered_instructions",
                 "out_units": 799,
                 "out_kind": "checked_instructions",
-                "rate": 6982.3
+                "rate": 7006.1
               },
               "psi07_publish": {
                 "ms": 0.01,
@@ -1268,7 +1268,7 @@
                 "in_kind": "lowered_instructions",
                 "out_units": 209764,
                 "out_kind": "psi_bytes",
-                "rate": 130500000.0
+                "rate": 78300000.0
               },
               "nat00_admit": {
                 "ms": 0.0,
@@ -1279,287 +1279,107 @@
                 "rate": null
               },
               "nat01_bind": {
-                "ms": 22.4,
+                "ms": 23.64,
                 "in_units": 209764,
                 "in_kind": "psi_bytes",
                 "out_units": 783,
                 "out_kind": "psi_ops",
-                "rate": 9364046.2
+                "rate": 8871389.3
               },
               "nat02_lower": {
-                "ms": 0.73,
+                "ms": 0.7,
                 "in_units": 783,
                 "in_kind": "psi_ops",
                 "out_units": 404,
                 "out_kind": "abstract_ops",
-                "rate": 1068212.8
+                "rate": 1120171.7
               },
               "nat04_legalize": {
-                "ms": 2.31,
+                "ms": 2.2,
                 "in_units": 404,
                 "in_kind": "abstract_ops",
                 "out_units": 339,
                 "out_kind": "target_ops",
-                "rate": 174740.5
+                "rate": 183970.9
               },
               "nat05_select": {
-                "ms": 1.16,
+                "ms": 1.26,
                 "in_units": 339,
                 "in_kind": "target_ops",
-                "out_units": 417,
+                "out_units": 401,
                 "out_kind": "machine_instructions",
-                "rate": 291989.7
+                "rate": 269261.3
               },
               "nat06_optimize": {
-                "ms": 0.22,
-                "in_units": 417,
+                "ms": 0.21,
+                "in_units": 401,
                 "in_kind": "machine_instructions",
-                "out_units": 417,
+                "out_units": 401,
                 "out_kind": "machine_instructions",
-                "rate": 1930555.6
+                "rate": 1927884.6
               },
               "nat07_allocate": {
-                "ms": 1.65,
-                "in_units": 417,
+                "ms": 1.52,
+                "in_units": 401,
                 "in_kind": "machine_instructions",
-                "out_units": 417,
+                "out_units": 401,
                 "out_kind": "machine_instructions",
-                "rate": 252880.5
+                "rate": 264337.5
               },
               "nat11_encode": {
-                "ms": 0.71,
-                "in_units": 417,
+                "ms": 0.69,
+                "in_units": 401,
                 "in_kind": "machine_instructions",
-                "out_units": 417,
+                "out_units": 401,
                 "out_kind": "machine_instructions",
-                "rate": 589816.1
+                "rate": 582848.8
               },
               "nat12_layout": {
-                "ms": 0.37,
-                "in_units": 417,
+                "ms": 0.36,
+                "in_units": 401,
                 "in_kind": "machine_instructions",
-                "out_units": 1628,
+                "out_units": 1564,
                 "out_kind": "emitted_bytes",
-                "rate": 1130081.3
+                "rate": 1113888.9
               },
               "nat15_link": {
-                "ms": 0.18,
+                "ms": 0.17,
                 "in_units": 1,
                 "in_kind": "objects",
                 "out_units": 33056,
                 "out_kind": "emitted_bytes",
-                "rate": 5681.8
+                "rate": 5814.0
               }
             }
           },
           {
             "name": "scale_files_4x",
             "status": "PASS",
-            "wall_ms": 762.0,
-            "cpu_ms": 1554.4,
-            "rss_mib": 381.7,
+            "wall_ms": 751.0,
+            "cpu_ms": 1560.4,
+            "rss_mib": 374.7,
             "bin_kib": 32.3,
             "psi_stages": {
-              "psi00_lex": 1.5,
-              "psi01_parse": 18.9,
-              "psi02_resolve": 98.2,
-              "psi03_type": 103.0,
-              "psi04_prepare": 227.9,
-              "psi05_lower": 42.5,
-              "psi06_check": 105.2,
+              "psi00_lex": 1.4,
+              "psi01_parse": 18.5,
+              "psi02_resolve": 91.2,
+              "psi03_type": 92.4,
+              "psi04_prepare": 225.2,
+              "psi05_lower": 41.5,
+              "psi06_check": 105.1,
               "psi07_publish": 0.0
             },
             "native_stages": {
               "nat00_admit": 0.0,
-              "nat01_bind": 23.1,
-              "nat02_lower": 0.9,
-              "nat04_legalize": 2.5,
-              "nat05_select": 1.2,
-              "nat06_optimize": 0.1,
-              "nat07_allocate": 1.5,
+              "nat01_bind": 22.7,
+              "nat02_lower": 0.7,
+              "nat04_legalize": 2.4,
+              "nat05_select": 1.1,
+              "nat06_optimize": 0.2,
+              "nat07_allocate": 1.7,
               "nat08_regalloc": 0.0,
               "nat09_prepare": 0.0,
               "nat11_encode": 0.8,
-              "nat12_layout": 0.3,
-              "nat13_place": 0.0,
-              "nat14_objects": 0.0,
-              "nat15_link": 0.2
-            },
-            "stage_metrics": {
-              "psi00_lex": {
-                "ms": 1.5,
-                "in_units": 479529,
-                "in_kind": "bytes",
-                "out_units": 141285,
-                "out_kind": "tokens",
-                "rate": 319260319.6
-              },
-              "psi01_parse": {
-                "ms": 18.91,
-                "in_units": 141285,
-                "in_kind": "tokens",
-                "out_units": 33483,
-                "out_kind": "syntax_nodes",
-                "rate": 7469863.6
-              },
-              "psi02_resolve": {
-                "ms": 98.17,
-                "in_units": 52173,
-                "in_kind": "syntax_nodes",
-                "out_units": 9590,
-                "out_kind": "symbols",
-                "rate": 531461.1
-              },
-              "psi03_type": {
-                "ms": 103.04,
-                "in_units": 9590,
-                "in_kind": "symbols",
-                "out_units": 52531,
-                "out_kind": "typed_nodes",
-                "rate": 93073.4
-              },
-              "psi04_prepare": {
-                "ms": 227.86,
-                "in_units": 52531,
-                "in_kind": "typed_nodes",
-                "out_units": 1667,
-                "out_kind": "prepared_bodies",
-                "rate": 230540.7
-              },
-              "psi05_lower": {
-                "ms": 42.53,
-                "in_units": 1667,
-                "in_kind": "prepared_bodies",
-                "out_units": 799,
-                "out_kind": "lowered_instructions",
-                "rate": 39199.5
-              },
-              "psi06_check": {
-                "ms": 105.2,
-                "in_units": 799,
-                "in_kind": "lowered_instructions",
-                "out_units": 799,
-                "out_kind": "checked_instructions",
-                "rate": 7594.8
-              },
-              "psi07_publish": {
-                "ms": 0.01,
-                "in_units": 783,
-                "in_kind": "lowered_instructions",
-                "out_units": 209764,
-                "out_kind": "psi_bytes",
-                "rate": 156600000.0
-              },
-              "nat00_admit": {
-                "ms": 0.0,
-                "in_units": null,
-                "in_kind": null,
-                "out_units": null,
-                "out_kind": null,
-                "rate": null
-              },
-              "nat01_bind": {
-                "ms": 23.07,
-                "in_units": 209764,
-                "in_kind": "psi_bytes",
-                "out_units": 783,
-                "out_kind": "psi_ops",
-                "rate": 9092501.1
-              },
-              "nat02_lower": {
-                "ms": 0.95,
-                "in_units": 783,
-                "in_kind": "psi_ops",
-                "out_units": 404,
-                "out_kind": "abstract_ops",
-                "rate": 825079.0
-              },
-              "nat04_legalize": {
-                "ms": 2.52,
-                "in_units": 404,
-                "in_kind": "abstract_ops",
-                "out_units": 339,
-                "out_kind": "target_ops",
-                "rate": 160317.5
-              },
-              "nat05_select": {
-                "ms": 1.19,
-                "in_units": 339,
-                "in_kind": "target_ops",
-                "out_units": 417,
-                "out_kind": "machine_instructions",
-                "rate": 285593.9
-              },
-              "nat06_optimize": {
-                "ms": 0.15,
-                "in_units": 417,
-                "in_kind": "machine_instructions",
-                "out_units": 417,
-                "out_kind": "machine_instructions",
-                "rate": 2690322.6
-              },
-              "nat07_allocate": {
-                "ms": 1.53,
-                "in_units": 417,
-                "in_kind": "machine_instructions",
-                "out_units": 417,
-                "out_kind": "machine_instructions",
-                "rate": 273263.4
-              },
-              "nat11_encode": {
-                "ms": 0.75,
-                "in_units": 417,
-                "in_kind": "machine_instructions",
-                "out_units": 417,
-                "out_kind": "machine_instructions",
-                "rate": 553784.9
-              },
-              "nat12_layout": {
-                "ms": 0.33,
-                "in_units": 417,
-                "in_kind": "machine_instructions",
-                "out_units": 1628,
-                "out_kind": "emitted_bytes",
-                "rate": 1271341.5
-              },
-              "nat15_link": {
-                "ms": 0.18,
-                "in_units": 1,
-                "in_kind": "objects",
-                "out_units": 33056,
-                "out_kind": "emitted_bytes",
-                "rate": 5586.6
-              }
-            }
-          },
-          {
-            "name": "scale_files_16x",
-            "status": "PASS",
-            "wall_ms": 740.2,
-            "cpu_ms": 1549.3,
-            "rss_mib": 374.3,
-            "bin_kib": 32.3,
-            "psi_stages": {
-              "psi00_lex": 1.6,
-              "psi01_parse": 19.1,
-              "psi02_resolve": 99.4,
-              "psi03_type": 101.8,
-              "psi04_prepare": 236.3,
-              "psi05_lower": 43.1,
-              "psi06_check": 109.0,
-              "psi07_publish": 0.0
-            },
-            "native_stages": {
-              "nat00_admit": 0.0,
-              "nat01_bind": 23.9,
-              "nat02_lower": 1.1,
-              "nat04_legalize": 2.5,
-              "nat05_select": 1.3,
-              "nat06_optimize": 0.2,
-              "nat07_allocate": 1.6,
-              "nat08_regalloc": 0.0,
-              "nat09_prepare": 0.0,
-              "nat11_encode": 0.6,
               "nat12_layout": 0.4,
               "nat13_place": 0.0,
               "nat14_objects": 0.0,
@@ -1567,68 +1387,68 @@
             },
             "stage_metrics": {
               "psi00_lex": {
-                "ms": 1.57,
+                "ms": 1.44,
                 "in_units": 479529,
                 "in_kind": "bytes",
                 "out_units": 141285,
                 "out_kind": "tokens",
-                "rate": 305627151.1
+                "rate": 334166550.5
               },
               "psi01_parse": {
-                "ms": 19.14,
+                "ms": 18.48,
                 "in_units": 141285,
                 "in_kind": "tokens",
                 "out_units": 33483,
                 "out_kind": "syntax_nodes",
-                "rate": 7382047.1
+                "rate": 7644878.5
               },
               "psi02_resolve": {
-                "ms": 99.44,
-                "in_units": 52185,
+                "ms": 91.22,
+                "in_units": 52173,
                 "in_kind": "syntax_nodes",
                 "out_units": 9590,
                 "out_kind": "symbols",
-                "rate": 524767.7
+                "rate": 571921.9
               },
               "psi03_type": {
-                "ms": 101.83,
+                "ms": 92.38,
                 "in_units": 9590,
                 "in_kind": "symbols",
                 "out_units": 52531,
                 "out_kind": "typed_nodes",
-                "rate": 94171.9
+                "rate": 103808.1
               },
               "psi04_prepare": {
-                "ms": 236.27,
+                "ms": 225.23,
                 "in_units": 52531,
                 "in_kind": "typed_nodes",
                 "out_units": 1667,
                 "out_kind": "prepared_bodies",
-                "rate": 222337.4
+                "rate": 233229.6
               },
               "psi05_lower": {
-                "ms": 43.11,
+                "ms": 41.53,
                 "in_units": 1667,
                 "in_kind": "prepared_bodies",
                 "out_units": 799,
                 "out_kind": "lowered_instructions",
-                "rate": 38671.2
+                "rate": 40137.7
               },
               "psi06_check": {
-                "ms": 109.04,
+                "ms": 105.08,
                 "in_units": 799,
                 "in_kind": "lowered_instructions",
                 "out_units": 799,
                 "out_kind": "checked_instructions",
-                "rate": 7327.8
+                "rate": 7603.7
               },
               "psi07_publish": {
                 "ms": 0.01,
                 "in_units": 783,
                 "in_kind": "lowered_instructions",
-                "out_units": 209824,
+                "out_units": 209764,
                 "out_kind": "psi_bytes",
-                "rate": 156600000.0
+                "rate": 71181818.2
               },
               "nat00_admit": {
                 "ms": 0.0,
@@ -1639,101 +1459,281 @@
                 "rate": null
               },
               "nat01_bind": {
-                "ms": 23.84,
-                "in_units": 209824,
+                "ms": 22.68,
+                "in_units": 209764,
                 "in_kind": "psi_bytes",
                 "out_units": 783,
                 "out_kind": "psi_ops",
-                "rate": 8799865.8
+                "rate": 9250893.1
               },
               "nat02_lower": {
-                "ms": 1.09,
+                "ms": 0.68,
                 "in_units": 783,
                 "in_kind": "psi_ops",
                 "out_units": 404,
                 "out_kind": "abstract_ops",
-                "rate": 719669.1
+                "rate": 1144736.8
               },
               "nat04_legalize": {
-                "ms": 2.47,
+                "ms": 2.4,
                 "in_units": 404,
                 "in_kind": "abstract_ops",
                 "out_units": 339,
                 "out_kind": "target_ops",
-                "rate": 163562.8
+                "rate": 168614.4
               },
               "nat05_select": {
-                "ms": 1.26,
+                "ms": 1.15,
                 "in_units": 339,
                 "in_kind": "target_ops",
-                "out_units": 417,
+                "out_units": 401,
                 "out_kind": "machine_instructions",
-                "rate": 269904.5
+                "rate": 295039.2
               },
               "nat06_optimize": {
-                "ms": 0.2,
-                "in_units": 417,
+                "ms": 0.21,
+                "in_units": 401,
                 "in_kind": "machine_instructions",
-                "out_units": 417,
+                "out_units": 401,
                 "out_kind": "machine_instructions",
-                "rate": 2034146.3
+                "rate": 1900473.9
               },
               "nat07_allocate": {
-                "ms": 1.64,
-                "in_units": 417,
+                "ms": 1.74,
+                "in_units": 401,
                 "in_kind": "machine_instructions",
-                "out_units": 417,
+                "out_units": 401,
                 "out_kind": "machine_instructions",
-                "rate": 254734.3
+                "rate": 230725.0
               },
               "nat11_encode": {
-                "ms": 0.63,
-                "in_units": 417,
+                "ms": 0.76,
+                "in_units": 401,
                 "in_kind": "machine_instructions",
-                "out_units": 417,
+                "out_units": 401,
                 "out_kind": "machine_instructions",
-                "rate": 664012.7
+                "rate": 528326.7
               },
               "nat12_layout": {
-                "ms": 0.4,
-                "in_units": 417,
+                "ms": 0.38,
+                "in_units": 401,
                 "in_kind": "machine_instructions",
-                "out_units": 1628,
+                "out_units": 1564,
                 "out_kind": "emitted_bytes",
-                "rate": 1053030.3
+                "rate": 1060846.6
               },
               "nat15_link": {
-                "ms": 0.16,
+                "ms": 0.17,
                 "in_units": 1,
                 "in_kind": "objects",
                 "out_units": 33056,
                 "out_kind": "emitted_bytes",
-                "rate": 6135.0
+                "rate": 5917.2
+              }
+            }
+          },
+          {
+            "name": "scale_files_16x",
+            "status": "PASS",
+            "wall_ms": 737.4,
+            "cpu_ms": 1538.7,
+            "rss_mib": 382.1,
+            "bin_kib": 32.3,
+            "psi_stages": {
+              "psi00_lex": 1.5,
+              "psi01_parse": 18.9,
+              "psi02_resolve": 98.3,
+              "psi03_type": 98.7,
+              "psi04_prepare": 235.0,
+              "psi05_lower": 41.5,
+              "psi06_check": 107.7,
+              "psi07_publish": 0.0
+            },
+            "native_stages": {
+              "nat00_admit": 0.0,
+              "nat01_bind": 23.0,
+              "nat02_lower": 0.7,
+              "nat04_legalize": 2.2,
+              "nat05_select": 1.2,
+              "nat06_optimize": 0.2,
+              "nat07_allocate": 1.7,
+              "nat08_regalloc": 0.0,
+              "nat09_prepare": 0.0,
+              "nat11_encode": 0.8,
+              "nat12_layout": 0.5,
+              "nat13_place": 0.0,
+              "nat14_objects": 0.0,
+              "nat15_link": 0.2
+            },
+            "stage_metrics": {
+              "psi00_lex": {
+                "ms": 1.51,
+                "in_units": 479529,
+                "in_kind": "bytes",
+                "out_units": 141285,
+                "out_kind": "tokens",
+                "rate": 318412350.6
+              },
+              "psi01_parse": {
+                "ms": 18.89,
+                "in_units": 141285,
+                "in_kind": "tokens",
+                "out_units": 33483,
+                "out_kind": "syntax_nodes",
+                "rate": 7481334.4
+              },
+              "psi02_resolve": {
+                "ms": 98.31,
+                "in_units": 52185,
+                "in_kind": "syntax_nodes",
+                "out_units": 9590,
+                "out_kind": "symbols",
+                "rate": 530831.7
+              },
+              "psi03_type": {
+                "ms": 98.67,
+                "in_units": 9590,
+                "in_kind": "symbols",
+                "out_units": 52531,
+                "out_kind": "typed_nodes",
+                "rate": 97193.6
+              },
+              "psi04_prepare": {
+                "ms": 235.02,
+                "in_units": 52531,
+                "in_kind": "typed_nodes",
+                "out_units": 1667,
+                "out_kind": "prepared_bodies",
+                "rate": 223513.3
+              },
+              "psi05_lower": {
+                "ms": 41.52,
+                "in_units": 1667,
+                "in_kind": "prepared_bodies",
+                "out_units": 799,
+                "out_kind": "lowered_instructions",
+                "rate": 40151.3
+              },
+              "psi06_check": {
+                "ms": 107.67,
+                "in_units": 799,
+                "in_kind": "lowered_instructions",
+                "out_units": 799,
+                "out_kind": "checked_instructions",
+                "rate": 7421.0
+              },
+              "psi07_publish": {
+                "ms": 0.01,
+                "in_units": 783,
+                "in_kind": "lowered_instructions",
+                "out_units": 209824,
+                "out_kind": "psi_bytes",
+                "rate": 78300000.0
+              },
+              "nat00_admit": {
+                "ms": 0.0,
+                "in_units": null,
+                "in_kind": null,
+                "out_units": null,
+                "out_kind": null,
+                "rate": null
+              },
+              "nat01_bind": {
+                "ms": 22.99,
+                "in_units": 209824,
+                "in_kind": "psi_bytes",
+                "out_units": 783,
+                "out_kind": "psi_ops",
+                "rate": 9127941.9
+              },
+              "nat02_lower": {
+                "ms": 0.66,
+                "in_units": 783,
+                "in_kind": "psi_ops",
+                "out_units": 404,
+                "out_kind": "abstract_ops",
+                "rate": 1191780.8
+              },
+              "nat04_legalize": {
+                "ms": 2.21,
+                "in_units": 404,
+                "in_kind": "abstract_ops",
+                "out_units": 339,
+                "out_kind": "target_ops",
+                "rate": 182805.4
+              },
+              "nat05_select": {
+                "ms": 1.17,
+                "in_units": 339,
+                "in_kind": "target_ops",
+                "out_units": 401,
+                "out_kind": "machine_instructions",
+                "rate": 290987.1
+              },
+              "nat06_optimize": {
+                "ms": 0.24,
+                "in_units": 401,
+                "in_kind": "machine_instructions",
+                "out_units": 401,
+                "out_kind": "machine_instructions",
+                "rate": 1677824.3
+              },
+              "nat07_allocate": {
+                "ms": 1.7,
+                "in_units": 401,
+                "in_kind": "machine_instructions",
+                "out_units": 401,
+                "out_kind": "machine_instructions",
+                "rate": 235882.4
+              },
+              "nat11_encode": {
+                "ms": 0.79,
+                "in_units": 401,
+                "in_kind": "machine_instructions",
+                "out_units": 401,
+                "out_kind": "machine_instructions",
+                "rate": 506313.1
+              },
+              "nat12_layout": {
+                "ms": 0.46,
+                "in_units": 401,
+                "in_kind": "machine_instructions",
+                "out_units": 1564,
+                "out_kind": "emitted_bytes",
+                "rate": 873638.3
+              },
+              "nat15_link": {
+                "ms": 0.18,
+                "in_units": 1,
+                "in_kind": "objects",
+                "out_units": 33056,
+                "out_kind": "emitted_bytes",
+                "rate": 5649.7
               }
             }
           },
           {
             "name": "scale_joins_1x",
             "status": "PASS",
-            "wall_ms": 711.1,
-            "cpu_ms": 1265.1,
-            "rss_mib": 357.6,
+            "wall_ms": 706.4,
+            "cpu_ms": 1250.7,
+            "rss_mib": 365.1,
             "bin_kib": 32.3,
             "psi_stages": {
               "psi00_lex": 1.4,
-              "psi01_parse": 19.0,
-              "psi02_resolve": 95.7,
-              "psi03_type": 101.9,
-              "psi04_prepare": 234.7,
-              "psi05_lower": 43.1,
-              "psi06_check": 80.0,
+              "psi01_parse": 18.5,
+              "psi02_resolve": 94.5,
+              "psi03_type": 97.9,
+              "psi04_prepare": 236.8,
+              "psi05_lower": 43.2,
+              "psi06_check": 80.1,
               "psi07_publish": 0.0
             },
             "native_stages": {
               "nat00_admit": 0.0,
-              "nat01_bind": 23.6,
-              "nat02_lower": 0.8,
-              "nat04_legalize": 1.5,
+              "nat01_bind": 22.9,
+              "nat02_lower": 0.9,
+              "nat04_legalize": 1.4,
               "nat05_select": 1.0,
               "nat06_optimize": 0.1,
               "nat07_allocate": 1.3,
@@ -1747,60 +1747,60 @@
             },
             "stage_metrics": {
               "psi00_lex": {
-                "ms": 1.4,
+                "ms": 1.44,
                 "in_units": 479529,
                 "in_kind": "bytes",
                 "out_units": 141285,
                 "out_kind": "tokens",
-                "rate": 341788310.8
+                "rate": 333006250.0
               },
               "psi01_parse": {
-                "ms": 18.96,
+                "ms": 18.51,
                 "in_units": 141285,
                 "in_kind": "tokens",
                 "out_units": 33483,
                 "out_kind": "syntax_nodes",
-                "rate": 7451740.5
+                "rate": 7632901.1
               },
               "psi02_resolve": {
-                "ms": 95.73,
+                "ms": 94.49,
                 "in_units": 51587,
                 "in_kind": "syntax_nodes",
                 "out_units": 9457,
                 "out_kind": "symbols",
-                "rate": 538868.9
+                "rate": 545957.7
               },
               "psi03_type": {
-                "ms": 101.91,
+                "ms": 97.9,
                 "in_units": 9457,
                 "in_kind": "symbols",
                 "out_units": 51714,
                 "out_kind": "typed_nodes",
-                "rate": 92794.8
+                "rate": 96599.6
               },
               "psi04_prepare": {
-                "ms": 234.66,
+                "ms": 236.82,
                 "in_units": 51714,
                 "in_kind": "typed_nodes",
                 "out_units": 1652,
                 "out_kind": "prepared_bodies",
-                "rate": 220375.6
+                "rate": 218366.5
               },
               "psi05_lower": {
-                "ms": 43.14,
+                "ms": 43.16,
                 "in_units": 1652,
                 "in_kind": "prepared_bodies",
                 "out_units": 606,
                 "out_kind": "lowered_instructions",
-                "rate": 38291.3
+                "rate": 38277.1
               },
               "psi06_check": {
-                "ms": 79.99,
+                "ms": 80.14,
                 "in_units": 606,
                 "in_kind": "lowered_instructions",
                 "out_units": 606,
                 "out_kind": "checked_instructions",
-                "rate": 7575.9
+                "rate": 7562.0
               },
               "psi07_publish": {
                 "ms": 0.01,
@@ -1808,7 +1808,7 @@
                 "in_kind": "lowered_instructions",
                 "out_units": 159022,
                 "out_kind": "psi_bytes",
-                "rate": 84285714.3
+                "rate": 65555555.6
               },
               "nat00_admit": {
                 "ms": 0.0,
@@ -1819,68 +1819,68 @@
                 "rate": null
               },
               "nat01_bind": {
-                "ms": 23.64,
+                "ms": 22.92,
                 "in_units": 159022,
                 "in_kind": "psi_bytes",
                 "out_units": 590,
                 "out_kind": "psi_ops",
-                "rate": 6727672.7
+                "rate": 6938132.6
               },
               "nat02_lower": {
-                "ms": 0.85,
+                "ms": 0.88,
                 "in_units": 590,
                 "in_kind": "psi_ops",
                 "out_units": 160,
                 "out_kind": "abstract_ops",
-                "rate": 696576.2
+                "rate": 674285.7
               },
               "nat04_legalize": {
-                "ms": 1.5,
+                "ms": 1.39,
                 "in_units": 160,
                 "in_kind": "abstract_ops",
                 "out_units": 146,
                 "out_kind": "target_ops",
-                "rate": 106951.9
+                "rate": 115273.8
               },
               "nat05_select": {
-                "ms": 1.01,
+                "ms": 1.0,
                 "in_units": 146,
                 "in_kind": "target_ops",
-                "out_units": 149,
+                "out_units": 148,
                 "out_kind": "machine_instructions",
-                "rate": 144841.3
+                "rate": 146000.0
               },
               "nat06_optimize": {
-                "ms": 0.1,
-                "in_units": 149,
+                "ms": 0.09,
+                "in_units": 148,
                 "in_kind": "machine_instructions",
-                "out_units": 149,
+                "out_units": 148,
                 "out_kind": "machine_instructions",
-                "rate": 1432692.3
+                "rate": 1644444.4
               },
               "nat07_allocate": {
                 "ms": 1.27,
-                "in_units": 149,
+                "in_units": 148,
                 "in_kind": "machine_instructions",
-                "out_units": 149,
+                "out_units": 148,
                 "out_kind": "machine_instructions",
-                "rate": 117507.9
+                "rate": 116811.4
               },
               "nat11_encode": {
-                "ms": 0.31,
-                "in_units": 149,
+                "ms": 0.3,
+                "in_units": 148,
                 "in_kind": "machine_instructions",
-                "out_units": 149,
+                "out_units": 148,
                 "out_kind": "machine_instructions",
-                "rate": 482200.6
+                "rate": 490066.2
               },
               "nat12_layout": {
-                "ms": 0.19,
-                "in_units": 149,
+                "ms": 0.18,
+                "in_units": 148,
                 "in_kind": "machine_instructions",
-                "out_units": 640,
+                "out_units": 632,
                 "out_kind": "emitted_bytes",
-                "rate": 801075.3
+                "rate": 808743.2
               },
               "nat15_link": {
                 "ms": 0.13,
@@ -1895,31 +1895,31 @@
           {
             "name": "scale_joins_4x",
             "status": "PASS",
-            "wall_ms": 730.4,
-            "cpu_ms": 1480.1,
-            "rss_mib": 415.6,
+            "wall_ms": 725.4,
+            "cpu_ms": 1460.3,
+            "rss_mib": 403.0,
             "bin_kib": 32.3,
             "psi_stages": {
               "psi00_lex": 1.5,
-              "psi01_parse": 18.7,
-              "psi02_resolve": 92.2,
-              "psi03_type": 96.3,
-              "psi04_prepare": 237.2,
+              "psi01_parse": 18.4,
+              "psi02_resolve": 94.1,
+              "psi03_type": 99.3,
+              "psi04_prepare": 236.5,
               "psi05_lower": 43.6,
-              "psi06_check": 81.4,
+              "psi06_check": 90.3,
               "psi07_publish": 0.0
             },
             "native_stages": {
               "nat00_admit": 0.0,
               "nat01_bind": 23.6,
               "nat02_lower": 1.0,
-              "nat04_legalize": 2.8,
-              "nat05_select": 1.5,
+              "nat04_legalize": 2.6,
+              "nat05_select": 1.4,
               "nat06_optimize": 0.2,
               "nat07_allocate": 1.6,
               "nat08_regalloc": 0.0,
               "nat09_prepare": 0.0,
-              "nat11_encode": 0.6,
+              "nat11_encode": 0.7,
               "nat12_layout": 0.2,
               "nat13_place": 0.0,
               "nat14_objects": 0.0,
@@ -1927,60 +1927,60 @@
             },
             "stage_metrics": {
               "psi00_lex": {
-                "ms": 1.53,
+                "ms": 1.48,
                 "in_units": 479529,
                 "in_kind": "bytes",
                 "out_units": 141285,
                 "out_kind": "tokens",
-                "rate": 313417647.1
+                "rate": 324884146.3
               },
               "psi01_parse": {
-                "ms": 18.7,
+                "ms": 18.42,
                 "in_units": 141285,
                 "in_kind": "tokens",
                 "out_units": 33483,
                 "out_kind": "syntax_nodes",
-                "rate": 7555347.6
+                "rate": 7671028.3
               },
               "psi02_resolve": {
-                "ms": 92.15,
+                "ms": 94.12,
                 "in_units": 52067,
                 "in_kind": "syntax_nodes",
                 "out_units": 9469,
                 "out_kind": "symbols",
-                "rate": 564999.9
+                "rate": 553192.2
               },
               "psi03_type": {
-                "ms": 96.34,
+                "ms": 99.32,
                 "in_units": 9469,
                 "in_kind": "symbols",
                 "out_units": 52194,
                 "out_kind": "typed_nodes",
-                "rate": 98284.3
+                "rate": 95342.1
               },
               "psi04_prepare": {
-                "ms": 237.16,
+                "ms": 236.5,
                 "in_units": 52194,
                 "in_kind": "typed_nodes",
                 "out_units": 1652,
                 "out_kind": "prepared_bodies",
-                "rate": 220075.6
+                "rate": 220689.7
               },
               "psi05_lower": {
-                "ms": 43.62,
+                "ms": 43.58,
                 "in_units": 1652,
                 "in_kind": "prepared_bodies",
                 "out_units": 978,
                 "out_kind": "lowered_instructions",
-                "rate": 37869.9
+                "rate": 37905.6
               },
               "psi06_check": {
-                "ms": 81.42,
+                "ms": 90.27,
                 "in_units": 978,
                 "in_kind": "lowered_instructions",
                 "out_units": 978,
                 "out_kind": "checked_instructions",
-                "rate": 12012.1
+                "rate": 10834.2
               },
               "psi07_publish": {
                 "ms": 0.01,
@@ -1988,7 +1988,7 @@
                 "in_kind": "lowered_instructions",
                 "out_units": 177406,
                 "out_kind": "psi_bytes",
-                "rate": 160333333.3
+                "rate": 106888888.9
               },
               "nat00_admit": {
                 "ms": 0.0,
@@ -1999,107 +1999,107 @@
                 "rate": null
               },
               "nat01_bind": {
-                "ms": 23.63,
+                "ms": 23.62,
                 "in_units": 177406,
                 "in_kind": "psi_bytes",
                 "out_units": 962,
                 "out_kind": "psi_ops",
-                "rate": 7506389.1
+                "rate": 7510202.4
               },
               "nat02_lower": {
-                "ms": 0.95,
+                "ms": 0.96,
                 "in_units": 962,
                 "in_kind": "psi_ops",
                 "out_units": 532,
                 "out_kind": "abstract_ops",
-                "rate": 1007329.8
+                "rate": 1004175.4
               },
               "nat04_legalize": {
-                "ms": 2.77,
+                "ms": 2.58,
                 "in_units": 532,
                 "in_kind": "abstract_ops",
                 "out_units": 518,
                 "out_kind": "target_ops",
-                "rate": 192405.1
+                "rate": 206041.8
               },
               "nat05_select": {
-                "ms": 1.5,
+                "ms": 1.36,
                 "in_units": 518,
                 "in_kind": "target_ops",
-                "out_units": 473,
+                "out_units": 472,
                 "out_kind": "machine_instructions",
-                "rate": 346256.7
+                "rate": 381162.6
               },
               "nat06_optimize": {
-                "ms": 0.19,
-                "in_units": 473,
+                "ms": 0.17,
+                "in_units": 472,
                 "in_kind": "machine_instructions",
-                "out_units": 473,
+                "out_units": 472,
                 "out_kind": "machine_instructions",
-                "rate": 2450777.2
+                "rate": 2792899.4
               },
               "nat07_allocate": {
-                "ms": 1.58,
-                "in_units": 473,
+                "ms": 1.56,
+                "in_units": 472,
                 "in_kind": "machine_instructions",
-                "out_units": 473,
+                "out_units": 472,
                 "out_kind": "machine_instructions",
-                "rate": 298422.7
+                "rate": 302176.7
               },
               "nat11_encode": {
-                "ms": 0.62,
-                "in_units": 473,
+                "ms": 0.71,
+                "in_units": 472,
                 "in_kind": "machine_instructions",
-                "out_units": 473,
+                "out_units": 472,
                 "out_kind": "machine_instructions",
-                "rate": 758012.8
+                "rate": 667609.6
               },
               "nat12_layout": {
-                "ms": 0.21,
-                "in_units": 473,
+                "ms": 0.22,
+                "in_units": 472,
                 "in_kind": "machine_instructions",
-                "out_units": 2192,
+                "out_units": 2184,
                 "out_kind": "emitted_bytes",
-                "rate": 2274038.5
+                "rate": 2145454.5
               },
               "nat15_link": {
-                "ms": 0.16,
+                "ms": 0.18,
                 "in_units": 1,
                 "in_kind": "objects",
                 "out_units": 33056,
                 "out_kind": "emitted_bytes",
-                "rate": 6289.3
+                "rate": 5524.9
               }
             }
           },
           {
             "name": "scale_joins_16x",
             "status": "PASS",
-            "wall_ms": 833.4,
-            "cpu_ms": 2576.4,
-            "rss_mib": 523.2,
+            "wall_ms": 828.7,
+            "cpu_ms": 2518.4,
+            "rss_mib": 505.1,
             "bin_kib": 32.3,
             "psi_stages": {
-              "psi00_lex": 1.5,
-              "psi01_parse": 18.6,
-              "psi02_resolve": 95.3,
-              "psi03_type": 98.7,
-              "psi04_prepare": 229.3,
-              "psi05_lower": 43.1,
-              "psi06_check": 140.0,
+              "psi00_lex": 1.4,
+              "psi01_parse": 18.5,
+              "psi02_resolve": 91.4,
+              "psi03_type": 93.1,
+              "psi04_prepare": 234.3,
+              "psi05_lower": 44.8,
+              "psi06_check": 141.1,
               "psi07_publish": 0.0
             },
             "native_stages": {
               "nat00_admit": 0.0,
-              "nat01_bind": 27.4,
-              "nat02_lower": 4.5,
-              "nat04_legalize": 10.0,
-              "nat05_select": 4.8,
+              "nat01_bind": 27.0,
+              "nat02_lower": 4.4,
+              "nat04_legalize": 8.9,
+              "nat05_select": 4.7,
               "nat06_optimize": 0.7,
-              "nat07_allocate": 14.6,
+              "nat07_allocate": 14.9,
               "nat08_regalloc": 0.0,
               "nat09_prepare": 0.0,
-              "nat11_encode": 2.4,
+              "nat11_encode": 2.5,
               "nat12_layout": 0.8,
               "nat13_place": 0.0,
               "nat14_objects": 0.0,
@@ -2107,60 +2107,60 @@
             },
             "stage_metrics": {
               "psi00_lex": {
-                "ms": 1.46,
+                "ms": 1.39,
                 "in_units": 479529,
                 "in_kind": "bytes",
                 "out_units": 141285,
                 "out_kind": "tokens",
-                "rate": 327547131.1
+                "rate": 343994978.5
               },
               "psi01_parse": {
-                "ms": 18.64,
+                "ms": 18.48,
                 "in_units": 141285,
                 "in_kind": "tokens",
                 "out_units": 33483,
                 "out_kind": "syntax_nodes",
-                "rate": 7580480.7
+                "rate": 7646533.5
               },
               "psi02_resolve": {
-                "ms": 95.27,
+                "ms": 91.36,
                 "in_units": 53987,
                 "in_kind": "syntax_nodes",
                 "out_units": 9517,
                 "out_kind": "symbols",
-                "rate": 566673.7
+                "rate": 590938.9
               },
               "psi03_type": {
-                "ms": 98.69,
+                "ms": 93.07,
                 "in_units": 9517,
                 "in_kind": "symbols",
                 "out_units": 54114,
                 "out_kind": "typed_nodes",
-                "rate": 96429.4
+                "rate": 102260.8
               },
               "psi04_prepare": {
-                "ms": 229.26,
+                "ms": 234.27,
                 "in_units": 54114,
                 "in_kind": "typed_nodes",
                 "out_units": 1652,
                 "out_kind": "prepared_bodies",
-                "rate": 236039.7
+                "rate": 230993.8
               },
               "psi05_lower": {
-                "ms": 43.06,
+                "ms": 44.77,
                 "in_units": 1652,
                 "in_kind": "prepared_bodies",
                 "out_units": 2466,
                 "out_kind": "lowered_instructions",
-                "rate": 38366.9
+                "rate": 36898.9
               },
               "psi06_check": {
-                "ms": 139.97,
+                "ms": 141.11,
                 "in_units": 2466,
                 "in_kind": "lowered_instructions",
                 "out_units": 2466,
                 "out_kind": "checked_instructions",
-                "rate": 17617.8
+                "rate": 17475.7
               },
               "psi07_publish": {
                 "ms": 0.01,
@@ -2168,7 +2168,7 @@
                 "in_kind": "lowered_instructions",
                 "out_units": 250942,
                 "out_kind": "psi_bytes",
-                "rate": 350000000.0
+                "rate": 188461538.5
               },
               "nat00_admit": {
                 "ms": 0.0,
@@ -2179,68 +2179,68 @@
                 "rate": null
               },
               "nat01_bind": {
-                "ms": 27.42,
+                "ms": 26.96,
                 "in_units": 250942,
                 "in_kind": "psi_bytes",
                 "out_units": 2450,
                 "out_kind": "psi_ops",
-                "rate": 9153122.3
+                "rate": 9309318.9
               },
               "nat02_lower": {
-                "ms": 4.52,
+                "ms": 4.38,
                 "in_units": 2450,
                 "in_kind": "psi_ops",
                 "out_units": 2020,
                 "out_kind": "abstract_ops",
-                "rate": 542515.5
+                "rate": 558977.9
               },
               "nat04_legalize": {
-                "ms": 10.01,
+                "ms": 8.95,
                 "in_units": 2020,
                 "in_kind": "abstract_ops",
                 "out_units": 2006,
                 "out_kind": "target_ops",
-                "rate": 201778.0
+                "rate": 225748.8
               },
               "nat05_select": {
-                "ms": 4.84,
+                "ms": 4.68,
                 "in_units": 2006,
                 "in_kind": "target_ops",
-                "out_units": 1769,
+                "out_units": 1768,
                 "out_kind": "machine_instructions",
-                "rate": 414805.6
+                "rate": 428449.4
               },
               "nat06_optimize": {
-                "ms": 0.66,
-                "in_units": 1769,
+                "ms": 0.68,
+                "in_units": 1768,
                 "in_kind": "machine_instructions",
-                "out_units": 1769,
+                "out_units": 1768,
                 "out_kind": "machine_instructions",
-                "rate": 2672205.4
+                "rate": 2603829.2
               },
               "nat07_allocate": {
-                "ms": 14.55,
-                "in_units": 1769,
+                "ms": 14.86,
+                "in_units": 1768,
                 "in_kind": "machine_instructions",
-                "out_units": 2246,
+                "out_units": 2245,
                 "out_kind": "machine_instructions",
-                "rate": 121572.4
+                "rate": 118969.1
               },
               "nat11_encode": {
-                "ms": 2.42,
-                "in_units": 2246,
+                "ms": 2.54,
+                "in_units": 2245,
                 "in_kind": "machine_instructions",
-                "out_units": 2246,
+                "out_units": 2245,
                 "out_kind": "machine_instructions",
-                "rate": 926950.1
+                "rate": 882121.8
               },
               "nat12_layout": {
-                "ms": 0.77,
-                "in_units": 2246,
+                "ms": 0.79,
+                "in_units": 2245,
                 "in_kind": "machine_instructions",
-                "out_units": 10480,
+                "out_units": 10472,
                 "out_kind": "emitted_bytes",
-                "rate": 2905562.7
+                "rate": 2859872.6
               },
               "nat15_link": {
                 "ms": 0.23,
@@ -2248,7 +2248,7 @@
                 "in_kind": "objects",
                 "out_units": 33056,
                 "out_kind": "emitted_bytes",
-                "rate": 4329.0
+                "rate": 4347.8
               }
             }
           }
@@ -2258,47 +2258,47 @@
         "passed": 6,
         "total": 6,
         "lexer": {
-          "omega_mibs": 350.5,
-          "omega_mtok_s": 70.1,
-          "omega_ms": 177.1,
+          "omega_mibs": 368.9,
+          "omega_mtok_s": 73.8,
+          "omega_ms": 168.2,
           "omega_rss_mib": 2.2,
           "omega_bin_kib": 144.5,
           "verify": "AGREE",
-          "rust_mibs": 560.3,
-          "rust_mtok_s": 180.5,
-          "rust_ms": 110.8,
+          "rust_mibs": 556.7,
+          "rust_mtok_s": 179.3,
+          "rust_ms": 111.5,
           "rust_rss_mib": 6.1
         },
         "kernels": [
           {
             "name": "call_heavy",
-            "rate": 66.3,
+            "rate": 67.3,
             "unit": "M/s",
-            "ms": 77.3,
+            "ms": 76.1,
             "bin_kib": 48.3,
             "verify": "AGREE"
           },
           {
             "name": "simd",
-            "rate": 45.1,
+            "rate": 103.3,
             "unit": "M/s",
-            "ms": 227.2,
+            "ms": 99.1,
             "bin_kib": 48.3,
             "verify": "AGREE"
           },
           {
             "name": "aggregate_memory",
-            "rate": 36.4,
+            "rate": 42.7,
             "unit": "M/s",
-            "ms": 70.4,
+            "ms": 60.0,
             "bin_kib": 48.3,
             "verify": "AGREE"
           },
           {
             "name": "numerical",
-            "rate": 28.4,
+            "rate": 63.8,
             "unit": "M/s",
-            "ms": 225.4,
+            "ms": 100.3,
             "bin_kib": 48.3,
             "verify": "AGREE"
           }
@@ -2484,6 +2484,25 @@
       "simd_ms": 45.1,
       "aggregate_memory_ms": 36.4,
       "numerical_rt_ms": 28.4
+    },
+    {
+      "date": "2026-12-07",
+      "revision": "26be61870c9",
+      "profile": "omega-in-rust",
+      "build_wall_s": 61.0,
+      "floor_ms": 697.9,
+      "compiler_snapshot_ms": 1177.3,
+      "generics_heavy_ms": 854.0,
+      "proof_heavy_ms": 2397.0,
+      "codegen_heavy_ms": 3314.3,
+      "numerical_ms": 3251.0,
+      "filesystem_ms": 5198.4,
+      "lexer_mibs": 368.9,
+      "rust_lexer_mibs": 556.7,
+      "call_heavy_ms": 67.3,
+      "simd_ms": 103.3,
+      "aggregate_memory_ms": 42.7,
+      "numerical_rt_ms": 63.8
     }
   ]
 }
