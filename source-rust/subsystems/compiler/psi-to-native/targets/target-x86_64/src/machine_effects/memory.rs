@@ -334,7 +334,7 @@ pub(super) fn declaration(
                 Semantic::PackedRoundingShiftRightArithmeticI32x4 => {
                     crate::encoder_resolved(12, Some(31))
                 }
-                Semantic::PackedDeinterleave3U8x16 => crate::encoder_resolved(175, Some(205)),
+                Semantic::PackedDeinterleave3U8x16 => crate::encoder_resolved(180, Some(210)),
                 Semantic::PackedInterleave3U8x16 => crate::encoder_resolved(175, Some(215)),
                 Semantic::PackedDeinterleave4U8x16 => crate::encoder_resolved(102, Some(128)),
                 Semantic::PackedInterleave4U8x16 => crate::encoder_resolved(70, Some(86)),
@@ -514,7 +514,7 @@ pub(super) fn declaration(
                 pointer_operand: 0,
                 byte_count: 48,
             },
-            crate::encoder_resolved(160, Some(200)),
+            crate::encoder_resolved(165, Some(205)),
         ),
         Semantic::PackedDeinterleave4U8x16MemToRegs => (
             MachineMemoryEffect::PackedVectorLoadBytesV1,
@@ -536,7 +536,7 @@ pub(super) fn declaration(
                 pointer_operand: 0,
                 byte_count: 48,
             },
-            crate::encoder_resolved(160, Some(200)),
+            crate::encoder_resolved(160, Some(205)),
         ),
         Semantic::PackedInterleave4U8x16RegsToMem => (
             MachineMemoryEffect::PackedVectorStoreBytesV1,

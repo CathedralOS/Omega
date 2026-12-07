@@ -19,29 +19,32 @@ const INTERLEAVE3_UNSHUF_HI: u64 = 0x050f_0a04_0e09_030d;
 
 const XMM0_TO_5: &[&str] = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"];
 const XMM0_TO_6: &[&str] = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6"];
-const RAX_XMM0_TO_5: &[&str] = &["rax", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"];
+const RAX_R10_XMM0_TO_5: &[&str] = &["rax", "r10", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"];
 const RAX_XMM0_TO_7: &[&str] = &[
     "rax", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
 ];
+const RAX_R10_XMM0_TO_7: &[&str] = &[
+    "rax", "r10", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
+];
 
-fn load_xmm_const_via_rax(insns: &mut Vec<Insn>, dst: u8, lo: u64, hi: u64) {
+fn load_xmm_const_via_gpr(insns: &mut Vec<Insn>, scratch_gpr: u8, dst: u8, lo: u64, hi: u64) {
     insns.extend([
         Insn::MovabsGprImm64 {
-            destination_gpr: 0,
+            destination_gpr: scratch_gpr,
             immediate: lo,
         },
         Insn::VmovqFromGpr {
             destination_xmm: dst,
-            source_gpr: 0,
+            source_gpr: scratch_gpr,
         },
         Insn::MovabsGprImm64 {
-            destination_gpr: 0,
+            destination_gpr: scratch_gpr,
             immediate: hi,
         },
         Insn::Vpinsrq {
             destination_xmm: dst,
             source_xmm: dst,
-            source_gpr: 0,
+            source_gpr: scratch_gpr,
             lane: 1,
         },
     ]);
@@ -140,6 +143,8 @@ fn deinterleave3_channels(
         },
     ]);
     // Channel 2: p0[11..16], p1[6..11], p2[0..6]
+    // Isolate middle slice p1[6..11] by clearing high bytes (<< 5), then low
+    // bytes (>> 11), then placing at 5..10 (<< 5).
     insns.extend([
         Insn::VpsrldqImm {
             destination_xmm: o2,
@@ -154,7 +159,12 @@ fn deinterleave3_channels(
         Insn::VpsrldqImm {
             destination_xmm: tmp,
             source_xmm: tmp,
-            count: 6,
+            count: 11,
+        },
+        Insn::VpslldqImm {
+            destination_xmm: tmp,
+            source_xmm: tmp,
+            count: 5,
         },
         Insn::Vpor {
             destination_xmm: o2,
@@ -387,18 +397,23 @@ pub(super) fn spec(
             let p2 = scratches.next().expect("five scratches");
             let tmp = scratches.next().expect("five scratches");
             let mut insns = Vec::with_capacity(34);
-            load_xmm_const_via_rax(
-                &mut insns,
-                shuf,
-                DEINTERLEAVE3_SHUF_LO,
-                DEINTERLEAVE3_SHUF_HI,
-            );
+            // Load from `base` before loading the shuffle constant through `rax`,
+            // because the allocator may place `base` in `rax`.
             for (chunk, p) in [p0, p1, p2].into_iter().enumerate() {
                 insns.push(Insn::VmovdquLoad {
                     destination_xmm: p,
                     base,
                     disp: (chunk as i32) * 16,
                 });
+            }
+            load_xmm_const_via_gpr(
+                &mut insns,
+                0,
+                shuf,
+                DEINTERLEAVE3_SHUF_LO,
+                DEINTERLEAVE3_SHUF_HI,
+            );
+            for p in [p0, p1, p2] {
                 insns.push(Insn::Vpshufb {
                     destination_xmm: p,
                     left_xmm: p,
@@ -428,14 +443,25 @@ pub(super) fn spec(
                 operands,
                 2,
             )?;
+            // Load from `src` before loading the shuffle constant, and pick a
+            // scratch GPR that does not alias `dst` (which is still live for stores).
+            let scratch_gpr = if dst == 0 { 10 } else { 0 };
             let mut insns = Vec::with_capacity(37);
-            load_xmm_const_via_rax(&mut insns, 3, DEINTERLEAVE3_SHUF_LO, DEINTERLEAVE3_SHUF_HI);
             for (chunk, reg) in [0_u8, 1, 2].into_iter().enumerate() {
                 insns.push(Insn::VmovdquLoad {
                     destination_xmm: reg,
                     base: src,
                     disp: (chunk as i32) * 16,
                 });
+            }
+            load_xmm_const_via_gpr(
+                &mut insns,
+                scratch_gpr,
+                3,
+                DEINTERLEAVE3_SHUF_LO,
+                DEINTERLEAVE3_SHUF_HI,
+            );
+            for reg in [0_u8, 1, 2] {
                 insns.push(Insn::Vpshufb {
                     destination_xmm: reg,
                     left_xmm: reg,
@@ -450,7 +476,7 @@ pub(super) fn spec(
                     source_xmm: reg,
                 });
             }
-            Ok(mem_spec(insns, operands, RAX_XMM0_TO_7, UNARY_16_16))
+            Ok(mem_spec(insns, operands, RAX_R10_XMM0_TO_7, UNARY_16_16))
         }
         Kind::PackedInterleave3U8x16RegsToMem => {
             check_alt(
@@ -471,9 +497,11 @@ pub(super) fn spec(
             let unshuf = scratches.next().expect("six minus three leaves three");
             let acc = scratches.next().expect("three scratches");
             let tmp = scratches.next().expect("three scratches");
+            let scratch_gpr = if base == 0 { 10 } else { 0 };
             let mut insns = Vec::with_capacity(36);
-            load_xmm_const_via_rax(
+            load_xmm_const_via_gpr(
                 &mut insns,
+                scratch_gpr,
                 unshuf,
                 INTERLEAVE3_UNSHUF_LO,
                 INTERLEAVE3_UNSHUF_HI,
@@ -502,7 +530,7 @@ pub(super) fn spec(
                 writes: Vec::new(),
                 ext_reads: vec![0, 1, 2, 3],
                 ext_writes: Vec::new(),
-                clobbers: RAX_XMM0_TO_5,
+                clobbers: RAX_R10_XMM0_TO_5,
                 memory: MemEff::PackedVectorStoreBytesV1 {
                     pointer_operand: 0,
                     byte_count: 48,
@@ -518,6 +546,7 @@ pub(super) fn spec(
                 operands,
                 2,
             )?;
+            let scratch_gpr = if dst == 0 { 10 } else { 0 };
             let mut insns = Vec::with_capacity(40);
             for (chunk, reg) in [0_u8, 1, 2].into_iter().enumerate() {
                 insns.push(Insn::VmovdquLoad {
@@ -526,7 +555,13 @@ pub(super) fn spec(
                     disp: (chunk as i32) * 16,
                 });
             }
-            load_xmm_const_via_rax(&mut insns, 3, INTERLEAVE3_UNSHUF_LO, INTERLEAVE3_UNSHUF_HI);
+            load_xmm_const_via_gpr(
+                &mut insns,
+                scratch_gpr,
+                3,
+                INTERLEAVE3_UNSHUF_LO,
+                INTERLEAVE3_UNSHUF_HI,
+            );
             interleave3_chunk0(&mut insns, [0, 1, 2], 3, 6, 5);
             interleave3_chunk1(&mut insns, [0, 1, 2], 3, 7, 5);
             interleave3_chunk2(&mut insns, [0, 1, 2], 3, 4, 5);
@@ -537,7 +572,7 @@ pub(super) fn spec(
                     source_xmm: reg,
                 });
             }
-            Ok(mem_spec(insns, operands, RAX_XMM0_TO_7, UNARY_16_16))
+            Ok(mem_spec(insns, operands, RAX_R10_XMM0_TO_7, UNARY_16_16))
         }
         Kind::PackedDeinterleave4U8x16MemToRegs => {
             check_alt(

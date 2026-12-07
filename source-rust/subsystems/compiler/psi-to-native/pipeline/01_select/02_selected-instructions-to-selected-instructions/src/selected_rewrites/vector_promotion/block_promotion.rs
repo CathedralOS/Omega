@@ -14,17 +14,58 @@ pub(super) fn is_call_like_inst(kind: &SelectedInstructionKind) -> bool {
     )
 }
 
-fn slot_read_raw_later(
-    later: &[SelectedInstruction],
-    block_local_ptrs: &HashMap<VirtualRegisterId, PtrOrigin>,
-    slot: LocalStorageSlotId,
-) -> bool {
-    later.iter().any(|inst| {
-        if let Some(spec) = packed_op_spec(&inst.kind) {
-            // Promoted Packed* ops read symbolic `slot_bytes` rather than raw stack memory.
-            // Only unpromoted direction/target fallback could read raw stack memory; check
-            // output or unknown operands conservatively while ignoring promoted input reads.
-            return inst.operands.iter().enumerate().any(|(pos, op)| {
+impl<'a> BlockCtx<'a> {
+    fn slot_read_raw_later(
+        &self,
+        later: &[SelectedInstruction],
+        block_local_ptrs: &HashMap<VirtualRegisterId, PtrOrigin>,
+        slot: LocalStorageSlotId,
+    ) -> bool {
+        if self
+            .structural_edge_read_slots
+            .get(&self.current_block_idx)
+            .is_some_and(|set| set.contains(&slot))
+        {
+            return true;
+        }
+        if self
+            .raw_read_blocks
+            .get(&slot)
+            .is_some_and(|blocks| blocks.iter().any(|&b| b != self.current_block_idx))
+        {
+            return true;
+        }
+        later.iter().any(|inst| {
+            if is_call_like_inst(&inst.kind) {
+                return true;
+            }
+            if let Some(spec) = packed_op_spec(&inst.kind) {
+                // Promoted Packed* ops read symbolic `slot_bytes` rather than raw stack memory.
+                // Unpromoted forms and memory-reading deinterleave forms still read raw memory.
+                return inst.operands.iter().enumerate().any(|(pos, op)| {
+                    if matches!(op.access, RegisterOperandAccess::Def) {
+                        return false;
+                    }
+                    let Some(&PtrOrigin::Local { slot: s, .. }) =
+                        block_local_ptrs.get(&op.virtual_register)
+                    else {
+                        return false;
+                    };
+                    if s != slot {
+                        return false;
+                    }
+                    if pos == spec.in_count {
+                        return false;
+                    }
+                    !can_promote_packed_keys(self.packed_keys, &inst.kind)
+                        || matches!(
+                            inst.kind,
+                            SelectedInstructionKind::PackedDeinterleave3U8x16
+                                | SelectedInstructionKind::PackedDeinterleave4U8x16
+                        )
+                });
+            }
+            inst.operands.iter().enumerate().any(|(pos, op)| {
                 if matches!(op.access, RegisterOperandAccess::Def) {
                     return false;
                 }
@@ -36,42 +77,19 @@ fn slot_read_raw_later(
                 if s != slot {
                     return false;
                 }
-                if pos == spec.in_count {
-                    return false;
-                }
-                matches!(
-                    inst.kind,
-                    SelectedInstructionKind::PackedDeinterleave3U8x16
-                        | SelectedInstructionKind::PackedDeinterleave4U8x16
-                )
-            });
-        }
-        inst.operands.iter().enumerate().any(|(pos, op)| {
-            if matches!(op.access, RegisterOperandAccess::Def) {
-                return false;
-            }
-            let Some(&PtrOrigin::Local { slot: s, .. }) =
-                block_local_ptrs.get(&op.virtual_register)
-            else {
-                return false;
-            };
-            if s != slot {
-                return false;
-            }
-            let writes_through =
-                pos == 0 && pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes);
-            let derives = pos == 0
-                && matches!(
-                    inst.kind,
-                    SelectedInstructionKind::CopyI64
-                        | SelectedInstructionKind::AddressOffset { .. }
-                );
-            !(writes_through || derives)
+                let writes_through =
+                    pos == 0 && pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes);
+                let derives = pos == 0
+                    && matches!(
+                        inst.kind,
+                        SelectedInstructionKind::CopyI64
+                            | SelectedInstructionKind::AddressOffset { .. }
+                    );
+                !(writes_through || derives)
+            })
         })
-    })
-}
+    }
 
-impl<'a> BlockCtx<'a> {
     pub(super) fn promote_block_body(
         &mut self,
         block: &SelectedBlock,
@@ -781,6 +799,22 @@ impl<'a> BlockCtx<'a> {
                             provenance: inst.provenance.clone(),
                         });
                     } else {
+                        // Any unhandled instruction that references a promoted local
+                        // slot pointer (such as scalar float loads/stores or
+                        // non-constant encoded scalar ops) must observe flushed
+                        // pending vector writes and invalidate stale symbolic bytes.
+                        for op in &inst.operands {
+                            if let Some(PtrOrigin::Local { slot, .. }) =
+                                self.resolve_ptr(op.virtual_register)
+                                && let Some(len) =
+                                    self.slot_bytes.get(&slot).map(|b| b.len() as u32)
+                            {
+                                self.flush_pending_overlap(&mut out, slot, 0, len, false)?;
+                                if let Some(bytes) = self.slot_bytes.get_mut(&slot) {
+                                    bytes.fill(SymByte::Unknown);
+                                }
+                            }
+                        }
                         self.invalidate_ext_loads();
                         out.push(inst.clone());
                     }
@@ -888,6 +922,7 @@ impl<'a> BlockCtx<'a> {
                         block,
                         block_local_ptrs,
                         dst,
+                        loaded_slice.len(),
                         is_low_vec,
                         is_high_vec,
                         is_const,
@@ -902,12 +937,15 @@ impl<'a> BlockCtx<'a> {
                     ..
                 } if self.local_slots.contains(s) => {
                     if tracked.contains(&inst.operands[0].virtual_register)
-                        && slot_read_raw_later(&rest[(at + 1)..], block_local_ptrs, *s)
+                        && self.slot_read_raw_later(&rest[(at + 1)..], block_local_ptrs, *s)
                     {
                         return false;
                     }
                 }
-                SelectedInstructionKind::Store { byte_size, .. } => {
+                SelectedInstructionKind::Store {
+                    byte_offset,
+                    byte_size,
+                } => {
                     if inst.operands[0].virtual_register != loaded_vreg
                         && tracked.contains(&inst.operands[0].virtual_register)
                     {
@@ -921,13 +959,29 @@ impl<'a> BlockCtx<'a> {
                             .or_else(|| self.resolve_ptr(ptr))
                         {
                             Some(PtrOrigin::Local { slot, .. }) => {
-                                if slot_read_raw_later(&rest[(at + 1)..], block_local_ptrs, slot) {
+                                if self.slot_read_raw_later(
+                                    &rest[(at + 1)..],
+                                    block_local_ptrs,
+                                    slot,
+                                ) {
                                     return false;
                                 }
                             }
-                            Some(PtrOrigin::External { .. }) => {
-                                if (*byte_size == 4 && loaded_slice.len() == 4 && is_low_vec)
-                                    || (*byte_size == 8 && loaded_slice.len() == 8 && is_low_vec)
+                            Some(PtrOrigin::External { offset, .. }) => {
+                                let arch = self.environment.physical().model().architecture;
+                                let eff_ok = offset.checked_add(*byte_offset).is_some_and(|eff| {
+                                    external_offset_supported(arch, u64::from(eff))
+                                        && packed_mem_offset_supported(
+                                            arch,
+                                            eff,
+                                            u32::from(*byte_size),
+                                        )
+                                });
+                                if eff_ok
+                                    && ((*byte_size == 4 && loaded_slice.len() == 4 && is_low_vec)
+                                        || (*byte_size == 8
+                                            && loaded_slice.len() == 8
+                                            && is_low_vec))
                                 {
                                     // Will emit PackedStore32 / PackedStore64 directly.
                                 } else if *byte_size == 8 && is_const {
@@ -961,12 +1015,14 @@ impl<'a> BlockCtx<'a> {
         true
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn dst_only_local_or_promotable_store(
         &self,
         rest: &[SelectedInstruction],
         block: &SelectedBlock,
         block_local_ptrs: &HashMap<VirtualRegisterId, PtrOrigin>,
         vreg: VirtualRegisterId,
+        loaded_width: usize,
         is_low_vec: bool,
         is_high_vec: bool,
         is_const: bool,
@@ -996,11 +1052,14 @@ impl<'a> BlockCtx<'a> {
                         slot: FrameStorageSlotId::Local(s),
                         ..
                     } if self.local_slots.contains(s) && pos == 0 => {
-                        if slot_read_raw_later(&rest[(at + 1)..], block_local_ptrs, *s) {
+                        if self.slot_read_raw_later(&rest[(at + 1)..], block_local_ptrs, *s) {
                             return false;
                         }
                     }
-                    SelectedInstructionKind::Store { byte_size, .. } if pos == 1 => {
+                    SelectedInstructionKind::Store {
+                        byte_offset,
+                        byte_size,
+                    } if pos == 1 => {
                         let ptr = inst.operands[0].virtual_register;
                         match block_local_ptrs
                             .get(&ptr)
@@ -1008,12 +1067,28 @@ impl<'a> BlockCtx<'a> {
                             .or_else(|| self.resolve_ptr(ptr))
                         {
                             Some(PtrOrigin::Local { slot, .. }) => {
-                                if slot_read_raw_later(&rest[(at + 1)..], block_local_ptrs, slot) {
+                                if self.slot_read_raw_later(
+                                    &rest[(at + 1)..],
+                                    block_local_ptrs,
+                                    slot,
+                                ) {
                                     return false;
                                 }
                             }
-                            Some(PtrOrigin::External { .. }) => {
-                                let ok = (*byte_size == 4 || *byte_size == 8) && is_low_vec;
+                            Some(PtrOrigin::External { offset, .. }) => {
+                                let arch = self.environment.physical().model().architecture;
+                                let eff_ok = offset.checked_add(*byte_offset).is_some_and(|eff| {
+                                    external_offset_supported(arch, u64::from(eff))
+                                        && packed_mem_offset_supported(
+                                            arch,
+                                            eff,
+                                            u32::from(*byte_size),
+                                        )
+                                });
+                                let ok = eff_ok
+                                    && ((*byte_size == 4 && loaded_width == 4)
+                                        || (*byte_size == 8 && loaded_width == 8))
+                                    && is_low_vec;
                                 let _ = (is_high_vec, is_const);
                                 if !ok {
                                     return false;
