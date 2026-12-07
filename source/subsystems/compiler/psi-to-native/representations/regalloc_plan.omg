@@ -478,6 +478,8 @@ machine op_is_reg_aware(arch: u8, ins: |fir|::Inst) -> bool terminates? {
             25 -> is_scalar_gpr_type(ins.type_id), // OP_SELECT
             26 -> true, // OP_SHL
             27 -> true, // OP_SHR
+            28 -> true, // OP_LOG_AND
+            29 -> true, // OP_LOG_OR
             30 -> true, // OP_LOG_NOT
             33 -> true, // OP_ADD_WRAP
             34 -> true, // OP_SUB_WRAP
@@ -486,6 +488,7 @@ machine op_is_reg_aware(arch: u8, ins: |fir|::Inst) -> bool terminates? {
             41 -> true, // OP_BIT_XOR
             47 -> true, // OP_UNREACHABLE
             57 -> true, // OP_CRASH
+            58 -> true, // OP_PROCESS_EXIT
             88 -> true, // OP_CONST_FLOAT
             89 -> true, // OP_FADD
             90 -> true, // OP_FSUB
@@ -999,9 +1002,23 @@ public machine plan_regalloc(
             || op == |fir|::OP_ACT_RELEASE
             || (op >= 140 && op <= 157);
         plan.has_special_frame = match needs_fr { true -> 1, _ -> plan.has_special_frame };
-        // Clobbered caller-saved GPRs on x86-64:
+        // Clobbered caller-saved GPRs on AArch64 and x86-64:
         let clob: u32 = match arch == ARCH_A64 {
-            true -> 0,
+            true -> match op {
+                4  -> match ins.imm != 0 { true -> 512, _ -> 0 },  // policy ADD: x9
+                5  -> match ins.imm != 0 { true -> 512, _ -> 0 },  // policy SUB: x9
+                19 -> match ins.imm != 0 { true -> 512, _ -> 0 },  // policy MUL: x9
+                21 -> 512,   // MOD (spilled rn): x9
+                106 -> 1536, // SIMD_PACKED_MEM: x9, x10
+                110 -> 512,  // SELECT_MACHINE: x9
+                111 -> 512,  // CALL_INDIRECT: x9
+                115 -> 512,  // STORAGE_ADDR: x9
+                116 -> 512,  // MACHINE_ADDR: x9
+                117 -> 512,  // CODE_LAYOUT: x9
+                120 -> 512,  // FIXED_ARR_LEN: x9
+                177 -> 7680, // BYTE_OBS: x9, x10, x11, x12
+                _ -> 0
+            },
             _ -> match op {
                 20 -> 6,   // DIV: rcx, rdx
                 21 -> 6,   // MOD: rcx, rdx
