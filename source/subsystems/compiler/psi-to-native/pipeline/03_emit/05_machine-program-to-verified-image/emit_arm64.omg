@@ -106,6 +106,7 @@ machine a64_mov_v16b(vd: u32, vn: u32, out: @mutable |emit|::OutputBuffer) -> bo
 // --- Register Numbers (x18 strictly forbidden!) ---
 
 public const REG_X0: u32  = 0;
+public const REG_X1: u32  = 1;
 public const REG_X6: u32  = 6;
 public const REG_X7: u32  = 7;
 public const REG_X8: u32  = 8;
@@ -595,6 +596,16 @@ public machine enc_fmov_d_to_x(rd: u32, rn: u32) -> u32 terminates? {
     let base: u32 in |numeric_policy|::Wrapping = 2657484800u32 as + |numeric_policy|::Wrapping; // 0x9E660000
     (base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
+// UMOV Xd, Vn.D[1] (0x4E183C00 | (vn << 5) | rd): copy high 64-bit lane to GPR.
+public machine enc_umov_d1_to_x(rd: u32, vn: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 1310211072u32 as + |numeric_policy|::Wrapping; // 0x4E183C00
+    (base | (((vn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
+}
+// INS Vd.D[1], Xn (0x4E181C00 | (rn << 5) | vd): insert GPR into high 64-bit lane.
+public machine enc_ins_x_to_d1(vd: u32, rn: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 1310202880u32 as + |numeric_policy|::Wrapping; // 0x4E181C00
+    (base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((vd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
+}
 public machine enc_fcvt_s_to_d(rd: u32, rn: u32) -> u32 terminates? {
     let base: u32 in |numeric_policy|::Wrapping = 505593856u32 as + |numeric_policy|::Wrapping; // 0x1E22C000
     (base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
@@ -875,6 +886,22 @@ machine a64_store_fp_val(plan: @|ra|::RegAllocPlan, pc: u64, src_v: u32, vid: u6
     transition vr != |ra|::REG_NONE {
         true -> a64_fmov_rr(out, is_f64, vr as u32, src_v),
         _ -> emit_word(out, enc_str_d_uimm(src_v, REG_SP, val_off(pc, vid)))
+    }
+}
+
+machine a64_ldr_pair_sp(rt1: u32, rt2: u32, off: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    transition {
+        off <= 504 && (off & 7) == 0 -> emit_word(out, enc_ldp_uimm(rt1, rt2, REG_SP, off)),
+        off <= 32752 && (off & 7) == 0 -> (emit_word(out, enc_ldr_uimm(rt1, REG_SP, off)) && emit_word(out, enc_ldr_uimm(rt2, REG_SP, off + 8))),
+        _ -> false
+    }
+}
+
+machine a64_str_pair_sp(rt1: u32, rt2: u32, off: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    transition {
+        off <= 504 && (off & 7) == 0 -> emit_word(out, enc_stp_uimm(rt1, rt2, REG_SP, off)),
+        off <= 32752 && (off & 7) == 0 -> (emit_word(out, enc_str_uimm(rt1, REG_SP, off)) && emit_word(out, enc_str_uimm(rt2, REG_SP, off + 8))),
+        _ -> false
     }
 }
 
@@ -2191,12 +2218,19 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         let ok_bl: bool = ok_args
             && push_a64_fixup(out, FIXUP_A64_BL26, p_bl, inst.arg0)
             && emit_word(out, enc_bl(0));
+        let is_vec: bool = |fir|::is_simd_type(inst.type_id);
         let is_fp: bool = |ra|::is_scalar_float_type(inst.type_id);
         let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
         ok_bl && match inst.dst > 0 {
-            true -> match is_fp && dr != |ra|::REG_NONE {
-                true -> emit_word(out, enc_fmov_x_to_d(dr as u32, REG_X0)),
-                _ -> a64_store_gpr_val(plan, pc, REG_X0, inst.dst, out)
+            true -> match is_vec {
+                true -> match dr != |ra|::REG_NONE {
+                    true -> (emit_word(out, enc_fmov_x_to_d(dr as u32, REG_X0)) && emit_word(out, enc_ins_x_to_d1(dr as u32, REG_X1))),
+                    _ -> a64_str_pair_sp(REG_X0, REG_X1, val_off(pc, inst.dst), out)
+                },
+                _ -> match is_fp && dr != |ra|::REG_NONE {
+                    true -> emit_word(out, enc_fmov_x_to_d(dr as u32, REG_X0)),
+                    _ -> a64_store_gpr_val(plan, pc, REG_X0, inst.dst, out)
+                }
             },
             _ -> true
         }
@@ -2229,12 +2263,19 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         }
     }
     machine emit_ret(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cs_base: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        let is_vec: bool = |fir|::is_simd_type(ir.ret_type);
         let is_fp: bool = |ra|::is_scalar_float_type(ir.ret_type);
         let vr: u8 = |ra|::get_val_reg(plan, inst.arg0);
         let ok_v: bool = match inst.arg0 > 0 {
-            true -> match is_fp && vr != |ra|::REG_NONE {
-                true -> emit_word(out, enc_fmov_d_to_x(REG_X0, vr as u32)),
-                _ -> a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X0, out)
+            true -> match is_vec {
+                true -> match vr != |ra|::REG_NONE {
+                    true -> (emit_word(out, enc_fmov_d_to_x(REG_X0, vr as u32)) && emit_word(out, enc_umov_d1_to_x(REG_X1, vr as u32))),
+                    _ -> a64_ldr_pair_sp(REG_X0, REG_X1, val_off(pc, inst.arg0), out)
+                },
+                _ -> match is_fp && vr != |ra|::REG_NONE {
+                    true -> emit_word(out, enc_fmov_d_to_x(REG_X0, vr as u32)),
+                    _ -> a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X0, out)
+                }
             },
             _ -> emit_word(out, enc_movz(REG_X0, 0, 0))
         };
