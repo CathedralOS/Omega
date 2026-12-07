@@ -1,13 +1,12 @@
 use super::{IntegerBinaryKind, KnownInteger, KnownScalar, lower_integer_binary, lower_shift};
 use crate::target_lowering::LoweringError;
-use crate::target_lowering::dense_id_map::DenseIdMap;
+use crate::target_lowering::control_flow::observations::ScalarValues;
 use crate::target_lowering::scalar::expressions::insert_value;
 use abstract_operations::AbstractOperation;
-use semantic_vocabulary::ValueId;
 use target_operations::TargetIntegerExpression;
 pub(crate) fn try_lower_integer_operation(
     operation: &AbstractOperation,
-    values: &mut DenseIdMap<ValueId, KnownScalar>,
+    values: &mut ScalarValues<'_>,
     provenance: &mut Vec<semantic_vocabulary::OperationId>,
 ) -> Result<bool, LoweringError> {
     let (psi_operation, result, scalar_type, value) = match operation {
@@ -58,7 +57,7 @@ pub(crate) fn try_lower_integer_operation(
             scalar_type,
             operand,
         } => {
-            let operand_value = match values.get(operand).cloned() {
+            let operand_value = match values.get(operand) {
                 Some(KnownScalar::Integer {
                     scalar_type: operand_type,
                     value,
@@ -90,7 +89,7 @@ pub(crate) fn try_lower_integer_operation(
             target_type,
             operand,
         } => {
-            let operand_value = match values.get(operand).cloned() {
+            let operand_value = match values.get(operand) {
                 Some(KnownScalar::Integer {
                     scalar_type: operand_type,
                     value,
@@ -124,7 +123,7 @@ pub(crate) fn try_lower_integer_operation(
             target_type,
             operand,
         } => {
-            let operand_value = match values.get(operand).cloned() {
+            let operand_value = match values.get(operand) {
                 Some(KnownScalar::Integer {
                     scalar_type: operand_type,
                     value,

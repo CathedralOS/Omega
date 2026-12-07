@@ -173,7 +173,7 @@ fn descriptor_projection_access(
 
 pub(crate) fn observes_count(
     function: &AbstractFunction,
-    values: &DenseIdMap<semantic_vocabulary::ValueId, super::KnownScalar>,
+    values: &crate::target_lowering::control_flow::observations::ScalarValues<'_>,
     length: semantic_vocabulary::ValueId,
     source: &StructuralArgument,
     bytes: bool,
@@ -202,7 +202,7 @@ pub(crate) fn observes_count(
 }
 
 pub(crate) fn observes_measured_length(
-    values: &DenseIdMap<semantic_vocabulary::ValueId, super::KnownScalar>,
+    values: &crate::target_lowering::control_flow::observations::ScalarValues<'_>,
     lengths: &DenseIdMap<semantic_vocabulary::ValueId, StructuralArgument>,
     length: semantic_vocabulary::ValueId,
     source: &StructuralArgument,
@@ -216,7 +216,7 @@ pub(crate) fn observes_measured_length(
     {
         return false;
     }
-    match value {
+    match &value {
         super::KnownInteger::Runtime(TargetIntegerExpression::ByteSequenceLength {
             source: observed,
             source_value,
@@ -229,7 +229,7 @@ pub(crate) fn observes_measured_length(
         }) if !bytes => *source_value == length && matches_descriptor(observed, source, bytes),
         super::KnownInteger::Runtime(TargetIntegerExpression::ScalarHome(home)) => {
             home.source_value == length
-                && home.scalar_type == ScalarType::Integer(*scalar_type)
+                && home.scalar_type == ScalarType::Integer(scalar_type)
                 && lengths
                     .get(&length)
                     .is_some_and(|observed| matches_descriptor(observed, source, bytes))

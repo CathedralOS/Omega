@@ -224,7 +224,8 @@ fn source_checked_obligation_facts(
 ) -> Result<Vec<AcceptedObligationFact>, AbstractInputError> {
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    let validator = terminal_codec::EvidenceSealValidator::new(module, seals);
+    let mut validator = terminal_codec::EvidenceSealValidator::new(module, seals);
+    validator.precheck_intact();
     let attached: Vec<AtomicBool> = (0..seals.len()).map(|_| AtomicBool::new(false)).collect();
 
     let process_function = |function: &optimization_unit::PsiOptimizationFunction| -> Result<Vec<AcceptedObligationFact>, AbstractInputError> {

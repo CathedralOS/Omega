@@ -1,13 +1,13 @@
 use super::{KnownInteger, KnownScalar};
 use crate::target_lowering::LoweringError;
-use crate::target_lowering::dense_id_map::DenseIdMap;
+use crate::target_lowering::control_flow::observations::ScalarValues;
 use abstract_operations::{IntegerShiftDirection, IntegerShiftPolicy};
 use semantic_vocabulary::{IntegerType, ValueId};
 use target_operations::TargetIntegerExpression;
 
 #[allow(clippy::too_many_arguments)]
 pub(in crate::target_lowering::scalar) fn lower_shift(
-    values: &DenseIdMap<ValueId, KnownScalar>,
+    values: &ScalarValues<'_>,
     result: ValueId,
     value_type: IntegerType,
     count_type: IntegerType,
@@ -21,7 +21,7 @@ pub(in crate::target_lowering::scalar) fn lower_shift(
         IntegerShiftPolicy::Wrapping => LoweringError::WrappingShiftOperandTypeMismatch(result),
         IntegerShiftPolicy::Exact { .. } => LoweringError::ExactShiftOperandTypeMismatch(result),
     };
-    let operand = |id, expected_type| match values.get(&id).cloned() {
+    let operand = |id, expected_type| match values.get(&id) {
         Some(KnownScalar::Integer { scalar_type, value }) if scalar_type == expected_type => {
             Ok(value)
         }

@@ -113,7 +113,7 @@ pub(crate) fn lower_byte_observation_with_lengths(
     structural_types: &StructuralTypeLookup<'_>,
     parameters: &[TargetStructuralParameter],
     backings: super::element_views::ElementViewBackings<'_>,
-    values: &mut DenseIdMap<ValueId, KnownScalar>,
+    values: &mut crate::target_lowering::control_flow::observations::ScalarValues<'_>,
     lengths: &DenseIdMap<ValueId, StructuralArgument>,
     provenance: &mut Vec<OperationId>,
 ) -> Result<bool, LoweringError> {
@@ -325,7 +325,7 @@ pub(crate) fn lower_byte_observation_with_lengths(
                 source_value: result.value,
                 source: source.clone(),
                 indices,
-                index: Box::new(index_value.clone().into_expression(*index)),
+                index: Box::new(index_value.into_expression(*index)),
                 length: *length,
                 obligation: *obligation,
             }
@@ -350,7 +350,7 @@ pub(crate) fn resolve_byte_view(
     structural_types: &StructuralTypeLookup<'_>,
     parameters: &[TargetStructuralParameter],
     backings: super::element_views::ElementViewBackings<'_>,
-    values: &DenseIdMap<ValueId, KnownScalar>,
+    values: &crate::target_lowering::control_flow::observations::ScalarValues<'_>,
     lengths: &DenseIdMap<ValueId, StructuralArgument>,
     place: PlaceId,
     active: &mut [PlaceId],
@@ -683,7 +683,7 @@ fn validate_whole_operand(
     function: &AbstractFunction,
     structural_types: &StructuralTypeLookup<'_>,
     backings: super::element_views::ElementViewBackings<'_>,
-    values: &DenseIdMap<ValueId, KnownScalar>,
+    values: &crate::target_lowering::control_flow::observations::ScalarValues<'_>,
     operand: &terminal_psi::control_flow::ByteSequenceOperand,
     invalid: &dyn Fn() -> LoweringError,
 ) -> Result<(), LoweringError> {

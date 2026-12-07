@@ -1,5 +1,5 @@
 use crate::target_lowering::LoweringError;
-use crate::target_lowering::dense_id_map::DenseIdMap;
+use crate::target_lowering::control_flow::observations::ScalarValues;
 use abstract_operations::AbstractParameter;
 use calling_conventions::{ValueLocation, ValuePlacement, ValueShape};
 use semantic_vocabulary::{
@@ -83,7 +83,7 @@ pub(crate) fn scalar_parameter_location(
 }
 
 pub(crate) fn insert_value(
-    values: &mut DenseIdMap<ValueId, KnownScalar>,
+    values: &mut ScalarValues<'_>,
     id: ValueId,
     value: KnownScalar,
 ) -> Result<(), LoweringError> {
@@ -294,7 +294,7 @@ impl KnownInteger {
 }
 
 pub(crate) fn unsigned_u64_endpoint<'a, E>(
-    values: &'a DenseIdMap<ValueId, KnownScalar>,
+    values: &'a ScalarValues<'_>,
     invalid: impl Fn() -> E + 'a,
 ) -> impl Fn(ValueId) -> Result<Box<TargetIntegerExpression>, E> + 'a {
     move |value| {
@@ -308,6 +308,6 @@ pub(crate) fn unsigned_u64_endpoint<'a, E>(
         if scalar_type.sign() != IntegerSign::Unsigned || scalar_type.bits() != Some(64) {
             return Err(invalid());
         }
-        Ok(Box::new(known.clone().into_expression(value)))
+        Ok(Box::new(known.into_expression(value)))
     }
 }

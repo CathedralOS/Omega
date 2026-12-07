@@ -109,28 +109,51 @@ pub fn encode_rows<'term, T: 'term>(
         Visit(&'term T),
         Emit(&'term T, usize),
     }
-    let mut rows = writer.nested();
+    // Patch the row count in place rather than buffering into a nested writer
+    // and copying every encoded table twice. Leaf terms emit directly without
+    // allocating traversal stacks.
+    let count_offset = writer.reserve_u32();
     let mut count = 0_u32;
     let mut completed: Vec<u32> = Vec::new();
     let mut pending = Vec::new();
     let mut scratch = Vec::new();
     for root in roots {
-        pending.push(Step::Visit(root));
+        scratch.clear();
+        children(root, &mut scratch)?;
+        if scratch.is_empty() {
+            write_row(root, writer)?;
+            count = count
+                .checked_add(1)
+                .ok_or(CodecError::CollectionTooLong(label))?;
+            continue;
+        }
+        pending.push(Step::Emit(root, scratch.len()));
+        pending.extend(scratch.iter().rev().map(|child| Step::Visit(*child)));
         while let Some(step) = pending.pop() {
             match step {
                 Step::Visit(term) => {
                     scratch.clear();
                     children(term, &mut scratch)?;
-                    pending.push(Step::Emit(term, scratch.len()));
-                    pending.extend(scratch.iter().rev().map(|child| Step::Visit(*child)));
+                    if scratch.is_empty() {
+                        write_row(term, writer)?;
+                        completed.push(count);
+                        count = count
+                            .checked_add(1)
+                            .ok_or(CodecError::CollectionTooLong(label))?;
+                    } else {
+                        pending.push(Step::Emit(term, scratch.len()));
+                        pending.extend(scratch.iter().rev().map(|child| Step::Visit(*child)));
+                    }
                 }
                 Step::Emit(term, child_count) => {
-                    write_row(term, &mut rows)?;
+                    write_row(term, writer)?;
                     let base = completed.len() - child_count;
                     for handle in completed.drain(base..) {
-                        rows.u32(handle);
+                        writer.u32(handle);
                     }
-                    completed.push(count);
+                    if !pending.is_empty() {
+                        completed.push(count);
+                    }
                     count = count
                         .checked_add(1)
                         .ok_or(CodecError::CollectionTooLong(label))?;
@@ -138,8 +161,7 @@ pub fn encode_rows<'term, T: 'term>(
             }
         }
     }
-    writer.u32(count);
-    writer.bytes(&rows.finish());
+    writer.patch_u32(count_offset, count);
     Ok(())
 }
 
@@ -287,5 +309,82 @@ mod tests {
             decode_scalar_term(&mut Reader::new(&truncated)).unwrap_err(),
             CodecError::UnexpectedEnd
         );
+    }
+
+    #[test]
+    fn leaf_and_multi_root_forests_encode_in_place_and_round_trip() {
+        let leaf = ScalarTerm::boolean(true);
+        let bytes = encoded(&leaf);
+        assert_eq!(&bytes[..4], &1_u32.to_le_bytes());
+        let mut reader = Reader::new(&bytes);
+        assert_eq!(decode_scalar_term(&mut reader).unwrap(), leaf);
+        assert_eq!(reader.remaining(), 0);
+
+        struct Node {
+            id: u8,
+            children: Vec<Node>,
+        }
+        struct NodeTable;
+        impl TermEncoding for NodeTable {
+            type Term = Node;
+            const LABEL: &'static str = "test node";
+            fn children<'term>(term: &'term Node, out: &mut Vec<&'term Node>) {
+                out.extend(term.children.iter());
+            }
+            fn write_row(term: &Node, writer: &mut Writer) -> Result<(), CodecError> {
+                writer.u8(term.id);
+                writer.u8(u8::try_from(term.children.len()).unwrap());
+                Ok(())
+            }
+            fn read_row(
+                reader: &mut Reader<'_>,
+                children: &mut TableChildren<'_, Node>,
+            ) -> Result<Node, CodecError> {
+                let id = reader.u8()?;
+                let count = usize::from(reader.u8()?);
+                Ok(Node {
+                    id,
+                    children: children.take(reader, count)?,
+                })
+            }
+        }
+        let a = Node {
+            id: 1,
+            children: Vec::new(),
+        };
+        let b = Node {
+            id: 2,
+            children: vec![
+                Node {
+                    id: 3,
+                    children: Vec::new(),
+                },
+                Node {
+                    id: 4,
+                    children: vec![Node {
+                        id: 5,
+                        children: Vec::new(),
+                    }],
+                },
+            ],
+        };
+        let c = Node {
+            id: 6,
+            children: Vec::new(),
+        };
+        let mut writer = Writer::default();
+        encode_term_forest::<NodeTable>(&mut writer, [&a, &b, &c]).unwrap();
+        let forest_bytes = writer.finish();
+        assert_eq!(&forest_bytes[..4], &6_u32.to_le_bytes());
+        let mut forest_reader = Reader::new(&forest_bytes);
+        let decoded = decode_term_forest::<NodeTable>(&mut forest_reader).unwrap();
+        assert_eq!(forest_reader.remaining(), 0);
+        assert_eq!(decoded.len(), 3);
+        assert_eq!(decoded[0].id, 1);
+        assert_eq!(decoded[1].id, 2);
+        assert_eq!(decoded[1].children[0].id, 3);
+        assert_eq!(decoded[1].children[1].id, 4);
+        assert_eq!(decoded[1].children[1].children[0].id, 5);
+        assert_eq!(decoded[2].id, 6);
     }
 }
