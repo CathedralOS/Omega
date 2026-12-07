@@ -131,6 +131,79 @@ pub(crate) fn captured_storage_source(
     ))
 }
 
+pub(crate) fn captured_storage_source_indexed(
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    source: PlaceId,
+    path: &[StructuralPathSegment],
+    root_type: StructuralTypeId,
+    position: DescriptorPosition,
+) -> Option<(DescriptorLocation, Option<Projection>, CapturedBacking)> {
+    let prefix_length = path
+        .iter()
+        .position(|segment| matches!(segment, StructuralPathSegment::RuntimeIndex { .. }))
+        .unwrap_or(path.len());
+    if prefix_length == path.len()
+        && let Some((window @ StructuralPathSegment::FixedRange { .. }, array)) = path.split_last()
+    {
+        let location = types.descriptor_location(source, root_type, array, None)?;
+        let array_type = types.descriptor_location_type(root_type, &location.path)?;
+        if !plain_owned_shape_indexed(types, array_type)
+            || !matches!(
+                types.find(array_type)?.shape,
+                StructuralTypeShape::FixedArray { .. }
+            )
+        {
+            return None;
+        }
+        return Some((
+            location,
+            Some(Projection::new(std::slice::from_ref(window)).at(position)),
+            CapturedBacking::StorageAddress,
+        ));
+    }
+    let location = types.descriptor_location(source, root_type, &path[..prefix_length], None)?;
+    if prefix_length == path.len() {
+        return Some((location, None, CapturedBacking::StorageAddress));
+    }
+    let prefix_type = types.descriptor_location_type(root_type, &location.path)?;
+    let suffix = &path[prefix_length..];
+    let prefix_shape = &types.find(prefix_type)?.shape;
+    let capture = if matches!(prefix_shape, StructuralTypeShape::ByteSequence(_)) {
+        CapturedBacking::ByteWindow
+    } else if plain_owned_shape_indexed(types, prefix_type) {
+        CapturedBacking::StorageAddress
+    } else if types.is_descriptor(prefix_type) {
+        CapturedBacking::DescriptorPayload
+    } else if crate::access::access_view_plans::is_access_projection_shape_indexed(
+        types,
+        prefix_type,
+    ) {
+        CapturedBacking::AccessInterpretation
+    } else {
+        return None;
+    };
+    if matches!(capture, CapturedBacking::ByteWindow)
+        && suffix.iter().any(|segment| {
+            !matches!(
+                segment,
+                StructuralPathSegment::RuntimeIndex { .. } | StructuralPathSegment::FixedIndex(_)
+            )
+        })
+    {
+        return None;
+    }
+    if crate::runtime_structural_path_tip(types, prefix_type, suffix).is_none()
+        && crate::primitive_projection_type(types, prefix_type, suffix).is_none()
+    {
+        return None;
+    }
+    Some((
+        location,
+        Some(Projection::new(suffix).at(position)),
+        capture,
+    ))
+}
+
 impl DescriptorMachine {
     /// Bind a scalar actual using the cut where its address was exposed. Remaining scalar
     /// formals are carried to the enclosing caller until backing becomes known.

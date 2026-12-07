@@ -235,12 +235,14 @@ pub fn packed_float_binary_operand_type<'types>(
 ) -> Option<ScalarType> {
     use semantic_vocabulary::{IntegerSign, PackedFloatBinaryOperation::*};
     match (operation, role) {
-        (AddF32x4 | SubF32x4 | MulF32x4, PackedFloatRole::FirstInput | PackedFloatRole::SecondInput | PackedFloatRole::Result) => {
-            plain_f32_array_type(types, root, 4).map(ScalarType::IeeeFloat)
-        }
-        (AddF32x8 | SubF32x8 | MulF32x8, PackedFloatRole::FirstInput | PackedFloatRole::SecondInput | PackedFloatRole::Result) => {
-            plain_f32_array_type(types, root, 8).map(ScalarType::IeeeFloat)
-        }
+        (
+            AddF32x4 | SubF32x4 | MulF32x4,
+            PackedFloatRole::FirstInput | PackedFloatRole::SecondInput | PackedFloatRole::Result,
+        ) => plain_f32_array_type(types, root, 4).map(ScalarType::IeeeFloat),
+        (
+            AddF32x8 | SubF32x8 | MulF32x8,
+            PackedFloatRole::FirstInput | PackedFloatRole::SecondInput | PackedFloatRole::Result,
+        ) => plain_f32_array_type(types, root, 8).map(ScalarType::IeeeFloat),
         (Dot1F32x8, PackedFloatRole::FirstInput | PackedFloatRole::SecondInput) => {
             plain_f32_array_type(types, root, 8).map(ScalarType::IeeeFloat)
         }
@@ -313,16 +315,34 @@ pub fn packed_float_ternary_operand_type<'types>(
 pub fn scalar_array_leaf_path<'types>(
     types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
     root: StructuralTypeId,
+    ordinal: u64,
+) -> Option<Vec<terminal_psi::StructuralPathSegment>> {
+    let limit = types.clone().count();
+    scalar_array_leaf_path_with(types, limit, root, ordinal)
+}
+
+pub(crate) fn scalar_array_leaf_path_indexed(
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    root: StructuralTypeId,
+    ordinal: u64,
+) -> Option<Vec<terminal_psi::StructuralPathSegment>> {
+    scalar_array_leaf_path_with(types, types.len(), root, ordinal)
+}
+
+fn scalar_array_leaf_path_with<'types>(
+    types: impl crate::StructuralDeclarations<'types>,
+    limit: usize,
+    root: StructuralTypeId,
     mut ordinal: u64,
 ) -> Option<Vec<terminal_psi::StructuralPathSegment>> {
-    let (_, count) = scalar_array_leaf_declaration(types.clone(), root)?;
+    let (_, count) = scalar_array_leaf_declaration_with(types.clone(), limit, root)?;
     if ordinal >= count {
         return None;
     }
     let mut dimensions = Vec::new();
     let mut current = root;
     loop {
-        match *crate::structural_shape(types.clone(), current)? {
+        match types.unique(current)?.shape {
             StructuralTypeShape::FixedArray {
                 element,
                 length: terminal_psi::ArrayExtent::Literal(length),
@@ -361,12 +381,21 @@ pub fn scalar_array_leaf_declaration<'types>(
     types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
     root: StructuralTypeId,
 ) -> Option<(&'types StructuralTypeDeclaration, u64)> {
+    let limit = types.clone().count();
+    scalar_array_leaf_declaration_with(types, limit, root)
+}
+
+fn scalar_array_leaf_declaration_with<'types>(
+    types: impl crate::StructuralDeclarations<'types>,
+    limit: usize,
+    root: StructuralTypeId,
+) -> Option<(&'types StructuralTypeDeclaration, u64)> {
     let mut current = root;
     let mut leaf_count = Some(1_u64);
     let mut empty = false;
     let mut array = false;
-    for _ in 0..types.clone().count() {
-        let declaration = crate::structural_declaration(types.clone(), current)?;
+    for _ in 0..limit {
+        let declaration = types.unique(current)?;
         match declaration.shape {
             StructuralTypeShape::FixedArray {
                 element,
@@ -390,13 +419,13 @@ pub fn scalar_array_leaf_declaration<'types>(
 /// one-dimensional fixed array whose length is a target-dependent scalar
 /// application.
 pub fn scalar_array_application_leaf<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
 ) -> Option<(
     &'types StructuralTypeDeclaration,
     semantic_vocabulary::ScalarApplicationId,
 )> {
-    let declaration = crate::structural_declaration(types.clone(), root)?;
+    let declaration = types.unique(root)?;
     let StructuralTypeShape::FixedArray {
         element,
         length: terminal_psi::ArrayExtent::Application(application),
@@ -404,6 +433,6 @@ pub fn scalar_array_application_leaf<'types>(
     else {
         return None;
     };
-    let leaf = crate::structural_declaration(types, element)?;
+    let leaf = types.unique(element)?;
     matches!(leaf.shape, StructuralTypeShape::PrimitiveScalar(_)).then_some((leaf, application))
 }

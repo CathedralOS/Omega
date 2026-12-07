@@ -123,6 +123,24 @@ pub(crate) fn is_access_projection_shape(
     false
 }
 
+pub(crate) fn is_access_projection_shape_indexed(
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    mut root: StructuralTypeId,
+) -> bool {
+    let mut visited = BTreeSet::new();
+    while visited.insert(root) {
+        match types.find(root).map(|row| &row.shape) {
+            Some(StructuralTypeShape::FixedArray { element, .. }) => root = *element,
+            Some(StructuralTypeShape::Record {
+                storage: terminal_psi::StructuralRecordStorage::Accessor(_),
+                fields,
+            }) => return fields.is_empty(),
+            _ => return false,
+        }
+    }
+    false
+}
+
 pub(crate) fn validate_access_view_catalog(
     declarations: &[terminal_psi::StructuralTypeDeclaration],
     identities: &terminal_psi::TerminalIdentityTable,

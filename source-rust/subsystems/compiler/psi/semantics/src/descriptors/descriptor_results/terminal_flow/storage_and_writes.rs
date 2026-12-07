@@ -1,13 +1,11 @@
 use super::*;
-use crate::descriptors::descriptor_lifetimes::descriptor_location;
-use crate::exactly_one::exactly_one;
 use semantic_vocabulary::ScalarTerm;
 
 // Owned access also presents unrestricted copies, except that an owned
 // reference-containing carrier still transfers its tracked permission custody
 // at a call (matching `plain_affine::walk`).
 fn consume_call(
-    module: &TerminalModule,
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
     arguments: &[StructuralArgument],
     mut parameters: impl Iterator<
         Item = (
@@ -24,7 +22,7 @@ fn consume_call(
             && access == StructuralAccess::Owned
             && (multiplicity != StructuralMultiplicity::Unrestricted
                 || terminal_psi::structural_type_contains_reference_by(
-                    |id| module.structural_type(id),
+                    |id| types.find(id),
                     structural_type,
                 ))
         {
@@ -40,19 +38,17 @@ fn consume_call(
 // every transported origin from the same pre-operation state.
 pub(super) fn record_owned_consumption(
     module: &TerminalModule,
-    machine: &TerminalMachine,
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    place_types: &FlatIdMap<PlaceId, StructuralTypeId>,
+    owned_place_retained: &FlatIdMap<PlaceId, bool>,
     operation: &Operation,
     step: &mut DescriptorFlowStep,
 ) -> Option<()> {
     let mut consume = |argument: &StructuralArgument| {
-        let root_type = machine.structural_place_type(argument.place)?;
-        if let Some(consumed) = descriptor_location(
-            &module.types.structural_types,
-            argument.place,
-            root_type,
-            &argument.path,
-            None,
-        ) {
+        let root_type = *place_types.get(&argument.place)?;
+        if let Some(consumed) =
+            types.descriptor_location(argument.place, root_type, &argument.path, None)
+        {
             step.definitions.push(consumed.clone());
             step.consumed.push(consumed);
             return Some(());
@@ -60,14 +56,7 @@ pub(super) fn record_owned_consumption(
         // Moving a runtime-indexed element that carries no descriptors,
         // references, or hidden borrowing contents consumes no descriptor
         // locations.
-        let tip = crate::runtime_structural_path_tip(
-            module.types.structural_types.iter(),
-            root_type,
-            &argument.path,
-        )?;
-        let types = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(
-            &module.types.structural_types,
-        );
+        let tip = crate::runtime_structural_path_tip(types, root_type, &argument.path)?;
         let carries_descriptor = types.any_with_id(tip.id, |ty| {
             ty.shape.is_borrowed_descriptor() || ty.shape.carries_hidden_contents()
         });
@@ -77,18 +66,7 @@ pub(super) fn record_owned_consumption(
         if argument.access != StructuralAccess::Owned {
             return Some(false);
         }
-        if let Some(source) = crate::structural_argument_source(machine, argument.place, 0) {
-            return Some(source.multiplicity != StructuralMultiplicity::Unrestricted);
-        }
-        match &exactly_one(machine.structural_places.iter(), |place| {
-            place.id == argument.place
-        })?
-        .kind
-        {
-            StructuralPlaceKind::TrivialAffineLocal { .. } => Some(true),
-            StructuralPlaceKind::ByteSequenceLiteral { .. } => Some(false),
-            _ => None,
-        }
+        owned_place_retained.get(&argument.place).copied()
     };
     match &operation.kind {
         OperationKind::DecomposeStructuralValue { .. } => {
@@ -118,7 +96,7 @@ pub(super) fn record_owned_consumption(
         let parameters = module
             .invocation_structural_parameters(invocation.callee, invocation.required_contract)?;
         consume_call(
-            module,
+            types,
             invocation.structural_arguments,
             parameters.iter().map(|parameter| {
                 (
@@ -137,7 +115,7 @@ pub(super) fn record_owned_consumption(
     {
         let parameters = &module.boundary_machine(*boundary)?.structural_parameters;
         consume_call(
-            module,
+            types,
             structural_arguments,
             parameters.iter().map(|parameter| {
                 (
@@ -242,14 +220,11 @@ impl FlowAdapter<'_> {
             path.push(semantic_vocabulary::CanonicalStructuralPathSegment::Field(
                 *field,
             ));
-            if let Some(location) =
-                crate::descriptors::descriptor_lifetimes::canonical_descriptor_location(
-                    &self.module.types.structural_types,
-                    *source,
-                    *self.graph.place_types.get(source)?,
-                    &path,
-                )
-                && let Some(result) = operation.result.scalar_ref()
+            if let Some(location) = self.zeroed_cases.types().canonical_descriptor_location(
+                *source,
+                *self.graph.place_types.get(source)?,
+                &path,
+            ) && let Some(result) = operation.result.scalar_ref()
             {
                 self.graph
                     .scalar_payload_reads
@@ -276,6 +251,7 @@ impl FlowAdapter<'_> {
         operation: &Operation,
         step: &mut DescriptorFlowStep,
     ) -> Option<()> {
+        let types = self.zeroed_cases.types();
         // A scalar sibling does not observe the reference leaves
         // beside it. Retain the representation's projected uses;
         // reducing them to roots spuriously extends those loans.
@@ -305,8 +281,7 @@ impl FlowAdapter<'_> {
                 ),
                 StructuralStorageUse::Canonical { root, path } => (
                     root,
-                    crate::descriptor_lifetimes::canonical_descriptor_location(
-                        &self.module.types.structural_types,
+                    types.canonical_descriptor_location(
                         root,
                         *self.graph.place_types.get(&root)?,
                         path,
@@ -319,8 +294,7 @@ impl FlowAdapter<'_> {
                     ));
                     (
                         root,
-                        crate::descriptor_lifetimes::canonical_descriptor_location(
-                            &self.module.types.structural_types,
+                        types.canonical_descriptor_location(
                             root,
                             *self.graph.place_types.get(&root)?,
                             &selected,
@@ -353,8 +327,8 @@ impl FlowAdapter<'_> {
                 let access = access.map(|access| {
                     (
                         access,
-                        descriptor_storage_use_source(
-                            &self.module.types.structural_types,
+                        descriptor_storage_use_source_indexed(
+                            types,
                             self.graph.place_types.get(&root).copied(),
                             &operation.kind,
                             used,
@@ -373,7 +347,7 @@ impl FlowAdapter<'_> {
                     && match used {
                         StructuralStorageUse::Projection(projection) => {
                             crate::primitive_operation_projection_type(
-                                self.module.types.structural_types.iter(),
+                                types,
                                 *self.graph.place_types.get(&root)?,
                                 projection,
                             )
@@ -390,8 +364,8 @@ impl FlowAdapter<'_> {
                 let access = access.map(|access| {
                     (
                         access,
-                        descriptor_storage_use_source(
-                            &self.module.types.structural_types,
+                        descriptor_storage_use_source_indexed(
+                            types,
                             self.graph.place_types.get(&root).copied(),
                             &operation.kind,
                             used,
@@ -426,13 +400,14 @@ impl FlowAdapter<'_> {
         path: &[StructuralPathSegment],
         field: Option<StructuralFieldId>,
     ) -> Option<DescriptorContentsQuery> {
+        let types = self.zeroed_cases.types();
         let mut query = self.value_query(root, path, field)?;
         if let Some(index) = path
             .iter()
             .position(|segment| matches!(segment, StructuralPathSegment::RuntimeIndex { .. }))
         {
             let collection = crate::runtime_structural_path_tip(
-                self.zeroed_cases.types(),
+                types,
                 *self.graph.place_types.get(&root)?,
                 &path[..index],
             )?;
@@ -441,10 +416,7 @@ impl FlowAdapter<'_> {
                 // outside this array. Preserve that full query
                 // rather than turning it into an array write.
                 if query
-                    .inline_steps(
-                        &self.module.types.structural_types,
-                        *self.graph.place_types.get(&root)?,
-                    )
+                    .inline_steps_indexed(types, *self.graph.place_types.get(&root)?)
                     .is_none_or(|inline| inline[index..].contains(&false))
                 {
                     return Some(query);
@@ -453,7 +425,7 @@ impl FlowAdapter<'_> {
                 // region rather than enumerating its extent;
                 // the complete destination was checked above.
                 return super::super::contents::descriptor_contents_query_indexed(
-                    self.zeroed_cases.types(),
+                    types,
                     root,
                     *self.graph.place_types.get(&root)?,
                     &path[..index],
@@ -463,7 +435,7 @@ impl FlowAdapter<'_> {
         }
         if field.is_none() {
             let selected = crate::runtime_structural_path_tip(
-                self.zeroed_cases.types(),
+                types,
                 *self.graph.place_types.get(&root)?,
                 path,
             )?;
@@ -473,9 +445,7 @@ impl FlowAdapter<'_> {
                         .steps
                         .push(DescriptorContentsStep::any_element(element));
                 }
-                StructuralTypeShape::ByteSequence(_)
-                    if is_descriptor(self.module.types.structural_types.iter(), selected.id) =>
-                {
+                StructuralTypeShape::ByteSequence(_) if types.is_descriptor(selected.id) => {
                     return None;
                 }
                 _ => {}
