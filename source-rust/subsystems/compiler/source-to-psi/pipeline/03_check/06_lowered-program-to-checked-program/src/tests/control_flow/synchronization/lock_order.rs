@@ -3369,6 +3369,19 @@ terminates?
         "R11_02: StaticInterruptWork event loop with masked inner sub-cycle",
         &v_inner_cycle,
     );
+
+    // Negative twin 6 (R11_02b): `sleep` calls a helper that only unmasks
+    // interrupts on one branch (`previous == 0`), so the other path stays
+    // masked across the cycle.
+    let conditional_unmask_helper = positive.replace(
+        "machine sleep(context: @InterruptContext, local_wake: @WakeState, previous: u64) -> |never|::Never\n    terminates? {\n        asm { sti; hlt }",
+        "machine do_unmask() reaches |assembly|::MachineControl {\n        asm { sti; hlt }\n    }\n\n    machine maybe_unmask(previous: u64) reaches |assembly|::MachineControl {\n        transition previous == 0u64 {\n            true -> do_unmask(),\n            false -> {}\n        }\n    }\n\n    machine sleep(context: @InterruptContext, local_wake: @WakeState, previous: u64) -> |never|::Never\n    terminates? {\n        maybe_unmask(previous);",
+    );
+    let v_cond_unmask = lower_and_judge(&conditional_unmask_helper);
+    assert_sync_rejected(
+        "R11_02b: StaticInterruptWork event loop calling conditional-unmask helper",
+        &v_cond_unmask,
+    );
 }
 
 #[test]
