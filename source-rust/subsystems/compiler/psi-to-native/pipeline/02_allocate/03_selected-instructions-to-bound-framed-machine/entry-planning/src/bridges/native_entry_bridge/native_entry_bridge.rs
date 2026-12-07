@@ -153,7 +153,11 @@ fn select_interrupt_protocol(request: &NativeEntryBridgeRequest) -> Result<Entry
         return Err(Error::UnsupportedInterruptState);
     }
     let footprint = interrupt_body_footprint(request)?;
-    if !restored.contains_all(footprint.clobbered_state()) {
+    if !restored.contains_all(
+        footprint
+            .clobbered_state()
+            .intersection(state.interrupted_state),
+    ) {
         return Err(Error::InterruptBodyStateExceedsPlan);
     }
     Ok(EntryProtocol {

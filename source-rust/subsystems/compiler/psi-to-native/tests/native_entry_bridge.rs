@@ -278,6 +278,55 @@ mod entry_tests {
         );
     }
 
+    #[test]
+    fn interrupt_entry_allows_permitted_non_interrupted_control_and_segment_clobbers() {
+        use calling_conventions::{MachineState, MachineStateSet, StateEffectsEvidence};
+        let extra = MachineStateSet::new([MachineState::ControlState, MachineState::SegmentState]);
+        let clobber_evidence = StateEffectsEvidence::new(
+            RegisterSet::new([MachineRegister::X86Rax]),
+            RegisterSet::new([MachineRegister::X86Rax]),
+            extra,
+            extra,
+        );
+
+        // Positive: permitted_transitive_use allows ControlState and SegmentState
+        // (for CR3 switch and checked iretq) while interrupted_state excludes them.
+        let mut allowed = interrupt_request(vec![]);
+        allowed.inbound.state.permitted_transitive_use =
+            allowed.inbound.state.permitted_transitive_use.union(extra);
+        allowed.body_footprint = Some(clobber_evidence.clone());
+        assert!(
+            emit_native_entry_bridge(allowed).is_ok(),
+            "permitted ControlState/SegmentState clobber outside interrupted_state must pass"
+        );
+
+        // Negative 1: omitting ControlState/SegmentState from permitted_transitive_use rejects.
+        let mut unpermitted = interrupt_request(vec![]);
+        unpermitted.body_footprint = Some(clobber_evidence.clone());
+        assert_eq!(
+            emit_native_entry_bridge(unpermitted),
+            Err(Error::InterruptBodyStateExceedsPlan)
+        );
+
+        // Negative 2: marking ControlState as interrupted_state without bridge restoration rejects.
+        let mut interrupted = interrupt_request(vec![]);
+        interrupted.inbound.state.permitted_transitive_use = interrupted
+            .inbound
+            .state
+            .permitted_transitive_use
+            .union(extra);
+        interrupted.inbound.state.interrupted_state = interrupted
+            .inbound
+            .state
+            .interrupted_state
+            .union(MachineStateSet::new([MachineState::ControlState]));
+        interrupted.body_footprint = Some(clobber_evidence);
+        assert_eq!(
+            emit_native_entry_bridge(interrupted),
+            Err(Error::InterruptBodyStateExceedsPlan)
+        );
+    }
+
     fn narrow_inbound_clobbers(
         request: &mut NativeEntryBridgeRequest,
         keep: impl Fn(&MachineRegister) -> bool,

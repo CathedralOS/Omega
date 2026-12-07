@@ -111,12 +111,25 @@ pub(super) fn validate(
     }
     let roots = registrations
         .iter()
-        .flat_map(|registration| &registration.callbacks)
-        .map(|callback| {
-            occurrences
-                .get(&callback.application_index)
-                .map(|occurrence| occurrence.callback_thunk_artifact().entry())
-                .ok_or("installed handler has no retained executable occurrence")
+        .flat_map(|registration| {
+            let registration_reached = reached_operations
+                .binary_search(&(registration.machine, registration.operation))
+                .is_ok();
+            registration
+                .callbacks
+                .iter()
+                .map(move |callback| (registration_reached, callback))
+        })
+        .filter_map(|(registration_reached, callback)| {
+            match occurrences.get(&callback.application_index) {
+                Some(occurrence) => {
+                    let entry = occurrence.callback_thunk_artifact().entry();
+                    (registration_reached || entry == input.plan().entry).then_some(Ok(entry))
+                }
+                None => Some(Err(
+                    "installed handler has no retained executable occurrence",
+                )),
+            }
         })
         .collect::<Result<Vec<_>, _>>()?;
     let invocations = Calls::new(
@@ -136,6 +149,9 @@ pub(super) fn validate(
         bodies.map(|_, _| None);
     let mut orders: IdTable<MachineId, Option<ExecutionOrder<'_>>> = bodies.map(|_, _| None);
     for registration in registrations {
+        let registration_reached = reached_operations
+            .binary_search(&(registration.machine, registration.operation))
+            .is_ok();
         let acknowledgement_entry = acknowledgement_entry(
             module,
             registration,
@@ -182,6 +198,11 @@ pub(super) fn validate(
             let occurrence = occurrences
                 .get(&callback.application_index)
                 .ok_or("installed handler has no retained executable occurrence")?;
+            if !registration_reached
+                && occurrence.callback_thunk_artifact().entry() != input.plan().entry
+            {
+                continue;
+            }
             if callback.registrar_machine != registration.machine
                 || callback.registrar != registration.operation
                 || occurrence.terminal_operation() != registration.operation

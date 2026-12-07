@@ -358,7 +358,9 @@ pub(super) fn prepare(
         }
         acknowledgement_entries.sort_unstable_by_key(|entry| entry.application);
         fatal_entries.sort_unstable_by_key(|entry| entry.application);
-        require_authorized_software_interrupt_targets(&work_closure, &acknowledgement_entries)?;
+        if reached.binary_search(&installation).is_ok() {
+            require_authorized_software_interrupt_targets(&work_closure, &acknowledgement_entries)?;
+        }
         let mut installation_assumptions = Vec::new();
         for assumption in request
             .installation_assumptions
