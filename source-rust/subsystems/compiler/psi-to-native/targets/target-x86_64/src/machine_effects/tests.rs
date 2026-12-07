@@ -579,6 +579,7 @@ fn catalog_declares_alias_safe_subtraction_and_control_barriers() {
             | Semantic::ModelSpecificRead
             | Semantic::ModelSpecificWrite
             | Semantic::ProcessorHalt
+            | Semantic::SwapGsBase
             | Semantic::InterruptControl
             | Semantic::MemoryFence
             | Semantic::AtomicFence

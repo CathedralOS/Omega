@@ -79,6 +79,7 @@ pub enum AsmInstructionShape {
     Test, // Bitwise AND of modeled 32-bit x86 register and register/immediate; establishes flags.
     JumpZeroFlag { when_set: bool },
     Halt,
+    SwapGsBase,
     PortOut,
     PortIn,
     RegisterMove, // Data move between writable Omega place and readable value.
@@ -938,6 +939,7 @@ pub fn asm_intrinsic_mnemonic(intrinsic_name: &str) -> Option<&'static str> {
     }
     match intrinsic_name {
         "asm#hlt" => Some("hlt"),
+        "asm#swapgs" => Some("swapgs"),
         "asm#sgdt" => Some("sgdt"),
         "asm#lgdt" => Some("lgdt"),
         "asm#fxsave64" => Some("fxsave64"),
@@ -971,7 +973,7 @@ pub fn asm_catalog_entry(mnemonic: &str) -> Option<AsmCatalogEntry> {
     use AsmInstructionShape::{
         CacheOperation, DerivedExit, DescriptorTableLoad, FlagsRestore, FlagsSnapshot, Halt,
         InstructionSerialization, InterruptControl, JumpState, MemoryTransfer, MsrRead, MsrWrite,
-        PortIn, PortOut, RegisterMove, SchedulingHint,
+        PortIn, PortOut, RegisterMove, SchedulingHint, SwapGsBase,
     };
     use AsmInterruptControlKind::{Disable, Enable};
     use AsmInterruptFlagEffect::{
@@ -1102,6 +1104,12 @@ pub fn asm_catalog_entry(mnemonic: &str) -> Option<AsmCatalogEntry> {
         "hlt" => Contract(AsmInstructionContract::machine_authority(
             Halt,
             Any,
+            NO_OPERANDS,
+            NO_CLOBBERS,
+        )),
+        "swapgs" => Contract(AsmInstructionContract::machine_authority(
+            SwapGsBase,
+            X86_64,
             NO_OPERANDS,
             NO_CLOBBERS,
         )),

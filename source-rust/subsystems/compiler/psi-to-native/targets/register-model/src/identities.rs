@@ -205,6 +205,7 @@ pub fn target_register_environment_identity(
         selected_keys.model_specific_read,
         selected_keys.model_specific_write,
         selected_keys.processor_halt,
+        selected_keys.swap_gs_base,
         selected_keys.privileged_crash,
         selected_keys.interrupt_control,
         selected_keys.memory_fence,

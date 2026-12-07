@@ -720,6 +720,7 @@ fn exhaustive_families_encode_validate_and_reject_corruptions() {
             &[],
         ),
         (RegisterOperation::ProcessorHalt, &[]),
+        (RegisterOperation::SwapGsBase, &[]),
         (
             RegisterOperation::SystemRead(SystemRegister::Rflags),
             &["rax"],
@@ -1237,6 +1238,21 @@ fn system_call_conformance_and_callback_field_vectors() {
 #[test]
 fn encodes_cr3_privilege_exits_and_fxsave64_exact_opcodes() {
     let p = phys();
+
+    // `swapgs` = `0F 01 F8`
+    let swapgs = encode_x86_64_selected_form(
+        p,
+        Kind::RegisterAccess {
+            operation: RegisterOperation::SwapGsBase,
+        },
+        Key {
+            family: Family::SwapGsBase,
+            variant: 0,
+        },
+        &[],
+    )
+    .unwrap();
+    assert_eq!(swapgs.bytes(), &[0x0f, 0x01, 0xf8]);
 
     // `mov r10, cr2` = `41 0F 20 D2` (`0F 20 /2`)
     let read_cr2 = encode_x86_64_selected_form(

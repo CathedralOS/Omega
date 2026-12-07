@@ -81,6 +81,7 @@ mod effects {
     pub(crate) mod ceilings;
     pub(crate) mod crashes;
     pub(crate) mod fx_control;
+    pub(crate) mod gs_regime;
     pub(crate) mod operational;
     pub(crate) mod static_reach;
 }

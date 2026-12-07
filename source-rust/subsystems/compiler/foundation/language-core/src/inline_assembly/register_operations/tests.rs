@@ -51,6 +51,12 @@ fn x86_register_signatures_retain_exact_carriers_and_catalog_identity() {
             None,
         ),
         (
+            "asm#swapgs",
+            AsmRegisterOperation::SwapGsBase,
+            &[][..],
+            None,
+        ),
+        (
             "asm#cli",
             AsmRegisterOperation::InterruptControl(AsmInterruptControlKind::Disable),
             &[][..],
@@ -102,7 +108,7 @@ fn x86_register_signatures_retain_exact_carriers_and_catalog_identity() {
             AsmTargetApplicability::X86_64
         );
     }
-    for tag in [0x202, 0x302, 0x403, u16::MAX] {
+    for tag in [0x202, 0x302, 0x404, u16::MAX] {
         assert_eq!(AsmRegisterOperation::from_catalog_tag(tag), None);
     }
 }

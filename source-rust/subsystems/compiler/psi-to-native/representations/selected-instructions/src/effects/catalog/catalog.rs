@@ -371,6 +371,7 @@ machine_semantic_kinds! {
     { fixed ModelSpecificRead },
     { fixed ModelSpecificWrite },
     { fixed ProcessorHalt },
+    { fixed SwapGsBase },
     { fixed InterruptControl },
     { fixed MemoryFence },
     { fixed ControlRegisterRead },
@@ -490,6 +491,7 @@ pub enum MachineAlternativeFamily {
     ModelSpecificRead,
     ModelSpecificWrite,
     ProcessorHalt,
+    SwapGsBase,
     InterruptControl,
     MemoryFence,
 
@@ -768,6 +770,7 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::ModelSpecificRead => Self::ModelSpecificRead,
             MachineSemanticKind::ModelSpecificWrite => Self::ModelSpecificWrite,
             MachineSemanticKind::ProcessorHalt => Self::ProcessorHalt,
+            MachineSemanticKind::SwapGsBase => Self::SwapGsBase,
             MachineSemanticKind::InterruptControl => Self::InterruptControl,
             MachineSemanticKind::MemoryFence => Self::MemoryFence,
 

@@ -1246,6 +1246,7 @@ fn encoded_effects(
         | S::ModelSpecificRead
         | S::ModelSpecificWrite
         | S::ProcessorHalt
+        | S::SwapGsBase
         | S::InterruptControl
         | S::ControlRegisterRead
         | S::ControlRegisterWrite

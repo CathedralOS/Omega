@@ -2738,6 +2738,138 @@ reaches |assembly|::PortIo
 "#,
     );
 
+    // 1c. `swapgs`: persistent GS.base regime tracking with positive and negative twins.
+    assert_accepted(
+        "paired swapgs restores kernel GS.base before normal return",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl
+{
+    asm {
+        swapgs;
+        swapgs;
+    }
+}
+"#,
+    );
+    assert_accepted(
+        "swapgs before non-local sysretq privilege exit",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let star_msr: u32 = 3221225601;
+    let lstar_msr: u32 = 3221225602;
+    let star_val: u64 = 5348058917240832;
+    let lstar_val: u64 = 18446603336221196288;
+    let user_rip: u64 = 4194304;
+    let user_flags: u64 = 514;
+    asm { wrmsr star_msr, star_val }
+    asm { wrmsr lstar_msr, lstar_val }
+    asm {
+        swapgs;
+        sysretq user_rip, user_flags;
+    }
+}
+"#,
+    );
+    assert_rejected(
+        "conditional swapgs joining kernel and user GS.base before sysretq must reject",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main(flag: bool)
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let star_msr: u32 = 3221225601;
+    let lstar_msr: u32 = 3221225602;
+    let star_val: u64 = 5348058917240832;
+    let lstar_val: u64 = 18446603336221196288;
+    let user_rip: u64 = 4194304;
+    let user_flags: u64 = 514;
+    asm { wrmsr star_msr, star_val }
+    asm { wrmsr lstar_msr, lstar_val }
+    transition flag {
+        true -> swapped(user_rip, user_flags),
+        false -> exit(user_rip, user_flags),
+    }
+    machine swapped(target_rip: u64, target_flags: u64) {
+        asm { swapgs }
+        transition true {
+            true -> exit(target_rip, target_flags),
+            false -> exit(target_rip, target_flags),
+        }
+    }
+    machine exit(target_rip: u64, target_flags: u64) {
+        asm { sysretq target_rip, target_flags }
+    }
+}
+"#,
+    );
+    assert_rejected(
+        "unpaired swapgs returning to ordinary code must reject",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl
+{
+    asm { swapgs }
+}
+"#,
+    );
+    assert_rejected(
+        "calling ordinary Omega machine while user GS.base is active must reject",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine helper() {}
+
+machine main()
+reaches |assembly|::MachineControl
+{
+    asm { swapgs }
+    helper();
+    asm { swapgs }
+}
+"#,
+    );
+    assert_rejected(
+        "conditional swapgs joining kernel and user GS.base regimes must reject",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main(flag: bool)
+reaches |assembly|::MachineControl
+{
+    transition flag {
+        true -> swapped(),
+        false -> done(),
+    }
+    machine swapped() {
+        asm { swapgs }
+        transition true {
+            true -> done(),
+            false -> done(),
+        }
+    }
+    machine done() {}
+}
+"#,
+    );
+    assert_rejected(
+        "swapgs without MachineControl reach must reject",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::PortIo
+{
+    asm {
+        swapgs;
+        swapgs;
+    }
+}
+"#,
+    );
+
     // 2. `iretq`: Ring-0, Ring-3, `@frame`, linear ack, and negative twins.
     assert_accepted(
         "iretq Ring-0 5-operand exit",
