@@ -847,6 +847,7 @@ machine Main::main(@mutable self) {
     self.check_termination_subject_expressions();
     self.check_nested_transition_arm_blocks();
     self.check_stack_demand_and_generic_invokes();
+    self.check_false_first_match_and_guarded_crashes();
     self.parser.parse_view("machine p(){machine self(){}}");
     self.check_syntax_refused(20, 24);
     self.parser.parse_view("machine p(){machine 7(){}}");
@@ -3824,5 +3825,45 @@ machine Main::check_stack_demand_and_generic_invokes(@mutable self) {
     self.parser.parse_view("public boundary trait T { machine f() -> u64 reaches T stack 64 bytes stack 64 bytes; }");
     self.check_refused();
     self.parser.parse_view("public machine bad() invokes |layout|::Supply<> {}");
+    self.check_refused();
+}
+
+machine Main::check_false_first_match_and_guarded_crashes(@mutable self) {
+    let bool_match: @[u8] = "machine pick(idx: u64, limit: u64) -> u64 { match idx < limit { false -> limit, true -> { let next: u64 = idx; next } } }";
+    self.parser.parse_view(bool_match);
+    self.check_complete();
+
+    let bool_value: @[u8] = "machine choose(flag: bool) -> u64 { match flag { false -> 7, _ -> 9 } }";
+    self.parser.parse_view(bool_value);
+    self.check_complete();
+
+    self.parser.parse_view("machine dup_false(flag: bool) -> u64 { match flag { false -> 1, false -> 2 } }");
+    self.check_refused();
+    self.parser.parse_view("machine dup_true(flag: bool) -> u64 { match flag { true -> 1, true -> 2 } }");
+    self.check_refused();
+
+    let guarded_boundary: @[u8] = "public boundary machine I8::from_f32(value: f32) -> i8 in |numeric_policy|::Trapping ensures result == FloatSemantics::to_i8(Float::meaning32(value)) crashes? Trap value != value || value <= -129.0f32 || value >= 128.0f32;";
+    self.parser.parse_view(guarded_boundary);
+    self.check_complete();
+    assert self.parser.machine_clause_count == 1;
+    assert self.parser.machine_clauses[0].guard_count == 1;
+    self.check_span_bounds(guarded_boundary, self.parser.machine_clauses[0].start, self.parser.machine_clauses[0].end,
+        "crashes? Trap value != value || value <= -129.0f32 || value >= 128.0f32");
+
+    let multi_guard: @[u8] = "machine div_checked(a: i32, b: i32, stack: i32) -> i32 crashes? Trap b == 0, stack == 0 requires a >= 0 { a }";
+    self.parser.parse_view(multi_guard);
+    self.check_complete();
+    assert self.parser.machine_clause_count == 1;
+    assert self.parser.machine_clauses[0].guard_count == 2;
+
+    let unguarded_before_stack: @[u8] = "public boundary trait T { machine op(x: u64) -> u64 reaches T crashes? Trap stack 4096 bytes; }";
+    self.parser.parse_view(unguarded_before_stack);
+    self.check_complete();
+    assert self.parser.machine_clause_count == 3;
+    assert self.parser.machine_clauses[1].guard_count == 0;
+
+    self.parser.parse_view("machine bad(x: i32) crashes? Trap x == 0;");
+    self.check_refused();
+    self.parser.parse_view("public boundary machine bad(x: i32) crashes? Trap x == 0,;");
     self.check_refused();
 }

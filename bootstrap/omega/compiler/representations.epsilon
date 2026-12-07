@@ -698,11 +698,13 @@ data OmegaRequirementOwner {
     case Machine;
     case Domain;
     case TerminationSubject;
+    case CrashGuard;
 }
 
 data OmegaPredicateDirection {
     case Entry;
     case Exit;
+    case CrashGuard;
 }
 
 data OmegaRequirementSyntax {
@@ -777,6 +779,8 @@ data OmegaMachineClauseSyntax {
     // Arguments index the same ordered expression-handle table as source calls.
     first_view_argument: i32;
     view_argument_count: i32;
+    first_guard: i32;
+    guard_count: i32;
     by_keyword: OmegaRelativeSpan;
     arrow: OmegaRelativeSpan;
     has_external_binding: i32;
@@ -1160,6 +1164,7 @@ data OmegaMatchExpressionFrame {
     first_arm: i32;
     last_arm: i32;
     reading_false_arm: i32;
+    inverted_boolean: i32;
     position: OmegaMatchPosition;
     block_test: i32;
     enclosing_arm: i32;
@@ -1775,6 +1780,7 @@ data OmegaParser {
     state_first_requirement: i32;
     state_block_bound: i32;
     crash_modality: OmegaMachineClauseKind;
+    crash_guard_first: i32;
     state_may_diverge: i32;
     machine_parameter_has_more: i32;
     machine_path_member_count: i32;
