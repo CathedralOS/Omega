@@ -190,14 +190,14 @@ impl Program<'_> {
             TypeReferenceNode::Named { symbol, .. } if symbol.is_valid() => {
                 if let Some(slot_index) = slots.iter().rposition(|slot| slot.symbol == *symbol) {
                     let slot = &slots[slot_index];
-                    let Some(actual) = slot.value_type.scalar() else {
+                    if slot.value_type.scalar().is_none() {
                         return Err(crate::reject(
                             id,
                             source,
                             "value index argument must have its binder's scalar type",
                         ));
-                    };
-                    if actual != expected {
+                    }
+                    if slot.value_type != ValueType::plain(expected) {
                         return Err(crate::reject(
                             id,
                             source,
@@ -214,7 +214,7 @@ impl Program<'_> {
             }
             TypeReferenceNode::ConstExpression(expr) => {
                 if let Ok(term) = self.erased_term(id, slots, *expr, Some(expected)) {
-                    if term.result.and_then(ValueType::scalar) != Some(expected) {
+                    if term.result != Some(ValueType::plain(expected)) {
                         return Err(crate::reject(
                             id,
                             source,
@@ -303,7 +303,7 @@ impl Program<'_> {
                             scope.slots.iter().rposition(|slot| slot.symbol == *symbol)
                         {
                             let slot = &scope.slots[position];
-                            if slot.value_type.scalar() != Some(scalar_type) {
+                            if slot.value_type != ValueType::plain(scalar_type) {
                                 return Err(crate::reject(
                                     id,
                                     SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
@@ -324,9 +324,9 @@ impl Program<'_> {
                             scope,
                             *expr,
                             crate::read::clause_terms::ClauseUse::Scalar(Some(scalar_type)),
-                        ) && let Ok((term, _)) = term.scalar(id)
+                        ) && let Ok((term, supplied)) = term.scalar(id)
                         {
-                            if term.scalar_type() != scalar_type {
+                            if supplied != ValueType::plain(scalar_type) {
                                 return Err(crate::reject(
                                     id,
                                     SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
