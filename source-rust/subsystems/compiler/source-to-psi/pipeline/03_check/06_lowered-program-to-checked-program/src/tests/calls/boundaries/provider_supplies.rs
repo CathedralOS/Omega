@@ -620,9 +620,13 @@ fn a_supplied_body_has_no_cached_or_selected_named_entry() {
         .program,
     );
     assert!(
-        matches!(verdicts.as_slice(), [Ok(RouteVerdict::FallBack(refusal))]
-        if refusal.detail.contains("boundary conformer is callable only through its provider slot")),
-        "a provider cannot be selected as an ordinary named program entry"
+        matches!(verdicts.as_slice(), [Ok(RouteVerdict::Rejected { violations, .. })]
+        if violations.iter().any(|violation| {
+            violation
+                .statement
+                .contains("boundary conformer is callable only through its provider slot")
+        })),
+        "a provider cannot be selected as an ordinary named program entry: {verdicts:?}"
     );
 }
 
