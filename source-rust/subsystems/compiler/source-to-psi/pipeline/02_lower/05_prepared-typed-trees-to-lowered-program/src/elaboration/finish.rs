@@ -370,27 +370,32 @@ pub(super) fn finish_reading_into<'source>(
         &program,
         &program.requirements,
     )?;
-    references::results::publish(&mut elaboration, &program.selections, parallel_machines)
-        .map_err(|refusal| {
-            let span = refusal.source_span.or_else(|| {
-                program
-                    .machine_context(refusal.site.in_machine()?.0)
-                    .map(|row| &row.names)
-                    .and_then(|names| names.declared)
-            });
-            refusal.with_source_span(span)
-        })?;
-    finish_storage(diagnostic, &mut elaboration, further, parallel_machines).map_err(
-        |refusal| {
-            let refusal =
-                references::results::moved_use_behind(&elaboration, &refusal).unwrap_or(refusal);
-            let span = refusal.source_span.or_else(|| {
-                program
-                    .machine_context(refusal.site.in_machine()?.0)
-                    .map(|row| &row.names)
-                    .and_then(|names| names.declared)
-            });
-            refusal.with_source_span(span)
+    with_provisional_provider_selections(
+        diagnostic,
+        selected_providers.as_ref(),
+        &mut elaboration,
+        |elaboration| {
+            references::results::publish(elaboration, &program.selections, parallel_machines)
+                .map_err(|refusal| {
+                    let span = refusal.source_span.or_else(|| {
+                        program
+                            .machine_context(refusal.site.in_machine()?.0)
+                            .map(|row| &row.names)
+                            .and_then(|names| names.declared)
+                    });
+                    refusal.with_source_span(span)
+                })?;
+            finish_storage(diagnostic, elaboration, further, parallel_machines).map_err(|refusal| {
+                let refusal =
+                    references::results::moved_use_behind(elaboration, &refusal).unwrap_or(refusal);
+                let span = refusal.source_span.or_else(|| {
+                    program
+                        .machine_context(refusal.site.in_machine()?.0)
+                        .map(|row| &row.names)
+                        .and_then(|names| names.declared)
+                });
+                refusal.with_source_span(span)
+            })
         },
     )?;
     elaboration.generic_storage = program.generic_storage_bindings(diagnostic)?;
@@ -536,4 +541,42 @@ fn static_interrupt_install_work(
         }
     }
     pairs
+}
+
+/// Temporarily exposes prepared provider selections and their service schemas
+/// on `elaboration.module` while Stage 05 reference-result and storage lowering
+/// run, then restores the pre-publication tables so `finalize_source` still
+/// publishes calling and provider schemas in canonical source order.
+///
+/// Without these provisional selections, `DescriptorAnalysis` in Stage 05
+/// classifies selected checked providers as opaque while Stage 06 (after
+/// `finalize_source`) replays their checked bodies, which can expose dead
+/// stored references in Stage 06 that Stage 05 never saw.
+fn with_provisional_provider_selections<T>(
+    context: MachineId,
+    selected: Option<&declare::provider_selections::SourceProviderSelections<'_>>,
+    elaboration: &mut crate::Elaboration,
+    f: impl FnOnce(&mut crate::Elaboration) -> Checked<T>,
+) -> Checked<T> {
+    let Some(selected) = selected.filter(|selected| !selected.rows.is_empty()) else {
+        return f(elaboration);
+    };
+    if !elaboration.module.interfaces.provider_selections.is_empty()
+        || !elaboration.module.interfaces.provider_exports.is_empty()
+    {
+        return f(elaboration);
+    }
+    let saved_identities = elaboration.module.identities.clone();
+    let saved_service_schemas = elaboration.module.interfaces.service_schemas.clone();
+    let saved_provider_selections =
+        std::mem::take(&mut elaboration.module.interfaces.provider_selections);
+    let saved_provider_exports =
+        std::mem::take(&mut elaboration.module.interfaces.provider_exports);
+    let result = declare::provider_selections::publish(context, selected, elaboration)
+        .and_then(|()| f(elaboration));
+    elaboration.module.identities = saved_identities;
+    elaboration.module.interfaces.service_schemas = saved_service_schemas;
+    elaboration.module.interfaces.provider_selections = saved_provider_selections;
+    elaboration.module.interfaces.provider_exports = saved_provider_exports;
+    result
 }
