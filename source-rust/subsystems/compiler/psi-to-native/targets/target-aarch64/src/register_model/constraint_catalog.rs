@@ -9,10 +9,10 @@ use crate::register_model::{
     AARCH64_DARWIN_HOSTED_EXIT_PROCESS_I32, AARCH64_DARWIN_HOSTED_READ_BYTE,
     AARCH64_DARWIN_HOSTED_WRITE_BYTE_I32, AARCH64_DARWIN_RETURN, AARCH64_DARWIN_RETURN_UNIT,
     AARCH64_DIVIDE_I64, AARCH64_DIVIDE_U64, AARCH64_FLOAT32_TO_BITS, AARCH64_FLOAT64_TO_BITS,
-    AARCH64_FRAME_ADDRESS, AARCH64_HOSTED_EXIT_PROCESS_I32, AARCH64_HOSTED_READ_BYTE,
-    AARCH64_HOSTED_WRITE_BYTE_I32, AARCH64_INLINE_ASSEMBLY_DEFAULT, AARCH64_JUMP,
-    AARCH64_LINUX_SYSTEM_CALL, AARCH64_LOAD_ENCODED_SCALAR, AARCH64_LOAD_PACKED, AARCH64_LOAD8,
-    AARCH64_LOAD8_INDEXED, AARCH64_LOAD16, AARCH64_LOAD32, AARCH64_LOAD64,
+    AARCH64_FLOAT64_TO_VECTOR128, AARCH64_FRAME_ADDRESS, AARCH64_HOSTED_EXIT_PROCESS_I32,
+    AARCH64_HOSTED_READ_BYTE, AARCH64_HOSTED_WRITE_BYTE_I32, AARCH64_INLINE_ASSEMBLY_DEFAULT,
+    AARCH64_JUMP, AARCH64_LINUX_SYSTEM_CALL, AARCH64_LOAD_ENCODED_SCALAR, AARCH64_LOAD_PACKED,
+    AARCH64_LOAD8, AARCH64_LOAD8_INDEXED, AARCH64_LOAD16, AARCH64_LOAD32, AARCH64_LOAD64,
     AARCH64_MATERIALIZE_BOOLEAN, AARCH64_MATERIALIZE_I64, AARCH64_MULTIPLY_I64,
     AARCH64_PACKED_ABS_DIFF_I16X8, AARCH64_PACKED_ABS_DIFF_I16X8_REG, AARCH64_PACKED_ABS_I16X8,
     AARCH64_PACKED_ABS_I16X8_REG, AARCH64_PACKED_ADD_F32X4, AARCH64_PACKED_ADD_F32X4_REG,
@@ -77,12 +77,13 @@ use crate::register_model::{
     AARCH64_SCALED_INDEXED_LOAD, AARCH64_SCAN_BYTE_SEQUENCE, AARCH64_SHIFT_I64, AARCH64_STORE,
     AARCH64_STORE_ENCODED_SCALAR, AARCH64_STORE_PACKED, AARCH64_STORE64, AARCH64_SUBTRACT_I64,
     AARCH64_SUBTRACT_I64_IMMEDIATE, AARCH64_TRAPPING_BINARY, AARCH64_TRAPPING_CONVERT,
-    AARCH64_TRAPPING_FIXED_PAIR, AARCH64_TRAPPING_SHIFT, AARCH64_ZERO_BYTES,
-    aarch64_aapcs64_normalized_foreign_call_keys, aarch64_aapcs64_register_call_keys,
-    aarch64_aapcs64_register_unit_call_keys, aarch64_darwin_normalized_foreign_call_keys,
-    aarch64_darwin_register_call_keys, aarch64_darwin_register_unit_call_keys,
-    aarch64_register_aggregate_call_keys, aarch64_register_aggregate_return_keys,
-    canonical_aarch64_physical_register_model_identity, validated_aarch64_physical_register_model,
+    AARCH64_TRAPPING_FIXED_PAIR, AARCH64_TRAPPING_SHIFT, AARCH64_VECTOR128_TO_FLOAT64,
+    AARCH64_ZERO_BYTES, aarch64_aapcs64_normalized_foreign_call_keys,
+    aarch64_aapcs64_register_call_keys, aarch64_aapcs64_register_unit_call_keys,
+    aarch64_darwin_normalized_foreign_call_keys, aarch64_darwin_register_call_keys,
+    aarch64_darwin_register_unit_call_keys, aarch64_register_aggregate_call_keys,
+    aarch64_register_aggregate_return_keys, canonical_aarch64_physical_register_model_identity,
+    validated_aarch64_physical_register_model,
 };
 use crate::register_model::{AARCH64_ACCESSOR_READ, AARCH64_ACCESSOR_WRITE};
 use crate::register_model::{float_scalar_calls, indirect_results, mixed_calls};
@@ -808,6 +809,20 @@ pub fn aarch64_register_constraint_catalog(
             vec![
                 allocatable(0, RegisterOperandAccess::Use, VECTOR128),
                 allocatable(1, RegisterOperandAccess::Def, GPR64),
+            ],
+        ),
+        (
+            AARCH64_FLOAT64_TO_VECTOR128,
+            vec![
+                allocatable(0, RegisterOperandAccess::Use, FLOAT64),
+                allocatable(1, RegisterOperandAccess::Def, VECTOR128),
+            ],
+        ),
+        (
+            AARCH64_VECTOR128_TO_FLOAT64,
+            vec![
+                allocatable(0, RegisterOperandAccess::Use, VECTOR128),
+                allocatable(1, RegisterOperandAccess::Def, FLOAT64),
             ],
         ),
         (

@@ -83,6 +83,8 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedMaterializeZero
         | PackedFromGpr64ZeroExtend
         | PackedToGpr64
+        | Float64ToVector128
+        | Vector128ToFloat64
         | PackedFromGpr64Pair
         | PackedAddI16x8Reg
         | PackedSubI16x8Reg

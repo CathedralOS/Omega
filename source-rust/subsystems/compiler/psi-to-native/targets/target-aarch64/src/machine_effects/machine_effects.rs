@@ -1047,6 +1047,8 @@ fn encoded_effects(
         }
         S::PackedFromGpr64ZeroExtend
         | S::PackedToGpr64
+        | S::Float64ToVector128
+        | S::Vector128ToFloat64
         | S::PackedShiftRightArithmeticI16x8Reg
         | S::PackedWidenU8x8ToI16x8Reg
         | S::PackedNarrowI16x8ToU8x8SaturatingReg
@@ -1305,7 +1307,9 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
             minimum_bytes: 0,
             maximum_bytes: Some(4),
         },
-        MachineSemanticKind::PackedCopy128Reg => MachineSizeKnowledge::EncoderResolved {
+        MachineSemanticKind::PackedCopy128Reg
+        | MachineSemanticKind::Float64ToVector128
+        | MachineSemanticKind::Vector128ToFloat64 => MachineSizeKnowledge::EncoderResolved {
             minimum_bytes: 0,
             maximum_bytes: Some(4),
         },

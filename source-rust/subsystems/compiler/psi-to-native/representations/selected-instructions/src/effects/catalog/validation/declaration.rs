@@ -493,6 +493,8 @@ pub(super) fn validate_size_knowledge(
             MachineSemanticKind::CopyI64
                 | MachineSemanticKind::PackedCopy128Reg
                 | MachineSemanticKind::PackedCopy256Reg
+                | MachineSemanticKind::Float64ToVector128
+                | MachineSemanticKind::Vector128ToFloat64
         ) => {}
         MachineSizeKnowledge::ExactBytes(0)
         | MachineSizeKnowledge::EncoderResolved {

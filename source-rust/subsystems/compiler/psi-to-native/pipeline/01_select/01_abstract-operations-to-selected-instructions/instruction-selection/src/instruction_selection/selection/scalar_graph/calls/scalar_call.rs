@@ -13,7 +13,7 @@ pub(crate) fn emit(
     operation: &LegalizedScalarInstruction,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     builder: &mut Builder<'_>,
-) -> Result<VirtualRegisterId, SelectedInstructionError> {
+) -> Result<Option<VirtualRegisterId>, SelectedInstructionError> {
     let invalid = || SelectedInstructionError::unsupported_shape(function);
     let LegalizedScalarInstructionKind::Call(call) = &operation.kind else {
         return Err(invalid());
@@ -85,6 +85,27 @@ pub(crate) fn emit(
             },
         ),
     )?;
+    if let Some(reg_keys) = builder.scalar_float_plan.keys
+        && builder.scalar_float_plan.is_vec_only(result.value)
+        && builder.registers[short_result.0 as usize].class == reg_keys.float64_class
+    {
+        let vec_output = builder.register(result.value, result.definition_site, scalar_type)?;
+        builder.registers[vec_output.0 as usize].class = reg_keys.vec128_class;
+        builder.emit(
+            SelectedInstructionKind::Float64ToVector128,
+            reg_keys.float64_to_vec128_key,
+            &[short_result, vec_output],
+            super::super::value_provenance(result.value),
+        )?;
+        builder.live_float_registers.insert(
+            result.value,
+            vec_output,
+            result.definition_site,
+            scalar_type,
+            true,
+        );
+        return Ok(None);
+    }
     let output = builder.register(result.value, result.definition_site, scalar_type)?;
     let (kind, key) = incoming_float_transfer(scalar_type.as_checking(), &builder.constraints.keys)
         .unwrap_or_else(|| {
@@ -108,5 +129,5 @@ pub(crate) fn emit(
         &[short_result, output],
         super::super::value_provenance(result.value),
     )?;
-    Ok(output)
+    Ok(Some(output))
 }

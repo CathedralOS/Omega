@@ -96,6 +96,8 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedMaterializeZero
             | Kind::PackedFromGpr64ZeroExtend
             | Kind::PackedToGpr64
+            | Kind::Float64ToVector128
+            | Kind::Vector128ToFloat64
             | Kind::PackedFromGpr64Pair
             | Kind::PackedAddI16x8Reg
             | Kind::PackedSubI16x8Reg
@@ -183,6 +185,21 @@ fn resolve_vec(physical: &ValidatedPhysicalRegisterModel, id: RegisterViewId) ->
         .strip_prefix('q')
         .and_then(|s| s.parse::<u8>().ok())
         .filter(|&i| i <= 31 && view.bits == 128 && view.allocatable)
+        .ok_or(Error::EncodedFormMismatch)
+}
+
+fn resolve_float64(
+    physical: &ValidatedPhysicalRegisterModel,
+    id: RegisterViewId,
+) -> Result<u8, Error> {
+    let view = physical
+        .model()
+        .view(id)
+        .ok_or(Error::EncodedFormMismatch)?;
+    view.name
+        .strip_prefix('d')
+        .and_then(|s| s.parse::<u8>().ok())
+        .filter(|&i| i <= 31 && view.bits == 64 && view.allocatable)
         .ok_or(Error::EncodedFormMismatch)
 }
 
@@ -1311,6 +1328,52 @@ fn encode(
             // fmov x(d), d(s) — copies low 64 bits from NEON register to GPR
             Ok(make_encoded(
                 &[enc::fmov_to_g(true, d, s)],
+                operands,
+                vec![0],
+                vec![1],
+                &[],
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
+        Kind::Float64ToVector128 => {
+            check_alt(physical, alternative, Fam::Float64ToVector128)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let s = resolve_float64(physical, src_id)?;
+            let d = resolve_vec(physical, dst_id)?;
+            // `dN` is the low 64 bits of `qN`; same register number elides to 0 bytes,
+            // otherwise `fmov d(d), d(s)` copies within the FP register bank.
+            let words: Vec<u32> = if d == s {
+                Vec::new()
+            } else {
+                vec![0x1e60_4000 | ((s as u32) << 5) | (d as u32)]
+            };
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0],
+                vec![1],
+                &[],
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
+        Kind::Vector128ToFloat64 => {
+            check_alt(physical, alternative, Fam::Vector128ToFloat64)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let s = resolve_vec(physical, src_id)?;
+            let d = resolve_float64(physical, dst_id)?;
+            let words: Vec<u32> = if d == s {
+                Vec::new()
+            } else {
+                vec![0x1e60_4000 | ((s as u32) << 5) | (d as u32)]
+            };
+            Ok(make_encoded(
+                &words,
                 operands,
                 vec![0],
                 vec![1],
