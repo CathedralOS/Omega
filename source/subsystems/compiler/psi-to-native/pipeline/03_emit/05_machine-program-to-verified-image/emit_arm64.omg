@@ -240,6 +240,67 @@ public machine enc_fmov_s(rd: u32, rn: u32) -> u32 terminates? {
     (base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
 
+// MOVI Dd, #0 (0x2F00E400 | rd): zeroes 64-bit D register (and upper 64 bits of Vd) for +0.0 f32/f64.
+public machine enc_movi_d_zero(rd: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 788587520u32 as + |numeric_policy|::Wrapping; // 0x2F00E400
+    (base | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
+}
+
+// FMOV Dd, #imm8 (0x1E601000 | (imm8 << 13) | rd): ARMv8-A 8-bit binary64 immediate.
+public machine enc_fmov_d_imm8(rd: u32, imm8: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 509612032u32 as + |numeric_policy|::Wrapping; // 0x1E601000
+    (base | (((imm8 & 255) << 13) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
+}
+
+// FMOV Sd, #imm8 (0x1E201000 | (imm8 << 13) | rd): ARMv8-A 8-bit binary32 immediate.
+public machine enc_fmov_s_imm8(rd: u32, imm8: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 505417728u32 as + |numeric_policy|::Wrapping; // 0x1E201000
+    (base | (((imm8 & 255) << 13) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
+}
+
+public const A64_FIMM_NONE: u32      = 0;
+public const A64_FIMM_ZERO: u32      = 1;
+public const A64_FIMM_IMM8_BASE: u32 = 256;
+
+// Matches Rust #9999 `aarch64_scalar_float_immediate_encoding`: returns A64_FIMM_ZERO for +0.0,
+// (A64_FIMM_IMM8_BASE | imm8) for ARMv8-A 8-bit float immediates (-1)^s * 2^(e-3) * (16+f)/16,
+// or A64_FIMM_NONE (fail-closed) for -0.0, NaN, Inf, and all other bit patterns.
+public machine a64_scalar_float_imm_enc(is_f64: bool, bits: u64) -> u32 terminates? {
+    transition bits == 0 {
+        true -> A64_FIMM_ZERO,
+        _ -> match is_f64 {
+            true -> enc_f64_imm8(bits),
+            _ -> enc_f32_imm8(bits)
+        }
+    }
+    machine enc_f64_imm8(bits: u64) -> u32 terminates? {
+        let low_zero: bool = (bits & 281474976710655u64) == 0; // 0x0000_FFFF_FFFF_FFFF
+        let exp: u64 = (bits >> 52) & 2047u64;
+        transition low_zero && exp >= 1020u64 && exp <= 1027u64 {
+            true -> pack_imm8(((bits >> 63) & 1u64) as u32, exp < 1024u64, (exp & 3u64) as u32, ((bits >> 48) & 15u64) as u32),
+            _ -> A64_FIMM_NONE
+        }
+    }
+    machine enc_f32_imm8(bits: u64) -> u32 terminates? {
+        let hi_zero: bool = (bits >> 32) == 0;
+        let low_zero: bool = (bits & 524287u64) == 0; // 0x0007_FFFF
+        let exp: u64 = (bits >> 23) & 255u64;
+        transition hi_zero && low_zero && exp >= 124u64 && exp <= 131u64 {
+            true -> pack_imm8(((bits >> 31) & 1u64) as u32, exp < 128u64, (exp & 3u64) as u32, ((bits >> 19) & 15u64) as u32),
+            _ -> A64_FIMM_NONE
+        }
+    }
+    machine pack_imm8(a: u32, b_neg: bool, cd: u32, efgh: u32) -> u32 terminates? {
+        let b: u32 = match b_neg { true -> 1u32, _ -> 0u32 };
+        let w: u32 in |numeric_policy|::Wrapping = (A64_FIMM_IMM8_BASE as + |numeric_policy|::Wrapping)
+            | ((((a & 1u32) << 7) as + |numeric_policy|::Wrapping))
+            | (((b << 6) as + |numeric_policy|::Wrapping))
+            | ((((cd & 3u32) << 4) as + |numeric_policy|::Wrapping))
+            | ((efgh & 15u32) as + |numeric_policy|::Wrapping);
+        w as - |numeric_policy|::Wrapping
+    }
+}
+
 public machine enc_cset(rd: u32, cond: u32) -> u32 terminates? {
     let base: u32 in |numeric_policy|::Wrapping = 2594113504u32 as + |numeric_policy|::Wrapping; // 0x9A9F07E0
     let inv_c: u32 = (cond ^ 1) & 15;
@@ -1318,9 +1379,21 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
     }
     machine emit_const_fp(plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
         let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
+        let is_f64: bool = inst.type_id != |fir|::TY_F32;
         transition dr != |ra|::REG_NONE {
-            true -> (emit_mov_imm64(out, REG_X16, inst.imm) && emit_word(out, enc_fmov_x_to_d(dr as u32, REG_X16))),
+            true -> emit_const_fp_reg(is_f64, dr as u32, inst.imm, out),
             _ -> (emit_mov_imm64(out, REG_X16, inst.imm) && emit_word(out, enc_str_uimm(REG_X16, REG_SP, val_off(pc, inst.dst))))
+        }
+        machine emit_const_fp_reg(is_f64: bool, rd: u32, bits: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+            let fenc: u32 = a64_scalar_float_imm_enc(is_f64, bits);
+            transition {
+                fenc == A64_FIMM_ZERO -> emit_word(out, enc_movi_d_zero(rd)),
+                fenc >= A64_FIMM_IMM8_BASE -> emit_word(out, match is_f64 {
+                    true -> enc_fmov_d_imm8(rd, fenc & 255u32),
+                    _ -> enc_fmov_s_imm8(rd, fenc & 255u32)
+                }),
+                _ -> (emit_mov_imm64(out, REG_X16, bits) && emit_word(out, enc_fmov_x_to_d(rd, REG_X16)))
+            }
         }
     }
     machine emit_read(plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
