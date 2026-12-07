@@ -1958,3 +1958,72 @@ requires Extra <= 4u64 {
         "Wrapping-qualified u64 in computed array length must reject as a Violation: {refusal:?}"
     );
 }
+
+#[test]
+fn fixed_array_and_contract_indexing_reject_qualified_and_non_integer_indices() {
+    let positive = "
+domain u64::Slot requires self < 4u64;
+
+machine entry(buf: @[u8; 4], i: u64 in Slot) -> u8
+requires buf[i as -Slot] == 7u8 {
+    buf[i as -Slot]
+}
+";
+    let accepted = judged_invocation(positive);
+    assert!(
+        matches!(accepted, RouteVerdict::Accepted(_)),
+        "plain fixed-integer index via explicit cast must be accepted in contract and body: {accepted:?}"
+    );
+
+    let qualified_body_index = "
+domain u64::Slot requires self < 4u64;
+
+machine entry(buf: @[u8; 4], i: u64 in Slot) -> u8
+requires buf[i as -Slot] == 7u8 {
+    buf[i]
+}
+";
+    let rejected = judged_invocation(qualified_body_index);
+    assert!(
+        matches!(
+            rejected,
+            RouteVerdict::Rejected { ref violations, .. }
+                if violations.iter().any(|v| v.statement.contains("array index is not a plain fixed integer"))
+        ),
+        "qualified u64 index in executable fixed-array indexing must reject as a Violation: {rejected:?}"
+    );
+
+    let qualified_contract_index = "
+domain u64::Slot requires self < 4u64;
+
+machine entry(buf: @[u8; 4], i: u64 in Slot) -> u8
+requires buf[i] == 7u8 {
+    buf[i as -Slot]
+}
+";
+    let rejected = judged_invocation(qualified_contract_index);
+    assert!(
+        matches!(
+            rejected,
+            RouteVerdict::Rejected { ref violations, .. }
+                if violations.iter().any(|v| v.statement.contains("contract array index is not a plain fixed integer"))
+        ),
+        "qualified u64 index in contract indexing must reject as a Violation: {rejected:?}"
+    );
+
+    let boolean_contract_index = "
+machine entry(buf: @[u8; 4], flag: bool) -> u8
+requires buf[flag] == 7u8 {
+    buf[0u64]
+}
+";
+    let rejected = judged_invocation(boolean_contract_index);
+    assert!(
+        matches!(
+            rejected,
+            RouteVerdict::Rejected { ref violations, .. }
+                if violations.iter().any(|v| v.statement.contains("contract array index is not a plain fixed integer"))
+        ),
+        "boolean index in contract indexing must reject as a Violation: {rejected:?}"
+    );
+}

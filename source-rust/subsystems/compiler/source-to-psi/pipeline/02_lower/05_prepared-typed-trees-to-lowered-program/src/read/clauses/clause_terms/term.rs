@@ -3544,6 +3544,21 @@ impl Program<'_> {
                 }
                 return Err(unavailable("clause that projects a formal or result"));
             }
+            let count = ScalarType::Integer(
+                semantic_vocabulary::IntegerType::new(
+                    semantic_vocabulary::IntegerSign::Unsigned,
+                    64,
+                )
+                .expect("u64 is a carrier"),
+            );
+            let (_, index_type) = self
+                .clause_term(id, scope, indexed.index, ClauseUse::Scalar(Some(count)))?
+                .scalar(id)?;
+            Self::require_plain_fixed_integer_index(
+                id,
+                SourceOrigin::of(table.source_span(indexed.index)),
+                index_type,
+            )?;
             let position = self
                 .typed
                 .closed_integer_expression_value_in(indexed.index, scope.owner)
@@ -3820,6 +3835,18 @@ impl Program<'_> {
             unreachable!("checked above")
         };
         let elements = table.expression_handles(*elements);
+        let count = ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .expect("u64 is a carrier"),
+        );
+        let (_, index_type) = self
+            .clause_term(id, scope, indexed.index, ClauseUse::Scalar(Some(count)))?
+            .scalar(id)?;
+        Self::require_plain_fixed_integer_index(
+            id,
+            SourceOrigin::of(table.source_span(indexed.index)),
+            index_type,
+        )?;
         let position = self
             .typed
             .closed_integer_expression_value_in(indexed.index, scope.owner)
@@ -3851,6 +3878,27 @@ impl Program<'_> {
             }
         }
         Ok(Some(elements[selected_index]))
+    }
+
+    /// Requires a contract array or slice index to have plain fixed-width
+    /// integer type (`domains.md#operands`).
+    pub(in crate::read) fn require_plain_fixed_integer_index(
+        id: MachineId,
+        origin: SourceOrigin,
+        index_type: ValueType,
+    ) -> Checked<()> {
+        if !matches!(
+            index_type,
+            ValueType::Scalar(ScalarType::Integer(integer), Qualification::NONE)
+                if integer.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
+        ) {
+            return Err(reject(
+                id,
+                origin,
+                "contract array index is not a plain fixed integer",
+            ));
+        }
+        Ok(())
     }
 
     fn retain_clause_expression_formation(

@@ -1337,12 +1337,17 @@ impl Program<'_> {
                 Qualification::NONE,
             )),
         )?;
-        if !matches!(index.result.and_then(ValueType::scalar), Some(ScalarType::Integer(integer)) if !integer.is_address())
-        {
+        if !matches!(
+            index.result,
+            Some(ValueType::Scalar(
+                ScalarType::Integer(integer),
+                Qualification::NONE
+            )) if integer.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
+        ) {
             return Err(crate::reject(
                 machine,
                 source,
-                "array index is not a fixed integer",
+                "array index is not a plain fixed integer",
             ));
         }
         let index = if stored_length {
