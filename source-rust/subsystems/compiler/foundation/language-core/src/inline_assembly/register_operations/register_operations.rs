@@ -53,11 +53,13 @@ pub enum AsmRegisterOperation {
     SegmentRead(SegmentRegister),
     PrivilegeExit(AsmPrivilegeExitKind), // Non-local privilege-transition exit (`iretq`/`sysretq`).
     FxState(AsmFxStateOperation), // Unprivileged 512-byte 16-byte-aligned FPU/SSE save/restore.
+    SoftwareInterrupt(u8), // x86-64 `int imm8` (`CD ib`) targeting an installed interrupt vector.
 }
 
 impl AsmRegisterOperation {
     pub const fn catalog_tag(self) -> u16 {
         match self {
+            Self::SoftwareInterrupt(vector) => 0x700 | vector as u16,
             Self::PrivilegeExit(AsmPrivilegeExitKind::InterruptReturn) => 0x630,
             Self::PrivilegeExit(AsmPrivilegeExitKind::SystemReturn) => 0x631,
             Self::PrivilegeExit(AsmPrivilegeExitKind::InterruptReturnFullContext) => 0x632,
@@ -92,6 +94,7 @@ impl AsmRegisterOperation {
 
     pub const fn from_catalog_tag(tag: u16) -> Option<Self> {
         match tag {
+            0x700..=0x7ff => return Some(Self::SoftwareInterrupt((tag & 0xff) as u8)),
             0x630 => return Some(Self::PrivilegeExit(AsmPrivilegeExitKind::InterruptReturn)),
             0x631 => return Some(Self::PrivilegeExit(AsmPrivilegeExitKind::SystemReturn)),
             0x632 => {
@@ -208,6 +211,7 @@ impl AsmRegisterOperation {
             Self::SystemRead(_)
             | Self::ProcessorHalt
             | Self::SwapGsBase
+            | Self::SoftwareInterrupt(_)
             | Self::InterruptControl(_)
             | Self::MemoryFence(_) => &[],
             Self::SystemWrite(_) | Self::GlobalDescriptorTable(_) | Self::FxState(_) => &[U64],
@@ -247,6 +251,7 @@ impl AsmRegisterOperation {
             | Self::ModelSpecificRead
             | Self::ProcessorHalt
             | Self::SwapGsBase
+            | Self::SoftwareInterrupt(_)
             | Self::InterruptControl(_)
             | Self::MemoryFence(_)
             | Self::ModelSpecificWrite

@@ -226,7 +226,9 @@ fn classify_builtin_function(function: BuiltinFunction) -> TerminalAuthorityDisp
         BuiltinFunction::AsmDisableInterrupts | BuiltinFunction::AsmEnableInterrupts => {
             disposition([TerminalAuthorityClass::InterruptControl])
         }
-        BuiltinFunction::AsmInterruptReturn | BuiltinFunction::AsmSystemReturn => disposition([
+        BuiltinFunction::AsmInterruptReturn
+        | BuiltinFunction::AsmSystemReturn
+        | BuiltinFunction::AsmSoftwareInterrupt => disposition([
             TerminalAuthorityClass::MachineControl,
             TerminalAuthorityClass::InterruptControl,
         ]),

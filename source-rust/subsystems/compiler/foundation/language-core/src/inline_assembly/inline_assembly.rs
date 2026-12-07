@@ -80,6 +80,7 @@ pub enum AsmInstructionShape {
     JumpZeroFlag { when_set: bool },
     Halt,
     SwapGsBase,
+    SoftwareInterrupt,
     PortOut,
     PortIn,
     RegisterMove, // Data move between writable Omega place and readable value.
@@ -902,6 +903,12 @@ const PORT_OUT_OPERANDS: &[AsmOperandConstraint] = &[
     AsmOperandConstraint::read("port", "dx", "u16", u16::MAX as u64),
     AsmOperandConstraint::read("value", "al", "u8", u8::MAX as u64),
 ];
+const SOFTWARE_INTERRUPT_OPERANDS: &[AsmOperandConstraint] = &[AsmOperandConstraint::read(
+    "vector",
+    "imm8",
+    "u8",
+    u8::MAX as u64,
+)];
 const PORT_IN_OPERANDS: &[AsmOperandConstraint] = &[
     AsmOperandConstraint::write_place("destination", "al", "u8"),
     AsmOperandConstraint::read("port", "dx", "u16", u16::MAX as u64),
@@ -1025,6 +1032,7 @@ pub fn asm_intrinsic_mnemonic(intrinsic_name: &str) -> Option<&'static str> {
     match intrinsic_name {
         "asm#hlt" => Some("hlt"),
         "asm#swapgs" => Some("swapgs"),
+        "asm#int" => Some("int"),
         "asm#sgdt" => Some("sgdt"),
         "asm#lgdt" => Some("lgdt"),
         "asm#fxsave64" => Some("fxsave64"),
@@ -1058,7 +1066,7 @@ pub fn asm_catalog_entry(mnemonic: &str) -> Option<AsmCatalogEntry> {
     use AsmInstructionShape::{
         CacheOperation, DerivedExit, DescriptorTableLoad, FlagsRestore, FlagsSnapshot, Halt,
         InstructionSerialization, InterruptControl, JumpState, MemoryTransfer, MsrRead, MsrWrite,
-        PortIn, PortOut, RegisterMove, SchedulingHint, SwapGsBase,
+        PortIn, PortOut, RegisterMove, SchedulingHint, SoftwareInterrupt, SwapGsBase,
     };
     use AsmInterruptControlKind::{Disable, Enable};
     use AsmInterruptFlagEffect::{
@@ -1196,6 +1204,12 @@ pub fn asm_catalog_entry(mnemonic: &str) -> Option<AsmCatalogEntry> {
             SwapGsBase,
             X86_64,
             NO_OPERANDS,
+            NO_CLOBBERS,
+        )),
+        "int" => Contract(AsmInstructionContract::machine_authority(
+            SoftwareInterrupt,
+            X86_64,
+            SOFTWARE_INTERRUPT_OPERANDS,
             NO_CLOBBERS,
         )),
         "out" => Contract(AsmInstructionContract {
@@ -1414,10 +1428,10 @@ pub fn asm_catalog_entry(mnemonic: &str) -> Option<AsmCatalogEntry> {
         | "ljmpl" | "br" | "blr" | "bl" | "bx" | "blx" | "bc" | "braa" | "brab" | "braaz"
         | "brabz" | "blraa" | "blrab" | "blraaz" | "blrabz" | "eretaa" | "eretab" | "drps"
         | "cbz" | "cbnz" | "tbz" | "tbnz" | "loop" | "loope" | "loopne" | "loopz" | "loopnz"
-        | "jcxz" | "jecxz" | "jrcxz" | "int" | "int1" | "int3" | "into" | "je" | "jne" | "ja"
-        | "jae" | "jb" | "jbe" | "jna" | "jnae" | "jnb" | "jnbe" | "jg" | "jge" | "jl" | "jle"
-        | "jng" | "jnge" | "jnl" | "jnle" | "jo" | "jno" | "js" | "jns" | "jp" | "jpe" | "jnp"
-        | "jpo" | "jc" | "jnc" => Refused(HiddenControlExit),
+        | "jcxz" | "jecxz" | "jrcxz" | "int1" | "int3" | "into" | "je" | "jne" | "ja" | "jae"
+        | "jb" | "jbe" | "jna" | "jnae" | "jnb" | "jnbe" | "jg" | "jge" | "jl" | "jle" | "jng"
+        | "jnge" | "jnl" | "jnle" | "jo" | "jno" | "js" | "jns" | "jp" | "jpe" | "jnp" | "jpo"
+        | "jc" | "jnc" => Refused(HiddenControlExit),
         "mov" | "movq" => Contract(AsmInstructionContract::without_side_effects(
             RegisterMove,
             Any,

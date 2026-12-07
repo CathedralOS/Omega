@@ -103,6 +103,7 @@ impl CompilerIntrinsicExecutionIdentity {
             O::SegmentRead(register) => return Some(Self::SegmentRead(register)),
             O::ProcessorHalt => B::AsmHlt,
             O::SwapGsBase => B::AsmSwapGs,
+            O::SoftwareInterrupt(_) => B::AsmSoftwareInterrupt,
             O::MemoryFence(kind) => match kind {
                 terminal_psi::MemoryFenceKind::Load => B::AsmLoadFence,
                 terminal_psi::MemoryFenceKind::Store => B::AsmStoreFence,

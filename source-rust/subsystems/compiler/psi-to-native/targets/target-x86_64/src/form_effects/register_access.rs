@@ -62,6 +62,7 @@ pub fn semantic(operation: Operation) -> Option<Semantic> {
         }
         Operation::ProcessorHalt => Semantic::ProcessorHalt,
         Operation::SwapGsBase => Semantic::SwapGsBase,
+        Operation::SoftwareInterrupt(_) => Semantic::SoftwareInterrupt,
         Operation::InterruptControl(_) => Semantic::InterruptControl,
         Operation::SystemRead(SystemRegister::Rflags) => Semantic::SystemRegisterRead,
         Operation::SystemWrite(SystemRegister::Rflags) => Semantic::SystemRegisterWrite,
@@ -109,6 +110,7 @@ pub fn operation(semantic: Semantic) -> Option<Operation> {
         Semantic::MemoryFence => Operation::MemoryFence(MemoryFenceKind::Full),
         Semantic::ProcessorHalt => Operation::ProcessorHalt,
         Semantic::SwapGsBase => Operation::SwapGsBase,
+        Semantic::SoftwareInterrupt => Operation::SoftwareInterrupt(0),
         Semantic::InterruptControl => Operation::InterruptControl(InterruptControlKind::Disable),
         Semantic::SystemRegisterRead => Operation::SystemRead(SystemRegister::Rflags),
         Semantic::SystemRegisterWrite => Operation::SystemWrite(SystemRegister::Rflags),
@@ -356,6 +358,8 @@ pub fn declaration(
             Operation::ProcessorHalt | Operation::InterruptControl(_)
         ) {
             MachineSizeKnowledge::ExactBytes(1)
+        } else if matches!(operation, Operation::SoftwareInterrupt(_)) {
+            MachineSizeKnowledge::ExactBytes(2)
         } else if operation == Operation::SwapGsBase {
             MachineSizeKnowledge::ExactBytes(3)
         } else {

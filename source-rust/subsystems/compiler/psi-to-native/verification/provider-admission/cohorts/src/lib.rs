@@ -28,6 +28,7 @@ pub mod helpers;
 pub mod placements;
 
 pub use bound_installations::{
+    BoundAcknowledgementInterruptEntry as AdmittedAcknowledgementInterruptEntry,
     BoundFatalInterruptEntry as AdmittedFatalInterruptEntry,
     BoundInterruptContextAnchor as AdmittedInterruptContextAnchor,
 };

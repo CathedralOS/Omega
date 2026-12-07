@@ -674,6 +674,16 @@ pub(super) fn prepare_instruction(
             asm_intrinsic_call(syntax_trees, mnemonic, "asm#swapgs", HandleSpan::empty()),
             contract,
         )),
+        AsmInstructionShape::SoftwareInterrupt => {
+            let vector = next_operand()?;
+            let arguments = syntax_trees
+                .expressions
+                .insert_expression_handles(vec![vector]);
+            Ok(PreparedInstruction::new(
+                asm_intrinsic_call(syntax_trees, mnemonic, "asm#int", arguments),
+                contract,
+            ))
+        }
         AsmInstructionShape::PortOut => {
             let port = next_operand()?;
 

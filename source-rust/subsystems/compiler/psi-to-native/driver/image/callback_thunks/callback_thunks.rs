@@ -497,8 +497,15 @@ impl PreparedEntryPlans {
                     "installed entry changed its parent program, target or operation",
                 ));
             }
-            let plan = if entry.placement.application_index == scope.acknowledgement_application() {
-                InstalledInterruptEntryPlan::new(InstalledInterruptFrame::NoErrorCode)
+            let plan = if let Some(ack) = scope.acknowledgement_entries().iter().find(|ack| {
+                ack.application() == entry.placement.application_index
+                    && ack.machine() == entry.entry().machine()
+            }) {
+                InstalledInterruptEntryPlan::new(if ack.has_error_code() {
+                    InstalledInterruptFrame::ErrorCode
+                } else {
+                    InstalledInterruptFrame::NoErrorCode
+                })
             } else {
                 let mut matching = scope.fatal_entries().iter().filter(|fatal| {
                     fatal.application() == entry.placement.application_index

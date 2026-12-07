@@ -466,6 +466,9 @@ impl Lowering<'_> {
                             (AsmRegisterOperation::SwapGsBase, []) => {
                                 terminal_psi::RegisterAccessEvent::SwapGsBase
                             }
+                            (AsmRegisterOperation::SoftwareInterrupt(vector), []) => {
+                                terminal_psi::RegisterAccessEvent::SoftwareInterrupt { vector }
+                            }
                             (AsmRegisterOperation::MemoryFence(kind), []) => {
                                 terminal_psi::RegisterAccessEvent::MemoryFence { kind }
                             }

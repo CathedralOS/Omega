@@ -61,6 +61,9 @@ pub(crate) fn decode_register_access(
         RegisterOperation::MemoryFence(kind) => RegisterAccessEvent::MemoryFence { kind },
         RegisterOperation::ProcessorHalt => RegisterAccessEvent::ProcessorHalt,
         RegisterOperation::SwapGsBase => RegisterAccessEvent::SwapGsBase,
+        RegisterOperation::SoftwareInterrupt(vector) => {
+            RegisterAccessEvent::SoftwareInterrupt { vector }
+        }
         RegisterOperation::InterruptControl(kind) => RegisterAccessEvent::InterruptControl { kind },
         RegisterOperation::SystemRead(register) => RegisterAccessEvent::Read { register },
         RegisterOperation::SystemWrite(register) => RegisterAccessEvent::Write {

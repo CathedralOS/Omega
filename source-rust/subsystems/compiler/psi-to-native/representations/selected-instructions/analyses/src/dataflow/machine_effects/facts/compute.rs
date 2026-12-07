@@ -397,6 +397,9 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
                 MachineSemanticKind::ProcessorHalt
             }
             selected_instructions::RegisterOperation::SwapGsBase => MachineSemanticKind::SwapGsBase,
+            selected_instructions::RegisterOperation::SoftwareInterrupt(_) => {
+                MachineSemanticKind::SoftwareInterrupt
+            }
             selected_instructions::RegisterOperation::MemoryFence(_) => {
                 MachineSemanticKind::MemoryFence
             }

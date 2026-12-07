@@ -14,12 +14,17 @@ pub(crate) fn validate_arrivals(
         InstalledInterruptFrame::ErrorCode => layout.error_tag,
         InstalledInterruptFrame::OpaqueFatal => layout.opaque_fatal_tag,
     };
+    let vector = entry.gate_byte_offset / 16;
+    let expects_error_code = bound_installations::x86_vector_has_error_code(vector);
     if entry.requirement.entry_plan.protocol == InstalledInterruptProtocol::Acknowledgement
-        && (entry.requirement.entry_plan.frame != InstalledInterruptFrame::NoErrorCode
-            || !(32..=255).contains(&(entry.gate_byte_offset / 16)))
+        && (vector > 255
+            || (expects_error_code
+                && entry.requirement.entry_plan.frame != InstalledInterruptFrame::ErrorCode)
+            || (!expects_error_code
+                && entry.requirement.entry_plan.frame != InstalledInterruptFrame::NoErrorCode))
     {
         return Err(failure(
-            "returning acknowledgement requires an external no-error frame",
+            "returning acknowledgement frame disagrees with its architectural x86 vector",
         ));
     }
     checks.reset(builder, MATCH_COUNT)?;
@@ -161,6 +166,14 @@ pub(crate) fn validate_stacks(
                 root_offset,
             )?;
             checks.at_most(builder, backing, root_word)?;
+            // Every acknowledgement entry in this scope must resolve to the same
+            // published control-block root slot at `[IST_TOP - root_slot_from_top]`.
+            let prior_root = checks.scratch(builder, TIMER_ROOT)?;
+            let zero = checks.constant(builder, 0)?;
+            let first = checks.equal(builder, prior_root, zero)?;
+            let same = checks.equal(builder, prior_root, root_word)?;
+            let ok = checks.binary(builder, SelectedInstructionKind::BitwiseOrI64, first, same)?;
+            checks.require(builder, ok)?;
             checks.save(builder, TIMER_ROOT, root_word)?;
             checks.save(builder, STACK_TOP, top)
         })

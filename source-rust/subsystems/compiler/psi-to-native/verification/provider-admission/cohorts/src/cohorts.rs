@@ -348,6 +348,10 @@ impl AdmittedInstalledEntryExecution {
             || received.completion() != scope.completion()
             || received.acknowledgement_application() != scope.acknowledgement_application()
             || received
+                .acknowledgement_entries()
+                .iter()
+                .any(|entry| !scope.acknowledgement_entries().contains(entry))
+            || received
                 .fatal_entries()
                 .iter()
                 .any(|entry| !scope.fatal_entries().contains(entry))
