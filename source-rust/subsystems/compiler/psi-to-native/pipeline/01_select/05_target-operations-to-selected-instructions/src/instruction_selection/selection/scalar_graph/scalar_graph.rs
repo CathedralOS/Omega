@@ -312,6 +312,15 @@ pub(crate) fn select_function(
         &assembly_values,
         &builder.required_values,
     );
+    let scalar_float_plan = ieee_float_arithmetic::ScalarFloatPlan::analyze(
+        source,
+        environment.target(),
+        &constraints.keys,
+        catalog,
+        &builder.required_values,
+        &assembly_values,
+    );
+    let mut live_float_registers = ieee_float_arithmetic::LiveFloatRegisters::default();
     structural::entry(function, source, hardware_entry, environment, &mut builder)?;
     if let Some(hardware_entry) = hardware_entry {
         if environment.target().architecture != target::Architecture::X86_64 {
@@ -557,10 +566,14 @@ pub(crate) fn select_function(
             start,
         });
         structural::block_entry(source, block, &mut builder)?;
+        live_float_registers.clear();
         let branch_suffix = branch_suffix_starts[source_index];
         for (operation_index, operation) in block.instructions.iter().enumerate() {
             let open = builder.open_block.ok_or_else(invalid)?;
             *current_operation = Some(operation.operation);
+            if ieee_float_arithmetic::is_float_vec_barrier(operation) {
+                live_float_registers.clear();
+            }
             if byte_input::emit(operation, open.id, open.start, &mut builder)?
                 || byte_output::emit(operation, open.id, open.start, &mut builder)?
             {
@@ -758,7 +771,15 @@ pub(crate) fn select_function(
                         ieee_comparison::emit(operation, &mut builder)?
                     }
                     LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { .. } => {
-                        ieee_float_arithmetic::emit(operation, &mut builder)?
+                        match ieee_float_arithmetic::emit(
+                            operation,
+                            &scalar_float_plan,
+                            &mut live_float_registers,
+                            &mut builder,
+                        )? {
+                            Some(output) => output,
+                            None => continue,
+                        }
                     }
                     LegalizedScalarInstructionKind::FloatResultPolicy { .. } => {
                         float_result_policy::emit(operation, &mut builder)?
