@@ -277,7 +277,7 @@ pub fn admit_native_providers<'request>(
                 &module.types.structural_domains,
                 &module.types.scalar_qualifications.domains,
             )
-            && !checked_component
+            && !settlement_allows_qualified_result(&settlement.realization)
         {
             return Err(vec![Diagnostic::error(format!(
                 "native provider for `{}` cannot establish result provenance owned by another issuer; a checked provider must return the qualified value",
@@ -575,5 +575,66 @@ fn require_reached_providers(
         Ok(())
     } else {
         Err(diagnostics)
+    }
+}
+
+/// Returns whether a settled boundary realization may return a value or borrow
+/// carrying domain qualifications owned by another issuer.
+///
+/// Checked components prove their own result contracts; `view_static_interrupt_context`
+/// only re-borrows the already-qualified `@Context` supplied to
+/// `X86StaticInterruptScope::run`, so it never fabricates provenance.
+fn settlement_allows_qualified_result(
+    realization: &target_vocabulary::BoundarySettlementRealization,
+) -> bool {
+    matches!(
+        realization,
+        target_vocabulary::BoundarySettlementRealization::NormalizedForeignCall(binding)
+            if matches!(
+                &binding.mechanism,
+                target_vocabulary::NormalizedForeignCallMechanism::Component { .. }
+            )
+    ) || matches!(
+        realization,
+        target_vocabulary::BoundarySettlementRealization::Builtin(
+            target_vocabulary::BoundaryRealization::StaticInterrupt {
+                operation: language_core::static_interrupts::StaticInterruptOperation::Context,
+                ..
+            }
+        )
+    )
+}
+
+#[cfg(test)]
+mod qualified_result_tests {
+    use super::settlement_allows_qualified_result;
+    use language_core::static_interrupts::StaticInterruptOperation;
+    use semantic_vocabulary::BoundaryMachineId;
+    use target_vocabulary::{BoundaryRealization, BoundarySettlementRealization};
+
+    fn static_interrupt_realization(
+        operation: StaticInterruptOperation,
+    ) -> BoundarySettlementRealization {
+        BoundarySettlementRealization::Builtin(BoundaryRealization::StaticInterrupt {
+            boundary: BoundaryMachineId::new(1).expect("nonzero boundary id"),
+            operation,
+        })
+    }
+
+    #[test]
+    fn static_interrupt_context_borrow_is_allowed_for_qualified_contexts() {
+        assert!(settlement_allows_qualified_result(
+            &static_interrupt_realization(StaticInterruptOperation::Context)
+        ));
+    }
+
+    #[test]
+    fn other_static_interrupt_builtins_cannot_bypass_result_provenance() {
+        assert!(!settlement_allows_qualified_result(
+            &static_interrupt_realization(StaticInterruptOperation::Install)
+        ));
+        assert!(!settlement_allows_qualified_result(
+            &static_interrupt_realization(StaticInterruptOperation::ArrivalFrame)
+        ));
     }
 }
