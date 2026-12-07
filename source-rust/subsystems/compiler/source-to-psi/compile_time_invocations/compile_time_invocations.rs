@@ -39,6 +39,96 @@ use demanded_values::{DemandedValues, settle_in_demand_order};
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use symbols::SymbolHandle;
 
+/// Symbols of `reflect::callable` machines and their states, collected once
+/// before scanning expressions so non-reflection calls avoid machine/state
+/// table lookups and programs without `reflect::callable` skip the scan.
+pub(super) fn reflect_callable_targets(typed: &TypedTrees) -> Vec<SymbolHandle> {
+    use language_core::core_vocabulary::{CoreVocabulary, ReflectionDeclaration};
+    let mut targets = Vec::new();
+    for machine in typed.machines() {
+        if typed.core_vocabulary(machine.symbol)
+            == Some(CoreVocabulary::Reflection(ReflectionDeclaration::Callable))
+        {
+            targets.push(machine.symbol);
+            targets.extend(typed.machine_states(machine).iter().map(|s| s.symbol));
+        }
+    }
+    targets
+}
+
+/// Pre-indexed `LayoutStorageData` declarations and closed generic-instance
+/// data types whose `generic_instance` names one, letting flat
+/// `type_reference_rows()` scans skip `layout_storage_arguments` on ordinary
+/// `Named` and `Generic` types.
+pub(super) struct LayoutStorageCandidates {
+    layout_data_symbols: Vec<SymbolHandle>,
+    instance_symbols: Vec<SymbolHandle>,
+}
+
+impl LayoutStorageCandidates {
+    pub(super) fn of(typed: &TypedTrees) -> Self {
+        use language_core::sealed_intrinsics::SealedIntrinsic;
+        use typed_trees::source_state::types::TypeReferenceNode;
+
+        let mut layout_data_symbols = Vec::new();
+        for definition in typed.data_definitions() {
+            if typed.core_layout_declaration(definition.symbol, SealedIntrinsic::LayoutStorageData)
+            {
+                layout_data_symbols.push(definition.symbol);
+            }
+        }
+        let mut instance_symbols = Vec::new();
+        if !layout_data_symbols.is_empty() {
+            for definition in typed.data_definitions() {
+                if let Some(instance) = definition.generic_instance
+                    && let TypeReferenceNode::Generic { base_symbol, .. } =
+                        typed.type_reference_table.type_reference(instance)
+                    && layout_data_symbols.contains(base_symbol)
+                {
+                    instance_symbols.push(definition.symbol);
+                }
+            }
+        }
+        Self {
+            layout_data_symbols,
+            instance_symbols,
+        }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.layout_data_symbols.is_empty()
+    }
+
+    pub(super) fn may_match(
+        &self,
+        typed: &TypedTrees,
+        reference: typed_trees::source_state::types::TypeReferenceHandle,
+        node: &typed_trees::source_state::types::TypeReferenceNode,
+    ) -> bool {
+        use typed_trees::source_state::types::TypeReferenceNode;
+        if self.layout_data_symbols.is_empty() {
+            return false;
+        }
+        let target = if matches!(node, TypeReferenceNode::Constrained { .. }) {
+            let unconstrained = typed
+                .type_reference_table
+                .unconstrained_type_reference(reference);
+            typed.type_reference_table.type_reference(unconstrained)
+        } else {
+            node
+        };
+        match target {
+            TypeReferenceNode::Generic {
+                base_symbol,
+                lifetime_arguments,
+                ..
+            } => lifetime_arguments.is_empty() && self.layout_data_symbols.contains(base_symbol),
+            TypeReferenceNode::Named { symbol, .. } => self.instance_symbols.contains(symbol),
+            _ => false,
+        }
+    }
+}
+
 /// Evaluates everything `demand` asks of `program`.
 #[cfg(test)]
 pub(crate) fn evaluate_demanded_values(

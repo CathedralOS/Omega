@@ -352,10 +352,15 @@ impl<'scope> Layouts<'scope> {
         // depend on the deployment. Fast-check the flat tables before running
         // a whole-program lexical-owner walk: a program with no LayoutStorage
         // type reference and no recast expression demands no layout.
-        let has_any_storage_or_recast = typed
-            .type_reference_table
-            .type_reference_rows()
-            .any(|(handle, _)| closed_storage(typed, handle).is_some())
+        let layout_candidates = super::LayoutStorageCandidates::of(typed);
+        let has_any_storage_or_recast = (!layout_candidates.is_empty()
+            && typed
+                .type_reference_table
+                .type_reference_rows()
+                .any(|(handle, node)| {
+                    layout_candidates.may_match(typed, handle, node)
+                        && closed_storage(typed, handle).is_some()
+                }))
             || typed.expression_table.iter_expressions().any(|(_, node)| {
                 matches!(
                     node,
