@@ -22,7 +22,7 @@ public machine guarded_store(main: @mutable Main) crashes? Trap {
         _ -> done(main)
     }
 
-    machine put(main: @mutable Main) crashes? Trap {
+    machine put(main: @mutable Main) crashes? Trap requires main.b * 20 + main.a >= 0 && main.b * 20 + main.a < 200 {
         main.grid[(main.b * 20 + main.a) as - |numeric_policy|::Wrapping] = 7;
         main.hits = 1;
         transition main.hits == 1 && main.grid[75] == 7 {

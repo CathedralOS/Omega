@@ -2,6 +2,7 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "exact arithmetic in machine `take` state `entry` may overflow `u64`"
+    "cannot prove requires contract for call take from guarded_width",
+    "lo == hi"
   ]
 }
