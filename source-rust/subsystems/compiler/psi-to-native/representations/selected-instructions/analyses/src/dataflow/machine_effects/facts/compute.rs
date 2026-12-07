@@ -717,6 +717,7 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             MachineSemanticKind::PackedFromGpr64ZeroExtend
         }
         SelectedInstructionKind::PackedToGpr64 => MachineSemanticKind::PackedToGpr64,
+        SelectedInstructionKind::PackedHighToGpr64 => MachineSemanticKind::PackedHighToGpr64,
         SelectedInstructionKind::Float64ToVector128 => MachineSemanticKind::Float64ToVector128,
         SelectedInstructionKind::Vector128ToFloat64 => MachineSemanticKind::Vector128ToFloat64,
         SelectedInstructionKind::MaterializeScalarFloatImmediate { .. } => {

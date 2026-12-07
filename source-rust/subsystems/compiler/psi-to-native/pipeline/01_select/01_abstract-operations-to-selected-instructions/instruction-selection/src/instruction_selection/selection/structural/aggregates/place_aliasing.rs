@@ -1047,6 +1047,318 @@ impl PlaceAliasingFacts {
                 entry.store_op == op && entry.source == src
             })
     }
+
+    /// True when a 16-byte packed result flows exclusively through optional
+    /// deferred-local and single-field zero-offset wrapper forwarding into a
+    /// direct two-GPR `ReturnAggregate`, so it can be extracted into 64-bit
+    /// fragments without allocating a stack slot.
+    pub(crate) fn packed_result_returns_in_gpr_pair(
+        &self,
+        source: &NativeFunction<'_>,
+        producer_op: OperationId,
+        result_place: PlaceId,
+    ) -> bool {
+        let Some(result_placement) = source.call_plan.result.as_ref() else {
+            return false;
+        };
+        if result_placement.shape.byte_size != 16
+            || !matches!(
+                result_placement.locations.as_slice(),
+                [
+                    calling_conventions::ValueLocation::Register {
+                        register: r0,
+                        value_byte_offset: 0,
+                        byte_size: 8,
+                    },
+                    calling_conventions::ValueLocation::Register {
+                        register: r1,
+                        value_byte_offset: 8,
+                        byte_size: 8,
+                    }
+                ] if !matches!(
+                    r0,
+                    calling_conventions::MachineRegister::Aarch64V(_)
+                        | calling_conventions::MachineRegister::X86Xmm(_)
+                ) && !matches!(
+                    r1,
+                    calling_conventions::MachineRegister::Aarch64V(_)
+                        | calling_conventions::MachineRegister::X86Xmm(_)
+                )
+            )
+            || source.structural.is_none()
+        {
+            return false;
+        }
+        let mut current = result_place;
+        let mut current_producer = producer_op;
+        for _ in 0..5 {
+            let mut next_hop: Option<(OperationId, PlaceId)> = None;
+            let mut saw_return = false;
+            for block in &source.blocks {
+                for row in &block.instructions {
+                    if row.operation == current_producer
+                        || self.is_deferred_establish(row.operation, current)
+                    {
+                        continue;
+                    }
+                    if !instruction_mentions_place(row, current) {
+                        continue;
+                    }
+                    if next_hop.is_some() {
+                        return false;
+                    }
+                    match &row.kind {
+                        Kind::StoreStructuralField {
+                            destination, value, ..
+                        } if *value == current
+                            && self.is_deferred_store(
+                                row.operation,
+                                destination.place(),
+                                current,
+                            ) =>
+                        {
+                            next_hop = Some((row.operation, destination.place()));
+                        }
+                        Kind::StructuralLeafCopy {
+                            result,
+                            source: copy_src,
+                            byte_offset,
+                            shape,
+                            indices,
+                            path,
+                            ..
+                        } if *copy_src == current
+                            && matches!(
+                                path,
+                                operation_operands::structural_stores::StructuralCopyPath::Ordinary(
+                                    segments
+                                ) if segments.is_empty()
+                            )
+                            && *byte_offset == 0
+                            && shape.byte_size == 16
+                            && indices.is_empty()
+                            && result.claims.is_empty()
+                            && result.qualification_establishments.is_empty()
+                            && matches!(
+                                result.multiplicity,
+                                terminal_psi::StructuralMultiplicity::Unrestricted
+                                    | terminal_psi::StructuralMultiplicity::Affine
+                            )
+                            && !is_view_descriptor(source, result.structural_type)
+                            && self.is_fragment_eligible(result.place)
+                            && self.is_immutable_source(current) =>
+                        {
+                            next_hop = Some((row.operation, result.place));
+                        }
+                        Kind::EstablishRecord {
+                            result,
+                            fields: initializers,
+                            shape,
+                            ..
+                        } if shape.byte_size == 16
+                            && result.claims.is_empty()
+                            && result.qualification_establishments.is_empty()
+                            && matches!(
+                                result.multiplicity,
+                                terminal_psi::StructuralMultiplicity::Unrestricted
+                                    | terminal_psi::StructuralMultiplicity::Affine
+                            )
+                            && !is_view_descriptor(source, result.structural_type)
+                            && self.is_immutable_result(result.place)
+                            && self.is_immutable_source(current)
+                            && initializers.len() == 1
+                            && matches!(
+                                &initializers[0].value,
+                                RecordFieldValue::Structural(arg)
+                                    if arg.place == current
+                                        && arg.access == StructuralAccess::Owned
+                                        && arg.path.is_empty()
+                            )
+                            && crate::instruction_selection::selection::record_input::fields(
+                                source, row,
+                            )
+                            .is_some_and(|fields| {
+                                matches!(
+                                    fields.as_slice(),
+                                    [(0, field_shape, _)]
+                                        if field_shape.byte_size == shape.byte_size
+                                            && field_shape.alignment >= shape.alignment
+                                )
+                            })
+                            && crate::instruction_selection::selection::reference_input::root_type(
+                                source, current,
+                            )
+                            .is_some_and(|root| {
+                                !is_view_descriptor(source, root)
+                                    && source.geometry().shape(root).ok().is_some_and(|src_shape| {
+                                        src_shape.byte_size >= shape.byte_size
+                                            && src_shape.alignment >= shape.alignment
+                                    })
+                                    && crate::instruction_selection::structural_inputs::structural_reference_input::reference_formation_geometry_at(
+                                        root,
+                                        crate::instruction_selection::selection::arrival_parameter_input::parameter(
+                                            source, current,
+                                        ),
+                                        &[],
+                                        source.geometry(),
+                                    )
+                                    .is_some_and(|geometry| {
+                                        geometry.readable
+                                            && geometry.byte_offset == 0
+                                            && geometry.pointer_slots.is_empty()
+                                            && geometry.elements.is_empty()
+                                    })
+                            }) =>
+                        {
+                            next_hop = Some((row.operation, result.place));
+                        }
+                        _ => return false,
+                    }
+                }
+                match &block.terminator {
+                    LegalizedScalarTerminator::Return(returned) => {
+                        if return_value_mentions_place(&returned.value, current) {
+                            if next_hop.is_some() {
+                                return false;
+                            }
+                            saw_return = true;
+                        }
+                    }
+                    LegalizedScalarTerminator::Jump { successor, .. } => {
+                        if successor_mentions_place(successor, current) {
+                            return false;
+                        }
+                    }
+                    LegalizedScalarTerminator::Conditional {
+                        when_true,
+                        when_false,
+                        ..
+                    } => {
+                        if successor_mentions_place(when_true, current)
+                            || successor_mentions_place(when_false, current)
+                        {
+                            return false;
+                        }
+                    }
+                    LegalizedScalarTerminator::StructuralCase {
+                        source: subject,
+                        cases,
+                        ..
+                    } => {
+                        let subject_place = match subject {
+                            legalized_operations::LegalizedStructuralCaseSource::OperationResult {
+                                result,
+                                ..
+                            } => result.place,
+                            legalized_operations::LegalizedStructuralCaseSource::Parameter {
+                                declaration,
+                            }
+                            | legalized_operations::LegalizedStructuralCaseSource::BorrowedParameter {
+                                declaration,
+                            }
+                            | legalized_operations::LegalizedStructuralCaseSource::BlockParameter {
+                                declaration,
+                                ..
+                            } => declaration.place,
+                        };
+                        if subject_place == current
+                            || cases.iter().any(|case| {
+                                case.structural_bindings
+                                    .iter()
+                                    .any(|b| b.semantic.argument.place == current)
+                                    || case
+                                        .cleanup_calls
+                                        .iter()
+                                        .any(|(_, call)| call_mentions_place(call, current))
+                            })
+                        {
+                            return false;
+                        }
+                    }
+                    LegalizedScalarTerminator::ReturnCleanup {
+                        returned, calls, ..
+                    } => {
+                        if calls
+                            .iter()
+                            .any(|(_, call)| call_mentions_place(call, current))
+                            || return_value_mentions_place(&returned.value, current)
+                        {
+                            return false;
+                        }
+                    }
+                    LegalizedScalarTerminator::InvokeNoNormal { call, .. } => {
+                        if call_mentions_place(call, current) {
+                            return false;
+                        }
+                    }
+                    LegalizedScalarTerminator::PrivilegeExit {
+                        restored_registers: Some(regs),
+                        ..
+                    } if regs.source == current => return false,
+                    _ => {}
+                }
+            }
+            if saw_return {
+                return next_hop.is_none();
+            }
+            let Some((hop_op, hop_place)) = next_hop else {
+                return false;
+            };
+            current_producer = hop_op;
+            current = hop_place;
+        }
+        false
+    }
+}
+
+fn return_value_mentions_place(
+    value: &legalized_operations::LegalizedScalarReturnValue,
+    target: PlaceId,
+) -> bool {
+    match value {
+        legalized_operations::LegalizedScalarReturnValue::SharedDescriptor { place }
+        | legalized_operations::LegalizedScalarReturnValue::StructuralParameter { place } => {
+            *place == target
+        }
+        legalized_operations::LegalizedScalarReturnValue::Structural { source } => match source {
+            legalized_operations::LegalizedStructuralCaseSource::OperationResult {
+                result, ..
+            } => result.place == target,
+            legalized_operations::LegalizedStructuralCaseSource::Parameter { declaration }
+            | legalized_operations::LegalizedStructuralCaseSource::BorrowedParameter {
+                declaration,
+            }
+            | legalized_operations::LegalizedStructuralCaseSource::BlockParameter {
+                declaration,
+                ..
+            } => declaration.place == target,
+        },
+        _ => false,
+    }
+}
+
+fn call_mentions_place(call: &legalized_operations::LegalizedScalarCall, target: PlaceId) -> bool {
+    call.arguments.iter().any(|arg| {
+        matches!(
+            arg,
+            legalized_operations::LegalizedScalarArgument::Structural { semantic, .. }
+                if semantic.place == target
+        )
+    })
+}
+
+fn successor_mentions_place(
+    successor: &legalized_operations::LegalizedScalarSuccessor,
+    target: PlaceId,
+) -> bool {
+    successor
+        .structural_bindings
+        .iter()
+        .any(|binding| binding.semantic.argument.place == target)
+        || successor
+            .cleanup_calls
+            .iter()
+            .any(|(_, call)| call_mentions_place(call, target))
 }
 
 pub(crate) fn is_view_descriptor(source: &NativeFunction<'_>, ty: StructuralTypeId) -> bool {
@@ -2164,5 +2476,228 @@ mod tests {
         // Negative: `bad_dest` is borrowed by an intervening call before the store, so its
         // zero-fill must be preserved.
         assert!(!facts.is_overwritten_before_read(OperationId::new(4).unwrap(), bad_dest));
+    }
+
+    #[test]
+    fn packed_result_gpr_pair_return_accepts_direct_chain_and_rejects_extra_use_or_hfa() {
+        let elem_ty = StructuralTypeId::new(1).unwrap();
+        let arr_ty = StructuralTypeId::new(2).unwrap();
+        let shape = test_shape();
+        let b1 = BlockId::new(1).unwrap();
+        let a = PlaceId::new(1).unwrap();
+        let b = PlaceId::new(2).unwrap();
+        let packed = PlaceId::new(3).unwrap();
+        let local = PlaceId::new(4).unwrap();
+        let copied = PlaceId::new(6).unwrap();
+        let op_packed = OperationId::new(1).unwrap();
+        let op_local = OperationId::new(2).unwrap();
+        let op_copy = OperationId::new(6).unwrap();
+
+        let make_fn = |return_shape: ValueShape, extra_use: bool| -> LegalizedScalarFunction {
+            let mut instructions = vec![
+                test_instruction(
+                    1,
+                    Kind::PackedIntegerBinary {
+                        operation:
+                            semantic_vocabulary::PackedIntegerBinaryOperation::WrappingAddU32x4,
+                        left: StructuralArgument {
+                            place: a,
+                            access: StructuralAccess::SharedBorrow,
+                            path: Vec::new(),
+                        },
+                        right: StructuralArgument {
+                            place: b,
+                            access: StructuralAccess::SharedBorrow,
+                            path: Vec::new(),
+                        },
+                        result: test_result(packed, arr_ty, StructuralMultiplicity::Unrestricted),
+                    },
+                ),
+                test_instruction(
+                    2,
+                    Kind::EstablishStructuralLocal {
+                        result: test_result(local, arr_ty, StructuralMultiplicity::Unrestricted),
+                        shape,
+                    },
+                ),
+                test_instruction(
+                    3,
+                    Kind::StoreStructuralField {
+                        destination: StructuralWindowRoot::OwnedResult {
+                            producer: op_local,
+                            result: test_result(
+                                local,
+                                arr_ty,
+                                StructuralMultiplicity::Unrestricted,
+                            ),
+                        },
+                        path: Vec::new(),
+                        field: None,
+                        value: packed,
+                        byte_offset: 0,
+                        shape,
+                        indices: Vec::new(),
+                    },
+                ),
+                test_instruction(
+                    6,
+                    Kind::StructuralLeafCopy {
+                        result: test_result(copied, arr_ty, StructuralMultiplicity::Unrestricted),
+                        source: local,
+                        path: StructuralCopyPath::Ordinary(Vec::new()),
+                        byte_offset: 0,
+                        shape,
+                        indices: Vec::new(),
+                    },
+                ),
+            ];
+            if extra_use {
+                instructions.push(test_instruction(
+                    4,
+                    Kind::PackedIntegerBinary {
+                        operation:
+                            semantic_vocabulary::PackedIntegerBinaryOperation::WrappingAddU32x4,
+                        left: StructuralArgument {
+                            place: packed,
+                            access: StructuralAccess::SharedBorrow,
+                            path: Vec::new(),
+                        },
+                        right: StructuralArgument {
+                            place: b,
+                            access: StructuralAccess::SharedBorrow,
+                            path: Vec::new(),
+                        },
+                        result: test_result(
+                            PlaceId::new(5).unwrap(),
+                            arr_ty,
+                            StructuralMultiplicity::Unrestricted,
+                        ),
+                    },
+                ));
+            }
+            let signature = CallSignature {
+                parameters: Vec::new(),
+                result: Some(return_shape),
+            };
+            let target = NativeTarget::host();
+            let call_plan =
+                evaluate_call_plan(CallingPolicy::native_for_target(target), &signature).unwrap();
+            let mut structural_places = vec![
+                terminal_psi::StructuralPlaceDeclaration {
+                    id: packed,
+                    kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                        producer: op_packed,
+                        structural_type: arr_ty,
+                    },
+                },
+                terminal_psi::StructuralPlaceDeclaration {
+                    id: local,
+                    kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                        producer: op_local,
+                        structural_type: arr_ty,
+                    },
+                },
+                terminal_psi::StructuralPlaceDeclaration {
+                    id: copied,
+                    kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                        producer: op_copy,
+                        structural_type: arr_ty,
+                    },
+                },
+            ];
+            if extra_use {
+                structural_places.push(terminal_psi::StructuralPlaceDeclaration {
+                    id: PlaceId::new(5).unwrap(),
+                    kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                        producer: OperationId::new(4).unwrap(),
+                        structural_type: arr_ty,
+                    },
+                });
+            }
+            LegalizedScalarFunction {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                call_plan,
+                parameters: Vec::new(),
+                entry_block: b1,
+                structural: Some(LegalizedStructuralContract {
+                    result: None,
+                    structural_types: test_types(elem_ty, arr_ty).into(),
+                    parameters: Vec::new(),
+                    structural_places,
+                    entry_claims: Vec::new(),
+                    published_service_ceiling: Vec::new(),
+                }),
+                blocks: vec![LegalizedScalarBlock {
+                    id: b1,
+                    parameters: Vec::new(),
+                    structural_parameters: Arc::from([]),
+                    instructions,
+                    terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                        edge: EdgeId::new(1).unwrap(),
+                        value: LegalizedScalarReturnValue::Structural {
+                            source: legalized_operations::LegalizedStructuralCaseSource::OperationResult {
+                                operation: op_copy,
+                                result: test_result(
+                                    copied,
+                                    arr_ty,
+                                    StructuralMultiplicity::Unrestricted,
+                                ),
+                            },
+                        },
+                        work: Vec::new(),
+                        effect: EffectLink {
+                            input: 1,
+                            output: 2,
+                        },
+                        ownership: Vec::new(),
+                    }),
+                }],
+            }
+        };
+
+        // Positive: 16B aggregate returned in two 64-bit GPRs through a deferred local.
+        let positive = make_fn(shape, false);
+        let geometries = NativeGeometries::new(
+            std::iter::once(positive.native_layout_inputs()),
+            NativeTarget::host(),
+        )
+        .unwrap();
+        let (decl, inputs) = positive.native_layout_inputs();
+        let src = NativeFunction::new(&positive, geometries.get(decl, inputs).unwrap());
+        let facts = PlaceAliasingFacts::analyze(&src);
+        assert!(facts.packed_result_returns_in_gpr_pair(&src, op_packed, packed));
+
+        // Negative: extra non-return borrow of `packed` requires a real stack slot.
+        let extra = make_fn(shape, true);
+        let geometries = NativeGeometries::new(
+            std::iter::once(extra.native_layout_inputs()),
+            NativeTarget::host(),
+        )
+        .unwrap();
+        let (decl, inputs) = extra.native_layout_inputs();
+        let src = NativeFunction::new(&extra, geometries.get(decl, inputs).unwrap());
+        let facts = PlaceAliasingFacts::analyze(&src);
+        assert!(!facts.packed_result_returns_in_gpr_pair(&src, op_packed, packed));
+
+        // Negative: homogeneous float aggregate returned in FP/SIMD registers is not a GPR pair.
+        let hfa = make_fn(
+            ValueShape {
+                byte_size: 16,
+                alignment: 8,
+                class: ValueClass::HomogeneousFloatAggregate { members: 2 },
+            },
+            false,
+        );
+        let geometries = NativeGeometries::new(
+            std::iter::once(hfa.native_layout_inputs()),
+            NativeTarget::host(),
+        )
+        .unwrap();
+        let (decl, inputs) = hfa.native_layout_inputs();
+        let src = NativeFunction::new(&hfa, geometries.get(decl, inputs).unwrap());
+        let facts = PlaceAliasingFacts::analyze(&src);
+        assert!(!facts.packed_result_returns_in_gpr_pair(&src, op_packed, packed));
     }
 }

@@ -1516,6 +1516,69 @@ fn packed_to_gpr64_encodes_fmov_x_from_d_and_rejects_bad_operands() {
 }
 
 #[test]
+fn packed_high_to_gpr64_encodes_umov_x_from_vd1_and_rejects_bad_operands() {
+    let p = phys();
+    for (names, word) in [
+        (&["q0", "x1"][..], 0x4e18_3c01_u32),
+        (&["q15", "x19"], 0x4e18_3df3),
+    ] {
+        let ops = vs(p, names);
+        let expected = word.to_le_bytes();
+        let encoded = encode_aarch64_selected_form(
+            p,
+            Kind::PackedHighToGpr64,
+            key(Fam::PackedHighToGpr64),
+            &ops,
+        )
+        .unwrap();
+        assert_eq!(encoded.bytes(), expected.as_slice());
+        assert_eq!(
+            validate_aarch64_selected_form_encoding(
+                p,
+                Kind::PackedHighToGpr64,
+                key(Fam::PackedHighToGpr64),
+                &ops,
+                &expected,
+            )
+            .unwrap(),
+            encoded
+        );
+        for bit in 0..32 {
+            let mut mutated = expected;
+            mutated[bit / 8] ^= 1 << (bit % 8);
+            assert!(
+                validate_aarch64_selected_form_encoding(
+                    p,
+                    Kind::PackedHighToGpr64,
+                    key(Fam::PackedHighToGpr64),
+                    &ops,
+                    &mutated,
+                )
+                .is_err()
+            );
+        }
+    }
+    assert_eq!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::PackedHighToGpr64,
+            key(Fam::PackedHighToGpr64),
+            &vs(p, &["x0", "q1"]),
+        ),
+        Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
+    );
+    assert_eq!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::PackedHighToGpr64,
+            key(Fam::PackedHighToGpr64),
+            &vs(p, &["q0"]),
+        ),
+        Err(Aarch64SelectedFormEncodingError::OperandCountMismatch)
+    );
+}
+
+#[test]
 fn float64_vector128_bridges_elide_same_index_and_encode_fmov_d() {
     let p = phys();
     // Same-register-number bridges elide to 0 bytes.

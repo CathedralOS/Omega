@@ -896,6 +896,83 @@ pub(crate) fn emit(
         reads.push((argument.place, projected.byte_offset, expected_bytes));
     }
 
+    // On AArch64, NEON `ldr q`, `Packed*Reg`, `fmov x, d`, and `umov x, v.d[1]`
+    // are baseline ARMv8-A instructions. Baseline x86-64 targets only guarantee
+    // SSE2, while `PackedLoad128`/`Packed*Reg`/`PackedToGpr64`/`PackedHighToGpr64`
+    // emit VEX encodings on x86-64, so keep baseline x86-64 on its SSE2 path.
+    if builder.environment.target().architecture == target::Architecture::Aarch64
+        && result_shape.byte_size == 16
+        && reads.iter().all(|(_, _, bytes)| *bytes == 16)
+        && let Some((reg_kind, reg_key)) = packed_reg_equivalent(kind, &builder.constraints.keys)
+        && let (Some(load128), Some(to_gpr_lo), Some(to_gpr_hi)) = (
+            builder.constraints.keys.packed_load_128,
+            builder.constraints.keys.packed_to_gpr64,
+            builder.constraints.keys.packed_high_to_gpr64,
+        )
+        && builder
+            .transport
+            .place_aliasing
+            .packed_result_returns_in_gpr_pair(source, row.operation, result.place)
+    {
+        let vec_ty = vec_u128_scalar_type();
+        let gpr_ty = gpr_u64_scalar_type();
+        let mut vec_operands = Vec::with_capacity(operands.len() + 1);
+        for (&ptr, &(place, offset, bytes)) in operands.iter().zip(reads.iter()) {
+            let v = push_typed_scratch(builder, load128, 1, vec_ty)?;
+            memory(
+                builder,
+                row,
+                place,
+                offset,
+                bytes,
+                SelectedMemoryAccessRole::ReadPlace,
+            )?;
+            builder.emit(
+                SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                load128,
+                &[ptr, v],
+                provenance(row),
+            )?;
+            vec_operands.push(v);
+        }
+        let vout = push_typed_scratch(builder, reg_key, vec_operands.len(), vec_ty)?;
+        vec_operands.push(vout);
+        builder.emit(reg_kind, reg_key, &vec_operands, provenance(row))?;
+        let lo = push_typed_scratch(builder, to_gpr_lo, 1, gpr_ty)?;
+        builder.emit(
+            SelectedInstructionKind::PackedToGpr64,
+            to_gpr_lo,
+            &[vout, lo],
+            provenance(row),
+        )?;
+        let hi = push_typed_scratch(builder, to_gpr_hi, 1, gpr_ty)?;
+        builder.emit(
+            SelectedInstructionKind::PackedHighToGpr64,
+            to_gpr_hi,
+            &[vout, hi],
+            provenance(row),
+        )?;
+        builder
+            .transport
+            .fragments
+            .push(super::super::TransportFragment {
+                place: result.place,
+                byte_offset: 0,
+                byte_size: 8,
+                register: lo,
+            });
+        builder
+            .transport
+            .fragments
+            .push(super::super::TransportFragment {
+                place: result.place,
+                byte_offset: 8,
+                byte_size: 8,
+                register: hi,
+            });
+        return Ok(());
+    }
+
     let slot = builder.transport.push_structural_local_slot(
         row.operation,
         result.place,
@@ -959,6 +1036,94 @@ pub(crate) fn emit(
     builder.emit(kind, key, &operands, provenance(row))?;
     builder.transport.pointers.push((result.place, destination));
     Ok(())
+}
+
+fn packed_reg_equivalent(
+    kind: SelectedInstructionKind,
+    keys: &selected_instructions::SelectedConstraintKeys,
+) -> Option<(
+    SelectedInstructionKind,
+    register_model::RegisterConstraintKey,
+)> {
+    use SelectedInstructionKind as K;
+    match kind {
+        K::PackedAddI16x8 => Some((K::PackedAddI16x8Reg, keys.packed_add_i16x8_reg?)),
+        K::PackedSubI16x8 => Some((K::PackedSubI16x8Reg, keys.packed_sub_i16x8_reg?)),
+        K::PackedMulI16x8 => Some((K::PackedMulI16x8Reg, keys.packed_mul_i16x8_reg?)),
+        K::PackedShuffleI16x8 { lanes } => Some((
+            K::PackedShuffleI16x8Reg { lanes },
+            keys.packed_shuffle_i16x8_reg?,
+        )),
+        K::PackedShiftRightArithmeticI16x8 { count } => Some((
+            K::PackedShiftRightArithmeticI16x8Reg { count },
+            keys.packed_shift_right_i16x8_reg?,
+        )),
+        K::PackedAddU8x16 => Some((K::PackedAddU8x16Reg, keys.packed_add_u8x16_reg?)),
+        K::PackedSubU8x16 => Some((K::PackedSubU8x16Reg, keys.packed_sub_u8x16_reg?)),
+        K::PackedMinU8x16 => Some((K::PackedMinU8x16Reg, keys.packed_min_u8x16_reg?)),
+        K::PackedMaxU8x16 => Some((K::PackedMaxU8x16Reg, keys.packed_max_u8x16_reg?)),
+        K::PackedCmpEqU8x16 => Some((K::PackedCmpEqU8x16Reg, keys.packed_cmpeq_u8x16_reg?)),
+        K::PackedCmpGtI8x16 => Some((K::PackedCmpGtI8x16Reg, keys.packed_cmpgt_i8x16_reg?)),
+        K::PackedBitAndU8x16 => Some((K::PackedBitAndU8x16Reg, keys.packed_bit_and_u8x16_reg?)),
+        K::PackedBitOrU8x16 => Some((K::PackedBitOrU8x16Reg, keys.packed_bit_or_u8x16_reg?)),
+        K::PackedTblU8x16 => Some((K::PackedTblU8x16Reg, keys.packed_tbl_u8x16_reg?)),
+        K::PackedMinI16x8 => Some((K::PackedMinI16x8Reg, keys.packed_min_i16x8_reg?)),
+        K::PackedCmpGtI16x8 => Some((K::PackedCmpGtI16x8Reg, keys.packed_cmpgt_i16x8_reg?)),
+        K::PackedBitAndI16x8 => Some((K::PackedBitAndI16x8Reg, keys.packed_bit_and_i16x8_reg?)),
+        K::PackedBitAndNotI16x8 => Some((
+            K::PackedBitAndNotI16x8Reg,
+            keys.packed_bit_andnot_i16x8_reg?,
+        )),
+        K::PackedAbsDiffI16x8 => Some((K::PackedAbsDiffI16x8Reg, keys.packed_abs_diff_i16x8_reg?)),
+        K::PackedAbsI16x8 => Some((K::PackedAbsI16x8Reg, keys.packed_abs_i16x8_reg?)),
+        K::PackedAddU32x4 => Some((K::PackedAddU32x4Reg, keys.packed_add_u32x4_reg?)),
+        K::PackedSubI32x4 => Some((K::PackedSubI32x4Reg, keys.packed_sub_i32x4_reg?)),
+        K::PackedMulI32x4 => Some((K::PackedMulI32x4Reg, keys.packed_mul_i32x4_reg?)),
+        K::PackedShiftLeftU32x4 { count } => Some((
+            K::PackedShiftLeftU32x4Reg { count },
+            keys.packed_shift_left_u32x4_reg?,
+        )),
+        K::PackedShiftRightLogicalU32x4 { count } => Some((
+            K::PackedShiftRightLogicalU32x4Reg { count },
+            keys.packed_shift_right_logical_u32x4_reg?,
+        )),
+        K::PackedShiftRightArithmeticI32x4 { count } => Some((
+            K::PackedShiftRightArithmeticI32x4Reg { count },
+            keys.packed_shift_right_i32x4_reg?,
+        )),
+        K::PackedRoundingShiftRightArithmeticI32x4 { count } => Some((
+            K::PackedRoundingShiftRightArithmeticI32x4Reg { count },
+            keys.packed_rounding_shift_right_i32x4_reg?,
+        )),
+        K::PackedBitAndU32x4 => Some((K::PackedBitAndU32x4Reg, keys.packed_bit_and_u32x4_reg?)),
+        K::PackedBitAndNotU32x4 => Some((
+            K::PackedBitAndNotU32x4Reg,
+            keys.packed_bit_andnot_u32x4_reg?,
+        )),
+        K::PackedBitXorU32x4 => Some((K::PackedBitXorU32x4Reg, keys.packed_bit_xor_u32x4_reg?)),
+        K::PackedBitOrU32x4 => Some((K::PackedBitOrU32x4Reg, keys.packed_bit_or_u32x4_reg?)),
+        K::PackedCmpEqU32x4 => Some((K::PackedCmpEqU32x4Reg, keys.packed_cmpeq_u32x4_reg?)),
+        K::PackedCmpGtI32x4 => Some((K::PackedCmpGtI32x4Reg, keys.packed_cmpgt_i32x4_reg?)),
+        K::PackedUdotU8x16ToU32x4 => Some((
+            K::PackedUdotU8x16ToU32x4Reg,
+            keys.packed_udot_u8x16_to_u32x4_reg?,
+        )),
+        K::PackedBitXorU64x2 => Some((K::PackedBitXorU64x2Reg, keys.packed_bit_xor_u64x2_reg?)),
+        K::PackedClmulStepU64x2 => Some((
+            K::PackedClmulStepU64x2Reg,
+            keys.packed_clmul_step_u64x2_reg?,
+        )),
+        K::PackedAddF32x4 => Some((K::PackedAddF32x4Reg, keys.packed_add_f32x4_reg?)),
+        K::PackedSubF32x4 => Some((K::PackedSubF32x4Reg, keys.packed_sub_f32x4_reg?)),
+        K::PackedMulF32x4 => Some((K::PackedMulF32x4Reg, keys.packed_mul_f32x4_reg?)),
+        K::PackedDivF32x4 => Some((K::PackedDivF32x4Reg, keys.packed_div_f32x4_reg?)),
+        K::PackedFmaF32x4 => Some((K::PackedFmaF32x4Reg, keys.packed_fma_f32x4_reg?)),
+        K::PackedAddF64x2 => Some((K::PackedAddF64x2Reg, keys.packed_add_f64x2_reg?)),
+        K::PackedSubF64x2 => Some((K::PackedSubF64x2Reg, keys.packed_sub_f64x2_reg?)),
+        K::PackedMulF64x2 => Some((K::PackedMulF64x2Reg, keys.packed_mul_f64x2_reg?)),
+        K::PackedDivF64x2 => Some((K::PackedDivF64x2Reg, keys.packed_div_f64x2_reg?)),
+        _ => None,
+    }
 }
 
 fn is_f32x8_op(kind: &LegalizedScalarInstructionKind) -> bool {

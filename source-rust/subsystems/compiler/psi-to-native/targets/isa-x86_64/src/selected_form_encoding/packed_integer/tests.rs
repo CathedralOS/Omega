@@ -1075,3 +1075,81 @@ fn planar_u8_bit_select_clmul_xor_concat_and_shuffle_reg_encode_validate_and_rej
         );
     }
 }
+
+#[test]
+fn packed_to_gpr64_and_high_to_gpr64_encode_vex_and_reject_bad_operands() {
+    let physical = crate::validated_x86_64_physical_register_model();
+    let v = |name| physical.model().view_named(name).unwrap().id;
+    let cases: &[(Kind, Family, &[&str], &[u8])] = &[
+        (
+            Kind::PackedToGpr64,
+            Family::PackedToGpr64,
+            &["xmm0", "rax"],
+            &[0xc4, 0xe1, 0xf9, 0x7e, 0xc0],
+        ),
+        (
+            Kind::PackedToGpr64,
+            Family::PackedToGpr64,
+            &["xmm15", "r12"],
+            &[0xc4, 0x41, 0xf9, 0x7e, 0xfc],
+        ),
+        (
+            Kind::PackedHighToGpr64,
+            Family::PackedHighToGpr64,
+            &["xmm0", "rdx"],
+            &[0xc4, 0xe3, 0xf9, 0x16, 0xc2, 0x01],
+        ),
+        (
+            Kind::PackedHighToGpr64,
+            Family::PackedHighToGpr64,
+            &["xmm15", "r12"],
+            &[0xc4, 0x43, 0xf9, 0x16, 0xfc, 0x01],
+        ),
+    ];
+    for &(kind, family, reg_names, expected) in cases {
+        let ops: Vec<_> = reg_names.iter().map(|n| v(n)).collect();
+        let key = MachineAlternativeKey { family, variant: 0 };
+        let encoded = encode_x86_64_selected_form(physical, kind, key, &ops).unwrap();
+        assert_eq!(encoded.bytes(), expected, "{kind:?} {reg_names:?}");
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(physical, kind, key, &ops, expected).unwrap(),
+            encoded
+        );
+        assert_byte_fragility(encoded.bytes(), |b| {
+            validate_x86_64_selected_form_encoding(physical, kind, key, &ops, b).is_err()
+        });
+        assert_every_bit_flip_rejected(encoded.bytes(), |b| {
+            validate_x86_64_selected_form_encoding(physical, kind, key, &ops, b).is_err()
+        });
+    }
+    for (kind, family, reg_names) in [
+        (
+            Kind::PackedToGpr64,
+            Family::PackedToGpr64,
+            &["rax", "xmm0"][..],
+        ),
+        (Kind::PackedToGpr64, Family::PackedToGpr64, &["xmm0"]),
+        (
+            Kind::PackedHighToGpr64,
+            Family::PackedHighToGpr64,
+            &["rax", "xmm0"],
+        ),
+        (
+            Kind::PackedHighToGpr64,
+            Family::PackedHighToGpr64,
+            &["xmm0"],
+        ),
+    ] {
+        let ops: Vec<_> = reg_names.iter().map(|n| v(n)).collect();
+        assert!(
+            encode_x86_64_selected_form(
+                physical,
+                kind,
+                MachineAlternativeKey { family, variant: 0 },
+                &ops,
+            )
+            .is_err(),
+            "{kind:?} {reg_names:?}"
+        );
+    }
+}

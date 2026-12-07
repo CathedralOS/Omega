@@ -144,6 +144,7 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub packed_materialize_zero: Option<RegisterConstraintKey>,
     pub packed_from_gpr64_zero_extend: Option<RegisterConstraintKey>,
     pub packed_to_gpr64: Option<RegisterConstraintKey>,
+    pub packed_high_to_gpr64: Option<RegisterConstraintKey>,
     pub float64_to_vector128: Option<RegisterConstraintKey>,
     pub vector128_to_float64: Option<RegisterConstraintKey>,
     pub materialize_scalar_float_immediate: Option<RegisterConstraintKey>,

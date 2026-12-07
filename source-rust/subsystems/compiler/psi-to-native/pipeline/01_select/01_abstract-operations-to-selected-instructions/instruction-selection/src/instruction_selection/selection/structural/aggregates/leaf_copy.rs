@@ -535,21 +535,42 @@ pub(crate) fn reseat(
             .pointers
             .iter()
             .filter(|(place, _)| *place == *value);
-        let (_, pointer) = pointers.next().ok_or_else(invalid)?;
-        if pointers.next().is_some() {
-            return Err(invalid());
+        if let Some((_, pointer)) = pointers.next() {
+            if pointers.next().is_some() {
+                return Err(invalid());
+            }
+            let pointer = *pointer;
+            builder.pending_provenance.operations.push(row.operation);
+            builder
+                .pending_provenance
+                .work
+                .extend(row.work.iter().cloned());
+            builder
+                .transport
+                .pointers
+                .push((destination.place(), pointer));
+            return Ok(());
         }
-        let pointer = *pointer;
-        builder.pending_provenance.operations.push(row.operation);
-        builder
-            .pending_provenance
-            .work
-            .extend(row.work.iter().cloned());
-        builder
+        let forwarded: Vec<_> = builder
             .transport
-            .pointers
-            .push((destination.place(), pointer));
-        return Ok(());
+            .fragments
+            .iter()
+            .filter(|fragment| fragment.place == *value)
+            .copied()
+            .collect();
+        if !forwarded.is_empty() {
+            builder.pending_provenance.operations.push(row.operation);
+            builder
+                .pending_provenance
+                .work
+                .extend(row.work.iter().cloned());
+            for mut fragment in forwarded {
+                fragment.place = destination.place();
+                builder.transport.fragments.push(fragment);
+            }
+            return Ok(());
+        }
+        return Err(invalid());
     }
     source.structural.as_ref().ok_or(invalid())?;
     let types = source.geometry();

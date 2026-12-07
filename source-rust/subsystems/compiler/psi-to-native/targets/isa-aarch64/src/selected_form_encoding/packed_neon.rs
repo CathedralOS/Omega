@@ -108,6 +108,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedMaterializeZero
             | Kind::PackedFromGpr64ZeroExtend
             | Kind::PackedToGpr64
+            | Kind::PackedHighToGpr64
             | Kind::Float64ToVector128
             | Kind::Vector128ToFloat64
             | Kind::CopyFloat64
@@ -1378,6 +1379,24 @@ fn encode(
             // fmov x(d), d(s) — copies low 64 bits from NEON register to GPR
             Ok(make_encoded(
                 &[enc::fmov_to_g(true, d, s)],
+                operands,
+                vec![0],
+                vec![1],
+                &[],
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
+        Kind::PackedHighToGpr64 => {
+            check_alt(physical, alternative, Fam::PackedHighToGpr64)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let s = resolve_vec(physical, src_id)?;
+            let d = resolve_gpr(physical, dst_id)?;
+            // umov x(d), v(s).d[1] — copies high 64 bits from NEON register to GPR
+            Ok(make_encoded(
+                &[0x4e18_3c00 | ((s as u32) << 5) | (d as u32)],
                 operands,
                 vec![0],
                 vec![1],
