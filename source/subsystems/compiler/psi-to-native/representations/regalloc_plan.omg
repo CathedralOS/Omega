@@ -1450,7 +1450,7 @@ public machine plan_regalloc(
                 || op == 22 || op == 23 || op == 41 || op == 28 || op == 29
                 || (op >= 7 && op <= 10))
         };
-        let is_shift_foldable: bool = arch != ARCH_A64 && (op == 26 || op == 27) && ins.imm == 0
+        let is_shift_foldable: bool = (op == 26 || op == 27) && ins.imm == 0
             && is_const_imm(plan, a1) && val_const_bits(ir, plan, a1) < 64;
         let rhs_hits: bool = (is_rhs_foldable && is_const_imm(plan, a1)) || is_shift_foldable;
         let lhs_cmp_hits: bool = !rhs_hits && (op >= 7 && op <= 10) && is_const_imm(plan, a0);
