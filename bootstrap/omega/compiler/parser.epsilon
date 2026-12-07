@@ -6550,11 +6550,20 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
 
+    // A bare acknowledged target followed by `(` becomes a machine transfer
+    // above; any other token rewinds to the acknowledgement prefix so the
+    // expression parser handles qualified calls (`blocks? Foo::bar(...)`) and
+    // rejects non-call operands.
     machine result_operand(start: i32) {
         transition self.transition_acknowledgements {
             0 -> read_result(start)
-            _ -> invalid_acknowledgement()
+            _ -> read_acknowledged_result()
         }
+    }
+
+    machine read_acknowledged_result() {
+        self.transition_acknowledgements = 0;
+        transition true { true -> read_result(self.acknowledgement_start) }
     }
 
     machine read_result(start: i32) {
