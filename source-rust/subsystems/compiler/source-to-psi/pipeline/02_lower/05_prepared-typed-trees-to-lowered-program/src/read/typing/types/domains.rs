@@ -349,9 +349,10 @@ impl Program<'_> {
         if after.qualification().domains.members().any(|domain| {
             !before.qualification().domains.contains(domain) && !self.is_core_policy_marker(domain)
         }) {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 id,
-                Unserved::Contract("domain establishment in a clause term"),
+                source,
+                "domain establishment in a clause term",
             ));
         }
         Ok(after)
