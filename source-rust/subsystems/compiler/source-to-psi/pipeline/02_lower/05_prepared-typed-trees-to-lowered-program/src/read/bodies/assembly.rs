@@ -515,31 +515,12 @@ impl Program<'_> {
         let u64_scalar = ScalarType::Integer(
             IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is a valid carrier"),
         );
-        let (operands, frame) = if kind == AsmPrivilegeExitKind::InterruptReturn
-            && raw_inputs.len() == 1
-        {
-            let (frame_expr, access) = self.read_descriptor_array_argument(
-                id,
-                slots,
-                raw_inputs[0],
-                64,
-                5,
-                false,
-                "iretq hardware frame",
-                source,
-            )?;
-            (Vec::new(), Some((frame_expr, access)))
-        } else {
-            if raw_inputs.len() != kind.input_count() {
-                return Err(reject(
-                    id,
-                    source,
-                    "privilege-exit instruction operand count disagrees with its catalog signature",
-                ));
-            }
-            let mut operands = Vec::with_capacity(raw_inputs.len());
-            for &input in raw_inputs {
-                let expr = self.expression(id, slots, input, Some(ValueType::plain(u64_scalar)))?;
+        let read_u64_operands = |this: &mut Self,
+                                 handles: &[ExpressionHandle]|
+         -> Checked<Vec<Expression>> {
+            let mut operands = Vec::with_capacity(handles.len());
+            for &input in handles {
+                let expr = this.expression(id, slots, input, Some(ValueType::plain(u64_scalar)))?;
                 if expr.result.and_then(ValueType::scalar) != Some(u64_scalar) {
                     return Err(reject(
                         id,
@@ -549,13 +530,119 @@ impl Program<'_> {
                 }
                 operands.push(expr);
             }
-            (operands, None)
+            Ok(operands)
+        };
+        let (kind, operands, frame, restored_registers) = match (kind, raw_inputs.len()) {
+            (AsmPrivilegeExitKind::InterruptReturn, 1) => {
+                let (frame_expr, access) = self.read_descriptor_array_argument(
+                    id,
+                    slots,
+                    raw_inputs[0],
+                    64,
+                    5,
+                    false,
+                    "iretq hardware frame",
+                    source,
+                )?;
+                (
+                    AsmPrivilegeExitKind::InterruptReturn,
+                    Vec::new(),
+                    Some((frame_expr, access)),
+                    None,
+                )
+            }
+            (AsmPrivilegeExitKind::InterruptReturn, 2) => {
+                let (frame_expr, frame_access) = self.read_descriptor_array_argument(
+                    id,
+                    slots,
+                    raw_inputs[0],
+                    64,
+                    5,
+                    false,
+                    "iretq hardware frame",
+                    source,
+                )?;
+                let (regs_expr, regs_access) = self.read_descriptor_array_argument(
+                    id,
+                    slots,
+                    raw_inputs[1],
+                    64,
+                    15,
+                    false,
+                    "iretq restored register block",
+                    source,
+                )?;
+                (
+                    AsmPrivilegeExitKind::InterruptReturnFullContext,
+                    Vec::new(),
+                    Some((frame_expr, frame_access)),
+                    Some((regs_expr, regs_access)),
+                )
+            }
+            (AsmPrivilegeExitKind::InterruptReturn, 5) => (
+                AsmPrivilegeExitKind::InterruptReturn,
+                read_u64_operands(self, raw_inputs)?,
+                None,
+                None,
+            ),
+            (AsmPrivilegeExitKind::InterruptReturn, 6) => {
+                let operands = read_u64_operands(self, &raw_inputs[..5])?;
+                let (regs_expr, regs_access) = self.read_descriptor_array_argument(
+                    id,
+                    slots,
+                    raw_inputs[5],
+                    64,
+                    15,
+                    false,
+                    "iretq restored register block",
+                    source,
+                )?;
+                (
+                    AsmPrivilegeExitKind::InterruptReturnFullContext,
+                    operands,
+                    None,
+                    Some((regs_expr, regs_access)),
+                )
+            }
+            (AsmPrivilegeExitKind::SystemReturn, 2) => (
+                AsmPrivilegeExitKind::SystemReturn,
+                read_u64_operands(self, raw_inputs)?,
+                None,
+                None,
+            ),
+            (AsmPrivilegeExitKind::SystemReturn, 4) => {
+                let operands = read_u64_operands(self, &raw_inputs[..3])?;
+                let (regs_expr, regs_access) = self.read_descriptor_array_argument(
+                    id,
+                    slots,
+                    raw_inputs[3],
+                    64,
+                    15,
+                    false,
+                    "sysretq restored register block",
+                    source,
+                )?;
+                (
+                    AsmPrivilegeExitKind::SystemReturnFullContext,
+                    operands,
+                    None,
+                    Some((regs_expr, regs_access)),
+                )
+            }
+            _ => {
+                return Err(reject(
+                    id,
+                    source,
+                    "privilege-exit instruction operand count disagrees with its catalog signature",
+                ));
+            }
         };
         Ok((
             Statement::PrivilegeExit {
                 kind,
                 operands,
                 frame,
+                restored_registers,
                 source_machine_control,
                 machine_control,
                 source_interrupt_control,

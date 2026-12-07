@@ -275,6 +275,7 @@ pub(super) fn lower_terminator(
             interrupt_control,
             kind,
             operands,
+            restored_registers,
         } => {
             operations.push(AbstractOperation::PrivilegeExit {
                 psi_edge: *edge,
@@ -282,6 +283,7 @@ pub(super) fn lower_terminator(
                 interrupt_control: *interrupt_control,
                 kind: *kind,
                 operands: operands.clone(),
+                restored_registers: restored_registers.clone(),
             });
         }
     }

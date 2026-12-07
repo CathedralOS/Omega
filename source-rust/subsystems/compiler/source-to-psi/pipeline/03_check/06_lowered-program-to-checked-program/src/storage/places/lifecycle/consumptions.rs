@@ -206,9 +206,20 @@ impl<'a> Storage<'a> {
                         .collect::<Checked<Vec<_>>>()?,
                 ),
                 Terminator::Jump { .. } | Terminator::Conditional { .. } => continue,
-                Terminator::Return { edge, .. }
-                | Terminator::ReturnUnit { edge, .. }
-                | Terminator::PrivilegeExit { edge, .. } => (*edge, Vec::new()),
+                Terminator::Return { edge, .. } | Terminator::ReturnUnit { edge, .. } => {
+                    (*edge, Vec::new())
+                }
+                Terminator::PrivilegeExit {
+                    edge,
+                    restored_registers,
+                    ..
+                } => (
+                    *edge,
+                    restored_registers
+                        .iter()
+                        .map(|argument| self.argument(argument, Construct::Edge(*edge)))
+                        .collect::<Checked<Vec<_>>>()?,
+                ),
                 // A crash may abandon an open window (dependent_values.md:
                 // "A crash may abandon an open window but supplies no
                 // survivor-safety theorem"): it consumes nothing.

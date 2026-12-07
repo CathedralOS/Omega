@@ -2,9 +2,9 @@ use super::super::super::CodecError;
 use super::super::super::contract_wire::{CrashPredicate, Successor};
 use super::super::super::wire::{Reader, Writer};
 use super::super::super::wire_fields::{
-    Arguments, ClaimBinding, ClaimTransfers, CleanupAction, CrashRoutes, Field, Id, Ids, List,
-    Optional, Path, PrivilegeExit as PrivilegeExitField, ProofTerms, ScalarTerms, U32, wire_enum,
-    wire_record,
+    Argument, Arguments, ClaimBinding, ClaimTransfers, CleanupAction, CrashRoutes, Field, Id, Ids,
+    List, Optional, Path, PrivilegeExit as PrivilegeExitField, ProofTerms, ScalarTerms, U32,
+    wire_enum, wire_record,
 };
 use terminal_psi::{ExternalCompletionKind, StructuralCaseSuccessorEdge, Terminator};
 
@@ -75,6 +75,7 @@ wire_enum! {
             interrupt_control: Id,
             kind: PrivilegeExitField,
             operands: Ids,
+            restored_registers: Optional<Argument>,
         },
     }
     CompletionKind: ExternalCompletionKind, "ExternalCompletionKind" { 1 => ProcessExit }

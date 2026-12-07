@@ -736,6 +736,10 @@ fn scalar_array_is_read_only(
                 Operation::ReleaseActivationClaim { source, .. }
                 | Operation::GlobalDescriptorTable { source, .. }
                 | Operation::FxState { source, .. }
+                | Operation::PrivilegeExit {
+                    restored_registers: Some(source),
+                    ..
+                }
                 | Operation::ByteSequenceWrite {
                     destination: source,
                     ..
@@ -894,7 +898,10 @@ fn scalar_array_is_read_only(
                 | Operation::IntegerArithmetic { .. }
                 | Operation::TrappingInteger { .. }
                 | Operation::Crash { .. }
-                | Operation::PrivilegeExit { .. } => {}
+                | Operation::PrivilegeExit {
+                    restored_registers: None,
+                    ..
+                } => {}
             }
         }
         if !changed {

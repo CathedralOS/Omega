@@ -455,41 +455,48 @@ pub(crate) fn goal<'a>(
                 })?;
             match (kind, check) {
                 (
-                    PrivilegeExitKind::InterruptReturn,
+                    PrivilegeExitKind::InterruptReturn
+                    | PrivilegeExitKind::InterruptReturnFullContext,
                     AssemblyInstructionCheck::IretCanonicalRip,
                 ) if operands.len() == 5 => Ok(canonical_address(u64_val(operands[0]))),
                 (
-                    PrivilegeExitKind::InterruptReturn,
+                    PrivilegeExitKind::InterruptReturn
+                    | PrivilegeExitKind::InterruptReturnFullContext,
                     AssemblyInstructionCheck::IretCanonicalRsp,
                 ) if operands.len() == 5 => Ok(canonical_address(u64_val(operands[3]))),
-                (PrivilegeExitKind::InterruptReturn, AssemblyInstructionCheck::IretSelectors)
-                    if operands.len() == 5 =>
-                {
-                    Ok(iret_selectors_goal(
-                        operands[0],
-                        operands[1],
-                        operands[3],
-                        operands[4],
-                    ))
-                }
-                (PrivilegeExitKind::InterruptReturn, AssemblyInstructionCheck::TrapSafeRflags)
-                    if operands.len() == 5 =>
-                {
-                    Ok(safe_trap_rflags_goal(operands[2]))
-                }
                 (
-                    PrivilegeExitKind::SystemReturn,
+                    PrivilegeExitKind::InterruptReturn
+                    | PrivilegeExitKind::InterruptReturnFullContext,
+                    AssemblyInstructionCheck::IretSelectors,
+                ) if operands.len() == 5 => Ok(iret_selectors_goal(
+                    operands[0],
+                    operands[1],
+                    operands[3],
+                    operands[4],
+                )),
+                (
+                    PrivilegeExitKind::InterruptReturn
+                    | PrivilegeExitKind::InterruptReturnFullContext,
+                    AssemblyInstructionCheck::TrapSafeRflags,
+                ) if operands.len() == 5 => Ok(safe_trap_rflags_goal(operands[2])),
+                (
+                    PrivilegeExitKind::SystemReturn | PrivilegeExitKind::SystemReturnFullContext,
                     AssemblyInstructionCheck::SysretCanonicalUserRip,
-                ) if operands.len() == 2 => Ok(canonical_lower(u64_val(operands[0]))),
-                (PrivilegeExitKind::SystemReturn, AssemblyInstructionCheck::TrapSafeRflags)
-                    if operands.len() == 2 =>
-                {
-                    Ok(safe_trap_rflags_goal(operands[1]))
+                ) if operands.len() == kind.input_count() => {
+                    Ok(canonical_lower(u64_val(operands[0])))
                 }
                 (
-                    PrivilegeExitKind::SystemReturn,
+                    PrivilegeExitKind::SystemReturnFullContext,
+                    AssemblyInstructionCheck::SysretCanonicalUserRsp,
+                ) if operands.len() == 3 => Ok(canonical_lower(u64_val(operands[2]))),
+                (
+                    PrivilegeExitKind::SystemReturn | PrivilegeExitKind::SystemReturnFullContext,
+                    AssemblyInstructionCheck::TrapSafeRflags,
+                ) if operands.len() == kind.input_count() => Ok(safe_trap_rflags_goal(operands[1])),
+                (
+                    PrivilegeExitKind::SystemReturn | PrivilegeExitKind::SystemReturnFullContext,
                     AssemblyInstructionCheck::SysretStarConfiguration,
-                ) if operands.len() == 2 => Ok(sysret_msr_goal(
+                ) if operands.len() == kind.input_count() => Ok(sysret_msr_goal(
                     lowered,
                     storage.graph(),
                     tables,
@@ -498,9 +505,9 @@ pub(crate) fn goal<'a>(
                     star_msr_value_goal,
                 )),
                 (
-                    PrivilegeExitKind::SystemReturn,
+                    PrivilegeExitKind::SystemReturn | PrivilegeExitKind::SystemReturnFullContext,
                     AssemblyInstructionCheck::SysretLstarConfiguration,
-                ) if operands.len() == 2 => Ok(sysret_msr_goal(
+                ) if operands.len() == kind.input_count() => Ok(sysret_msr_goal(
                     lowered,
                     storage.graph(),
                     tables,

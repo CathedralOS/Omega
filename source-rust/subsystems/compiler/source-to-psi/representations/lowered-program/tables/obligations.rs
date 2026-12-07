@@ -195,6 +195,8 @@ pub enum AssemblyInstructionCheck {
     TrapSafeRflags,
     /// `sysret` / `sysretq`: canonical user (lower-half) `RCX` (`RIP`).
     SysretCanonicalUserRip,
+    /// `sysret` / `sysretq` full-context exit: canonical user (lower-half) `RSP`.
+    SysretCanonicalUserRsp,
     /// `sysret` / `sysretq`: valid `IA32_STAR` privilege-transition MSR configuration.
     SysretStarConfiguration,
     /// `sysret` / `sysretq`: valid canonical `IA32_LSTAR` entry MSR configuration.

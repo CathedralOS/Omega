@@ -3346,6 +3346,164 @@ reaches |assembly|::MachineControl
 "#,
     );
 
+    // 3b. Full-context non-returning `iretq` and `sysretq` exits restoring GPRs and user RSP.
+    assert_accepted(
+        "full-context iretq @frame, @regs Ring-3 exit",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main(frame: @[u64; 5], regs: @[u64; 15])
+requires frame[0] <= 140737488355327u64 && frame[1] == 27u64 && frame[2] == 514u64 && frame[3] <= 140737488355327u64 && frame[4] == 35u64
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    asm { iretq @frame, @regs }
+}
+"#,
+    );
+    assert_accepted(
+        "full-context iretq 5 scalar operands + @regs Ring-0 exit",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main(regs: @[u64; 15])
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let target_rip: u64 = 4096;
+    let code_sel: u64 = 8;
+    let rflags_val: u64 = 514;
+    let stack_ptr: u64 = 8192;
+    let stack_sel: u64 = 16;
+    asm { iretq target_rip, code_sel, rflags_val, stack_ptr, stack_sel, @regs }
+}
+"#,
+    );
+    assert_rejected(
+        "full-context iretq wrong register-block length rejected",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main(frame: @[u64; 5], regs: @[u64; 14])
+requires frame[0] <= 140737488355327u64 && frame[1] == 27u64 && frame[2] == 514u64 && frame[3] <= 140737488355327u64 && frame[4] == 35u64
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    asm { iretq @frame, @regs }
+}
+"#,
+    );
+    assert_rejected(
+        "full-context iretq write-only register-block borrow rejected",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main(frame: @[u64; 5], regs: @write [u64; 15])
+requires frame[0] <= 140737488355327u64 && frame[1] == 27u64 && frame[2] == 514u64 && frame[3] <= 140737488355327u64 && frame[4] == 35u64
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    asm { iretq @frame, @write regs }
+}
+"#,
+    );
+    assert_accepted(
+        "full-context sysretq with canonical user RIP, user RSP, sealed LSTAR, swapgs, and @regs",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine syscall_entry()
+reaches |assembly|::MachineControl
+{
+    asm { hlt }
+}
+
+machine main(regs: @[u64; 15])
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let star_msr: u32 = 3221225601;
+    let lstar_msr: u32 = 3221225602;
+    let star: u64 = 5348058917240832;
+    asm { wrmsr star_msr, star }
+    asm { wrmsr lstar_msr, syscall_entry }
+    asm { swapgs }
+    let user_rip: u64 = 4096;
+    let user_flags: u64 = 514;
+    let user_rsp: u64 = 16384;
+    asm { sysretq user_rip, user_flags, user_rsp, @regs }
+}
+"#,
+    );
+    assert_unproved_check(
+        "full-context sysretq kernel-half user_rsp rejected",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine syscall_entry()
+reaches |assembly|::MachineControl
+{
+    asm { hlt }
+}
+
+machine main(regs: @[u64; 15])
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let star_msr: u32 = 3221225601;
+    let lstar_msr: u32 = 3221225602;
+    let star: u64 = 5348058917240832;
+    asm { wrmsr star_msr, star }
+    asm { wrmsr lstar_msr, syscall_entry }
+    let user_rip: u64 = 4096;
+    let user_flags: u64 = 514;
+    let user_rsp: u64 = 18446603336221196288;
+    asm { sysretq user_rip, user_flags, user_rsp, @regs }
+}
+"#,
+        Check::SysretCanonicalUserRsp,
+    );
+    assert_rejected(
+        "full-context sysretq wrong register-block length rejected",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine syscall_entry()
+reaches |assembly|::MachineControl
+{
+    asm { hlt }
+}
+
+machine main(regs: @[u64; 16])
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let star_msr: u32 = 3221225601;
+    let lstar_msr: u32 = 3221225602;
+    let star: u64 = 5348058917240832;
+    asm { wrmsr star_msr, star }
+    asm { wrmsr lstar_msr, syscall_entry }
+    let user_rip: u64 = 4096;
+    let user_flags: u64 = 514;
+    let user_rsp: u64 = 16384;
+    asm { sysretq user_rip, user_flags, user_rsp, @regs }
+}
+"#,
+    );
+    assert_rejected(
+        "full-context sysretq unconsumed linear acknowledgement rejected",
+        r#"use {omega}/language/core/assembly.omg;
+
+data IrqAck [linear] { vector: u8; }
+
+machine syscall_entry()
+reaches |assembly|::MachineControl
+{
+    asm { hlt }
+}
+
+machine main(ack: IrqAck, regs: @[u64; 15])
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let star_msr: u32 = 3221225601;
+    let lstar_msr: u32 = 3221225602;
+    let star: u64 = 5348058917240832;
+    asm { wrmsr star_msr, star }
+    asm { wrmsr lstar_msr, syscall_entry }
+    let user_rip: u64 = 4096;
+    let user_flags: u64 = 514;
+    let user_rsp: u64 = 16384;
+    asm { sysretq user_rip, user_flags, user_rsp, @regs }
+}
+"#,
+    );
+
     // 4. `fxsave64` / `fxrstor64`: unprivileged (`reaches none`), 16-byte alignment, and control restoration.
     assert_accepted(
         "fxsave64/fxrstor64 canonical round-trip under reaches none",

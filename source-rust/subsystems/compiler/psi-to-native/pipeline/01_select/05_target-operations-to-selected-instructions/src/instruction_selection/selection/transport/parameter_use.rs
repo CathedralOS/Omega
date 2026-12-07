@@ -20,6 +20,10 @@ pub(crate) fn referent_used(
             match &block.terminator {
                 legalized_operations::LegalizedScalarTerminator::InvokeNoNormal { call, .. } => call_uses_referent(call, place),
                 legalized_operations::LegalizedScalarTerminator::StructuralCase { source, .. } => source.place() == place,
+                legalized_operations::LegalizedScalarTerminator::PrivilegeExit {
+                    restored_registers: Some(regs),
+                    ..
+                } => regs.source == place,
                 legalized_operations::LegalizedScalarTerminator::Return(returned)
                 | legalized_operations::LegalizedScalarTerminator::ReturnCleanup { returned, .. } => matches!(
                     returned.value,

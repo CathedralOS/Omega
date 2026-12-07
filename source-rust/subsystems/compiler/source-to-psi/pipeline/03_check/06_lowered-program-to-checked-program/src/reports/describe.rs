@@ -92,6 +92,9 @@ pub(crate) fn unproved(
                 Check::SysretCanonicalUserRip => {
                     "cannot prove sysret user RIP (RCX) is a canonical lower-half user address"
                 }
+                Check::SysretCanonicalUserRsp => {
+                    "cannot prove sysret user RSP is a canonical lower-half user address"
+                }
                 Check::SysretStarConfiguration => {
                     "cannot prove IA32_STAR (MSR 0xC0000081) holds a valid privilege-transition selector configuration before sysret"
                 }

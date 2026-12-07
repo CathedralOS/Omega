@@ -704,8 +704,16 @@ fn exhaustive_families_encode_validate_and_reject_corruptions() {
             &["rax", "rcx", "rdx", "r8", "r9"],
         ),
         (
+            RegisterOperation::PrivilegeExit(PrivilegeExitKind::InterruptReturnFullContext),
+            &["rax", "rcx", "rdx", "r8", "r9", "rdi"],
+        ),
+        (
             RegisterOperation::PrivilegeExit(PrivilegeExitKind::SystemReturn),
             &["r11", "rcx"],
+        ),
+        (
+            RegisterOperation::PrivilegeExit(PrivilegeExitKind::SystemReturnFullContext),
+            &["r11", "rcx", "rax", "r10"],
         ),
         (
             RegisterOperation::SystemRead(SystemRegister::Control(ControlRegister::Cr3)),
@@ -1405,4 +1413,101 @@ fn encodes_cr3_privilege_exits_and_fxsave64_exact_opcodes() {
             0x48, 0x0f, 0x07, // sysretq
         ]
     );
+
+    // Full-context `iretq`: push [ss(r9), rsp(r8), rflags(rdx), cs(rcx), rip(rax)],
+    // move `regs_ptr(rdi)` into `rax`, load rbx..r15 from `[rax + 8..112]`,
+    // load `rax` last from `[rax]`, then `iretq` (`48 CF`).
+    let iretq_full = encode_x86_64_selected_form(
+        p,
+        Kind::RegisterAccess {
+            operation: RegisterOperation::PrivilegeExit(
+                PrivilegeExitKind::InterruptReturnFullContext,
+            ),
+        },
+        Key {
+            family: Family::PrivilegeInterruptReturnFullContext,
+            variant: 0,
+        },
+        &views(p, &["rax", "rcx", "rdx", "r8", "r9", "rdi"]),
+    )
+    .unwrap();
+    assert_eq!(
+        &iretq_full.bytes()[..10],
+        &[
+            0x41, 0x51, // push r9 (ss)
+            0x41, 0x50, // push r8 (rsp)
+            0x52, // push rdx (rflags)
+            0x51, // push rcx (cs)
+            0x50, // push rax (rip)
+            0x48, 0x89, 0xf8, // mov rax, rdi (regs_ptr)
+        ]
+    );
+    assert_eq!(
+        &iretq_full.bytes()[iretq_full.bytes().len() - 5..],
+        &[
+            0x48, 0x8b, 0x00, // mov rax, [rax]
+            0x48, 0xcf, // iretq
+        ]
+    );
+    assert_eq!(iretq_full.bytes().len(), 10 + 14 * 4 + 5);
+
+    // Full-context `iretq` with `regs_ptr` already in `rax` omits `mov rax, regs_ptr`.
+    let iretq_full_rax = encode_x86_64_selected_form(
+        p,
+        Kind::RegisterAccess {
+            operation: RegisterOperation::PrivilegeExit(
+                PrivilegeExitKind::InterruptReturnFullContext,
+            ),
+        },
+        Key {
+            family: Family::PrivilegeInterruptReturnFullContext,
+            variant: 0,
+        },
+        &views(p, &["rbx", "rcx", "rdx", "r8", "r9", "rax"]),
+    )
+    .unwrap();
+    assert_eq!(iretq_full_rax.bytes().len(), 7 + 14 * 4 + 5);
+    assert_eq!(
+        &iretq_full_rax.bytes()[7..11],
+        &[0x48, 0x8b, 0x58, 0x08] // mov rbx, [rax + 8]
+    );
+
+    // Full-context `sysretq` with aliased registers (rip=r11, rflags=rcx, user_rsp=rax, regs_ptr=r10):
+    // pushes all 4 onto the kernel stack, pops into (rcx, r11, r10, rax), restores
+    // 11 non-rcx/r11/r10/rax GPRs, switches `rsp <- r10`, restores r10 and rax, then `sysretq`.
+    let sysret_full = encode_x86_64_selected_form(
+        p,
+        Kind::RegisterAccess {
+            operation: RegisterOperation::PrivilegeExit(PrivilegeExitKind::SystemReturnFullContext),
+        },
+        Key {
+            family: Family::PrivilegeSystemReturnFullContext,
+            variant: 0,
+        },
+        &views(p, &["r11", "rcx", "rax", "r10"]),
+    )
+    .unwrap();
+    assert_eq!(
+        &sysret_full.bytes()[..12],
+        &[
+            0x41, 0x52, // push r10 (regs_ptr)
+            0x50, // push rax (user_rsp)
+            0x51, // push rcx (rflags)
+            0x41, 0x53, // push r11 (rip)
+            0x59, // pop rcx (rip)
+            0x41, 0x5b, // pop r11 (rflags)
+            0x41, 0x5a, // pop r10 (user_rsp)
+            0x58, // pop rax (regs_ptr)
+        ]
+    );
+    assert_eq!(
+        &sysret_full.bytes()[sysret_full.bytes().len() - 13..],
+        &[
+            0x4c, 0x89, 0xd4, // mov rsp, r10
+            0x4c, 0x8b, 0x50, 0x48, // mov r10, [rax + 72]
+            0x48, 0x8b, 0x00, // mov rax, [rax]
+            0x48, 0x0f, 0x07, // sysretq
+        ]
+    );
+    assert_eq!(sysret_full.bytes().len(), 12 + 11 * 4 + 13);
 }

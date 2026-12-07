@@ -921,21 +921,23 @@ pub(super) fn prepare_instruction(
                 )?;
             }
             match kind {
-                AsmPrivilegeExitKind::InterruptReturn => {
-                    if collected.len() != 5 && collected.len() != 1 {
+                AsmPrivilegeExitKind::InterruptReturn
+                | AsmPrivilegeExitKind::InterruptReturnFullContext => {
+                    if !matches!(collected.len(), 1 | 2 | 5 | 6) {
                         return Err(error(
                             mnemonic_site,
                             ResolutionRefusalKind::InvalidAssemblyOperand,
-                            "asm instruction `iretq` requires a 5-qword hardware frame (`rip, cs, rflags, rsp, ss` or `@frame` of `[u64; 5]`)",
+                            "asm instruction `iretq` requires a 5-qword hardware frame (`rip, cs, rflags, rsp, ss` or `@frame` of `[u64; 5]`), optionally followed by `@regs` of `[u64; 15]`",
                         ));
                     }
                 }
-                AsmPrivilegeExitKind::SystemReturn => {
-                    if collected.len() != 2 {
+                AsmPrivilegeExitKind::SystemReturn
+                | AsmPrivilegeExitKind::SystemReturnFullContext => {
+                    if !matches!(collected.len(), 2 | 4) {
                         return Err(error(
                             mnemonic_site,
                             ResolutionRefusalKind::InvalidAssemblyOperand,
-                            "asm instruction `sysret`/`sysretq` requires two operands (`rip` for `rcx` and `rflags` for `r11`)",
+                            "asm instruction `sysret`/`sysretq` requires either `rip, rflags` or full-context `rip, rflags, user_rsp, @regs`",
                         ));
                     }
                 }

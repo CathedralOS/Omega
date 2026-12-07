@@ -96,6 +96,12 @@ pub struct TargetScalarBlockParameter {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetPrivilegeExitRegisters {
+    pub source: terminal_psi::StructuralArgument,
+    pub indices: Vec<crate::TargetStructuralRuntimeIndex>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TargetControlTerminator {
     EliminateEmpty {
         psi_edge: EdgeId,
@@ -136,6 +142,7 @@ pub enum TargetControlTerminator {
         interrupt_control: semantic_vocabulary::ServiceId,
         kind: terminal_psi::PrivilegeExitKind,
         operands: Vec<crate::TargetUnitScalarArgumentSource>,
+        restored_registers: Option<TargetPrivilegeExitRegisters>,
     },
     ReturnStructural {
         psi_edge: EdgeId,

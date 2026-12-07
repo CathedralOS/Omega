@@ -60,6 +60,8 @@ impl AsmRegisterOperation {
         match self {
             Self::PrivilegeExit(AsmPrivilegeExitKind::InterruptReturn) => 0x630,
             Self::PrivilegeExit(AsmPrivilegeExitKind::SystemReturn) => 0x631,
+            Self::PrivilegeExit(AsmPrivilegeExitKind::InterruptReturnFullContext) => 0x632,
+            Self::PrivilegeExit(AsmPrivilegeExitKind::SystemReturnFullContext) => 0x633,
             Self::FxState(AsmFxStateOperation::Save) => 0x640,
             Self::FxState(AsmFxStateOperation::Restore) => 0x641,
             Self::TaskRegisterActivate => 0x602,
@@ -92,6 +94,16 @@ impl AsmRegisterOperation {
         match tag {
             0x630 => return Some(Self::PrivilegeExit(AsmPrivilegeExitKind::InterruptReturn)),
             0x631 => return Some(Self::PrivilegeExit(AsmPrivilegeExitKind::SystemReturn)),
+            0x632 => {
+                return Some(Self::PrivilegeExit(
+                    AsmPrivilegeExitKind::InterruptReturnFullContext,
+                ));
+            }
+            0x633 => {
+                return Some(Self::PrivilegeExit(
+                    AsmPrivilegeExitKind::SystemReturnFullContext,
+                ));
+            }
             0x640 => return Some(Self::FxState(AsmFxStateOperation::Save)),
             0x641 => return Some(Self::FxState(AsmFxStateOperation::Restore)),
             0x602 => return Some(Self::TaskRegisterActivate),
@@ -183,7 +195,13 @@ impl AsmRegisterOperation {
             Self::PrivilegeExit(AsmPrivilegeExitKind::InterruptReturn) => {
                 &[U64, U64, U64, U64, U64]
             }
+            Self::PrivilegeExit(AsmPrivilegeExitKind::InterruptReturnFullContext) => {
+                &[U64, U64, U64, U64, U64, U64]
+            }
             Self::PrivilegeExit(AsmPrivilegeExitKind::SystemReturn) => &[U64, U64],
+            Self::PrivilegeExit(AsmPrivilegeExitKind::SystemReturnFullContext) => {
+                &[U64, U64, U64, U64]
+            }
             Self::TaskRegisterActivate => &[U64, U64, U16, U64, U64],
             Self::TaskRegisterRead | Self::SegmentRead(_) => &[],
             Self::SegmentReload(_) => &[U64, U16, U64, U64],

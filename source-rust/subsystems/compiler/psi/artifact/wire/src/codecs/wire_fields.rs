@@ -619,6 +619,8 @@ wire_enum! {
     PrivilegeExit: PrivilegeExitKind, "PrivilegeExitKind" {
         0 => InterruptReturn,
         1 => SystemReturn,
+        2 => InterruptReturnFullContext,
+        3 => SystemReturnFullContext,
     }
 }
 

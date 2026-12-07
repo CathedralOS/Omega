@@ -117,6 +117,56 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
             bytes.extend([0x48, 0xcf]);
             Ok(bytes)
         }
+        Operation::PrivilegeExit(PrivilegeExitKind::InterruptReturnFullContext) => {
+            let &[rip, cs, rflags, rsp_val, ss, regs_ptr] = regs else {
+                return Err(Error::OperandCountMismatch);
+            };
+            if [rip, cs, rflags, rsp_val, ss, regs_ptr]
+                .into_iter()
+                .any(|reg| reg > 15 || reg == 4)
+            {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let mut bytes = Vec::with_capacity(80);
+            // Push hardware `iretq` frame `[ss, rsp, rflags, cs, rip]` without
+            // clobbering `regs_ptr`.
+            for reg in [ss, rsp_val, rflags, cs, rip] {
+                if reg >= 8 {
+                    bytes.push(0x41);
+                }
+                bytes.push(0x50 | (reg & 7));
+            }
+            // Move base pointer of `[u64; 15]` into `rax`, load the other 14
+            // GPRs in canonical order `[rax, rbx, rcx, rdx, rsi, rdi, rbp, r8..r15]`,
+            // then load `rax` last and execute `iretq`.
+            if regs_ptr != 0 {
+                mov_reg(&mut bytes, regs_ptr, 0, true);
+            }
+            const NON_RAX_SLOTS: [(u8, u8); 14] = [
+                (3, 1),   // rbx
+                (1, 2),   // rcx
+                (2, 3),   // rdx
+                (6, 4),   // rsi
+                (7, 5),   // rdi
+                (5, 6),   // rbp
+                (8, 7),   // r8
+                (9, 8),   // r9
+                (10, 9),  // r10
+                (11, 10), // r11
+                (12, 11), // r12
+                (13, 12), // r13
+                (14, 13), // r14
+                (15, 14), // r15
+            ];
+            for (dst, slot) in NON_RAX_SLOTS {
+                bytes.extend([rex(true, dst, 0, 0), 0x8b, modrm(1, dst, 0), slot * 8]);
+            }
+            // `mov rax, [rax]`
+            bytes.extend([rex(true, 0, 0, 0), 0x8b, modrm(0, 0, 0)]);
+            // `iretq` = `48 CF`.
+            bytes.extend([0x48, 0xcf]);
+            Ok(bytes)
+        }
         Operation::PrivilegeExit(PrivilegeExitKind::SystemReturn) => {
             let &[rip, rflags] = regs else {
                 return Err(Error::OperandCountMismatch);
@@ -143,6 +193,61 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
                     mov_reg(&mut bytes, rflags, 11, true);
                 }
             }
+            // `sysretq` = `48 0F 07`.
+            bytes.extend([0x48, 0x0f, 0x07]);
+            Ok(bytes)
+        }
+        Operation::PrivilegeExit(PrivilegeExitKind::SystemReturnFullContext) => {
+            let &[rip, rflags, user_rsp, regs_ptr] = regs else {
+                return Err(Error::OperandCountMismatch);
+            };
+            if [rip, rflags, user_rsp, regs_ptr]
+                .into_iter()
+                .any(|reg| reg > 15 || reg == 4)
+            {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let mut bytes = Vec::with_capacity(80);
+            // Stage all four operands through the kernel stack so arbitrary
+            // register assignments (including `rcx`, `r11`, `r10`, `rax`, or
+            // duplicate operands) never alias.
+            for reg in [regs_ptr, user_rsp, rflags, rip] {
+                if reg >= 8 {
+                    bytes.push(0x41);
+                }
+                bytes.push(0x50 | (reg & 7));
+            }
+            // Pop into `rcx` (rip), `r11` (rflags), `r10` (user_rsp), `rax` (regs_ptr).
+            for reg in [1u8, 11, 10, 0] {
+                if reg >= 8 {
+                    bytes.push(0x41);
+                }
+                bytes.push(0x58 | (reg & 7));
+            }
+            // Restore all GPRs except `rcx`/`r11` (hardware inputs to `sysretq`),
+            // `r10` (holds `user_rsp`), and `rax` (base pointer to `[u64; 15]`).
+            const PRE_STACK_SWITCH_SLOTS: [(u8, u8); 11] = [
+                (3, 1),   // rbx
+                (2, 3),   // rdx
+                (6, 4),   // rsi
+                (7, 5),   // rdi
+                (5, 6),   // rbp
+                (8, 7),   // r8
+                (9, 8),   // r9
+                (12, 11), // r12
+                (13, 12), // r13
+                (14, 13), // r14
+                (15, 14), // r15
+            ];
+            for (dst, slot) in PRE_STACK_SWITCH_SLOTS {
+                bytes.extend([rex(true, dst, 0, 0), 0x8b, modrm(1, dst, 0), slot * 8]);
+            }
+            // Switch `rsp` to `user_rsp`, then restore `r10` and `rax` last.
+            mov_reg(&mut bytes, 10, 4, true);
+            // `mov r10, [rax + 72]` (slot 9).
+            bytes.extend([rex(true, 10, 0, 0), 0x8b, modrm(1, 10, 0), 9 * 8]);
+            // `mov rax, [rax]` (slot 0).
+            bytes.extend([rex(true, 0, 0, 0), 0x8b, modrm(0, 0, 0)]);
             // `sysretq` = `48 0F 07`.
             bytes.extend([0x48, 0x0f, 0x07]);
             Ok(bytes)

@@ -62,6 +62,10 @@ pub(crate) fn parameter_homes(
                 source: LegalizedStructuralCaseSource::Parameter { declaration },
                 ..
             } => mark(declaration.place),
+            LegalizedScalarTerminator::PrivilegeExit {
+                restored_registers: Some(regs),
+                ..
+            } => mark(regs.source),
             LegalizedScalarTerminator::InvokeNoNormal { call, .. } => {
                 borrowed_call_arguments(call, &mut mark)
             }

@@ -633,6 +633,7 @@ impl Lowering<'_> {
                 kind,
                 operands,
                 frame,
+                restored_registers,
                 machine_control,
                 interrupt_control,
                 source,
@@ -682,9 +683,26 @@ impl Lowering<'_> {
                     words
                 };
                 let site = self.current()?;
+                let restored_registers = if let Some((regs_expr, access)) = restored_registers {
+                    let lent = continuing!(self.lend(regs_expr, *access, false));
+                    let arguments = self.structural_arguments(
+                        vec![lent.argument],
+                        terminal_check_tables::obligations::ExecutionSite::Block(site),
+                        *source,
+                    )?;
+                    let [argument] = arguments.try_into().map_err(|_| {
+                        self.internal(
+                            "full-context privilege exit requires one register-block borrow",
+                        )
+                    })?;
+                    Some(argument)
+                } else {
+                    None
+                };
                 let before = self.here()?;
                 let checks: &[Check] = match kind {
-                    AsmPrivilegeExitKind::InterruptReturn => &[
+                    AsmPrivilegeExitKind::InterruptReturn
+                    | AsmPrivilegeExitKind::InterruptReturnFullContext => &[
                         Check::IretCanonicalRip,
                         Check::IretCanonicalRsp,
                         Check::IretSelectors,
@@ -692,6 +710,13 @@ impl Lowering<'_> {
                     ],
                     AsmPrivilegeExitKind::SystemReturn => &[
                         Check::SysretCanonicalUserRip,
+                        Check::TrapSafeRflags,
+                        Check::SysretStarConfiguration,
+                        Check::SysretLstarConfiguration,
+                    ],
+                    AsmPrivilegeExitKind::SystemReturnFullContext => &[
+                        Check::SysretCanonicalUserRip,
+                        Check::SysretCanonicalUserRsp,
                         Check::TrapSafeRflags,
                         Check::SysretStarConfiguration,
                         Check::SysretLstarConfiguration,
@@ -714,6 +739,7 @@ impl Lowering<'_> {
                     interrupt_control: *interrupt_control,
                     kind: *kind,
                     operands: lowered,
+                    restored_registers,
                 })?;
                 Ok(Reached::Ended(*source))
             }

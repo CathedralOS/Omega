@@ -103,8 +103,15 @@ pub(crate) fn required_values(
                 );
             }
             Terminator::Crash { .. } => {}
-            Terminator::PrivilegeExit { operands, .. } => {
+            Terminator::PrivilegeExit {
+                operands,
+                restored_registers,
+                ..
+            } => {
                 pending.extend(operands.iter().copied());
+                if let Some(regs) = restored_registers {
+                    pending.extend(regs.indices.iter().map(|index| index.operand.value));
+                }
             }
         }
     }
