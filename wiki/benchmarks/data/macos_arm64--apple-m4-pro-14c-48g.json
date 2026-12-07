@@ -2400,6 +2400,8 @@
       "floor_ms": 889.7,
       "compiler_snapshot_ms": 1098.8,
       "generics_heavy_ms": 1122.2,
+      "proof_heavy_ms": null,
+      "codegen_heavy_ms": null,
       "numerical_ms": 5394.0,
       "filesystem_ms": 14550.5,
       "lexer_mibs": 157.1,
@@ -2407,7 +2409,479 @@
       "call_heavy_ms": 51.0,
       "simd_ms": 35.7,
       "aggregate_memory_ms": 27.5,
-      "numerical_rt_ms": 18.5
+      "numerical_rt_ms": 18.5,
+      "wall_ms": {
+        "floor": 889.7,
+        "compiler_snapshot": 1098.8,
+        "generics_heavy": 1122.2,
+        "numerical": 5394.0,
+        "filesystem": 14550.5
+      },
+      "rss_mib": {
+        "floor": 533.4,
+        "compiler_snapshot": 641.5,
+        "generics_heavy": 567.5,
+        "numerical": 1263.1,
+        "filesystem": 2197.7
+      },
+      "peak_rss_mib": 2197.7,
+      "bin_kib": {
+        "rt:omega_lexer": 224.6,
+        "rt:call_heavy": 80.3,
+        "rt:simd": 80.3,
+        "rt:aggregate_memory": 80.3,
+        "rt:numerical": 80.3
+      },
+      "runtime_rates": {
+        "omega_lexer": 157.1,
+        "rust_psi00_lexer": 251.3,
+        "call_heavy": 51.0,
+        "simd": 35.7,
+        "aggregate_memory": 27.5,
+        "numerical": 18.5
+      },
+      "stages": {
+        "psi00_lex": {
+          "floor": [
+            1.7,
+            null,
+            null
+          ],
+          "compiler_snapshot": [
+            1.5,
+            null,
+            null
+          ],
+          "generics_heavy": [
+            1.5,
+            null,
+            null
+          ],
+          "numerical": [
+            2.7,
+            null,
+            null
+          ],
+          "filesystem": [
+            2.0,
+            null,
+            null
+          ]
+        },
+        "psi01_parse": {
+          "floor": [
+            19.9,
+            null,
+            null
+          ],
+          "compiler_snapshot": [
+            19.9,
+            null,
+            null
+          ],
+          "generics_heavy": [
+            19.5,
+            null,
+            null
+          ],
+          "numerical": [
+            35.9,
+            null,
+            null
+          ],
+          "filesystem": [
+            25.0,
+            null,
+            null
+          ]
+        },
+        "psi02_resolve": {
+          "floor": [
+            98.9,
+            null,
+            null
+          ],
+          "compiler_snapshot": [
+            179.2,
+            null,
+            null
+          ],
+          "generics_heavy": [
+            101.5,
+            null,
+            null
+          ],
+          "numerical": [
+            262.5,
+            null,
+            null
+          ],
+          "filesystem": [
+            278.3,
+            null,
+            null
+          ]
+        },
+        "psi03_type": {
+          "floor": [
+            113.4,
+            null,
+            null
+          ],
+          "compiler_snapshot": [
+            239.7,
+            null,
+            null
+          ],
+          "generics_heavy": [
+            114.3,
+            null,
+            null
+          ],
+          "numerical": [
+            290.9,
+            null,
+            null
+          ],
+          "filesystem": [
+            263.8,
+            null,
+            null
+          ]
+        },
+        "psi04_prepare": {
+          "floor": [
+            405.2,
+            null,
+            null
+          ],
+          "compiler_snapshot": [
+            48.3,
+            null,
+            null
+          ],
+          "generics_heavy": [
+            529.9,
+            null,
+            null
+          ],
+          "numerical": [
+            712.3,
+            null,
+            null
+          ],
+          "filesystem": [
+            787.3,
+            null,
+            null
+          ]
+        },
+        "psi05_lower": {
+          "floor": [
+            44.1,
+            null,
+            null
+          ],
+          "compiler_snapshot": [
+            131.8,
+            null,
+            null
+          ],
+          "generics_heavy": [
+            63.2,
+            null,
+            null
+          ],
+          "numerical": [
+            234.8,
+            null,
+            null
+          ],
+          "filesystem": [
+            1418.8,
+            null,
+            null
+          ]
+        },
+        "psi06_check": {
+          "floor": [
+            19.7,
+            null,
+            null
+          ],
+          "compiler_snapshot": [
+            254.0,
+            null,
+            null
+          ],
+          "generics_heavy": [
+            66.1,
+            null,
+            null
+          ],
+          "numerical": [
+            1393.4,
+            null,
+            null
+          ],
+          "filesystem": [
+            7752.3,
+            null,
+            null
+          ]
+        },
+        "nat01_bind": {
+          "floor": [
+            22.8,
+            null,
+            null
+          ],
+          "generics_heavy": [
+            24.1,
+            null,
+            null
+          ],
+          "numerical": [
+            127.9,
+            null,
+            null
+          ],
+          "filesystem": [
+            192.9,
+            null,
+            null
+          ]
+        },
+        "nat02_lower": {
+          "floor": [
+            0.6,
+            null,
+            null
+          ],
+          "generics_heavy": [
+            2.8,
+            null,
+            null
+          ],
+          "numerical": [
+            19.3,
+            null,
+            null
+          ],
+          "filesystem": [
+            17.1,
+            null,
+            null
+          ]
+        },
+        "nat04_legalize": {
+          "floor": [
+            0.3,
+            null,
+            null
+          ],
+          "generics_heavy": [
+            4.2,
+            null,
+            null
+          ],
+          "numerical": [
+            16.1,
+            null,
+            null
+          ],
+          "filesystem": [
+            8.4,
+            null,
+            null
+          ]
+        },
+        "nat05_select": {
+          "floor": [
+            0.9,
+            null,
+            null
+          ],
+          "generics_heavy": [
+            1.6,
+            null,
+            null
+          ],
+          "numerical": [
+            3.8,
+            null,
+            null
+          ],
+          "filesystem": [
+            8.6,
+            null,
+            null
+          ]
+        },
+        "nat07_allocate": {
+          "floor": [
+            0.9,
+            null,
+            null
+          ],
+          "generics_heavy": [
+            3.9,
+            null,
+            null
+          ],
+          "numerical": [
+            5.4,
+            null,
+            null
+          ],
+          "filesystem": [
+            14.1,
+            null,
+            null
+          ]
+        },
+        "nat15_link": {
+          "floor": [
+            0.1,
+            null,
+            null
+          ],
+          "generics_heavy": [
+            0.2,
+            null,
+            null
+          ],
+          "numerical": [
+            0.7,
+            null,
+            null
+          ],
+          "filesystem": [
+            3.6,
+            null,
+            null
+          ]
+        },
+        "nat06_optimize": {
+          "generics_heavy": [
+            0.3,
+            null,
+            null
+          ],
+          "numerical": [
+            1.2,
+            null,
+            null
+          ],
+          "filesystem": [
+            1.2,
+            null,
+            null
+          ]
+        },
+        "nat08_regalloc": {
+          "generics_heavy": [
+            0.1,
+            null,
+            null
+          ],
+          "numerical": [
+            0.6,
+            null,
+            null
+          ],
+          "filesystem": [
+            4.2,
+            null,
+            null
+          ]
+        },
+        "nat09_prepare": {
+          "generics_heavy": [
+            0.7,
+            null,
+            null
+          ],
+          "numerical": [
+            3.3,
+            null,
+            null
+          ],
+          "filesystem": [
+            10.8,
+            null,
+            null
+          ]
+        },
+        "nat11_encode": {
+          "generics_heavy": [
+            1.9,
+            null,
+            null
+          ],
+          "numerical": [
+            10.2,
+            null,
+            null
+          ],
+          "filesystem": [
+            16.9,
+            null,
+            null
+          ]
+        },
+        "nat12_layout": {
+          "generics_heavy": [
+            0.1,
+            null,
+            null
+          ],
+          "numerical": [
+            1.0,
+            null,
+            null
+          ],
+          "filesystem": [
+            5.2,
+            null,
+            null
+          ]
+        },
+        "nat13_place": {
+          "generics_heavy": [
+            0.8,
+            null,
+            null
+          ],
+          "numerical": [
+            2.7,
+            null,
+            null
+          ],
+          "filesystem": [
+            13.7,
+            null,
+            null
+          ]
+        },
+        "nat14_objects": {
+          "generics_heavy": [
+            0.1,
+            null,
+            null
+          ],
+          "numerical": [
+            0.8,
+            null,
+            null
+          ],
+          "filesystem": [
+            1.7,
+            null,
+            null
+          ]
+        }
+      }
     },
     {
       "date": "2026-12-05",
@@ -2426,7 +2900,1515 @@
       "call_heavy_ms": 43.0,
       "simd_ms": 31.6,
       "aggregate_memory_ms": 26.8,
-      "numerical_rt_ms": 15.2
+      "numerical_rt_ms": 15.2,
+      "wall_ms": {
+        "floor": 1180.4,
+        "filesystem": 55060.4,
+        "compiler_snapshot": 2184.6,
+        "numerical": 6094.4,
+        "proof_heavy": 5736.5,
+        "generics_heavy": 2538.5,
+        "codegen_heavy": 7847.6,
+        "scale_files_1x": 1373.4,
+        "scale_files_4x": 1265.1,
+        "scale_files_16x": 1358.2,
+        "scale_joins_1x": 2050.9,
+        "scale_joins_4x": 2094.0,
+        "scale_joins_16x": 2012.9
+      },
+      "rss_mib": {
+        "floor": 620.9,
+        "filesystem": 2272.8,
+        "compiler_snapshot": 723.9,
+        "numerical": 1488.3,
+        "proof_heavy": 1256.3,
+        "generics_heavy": 613.5,
+        "codegen_heavy": 1485.2,
+        "scale_files_1x": 613.1,
+        "scale_files_4x": 619.4,
+        "scale_files_16x": 617.1,
+        "scale_joins_1x": 576.9,
+        "scale_joins_4x": 619.8,
+        "scale_joins_16x": 638.4
+      },
+      "peak_rss_mib": 2272.8,
+      "bin_kib": {
+        "app:squalr": 368.9,
+        "rt:omega_lexer": 224.7,
+        "rt:call_heavy": 80.4,
+        "rt:simd": 80.4,
+        "rt:aggregate_memory": 80.4,
+        "rt:numerical": 80.4,
+        "cmp:floor": 32.3,
+        "cmp:filesystem": 256.7,
+        "cmp:numerical": 48.3,
+        "cmp:proof_heavy": 32.3,
+        "cmp:generics_heavy": 32.3,
+        "cmp:codegen_heavy": 48.3,
+        "cmp:scale_files_1x": 32.3,
+        "cmp:scale_files_4x": 32.3,
+        "cmp:scale_files_16x": 32.3,
+        "cmp:scale_joins_1x": 32.3,
+        "cmp:scale_joins_4x": 32.3,
+        "cmp:scale_joins_16x": 32.3
+      },
+      "runtime_rates": {
+        "omega_lexer": 309.8,
+        "rust_psi00_lexer": 466.7,
+        "call_heavy": 43.0,
+        "simd": 31.6,
+        "aggregate_memory": 26.8,
+        "numerical": 15.2
+      },
+      "stages": {
+        "psi00_lex": {
+          "floor": [
+            1.68,
+            285914336.7,
+            480622
+          ],
+          "filesystem": [
+            2.73,
+            283363503.1,
+            773299
+          ],
+          "compiler_snapshot": [
+            1.5,
+            321133110.4,
+            480094
+          ],
+          "numerical": [
+            2.08,
+            371599711.7,
+            773299
+          ],
+          "proof_heavy": [
+            4.15,
+            186247350.7,
+            773299
+          ],
+          "generics_heavy": [
+            2.31,
+            207791612.6,
+            480622
+          ],
+          "codegen_heavy": [
+            3.23,
+            239634025.4,
+            773299
+          ],
+          "scale_files_1x": [
+            1.62,
+            297046971.6,
+            480622
+          ],
+          "scale_files_4x": [
+            1.7,
+            282718823.5,
+            480622
+          ],
+          "scale_files_16x": [
+            1.64,
+            292349148.4,
+            480622
+          ],
+          "scale_joins_1x": [
+            2.29,
+            209695462.5,
+            480622
+          ],
+          "scale_joins_4x": [
+            1.98,
+            242493441.0,
+            480622
+          ],
+          "scale_joins_16x": [
+            1.94,
+            248127000.5,
+            480622
+          ]
+        },
+        "psi01_parse": {
+          "floor": [
+            19.6,
+            7252436.6,
+            142126
+          ],
+          "filesystem": [
+            35.71,
+            5685319.0,
+            203000
+          ],
+          "compiler_snapshot": [
+            19.46,
+            7297733.5,
+            141992
+          ],
+          "numerical": [
+            25.95,
+            7823640.5,
+            203000
+          ],
+          "proof_heavy": [
+            41.68,
+            4870675.2,
+            203000
+          ],
+          "generics_heavy": [
+            29.1,
+            4884222.8,
+            142126
+          ],
+          "codegen_heavy": [
+            36.17,
+            5612696.3,
+            203000
+          ],
+          "scale_files_1x": [
+            19.2,
+            7401239.4,
+            142126
+          ],
+          "scale_files_4x": [
+            19.78,
+            7184249.1,
+            142126
+          ],
+          "scale_files_16x": [
+            19.66,
+            7230667.5,
+            142126
+          ],
+          "scale_joins_1x": [
+            24.94,
+            5699174.0,
+            142126
+          ],
+          "scale_joins_4x": [
+            25.72,
+            5526324.0,
+            142126
+          ],
+          "scale_joins_16x": [
+            24.14,
+            5887816.4,
+            142126
+          ]
+        },
+        "psi02_resolve": {
+          "floor": [
+            98.01,
+            528911.2,
+            51837
+          ],
+          "filesystem": [
+            358.15,
+            278993.3,
+            99922
+          ],
+          "compiler_snapshot": [
+            170.88,
+            421826.4,
+            72080
+          ],
+          "numerical": [
+            341.03,
+            313670.4,
+            106971
+          ],
+          "proof_heavy": [
+            149.74,
+            383401.5,
+            57409
+          ],
+          "generics_heavy": [
+            111.5,
+            471871.2,
+            52616
+          ],
+          "codegen_heavy": [
+            385.15,
+            274927.8,
+            105889
+          ],
+          "scale_files_1x": [
+            99.38,
+            529567.4,
+            52630
+          ],
+          "scale_files_4x": [
+            103.31,
+            509471.6,
+            52633
+          ],
+          "scale_files_16x": [
+            107.28,
+            490725.2,
+            52645
+          ],
+          "scale_joins_1x": [
+            114.57,
+            454265.4,
+            52047
+          ],
+          "scale_joins_4x": [
+            123.1,
+            426691.5,
+            52527
+          ],
+          "scale_joins_16x": [
+            121.84,
+            446865.6,
+            54447
+          ]
+        },
+        "psi03_type": {
+          "floor": [
+            111.35,
+            84354.9,
+            9393
+          ],
+          "filesystem": [
+            434.54,
+            45669.3,
+            19845
+          ],
+          "compiler_snapshot": [
+            226.23,
+            60581.0,
+            13705
+          ],
+          "numerical": [
+            304.23,
+            70412.9,
+            21422
+          ],
+          "proof_heavy": [
+            169.45,
+            61434.1,
+            10410
+          ],
+          "generics_heavy": [
+            138.85,
+            68851.3,
+            9560
+          ],
+          "codegen_heavy": [
+            375.71,
+            56481.9,
+            21221
+          ],
+          "scale_files_1x": [
+            116.23,
+            82067.2,
+            9539
+          ],
+          "scale_files_4x": [
+            120.62,
+            79081.1,
+            9539
+          ],
+          "scale_files_16x": [
+            125.68,
+            75897.3,
+            9539
+          ],
+          "scale_joins_1x": [
+            157.02,
+            59904.3,
+            9406
+          ],
+          "scale_joins_4x": [
+            159.03,
+            59221.5,
+            9418
+          ],
+          "scale_joins_16x": [
+            138.49,
+            68352.0,
+            9466
+          ]
+        },
+        "psi04_prepare": {
+          "floor": [
+            524.16,
+            88698.4,
+            46492
+          ],
+          "filesystem": [
+            1919.73,
+            56201.2,
+            107891
+          ],
+          "compiler_snapshot": [
+            47.17,
+            1575386.9,
+            74311
+          ],
+          "numerical": [
+            1005.35,
+            116108.7,
+            116730
+          ],
+          "proof_heavy": [
+            1046.34,
+            51283.6,
+            53660
+          ],
+          "generics_heavy": [
+            894.58,
+            53304.2,
+            47685
+          ],
+          "codegen_heavy": [
+            1256.15,
+            92089.2,
+            115678
+          ],
+          "scale_files_1x": [
+            500.47,
+            94959.3,
+            47524
+          ],
+          "scale_files_4x": [
+            627.59,
+            75725.0,
+            47524
+          ],
+          "scale_files_16x": [
+            541.62,
+            87744.8,
+            47524
+          ],
+          "scale_joins_1x": [
+            965.04,
+            48398.9,
+            46707
+          ],
+          "scale_joins_4x": [
+            1106.49,
+            42645.5,
+            47187
+          ],
+          "scale_joins_16x": [
+            1240.38,
+            39590.4,
+            49107
+          ]
+        },
+        "psi05_lower": {
+          "floor": [
+            44.3,
+            36863.1,
+            1633
+          ],
+          "filesystem": [
+            2058.06,
+            1629.7,
+            3354
+          ],
+          "compiler_snapshot": [
+            126.69,
+            15597.0,
+            1976
+          ],
+          "numerical": [
+            305.73,
+            12265.6,
+            3750
+          ],
+          "proof_heavy": [
+            154.18,
+            11687.3,
+            1802
+          ],
+          "generics_heavy": [
+            108.38,
+            15843.0,
+            1717
+          ],
+          "codegen_heavy": [
+            538.45,
+            6856.7,
+            3692
+          ],
+          "scale_files_1x": [
+            43.23,
+            38149.2,
+            1649
+          ],
+          "scale_files_4x": [
+            49.83,
+            33095.2,
+            1649
+          ],
+          "scale_files_16x": [
+            44.4,
+            37141.3,
+            1649
+          ],
+          "scale_joins_1x": [
+            94.84,
+            17229.4,
+            1634
+          ],
+          "scale_joins_4x": [
+            79.72,
+            20497.3,
+            1634
+          ],
+          "scale_joins_16x": [
+            205.71,
+            7943.3,
+            1634
+          ]
+        },
+        "psi06_check": {
+          "floor": [
+            190.33,
+            2416.8,
+            460
+          ],
+          "filesystem": [
+            72697.32,
+            592.9,
+            43099
+          ],
+          "compiler_snapshot": [
+            1358.93,
+            7957.7,
+            10814
+          ],
+          "numerical": [
+            2609.21,
+            3402.6,
+            8878
+          ],
+          "proof_heavy": [
+            673.52,
+            1646.6,
+            1109
+          ],
+          "generics_heavy": [
+            741.06,
+            1828.5,
+            1355
+          ],
+          "codegen_heavy": [
+            4070.82,
+            2147.2,
+            8741
+          ],
+          "scale_files_1x": [
+            249.76,
+            3199.1,
+            799
+          ],
+          "scale_files_4x": [
+            310.21,
+            2575.7,
+            799
+          ],
+          "scale_files_16x": [
+            270.05,
+            2958.7,
+            799
+          ],
+          "scale_joins_1x": [
+            368.61,
+            1644.0,
+            606
+          ],
+          "scale_joins_4x": [
+            500.34,
+            1954.7,
+            978
+          ],
+          "scale_joins_16x": [
+            1339.6,
+            1840.9,
+            2466
+          ]
+        },
+        "psi07_publish": {
+          "floor": [
+            0.0,
+            111000000.0,
+            444
+          ],
+          "filesystem": [
+            0.01,
+            1591666666.7,
+            14325
+          ],
+          "numerical": [
+            0.01,
+            414909090.9,
+            4564
+          ],
+          "proof_heavy": [
+            0.01,
+            151400000.0,
+            757
+          ],
+          "generics_heavy": [
+            0.01,
+            100727272.7,
+            1108
+          ],
+          "codegen_heavy": [
+            0.01,
+            403181818.2,
+            4435
+          ],
+          "scale_files_1x": [
+            0.01,
+            111857142.9,
+            783
+          ],
+          "scale_files_4x": [
+            0.01,
+            87000000.0,
+            783
+          ],
+          "scale_files_16x": [
+            0.01,
+            130500000.0,
+            783
+          ],
+          "scale_joins_1x": [
+            0.01,
+            98333333.3,
+            590
+          ],
+          "scale_joins_4x": [
+            0.01,
+            120250000.0,
+            962
+          ],
+          "scale_joins_16x": [
+            0.01,
+            350000000.0,
+            2450
+          ]
+        },
+        "nat00_admit": {
+          "floor": [
+            0.0,
+            37093000000.0,
+            148372
+          ],
+          "filesystem": [
+            0.0,
+            1680665250000.0,
+            6722661
+          ],
+          "numerical": [
+            0.0,
+            606472500000.0,
+            2425890
+          ],
+          "proof_heavy": [
+            0.0,
+            90275000000.0,
+            361100
+          ],
+          "generics_heavy": [
+            0.01,
+            146146000000.0,
+            730730
+          ],
+          "codegen_heavy": [
+            0.01,
+            452748800000.0,
+            2263744
+          ],
+          "scale_files_1x": [
+            0.0,
+            52419000000.0,
+            209676
+          ],
+          "scale_files_4x": [
+            0.0,
+            52419000000.0,
+            209676
+          ],
+          "scale_files_16x": [
+            0.0,
+            52434000000.0,
+            209736
+          ],
+          "scale_joins_1x": [
+            0.0,
+            52978000000.0,
+            158934
+          ],
+          "scale_joins_4x": [
+            0.0,
+            44329500000.0,
+            177318
+          ],
+          "scale_joins_16x": [
+            0.0,
+            62713500000.0,
+            250854
+          ]
+        },
+        "nat01_bind": {
+          "floor": [
+            22.53,
+            19707.1,
+            444
+          ],
+          "filesystem": [
+            196.74,
+            72813.7,
+            14325
+          ],
+          "numerical": [
+            67.14,
+            67982.4,
+            4564
+          ],
+          "proof_heavy": [
+            32.36,
+            23392.4,
+            757
+          ],
+          "generics_heavy": [
+            32.58,
+            34005.5,
+            1108
+          ],
+          "codegen_heavy": [
+            63.3,
+            70063.2,
+            4435
+          ],
+          "scale_files_1x": [
+            23.42,
+            33437.2,
+            783
+          ],
+          "scale_files_4x": [
+            37.39,
+            20942.0,
+            783
+          ],
+          "scale_files_16x": [
+            23.61,
+            33169.5,
+            783
+          ],
+          "scale_joins_1x": [
+            26.42,
+            22331.6,
+            590
+          ],
+          "scale_joins_4x": [
+            26.06,
+            36910.6,
+            962
+          ],
+          "scale_joins_16x": [
+            38.75,
+            63224.2,
+            2450
+          ]
+        },
+        "nat02_lower": {
+          "floor": [
+            0.8,
+            555000.0,
+            444
+          ],
+          "filesystem": [
+            17.59,
+            814151.7,
+            14325
+          ],
+          "numerical": [
+            6.27,
+            727678.6,
+            4564
+          ],
+          "proof_heavy": [
+            5.9,
+            128261.6,
+            757
+          ],
+          "generics_heavy": [
+            6.39,
+            173395.9,
+            1108
+          ],
+          "codegen_heavy": [
+            12.41,
+            357229.2,
+            4435
+          ],
+          "scale_files_1x": [
+            1.56,
+            501280.4,
+            783
+          ],
+          "scale_files_4x": [
+            5.06,
+            154743.1,
+            783
+          ],
+          "scale_files_16x": [
+            1.54,
+            507124.4,
+            783
+          ],
+          "scale_joins_1x": [
+            1.44,
+            409437.9,
+            590
+          ],
+          "scale_joins_4x": [
+            2.4,
+            401670.1,
+            962
+          ],
+          "scale_joins_16x": [
+            16.45,
+            148945.2,
+            2450
+          ]
+        },
+        "nat04_legalize": {
+          "floor": [
+            0.37,
+            2710.0,
+            1
+          ],
+          "filesystem": [
+            8.24,
+            149308.1,
+            1230
+          ],
+          "numerical": [
+            7.12,
+            182073.6,
+            1296
+          ],
+          "proof_heavy": [
+            8.19,
+            39584.6,
+            324
+          ],
+          "generics_heavy": [
+            13.71,
+            44937.3,
+            616
+          ],
+          "codegen_heavy": [
+            14.25,
+            73598.5,
+            1049
+          ],
+          "scale_files_1x": [
+            3.28,
+            123321.1,
+            404
+          ],
+          "scale_files_4x": [
+            11.07,
+            36495.0,
+            404
+          ],
+          "scale_files_16x": [
+            2.83,
+            142655.4,
+            404
+          ],
+          "scale_joins_1x": [
+            1.99,
+            80563.9,
+            160
+          ],
+          "scale_joins_4x": [
+            6.53,
+            81532.6,
+            532
+          ],
+          "scale_joins_16x": [
+            57.3,
+            35254.3,
+            2020
+          ]
+        },
+        "nat05_select": {
+          "floor": [
+            0.93,
+            null,
+            0
+          ],
+          "filesystem": [
+            6.66,
+            124361.7,
+            828
+          ],
+          "numerical": [
+            2.1,
+            410782.4,
+            861
+          ],
+          "proof_heavy": [
+            2.73,
+            82783.9,
+            226
+          ],
+          "generics_heavy": [
+            3.38,
+            132505.2,
+            448
+          ],
+          "codegen_heavy": [
+            3.03,
+            218368.0,
+            661
+          ],
+          "scale_files_1x": [
+            1.16,
+            292746.1,
+            339
+          ],
+          "scale_files_4x": [
+            3.52,
+            96170.2,
+            339
+          ],
+          "scale_files_16x": [
+            1.18,
+            287044.9,
+            339
+          ],
+          "scale_joins_1x": [
+            1.2,
+            121464.2,
+            146
+          ],
+          "scale_joins_4x": [
+            1.7,
+            305244.5,
+            518
+          ],
+          "scale_joins_16x": [
+            6.49,
+            308995.7,
+            2006
+          ]
+        },
+        "nat06_optimize": {
+          "floor": [
+            0.04,
+            27777.8,
+            1
+          ],
+          "filesystem": [
+            1.26,
+            44322784.8,
+            56024
+          ],
+          "numerical": [
+            0.53,
+            6229166.7,
+            3289
+          ],
+          "proof_heavy": [
+            1.6,
+            651439.3,
+            1041
+          ],
+          "generics_heavy": [
+            0.74,
+            2127198.9,
+            1572
+          ],
+          "codegen_heavy": [
+            2.32,
+            1083729.0,
+            2511
+          ],
+          "scale_files_1x": [
+            0.21,
+            2933014.4,
+            613
+          ],
+          "scale_files_4x": [
+            1.83,
+            335339.2,
+            613
+          ],
+          "scale_files_16x": [
+            0.17,
+            3584795.3,
+            613
+          ],
+          "scale_joins_1x": [
+            0.2,
+            939698.5,
+            187
+          ],
+          "scale_joins_4x": [
+            0.24,
+            2369294.6,
+            571
+          ],
+          "scale_joins_16x": [
+            1.01,
+            2079960.5,
+            2107
+          ]
+        },
+        "nat07_allocate": {
+          "floor": [
+            0.97,
+            1025.6,
+            1
+          ],
+          "filesystem": [
+            14.07,
+            3981522.3,
+            56024
+          ],
+          "numerical": [
+            3.38,
+            971926.7,
+            3289
+          ],
+          "proof_heavy": [
+            6.71,
+            155026.1,
+            1041
+          ],
+          "generics_heavy": [
+            8.46,
+            185727.8,
+            1572
+          ],
+          "codegen_heavy": [
+            7.67,
+            327379.4,
+            2511
+          ],
+          "scale_files_1x": [
+            1.43,
+            428971.3,
+            613
+          ],
+          "scale_files_4x": [
+            3.06,
+            200523.4,
+            613
+          ],
+          "scale_files_16x": [
+            1.54,
+            398051.9,
+            613
+          ],
+          "scale_joins_1x": [
+            1.72,
+            108720.9,
+            187
+          ],
+          "scale_joins_4x": [
+            1.73,
+            329296.4,
+            571
+          ],
+          "scale_joins_16x": [
+            25.27,
+            83379.5,
+            2107
+          ]
+        },
+        "nat08_regalloc": {
+          "floor": [
+            0.01,
+            111111.1,
+            1
+          ],
+          "filesystem": [
+            4.47,
+            12560670.4,
+            56209
+          ],
+          "numerical": [
+            0.37,
+            8889189.2,
+            3289
+          ],
+          "proof_heavy": [
+            6.6,
+            157822.9,
+            1041
+          ],
+          "generics_heavy": [
+            0.25,
+            6659919.0,
+            1645
+          ],
+          "codegen_heavy": [
+            0.41,
+            6157004.8,
+            2549
+          ],
+          "scale_files_1x": [
+            0.1,
+            6319587.6,
+            613
+          ],
+          "scale_files_4x": [
+            0.17,
+            3605882.4,
+            613
+          ],
+          "scale_files_16x": [
+            0.07,
+            9014705.9,
+            613
+          ],
+          "scale_joins_1x": [
+            0.11,
+            1764150.9,
+            187
+          ],
+          "scale_joins_4x": [
+            0.14,
+            3937931.0,
+            571
+          ],
+          "scale_joins_16x": [
+            0.51,
+            5031128.4,
+            2586
+          ]
+        },
+        "nat09_prepare": {
+          "floor": [
+            0.05,
+            21739.1,
+            1
+          ],
+          "filesystem": [
+            11.0,
+            5109909.1,
+            56209
+          ],
+          "numerical": [
+            1.21,
+            2718181.8,
+            3289
+          ],
+          "proof_heavy": [
+            0.69,
+            1513081.4,
+            1041
+          ],
+          "generics_heavy": [
+            1.21,
+            1361755.0,
+            1645
+          ],
+          "codegen_heavy": [
+            1.33,
+            1912228.1,
+            2549
+          ],
+          "scale_files_1x": [
+            0.26,
+            2321969.7,
+            613
+          ],
+          "scale_files_4x": [
+            0.24,
+            2502040.8,
+            613
+          ],
+          "scale_files_16x": [
+            0.36,
+            1688705.2,
+            613
+          ],
+          "scale_joins_1x": [
+            0.17,
+            1126506.0,
+            187
+          ],
+          "scale_joins_4x": [
+            0.35,
+            1640804.6,
+            571
+          ],
+          "scale_joins_16x": [
+            0.93,
+            2768736.6,
+            2586
+          ]
+        },
+        "nat11_encode": {
+          "floor": [
+            0.04,
+            25000.0,
+            1
+          ],
+          "filesystem": [
+            15.75,
+            3568372.3,
+            56209
+          ],
+          "numerical": [
+            3.33,
+            987391.2,
+            3289
+          ],
+          "proof_heavy": [
+            6.0,
+            173471.1,
+            1041
+          ],
+          "generics_heavy": [
+            5.86,
+            280908.5,
+            1645
+          ],
+          "codegen_heavy": [
+            8.0,
+            318505.6,
+            2549
+          ],
+          "scale_files_1x": [
+            0.82,
+            745742.1,
+            613
+          ],
+          "scale_files_4x": [
+            0.93,
+            661272.9,
+            613
+          ],
+          "scale_files_16x": [
+            0.8,
+            764339.2,
+            613
+          ],
+          "scale_joins_1x": [
+            0.5,
+            377016.1,
+            187
+          ],
+          "scale_joins_4x": [
+            0.8,
+            716436.6,
+            571
+          ],
+          "scale_joins_16x": [
+            4.88,
+            529700.9,
+            2586
+          ]
+        },
+        "nat12_layout": {
+          "floor": [
+            0.01,
+            90909.1,
+            1
+          ],
+          "filesystem": [
+            5.13,
+            10948383.3,
+            56209
+          ],
+          "numerical": [
+            0.42,
+            7793838.9,
+            3289
+          ],
+          "proof_heavy": [
+            0.15,
+            7130137.0,
+            1041
+          ],
+          "generics_heavy": [
+            0.17,
+            9563953.5,
+            1645
+          ],
+          "codegen_heavy": [
+            0.89,
+            2854423.3,
+            2549
+          ],
+          "scale_files_1x": [
+            0.06,
+            10754386.0,
+            613
+          ],
+          "scale_files_4x": [
+            0.05,
+            11351851.9,
+            613
+          ],
+          "scale_files_16x": [
+            0.06,
+            10049180.3,
+            613
+          ],
+          "scale_joins_1x": [
+            0.05,
+            3462963.0,
+            187
+          ],
+          "scale_joins_4x": [
+            0.07,
+            8397058.8,
+            571
+          ],
+          "scale_joins_16x": [
+            0.31,
+            8368932.0,
+            2586
+          ]
+        },
+        "nat13_place": {
+          "floor": [
+            0.04,
+            28571.4,
+            1
+          ],
+          "filesystem": [
+            14.01,
+            4011490.2,
+            56209
+          ],
+          "numerical": [
+            1.84,
+            1791394.3,
+            3289
+          ],
+          "proof_heavy": [
+            0.66,
+            1589313.0,
+            1041
+          ],
+          "generics_heavy": [
+            1.19,
+            1384680.1,
+            1645
+          ],
+          "codegen_heavy": [
+            3.29,
+            774301.3,
+            2549
+          ],
+          "scale_files_1x": [
+            0.5,
+            1218687.9,
+            613
+          ],
+          "scale_files_4x": [
+            0.21,
+            2947115.4,
+            613
+          ],
+          "scale_files_16x": [
+            0.41,
+            1495122.0,
+            613
+          ],
+          "scale_joins_1x": [
+            0.21,
+            886255.9,
+            187
+          ],
+          "scale_joins_4x": [
+            0.17,
+            3300578.0,
+            571
+          ],
+          "scale_joins_16x": [
+            0.69,
+            3769679.3,
+            2586
+          ]
+        },
+        "nat14_objects": {
+          "floor": [
+            0.04,
+            88888.9,
+            4
+          ],
+          "filesystem": [
+            1.87,
+            121311931.5,
+            226732
+          ],
+          "numerical": [
+            0.46,
+            32987013.0,
+            15240
+          ],
+          "proof_heavy": [
+            0.14,
+            32112676.1,
+            4560
+          ],
+          "generics_heavy": [
+            0.53,
+            12417457.3,
+            6544
+          ],
+          "codegen_heavy": [
+            0.38,
+            28212766.0,
+            10608
+          ],
+          "scale_files_1x": [
+            0.1,
+            25125000.0,
+            2412
+          ],
+          "scale_files_4x": [
+            0.12,
+            20793103.4,
+            2412
+          ],
+          "scale_files_16x": [
+            0.1,
+            25125000.0,
+            2412
+          ],
+          "scale_joins_1x": [
+            0.09,
+            8782608.7,
+            808
+          ],
+          "scale_joins_4x": [
+            0.09,
+            29545454.5,
+            2600
+          ],
+          "scale_joins_16x": [
+            0.16,
+            75012658.2,
+            11852
+          ]
+        },
+        "nat15_link": {
+          "floor": [
+            0.15,
+            6493.5,
+            1
+          ],
+          "filesystem": [
+            3.56,
+            281.0,
+            1
+          ],
+          "numerical": [
+            0.74,
+            1347.7,
+            1
+          ],
+          "proof_heavy": [
+            0.22,
+            4629.6,
+            1
+          ],
+          "generics_heavy": [
+            0.56,
+            1788.9,
+            1
+          ],
+          "codegen_heavy": [
+            0.52,
+            1941.7,
+            1
+          ],
+          "scale_files_1x": [
+            0.18,
+            5618.0,
+            1
+          ],
+          "scale_files_4x": [
+            0.19,
+            5181.3,
+            1
+          ],
+          "scale_files_16x": [
+            0.18,
+            5555.6,
+            1
+          ],
+          "scale_joins_1x": [
+            0.17,
+            5848.0,
+            1
+          ],
+          "scale_joins_4x": [
+            0.18,
+            5618.0,
+            1
+          ],
+          "scale_joins_16x": [
+            0.25,
+            3984.1,
+            1
+          ]
+        }
+      },
+      "apps": {
+        "squalr": {
+          "build_wall_s": 29.1,
+          "rust_wall_s": 12.5,
+          "bin_kib": 368.9,
+          "rust_bin_kib": 2760.5,
+          "rss_mib": 6.6,
+          "rust_rss_mib": 5.0,
+          "workloads": {
+            "byte_array_boyer_moore": [
+              249.4,
+              3377.2,
+              400.9,
+              29.6
+            ],
+            "byte_array_masked": [
+              58.6,
+              767.7,
+              511.6,
+              39.1
+            ],
+            "element_scan_u32_scalar": [
+              233.3,
+              2071.6,
+              428.6,
+              48.3
+            ],
+            "element_scan_u32_vector": [
+              163.3,
+              7570.7,
+              612.5,
+              13.2
+            ],
+            "pointer_scan_binary": [
+              44.8,
+              1775.3,
+              2854.4,
+              72.1
+            ],
+            "pointer_scan_linear": [
+              54.5,
+              9800.8,
+              2350.5,
+              13.1
+            ]
+          }
+        }
+      }
     },
     {
       "date": "2026-12-07",
@@ -2445,7 +4427,1267 @@
       "call_heavy_ms": 61.4,
       "simd_ms": 42.7,
       "aggregate_memory_ms": 30.8,
-      "numerical_rt_ms": 19.0
+      "numerical_rt_ms": 19.0,
+      "wall_ms": {
+        "floor": 733.2,
+        "filesystem": 6177.3,
+        "compiler_snapshot": 1175.7,
+        "numerical": 3329.3,
+        "proof_heavy": 2446.3,
+        "generics_heavy": 887.4,
+        "codegen_heavy": 3376.0,
+        "scale_files_1x": 765.0,
+        "scale_files_4x": 766.8,
+        "scale_files_16x": 774.7,
+        "scale_joins_1x": 729.6,
+        "scale_joins_4x": 730.7,
+        "scale_joins_16x": 864.5
+      },
+      "rss_mib": {
+        "floor": 358.6,
+        "filesystem": 1106.7,
+        "compiler_snapshot": 676.4,
+        "numerical": 842.0,
+        "proof_heavy": 694.4,
+        "generics_heavy": 439.2,
+        "codegen_heavy": 840.1,
+        "scale_files_1x": 391.0,
+        "scale_files_4x": 386.9,
+        "scale_files_16x": 390.7,
+        "scale_joins_1x": 370.9,
+        "scale_joins_4x": 408.9,
+        "scale_joins_16x": 530.5
+      },
+      "peak_rss_mib": 1106.7,
+      "bin_kib": {
+        "app:squalr": 368.9,
+        "rt:omega_lexer": 176.6,
+        "rt:call_heavy": 48.3,
+        "rt:simd": 48.3,
+        "rt:aggregate_memory": 48.3,
+        "rt:numerical": 48.3,
+        "cmp:floor": 32.3,
+        "cmp:filesystem": 64.3,
+        "cmp:numerical": 48.3,
+        "cmp:proof_heavy": 32.3,
+        "cmp:generics_heavy": 32.3,
+        "cmp:codegen_heavy": 48.3,
+        "cmp:scale_files_1x": 32.3,
+        "cmp:scale_files_4x": 32.3,
+        "cmp:scale_files_16x": 32.3,
+        "cmp:scale_joins_1x": 32.3,
+        "cmp:scale_joins_4x": 32.3,
+        "cmp:scale_joins_16x": 32.3
+      },
+      "runtime_rates": {
+        "omega_lexer": 284.1,
+        "rust_psi00_lexer": 555.6,
+        "call_heavy": 61.4,
+        "simd": 42.7,
+        "aggregate_memory": 30.8,
+        "numerical": 19.0
+      },
+      "stages": {
+        "psi00_lex": {
+          "floor": [
+            1.63,
+            294847665.8,
+            480012
+          ],
+          "filesystem": [
+            2.18,
+            354769972.5,
+            772689
+          ],
+          "compiler_snapshot": [
+            1.59,
+            302132325.1,
+            479484
+          ],
+          "numerical": [
+            1.92,
+            401605509.4,
+            772689
+          ],
+          "proof_heavy": [
+            2.13,
+            362254571.0,
+            772689
+          ],
+          "generics_heavy": [
+            1.46,
+            329452299.2,
+            480012
+          ],
+          "codegen_heavy": [
+            2.13,
+            363447318.9,
+            772689
+          ],
+          "scale_files_1x": [
+            1.45,
+            331042758.6,
+            480012
+          ],
+          "scale_files_4x": [
+            1.44,
+            333341666.7,
+            480012
+          ],
+          "scale_files_16x": [
+            1.55,
+            308888030.9,
+            480012
+          ],
+          "scale_joins_1x": [
+            1.71,
+            280380841.1,
+            480012
+          ],
+          "scale_joins_4x": [
+            1.42,
+            337323963.5,
+            480012
+          ],
+          "scale_joins_16x": [
+            1.43,
+            336614305.8,
+            480012
+          ]
+        },
+        "psi01_parse": {
+          "floor": [
+            18.52,
+            7637762.5,
+            141459
+          ],
+          "filesystem": [
+            24.34,
+            8314485.3,
+            202333
+          ],
+          "compiler_snapshot": [
+            19.32,
+            7314580.0,
+            141325
+          ],
+          "numerical": [
+            23.72,
+            8531138.0,
+            202333
+          ],
+          "proof_heavy": [
+            23.85,
+            8483208.3,
+            202333
+          ],
+          "generics_heavy": [
+            18.66,
+            7581274.5,
+            141459
+          ],
+          "codegen_heavy": [
+            24.01,
+            8425626.7,
+            202333
+          ],
+          "scale_files_1x": [
+            18.88,
+            7492135.0,
+            141459
+          ],
+          "scale_files_4x": [
+            18.48,
+            7656365.0,
+            141459
+          ],
+          "scale_files_16x": [
+            18.6,
+            7604913.7,
+            141459
+          ],
+          "scale_joins_1x": [
+            18.65,
+            7583713.1,
+            141459
+          ],
+          "scale_joins_4x": [
+            18.56,
+            7621713.4,
+            141459
+          ],
+          "scale_joins_16x": [
+            18.46,
+            7660926.1,
+            141459
+          ]
+        },
+        "psi02_resolve": {
+          "floor": [
+            93.83,
+            547559.9,
+            51377
+          ],
+          "filesystem": [
+            269.56,
+            374795.5,
+            101028
+          ],
+          "compiler_snapshot": [
+            160.54,
+            444807.8,
+            71409
+          ],
+          "numerical": [
+            303.69,
+            357290.8,
+            108506
+          ],
+          "proof_heavy": [
+            112.98,
+            504053.7,
+            56949
+          ],
+          "generics_heavy": [
+            98.6,
+            528954.8,
+            52156
+          ],
+          "codegen_heavy": [
+            300.75,
+            357181.1,
+            107424
+          ],
+          "scale_files_1x": [
+            99.06,
+            526634.6,
+            52170
+          ],
+          "scale_files_4x": [
+            97.69,
+            534072.4,
+            52173
+          ],
+          "scale_files_16x": [
+            99.26,
+            525724.6,
+            52185
+          ],
+          "scale_joins_1x": [
+            95.7,
+            539071.6,
+            51587
+          ],
+          "scale_joins_4x": [
+            94.9,
+            548662.8,
+            52067
+          ],
+          "scale_joins_16x": [
+            97.77,
+            552166.8,
+            53987
+          ]
+        },
+        "psi03_type": {
+          "floor": [
+            99.35,
+            95155.7,
+            9454
+          ],
+          "filesystem": [
+            223.32,
+            90727.5,
+            20261
+          ],
+          "compiler_snapshot": [
+            164.65,
+            83401.7,
+            13732
+          ],
+          "numerical": [
+            247.6,
+            88344.8,
+            21874
+          ],
+          "proof_heavy": [
+            115.8,
+            90427.0,
+            10471
+          ],
+          "generics_heavy": [
+            103.96,
+            92545.2,
+            9621
+          ],
+          "codegen_heavy": [
+            241.5,
+            89744.4,
+            21673
+          ],
+          "scale_files_1x": [
+            104.35,
+            91994.6,
+            9600
+          ],
+          "scale_files_4x": [
+            103.46,
+            92791.3,
+            9600
+          ],
+          "scale_files_16x": [
+            103.62,
+            92646.2,
+            9600
+          ],
+          "scale_joins_1x": [
+            100.69,
+            94024.1,
+            9467
+          ],
+          "scale_joins_4x": [
+            95.89,
+            98857.0,
+            9479
+          ],
+          "scale_joins_16x": [
+            106.78,
+            89219.2,
+            9527
+          ]
+        },
+        "psi04_prepare": {
+          "floor": [
+            229.72,
+            224184.5,
+            51499
+          ],
+          "filesystem": [
+            1167.05,
+            97524.4,
+            113816
+          ],
+          "compiler_snapshot": [
+            25.58,
+            3029947.6,
+            77500
+          ],
+          "numerical": [
+            291.34,
+            422387.1,
+            123057
+          ],
+          "proof_heavy": [
+            244.1,
+            240342.0,
+            58667
+          ],
+          "generics_heavy": [
+            246.23,
+            213998.5,
+            52692
+          ],
+          "codegen_heavy": [
+            290.5,
+            419987.1,
+            122005
+          ],
+          "scale_files_1x": [
+            240.01,
+            218873.7,
+            52531
+          ],
+          "scale_files_4x": [
+            235.16,
+            223379.3,
+            52531
+          ],
+          "scale_files_16x": [
+            236.79,
+            221844.5,
+            52531
+          ],
+          "scale_joins_1x": [
+            236.14,
+            218997.2,
+            51714
+          ],
+          "scale_joins_4x": [
+            229.86,
+            227072.6,
+            52194
+          ],
+          "scale_joins_16x": [
+            227.04,
+            238342.5,
+            54114
+          ]
+        },
+        "psi05_lower": {
+          "floor": [
+            42.9,
+            38481.3,
+            1651
+          ],
+          "filesystem": [
+            722.99,
+            4746.9,
+            3432
+          ],
+          "compiler_snapshot": [
+            118.59,
+            16729.3,
+            1984
+          ],
+          "numerical": [
+            232.34,
+            16489.1,
+            3831
+          ],
+          "proof_heavy": [
+            69.4,
+            26224.0,
+            1820
+          ],
+          "generics_heavy": [
+            59.3,
+            29256.0,
+            1735
+          ],
+          "codegen_heavy": [
+            227.31,
+            16598.3,
+            3773
+          ],
+          "scale_files_1x": [
+            43.92,
+            37952.8,
+            1667
+          ],
+          "scale_files_4x": [
+            43.3,
+            38498.0,
+            1667
+          ],
+          "scale_files_16x": [
+            43.06,
+            38708.9,
+            1667
+          ],
+          "scale_joins_1x": [
+            42.61,
+            38770.2,
+            1652
+          ],
+          "scale_joins_4x": [
+            43.41,
+            38055.7,
+            1652
+          ],
+          "scale_joins_16x": [
+            43.94,
+            37600.1,
+            1652
+          ]
+        },
+        "psi06_check": {
+          "floor": [
+            83.95,
+            5479.6,
+            460
+          ],
+          "filesystem": [
+            699.67,
+            28107.6,
+            19666
+          ],
+          "compiler_snapshot": [
+            484.19,
+            22334.3,
+            10814
+          ],
+          "numerical": [
+            325.52,
+            16121.6,
+            5248
+          ],
+          "proof_heavy": [
+            281.2,
+            4057.6,
+            1141
+          ],
+          "generics_heavy": [
+            182.81,
+            7412.1,
+            1355
+          ],
+          "codegen_heavy": [
+            397.51,
+            12850.0,
+            5108
+          ],
+          "scale_files_1x": [
+            118.5,
+            6742.6,
+            799
+          ],
+          "scale_files_4x": [
+            113.16,
+            7060.7,
+            799
+          ],
+          "scale_files_16x": [
+            107.46,
+            7435.6,
+            799
+          ],
+          "scale_joins_1x": [
+            79.05,
+            7666.0,
+            606
+          ],
+          "scale_joins_4x": [
+            79.98,
+            12228.4,
+            978
+          ],
+          "scale_joins_16x": [
+            140.63,
+            17534.9,
+            2466
+          ]
+        },
+        "psi07_publish": {
+          "floor": [
+            0.01,
+            74000000.0,
+            444
+          ],
+          "filesystem": [
+            0.01,
+            1496700000.0,
+            14967
+          ],
+          "numerical": [
+            0.01,
+            381500000.0,
+            4578
+          ],
+          "proof_heavy": [
+            0.01,
+            131500000.0,
+            789
+          ],
+          "generics_heavy": [
+            0.01,
+            123111111.1,
+            1108
+          ],
+          "codegen_heavy": [
+            0.01,
+            494000000.0,
+            4446
+          ],
+          "scale_files_1x": [
+            0.01,
+            130500000.0,
+            783
+          ],
+          "scale_files_4x": [
+            0.01,
+            156600000.0,
+            783
+          ],
+          "scale_files_16x": [
+            0.01,
+            111857142.9,
+            783
+          ],
+          "scale_joins_1x": [
+            0.01,
+            84285714.3,
+            590
+          ],
+          "scale_joins_4x": [
+            0.01,
+            137428571.4,
+            962
+          ],
+          "scale_joins_16x": [
+            0.01,
+            306250000.0,
+            2450
+          ]
+        },
+        "nat00_admit": {
+          "floor": [
+            0.0,
+            null,
+            null
+          ],
+          "filesystem": [
+            0.0,
+            null,
+            null
+          ],
+          "numerical": [
+            0.0,
+            null,
+            null
+          ],
+          "proof_heavy": [
+            0.0,
+            null,
+            null
+          ],
+          "generics_heavy": [
+            0.0,
+            null,
+            null
+          ],
+          "codegen_heavy": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_files_1x": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_files_4x": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_files_16x": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_joins_1x": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_joins_4x": [
+            0.01,
+            null,
+            null
+          ],
+          "scale_joins_16x": [
+            0.0,
+            null,
+            null
+          ]
+        },
+        "nat01_bind": {
+          "floor": [
+            23.11,
+            6419695.4,
+            148372
+          ],
+          "filesystem": [
+            260.66,
+            26860116.6,
+            7001358
+          ],
+          "numerical": [
+            65.04,
+            37522700.4,
+            2440589
+          ],
+          "proof_heavy": [
+            23.94,
+            15136346.5,
+            362349
+          ],
+          "generics_heavy": [
+            24.02,
+            30427691.3,
+            730934
+          ],
+          "codegen_heavy": [
+            45.32,
+            50268668.9,
+            2277975
+          ],
+          "scale_files_1x": [
+            23.56,
+            8901171.7,
+            209676
+          ],
+          "scale_files_4x": [
+            24.0,
+            8737592.2,
+            209676
+          ],
+          "scale_files_16x": [
+            23.75,
+            8832477.0,
+            209736
+          ],
+          "scale_joins_1x": [
+            22.76,
+            6981813.4,
+            158934
+          ],
+          "scale_joins_4x": [
+            23.44,
+            7564438.4,
+            177318
+          ],
+          "scale_joins_16x": [
+            26.48,
+            9472980.6,
+            250854
+          ]
+        },
+        "nat02_lower": {
+          "floor": [
+            0.37,
+            1196765.5,
+            444
+          ],
+          "filesystem": [
+            864.72,
+            17308.5,
+            14967
+          ],
+          "numerical": [
+            9.31,
+            491570.9,
+            4578
+          ],
+          "proof_heavy": [
+            0.82,
+            956363.6,
+            789
+          ],
+          "generics_heavy": [
+            1.18,
+            942978.7,
+            1108
+          ],
+          "codegen_heavy": [
+            3.09,
+            1438369.5,
+            4446
+          ],
+          "scale_files_1x": [
+            0.7,
+            1116975.7,
+            783
+          ],
+          "scale_files_4x": [
+            0.7,
+            1112215.9,
+            783
+          ],
+          "scale_files_16x": [
+            0.85,
+            923349.1,
+            783
+          ],
+          "scale_joins_1x": [
+            0.97,
+            607621.0,
+            590
+          ],
+          "scale_joins_4x": [
+            1.07,
+            895716.9,
+            962
+          ],
+          "scale_joins_16x": [
+            4.63,
+            529500.8,
+            2450
+          ]
+        },
+        "nat04_legalize": {
+          "floor": [
+            0.34,
+            2924.0,
+            1
+          ],
+          "filesystem": [
+            9.59,
+            126330.1,
+            1211
+          ],
+          "numerical": [
+            7.17,
+            181209.9,
+            1300
+          ],
+          "proof_heavy": [
+            2.7,
+            124630.2,
+            337
+          ],
+          "generics_heavy": [
+            3.78,
+            163049.2,
+            616
+          ],
+          "codegen_heavy": [
+            4.59,
+            228994.3,
+            1052
+          ],
+          "scale_files_1x": [
+            2.48,
+            162968.9,
+            404
+          ],
+          "scale_files_4x": [
+            2.12,
+            190926.3,
+            404
+          ],
+          "scale_files_16x": [
+            2.24,
+            180276.7,
+            404
+          ],
+          "scale_joins_1x": [
+            1.31,
+            121951.2,
+            160
+          ],
+          "scale_joins_4x": [
+            2.62,
+            203286.2,
+            532
+          ],
+          "scale_joins_16x": [
+            10.18,
+            198486.8,
+            2020
+          ]
+        },
+        "nat05_select": {
+          "floor": [
+            0.77,
+            null,
+            0
+          ],
+          "filesystem": [
+            2.46,
+            338742.4,
+            835
+          ],
+          "numerical": [
+            2.02,
+            427160.5,
+            865
+          ],
+          "proof_heavy": [
+            1.23,
+            195102.0,
+            239
+          ],
+          "generics_heavy": [
+            1.49,
+            301075.3,
+            448
+          ],
+          "codegen_heavy": [
+            2.37,
+            280761.1,
+            664
+          ],
+          "scale_files_1x": [
+            1.17,
+            289002.6,
+            339
+          ],
+          "scale_files_4x": [
+            1.23,
+            276509.0,
+            339
+          ],
+          "scale_files_16x": [
+            1.13,
+            300265.7,
+            339
+          ],
+          "scale_joins_1x": [
+            1.06,
+            138126.8,
+            146
+          ],
+          "scale_joins_4x": [
+            1.32,
+            392721.8,
+            518
+          ],
+          "scale_joins_16x": [
+            4.73,
+            424370.6,
+            2006
+          ]
+        },
+        "nat06_optimize": {
+          "floor": [
+            0.04,
+            23809.5,
+            1
+          ],
+          "filesystem": [
+            0.48,
+            8398340.2,
+            4048
+          ],
+          "numerical": [
+            0.5,
+            6214428.9,
+            3101
+          ],
+          "proof_heavy": [
+            0.27,
+            2457249.1,
+            661
+          ],
+          "generics_heavy": [
+            0.33,
+            4501519.8,
+            1481
+          ],
+          "codegen_heavy": [
+            0.49,
+            4406060.6,
+            2181
+          ],
+          "scale_files_1x": [
+            0.18,
+            3349726.8,
+            613
+          ],
+          "scale_files_4x": [
+            0.27,
+            2261992.6,
+            613
+          ],
+          "scale_files_16x": [
+            0.16,
+            3929487.2,
+            613
+          ],
+          "scale_joins_1x": [
+            0.1,
+            1947368.4,
+            185
+          ],
+          "scale_joins_4x": [
+            0.22,
+            2540178.6,
+            569
+          ],
+          "scale_joins_16x": [
+            0.77,
+            2733766.2,
+            2105
+          ]
+        },
+        "nat07_allocate": {
+          "floor": [
+            0.99,
+            1007.0,
+            1
+          ],
+          "filesystem": [
+            7.43,
+            544745.0,
+            4048
+          ],
+          "numerical": [
+            3.82,
+            812418.1,
+            3101
+          ],
+          "proof_heavy": [
+            2.07,
+            319169.5,
+            661
+          ],
+          "generics_heavy": [
+            4.63,
+            319939.5,
+            1481
+          ],
+          "codegen_heavy": [
+            5.88,
+            370729.2,
+            2181
+          ],
+          "scale_files_1x": [
+            1.78,
+            344188.7,
+            613
+          ],
+          "scale_files_4x": [
+            1.76,
+            347900.1,
+            613
+          ],
+          "scale_files_16x": [
+            1.69,
+            363151.7,
+            613
+          ],
+          "scale_joins_1x": [
+            1.26,
+            146942.0,
+            185
+          ],
+          "scale_joins_4x": [
+            1.79,
+            317522.3,
+            569
+          ],
+          "scale_joins_16x": [
+            14.15,
+            148773.8,
+            2105
+          ]
+        },
+        "nat11_encode": {
+          "floor": [
+            0.05,
+            19230.8,
+            1
+          ],
+          "filesystem": [
+            3.81,
+            1111958.0,
+            4231
+          ],
+          "numerical": [
+            3.37,
+            919087.1,
+            3101
+          ],
+          "proof_heavy": [
+            0.92,
+            715368.0,
+            661
+          ],
+          "generics_heavy": [
+            1.73,
+            898785.4,
+            1554
+          ],
+          "codegen_heavy": [
+            2.31,
+            962689.8,
+            2219
+          ],
+          "scale_files_1x": [
+            1.05,
+            581042.7,
+            613
+          ],
+          "scale_files_4x": [
+            0.78,
+            786906.3,
+            613
+          ],
+          "scale_files_16x": [
+            1.01,
+            605133.3,
+            613
+          ],
+          "scale_joins_1x": [
+            0.35,
+            522598.9,
+            185
+          ],
+          "scale_joins_4x": [
+            0.75,
+            758666.7,
+            569
+          ],
+          "scale_joins_16x": [
+            2.72,
+            948953.4,
+            2584
+          ]
+        },
+        "nat12_layout": {
+          "floor": [
+            0.06,
+            16666.7,
+            1
+          ],
+          "filesystem": [
+            2.31,
+            1834778.8,
+            4231
+          ],
+          "numerical": [
+            2.19,
+            1418572.7,
+            3101
+          ],
+          "proof_heavy": [
+            0.5,
+            1322000.0,
+            661
+          ],
+          "generics_heavy": [
+            1.1,
+            1407608.7,
+            1554
+          ],
+          "codegen_heavy": [
+            1.28,
+            1736306.7,
+            2219
+          ],
+          "scale_files_1x": [
+            0.45,
+            1362222.2,
+            613
+          ],
+          "scale_files_4x": [
+            0.41,
+            1513580.2,
+            613
+          ],
+          "scale_files_16x": [
+            0.47,
+            1312633.8,
+            613
+          ],
+          "scale_joins_1x": [
+            0.18,
+            1027777.8,
+            185
+          ],
+          "scale_joins_4x": [
+            0.32,
+            1767080.7,
+            569
+          ],
+          "scale_joins_16x": [
+            1.22,
+            2121510.7,
+            2584
+          ]
+        },
+        "nat15_link": {
+          "floor": [
+            0.16,
+            6172.8,
+            1
+          ],
+          "filesystem": [
+            2.44,
+            410.3,
+            1
+          ],
+          "numerical": [
+            0.71,
+            1404.5,
+            1
+          ],
+          "proof_heavy": [
+            0.19,
+            5319.1,
+            1
+          ],
+          "generics_heavy": [
+            0.25,
+            4065.0,
+            1
+          ],
+          "codegen_heavy": [
+            0.46,
+            2188.2,
+            1
+          ],
+          "scale_files_1x": [
+            0.18,
+            5524.9,
+            1
+          ],
+          "scale_files_4x": [
+            0.16,
+            6289.3,
+            1
+          ],
+          "scale_files_16x": [
+            0.16,
+            6250.0,
+            1
+          ],
+          "scale_joins_1x": [
+            0.15,
+            6493.5,
+            1
+          ],
+          "scale_joins_4x": [
+            0.19,
+            5319.1,
+            1
+          ],
+          "scale_joins_16x": [
+            0.24,
+            4132.2,
+            1
+          ]
+        }
+      },
+      "apps": {
+        "squalr": {
+          "build_wall_s": 29.1,
+          "rust_wall_s": 12.5,
+          "bin_kib": 368.9,
+          "rust_bin_kib": 2760.5,
+          "rss_mib": 6.6,
+          "rust_rss_mib": 5.0,
+          "workloads": {
+            "byte_array_boyer_moore": [
+              249.4,
+              3377.2,
+              400.9,
+              29.6
+            ],
+            "byte_array_masked": [
+              58.6,
+              767.7,
+              511.6,
+              39.1
+            ],
+            "element_scan_u32_scalar": [
+              233.3,
+              2071.6,
+              428.6,
+              48.3
+            ],
+            "element_scan_u32_vector": [
+              163.3,
+              7570.7,
+              612.5,
+              13.2
+            ],
+            "pointer_scan_binary": [
+              44.8,
+              1775.3,
+              2854.4,
+              72.1
+            ],
+            "pointer_scan_linear": [
+              54.5,
+              9800.8,
+              2350.5,
+              13.1
+            ]
+          }
+        }
+      }
     },
     {
       "date": "2026-12-07",
@@ -2464,7 +5706,1267 @@
       "call_heavy_ms": 61.3,
       "simd_ms": 45.2,
       "aggregate_memory_ms": 29.2,
-      "numerical_rt_ms": 28.3
+      "numerical_rt_ms": 28.3,
+      "wall_ms": {
+        "floor": 717.6,
+        "filesystem": 5218.1,
+        "compiler_snapshot": 1168.8,
+        "numerical": 3282.6,
+        "proof_heavy": 2424.5,
+        "generics_heavy": 890.2,
+        "codegen_heavy": 3341.6,
+        "scale_files_1x": 753.3,
+        "scale_files_4x": 747.1,
+        "scale_files_16x": 754.8,
+        "scale_joins_1x": 713.7,
+        "scale_joins_4x": 727.7,
+        "scale_joins_16x": 843.2
+      },
+      "rss_mib": {
+        "floor": 348.1,
+        "filesystem": 1095.5,
+        "compiler_snapshot": 660.4,
+        "numerical": 810.8,
+        "proof_heavy": 688.0,
+        "generics_heavy": 430.5,
+        "codegen_heavy": 806.7,
+        "scale_files_1x": 380.8,
+        "scale_files_4x": 372.9,
+        "scale_files_16x": 381.9,
+        "scale_joins_1x": 364.7,
+        "scale_joins_4x": 398.1,
+        "scale_joins_16x": 532.2
+      },
+      "peak_rss_mib": 1095.5,
+      "bin_kib": {
+        "app:squalr": 368.9,
+        "rt:omega_lexer": 160.5,
+        "rt:call_heavy": 48.3,
+        "rt:simd": 48.3,
+        "rt:aggregate_memory": 48.3,
+        "rt:numerical": 48.3,
+        "cmp:floor": 32.3,
+        "cmp:filesystem": 64.3,
+        "cmp:numerical": 48.3,
+        "cmp:proof_heavy": 32.3,
+        "cmp:generics_heavy": 32.3,
+        "cmp:codegen_heavy": 48.3,
+        "cmp:scale_files_1x": 32.3,
+        "cmp:scale_files_4x": 32.3,
+        "cmp:scale_files_16x": 32.3,
+        "cmp:scale_joins_1x": 32.3,
+        "cmp:scale_joins_4x": 32.3,
+        "cmp:scale_joins_16x": 32.3
+      },
+      "runtime_rates": {
+        "omega_lexer": 287.1,
+        "rust_psi00_lexer": 556.9,
+        "call_heavy": 61.3,
+        "simd": 45.2,
+        "aggregate_memory": 29.2,
+        "numerical": 28.3
+      },
+      "stages": {
+        "psi00_lex": {
+          "floor": [
+            1.42,
+            338274841.4,
+            480012
+          ],
+          "filesystem": [
+            2.12,
+            364647947.1,
+            772689
+          ],
+          "compiler_snapshot": [
+            1.54,
+            311353246.8,
+            479484
+          ],
+          "numerical": [
+            2.14,
+            361745786.5,
+            772689
+          ],
+          "proof_heavy": [
+            2.14,
+            360395988.8,
+            772689
+          ],
+          "generics_heavy": [
+            1.52,
+            316005266.6,
+            480012
+          ],
+          "codegen_heavy": [
+            2.14,
+            361745786.5,
+            772689
+          ],
+          "scale_files_1x": [
+            1.55,
+            309485493.2,
+            480012
+          ],
+          "scale_files_4x": [
+            1.56,
+            307502882.8,
+            480012
+          ],
+          "scale_files_16x": [
+            1.47,
+            326316791.3,
+            480012
+          ],
+          "scale_joins_1x": [
+            1.46,
+            329678571.4,
+            480012
+          ],
+          "scale_joins_4x": [
+            1.48,
+            325431864.4,
+            480012
+          ],
+          "scale_joins_16x": [
+            1.5,
+            320008000.0,
+            480012
+          ]
+        },
+        "psi01_parse": {
+          "floor": [
+            18.63,
+            7591853.2,
+            141459
+          ],
+          "filesystem": [
+            23.98,
+            8436517.5,
+            202333
+          ],
+          "compiler_snapshot": [
+            18.58,
+            7607935.0,
+            141325
+          ],
+          "numerical": [
+            24.25,
+            8344661.2,
+            202333
+          ],
+          "proof_heavy": [
+            23.54,
+            8594189.4,
+            202333
+          ],
+          "generics_heavy": [
+            18.58,
+            7612689.7,
+            141459
+          ],
+          "codegen_heavy": [
+            23.53,
+            8598572.1,
+            202333
+          ],
+          "scale_files_1x": [
+            18.97,
+            7456984.7,
+            141459
+          ],
+          "scale_files_4x": [
+            18.64,
+            7588595.0,
+            141459
+          ],
+          "scale_files_16x": [
+            18.82,
+            7516019.3,
+            141459
+          ],
+          "scale_joins_1x": [
+            18.61,
+            7599602.4,
+            141459
+          ],
+          "scale_joins_4x": [
+            18.51,
+            7641063.0,
+            141459
+          ],
+          "scale_joins_16x": [
+            19.06,
+            7422941.7,
+            141459
+          ]
+        },
+        "psi02_resolve": {
+          "floor": [
+            92.24,
+            556980.6,
+            51377
+          ],
+          "filesystem": [
+            263.53,
+            383358.5,
+            101028
+          ],
+          "compiler_snapshot": [
+            155.04,
+            460578.4,
+            71409
+          ],
+          "numerical": [
+            300.54,
+            361041.6,
+            108506
+          ],
+          "proof_heavy": [
+            104.84,
+            543194.0,
+            56949
+          ],
+          "generics_heavy": [
+            94.07,
+            554444.1,
+            52156
+          ],
+          "codegen_heavy": [
+            279.13,
+            384858.5,
+            107424
+          ],
+          "scale_files_1x": [
+            94.62,
+            551357.5,
+            52170
+          ],
+          "scale_files_4x": [
+            96.12,
+            542795.9,
+            52173
+          ],
+          "scale_files_16x": [
+            97.63,
+            534529.0,
+            52185
+          ],
+          "scale_joins_1x": [
+            96.23,
+            536069.1,
+            51587
+          ],
+          "scale_joins_4x": [
+            93.82,
+            554978.8,
+            52067
+          ],
+          "scale_joins_16x": [
+            96.66,
+            558536.3,
+            53987
+          ]
+        },
+        "psi03_type": {
+          "floor": [
+            99.18,
+            95332.7,
+            9455
+          ],
+          "filesystem": [
+            218.79,
+            92609.8,
+            20262
+          ],
+          "compiler_snapshot": [
+            156.23,
+            87903.0,
+            13733
+          ],
+          "numerical": [
+            239.37,
+            91387.6,
+            21875
+          ],
+          "proof_heavy": [
+            109.01,
+            96066.3,
+            10472
+          ],
+          "generics_heavy": [
+            98.62,
+            97562.5,
+            9622
+          ],
+          "codegen_heavy": [
+            225.54,
+            96099.1,
+            21674
+          ],
+          "scale_files_1x": [
+            98.2,
+            97770.9,
+            9601
+          ],
+          "scale_files_4x": [
+            100.49,
+            95538.0,
+            9601
+          ],
+          "scale_files_16x": [
+            100.81,
+            95241.4,
+            9601
+          ],
+          "scale_joins_1x": [
+            99.76,
+            94909.7,
+            9468
+          ],
+          "scale_joins_4x": [
+            99.88,
+            94910.1,
+            9480
+          ],
+          "scale_joins_16x": [
+            102.4,
+            93049.6,
+            9528
+          ]
+        },
+        "psi04_prepare": {
+          "floor": [
+            232.09,
+            221896.2,
+            51499
+          ],
+          "filesystem": [
+            1159.66,
+            98146.0,
+            113816
+          ],
+          "compiler_snapshot": [
+            22.78,
+            3402405.8,
+            77500
+          ],
+          "numerical": [
+            285.27,
+            431374.8,
+            123057
+          ],
+          "proof_heavy": [
+            228.74,
+            256475.6,
+            58667
+          ],
+          "generics_heavy": [
+            234.84,
+            224374.0,
+            52692
+          ],
+          "codegen_heavy": [
+            274.68,
+            444174.6,
+            122005
+          ],
+          "scale_files_1x": [
+            231.54,
+            226879.5,
+            52531
+          ],
+          "scale_files_4x": [
+            231.98,
+            226445.3,
+            52531
+          ],
+          "scale_files_16x": [
+            230.49,
+            227914.1,
+            52531
+          ],
+          "scale_joins_1x": [
+            230.9,
+            223968.1,
+            51714
+          ],
+          "scale_joins_4x": [
+            233.05,
+            223964.4,
+            52194
+          ],
+          "scale_joins_16x": [
+            232.29,
+            232962.8,
+            54114
+          ]
+        },
+        "psi05_lower": {
+          "floor": [
+            42.35,
+            38984.7,
+            1651
+          ],
+          "filesystem": [
+            712.77,
+            4815.0,
+            3432
+          ],
+          "compiler_snapshot": [
+            116.29,
+            17060.9,
+            1984
+          ],
+          "numerical": [
+            229.57,
+            16687.6,
+            3831
+          ],
+          "proof_heavy": [
+            71.66,
+            25398.1,
+            1820
+          ],
+          "generics_heavy": [
+            57.83,
+            30002.8,
+            1735
+          ],
+          "codegen_heavy": [
+            225.29,
+            16747.2,
+            3773
+          ],
+          "scale_files_1x": [
+            43.02,
+            38751.2,
+            1667
+          ],
+          "scale_files_4x": [
+            42.3,
+            39412.7,
+            1667
+          ],
+          "scale_files_16x": [
+            42.48,
+            39242.9,
+            1667
+          ],
+          "scale_joins_1x": [
+            43.73,
+            37774.7,
+            1652
+          ],
+          "scale_joins_4x": [
+            43.12,
+            38309.9,
+            1652
+          ],
+          "scale_joins_16x": [
+            44.68,
+            36976.5,
+            1652
+          ]
+        },
+        "psi06_check": {
+          "floor": [
+            79.86,
+            5759.9,
+            460
+          ],
+          "filesystem": [
+            715.18,
+            27498.1,
+            19666
+          ],
+          "compiler_snapshot": [
+            501.89,
+            21546.3,
+            10814
+          ],
+          "numerical": [
+            323.97,
+            16199.0,
+            5248
+          ],
+          "proof_heavy": [
+            272.98,
+            4179.8,
+            1141
+          ],
+          "generics_heavy": [
+            199.72,
+            6784.5,
+            1355
+          ],
+          "codegen_heavy": [
+            413.3,
+            12359.0,
+            5108
+          ],
+          "scale_files_1x": [
+            106.79,
+            7481.8,
+            799
+          ],
+          "scale_files_4x": [
+            106.53,
+            7500.2,
+            799
+          ],
+          "scale_files_16x": [
+            110.32,
+            7242.6,
+            799
+          ],
+          "scale_joins_1x": [
+            80.87,
+            7493.4,
+            606
+          ],
+          "scale_joins_4x": [
+            90.19,
+            10843.9,
+            978
+          ],
+          "scale_joins_16x": [
+            146.92,
+            16785.1,
+            2466
+          ]
+        },
+        "psi07_publish": {
+          "floor": [
+            0.01,
+            63428571.4,
+            444
+          ],
+          "filesystem": [
+            0.01,
+            1069071428.6,
+            14967
+          ],
+          "numerical": [
+            0.01,
+            327000000.0,
+            4578
+          ],
+          "proof_heavy": [
+            0.01,
+            87666666.7,
+            789
+          ],
+          "generics_heavy": [
+            0.01,
+            123111111.1,
+            1108
+          ],
+          "codegen_heavy": [
+            0.01,
+            342000000.0,
+            4446
+          ],
+          "scale_files_1x": [
+            0.01,
+            97875000.0,
+            783
+          ],
+          "scale_files_4x": [
+            0.01,
+            97875000.0,
+            783
+          ],
+          "scale_files_16x": [
+            0.01,
+            87000000.0,
+            783
+          ],
+          "scale_joins_1x": [
+            0.01,
+            59000000.0,
+            590
+          ],
+          "scale_joins_4x": [
+            0.01,
+            120250000.0,
+            962
+          ],
+          "scale_joins_16x": [
+            0.01,
+            175000000.0,
+            2450
+          ]
+        },
+        "nat00_admit": {
+          "floor": [
+            0.0,
+            null,
+            null
+          ],
+          "filesystem": [
+            0.0,
+            null,
+            null
+          ],
+          "numerical": [
+            0.0,
+            null,
+            null
+          ],
+          "proof_heavy": [
+            0.0,
+            null,
+            null
+          ],
+          "generics_heavy": [
+            0.0,
+            null,
+            null
+          ],
+          "codegen_heavy": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_files_1x": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_files_4x": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_files_16x": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_joins_1x": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_joins_4x": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_joins_16x": [
+            0.0,
+            null,
+            null
+          ]
+        },
+        "nat01_bind": {
+          "floor": [
+            22.24,
+            6672002.9,
+            148372
+          ],
+          "filesystem": [
+            245.44,
+            28525509.1,
+            7001358
+          ],
+          "numerical": [
+            62.63,
+            38967125.4,
+            2440589
+          ],
+          "proof_heavy": [
+            24.32,
+            14901669.7,
+            362349
+          ],
+          "generics_heavy": [
+            23.44,
+            31179200.6,
+            730934
+          ],
+          "codegen_heavy": [
+            45.37,
+            50211051.8,
+            2277975
+          ],
+          "scale_files_1x": [
+            23.33,
+            8985857.5,
+            209676
+          ],
+          "scale_files_4x": [
+            22.89,
+            9158556.8,
+            209676
+          ],
+          "scale_files_16x": [
+            23.41,
+            8957717.6,
+            209736
+          ],
+          "scale_joins_1x": [
+            23.27,
+            6830289.2,
+            158934
+          ],
+          "scale_joins_4x": [
+            23.34,
+            7596195.9,
+            177318
+          ],
+          "scale_joins_16x": [
+            27.25,
+            9206327.1,
+            250854
+          ]
+        },
+        "nat02_lower": {
+          "floor": [
+            0.34,
+            1305882.4,
+            444
+          ],
+          "filesystem": [
+            14.59,
+            1025839.6,
+            14967
+          ],
+          "numerical": [
+            3.16,
+            1446902.7,
+            4578
+          ],
+          "proof_heavy": [
+            0.79,
+            994955.9,
+            789
+          ],
+          "generics_heavy": [
+            1.1,
+            1010027.3,
+            1108
+          ],
+          "codegen_heavy": [
+            2.6,
+            1711316.4,
+            4446
+          ],
+          "scale_files_1x": [
+            1.02,
+            764648.4,
+            783
+          ],
+          "scale_files_4x": [
+            0.82,
+            952554.7,
+            783
+          ],
+          "scale_files_16x": [
+            0.7,
+            1113798.0,
+            783
+          ],
+          "scale_joins_1x": [
+            0.87,
+            675830.5,
+            590
+          ],
+          "scale_joins_4x": [
+            0.98,
+            983640.1,
+            962
+          ],
+          "scale_joins_16x": [
+            4.48,
+            547363.7,
+            2450
+          ]
+        },
+        "nat04_legalize": {
+          "floor": [
+            0.34,
+            2898.6,
+            1
+          ],
+          "filesystem": [
+            8.75,
+            138431.6,
+            1211
+          ],
+          "numerical": [
+            6.52,
+            199264.3,
+            1300
+          ],
+          "proof_heavy": [
+            2.7,
+            124722.4,
+            337
+          ],
+          "generics_heavy": [
+            3.71,
+            165858.9,
+            616
+          ],
+          "codegen_heavy": [
+            5.38,
+            195502.7,
+            1052
+          ],
+          "scale_files_1x": [
+            2.36,
+            171477.1,
+            404
+          ],
+          "scale_files_4x": [
+            2.22,
+            181982.0,
+            404
+          ],
+          "scale_files_16x": [
+            2.31,
+            174816.1,
+            404
+          ],
+          "scale_joins_1x": [
+            1.47,
+            109140.5,
+            160
+          ],
+          "scale_joins_4x": [
+            2.91,
+            182566.9,
+            532
+          ],
+          "scale_joins_16x": [
+            9.79,
+            206248.7,
+            2020
+          ]
+        },
+        "nat05_select": {
+          "floor": [
+            0.89,
+            null,
+            0
+          ],
+          "filesystem": [
+            2.18,
+            382851.9,
+            835
+          ],
+          "numerical": [
+            1.98,
+            437974.7,
+            865
+          ],
+          "proof_heavy": [
+            1.36,
+            175864.6,
+            239
+          ],
+          "generics_heavy": [
+            1.61,
+            277571.3,
+            448
+          ],
+          "codegen_heavy": [
+            1.81,
+            366648.3,
+            664
+          ],
+          "scale_files_1x": [
+            1.15,
+            293760.8,
+            339
+          ],
+          "scale_files_4x": [
+            1.07,
+            316231.3,
+            339
+          ],
+          "scale_files_16x": [
+            1.14,
+            298678.4,
+            339
+          ],
+          "scale_joins_1x": [
+            1.01,
+            144268.8,
+            146
+          ],
+          "scale_joins_4x": [
+            1.32,
+            393019.7,
+            518
+          ],
+          "scale_joins_16x": [
+            4.79,
+            418439.7,
+            2006
+          ]
+        },
+        "nat06_optimize": {
+          "floor": [
+            0.04,
+            27027.0,
+            1
+          ],
+          "filesystem": [
+            0.46,
+            8295258.6,
+            3849
+          ],
+          "numerical": [
+            0.59,
+            5255536.6,
+            3085
+          ],
+          "proof_heavy": [
+            0.26,
+            2441406.2,
+            625
+          ],
+          "generics_heavy": [
+            0.29,
+            4629370.6,
+            1324
+          ],
+          "codegen_heavy": [
+            0.59,
+            3203361.3,
+            1906
+          ],
+          "scale_files_1x": [
+            0.32,
+            1374603.2,
+            433
+          ],
+          "scale_files_4x": [
+            0.17,
+            2502890.2,
+            433
+          ],
+          "scale_files_16x": [
+            0.2,
+            2197969.5,
+            433
+          ],
+          "scale_joins_1x": [
+            0.09,
+            1663043.5,
+            153
+          ],
+          "scale_joins_4x": [
+            0.21,
+            2293269.2,
+            477
+          ],
+          "scale_joins_16x": [
+            0.65,
+            2715160.8,
+            1773
+          ]
+        },
+        "nat07_allocate": {
+          "floor": [
+            1.06,
+            947.0,
+            1
+          ],
+          "filesystem": [
+            6.41,
+            600843.0,
+            3849
+          ],
+          "numerical": [
+            5.37,
+            574809.0,
+            3085
+          ],
+          "proof_heavy": [
+            1.9,
+            329120.6,
+            625
+          ],
+          "generics_heavy": [
+            4.43,
+            299006.3,
+            1324
+          ],
+          "codegen_heavy": [
+            5.0,
+            381047.6,
+            1906
+          ],
+          "scale_files_1x": [
+            1.62,
+            266461.5,
+            433
+          ],
+          "scale_files_4x": [
+            1.59,
+            272327.0,
+            433
+          ],
+          "scale_files_16x": [
+            1.65,
+            263062.0,
+            433
+          ],
+          "scale_joins_1x": [
+            1.2,
+            127500.0,
+            153
+          ],
+          "scale_joins_4x": [
+            1.63,
+            291921.7,
+            477
+          ],
+          "scale_joins_16x": [
+            14.61,
+            121322.0,
+            1773
+          ]
+        },
+        "nat11_encode": {
+          "floor": [
+            0.04,
+            22727.3,
+            1
+          ],
+          "filesystem": [
+            3.89,
+            1035971.2,
+            4032
+          ],
+          "numerical": [
+            2.94,
+            1050749.3,
+            3085
+          ],
+          "proof_heavy": [
+            1.08,
+            579777.4,
+            625
+          ],
+          "generics_heavy": [
+            1.8,
+            776111.1,
+            1397
+          ],
+          "codegen_heavy": [
+            2.05,
+            948317.9,
+            1945
+          ],
+          "scale_files_1x": [
+            0.68,
+            641481.5,
+            433
+          ],
+          "scale_files_4x": [
+            0.79,
+            550890.6,
+            433
+          ],
+          "scale_files_16x": [
+            0.97,
+            447776.6,
+            433
+          ],
+          "scale_joins_1x": [
+            0.32,
+            484177.2,
+            153
+          ],
+          "scale_joins_4x": [
+            0.7,
+            677556.8,
+            477
+          ],
+          "scale_joins_16x": [
+            2.48,
+            908138.6,
+            2254
+          ]
+        },
+        "nat12_layout": {
+          "floor": [
+            0.05,
+            18867.9,
+            1
+          ],
+          "filesystem": [
+            2.23,
+            1807261.3,
+            4032
+          ],
+          "numerical": [
+            2.23,
+            1385271.7,
+            3085
+          ],
+          "proof_heavy": [
+            0.62,
+            1014610.4,
+            625
+          ],
+          "generics_heavy": [
+            0.84,
+            1653254.4,
+            1397
+          ],
+          "codegen_heavy": [
+            1.55,
+            1258085.4,
+            1945
+          ],
+          "scale_files_1x": [
+            0.36,
+            1196132.6,
+            433
+          ],
+          "scale_files_4x": [
+            0.42,
+            1030952.4,
+            433
+          ],
+          "scale_files_16x": [
+            0.39,
+            1115979.4,
+            433
+          ],
+          "scale_joins_1x": [
+            0.17,
+            916167.7,
+            153
+          ],
+          "scale_joins_4x": [
+            0.28,
+            1673684.2,
+            477
+          ],
+          "scale_joins_16x": [
+            0.78,
+            2908387.1,
+            2254
+          ]
+        },
+        "nat15_link": {
+          "floor": [
+            0.15,
+            6451.6,
+            1
+          ],
+          "filesystem": [
+            2.37,
+            421.2,
+            1
+          ],
+          "numerical": [
+            0.73,
+            1371.7,
+            1
+          ],
+          "proof_heavy": [
+            0.2,
+            5000.0,
+            1
+          ],
+          "generics_heavy": [
+            0.24,
+            4149.4,
+            1
+          ],
+          "codegen_heavy": [
+            0.45,
+            2222.2,
+            1
+          ],
+          "scale_files_1x": [
+            0.17,
+            5747.1,
+            1
+          ],
+          "scale_files_4x": [
+            0.2,
+            5128.2,
+            1
+          ],
+          "scale_files_16x": [
+            0.17,
+            5952.4,
+            1
+          ],
+          "scale_joins_1x": [
+            0.15,
+            6711.4,
+            1
+          ],
+          "scale_joins_4x": [
+            0.17,
+            5814.0,
+            1
+          ],
+          "scale_joins_16x": [
+            0.22,
+            4504.5,
+            1
+          ]
+        }
+      },
+      "apps": {
+        "squalr": {
+          "build_wall_s": 29.1,
+          "rust_wall_s": 12.5,
+          "bin_kib": 368.9,
+          "rust_bin_kib": 2760.5,
+          "rss_mib": 6.6,
+          "rust_rss_mib": 5.0,
+          "workloads": {
+            "byte_array_boyer_moore": [
+              249.4,
+              3377.2,
+              400.9,
+              29.6
+            ],
+            "byte_array_masked": [
+              58.6,
+              767.7,
+              511.6,
+              39.1
+            ],
+            "element_scan_u32_scalar": [
+              233.3,
+              2071.6,
+              428.6,
+              48.3
+            ],
+            "element_scan_u32_vector": [
+              163.3,
+              7570.7,
+              612.5,
+              13.2
+            ],
+            "pointer_scan_binary": [
+              44.8,
+              1775.3,
+              2854.4,
+              72.1
+            ],
+            "pointer_scan_linear": [
+              54.5,
+              9800.8,
+              2350.5,
+              13.1
+            ]
+          }
+        }
+      }
     },
     {
       "date": "2026-12-07",
@@ -2483,7 +6985,1267 @@
       "call_heavy_ms": 66.3,
       "simd_ms": 45.1,
       "aggregate_memory_ms": 36.4,
-      "numerical_rt_ms": 28.4
+      "numerical_rt_ms": 28.4,
+      "wall_ms": {
+        "floor": 708.2,
+        "filesystem": 5203.6,
+        "compiler_snapshot": 1153.7,
+        "numerical": 3274.8,
+        "proof_heavy": 2421.0,
+        "generics_heavy": 876.4,
+        "codegen_heavy": 3352.5,
+        "scale_files_1x": 757.6,
+        "scale_files_4x": 762.0,
+        "scale_files_16x": 740.2,
+        "scale_joins_1x": 711.1,
+        "scale_joins_4x": 730.4,
+        "scale_joins_16x": 833.4
+      },
+      "rss_mib": {
+        "floor": 341.8,
+        "filesystem": 1092.0,
+        "compiler_snapshot": 662.6,
+        "numerical": 818.0,
+        "proof_heavy": 687.1,
+        "generics_heavy": 435.6,
+        "codegen_heavy": 833.5,
+        "scale_files_1x": 381.5,
+        "scale_files_4x": 381.7,
+        "scale_files_16x": 374.3,
+        "scale_joins_1x": 357.6,
+        "scale_joins_4x": 415.6,
+        "scale_joins_16x": 523.2
+      },
+      "peak_rss_mib": 1092.0,
+      "bin_kib": {
+        "app:squalr": 368.9,
+        "rt:omega_lexer": 144.5,
+        "rt:call_heavy": 48.3,
+        "rt:simd": 48.3,
+        "rt:aggregate_memory": 48.3,
+        "rt:numerical": 48.3,
+        "cmp:floor": 32.3,
+        "cmp:filesystem": 64.3,
+        "cmp:numerical": 48.3,
+        "cmp:proof_heavy": 32.3,
+        "cmp:generics_heavy": 32.3,
+        "cmp:codegen_heavy": 48.3,
+        "cmp:scale_files_1x": 32.3,
+        "cmp:scale_files_4x": 32.3,
+        "cmp:scale_files_16x": 32.3,
+        "cmp:scale_joins_1x": 32.3,
+        "cmp:scale_joins_4x": 32.3,
+        "cmp:scale_joins_16x": 32.3
+      },
+      "runtime_rates": {
+        "omega_lexer": 350.5,
+        "rust_psi00_lexer": 560.3,
+        "call_heavy": 66.3,
+        "simd": 45.1,
+        "aggregate_memory": 36.4,
+        "numerical": 28.4
+      },
+      "stages": {
+        "psi00_lex": {
+          "floor": [
+            1.43,
+            336039943.9,
+            479529
+          ],
+          "filesystem": [
+            2.44,
+            346033251.2,
+            842937
+          ],
+          "compiler_snapshot": [
+            1.58,
+            303549429.7,
+            479001
+          ],
+          "numerical": [
+            2.23,
+            377998654.7,
+            842937
+          ],
+          "proof_heavy": [
+            2.16,
+            390068024.1,
+            842937
+          ],
+          "generics_heavy": [
+            1.48,
+            325104406.8,
+            479529
+          ],
+          "codegen_heavy": [
+            2.19,
+            384201002.7,
+            842937
+          ],
+          "scale_files_1x": [
+            1.49,
+            321184862.7,
+            479529
+          ],
+          "scale_files_4x": [
+            1.5,
+            319260319.6,
+            479529
+          ],
+          "scale_files_16x": [
+            1.57,
+            305627151.1,
+            479529
+          ],
+          "scale_joins_1x": [
+            1.4,
+            341788310.8,
+            479529
+          ],
+          "scale_joins_4x": [
+            1.53,
+            313417647.1,
+            479529
+          ],
+          "scale_joins_16x": [
+            1.46,
+            327547131.1,
+            479529
+          ]
+        },
+        "psi01_parse": {
+          "floor": [
+            18.52,
+            7627955.9,
+            141285
+          ],
+          "filesystem": [
+            25.48,
+            8513597.3,
+            216952
+          ],
+          "compiler_snapshot": [
+            18.87,
+            7479783.8,
+            141151
+          ],
+          "numerical": [
+            25.42,
+            8536040.3,
+            216952
+          ],
+          "proof_heavy": [
+            25.62,
+            8466419.5,
+            216952
+          ],
+          "generics_heavy": [
+            18.64,
+            7578447.7,
+            141285
+          ],
+          "codegen_heavy": [
+            25.7,
+            8441712.1,
+            216952
+          ],
+          "scale_files_1x": [
+            18.69,
+            7559390.0,
+            141285
+          ],
+          "scale_files_4x": [
+            18.91,
+            7469863.6,
+            141285
+          ],
+          "scale_files_16x": [
+            19.14,
+            7382047.1,
+            141285
+          ],
+          "scale_joins_1x": [
+            18.96,
+            7451740.5,
+            141285
+          ],
+          "scale_joins_4x": [
+            18.7,
+            7555347.6,
+            141285
+          ],
+          "scale_joins_16x": [
+            18.64,
+            7580480.7,
+            141285
+          ]
+        },
+        "psi02_resolve": {
+          "floor": [
+            93.7,
+            548325.5,
+            51377
+          ],
+          "filesystem": [
+            261.03,
+            387038.9,
+            101028
+          ],
+          "compiler_snapshot": [
+            154.59,
+            461937.0,
+            71409
+          ],
+          "numerical": [
+            305.24,
+            355483.5,
+            108506
+          ],
+          "proof_heavy": [
+            109.2,
+            521496.7,
+            56949
+          ],
+          "generics_heavy": [
+            97.69,
+            533914.8,
+            52156
+          ],
+          "codegen_heavy": [
+            290.68,
+            369561.0,
+            107424
+          ],
+          "scale_files_1x": [
+            95.07,
+            548753.6,
+            52170
+          ],
+          "scale_files_4x": [
+            98.17,
+            531461.1,
+            52173
+          ],
+          "scale_files_16x": [
+            99.44,
+            524767.7,
+            52185
+          ],
+          "scale_joins_1x": [
+            95.73,
+            538868.9,
+            51587
+          ],
+          "scale_joins_4x": [
+            92.15,
+            564999.9,
+            52067
+          ],
+          "scale_joins_16x": [
+            95.27,
+            566673.7,
+            53987
+          ]
+        },
+        "psi03_type": {
+          "floor": [
+            98.48,
+            95895.7,
+            9444
+          ],
+          "filesystem": [
+            220.5,
+            91869.7,
+            20257
+          ],
+          "compiler_snapshot": [
+            157.86,
+            86944.7,
+            13725
+          ],
+          "numerical": [
+            243.56,
+            89792.3,
+            21870
+          ],
+          "proof_heavy": [
+            111.42,
+            93916.6,
+            10464
+          ],
+          "generics_heavy": [
+            100.17,
+            95944.0,
+            9611
+          ],
+          "codegen_heavy": [
+            230.81,
+            93884.0,
+            21669
+          ],
+          "scale_files_1x": [
+            101.53,
+            94457.6,
+            9590
+          ],
+          "scale_files_4x": [
+            103.04,
+            93073.4,
+            9590
+          ],
+          "scale_files_16x": [
+            101.83,
+            94171.9,
+            9590
+          ],
+          "scale_joins_1x": [
+            101.91,
+            92794.8,
+            9457
+          ],
+          "scale_joins_4x": [
+            96.34,
+            98284.3,
+            9469
+          ],
+          "scale_joins_16x": [
+            98.69,
+            96429.4,
+            9517
+          ]
+        },
+        "psi04_prepare": {
+          "floor": [
+            231.05,
+            222892.1,
+            51499
+          ],
+          "filesystem": [
+            1171.6,
+            97145.9,
+            113816
+          ],
+          "compiler_snapshot": [
+            24.25,
+            3196403.5,
+            77500
+          ],
+          "numerical": [
+            285.6,
+            430873.4,
+            123057
+          ],
+          "proof_heavy": [
+            233.81,
+            250918.5,
+            58667
+          ],
+          "generics_heavy": [
+            239.47,
+            220034.1,
+            52692
+          ],
+          "codegen_heavy": [
+            281.9,
+            432799.9,
+            122005
+          ],
+          "scale_files_1x": [
+            234.11,
+            224383.1,
+            52531
+          ],
+          "scale_files_4x": [
+            227.86,
+            230540.7,
+            52531
+          ],
+          "scale_files_16x": [
+            236.27,
+            222337.4,
+            52531
+          ],
+          "scale_joins_1x": [
+            234.66,
+            220375.6,
+            51714
+          ],
+          "scale_joins_4x": [
+            237.16,
+            220075.6,
+            52194
+          ],
+          "scale_joins_16x": [
+            229.26,
+            236039.7,
+            54114
+          ]
+        },
+        "psi05_lower": {
+          "floor": [
+            42.38,
+            38960.7,
+            1651
+          ],
+          "filesystem": [
+            717.18,
+            4785.4,
+            3432
+          ],
+          "compiler_snapshot": [
+            115.19,
+            17224.5,
+            1984
+          ],
+          "numerical": [
+            233.56,
+            16402.8,
+            3831
+          ],
+          "proof_heavy": [
+            68.41,
+            26606.2,
+            1820
+          ],
+          "generics_heavy": [
+            58.05,
+            29885.5,
+            1735
+          ],
+          "codegen_heavy": [
+            227.83,
+            16560.4,
+            3773
+          ],
+          "scale_files_1x": [
+            43.02,
+            38746.7,
+            1667
+          ],
+          "scale_files_4x": [
+            42.53,
+            39199.5,
+            1667
+          ],
+          "scale_files_16x": [
+            43.11,
+            38671.2,
+            1667
+          ],
+          "scale_joins_1x": [
+            43.14,
+            38291.3,
+            1652
+          ],
+          "scale_joins_4x": [
+            43.62,
+            37869.9,
+            1652
+          ],
+          "scale_joins_16x": [
+            43.06,
+            38366.9,
+            1652
+          ]
+        },
+        "psi06_check": {
+          "floor": [
+            78.67,
+            5847.6,
+            460
+          ],
+          "filesystem": [
+            720.51,
+            27294.6,
+            19666
+          ],
+          "compiler_snapshot": [
+            443.25,
+            24397.2,
+            10814
+          ],
+          "numerical": [
+            308.37,
+            17018.6,
+            5248
+          ],
+          "proof_heavy": [
+            309.02,
+            3692.3,
+            1141
+          ],
+          "generics_heavy": [
+            209.36,
+            6472.2,
+            1355
+          ],
+          "codegen_heavy": [
+            427.9,
+            11937.2,
+            5108
+          ],
+          "scale_files_1x": [
+            114.43,
+            6982.3,
+            799
+          ],
+          "scale_files_4x": [
+            105.2,
+            7594.8,
+            799
+          ],
+          "scale_files_16x": [
+            109.04,
+            7327.8,
+            799
+          ],
+          "scale_joins_1x": [
+            79.99,
+            7575.9,
+            606
+          ],
+          "scale_joins_4x": [
+            81.42,
+            12012.1,
+            978
+          ],
+          "scale_joins_16x": [
+            139.97,
+            17617.8,
+            2466
+          ]
+        },
+        "psi07_publish": {
+          "floor": [
+            0.01,
+            74000000.0,
+            444
+          ],
+          "filesystem": [
+            0.0,
+            3741750000.0,
+            14967
+          ],
+          "numerical": [
+            0.01,
+            915600000.0,
+            4578
+          ],
+          "proof_heavy": [
+            0.0,
+            394500000.0,
+            789
+          ],
+          "generics_heavy": [
+            0.01,
+            158285714.3,
+            1108
+          ],
+          "codegen_heavy": [
+            0.0,
+            1111500000.0,
+            4446
+          ],
+          "scale_files_1x": [
+            0.01,
+            130500000.0,
+            783
+          ],
+          "scale_files_4x": [
+            0.01,
+            156600000.0,
+            783
+          ],
+          "scale_files_16x": [
+            0.01,
+            156600000.0,
+            783
+          ],
+          "scale_joins_1x": [
+            0.01,
+            84285714.3,
+            590
+          ],
+          "scale_joins_4x": [
+            0.01,
+            160333333.3,
+            962
+          ],
+          "scale_joins_16x": [
+            0.01,
+            350000000.0,
+            2450
+          ]
+        },
+        "nat00_admit": {
+          "floor": [
+            0.0,
+            null,
+            null
+          ],
+          "filesystem": [
+            0.0,
+            null,
+            null
+          ],
+          "numerical": [
+            0.0,
+            null,
+            null
+          ],
+          "proof_heavy": [
+            0.0,
+            null,
+            null
+          ],
+          "generics_heavy": [
+            0.0,
+            null,
+            null
+          ],
+          "codegen_heavy": [
+            0.01,
+            null,
+            null
+          ],
+          "scale_files_1x": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_files_4x": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_files_16x": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_joins_1x": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_joins_4x": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_joins_16x": [
+            0.0,
+            null,
+            null
+          ]
+        },
+        "nat01_bind": {
+          "floor": [
+            22.37,
+            6637160.2,
+            148460
+          ],
+          "filesystem": [
+            249.9,
+            28093681.1,
+            7020639
+          ],
+          "numerical": [
+            62.41,
+            39057492.6,
+            2437500
+          ],
+          "proof_heavy": [
+            23.73,
+            15270793.0,
+            362437
+          ],
+          "generics_heavy": [
+            23.21,
+            31494119.2,
+            731010
+          ],
+          "codegen_heavy": [
+            46.18,
+            49295638.6,
+            2276374
+          ],
+          "scale_files_1x": [
+            22.4,
+            9364046.2,
+            209764
+          ],
+          "scale_files_4x": [
+            23.07,
+            9092501.1,
+            209764
+          ],
+          "scale_files_16x": [
+            23.84,
+            8799865.8,
+            209824
+          ],
+          "scale_joins_1x": [
+            23.64,
+            6727672.7,
+            159022
+          ],
+          "scale_joins_4x": [
+            23.63,
+            7506389.1,
+            177406
+          ],
+          "scale_joins_16x": [
+            27.42,
+            9153122.3,
+            250942
+          ]
+        },
+        "nat02_lower": {
+          "floor": [
+            0.41,
+            1077669.9,
+            444
+          ],
+          "filesystem": [
+            14.02,
+            1067394.1,
+            14967
+          ],
+          "numerical": [
+            2.91,
+            1571575.7,
+            4578
+          ],
+          "proof_heavy": [
+            0.83,
+            952898.6,
+            789
+          ],
+          "generics_heavy": [
+            1.0,
+            1112449.8,
+            1108
+          ],
+          "codegen_heavy": [
+            2.44,
+            1823625.9,
+            4446
+          ],
+          "scale_files_1x": [
+            0.73,
+            1068212.8,
+            783
+          ],
+          "scale_files_4x": [
+            0.95,
+            825079.0,
+            783
+          ],
+          "scale_files_16x": [
+            1.09,
+            719669.1,
+            783
+          ],
+          "scale_joins_1x": [
+            0.85,
+            696576.2,
+            590
+          ],
+          "scale_joins_4x": [
+            0.95,
+            1007329.8,
+            962
+          ],
+          "scale_joins_16x": [
+            4.52,
+            542515.5,
+            2450
+          ]
+        },
+        "nat04_legalize": {
+          "floor": [
+            0.36,
+            2801.1,
+            1
+          ],
+          "filesystem": [
+            8.96,
+            135156.2,
+            1211
+          ],
+          "numerical": [
+            6.46,
+            201394.3,
+            1300
+          ],
+          "proof_heavy": [
+            2.66,
+            126596.5,
+            337
+          ],
+          "generics_heavy": [
+            3.69,
+            166711.8,
+            616
+          ],
+          "codegen_heavy": [
+            5.69,
+            185015.8,
+            1052
+          ],
+          "scale_files_1x": [
+            2.31,
+            174740.5,
+            404
+          ],
+          "scale_files_4x": [
+            2.52,
+            160317.5,
+            404
+          ],
+          "scale_files_16x": [
+            2.47,
+            163562.8,
+            404
+          ],
+          "scale_joins_1x": [
+            1.5,
+            106951.9,
+            160
+          ],
+          "scale_joins_4x": [
+            2.77,
+            192405.1,
+            532
+          ],
+          "scale_joins_16x": [
+            10.01,
+            201778.0,
+            2020
+          ]
+        },
+        "nat05_select": {
+          "floor": [
+            0.84,
+            null,
+            0
+          ],
+          "filesystem": [
+            2.73,
+            305413.3,
+            835
+          ],
+          "numerical": [
+            2.04,
+            424435.7,
+            865
+          ],
+          "proof_heavy": [
+            1.23,
+            194784.0,
+            239
+          ],
+          "generics_heavy": [
+            1.75,
+            256586.5,
+            448
+          ],
+          "codegen_heavy": [
+            1.9,
+            348922.8,
+            664
+          ],
+          "scale_files_1x": [
+            1.16,
+            291989.7,
+            339
+          ],
+          "scale_files_4x": [
+            1.19,
+            285593.9,
+            339
+          ],
+          "scale_files_16x": [
+            1.26,
+            269904.5,
+            339
+          ],
+          "scale_joins_1x": [
+            1.01,
+            144841.3,
+            146
+          ],
+          "scale_joins_4x": [
+            1.5,
+            346256.7,
+            518
+          ],
+          "scale_joins_16x": [
+            4.84,
+            414805.6,
+            2006
+          ]
+        },
+        "nat06_optimize": {
+          "floor": [
+            0.04,
+            27777.8,
+            1
+          ],
+          "filesystem": [
+            0.42,
+            8974056.6,
+            3805
+          ],
+          "numerical": [
+            0.51,
+            5826848.2,
+            2995
+          ],
+          "proof_heavy": [
+            0.35,
+            1769452.4,
+            614
+          ],
+          "generics_heavy": [
+            0.28,
+            4654545.5,
+            1280
+          ],
+          "codegen_heavy": [
+            0.31,
+            5400651.5,
+            1658
+          ],
+          "scale_files_1x": [
+            0.22,
+            1930555.6,
+            417
+          ],
+          "scale_files_4x": [
+            0.15,
+            2690322.6,
+            417
+          ],
+          "scale_files_16x": [
+            0.2,
+            2034146.3,
+            417
+          ],
+          "scale_joins_1x": [
+            0.1,
+            1432692.3,
+            149
+          ],
+          "scale_joins_4x": [
+            0.19,
+            2450777.2,
+            473
+          ],
+          "scale_joins_16x": [
+            0.66,
+            2672205.4,
+            1769
+          ]
+        },
+        "nat07_allocate": {
+          "floor": [
+            1.1,
+            906.6,
+            1
+          ],
+          "filesystem": [
+            6.14,
+            619807.8,
+            3805
+          ],
+          "numerical": [
+            4.41,
+            678676.6,
+            2995
+          ],
+          "proof_heavy": [
+            2.11,
+            291548.0,
+            614
+          ],
+          "generics_heavy": [
+            4.36,
+            293915.0,
+            1280
+          ],
+          "codegen_heavy": [
+            5.09,
+            325608.8,
+            1658
+          ],
+          "scale_files_1x": [
+            1.65,
+            252880.5,
+            417
+          ],
+          "scale_files_4x": [
+            1.53,
+            273263.4,
+            417
+          ],
+          "scale_files_16x": [
+            1.64,
+            254734.3,
+            417
+          ],
+          "scale_joins_1x": [
+            1.27,
+            117507.9,
+            149
+          ],
+          "scale_joins_4x": [
+            1.58,
+            298422.7,
+            473
+          ],
+          "scale_joins_16x": [
+            14.55,
+            121572.4,
+            1769
+          ]
+        },
+        "nat11_encode": {
+          "floor": [
+            0.04,
+            25000.0,
+            1
+          ],
+          "filesystem": [
+            3.89,
+            1025984.0,
+            3988
+          ],
+          "numerical": [
+            3.13,
+            958093.4,
+            2995
+          ],
+          "proof_heavy": [
+            1.1,
+            557168.8,
+            614
+          ],
+          "generics_heavy": [
+            1.88,
+            719680.9,
+            1353
+          ],
+          "codegen_heavy": [
+            1.69,
+            1007121.7,
+            1697
+          ],
+          "scale_files_1x": [
+            0.71,
+            589816.1,
+            417
+          ],
+          "scale_files_4x": [
+            0.75,
+            553784.9,
+            417
+          ],
+          "scale_files_16x": [
+            0.63,
+            664012.7,
+            417
+          ],
+          "scale_joins_1x": [
+            0.31,
+            482200.6,
+            149
+          ],
+          "scale_joins_4x": [
+            0.62,
+            758012.8,
+            473
+          ],
+          "scale_joins_16x": [
+            2.42,
+            926950.1,
+            2246
+          ]
+        },
+        "nat12_layout": {
+          "floor": [
+            0.06,
+            17857.1,
+            1
+          ],
+          "filesystem": [
+            2.36,
+            1691263.8,
+            3988
+          ],
+          "numerical": [
+            1.79,
+            1670384.8,
+            2995
+          ],
+          "proof_heavy": [
+            0.53,
+            1154135.3,
+            614
+          ],
+          "generics_heavy": [
+            0.89,
+            1515117.6,
+            1353
+          ],
+          "codegen_heavy": [
+            1.14,
+            1491212.7,
+            1697
+          ],
+          "scale_files_1x": [
+            0.37,
+            1130081.3,
+            417
+          ],
+          "scale_files_4x": [
+            0.33,
+            1271341.5,
+            417
+          ],
+          "scale_files_16x": [
+            0.4,
+            1053030.3,
+            417
+          ],
+          "scale_joins_1x": [
+            0.19,
+            801075.3,
+            149
+          ],
+          "scale_joins_4x": [
+            0.21,
+            2274038.5,
+            473
+          ],
+          "scale_joins_16x": [
+            0.77,
+            2905562.7,
+            2246
+          ]
+        },
+        "nat15_link": {
+          "floor": [
+            0.15,
+            6849.3,
+            1
+          ],
+          "filesystem": [
+            2.33,
+            429.6,
+            1
+          ],
+          "numerical": [
+            0.67,
+            1488.1,
+            1
+          ],
+          "proof_heavy": [
+            0.2,
+            5000.0,
+            1
+          ],
+          "generics_heavy": [
+            0.24,
+            4115.2,
+            1
+          ],
+          "codegen_heavy": [
+            0.45,
+            2227.2,
+            1
+          ],
+          "scale_files_1x": [
+            0.18,
+            5681.8,
+            1
+          ],
+          "scale_files_4x": [
+            0.18,
+            5586.6,
+            1
+          ],
+          "scale_files_16x": [
+            0.16,
+            6135.0,
+            1
+          ],
+          "scale_joins_1x": [
+            0.13,
+            7575.8,
+            1
+          ],
+          "scale_joins_4x": [
+            0.16,
+            6289.3,
+            1
+          ],
+          "scale_joins_16x": [
+            0.23,
+            4329.0,
+            1
+          ]
+        }
+      },
+      "apps": {
+        "squalr": {
+          "build_wall_s": 29.1,
+          "rust_wall_s": 12.5,
+          "bin_kib": 368.9,
+          "rust_bin_kib": 2760.5,
+          "rss_mib": 6.6,
+          "rust_rss_mib": 5.0,
+          "workloads": {
+            "byte_array_boyer_moore": [
+              249.4,
+              3377.2,
+              400.9,
+              29.6
+            ],
+            "byte_array_masked": [
+              58.6,
+              767.7,
+              511.6,
+              39.1
+            ],
+            "element_scan_u32_scalar": [
+              233.3,
+              2071.6,
+              428.6,
+              48.3
+            ],
+            "element_scan_u32_vector": [
+              163.3,
+              7570.7,
+              612.5,
+              13.2
+            ],
+            "pointer_scan_binary": [
+              44.8,
+              1775.3,
+              2854.4,
+              72.1
+            ],
+            "pointer_scan_linear": [
+              54.5,
+              9800.8,
+              2350.5,
+              13.1
+            ]
+          }
+        }
+      }
     },
     {
       "date": "2026-12-07",
@@ -2502,7 +8264,1267 @@
       "call_heavy_ms": 67.3,
       "simd_ms": 103.3,
       "aggregate_memory_ms": 42.7,
-      "numerical_rt_ms": 63.8
+      "numerical_rt_ms": 63.8,
+      "wall_ms": {
+        "floor": 697.9,
+        "filesystem": 5198.4,
+        "compiler_snapshot": 1177.3,
+        "numerical": 3251.0,
+        "proof_heavy": 2397.0,
+        "generics_heavy": 854.0,
+        "codegen_heavy": 3314.3,
+        "scale_files_1x": 756.1,
+        "scale_files_4x": 751.0,
+        "scale_files_16x": 737.4,
+        "scale_joins_1x": 706.4,
+        "scale_joins_4x": 725.4,
+        "scale_joins_16x": 828.7
+      },
+      "rss_mib": {
+        "floor": 355.7,
+        "filesystem": 1114.4,
+        "compiler_snapshot": 656.3,
+        "numerical": 806.3,
+        "proof_heavy": 675.7,
+        "generics_heavy": 430.2,
+        "codegen_heavy": 821.5,
+        "scale_files_1x": 377.0,
+        "scale_files_4x": 374.7,
+        "scale_files_16x": 382.1,
+        "scale_joins_1x": 365.1,
+        "scale_joins_4x": 403.0,
+        "scale_joins_16x": 505.1
+      },
+      "peak_rss_mib": 1114.4,
+      "bin_kib": {
+        "app:squalr": 368.9,
+        "rt:omega_lexer": 144.5,
+        "rt:call_heavy": 48.3,
+        "rt:simd": 48.3,
+        "rt:aggregate_memory": 48.3,
+        "rt:numerical": 48.3,
+        "cmp:floor": 32.3,
+        "cmp:filesystem": 64.3,
+        "cmp:numerical": 48.3,
+        "cmp:proof_heavy": 32.3,
+        "cmp:generics_heavy": 32.3,
+        "cmp:codegen_heavy": 48.3,
+        "cmp:scale_files_1x": 32.3,
+        "cmp:scale_files_4x": 32.3,
+        "cmp:scale_files_16x": 32.3,
+        "cmp:scale_joins_1x": 32.3,
+        "cmp:scale_joins_4x": 32.3,
+        "cmp:scale_joins_16x": 32.3
+      },
+      "runtime_rates": {
+        "omega_lexer": 368.9,
+        "rust_psi00_lexer": 556.7,
+        "call_heavy": 67.3,
+        "simd": 103.3,
+        "aggregate_memory": 42.7,
+        "numerical": 63.8
+      },
+      "stages": {
+        "psi00_lex": {
+          "floor": [
+            1.45,
+            330709655.2,
+            479529
+          ],
+          "filesystem": [
+            2.29,
+            368738845.1,
+            842937
+          ],
+          "compiler_snapshot": [
+            1.62,
+            296411509.9,
+            479001
+          ],
+          "numerical": [
+            2.06,
+            409988813.2,
+            842937
+          ],
+          "proof_heavy": [
+            2.18,
+            386313932.2,
+            842937
+          ],
+          "generics_heavy": [
+            1.45,
+            330937888.2,
+            479529
+          ],
+          "codegen_heavy": [
+            2.1,
+            400635456.3,
+            842937
+          ],
+          "scale_files_1x": [
+            1.58,
+            302924194.6,
+            479529
+          ],
+          "scale_files_4x": [
+            1.44,
+            334166550.5,
+            479529
+          ],
+          "scale_files_16x": [
+            1.51,
+            318412350.6,
+            479529
+          ],
+          "scale_joins_1x": [
+            1.44,
+            333006250.0,
+            479529
+          ],
+          "scale_joins_4x": [
+            1.48,
+            324884146.3,
+            479529
+          ],
+          "scale_joins_16x": [
+            1.39,
+            343994978.5,
+            479529
+          ]
+        },
+        "psi01_parse": {
+          "floor": [
+            18.78,
+            7521961.3,
+            141285
+          ],
+          "filesystem": [
+            25.72,
+            8435475.7,
+            216952
+          ],
+          "compiler_snapshot": [
+            18.9,
+            7466726.6,
+            141151
+          ],
+          "numerical": [
+            25.01,
+            8675997.8,
+            216952
+          ],
+          "proof_heavy": [
+            25.65,
+            8457178.5,
+            216952
+          ],
+          "generics_heavy": [
+            18.49,
+            7641984.0,
+            141285
+          ],
+          "codegen_heavy": [
+            25.27,
+            8584339.0,
+            216952
+          ],
+          "scale_files_1x": [
+            18.79,
+            7517558.8,
+            141285
+          ],
+          "scale_files_4x": [
+            18.48,
+            7644878.5,
+            141285
+          ],
+          "scale_files_16x": [
+            18.89,
+            7481334.4,
+            141285
+          ],
+          "scale_joins_1x": [
+            18.51,
+            7632901.1,
+            141285
+          ],
+          "scale_joins_4x": [
+            18.42,
+            7671028.3,
+            141285
+          ],
+          "scale_joins_16x": [
+            18.48,
+            7646533.5,
+            141285
+          ]
+        },
+        "psi02_resolve": {
+          "floor": [
+            95.5,
+            537967.8,
+            51377
+          ],
+          "filesystem": [
+            254.9,
+            396340.6,
+            101028
+          ],
+          "compiler_snapshot": [
+            157.58,
+            453157.4,
+            71409
+          ],
+          "numerical": [
+            285.81,
+            379637.2,
+            108506
+          ],
+          "proof_heavy": [
+            109.66,
+            519309.2,
+            56949
+          ],
+          "generics_heavy": [
+            92.4,
+            564465.0,
+            52156
+          ],
+          "codegen_heavy": [
+            276.89,
+            387960.7,
+            107424
+          ],
+          "scale_files_1x": [
+            91.04,
+            573038.5,
+            52170
+          ],
+          "scale_files_4x": [
+            91.22,
+            571921.9,
+            52173
+          ],
+          "scale_files_16x": [
+            98.31,
+            530831.7,
+            52185
+          ],
+          "scale_joins_1x": [
+            94.49,
+            545957.7,
+            51587
+          ],
+          "scale_joins_4x": [
+            94.12,
+            553192.2,
+            52067
+          ],
+          "scale_joins_16x": [
+            91.36,
+            590938.9,
+            53987
+          ]
+        },
+        "psi03_type": {
+          "floor": [
+            99.02,
+            95372.7,
+            9444
+          ],
+          "filesystem": [
+            211.35,
+            95797.1,
+            20247
+          ],
+          "compiler_snapshot": [
+            158.51,
+            86584.9,
+            13725
+          ],
+          "numerical": [
+            223.69,
+            97722.8,
+            21860
+          ],
+          "proof_heavy": [
+            111.07,
+            94117.4,
+            10454
+          ],
+          "generics_heavy": [
+            93.67,
+            102610.4,
+            9611
+          ],
+          "codegen_heavy": [
+            218.59,
+            99083.7,
+            21659
+          ],
+          "scale_files_1x": [
+            91.54,
+            104767.5,
+            9590
+          ],
+          "scale_files_4x": [
+            92.38,
+            103808.1,
+            9590
+          ],
+          "scale_files_16x": [
+            98.67,
+            97193.6,
+            9590
+          ],
+          "scale_joins_1x": [
+            97.9,
+            96599.6,
+            9457
+          ],
+          "scale_joins_4x": [
+            99.32,
+            95342.1,
+            9469
+          ],
+          "scale_joins_16x": [
+            93.07,
+            102260.8,
+            9517
+          ]
+        },
+        "psi04_prepare": {
+          "floor": [
+            236.17,
+            218059.0,
+            51499
+          ],
+          "filesystem": [
+            1179.11,
+            96527.5,
+            113816
+          ],
+          "compiler_snapshot": [
+            26.21,
+            2956999.5,
+            77500
+          ],
+          "numerical": [
+            290.64,
+            423403.0,
+            123057
+          ],
+          "proof_heavy": [
+            238.19,
+            246308.5,
+            58667
+          ],
+          "generics_heavy": [
+            238.32,
+            221099.5,
+            52692
+          ],
+          "codegen_heavy": [
+            288.63,
+            422709.7,
+            122005
+          ],
+          "scale_files_1x": [
+            231.41,
+            227002.1,
+            52531
+          ],
+          "scale_files_4x": [
+            225.23,
+            233229.6,
+            52531
+          ],
+          "scale_files_16x": [
+            235.02,
+            223513.3,
+            52531
+          ],
+          "scale_joins_1x": [
+            236.82,
+            218366.5,
+            51714
+          ],
+          "scale_joins_4x": [
+            236.5,
+            220689.7,
+            52194
+          ],
+          "scale_joins_16x": [
+            234.27,
+            230993.8,
+            54114
+          ]
+        },
+        "psi05_lower": {
+          "floor": [
+            42.83,
+            38544.1,
+            1651
+          ],
+          "filesystem": [
+            701.3,
+            4893.7,
+            3432
+          ],
+          "compiler_snapshot": [
+            118.92,
+            16683.3,
+            1984
+          ],
+          "numerical": [
+            235.37,
+            16276.7,
+            3831
+          ],
+          "proof_heavy": [
+            69.38,
+            26231.6,
+            1820
+          ],
+          "generics_heavy": [
+            60.28,
+            28780.4,
+            1735
+          ],
+          "codegen_heavy": [
+            230.94,
+            16337.2,
+            3773
+          ],
+          "scale_files_1x": [
+            42.38,
+            39334.6,
+            1667
+          ],
+          "scale_files_4x": [
+            41.53,
+            40137.7,
+            1667
+          ],
+          "scale_files_16x": [
+            41.52,
+            40151.3,
+            1667
+          ],
+          "scale_joins_1x": [
+            43.16,
+            38277.1,
+            1652
+          ],
+          "scale_joins_4x": [
+            43.58,
+            37905.6,
+            1652
+          ],
+          "scale_joins_16x": [
+            44.77,
+            36898.9,
+            1652
+          ]
+        },
+        "psi06_check": {
+          "floor": [
+            79.97,
+            5751.8,
+            460
+          ],
+          "filesystem": [
+            710.96,
+            27661.2,
+            19666
+          ],
+          "compiler_snapshot": [
+            474.37,
+            22796.4,
+            10814
+          ],
+          "numerical": [
+            315.69,
+            16624.2,
+            5248
+          ],
+          "proof_heavy": [
+            249.13,
+            4579.9,
+            1141
+          ],
+          "generics_heavy": [
+            197.94,
+            6845.4,
+            1355
+          ],
+          "codegen_heavy": [
+            432.6,
+            11807.8,
+            5108
+          ],
+          "scale_files_1x": [
+            114.04,
+            7006.1,
+            799
+          ],
+          "scale_files_4x": [
+            105.08,
+            7603.7,
+            799
+          ],
+          "scale_files_16x": [
+            107.67,
+            7421.0,
+            799
+          ],
+          "scale_joins_1x": [
+            80.14,
+            7562.0,
+            606
+          ],
+          "scale_joins_4x": [
+            90.27,
+            10834.2,
+            978
+          ],
+          "scale_joins_16x": [
+            141.11,
+            17475.7,
+            2466
+          ]
+        },
+        "psi07_publish": {
+          "floor": [
+            0.01,
+            49333333.3,
+            444
+          ],
+          "filesystem": [
+            0.02,
+            623625000.0,
+            14967
+          ],
+          "numerical": [
+            0.01,
+            416181818.2,
+            4578
+          ],
+          "proof_heavy": [
+            0.01,
+            87666666.7,
+            789
+          ],
+          "generics_heavy": [
+            0.01,
+            85230769.2,
+            1108
+          ],
+          "codegen_heavy": [
+            0.01,
+            404181818.2,
+            4446
+          ],
+          "scale_files_1x": [
+            0.01,
+            78300000.0,
+            783
+          ],
+          "scale_files_4x": [
+            0.01,
+            71181818.2,
+            783
+          ],
+          "scale_files_16x": [
+            0.01,
+            78300000.0,
+            783
+          ],
+          "scale_joins_1x": [
+            0.01,
+            65555555.6,
+            590
+          ],
+          "scale_joins_4x": [
+            0.01,
+            106888888.9,
+            962
+          ],
+          "scale_joins_16x": [
+            0.01,
+            188461538.5,
+            2450
+          ]
+        },
+        "nat00_admit": {
+          "floor": [
+            0.0,
+            null,
+            null
+          ],
+          "filesystem": [
+            0.0,
+            null,
+            null
+          ],
+          "numerical": [
+            0.0,
+            null,
+            null
+          ],
+          "proof_heavy": [
+            0.0,
+            null,
+            null
+          ],
+          "generics_heavy": [
+            0.0,
+            null,
+            null
+          ],
+          "codegen_heavy": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_files_1x": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_files_4x": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_files_16x": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_joins_1x": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_joins_4x": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_joins_16x": [
+            0.0,
+            null,
+            null
+          ]
+        },
+        "nat01_bind": {
+          "floor": [
+            22.96,
+            6466591.2,
+            148460
+          ],
+          "filesystem": [
+            250.02,
+            28079860.3,
+            7020639
+          ],
+          "numerical": [
+            64.22,
+            37956056.6,
+            2437500
+          ],
+          "proof_heavy": [
+            24.01,
+            15094623.3,
+            362437
+          ],
+          "generics_heavy": [
+            24.23,
+            30167134.4,
+            731010
+          ],
+          "codegen_heavy": [
+            46.96,
+            48478873.8,
+            2276374
+          ],
+          "scale_files_1x": [
+            23.64,
+            8871389.3,
+            209764
+          ],
+          "scale_files_4x": [
+            22.68,
+            9250893.1,
+            209764
+          ],
+          "scale_files_16x": [
+            22.99,
+            9127941.9,
+            209824
+          ],
+          "scale_joins_1x": [
+            22.92,
+            6938132.6,
+            159022
+          ],
+          "scale_joins_4x": [
+            23.62,
+            7510202.4,
+            177406
+          ],
+          "scale_joins_16x": [
+            26.96,
+            9309318.9,
+            250942
+          ]
+        },
+        "nat02_lower": {
+          "floor": [
+            0.4,
+            1112782.0,
+            444
+          ],
+          "filesystem": [
+            13.92,
+            1075215.5,
+            14967
+          ],
+          "numerical": [
+            2.97,
+            1541933.3,
+            4578
+          ],
+          "proof_heavy": [
+            0.82,
+            961023.1,
+            789
+          ],
+          "generics_heavy": [
+            1.03,
+            1071566.7,
+            1108
+          ],
+          "codegen_heavy": [
+            2.5,
+            1776978.4,
+            4446
+          ],
+          "scale_files_1x": [
+            0.7,
+            1120171.7,
+            783
+          ],
+          "scale_files_4x": [
+            0.68,
+            1144736.8,
+            783
+          ],
+          "scale_files_16x": [
+            0.66,
+            1191780.8,
+            783
+          ],
+          "scale_joins_1x": [
+            0.88,
+            674285.7,
+            590
+          ],
+          "scale_joins_4x": [
+            0.96,
+            1004175.4,
+            962
+          ],
+          "scale_joins_16x": [
+            4.38,
+            558977.9,
+            2450
+          ]
+        },
+        "nat04_legalize": {
+          "floor": [
+            0.37,
+            2732.2,
+            1
+          ],
+          "filesystem": [
+            8.72,
+            138892.1,
+            1211
+          ],
+          "numerical": [
+            7.37,
+            176319.0,
+            1300
+          ],
+          "proof_heavy": [
+            2.91,
+            115847.4,
+            337
+          ],
+          "generics_heavy": [
+            3.62,
+            170071.8,
+            616
+          ],
+          "codegen_heavy": [
+            5.72,
+            183948.2,
+            1052
+          ],
+          "scale_files_1x": [
+            2.2,
+            183970.9,
+            404
+          ],
+          "scale_files_4x": [
+            2.4,
+            168614.4,
+            404
+          ],
+          "scale_files_16x": [
+            2.21,
+            182805.4,
+            404
+          ],
+          "scale_joins_1x": [
+            1.39,
+            115273.8,
+            160
+          ],
+          "scale_joins_4x": [
+            2.58,
+            206041.8,
+            532
+          ],
+          "scale_joins_16x": [
+            8.95,
+            225748.8,
+            2020
+          ]
+        },
+        "nat05_select": {
+          "floor": [
+            0.85,
+            null,
+            0
+          ],
+          "filesystem": [
+            2.08,
+            402215.8,
+            835
+          ],
+          "numerical": [
+            2.22,
+            389113.8,
+            865
+          ],
+          "proof_heavy": [
+            1.33,
+            179160.4,
+            239
+          ],
+          "generics_heavy": [
+            1.6,
+            279650.4,
+            448
+          ],
+          "codegen_heavy": [
+            1.74,
+            382048.3,
+            664
+          ],
+          "scale_files_1x": [
+            1.26,
+            269261.3,
+            339
+          ],
+          "scale_files_4x": [
+            1.15,
+            295039.2,
+            339
+          ],
+          "scale_files_16x": [
+            1.17,
+            290987.1,
+            339
+          ],
+          "scale_joins_1x": [
+            1.0,
+            146000.0,
+            146
+          ],
+          "scale_joins_4x": [
+            1.36,
+            381162.6,
+            518
+          ],
+          "scale_joins_16x": [
+            4.68,
+            428449.4,
+            2006
+          ]
+        },
+        "nat06_optimize": {
+          "floor": [
+            0.03,
+            29411.8,
+            1
+          ],
+          "filesystem": [
+            0.46,
+            8191304.3,
+            3768
+          ],
+          "numerical": [
+            0.6,
+            4915282.4,
+            2959
+          ],
+          "proof_heavy": [
+            0.28,
+            2210909.1,
+            608
+          ],
+          "generics_heavy": [
+            0.33,
+            3878787.9,
+            1280
+          ],
+          "codegen_heavy": [
+            0.29,
+            5128919.9,
+            1472
+          ],
+          "scale_files_1x": [
+            0.21,
+            1927884.6,
+            401
+          ],
+          "scale_files_4x": [
+            0.21,
+            1900473.9,
+            401
+          ],
+          "scale_files_16x": [
+            0.24,
+            1677824.3,
+            401
+          ],
+          "scale_joins_1x": [
+            0.09,
+            1644444.4,
+            148
+          ],
+          "scale_joins_4x": [
+            0.17,
+            2792899.4,
+            472
+          ],
+          "scale_joins_16x": [
+            0.68,
+            2603829.2,
+            1768
+          ]
+        },
+        "nat07_allocate": {
+          "floor": [
+            1.02,
+            982.3,
+            1
+          ],
+          "filesystem": [
+            6.26,
+            602013.1,
+            3768
+          ],
+          "numerical": [
+            4.56,
+            649045.8,
+            2959
+          ],
+          "proof_heavy": [
+            2.13,
+            285714.3,
+            608
+          ],
+          "generics_heavy": [
+            4.19,
+            305197.9,
+            1280
+          ],
+          "codegen_heavy": [
+            5.44,
+            270439.1,
+            1472
+          ],
+          "scale_files_1x": [
+            1.52,
+            264337.5,
+            401
+          ],
+          "scale_files_4x": [
+            1.74,
+            230725.0,
+            401
+          ],
+          "scale_files_16x": [
+            1.7,
+            235882.4,
+            401
+          ],
+          "scale_joins_1x": [
+            1.27,
+            116811.4,
+            148
+          ],
+          "scale_joins_4x": [
+            1.56,
+            302176.7,
+            472
+          ],
+          "scale_joins_16x": [
+            14.86,
+            118969.1,
+            1768
+          ]
+        },
+        "nat11_encode": {
+          "floor": [
+            0.04,
+            26315.8,
+            1
+          ],
+          "filesystem": [
+            4.36,
+            906400.6,
+            3951
+          ],
+          "numerical": [
+            3.28,
+            901584.4,
+            2959
+          ],
+          "proof_heavy": [
+            1.01,
+            600790.5,
+            608
+          ],
+          "generics_heavy": [
+            1.88,
+            718916.0,
+            1353
+          ],
+          "codegen_heavy": [
+            1.87,
+            807158.1,
+            1511
+          ],
+          "scale_files_1x": [
+            0.69,
+            582848.8,
+            401
+          ],
+          "scale_files_4x": [
+            0.76,
+            528326.7,
+            401
+          ],
+          "scale_files_16x": [
+            0.79,
+            506313.1,
+            401
+          ],
+          "scale_joins_1x": [
+            0.3,
+            490066.2,
+            148
+          ],
+          "scale_joins_4x": [
+            0.71,
+            667609.6,
+            472
+          ],
+          "scale_joins_16x": [
+            2.54,
+            882121.8,
+            2245
+          ]
+        },
+        "nat12_layout": {
+          "floor": [
+            0.06,
+            17241.4,
+            1
+          ],
+          "filesystem": [
+            2.2,
+            1795093.1,
+            3951
+          ],
+          "numerical": [
+            2.0,
+            1478022.0,
+            2959
+          ],
+          "proof_heavy": [
+            0.57,
+            1066666.7,
+            608
+          ],
+          "generics_heavy": [
+            1.06,
+            1277620.4,
+            1353
+          ],
+          "codegen_heavy": [
+            1.1,
+            1376138.4,
+            1511
+          ],
+          "scale_files_1x": [
+            0.36,
+            1113888.9,
+            401
+          ],
+          "scale_files_4x": [
+            0.38,
+            1060846.6,
+            401
+          ],
+          "scale_files_16x": [
+            0.46,
+            873638.3,
+            401
+          ],
+          "scale_joins_1x": [
+            0.18,
+            808743.2,
+            148
+          ],
+          "scale_joins_4x": [
+            0.22,
+            2145454.5,
+            472
+          ],
+          "scale_joins_16x": [
+            0.79,
+            2859872.6,
+            2245
+          ]
+        },
+        "nat15_link": {
+          "floor": [
+            0.15,
+            6622.5,
+            1
+          ],
+          "filesystem": [
+            2.2,
+            453.9,
+            1
+          ],
+          "numerical": [
+            0.69,
+            1457.7,
+            1
+          ],
+          "proof_heavy": [
+            0.2,
+            5128.2,
+            1
+          ],
+          "generics_heavy": [
+            0.25,
+            3937.0,
+            1
+          ],
+          "codegen_heavy": [
+            0.44,
+            2288.3,
+            1
+          ],
+          "scale_files_1x": [
+            0.17,
+            5814.0,
+            1
+          ],
+          "scale_files_4x": [
+            0.17,
+            5917.2,
+            1
+          ],
+          "scale_files_16x": [
+            0.18,
+            5649.7,
+            1
+          ],
+          "scale_joins_1x": [
+            0.13,
+            7575.8,
+            1
+          ],
+          "scale_joins_4x": [
+            0.18,
+            5524.9,
+            1
+          ],
+          "scale_joins_16x": [
+            0.23,
+            4347.8,
+            1
+          ]
+        }
+      },
+      "apps": {
+        "squalr": {
+          "build_wall_s": 29.1,
+          "rust_wall_s": 12.5,
+          "bin_kib": 368.9,
+          "rust_bin_kib": 2760.5,
+          "rss_mib": 6.6,
+          "rust_rss_mib": 5.0,
+          "workloads": {
+            "byte_array_boyer_moore": [
+              249.4,
+              3377.2,
+              400.9,
+              29.6
+            ],
+            "byte_array_masked": [
+              58.6,
+              767.7,
+              511.6,
+              39.1
+            ],
+            "element_scan_u32_scalar": [
+              233.3,
+              2071.6,
+              428.6,
+              48.3
+            ],
+            "element_scan_u32_vector": [
+              163.3,
+              7570.7,
+              612.5,
+              13.2
+            ],
+            "pointer_scan_binary": [
+              44.8,
+              1775.3,
+              2854.4,
+              72.1
+            ],
+            "pointer_scan_linear": [
+              54.5,
+              9800.8,
+              2350.5,
+              13.1
+            ]
+          }
+        }
+      }
     },
     {
       "date": "2026-12-07",
@@ -2521,7 +9543,1267 @@
       "call_heavy_ms": 78.5,
       "simd_ms": 261.0,
       "aggregate_memory_ms": 54.2,
-      "numerical_rt_ms": 90.5
+      "numerical_rt_ms": 90.5,
+      "wall_ms": {
+        "floor": 727.6,
+        "filesystem": 5385.6,
+        "compiler_snapshot": 1256.8,
+        "numerical": 3342.6,
+        "proof_heavy": 2436.7,
+        "generics_heavy": 880.7,
+        "codegen_heavy": 3403.8,
+        "scale_files_1x": 767.0,
+        "scale_files_4x": 761.4,
+        "scale_files_16x": 770.6,
+        "scale_joins_1x": 733.4,
+        "scale_joins_4x": 744.7,
+        "scale_joins_16x": 855.8
+      },
+      "rss_mib": {
+        "floor": 353.0,
+        "filesystem": 1087.0,
+        "compiler_snapshot": 655.4,
+        "numerical": 812.4,
+        "proof_heavy": 690.2,
+        "generics_heavy": 426.6,
+        "codegen_heavy": 817.4,
+        "scale_files_1x": 383.7,
+        "scale_files_4x": 376.7,
+        "scale_files_16x": 374.0,
+        "scale_joins_1x": 367.3,
+        "scale_joins_4x": 405.8,
+        "scale_joins_16x": 518.4
+      },
+      "peak_rss_mib": 1087.0,
+      "bin_kib": {
+        "app:squalr": 368.9,
+        "rt:omega_lexer": 144.5,
+        "rt:call_heavy": 48.3,
+        "rt:simd": 48.3,
+        "rt:aggregate_memory": 48.3,
+        "rt:numerical": 48.3,
+        "cmp:floor": 32.3,
+        "cmp:filesystem": 64.3,
+        "cmp:numerical": 48.3,
+        "cmp:proof_heavy": 32.3,
+        "cmp:generics_heavy": 32.3,
+        "cmp:codegen_heavy": 48.3,
+        "cmp:scale_files_1x": 32.3,
+        "cmp:scale_files_4x": 32.3,
+        "cmp:scale_files_16x": 32.3,
+        "cmp:scale_joins_1x": 32.3,
+        "cmp:scale_joins_4x": 32.3,
+        "cmp:scale_joins_16x": 32.3
+      },
+      "runtime_rates": {
+        "omega_lexer": 372.9,
+        "rust_psi00_lexer": 546.4,
+        "call_heavy": 78.5,
+        "simd": 261.0,
+        "aggregate_memory": 54.2,
+        "numerical": 90.5
+      },
+      "stages": {
+        "psi00_lex": {
+          "floor": [
+            1.6,
+            299518426.0,
+            479529
+          ],
+          "filesystem": [
+            2.23,
+            378507858.1,
+            842937
+          ],
+          "compiler_snapshot": [
+            1.71,
+            280445550.4,
+            479001
+          ],
+          "numerical": [
+            2.26,
+            372321996.5,
+            842937
+          ],
+          "proof_heavy": [
+            2.18,
+            386491059.1,
+            842937
+          ],
+          "generics_heavy": [
+            1.5,
+            319686000.0,
+            479529
+          ],
+          "codegen_heavy": [
+            2.31,
+            365065829.4,
+            842937
+          ],
+          "scale_files_1x": [
+            1.6,
+            300268628.7,
+            479529
+          ],
+          "scale_files_4x": [
+            1.43,
+            335804621.8,
+            479529
+          ],
+          "scale_files_16x": [
+            1.54,
+            311180402.3,
+            479529
+          ],
+          "scale_joins_1x": [
+            1.52,
+            316312005.3,
+            479529
+          ],
+          "scale_joins_4x": [
+            1.45,
+            331853979.2,
+            479529
+          ],
+          "scale_joins_16x": [
+            1.55,
+            308974871.1,
+            479529
+          ]
+        },
+        "psi01_parse": {
+          "floor": [
+            18.95,
+            7456459.8,
+            141285
+          ],
+          "filesystem": [
+            25.29,
+            8578568.6,
+            216952
+          ],
+          "compiler_snapshot": [
+            19.49,
+            7242970.0,
+            141151
+          ],
+          "numerical": [
+            25.92,
+            8370384.7,
+            216952
+          ],
+          "proof_heavy": [
+            25.52,
+            8500920.8,
+            216952
+          ],
+          "generics_heavy": [
+            19.13,
+            7385134.1,
+            141285
+          ],
+          "codegen_heavy": [
+            25.87,
+            8386887.3,
+            216952
+          ],
+          "scale_files_1x": [
+            18.51,
+            7632076.5,
+            141285
+          ],
+          "scale_files_4x": [
+            18.69,
+            7560603.6,
+            141285
+          ],
+          "scale_files_16x": [
+            19.18,
+            7365114.9,
+            141285
+          ],
+          "scale_joins_1x": [
+            18.73,
+            7542440.7,
+            141285
+          ],
+          "scale_joins_4x": [
+            18.88,
+            7484901.5,
+            141285
+          ],
+          "scale_joins_16x": [
+            18.97,
+            7448990.4,
+            141285
+          ]
+        },
+        "psi02_resolve": {
+          "floor": [
+            94.64,
+            542896.4,
+            51377
+          ],
+          "filesystem": [
+            268.98,
+            375596.7,
+            101028
+          ],
+          "compiler_snapshot": [
+            158.18,
+            451435.7,
+            71409
+          ],
+          "numerical": [
+            303.87,
+            357086.2,
+            108506
+          ],
+          "proof_heavy": [
+            113.7,
+            500861.9,
+            56949
+          ],
+          "generics_heavy": [
+            104.93,
+            497064.7,
+            52156
+          ],
+          "codegen_heavy": [
+            297.18,
+            361481.5,
+            107424
+          ],
+          "scale_files_1x": [
+            97.65,
+            534271.4,
+            52170
+          ],
+          "scale_files_4x": [
+            97.65,
+            534302.1,
+            52173
+          ],
+          "scale_files_16x": [
+            99.56,
+            524145.8,
+            52185
+          ],
+          "scale_joins_1x": [
+            97.35,
+            529929.0,
+            51587
+          ],
+          "scale_joins_4x": [
+            95.69,
+            544121.6,
+            52067
+          ],
+          "scale_joins_16x": [
+            96.58,
+            559016.3,
+            53987
+          ]
+        },
+        "psi03_type": {
+          "floor": [
+            94.81,
+            99613.9,
+            9444
+          ],
+          "filesystem": [
+            220.89,
+            91659.3,
+            20247
+          ],
+          "compiler_snapshot": [
+            160.48,
+            85523.1,
+            13725
+          ],
+          "numerical": [
+            243.12,
+            89914.8,
+            21860
+          ],
+          "proof_heavy": [
+            112.52,
+            92911.2,
+            10454
+          ],
+          "generics_heavy": [
+            103.06,
+            93256.4,
+            9611
+          ],
+          "codegen_heavy": [
+            236.97,
+            91397.8,
+            21659
+          ],
+          "scale_files_1x": [
+            100.65,
+            95284.5,
+            9590
+          ],
+          "scale_files_4x": [
+            100.02,
+            95878.9,
+            9590
+          ],
+          "scale_files_16x": [
+            100.57,
+            95358.4,
+            9590
+          ],
+          "scale_joins_1x": [
+            107.05,
+            88340.2,
+            9457
+          ],
+          "scale_joins_4x": [
+            96.96,
+            97661.9,
+            9469
+          ],
+          "scale_joins_16x": [
+            100.19,
+            94990.5,
+            9517
+          ]
+        },
+        "psi04_prepare": {
+          "floor": [
+            232.49,
+            221506.8,
+            51499
+          ],
+          "filesystem": [
+            1177.67,
+            96644.9,
+            113816
+          ],
+          "compiler_snapshot": [
+            26.23,
+            2954069.0,
+            77500
+          ],
+          "numerical": [
+            294.44,
+            417928.6,
+            123057
+          ],
+          "proof_heavy": [
+            237.69,
+            246823.6,
+            58667
+          ],
+          "generics_heavy": [
+            248.43,
+            212104.3,
+            52692
+          ],
+          "codegen_heavy": [
+            287.88,
+            423805.1,
+            122005
+          ],
+          "scale_files_1x": [
+            237.0,
+            221650.7,
+            52531
+          ],
+          "scale_files_4x": [
+            236.46,
+            222160.7,
+            52531
+          ],
+          "scale_files_16x": [
+            238.09,
+            220636.9,
+            52531
+          ],
+          "scale_joins_1x": [
+            237.59,
+            217658.8,
+            51714
+          ],
+          "scale_joins_4x": [
+            234.61,
+            222475.1,
+            52194
+          ],
+          "scale_joins_16x": [
+            235.72,
+            229572.9,
+            54114
+          ]
+        },
+        "psi05_lower": {
+          "floor": [
+            43.09,
+            38312.5,
+            1651
+          ],
+          "filesystem": [
+            731.03,
+            4694.8,
+            3432
+          ],
+          "compiler_snapshot": [
+            120.18,
+            16508.6,
+            1984
+          ],
+          "numerical": [
+            243.51,
+            15732.3,
+            3831
+          ],
+          "proof_heavy": [
+            69.69,
+            26117.2,
+            1820
+          ],
+          "generics_heavy": [
+            58.79,
+            29513.8,
+            1735
+          ],
+          "codegen_heavy": [
+            233.66,
+            16147.1,
+            3773
+          ],
+          "scale_files_1x": [
+            42.84,
+            38916.8,
+            1667
+          ],
+          "scale_files_4x": [
+            42.69,
+            39047.1,
+            1667
+          ],
+          "scale_files_16x": [
+            42.94,
+            38821.6,
+            1667
+          ],
+          "scale_joins_1x": [
+            43.38,
+            38077.7,
+            1652
+          ],
+          "scale_joins_4x": [
+            42.67,
+            38712.1,
+            1652
+          ],
+          "scale_joins_16x": [
+            44.22,
+            37357.0,
+            1652
+          ]
+        },
+        "psi06_check": {
+          "floor": [
+            80.45,
+            5718.0,
+            460
+          ],
+          "filesystem": [
+            732.04,
+            26864.8,
+            19666
+          ],
+          "compiler_snapshot": [
+            481.5,
+            22458.8,
+            10814
+          ],
+          "numerical": [
+            357.0,
+            14700.1,
+            5248
+          ],
+          "proof_heavy": [
+            271.21,
+            4207.0,
+            1141
+          ],
+          "generics_heavy": [
+            202.11,
+            6704.4,
+            1355
+          ],
+          "codegen_heavy": [
+            486.86,
+            10491.7,
+            5108
+          ],
+          "scale_files_1x": [
+            117.27,
+            6813.6,
+            799
+          ],
+          "scale_files_4x": [
+            118.53,
+            6740.7,
+            799
+          ],
+          "scale_files_16x": [
+            110.01,
+            7262.8,
+            799
+          ],
+          "scale_joins_1x": [
+            79.25,
+            7646.7,
+            606
+          ],
+          "scale_joins_4x": [
+            88.3,
+            11076.0,
+            978
+          ],
+          "scale_joins_16x": [
+            147.79,
+            16686.3,
+            2466
+          ]
+        },
+        "psi07_publish": {
+          "floor": [
+            0.01,
+            34153846.2,
+            444
+          ],
+          "filesystem": [
+            0.01,
+            1151307692.3,
+            14967
+          ],
+          "numerical": [
+            0.01,
+            352153846.2,
+            4578
+          ],
+          "proof_heavy": [
+            0.01,
+            98625000.0,
+            789
+          ],
+          "generics_heavy": [
+            0.01,
+            110800000.0,
+            1108
+          ],
+          "codegen_heavy": [
+            0.01,
+            342000000.0,
+            4446
+          ],
+          "scale_files_1x": [
+            0.01,
+            71181818.2,
+            783
+          ],
+          "scale_files_4x": [
+            0.01,
+            78300000.0,
+            783
+          ],
+          "scale_files_16x": [
+            0.01,
+            87000000.0,
+            783
+          ],
+          "scale_joins_1x": [
+            0.01,
+            53636363.6,
+            590
+          ],
+          "scale_joins_4x": [
+            0.01,
+            106888888.9,
+            962
+          ],
+          "scale_joins_16x": [
+            0.01,
+            188461538.5,
+            2450
+          ]
+        },
+        "nat00_admit": {
+          "floor": [
+            0.0,
+            null,
+            null
+          ],
+          "filesystem": [
+            0.0,
+            null,
+            null
+          ],
+          "numerical": [
+            0.0,
+            null,
+            null
+          ],
+          "proof_heavy": [
+            0.0,
+            null,
+            null
+          ],
+          "generics_heavy": [
+            0.0,
+            null,
+            null
+          ],
+          "codegen_heavy": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_files_1x": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_files_4x": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_files_16x": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_joins_1x": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_joins_4x": [
+            0.0,
+            null,
+            null
+          ],
+          "scale_joins_16x": [
+            0.0,
+            null,
+            null
+          ]
+        },
+        "nat01_bind": {
+          "floor": [
+            22.51,
+            6594998.0,
+            148460
+          ],
+          "filesystem": [
+            252.31,
+            27825448.9,
+            7020639
+          ],
+          "numerical": [
+            63.37,
+            38465787.1,
+            2437500
+          ],
+          "proof_heavy": [
+            23.44,
+            15461669.7,
+            362437
+          ],
+          "generics_heavy": [
+            23.06,
+            31696223.4,
+            731010
+          ],
+          "codegen_heavy": [
+            44.24,
+            51459761.3,
+            2276374
+          ],
+          "scale_files_1x": [
+            23.46,
+            8942871.8,
+            209764
+          ],
+          "scale_files_4x": [
+            23.34,
+            8988858.4,
+            209764
+          ],
+          "scale_files_16x": [
+            23.73,
+            8844004.2,
+            209824
+          ],
+          "scale_joins_1x": [
+            22.03,
+            7217774.1,
+            159022
+          ],
+          "scale_joins_4x": [
+            23.34,
+            7599965.7,
+            177406
+          ],
+          "scale_joins_16x": [
+            27.23,
+            9216321.4,
+            250942
+          ]
+        },
+        "nat02_lower": {
+          "floor": [
+            0.44,
+            1002257.3,
+            444
+          ],
+          "filesystem": [
+            14.81,
+            1010600.9,
+            14967
+          ],
+          "numerical": [
+            3.24,
+            1414709.5,
+            4578
+          ],
+          "proof_heavy": [
+            0.84,
+            934834.1,
+            789
+          ],
+          "generics_heavy": [
+            1.39,
+            799422.8,
+            1108
+          ],
+          "codegen_heavy": [
+            2.41,
+            1844048.1,
+            4446
+          ],
+          "scale_files_1x": [
+            0.67,
+            1177443.6,
+            783
+          ],
+          "scale_files_4x": [
+            0.71,
+            1095104.9,
+            783
+          ],
+          "scale_files_16x": [
+            1.07,
+            728372.1,
+            783
+          ],
+          "scale_joins_1x": [
+            0.87,
+            677382.3,
+            590
+          ],
+          "scale_joins_4x": [
+            1.11,
+            865107.9,
+            962
+          ],
+          "scale_joins_16x": [
+            4.49,
+            545414.1,
+            2450
+          ]
+        },
+        "nat04_legalize": {
+          "floor": [
+            0.39,
+            2584.0,
+            1
+          ],
+          "filesystem": [
+            9.02,
+            134227.4,
+            1211
+          ],
+          "numerical": [
+            6.49,
+            200400.8,
+            1300
+          ],
+          "proof_heavy": [
+            2.58,
+            130721.5,
+            337
+          ],
+          "generics_heavy": [
+            3.46,
+            177931.8,
+            616
+          ],
+          "codegen_heavy": [
+            5.55,
+            189481.3,
+            1052
+          ],
+          "scale_files_1x": [
+            2.11,
+            191106.9,
+            404
+          ],
+          "scale_files_4x": [
+            2.15,
+            187907.0,
+            404
+          ],
+          "scale_files_16x": [
+            2.44,
+            165370.4,
+            404
+          ],
+          "scale_joins_1x": [
+            1.36,
+            117994.1,
+            160
+          ],
+          "scale_joins_4x": [
+            2.63,
+            202435.3,
+            532
+          ],
+          "scale_joins_16x": [
+            9.18,
+            219947.7,
+            2020
+          ]
+        },
+        "nat05_select": {
+          "floor": [
+            0.89,
+            null,
+            0
+          ],
+          "filesystem": [
+            2.44,
+            341653.0,
+            835
+          ],
+          "numerical": [
+            2.33,
+            371404.0,
+            865
+          ],
+          "proof_heavy": [
+            1.44,
+            166318.7,
+            239
+          ],
+          "generics_heavy": [
+            1.66,
+            270531.4,
+            448
+          ],
+          "codegen_heavy": [
+            1.98,
+            335353.5,
+            664
+          ],
+          "scale_files_1x": [
+            1.22,
+            279012.3,
+            339
+          ],
+          "scale_files_4x": [
+            1.38,
+            246366.3,
+            339
+          ],
+          "scale_files_16x": [
+            1.21,
+            279933.9,
+            339
+          ],
+          "scale_joins_1x": [
+            1.04,
+            139846.7,
+            146
+          ],
+          "scale_joins_4x": [
+            1.39,
+            372930.2,
+            518
+          ],
+          "scale_joins_16x": [
+            6.13,
+            327243.1,
+            2006
+          ]
+        },
+        "nat06_optimize": {
+          "floor": [
+            0.04,
+            24390.2,
+            1
+          ],
+          "filesystem": [
+            0.64,
+            5679245.3,
+            3612
+          ],
+          "numerical": [
+            0.42,
+            6563245.8,
+            2750
+          ],
+          "proof_heavy": [
+            0.21,
+            2909090.9,
+            608
+          ],
+          "generics_heavy": [
+            0.34,
+            3466472.3,
+            1189
+          ],
+          "codegen_heavy": [
+            0.86,
+            1692485.5,
+            1464
+          ],
+          "scale_files_1x": [
+            0.27,
+            1312267.7,
+            353
+          ],
+          "scale_files_4x": [
+            0.32,
+            1096273.3,
+            353
+          ],
+          "scale_files_16x": [
+            0.16,
+            2234177.2,
+            353
+          ],
+          "scale_joins_1x": [
+            0.1,
+            1450980.4,
+            148
+          ],
+          "scale_joins_4x": [
+            0.18,
+            2607734.8,
+            472
+          ],
+          "scale_joins_16x": [
+            0.65,
+            2724191.1,
+            1768
+          ]
+        },
+        "nat07_allocate": {
+          "floor": [
+            1.02,
+            984.3,
+            1
+          ],
+          "filesystem": [
+            5.61,
+            643850.3,
+            3612
+          ],
+          "numerical": [
+            4.99,
+            550991.8,
+            2750
+          ],
+          "proof_heavy": [
+            2.17,
+            280831.4,
+            608
+          ],
+          "generics_heavy": [
+            4.26,
+            278846.2,
+            1189
+          ],
+          "codegen_heavy": [
+            5.1,
+            286946.3,
+            1464
+          ],
+          "scale_files_1x": [
+            1.67,
+            211503.9,
+            353
+          ],
+          "scale_files_4x": [
+            1.64,
+            214720.2,
+            353
+          ],
+          "scale_files_16x": [
+            1.49,
+            236278.4,
+            353
+          ],
+          "scale_joins_1x": [
+            1.38,
+            107091.2,
+            148
+          ],
+          "scale_joins_4x": [
+            1.65,
+            286234.1,
+            472
+          ],
+          "scale_joins_16x": [
+            14.9,
+            118673.6,
+            1768
+          ]
+        },
+        "nat11_encode": {
+          "floor": [
+            0.04,
+            24390.2,
+            1
+          ],
+          "filesystem": [
+            4.06,
+            912315.3,
+            3704
+          ],
+          "numerical": [
+            3.37,
+            815539.7,
+            2750
+          ],
+          "proof_heavy": [
+            1.22,
+            497545.0,
+            608
+          ],
+          "generics_heavy": [
+            1.66,
+            752260.4,
+            1248
+          ],
+          "codegen_heavy": [
+            2.14,
+            701353.2,
+            1503
+          ],
+          "scale_files_1x": [
+            0.6,
+            583471.1,
+            353
+          ],
+          "scale_files_4x": [
+            0.56,
+            632616.5,
+            353
+          ],
+          "scale_files_16x": [
+            0.63,
+            562101.9,
+            353
+          ],
+          "scale_joins_1x": [
+            0.32,
+            469841.3,
+            148
+          ],
+          "scale_joins_4x": [
+            0.65,
+            726153.8,
+            472
+          ],
+          "scale_joins_16x": [
+            2.42,
+            928069.5,
+            2245
+          ]
+        },
+        "nat12_layout": {
+          "floor": [
+            0.05,
+            20000.0,
+            1
+          ],
+          "filesystem": [
+            2.36,
+            1571489.2,
+            3704
+          ],
+          "numerical": [
+            1.92,
+            1436031.3,
+            2750
+          ],
+          "proof_heavy": [
+            0.58,
+            1039316.2,
+            608
+          ],
+          "generics_heavy": [
+            1.05,
+            1193116.6,
+            1248
+          ],
+          "codegen_heavy": [
+            1.12,
+            1346774.2,
+            1503
+          ],
+          "scale_files_1x": [
+            0.42,
+            842482.1,
+            353
+          ],
+          "scale_files_4x": [
+            0.34,
+            1023188.4,
+            353
+          ],
+          "scale_files_16x": [
+            0.38,
+            938829.8,
+            353
+          ],
+          "scale_joins_1x": [
+            0.14,
+            1057142.9,
+            148
+          ],
+          "scale_joins_4x": [
+            0.22,
+            2107142.9,
+            472
+          ],
+          "scale_joins_16x": [
+            0.9,
+            2502787.1,
+            2245
+          ]
+        },
+        "nat15_link": {
+          "floor": [
+            0.14,
+            7092.2,
+            1
+          ],
+          "filesystem": [
+            2.4,
+            417.5,
+            1
+          ],
+          "numerical": [
+            0.71,
+            1404.5,
+            1
+          ],
+          "proof_heavy": [
+            0.19,
+            5181.3,
+            1
+          ],
+          "generics_heavy": [
+            0.24,
+            4149.4,
+            1
+          ],
+          "codegen_heavy": [
+            0.46,
+            2173.9,
+            1
+          ],
+          "scale_files_1x": [
+            0.16,
+            6097.6,
+            1
+          ],
+          "scale_files_4x": [
+            0.17,
+            5882.4,
+            1
+          ],
+          "scale_files_16x": [
+            0.17,
+            5882.4,
+            1
+          ],
+          "scale_joins_1x": [
+            0.15,
+            6666.7,
+            1
+          ],
+          "scale_joins_4x": [
+            0.17,
+            5780.3,
+            1
+          ],
+          "scale_joins_16x": [
+            0.23,
+            4444.4,
+            1
+          ]
+        }
+      },
+      "apps": {
+        "squalr": {
+          "build_wall_s": 29.1,
+          "rust_wall_s": 12.5,
+          "bin_kib": 368.9,
+          "rust_bin_kib": 2760.5,
+          "rss_mib": 6.6,
+          "rust_rss_mib": 5.0,
+          "workloads": {
+            "byte_array_boyer_moore": [
+              249.4,
+              3377.2,
+              400.9,
+              29.6
+            ],
+            "byte_array_masked": [
+              58.6,
+              767.7,
+              511.6,
+              39.1
+            ],
+            "element_scan_u32_scalar": [
+              233.3,
+              2071.6,
+              428.6,
+              48.3
+            ],
+            "element_scan_u32_vector": [
+              163.3,
+              7570.7,
+              612.5,
+              13.2
+            ],
+            "pointer_scan_binary": [
+              44.8,
+              1775.3,
+              2854.4,
+              72.1
+            ],
+            "pointer_scan_linear": [
+              54.5,
+              9800.8,
+              2350.5,
+              13.1
+            ]
+          }
+        }
+      }
     }
   ]
 }
