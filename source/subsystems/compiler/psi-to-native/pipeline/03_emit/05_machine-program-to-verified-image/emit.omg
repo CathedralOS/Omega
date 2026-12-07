@@ -4514,6 +4514,61 @@ machine emit_log_not_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @m
         && match dr != |ra|::REG_NONE { true -> true, _ -> x64_store_gpr_val(plan, out, vb, 0, dst_v) }
 }
 
+// Register-aware BIT_NOT (`not target`, masking narrow unsigned widths identically to emit_mask_width)
+machine emit_bit_not_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, dst_v: u64, a0: u64, ty: u16) -> bool terminates? {
+    let dr: u8 = |ra|::get_val_reg(plan, dst_v);
+    let w: u64 = |fir|::int_bit_width(ty);
+    let needs_mask: bool = ty == |fir|::TY_U8 || ty == |fir|::TY_U16 || ty == |fir|::TY_U32 || ty == |fir|::TY_U32_WRAP
+        || (w >= 1 && w < 64 && w != 8 && w != 16 && w != 32);
+    transition needs_mask {
+        true -> (x64_load_val_gpr(ir, plan, out, vb, a0, 0)
+            && push_u8(out, 72) && push_u8(out, 247) && push_u8(out, 208) // 48 F7 D0: not rax
+            && emit_mask_width(out, ty)
+            && match dr != |ra|::REG_NONE {
+                true -> x64_mov_rr(out, dr, 0),
+                _ -> x64_store_gpr_val(plan, out, vb, 0, dst_v)
+            }),
+        _ -> {
+            let target: u8 = match dr != |ra|::REG_NONE { true -> dr, _ -> 0 };
+            x64_load_val_gpr(ir, plan, out, vb, a0, target)
+                && push_u8(out, x64_rex_w(0, target)) && push_u8(out, 247) && push_u8(out, x64_modrm_rr(2, target)) // not target
+                && match dr != |ra|::REG_NONE { true -> true, _ -> x64_store_gpr_val(plan, out, vb, 0, dst_v) }
+        }
+    }
+}
+
+// Register-aware branchless SELECT (`cond != 0 ? v1 : v2`), loading all operands before `test` so `xor r32, r32` cannot clobber ZF.
+machine emit_select_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, dst_v: u64, cond_v: u64, v1: u64, v2: u64) -> bool terminates? {
+    let dr: u8 = |ra|::get_val_reg(plan, dst_v);
+    let rc: u8 = |ra|::get_val_reg(plan, cond_v);
+    let r1: u8 = |ra|::get_val_reg(plan, v1);
+    let ok_v2: bool = x64_load_val_gpr(ir, plan, out, vb, v2, 0); // rax is never allocated
+    let ok_sel: bool = ok_v2 && match rc != |ra|::REG_NONE && r1 != |ra|::REG_NONE {
+        // Both cond and v1 are in registers: test rc, rc; cmovne rax, r1 (zero scratch copies).
+        true -> (push_u8(out, x64_rex_w(rc, rc)) && push_u8(out, 133) && push_u8(out, x64_modrm_rr(rc, rc))
+            && push_u8(out, x64_rex_w(0, r1)) && push_u8(out, 15) && push_u8(out, 69) && push_u8(out, x64_modrm_rr(0, r1))),
+        _ -> match rc == 1 {
+            // cond in rcx(1), v1 spilled: save cond to rdx, load v1 to rcx, test rdx, rdx; cmovne rax, rcx
+            true -> (x64_mov_rr(out, 2, 1)
+                && x64_load_val_gpr(ir, plan, out, vb, v1, 1)
+                && push_u8(out, 72) && push_u8(out, 133) && push_u8(out, 210)
+                && push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 69) && push_u8(out, 193)),
+            _ -> {
+                let r1_r: u8 = match r1 != |ra|::REG_NONE { true -> r1, _ -> 1 };
+                let cond_r: u8 = match rc != |ra|::REG_NONE { true -> rc, _ -> 2 };
+                match r1 != |ra|::REG_NONE { true -> true, _ -> x64_load_val_gpr(ir, plan, out, vb, v1, 1) }
+                    && match rc != |ra|::REG_NONE { true -> true, _ -> x64_load_val_gpr(ir, plan, out, vb, cond_v, 2) }
+                    && push_u8(out, x64_rex_w(cond_r, cond_r)) && push_u8(out, 133) && push_u8(out, x64_modrm_rr(cond_r, cond_r))
+                    && push_u8(out, x64_rex_w(0, r1_r)) && push_u8(out, 15) && push_u8(out, 69) && push_u8(out, x64_modrm_rr(0, r1_r))
+            }
+        }
+    };
+    ok_sel && match dr != |ra|::REG_NONE {
+        true -> x64_mov_rr(out, dr, 0),
+        _ -> x64_store_gpr_val(plan, out, vb, 0, dst_v)
+    }
+}
+
 // Emit `cmp a0, a1` (or `test r0, r0` when `eq_or_neq && a1 == 0`) for both standalone CMP and fused BRANCH!
 machine x64_emit_cmp_pair(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, a0: u64, a1: u64, eq_or_neq: bool) -> bool terminates? {
     let is_sl: bool = eq_or_neq && a0 > 0 && a0 < |fir|::MAX_VALS && ir.vals[a0].type_id == |fir|::TY_SLICE;
@@ -6554,7 +6609,7 @@ machine emit_simd_packed_mem(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb:
             22 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 33, 4, true, false), // OP_BIT_AND
             23 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 9, 1, true, false),  // OP_BIT_OR
             24 -> emit_cast_plan(ir, plan, out, vb, ins.dst, ins.arg0), // OP_CAST
-            25 -> emit_select(out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm), // OP_SELECT
+            25 -> emit_select_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm), // OP_SELECT
             26 -> match ins.imm == 0 { true -> emit_shift_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, false, |fir|::is_signed_type(bty)), _ -> emit_policy_shift(out, vb, ins.dst, ins.arg0, ins.arg1, false, ins.imm, bty) }, // OP_SHL
             27 -> match ins.imm == 0 { true -> emit_shift_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, true, |fir|::is_signed_type(bty)), _ -> emit_policy_shift(out, vb, ins.dst, ins.arg0, ins.arg1, true, ins.imm, bty) }, // OP_SHR
             28 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 33, 4, true, false), // OP_LOG_AND
@@ -6569,7 +6624,7 @@ machine emit_simd_packed_mem(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb:
             37 -> emit_make_slice(prog, ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm), // OP_MAKE_SLICE
             38 -> emit_io_call(out, vb, ins, abi, call_sret_off), // OP_IO_CALL
             39 -> match ins.imm == 0 { true -> emit_neg_plan(ir, plan, out, vb, ins.dst, ins.arg0), _ -> emit_policy_neg(out, vb, ins.dst, ins.arg0, ins.imm, bty) }, // OP_NEG_TRAP
-            40 -> emit_bit_not(out, vb, ins.dst, ins.arg0, bty), // OP_BIT_NOT
+            40 -> emit_bit_not_plan(ir, plan, out, vb, ins.dst, ins.arg0, bty), // OP_BIT_NOT
             41 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 49, 6, true, false), // OP_BIT_XOR
             42 -> emit_slice_write(prog, ir, out, vb, ins), // OP_SLICE_WRITE
             43 -> emit_make_subslice(prog, ir, plan, out, vb, ins), // OP_MAKE_SUBSLICE
