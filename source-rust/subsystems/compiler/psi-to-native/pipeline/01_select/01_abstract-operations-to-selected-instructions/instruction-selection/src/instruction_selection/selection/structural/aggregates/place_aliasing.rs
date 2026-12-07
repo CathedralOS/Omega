@@ -40,6 +40,12 @@ pub(crate) struct PlaceAliasingFacts {
     /// function is a full-extent `StoreStructuralField` from an immutable
     /// pointer-backed source in the same block, with no intervening mentions.
     deferred_locals: Vec<DeferredLocalAlias>,
+    /// `(establish_op, dest)` pairs for `EstablishStructuralLocal` /
+    /// `EstablishZeroedStructural` whose entire byte range is unconditionally
+    /// overwritten by a full-extent `StoreStructuralField` before any mention of
+    /// `dest` along straight-line single-predecessor blocks, so pre-store zero-fill
+    /// is dead.
+    overwritten_before_read: Vec<(OperationId, PlaceId)>,
 }
 
 impl PlaceAliasingFacts {
@@ -862,8 +868,11 @@ impl PlaceAliasingFacts {
             }
         }
 
-        // 5. Identify single-overwrite structural locals eligible for deferred aliasing.
+        // 5. Identify single-overwrite structural locals eligible for deferred aliasing
+        //    and locals whose initial zero-fill is unconditionally overwritten before
+        //    any mention by a full-extent `StoreStructuralField`.
         let mut deferred_locals = Vec::new();
+        let mut overwritten_before_read = Vec::new();
         for (start_block, block) in source.blocks.iter().enumerate() {
             for (i, row) in block.instructions.iter().enumerate() {
                 let (result, dest_shape) = match &row.kind {
@@ -872,27 +881,25 @@ impl PlaceAliasingFacts {
                     _ => continue,
                 };
                 let dest = result.place;
-                if dest_shape.byte_size == 0
-                    || !result.claims.is_empty()
-                    || !result.qualification_establishments.is_empty()
-                    || !matches!(
+                if dest_shape.byte_size == 0 {
+                    continue;
+                }
+                let deferred_eligible = result.claims.is_empty()
+                    && result.qualification_establishments.is_empty()
+                    && matches!(
                         result.multiplicity,
                         StructuralMultiplicity::Unrestricted | StructuralMultiplicity::Affine
                     )
-                    || is_view_descriptor(source, result.structural_type)
-                    || other_mutated.binary_search(&dest).is_ok()
-                {
-                    continue;
-                }
-                if !store_counts
-                    .iter()
-                    .any(|&(p, count)| p == dest && count == 1)
-                {
-                    continue;
-                }
+                    && !is_view_descriptor(source, result.structural_type)
+                    && other_mutated.binary_search(&dest).is_err()
+                    && store_counts
+                        .iter()
+                        .any(|&(p, count)| p == dest && count == 1);
                 // Walk straight-line single-predecessor blocks after `(start_block, i)`
-                // until the sole `StoreStructuralField` of `dest` or an intervening mention.
-                let mut found = None;
+                // until the first full-extent `StoreStructuralField` of `dest` or an
+                // intervening mention of `dest`.
+                let mut found_deferred = None;
+                let mut found_full_overwrite = false;
                 let mut cur_block = start_block;
                 let mut start_idx = i + 1;
                 let mut visited = vec![false; block_count];
@@ -910,21 +917,7 @@ impl PlaceAliasingFacts {
                         } = &later.kind
                             && destination.place() == dest
                         {
-                            let src_shape_ok = source.structural.is_some()
-                                && source
-                                    .geometry()
-                                    .declaration(destination.structural_type())
-                                    .is_ok()
-                                && pointer_backed
-                                    .binary_search_by_key(value, |(place, _)| *place)
-                                    .ok()
-                                    .map(|idx| pointer_backed[idx].1)
-                                    .and_then(|src_ty| source.geometry().shape(src_ty).ok())
-                                    .is_some_and(|src_shape| {
-                                        src_shape.byte_size >= dest_shape.byte_size
-                                            && src_shape.alignment >= dest_shape.alignment
-                                    });
-                            if matches!(
+                            let is_full_overwrite = matches!(
                                 destination,
                                 operation_operands::structural_stores::StructuralWindowRoot::OwnedResult { .. }
                             ) && path.is_empty()
@@ -932,12 +925,31 @@ impl PlaceAliasingFacts {
                                 && indices.is_empty()
                                 && *byte_offset == 0
                                 && store_shape.byte_size == dest_shape.byte_size
-                                && store_shape.alignment >= dest_shape.alignment
-                                && *value != dest
-                                && mutated.binary_search(value).is_err()
-                                && src_shape_ok
-                            {
-                                found = Some((later.operation, *value));
+                                && *value != dest;
+                            if is_full_overwrite {
+                                found_full_overwrite = true;
+                                if deferred_eligible
+                                    && store_shape.alignment >= dest_shape.alignment
+                                    && mutated.binary_search(value).is_err()
+                                {
+                                    let src_shape_ok = source.structural.is_some()
+                                        && source
+                                            .geometry()
+                                            .declaration(destination.structural_type())
+                                            .is_ok()
+                                        && pointer_backed
+                                            .binary_search_by_key(value, |(place, _)| *place)
+                                            .ok()
+                                            .map(|idx| pointer_backed[idx].1)
+                                            .and_then(|src_ty| source.geometry().shape(src_ty).ok())
+                                            .is_some_and(|src_shape| {
+                                                src_shape.byte_size >= dest_shape.byte_size
+                                                    && src_shape.alignment >= dest_shape.alignment
+                                            });
+                                    if src_shape_ok {
+                                        found_deferred = Some((later.operation, *value));
+                                    }
+                                }
                             }
                             break 'walk;
                         }
@@ -969,17 +981,20 @@ impl PlaceAliasingFacts {
                     cur_block = next_block;
                     start_idx = 0;
                 }
-                if let Some((store_op, src)) = found {
+                if let Some((store_op, src)) = found_deferred {
                     deferred_locals.push(DeferredLocalAlias {
                         dest,
                         establish_op: row.operation,
                         store_op,
                         source: src,
                     });
+                } else if found_full_overwrite {
+                    overwritten_before_read.push((row.operation, dest));
                 }
             }
         }
         deferred_locals.sort_unstable_by_key(|entry| entry.dest);
+        overwritten_before_read.sort_unstable();
         for entry in &deferred_locals {
             needs_memory_home.push(entry.source);
             needs_memory_home.push(entry.dest);
@@ -991,7 +1006,14 @@ impl PlaceAliasingFacts {
             mutated,
             needs_memory_home,
             deferred_locals,
+            overwritten_before_read,
         }
+    }
+
+    pub(crate) fn is_overwritten_before_read(&self, op: OperationId, place: PlaceId) -> bool {
+        self.overwritten_before_read
+            .binary_search(&(op, place))
+            .is_ok()
     }
 
     pub(crate) fn is_immutable_result(&self, place: PlaceId) -> bool {
@@ -1887,5 +1909,260 @@ mod tests {
         assert!(facts.is_fragment_eligible(frag_place));
         assert!(facts.is_immutable_result(borrowed_place));
         assert!(!facts.is_fragment_eligible(borrowed_place));
+    }
+
+    #[test]
+    fn overwritten_before_read_marks_full_overwrite_and_rejects_intervening_mention() {
+        let mut names = TerminalIdentityTableBuilder::default();
+        let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let u64_ty = StructuralTypeId::new(1).unwrap();
+        let rec_ty = StructuralTypeId::new(2).unwrap();
+        let f1 = semantic_vocabulary::StructuralFieldId::new(1).unwrap();
+        let f2 = semantic_vocabulary::StructuralFieldId::new(2).unwrap();
+        let lo_ident = names.intern("lo");
+        let hi_ident = names.intern("hi");
+        let types = vec![
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: u64_ty,
+                identity: names.intern("u64"),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::PrimitiveScalar(u64_scalar),
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: rec_ty,
+                identity: names.intern("Pair"),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Record {
+                    fields: vec![
+                        terminal_psi::StructuralFieldDeclaration {
+                            declaration_identity: Default::default(),
+                            inline_carrier: None,
+                            id: f1,
+                            identity: lo_ident,
+                            field_type: terminal_psi::StructuralFieldType::Scalar(u64_scalar),
+                            relevance: terminal_psi::BindingRelevance::Relevant,
+                            storage: None,
+                        },
+                        terminal_psi::StructuralFieldDeclaration {
+                            declaration_identity: Default::default(),
+                            inline_carrier: None,
+                            id: f2,
+                            identity: hi_ident,
+                            field_type: terminal_psi::StructuralFieldType::Scalar(u64_scalar),
+                            relevance: terminal_psi::BindingRelevance::Relevant,
+                            storage: None,
+                        },
+                    ],
+                    storage: terminal_psi::StructuralRecordStorage::Packed,
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+        ];
+        let shape = ValueShape::integer(16, 8);
+        let b1 = BlockId::new(1).unwrap();
+        let src_place = PlaceId::new(1).unwrap();
+        let good_dest = PlaceId::new(2).unwrap();
+        let bad_dest = PlaceId::new(3).unwrap();
+        let call_plan = evaluate_call_plan(
+            CallingPolicy::native_for_target(NativeTarget::host()),
+            &CallSignature {
+                parameters: Vec::new(),
+                result: None,
+            },
+        )
+        .unwrap();
+        let borrow_call_plan = evaluate_call_plan(
+            CallingPolicy::native_for_target(NativeTarget::host()),
+            &CallSignature {
+                parameters: vec![ValueShape::borrowed_reference(16, 8)],
+                result: None,
+            },
+        )
+        .unwrap();
+        let borrow_call = legalized_operations::LegalizedScalarCall {
+            suspension_crossing: None,
+            arguments: vec![legalized_operations::LegalizedScalarArgument::Structural {
+                semantic: StructuralArgument {
+                    place: bad_dest,
+                    access: StructuralAccess::SharedBorrow,
+                    path: Vec::new(),
+                },
+                indices: Vec::new(),
+                target: target_vocabulary::TargetStructuralArgument {
+                    opened_referent: None,
+                    place: bad_dest,
+                    access: StructuralAccess::SharedBorrow,
+                    path: Vec::new(),
+                    root_structural_type: rec_ty,
+                    structural_type: rec_ty,
+                    shape,
+                    source_byte_offset: 0,
+                    fixed_array_length: None,
+                    element_stride: None,
+                    indices: Vec::new(),
+                    source: target_vocabulary::TargetStructuralArgumentSource::StructuralHome {
+                        psi_operation: OperationId::new(4).unwrap(),
+                    },
+                    destination: borrow_call_plan.parameters[0].clone(),
+                },
+            }],
+            call_plan: borrow_call_plan,
+            source: target_vocabulary::NativeCallOrigin::Authored,
+            target: target_vocabulary::NativeCallTarget::Machine(MachineId::new(2).unwrap()),
+            result_placement: None,
+            structural_result: None,
+            claim_transfers: Vec::new(),
+            requirement_obligations: Vec::new(),
+            crash_continuations: Vec::new(),
+            descriptor_origins: Vec::new(),
+            access_bindings: Vec::new(),
+        };
+        let src_call_plan = evaluate_call_plan(
+            CallingPolicy::native_for_target(NativeTarget::host()),
+            &CallSignature {
+                parameters: Vec::new(),
+                result: Some(shape),
+            },
+        )
+        .unwrap();
+        let src_call = legalized_operations::LegalizedScalarCall {
+            suspension_crossing: None,
+            arguments: Vec::new(),
+            result_placement: src_call_plan.result.clone(),
+            call_plan: src_call_plan,
+            source: target_vocabulary::NativeCallOrigin::Authored,
+            target: target_vocabulary::NativeCallTarget::Machine(MachineId::new(3).unwrap()),
+            structural_result: Some(test_result(
+                src_place,
+                rec_ty,
+                StructuralMultiplicity::Unrestricted,
+            )),
+            claim_transfers: Vec::new(),
+            requirement_obligations: Vec::new(),
+            crash_continuations: Vec::new(),
+            descriptor_origins: Vec::new(),
+            access_bindings: Vec::new(),
+        };
+        let full_store = |op: u64, producer: u64, dest: PlaceId| {
+            test_instruction(
+                op,
+                Kind::StoreStructuralField {
+                    destination: StructuralWindowRoot::OwnedResult {
+                        producer: OperationId::new(producer).unwrap(),
+                        result: test_result(dest, rec_ty, StructuralMultiplicity::Unrestricted),
+                    },
+                    path: Vec::new(),
+                    field: None,
+                    value: src_place,
+                    byte_offset: 0,
+                    shape,
+                    indices: Vec::new(),
+                },
+            )
+        };
+        let function = LegalizedScalarFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan,
+            parameters: Vec::new(),
+            entry_block: b1,
+            structural: Some(LegalizedStructuralContract {
+                result: None,
+                structural_types: types.into(),
+                parameters: Vec::new(),
+                structural_places: vec![
+                    terminal_psi::StructuralPlaceDeclaration {
+                        id: src_place,
+                        kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                            producer: OperationId::new(1).unwrap(),
+                            structural_type: rec_ty,
+                        },
+                    },
+                    terminal_psi::StructuralPlaceDeclaration {
+                        id: good_dest,
+                        kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                            producer: OperationId::new(2).unwrap(),
+                            structural_type: rec_ty,
+                        },
+                    },
+                    terminal_psi::StructuralPlaceDeclaration {
+                        id: bad_dest,
+                        kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                            producer: OperationId::new(4).unwrap(),
+                            structural_type: rec_ty,
+                        },
+                    },
+                ],
+                entry_claims: Vec::new(),
+                published_service_ceiling: Vec::new(),
+            }),
+            blocks: vec![LegalizedScalarBlock {
+                id: b1,
+                parameters: Vec::new(),
+                structural_parameters: Arc::from([]),
+                instructions: vec![
+                    test_instruction(1, Kind::Call(src_call)),
+                    test_instruction(
+                        2,
+                        Kind::EstablishStructuralLocal {
+                            result: test_result(
+                                good_dest,
+                                rec_ty,
+                                StructuralMultiplicity::Unrestricted,
+                            ),
+                            shape,
+                        },
+                    ),
+                    full_store(3, 2, good_dest),
+                    test_instruction(
+                        4,
+                        Kind::EstablishZeroedStructural {
+                            result: test_result(
+                                bad_dest,
+                                rec_ty,
+                                StructuralMultiplicity::Unrestricted,
+                            ),
+                            shape,
+                        },
+                    ),
+                    // Intervening read/borrow before the overwrite must keep zero-fill.
+                    test_instruction(5, Kind::Call(borrow_call)),
+                    full_store(6, 4, bad_dest),
+                ],
+                terminator: ret_unit(1),
+            }],
+        };
+        let geometries = NativeGeometries::new(
+            std::iter::once(function.native_layout_inputs()),
+            NativeTarget::host(),
+        )
+        .unwrap();
+        let (decl, inputs) = function.native_layout_inputs();
+        let source = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
+        let facts = PlaceAliasingFacts::analyze(&source);
+        // Positive: `good_dest` is overwritten by a full-extent store from a fragment-backed
+        // call result with no intervening mention, so its zero-fill is dead.
+        assert!(facts.is_overwritten_before_read(OperationId::new(2).unwrap(), good_dest));
+        // Negative: `bad_dest` is borrowed by an intervening call before the store, so its
+        // zero-fill must be preserved.
+        assert!(!facts.is_overwritten_before_read(OperationId::new(4).unwrap(), bad_dest));
     }
 }
