@@ -35,6 +35,17 @@ pub(super) enum IndexedReadStep {
     Index,
 }
 
+#[derive(PartialEq, Eq, Hash)]
+pub(super) struct DeclarationIdentityKey {
+    values: Vec<(
+        semantic_vocabulary::ClauseCarrier,
+        Option<semantic_vocabulary::ClauseOperand>,
+    )>,
+    left: u32,
+    right: u32,
+    carriers: Vec<TermHandle>,
+}
+
 #[derive(Default)]
 pub(super) struct DenotationTables {
     meaning_carriers: HandleKeyMap<IeeeFloatFormat, u32>,
@@ -45,6 +56,7 @@ pub(super) struct DenotationTables {
     float_integer_exact_core: HandleKeyMap<(IeeeFloatFormat, IntegerType), u32>,
     float_integer_exact: HandleKeyMap<(IeeeFloatFormat, IntegerType), u32>,
     pub(super) atoms: HandleKeyMap<Proposition, u32>,
+    pub(super) declaration_identity_predicates: HandleKeyMap<DeclarationIdentityKey, u32>,
     pub(super) carriers: HandleKeyMap<ScalarType, u32>,
     pub(super) terms: HandleKeyMap<ScalarTerm, u32>,
     pub(super) content_carriers: HandleKeyMap<ContentAlgebra, TermHandle>,
@@ -3429,11 +3441,63 @@ impl Denotation {
                     test
                 } else if let Some(identity) = self.data_identity(atomic)? {
                     identity
+                } else if let Proposition::DeclarationIdentity(identity) = atomic
+                    && let Some(term) = self.declaration_identity_with_scalars(identity)?
+                {
+                    term
                 } else {
                     self.atom(atomic)?
                 }
             }
         })
+    }
+
+    /// Denotes a `DeclarationIdentity` that carries `ClauseOperand::Scalar`
+    /// operands as an uninterpreted predicate applied to each denoted scalar
+    /// argument, so `ValueEqualityTransport` can rewrite those arguments via
+    /// kernel identity elimination (`J`) without any extra axioms.
+    fn declaration_identity_with_scalars(
+        &mut self,
+        identity: &semantic_vocabulary::ClauseIdentity,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let mut skeleton_values = Vec::with_capacity(identity.values.len());
+        let mut carriers = Vec::new();
+        let mut args = Vec::new();
+        for value in &identity.values {
+            if let semantic_vocabulary::ClauseOperand::Scalar(term) = &value.operand {
+                let refl = self.denote(&Proposition::Equal(term.clone(), term.clone()))?;
+                let Some((carrier, arg, _)) = self.identity_parts(refl) else {
+                    return Ok(None);
+                };
+                carriers.push(carrier);
+                args.push(arg);
+                skeleton_values.push((value.carrier, None));
+            } else {
+                skeleton_values.push((value.carrier, Some(value.operand.clone())));
+            }
+        }
+        if args.is_empty() {
+            return Ok(None);
+        }
+        let key = DeclarationIdentityKey {
+            values: skeleton_values,
+            left: identity.left,
+            right: identity.right,
+            carriers: carriers.clone(),
+        };
+        let pos = self.interned_keyed(
+            |s| &mut s.tables.declaration_identity_predicates,
+            key,
+            |s| {
+                let mut ty = s.type_zero;
+                for &carrier in carriers.iter().rev() {
+                    ty = s.pi(carrier, ty);
+                }
+                Ok(ty)
+            },
+        )?;
+        let head = self.constant(pos);
+        Ok(Some(self.arena.apply_arguments(head, &args)))
     }
 
     pub(super) fn conjunction_terms(&mut self, mut ms: Vec<TermHandle>) -> TermHandle {
