@@ -1,0 +1,194 @@
+/*
+Stage 00_ingest/01_token-stream-to-parsed-program:
+Per-machine frozen `BodyAst` builder (`body_ast.omg`) populating `pipeline_ir.omg`
+flat expression/statement nodes and cold `(start_byte, len)` spans from a
+machine body's `TokenStream` window without whole-program AST retention.
+*/
+
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/pipeline_ir.omg as pir;
+use representations/ingest.omg as ing;
+
+machine u64_to_u32_sat(v: u64) -> u32 terminates? {
+    match v <= 4294967295u64 { true -> v as u32, _ -> 4294967295u32 }
+}
+
+// Parse a machine body token window `[start_tok..end_tok)` into a frozen `BodyAst`.
+// Captures every identifier, literal, call-head, let-binding, transition/match/crash
+// statement node with cold `(start_byte, len)` spans so `00_ingest/02` and `01_analyze`
+// can attach dense `u32` side-tables without copying the tree.
+public machine parse_tokens_to_body_ast(
+    decl: |pir|::DeclId,
+    file: |pir|::FileId,
+    ts: @|lex|::TokenStream,
+    start_tok: u64,
+    end_tok: u64,
+    ast: @mutable |pir|::BodyAst
+) -> bool terminates? {
+    |pir|::body_ast_reset(ast, decl, file);
+    transition start_tok <= end_tok && ts.count < |lex|::MAX_TOKENS && end_tok <= ts.count + 1 && end_tok <= |lex|::MAX_TOKENS {
+        true -> build_root(ts, start_tok, end_tok, ast),
+        _ -> { ast.ok = false; false }
+    }
+
+    machine build_root(
+        ts: @|lex|::TokenStream,
+        start_tok: u64,
+        end_tok: u64,
+        ast: @mutable |pir|::BodyAst
+    ) -> bool
+    requires start_tok <= end_tok, end_tok <= |lex|::MAX_TOKENS terminates? {
+        let root_span: |pir|::ByteSpan = match start_tok < end_tok {
+            true -> |pir|::ByteSpan {
+                start_byte: u64_to_u32_sat(ts.tokens[start_tok].start),
+                len: u64_to_u32_sat(ts.tokens[start_tok].len)
+            },
+            _ -> |pir|::ByteSpan { start_byte: 0, len: 0 }
+        };
+        let root_id: |pir|::StmtId = |pir|::body_ast_push_stmt(
+            ast,
+            |pir|::AstStmtNode {
+                kind: |ing|::AST_STMT_BLOCK,
+                flags: 0,
+                a: 0,
+                b: 0,
+                extra_start: 0,
+                extra_len: 0
+            },
+            root_span
+        );
+        ast.root_stmt = root_id;
+        walk(ts, start_tok, end_tok, ast)
+    }
+
+    machine walk(
+        ts: @|lex|::TokenStream,
+        i: u64,
+        end_tok: u64,
+        ast: @mutable |pir|::BodyAst
+    ) -> bool
+    requires end_tok <= |lex|::MAX_TOKENS terminates? {
+        transition ast.ok && i < end_tok && i < |lex|::MAX_TOKENS {
+            true -> step(ts, i, end_tok, ast),
+            _ -> ast.ok
+        }
+    }
+
+    machine step(
+        ts: @|lex|::TokenStream,
+        i: u64,
+        end_tok: u64,
+        ast: @mutable |pir|::BodyAst
+    ) -> bool
+    requires i < end_tok, end_tok <= |lex|::MAX_TOKENS, i < |lex|::MAX_TOKENS terminates? {
+        let tok: |lex|::Token = ts.tokens[i];
+        let sp: |pir|::ByteSpan = |pir|::ByteSpan {
+            start_byte: u64_to_u32_sat(tok.start),
+            len: u64_to_u32_sat(tok.len)
+        };
+        let next_k: u16 = match i + 1 < end_tok && i + 1 < |lex|::MAX_TOKENS {
+            true -> ts.tokens[i + 1].kind,
+            _ -> |lex|::TOK_EOF
+        };
+        let k: u16 = tok.kind;
+        let idx32: u32 = u64_to_u32_sat(i);
+        match k == |lex|::TOK_IDENT {
+            true -> {
+                let ek: u16 = match next_k == |lex|::TOK_LPAREN {
+                    true -> |ing|::AST_EXPR_CALL,
+                    _ -> |ing|::AST_EXPR_IDENT
+                };
+                _ = |pir|::body_ast_push_expr(
+                    ast,
+                    |pir|::AstExprNode { kind: ek, flags: 0, a: idx32, b: 0, extra_start: 0, extra_len: 0 },
+                    sp
+                );
+            },
+            _ -> {}
+        };
+        match k == |lex|::TOK_INT {
+            true -> {
+                _ = |pir|::body_ast_push_expr(
+                    ast,
+                    |pir|::AstExprNode { kind: |ing|::AST_EXPR_INT, flags: 0, a: idx32, b: 0, extra_start: 0, extra_len: 0 },
+                    sp
+                );
+            },
+            _ -> {}
+        };
+        match k == |lex|::TOK_FLOAT {
+            true -> {
+                _ = |pir|::body_ast_push_expr(
+                    ast,
+                    |pir|::AstExprNode { kind: |ing|::AST_EXPR_FLOAT, flags: 0, a: idx32, b: 0, extra_start: 0, extra_len: 0 },
+                    sp
+                );
+            },
+            _ -> {}
+        };
+        match k == |lex|::TOK_STRING {
+            true -> {
+                _ = |pir|::body_ast_push_expr(
+                    ast,
+                    |pir|::AstExprNode { kind: |ing|::AST_EXPR_STRING, flags: 0, a: idx32, b: 0, extra_start: 0, extra_len: 0 },
+                    sp
+                );
+            },
+            _ -> {}
+        };
+        match k == |lex|::TOK_TRUE || k == |lex|::TOK_FALSE {
+            true -> {
+                let bv: u16 = match k == |lex|::TOK_TRUE { true -> 1, _ -> 0 };
+                let bv32: u32 = bv as u32;
+                _ = |pir|::body_ast_push_expr(
+                    ast,
+                    |pir|::AstExprNode { kind: |ing|::AST_EXPR_BOOL, flags: bv, a: idx32, b: bv32, extra_start: 0, extra_len: 0 },
+                    sp
+                );
+            },
+            _ -> {}
+        };
+        match k == |lex|::TOK_LET || k == |lex|::TOK_MUTABLE {
+            true -> {
+                let mf: u16 = match k == |lex|::TOK_MUTABLE { true -> 1, _ -> 0 };
+                _ = |pir|::body_ast_push_stmt(
+                    ast,
+                    |pir|::AstStmtNode { kind: |ing|::AST_STMT_LET, flags: mf, a: idx32, b: 0, extra_start: 0, extra_len: 0 },
+                    sp
+                );
+            },
+            _ -> {}
+        };
+        match k == |lex|::TOK_TRANSITION {
+            true -> {
+                _ = |pir|::body_ast_push_stmt(
+                    ast,
+                    |pir|::AstStmtNode { kind: |ing|::AST_STMT_TRANSITION, flags: 0, a: idx32, b: 0, extra_start: 0, extra_len: 0 },
+                    sp
+                );
+            },
+            _ -> {}
+        };
+        match k == |lex|::TOK_MATCH {
+            true -> {
+                _ = |pir|::body_ast_push_stmt(
+                    ast,
+                    |pir|::AstStmtNode { kind: |ing|::AST_STMT_MATCH, flags: 0, a: idx32, b: 0, extra_start: 0, extra_len: 0 },
+                    sp
+                );
+            },
+            _ -> {}
+        };
+        match k == |lex|::TOK_CRASH {
+            true -> {
+                _ = |pir|::body_ast_push_stmt(
+                    ast,
+                    |pir|::AstStmtNode { kind: |ing|::AST_STMT_CRASH, flags: 0, a: idx32, b: 0, extra_start: 0, extra_len: 0 },
+                    sp
+                );
+            },
+            _ -> {}
+        };
+        walk(ts, i + 1, end_tok, ast)
+    }
+}

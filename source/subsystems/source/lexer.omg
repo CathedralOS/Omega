@@ -934,7 +934,7 @@ public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool
 }
 
 // Length + first-byte bucketed keyword classification (fast O(1) rejection for non-keywords).
-machine classify_keyword(src: @[u8], start: u64, len: u64) -> u16
+public machine classify_keyword(src: @[u8], start: u64, len: u64) -> u16
 requires len >= 2, len <= 10, start < 1000000000, start + 2 <= src.length, start + len <= src.length terminates? {
     let b0: u8 = src[start];
     let b1: u8 = src[start + 1];

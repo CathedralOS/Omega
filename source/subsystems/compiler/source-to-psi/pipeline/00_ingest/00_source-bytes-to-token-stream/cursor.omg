@@ -1,0 +1,362 @@
+/*
+Stage 00_ingest/00_source-bytes-to-token-stream:
+Pull-stream lexer over raw source bytes (`TokenCursor` + 1-token inline
+lookahead, zero whole-program token buffer). Reuses `|lex|::classify_keyword`
+so token kinds agree 1:1 with `|lex|::lex_slice`.
+*/
+
+use {omega_source}/lexer.omg as lex;
+use representations/ingest.omg as ing;
+
+public machine cursor_init_range(start: u64, end: u64) -> |ing|::TokenCursor terminates? {
+    |ing|::TokenCursor {
+        pos: start,
+        end: end,
+        tokens_yielded: 0,
+        err: false,
+        err_pos: 0,
+        has_peek: false,
+        peek_kind: |lex|::TOK_EOF,
+        peek_start: start,
+        peek_len: 0,
+        peek_next_pos: start
+    }
+}
+
+public machine cursor_init(src: @[u8]) -> |ing|::TokenCursor terminates? {
+    cursor_init_range(0, src.length)
+}
+
+machine is_ident_start(b: u8) -> bool terminates? {
+    (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || b == 95
+}
+
+machine is_digit(b: u8) -> bool terminates? {
+    b >= 48 && b <= 57
+}
+
+machine is_ident_cont(b: u8) -> bool terminates? {
+    is_ident_start(b) || is_digit(b)
+}
+
+machine is_ws(b: u8) -> bool terminates? {
+    b == 32 || b == 9 || b == 10 || b == 13
+}
+
+data RawStep [copy] {
+    ok: bool;
+    tok: |lex|::Token;
+    next_pos: u64;
+}
+
+machine fail_step(pos: u64) -> RawStep terminates? {
+    RawStep {
+        ok: false,
+        tok: |lex|::Token { kind: |lex|::TOK_EOF, start: pos, len: 0 },
+        next_pos: pos
+    }
+}
+
+machine ok_step(kind: u16, start: u64, end_p: u64) -> RawStep
+requires end_p >= start terminates? {
+    RawStep {
+        ok: true,
+        tok: |lex|::Token { kind: kind, start: start, len: end_p - start },
+        next_pos: end_p
+    }
+}
+
+machine scan_one_raw(src: @[u8], pos: u64, end: u64) -> RawStep
+requires end <= src.length terminates? {
+    skip_trivia(src, pos, end)
+
+    machine skip_trivia(src: @[u8], i: u64, end: u64) -> RawStep
+    requires end <= src.length terminates? {
+        transition i < end {
+            true -> check_trivia(src, i, end),
+            _ -> RawStep { ok: true, tok: |lex|::Token { kind: |lex|::TOK_EOF, start: end, len: 0 }, next_pos: end }
+        }
+    }
+
+    machine check_trivia(src: @[u8], i: u64, end: u64) -> RawStep
+    requires i < end, end <= src.length terminates? {
+        let b: u8 = src[i];
+        let has2: bool = i + 1 < end;
+        transition {
+            is_ws(b) -> skip_trivia(src, i + 1, end),
+            b == 47 && has2 && src[i + 1] == 47 -> skip_line_cmt(src, i + 2, end),
+            b == 47 && has2 && src[i + 1] == 42 -> skip_blk_cmt(src, i, i + 2, end, 1),
+            _ -> dispatch_tok(src, i, end, b)
+        }
+    }
+
+    machine skip_line_cmt(src: @[u8], i: u64, end: u64) -> RawStep
+    requires end <= src.length terminates? {
+        transition i < end {
+            true -> step_lc(src, i, end),
+            _ -> RawStep { ok: true, tok: |lex|::Token { kind: |lex|::TOK_EOF, start: end, len: 0 }, next_pos: end }
+        }
+    }
+
+    machine step_lc(src: @[u8], i: u64, end: u64) -> RawStep
+    requires i < end, end <= src.length terminates? {
+        transition src[i] == 10 {
+            true -> skip_trivia(src, i + 1, end),
+            _ -> skip_line_cmt(src, i + 1, end)
+        }
+    }
+
+    machine skip_blk_cmt(src: @[u8], start_pos: u64, i: u64, end: u64, depth: u64) -> RawStep
+    requires end <= src.length terminates? {
+        transition {
+            depth == 0 -> skip_trivia(src, i, end),
+            i < end && i + 1 < end -> step_bc(src, start_pos, i, end, depth),
+            _ -> fail_step(start_pos)
+        }
+    }
+
+    machine step_bc(src: @[u8], start_pos: u64, i: u64, end: u64, depth: u64) -> RawStep
+    requires i < end, i + 1 < end, end <= src.length, depth > 0 terminates? {
+        let a: u8 = src[i];
+        let b: u8 = src[i + 1];
+        transition {
+            a == 47 && b == 42 && depth < 1000 -> skip_blk_cmt(src, start_pos, i + 2, end, depth + 1),
+            a == 42 && b == 47 -> skip_blk_cmt(src, start_pos, i + 2, end, depth - 1),
+            _ -> skip_blk_cmt(src, start_pos, i + 1, end, depth)
+        }
+    }
+
+    machine dispatch_tok(src: @[u8], i: u64, end: u64, b: u8) -> RawStep
+    requires i < end, end <= src.length terminates? {
+        transition {
+            is_ident_start(b) -> scan_ident(src, i, i + 1, end),
+            is_digit(b) -> scan_num(src, i, i + 1, end, false),
+            b == 34 -> scan_str(src, i, i + 1, end),
+            b == 39 -> scan_tick(src, i, i + 1, end),
+            _ -> scan_punct(src, i, end, b)
+        }
+    }
+
+    machine scan_ident(src: @[u8], start: u64, i: u64, end: u64) -> RawStep
+    requires start < end, i > start, i <= end, end <= src.length terminates? {
+        transition i < end && is_ident_cont(src[i]) {
+            true -> scan_ident(src, start, i + 1, end),
+            _ -> finish_ident(src, start, i)
+        }
+    }
+
+    machine finish_ident(src: @[u8], start: u64, end_p: u64) -> RawStep
+    requires end_p > start, end_p <= src.length terminates? {
+        let len: u64 = end_p - start;
+        let k: u16 = match len >= 2 && len <= 10 && start < 1000000000 && start + 2 <= src.length {
+            true -> |lex|::classify_keyword(src, start, len),
+            _ -> |lex|::TOK_IDENT
+        };
+        ok_step(k, start, end_p)
+    }
+
+    machine scan_num(src: @[u8], start: u64, i: u64, end: u64, is_flt: bool) -> RawStep
+    requires start < end, i >= start, i <= end, end <= src.length terminates? {
+        transition i < end {
+            true -> step_num(src, start, i, end, is_flt),
+            _ -> finish_num(start, i, is_flt)
+        }
+    }
+
+    machine step_num(src: @[u8], start: u64, i: u64, end: u64, is_flt: bool) -> RawStep
+    requires start < end, i >= start, i < end, end <= src.length terminates? {
+        let b: u8 = src[i];
+        let dot_flt: bool = !is_flt && b == 46 && i + 1 < end && is_digit(src[i + 1]);
+        transition {
+            is_ident_cont(b) -> scan_num(src, start, i + 1, end, is_flt),
+            dot_flt -> scan_num(src, start, i + 2, end, true),
+            _ -> finish_num(start, i, is_flt)
+        }
+    }
+
+    machine finish_num(start: u64, end_p: u64, is_flt: bool) -> RawStep
+    requires end_p >= start terminates? {
+        let k: u16 = match is_flt { true -> |lex|::TOK_FLOAT, _ -> |lex|::TOK_INT };
+        ok_step(k, start, end_p)
+    }
+
+    machine scan_str(src: @[u8], start: u64, i: u64, end: u64) -> RawStep
+    requires start < end, i > start, i <= end, end <= src.length terminates? {
+        transition i < end {
+            true -> step_str(src, start, i, end),
+            _ -> fail_step(start)
+        }
+    }
+
+    machine step_str(src: @[u8], start: u64, i: u64, end: u64) -> RawStep
+    requires start < end, i > start, i < end, end <= src.length terminates? {
+        let b: u8 = src[i];
+        transition {
+            b == 34 -> ok_step(|lex|::TOK_STRING, start, i + 1),
+            b == 92 && i + 1 < end -> scan_str(src, start, i + 2, end),
+            b == 10 -> fail_step(start),
+            _ -> scan_str(src, start, i + 1, end)
+        }
+    }
+
+    machine scan_tick(src: @[u8], start: u64, i: u64, end: u64) -> RawStep
+    requires start < end, i > start, i <= end, end <= src.length terminates? {
+        transition i < end && is_ident_start(src[i]) {
+            true -> scan_tick_rest(src, start, i + 1, end),
+            _ -> fail_step(start)
+        }
+    }
+
+    machine scan_tick_rest(src: @[u8], start: u64, i: u64, end: u64) -> RawStep
+    requires start < end, i > start, i <= end, end <= src.length terminates? {
+        transition i < end && is_ident_cont(src[i]) {
+            true -> scan_tick_rest(src, start, i + 1, end),
+            _ -> ok_step(|lex|::TOK_TICK_IDENT, start, i)
+        }
+    }
+
+    machine scan_punct(src: @[u8], i: u64, end: u64, b: u8) -> RawStep
+    requires i < end, end <= src.length terminates? {
+        let has2: bool = i + 1 < end;
+        let has3: bool = has2 && i + 2 < end;
+        let b1: u8 = match has2 { true -> src[i + 1], _ -> 0 };
+        let b2: u8 = match has3 { true -> src[i + 2], _ -> 0 };
+        transition {
+            b == 123 -> ok_step(|lex|::TOK_LBRACE, i, i + 1),
+            b == 125 -> ok_step(|lex|::TOK_RBRACE, i, i + 1),
+            b == 40  -> ok_step(|lex|::TOK_LPAREN, i, i + 1),
+            b == 41  -> ok_step(|lex|::TOK_RPAREN, i, i + 1),
+            b == 91  -> ok_step(|lex|::TOK_LBRACKET, i, i + 1),
+            b == 93  -> ok_step(|lex|::TOK_RBRACKET, i, i + 1),
+            b == 59  -> ok_step(|lex|::TOK_SEMI, i, i + 1),
+            b == 44  -> ok_step(|lex|::TOK_COMMA, i, i + 1),
+            b == 64  -> ok_step(|lex|::TOK_AT, i, i + 1),
+            b == 126 -> ok_step(|lex|::TOK_TILDE, i, i + 1),
+            b == 94  -> ok_step(|lex|::TOK_CARET, i, i + 1),
+            b == 36  -> ok_step(|lex|::TOK_DOLLAR, i, i + 1),
+            b == 35  -> ok_step(|lex|::TOK_HASH, i, i + 1),
+            b == 63  -> ok_step(|lex|::TOK_QUESTION, i, i + 1),
+            has2 && b == 58 && b1 == 58 -> ok_step(|lex|::TOK_COLON2, i, i + 2),
+            b == 58 -> ok_step(|lex|::TOK_COLON, i, i + 1),
+            has2 && b == 45 && b1 == 62 -> ok_step(|lex|::TOK_ARROW, i, i + 2),
+            has2 && b == 45 && b1 == 37 -> ok_step(|lex|::TOK_MINUS_PCT, i, i + 2),
+            has2 && b == 45 && b1 == 124 -> ok_step(|lex|::TOK_MINUS_PIPE, i, i + 2),
+            has2 && b == 45 && b1 == 33 -> ok_step(|lex|::TOK_MINUS_BANG, i, i + 2),
+            b == 45 -> ok_step(|lex|::TOK_MINUS, i, i + 1),
+            has2 && b == 43 && b1 == 37 -> ok_step(|lex|::TOK_PLUS_PCT, i, i + 2),
+            has2 && b == 43 && b1 == 124 -> ok_step(|lex|::TOK_PLUS_PIPE, i, i + 2),
+            has2 && b == 43 && b1 == 33 -> ok_step(|lex|::TOK_PLUS_BANG, i, i + 2),
+            b == 43 -> ok_step(|lex|::TOK_PLUS, i, i + 1),
+            has2 && b == 42 && b1 == 37 -> ok_step(|lex|::TOK_STAR_PCT, i, i + 2),
+            has2 && b == 42 && b1 == 124 -> ok_step(|lex|::TOK_STAR_PIPE, i, i + 2),
+            has2 && b == 42 && b1 == 33 -> ok_step(|lex|::TOK_STAR_BANG, i, i + 2),
+            b == 42 -> ok_step(|lex|::TOK_STAR, i, i + 1),
+            has2 && b == 47 && b1 == 37 -> ok_step(|lex|::TOK_SLASH_PCT, i, i + 2),
+            has2 && b == 47 && b1 == 124 -> ok_step(|lex|::TOK_SLASH_PIPE, i, i + 2),
+            has2 && b == 47 && b1 == 33 -> ok_step(|lex|::TOK_SLASH_BANG, i, i + 2),
+            b == 47 -> ok_step(|lex|::TOK_SLASH, i, i + 1),
+            has2 && b == 37 && b1 == 37 -> ok_step(|lex|::TOK_PCT_PCT, i, i + 2),
+            has2 && b == 37 && b1 == 124 -> ok_step(|lex|::TOK_PCT_PIPE, i, i + 2),
+            has2 && b == 37 && b1 == 33 -> ok_step(|lex|::TOK_PCT_BANG, i, i + 2),
+            b == 37 -> ok_step(|lex|::TOK_PERCENT, i, i + 1),
+            has2 && b == 61 && b1 == 61 -> ok_step(|lex|::TOK_EQ2, i, i + 2),
+            b == 61 -> ok_step(|lex|::TOK_EQ, i, i + 1),
+            has2 && b == 33 && b1 == 61 -> ok_step(|lex|::TOK_NEQ, i, i + 2),
+            b == 33 -> ok_step(|lex|::TOK_BANG, i, i + 1),
+            has3 && b == 60 && b1 == 60 && b2 == 37 -> ok_step(|lex|::TOK_SHL_PCT, i, i + 3),
+            has3 && b == 60 && b1 == 60 && b2 == 124 -> ok_step(|lex|::TOK_SHL_PIPE, i, i + 3),
+            has3 && b == 60 && b1 == 60 && b2 == 33 -> ok_step(|lex|::TOK_SHL_BANG, i, i + 3),
+            has2 && b == 60 && b1 == 60 -> ok_step(|lex|::TOK_SHL, i, i + 2),
+            has2 && b == 60 && b1 == 61 -> ok_step(|lex|::TOK_LE, i, i + 2),
+            b == 60 -> ok_step(|lex|::TOK_LT, i, i + 1),
+            has3 && b == 62 && b1 == 62 && b2 == 37 -> ok_step(|lex|::TOK_SHR_PCT, i, i + 3),
+            has3 && b == 62 && b1 == 62 && b2 == 124 -> ok_step(|lex|::TOK_SHR_PIPE, i, i + 3),
+            has3 && b == 62 && b1 == 62 && b2 == 33 -> ok_step(|lex|::TOK_SHR_BANG, i, i + 3),
+            has2 && b == 62 && b1 == 62 -> ok_step(|lex|::TOK_SHR, i, i + 2),
+            has2 && b == 62 && b1 == 61 -> ok_step(|lex|::TOK_GE, i, i + 2),
+            b == 62 -> ok_step(|lex|::TOK_GT, i, i + 1),
+            has2 && b == 38 && b1 == 38 -> ok_step(|lex|::TOK_AMP2, i, i + 2),
+            b == 38 -> ok_step(|lex|::TOK_AMP, i, i + 1),
+            has2 && b == 124 && b1 == 124 -> ok_step(|lex|::TOK_PIPE2, i, i + 2),
+            b == 124 -> ok_step(|lex|::TOK_PIPE, i, i + 1),
+            has3 && b == 46 && b1 == 46 && b2 == 61 -> ok_step(|lex|::TOK_DOT2EQ, i, i + 3),
+            has2 && b == 46 && b1 == 46 -> ok_step(|lex|::TOK_DOT2, i, i + 2),
+            b == 46 -> ok_step(|lex|::TOK_DOT, i, i + 1),
+            _ -> fail_step(i)
+        }
+    }
+}
+
+public machine cursor_peek(src: @[u8], cur: @mutable |ing|::TokenCursor) -> |lex|::Token terminates? {
+    transition cur.has_peek {
+        true -> |lex|::Token { kind: cur.peek_kind, start: cur.peek_start, len: cur.peek_len },
+        _ -> fill_peek(src, cur)
+    }
+    machine fill_peek(src: @[u8], cur: @mutable |ing|::TokenCursor) -> |lex|::Token terminates? {
+        let p: u64 = cur.pos;
+        let e: u64 = cur.end;
+        transition cur.err || e > src.length {
+            true -> |lex|::Token { kind: |lex|::TOK_EOF, start: p, len: 0 },
+            _ -> do_scan(src, cur, p, e)
+        }
+    }
+    machine do_scan(src: @[u8], cur: @mutable |ing|::TokenCursor, p: u64, e: u64) -> |lex|::Token
+    requires e <= src.length terminates? {
+        let st: RawStep = scan_one_raw(src, p, e);
+        match st.ok {
+            true -> {
+                cur.has_peek = true;
+                cur.peek_kind = st.tok.kind;
+                cur.peek_start = st.tok.start;
+                cur.peek_len = st.tok.len;
+                cur.peek_next_pos = st.next_pos;
+                st.tok
+            },
+            _ -> {
+                cur.err = true;
+                cur.err_pos = st.next_pos;
+                |lex|::Token { kind: |lex|::TOK_EOF, start: st.next_pos, len: 0 }
+            }
+        }
+    }
+}
+
+public machine cursor_next(src: @[u8], cur: @mutable |ing|::TokenCursor) -> |lex|::Token terminates? {
+    let tok: |lex|::Token = cursor_peek(src, cur);
+    match !cur.err && cur.has_peek {
+        true -> {
+            cur.pos = cur.peek_next_pos;
+            cur.has_peek = false;
+            match tok.kind != |lex|::TOK_EOF && cur.tokens_yielded < 4294967295u32 {
+                true -> { cur.tokens_yielded = cur.tokens_yielded + 1; },
+                _ -> {}
+            };
+        },
+        _ -> {}
+    };
+    tok
+}
+
+// Pull-count every token in `src[start..end]` with zero token-array buffering.
+public machine cursor_drain_count(src: @[u8], start: u64, end: u64) -> |ing|::TokenCursor terminates? {
+    mutable cur: |ing|::TokenCursor = cursor_init_range(start, end);
+    walk(src, @mutable cur)
+    machine walk(src: @[u8], cur: @mutable |ing|::TokenCursor) -> |ing|::TokenCursor terminates? {
+        let tok: |lex|::Token = cursor_next(src, cur);
+        transition !cur.err && tok.kind != |lex|::TOK_EOF {
+            true -> walk(src, cur),
+            _ -> |ing|::TokenCursor {
+                pos: cur.pos,
+                end: cur.end,
+                tokens_yielded: cur.tokens_yielded,
+                err: cur.err,
+                err_pos: cur.err_pos,
+                has_peek: cur.has_peek,
+                peek_kind: cur.peek_kind,
+                peek_start: cur.peek_start,
+                peek_len: cur.peek_len,
+                peek_next_pos: cur.peek_next_pos
+            }
+        }
+    }
+}

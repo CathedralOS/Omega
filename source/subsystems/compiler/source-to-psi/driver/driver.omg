@@ -3,7 +3,10 @@
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
-use index.omg as index;
+use representations/ingest.omg as ing;
+use pipeline/00_ingest/00_source-bytes-to-token-stream/cursor.omg as cur00;
+use pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
+use pipeline/00_ingest/02_parsed-program-to-resolved-program/resolve.omg as res02;
 use mono.omg as mono;
 use lower.omg as lower;
 use pipeline/03_check/00_lowered-psi-to-checked-psi/check.omg as chk;
@@ -12,6 +15,39 @@ use {compiler_foundation}/pipeline_ir.omg as pir;
 use pipeline/03_check/00_lowered-psi-to-checked-psi/private_progress.omg as progress;
 use pipeline/03_check/01_checked-psi-to-checked-psi/psi_opt.omg as popt;
 use pipeline/03_check/02_checked-psi-to-published-psi/publish.omg as pub_psi;
+
+public machine count_source_tokens(src: @[u8]) -> u32 terminates? {
+    |cur00|::cursor_drain_count(src, 0, src.length).tokens_yielded
+}
+
+public machine ingest_source_with_stats(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    stats: @mutable |pir|::PipelineStats
+) -> |ing|::ResolvedProgramSummary terminates? {
+    stats.source_bytes = |pir|::sat_add_u64(stats.source_bytes, src.length);
+    let scanned: bool = |index|::scan_file(src, ts, prog);
+    let res: |ing|::ResolvedProgramSummary = match scanned {
+        true -> |res02|::resolve_parsed_program(prog),
+        _ -> |ing|::ResolvedProgramSummary {
+            ok: false,
+            err_code: |ing|::INGEST_ERR_PARSE,
+            file_count: 0,
+            decl_count: 0,
+            resolved_expr_syms: 0,
+            unresolved_expr_syms: 0
+        }
+    };
+    match res.ok {
+        true -> {
+            stats.files_count = res.file_count;
+            stats.decls_count = res.decl_count;
+        },
+        _ -> {}
+    };
+    res
+}
 
 public machine check_source(
     src: @[u8],
@@ -32,17 +68,9 @@ public machine check_source_with_stats(
     disable_opt: bool,
     stats: @mutable |pir|::PipelineStats
 ) -> bool terminates? {
-    stats.source_bytes = |pir|::sat_add_u64(stats.source_bytes, src.length);
     stats.opt_bypassed = disable_opt;
-    let scanned: bool = |index|::scan_file(src, ts, prog);
-    match scanned {
-        true -> {
-            stats.files_count = match prog.file_count <= 4294967295u64 { true -> prog.file_count as u32, _ -> 4294967295u32 };
-            stats.decls_count = match prog.decl_count <= 4294967295u64 { true -> prog.decl_count as u32, _ -> 4294967295u32 };
-        },
-        _ -> {}
-    };
-    scanned && check_program_with_stats(src, false, ts, prog, ir, cs, disable_opt, stats)
+    let res: |ing|::ResolvedProgramSummary = ingest_source_with_stats(src, ts, prog, stats);
+    res.ok && check_program_with_stats(src, false, ts, prog, ir, cs, disable_opt, stats)
 }
 
 public machine check_loaded_program(
