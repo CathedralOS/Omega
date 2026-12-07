@@ -2366,6 +2366,75 @@ machine test_check_math_app_forwarding_mutations(ts: @mutable |lex|::TokenStream
     ok_p4 && ok_n5 && ok_n6 && ok_n7 && ok_n8
 }
 
+machine test_check_byte_obs_clauses_views(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+    // Positive 1: guarded valid_utf8(v) discharges call on local alias copy and vice versa.
+    let p_alias: [u8; 234] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(v: @[u8]) { let a: @[u8] = v; transition |bytes|::valid_utf8(v) { true -> c(a), false -> {} } }";
+    let ok_p1: bool = compile_and_check_mono(@p_alias[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let p_alias_rev: [u8; 234] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(v: @[u8]) { let a: @[u8] = v; transition |bytes|::valid_utf8(a) { true -> c(v), false -> {} } }";
+    let ok_p2: bool = compile_and_check_mono(@p_alias_rev[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    // Positive 2: ascii_only implies valid_utf8 directly and across nested subslices; no_nul survives subslicing.
+    let p_ascii_utf8: [u8; 190] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(v: @[u8]) requires |bytes|::ascii_only(v) { c(v); }";
+    let ok_p3: bool = compile_and_check_mono(@p_ascii_utf8[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let p_sub_ascii_utf8: [u8; 261] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(v: @[u8]) requires |bytes|::ascii_only(v) && v.length >= 4 { let s1: @[u8] = @v[1..4]; let s2: @[u8] = @s1[0..2]; c(s2); }";
+    let ok_p4: bool = compile_and_check_mono(@p_sub_ascii_utf8[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let p_sub_nonul: [u8; 224] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::no_nul(v) {} machine f(v: @[u8]) requires |bytes|::no_nul(v) && v.length >= 2 { let s: @[u8] = @v[0..1]; c(s); }";
+    let ok_p5: bool = compile_and_check_mono(@p_sub_nonul[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    // Positive 3: valid UTF-8 literal discharges domain predicate.
+    let p_lit_utf8: [u8; 199] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; domain [u8]::Utf8 requires |bytes|::valid_utf8(@self[..]); machine c(t: @[u8] in Utf8) {} machine f() { c(\"quit\" as +Utf8); }";
+    let ok_p6: bool = compile_and_check_mono(@p_lit_utf8[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    // Negatives: unguarded view, valid_utf8 -/-> ascii_only, non-hereditary subslices, invalid UTF-8 literal.
+    let n_unguarded: [u8; 158] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(v: @[u8]) { c(v); }";
+    let ok_n1: bool = !compile_and_check_mono(@n_unguarded[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    let n_utf8_ascii: [u8; 190] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::ascii_only(v) {} machine f(v: @[u8]) requires |bytes|::valid_utf8(v) { c(v); }";
+    let ok_n2: bool = !compile_and_check_mono(@n_utf8_ascii[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    let n_sub_utf8: [u8; 232] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(v: @[u8]) requires |bytes|::valid_utf8(v) && v.length >= 2 { let s: @[u8] = @v[0..1]; c(s); }";
+    let ok_n3: bool = !compile_and_check_mono(@n_sub_utf8[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    let n_sub_nonempty: [u8; 230] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::non_empty(v) {} machine f(v: @[u8]) requires |bytes|::non_empty(v) && v.length >= 2 { let s: @[u8] = @v[0..1]; c(s); }";
+    let ok_n4: bool = !compile_and_check_mono(@n_sub_nonempty[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    let n_lit_bad_utf8: [u8; 199] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; domain [u8]::Utf8 requires |bytes|::valid_utf8(@self[..]); machine c(t: @[u8] in Utf8) {} machine f() { c(\"\\xFF\" as +Utf8); }";
+    let ok_n5: bool = !compile_and_check_mono(@n_lit_bad_utf8[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DOMAIN_PREDICATE;
+
+    ok_p1 && ok_p2 && ok_p3 && ok_p4 && ok_p5 && ok_p6 && ok_n1 && ok_n2 && ok_n3 && ok_n4 && ok_n5
+}
+
+machine test_check_byte_obs_clauses_mutations(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+    // Positive 1: saved ascii_only verdict on @mutable [u8] survives a disjoint array write.
+    let p_saved_disjoint: [u8; 376] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; machine c(v: @[u8]) -> u8 requires |bytes|::ascii_only(v) && v.length >= 1 { v[0] } machine f() -> u8 { mutable b: [u8; 1] = [65u8]; mutable o: [u8; 1] = [65u8]; let v: @mutable [u8] = @mutable b[0..1]; let ok: bool = |bytes|::ascii_only(v); o[0] = 255u8; transition ok { true -> c(v), false -> 0u8 } }";
+    let ok_p1: bool = compile_and_check_mono(@p_saved_disjoint[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    // Positive 2: subslice of qualified @mutable [u8; 4] in Ascii retains Ascii before mutation.
+    let p_mut_sub_ascii: [u8; 344] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; domain [u8; 4]::Ascii requires |bytes|::ascii_only(@self[..]); domain [u8]::Ascii requires |bytes|::ascii_only(@self[..]); machine c(s: @[u8] in Ascii) {} machine f(b: @mutable [u8; 4] in Ascii) ensures b in Ascii { let p: @[u8] = @(b as -Ascii)[0..2]; c(p as +Ascii); }";
+    let ok_p2: bool = compile_and_check_mono(@p_mut_sub_ascii[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    // Negative 1: overlapping write through view retires saved ascii_only verdict.
+    let n_saved_write: [u8; 347] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; machine c(v: @[u8]) -> u8 requires |bytes|::ascii_only(v) && v.length >= 1 { v[0] } machine f() -> u8 { mutable b: [u8; 1] = [65u8]; let v: @mutable [u8] = @mutable b[0..1]; let ok: bool = |bytes|::ascii_only(v); v[0] = 255u8; transition ok { true -> c(v), false -> 0u8 } }";
+    let ok_n1: bool = !compile_and_check_mono(@n_saved_write[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    // Negative 2: mutable call on view retires saved ascii_only verdict.
+    let n_saved_call: [u8; 408] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; machine w(v: @mutable [u8]) requires v.length >= 1 { v[0] = 255u8; } machine c(v: @[u8]) -> u8 requires |bytes|::ascii_only(v) && v.length >= 1 { v[0] } machine f() -> u8 { mutable b: [u8; 1] = [65u8]; let v: @mutable [u8] = @mutable b[0..1]; let ok: bool = |bytes|::ascii_only(v); w(v); transition ok { true -> c(v), false -> 0u8 } }";
+    let ok_n2: bool = !compile_and_check_mono(@n_saved_call[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    // Negative 3: reassigning mutable slice alias drops premise from prior view.
+    let n_alias_reassign: [u8; 229] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(a: @[u8], b: @[u8]) requires |bytes|::valid_utf8(a) { mutable x: @[u8] = a; x = b; c(x); }";
+    let ok_n3: bool = !compile_and_check_mono(@n_alias_reassign[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    // Negative 4: non-ASCII byte write into qualified @mutable [u8; 4] in Ascii invalidates subslice Ascii.
+    let n_mut_bad_write: [u8; 351] = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes; domain [u8; 4]::Ascii requires |bytes|::ascii_only(@self[..]); domain [u8]::Ascii requires |bytes|::ascii_only(@self[..]); machine c(s: @[u8] in Ascii) {} machine f(b: @mutable [u8; 4] in Ascii) { (b as -Ascii)[0] = 255u8; let p: @[u8] = @(b as -Ascii)[0..2]; c(p as +Ascii); }";
+    let ok_n4: bool = !compile_and_check_mono(@n_mut_bad_write[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DOMAIN_PREDICATE;
+
+    ok_p1 && ok_p2 && ok_n1 && ok_n2 && ok_n3 && ok_n4
+}
+
 public machine run_shard_0_diag(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
     transition {
         !|chk|::lifecycle_example() -> 1,
@@ -2378,6 +2447,8 @@ public machine run_shard_0_diag(ts: @mutable |lex|::TokenStream, prog: @mutable 
         !test_check_write_only_standing_invariants(ts, prog, mono, ir, cs) -> 105,
         !test_check_math_app_forwarding_core(ts, prog, mono, ir, cs) -> 106,
         !test_check_math_app_forwarding_mutations(ts, prog, mono, ir, cs) -> 107,
+        !test_check_byte_obs_clauses_views(ts, prog, mono, ir, cs) -> 108,
+        !test_check_byte_obs_clauses_mutations(ts, prog, mono, ir, cs) -> 109,
         !test_check_pos_const_add(ts, prog, mono, ir, cs) -> 2,
         !test_check_pos_mutable_flow(ts, prog, mono, ir, cs) -> 3,
         !test_check_neg_overflow_and_underflow(ts, prog, mono, ir, cs) -> 4,

@@ -323,6 +323,7 @@ public data CfgStates {
     place_key: [u16; 2048];         // slot * 128 + p (versioned scalar/field value identity key)
     place_agg_key: [u16; 2048];     // slot * 128 + pid (versioned whole-aggregate value identity key)
     math_app_active: [u32; 16];     // slot -> active bitmask of assumed math-app entries
+    bobs_active: [u32; 16];         // slot -> active bitmask of proved byte-observation entries
 }
 
 public data CheckState {
@@ -440,6 +441,21 @@ public data CheckState {
     math_app_args_key: [u16; 256]; // e * 8 + k -> canonical val_key of arg k
     math_app_args_val: [u16; 256]; // e * 8 + k -> ValId of arg k (for exact singleton constant matching)
     tb_save_math_app: u32;         // Saved math_app_active across commit_branch / restore_branch_undo
+    // Versioned byte-observation fact table (view key + backing version + hereditary subslice parents):
+    bobs_active: u32;              // Active bitmask of proved byte-observation entries (bits 0..31)
+    bobs_count: u8;                // Append-only count of recorded byte-observation entries (0..=32)
+    bobs_key: [u16; 32];           // Canonical val_key of observed byte view
+    bobs_bit: [u8; 32];            // Predicate bit: 1(no_nul) | 2(valid_utf8) | 4(ascii_only) | 8(non_empty)
+    bobs_val: [u8; 32];            // Proved Boolean value (0 or 1)
+    bobs_root: [u8; 32];           // Mutable backing PlaceId (0 = immutable, 1..127 = tracked root, 255 = unknown)
+    bobs_rver: [u16; 32];          // Snapshot of place_agg_key[root] at observation time
+    tb_save_bobs: u32;             // Saved bobs_active across commit_branch / restore_branch_undo
+    val_bobs_key: [u16; 1024];     // Observed view val_key for OP_BYTE_OBS result ValId
+    val_bobs_root: [u8; 1024];     // Observed backing root for OP_BYTE_OBS result ValId
+    val_bobs_rver: [u16; 1024];    // Snapshot of place_agg_key[root] for OP_BYTE_OBS result ValId
+    sub_link_count: u8;            // Append-only count of immutable subslice parent links (0..=32)
+    sub_child_key: [u16; 32];      // Subslice result val_key
+    sub_parent_key: [u16; 32];     // Parent immutable slice val_key
 
     // M12 Build unsafe permissions and Extent split/merge results (not in CfgStates):
     admitted_unsafe_mask: u64;
