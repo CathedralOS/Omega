@@ -2002,6 +2002,8 @@ pub(super) fn owned_analysis(types: &[StructuralTypeDeclaration]) -> Analysis<'_
         dispositions: vec![Some(true); types.len()],
         placed_transfers: false,
         resolving_formations: Vec::new(),
+        borrowed_roots: Vec::new(),
+        lent_window_roots: Vec::new(),
         borrowed_headers: Vec::new(),
         roots: vec![Some(Root {
             structural_type: StructuralTypeId::new(1).unwrap(),
@@ -2021,6 +2023,7 @@ pub(super) fn owned_analysis(types: &[StructuralTypeDeclaration]) -> Analysis<'_
         references: None,
         body: None,
         residences: Vec::new(),
+        residence_places: Vec::new(),
         position: None,
         successor: None,
         reference_candidates: None,

@@ -730,6 +730,18 @@ pub(super) fn walk(
     } else {
         compute_must_execute_completion_effect(machine, first)?
     };
+    let mut borrowed_roots = Vec::new();
+    let mut lent_window_roots = Vec::new();
+    for (raw, root) in roots.iter().enumerate() {
+        if let Some(root) = root
+            && !root.owned
+        {
+            borrowed_roots.push(raw);
+            if root.parameter && (root.affine || placed_transfers) {
+                lent_window_roots.push(raw);
+            }
+        }
+    }
     let mut analysis = Analysis {
         placed_transfers,
         resolving_formations: Vec::new(),
@@ -738,6 +750,8 @@ pub(super) fn walk(
         types,
         dispositions,
         roots,
+        borrowed_roots,
+        lent_window_roots,
         borrowed_headers,
         unavailable: Vec::new(),
         unavailable_roots: Vec::new(),
@@ -746,6 +760,7 @@ pub(super) fn walk(
         references,
         body: Some(machine),
         residences: Vec::new(),
+        residence_places: Vec::new(),
         position: None,
         successor: None,
         reference_candidates,
