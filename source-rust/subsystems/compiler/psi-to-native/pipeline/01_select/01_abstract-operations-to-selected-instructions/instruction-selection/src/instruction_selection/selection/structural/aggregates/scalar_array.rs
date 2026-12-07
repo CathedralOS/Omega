@@ -1,5 +1,292 @@
 use super::super::{Builder, LegalizedScalarInstruction, local_storage};
+use super::place_aliasing::PlaceAliasingFacts;
 use crate::instruction_selection::SelectedInstructionError;
+use legalized_operations::{LegalizedScalarFunction, LegalizedScalarInstructionKind as Kind};
+use semantic_vocabulary::{
+    ClosedIntegerType, ClosedScalarType, IntegerSign, IntegerValue, OperationId, PlaceId, ValueId,
+};
+use target_vocabulary::NativeFunctionPublication;
+use terminal_psi::{StructuralAccess, StructuralMultiplicity, StructuralTypeShape};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ByteSliceArrayAlias {
+    pub(crate) operation: OperationId,
+    pub(crate) sequence: PlaceId,
+    pub(crate) base_offset: u32,
+}
+
+#[derive(Default)]
+pub(crate) struct ByteSliceArrayAliasPlan {
+    aliases: Vec<ByteSliceArrayAlias>,
+    elidable_reads: Vec<OperationId>,
+}
+
+impl ByteSliceArrayAliasPlan {
+    /// Identify immutable `[u8; N]` scalar arrays built from consecutive
+    /// constant-offset `ByteSequenceRead` operations on an immutable shared
+    /// byte sequence (`@[u8]` parameter or subslice thereof) in the same block.
+    /// Such arrays can alias the sequence's backing memory directly instead of
+    /// copying `N` bytes onto a fresh stack slot.
+    pub(crate) fn analyze(
+        function: &LegalizedScalarFunction,
+        place_aliasing: &PlaceAliasingFacts,
+        publication: Option<&NativeFunctionPublication>,
+    ) -> Self {
+        let has_u8_array = function.blocks.iter().any(|block| {
+            block.instructions.iter().any(|row| {
+                matches!(
+                    &row.kind,
+                    Kind::EstablishScalarArray { elements, .. } if !elements.is_empty()
+                )
+            })
+        });
+        if !has_u8_array {
+            return Self::default();
+        }
+        let Some(structural) = function.structural.as_ref() else {
+            return Self::default();
+        };
+        let Ok(u8_int) = ClosedIntegerType::new(IntegerSign::Unsigned, 8) else {
+            return Self::default();
+        };
+        let u8_ty = ClosedScalarType::Integer(u8_int);
+
+        // Collect all unsigned 64-bit constant values defined in the function.
+        let mut constants: Vec<(ValueId, u64)> = Vec::new();
+        for block in &function.blocks {
+            for row in &block.instructions {
+                if let Kind::Constant(IntegerValue::Unsigned(raw)) = row.kind
+                    && let Some(result) = row.result
+                    && let Ok(val) = u64::try_from(raw)
+                {
+                    constants.push((result.value, val));
+                }
+            }
+        }
+        if constants.is_empty() {
+            return Self::default();
+        }
+        constants.sort_unstable_by_key(|(v, _)| *v);
+
+        // Collect places backed by an immutable shared `@[u8]` parameter (or
+        // copies / subslices thereof). Omega's borrow checker forbids any live
+        // mutable alias to a shared-borrow parameter for the whole function.
+        let mut immutable_byte_seqs: Vec<PlaceId> = Vec::new();
+        for param in &structural.parameters {
+            let is_shared_byte_slice = structural
+                .structural_types
+                .iter()
+                .find(|decl| decl.id == param.semantic.structural_type)
+                .is_some_and(|decl| {
+                    matches!(
+                        decl.shape,
+                        StructuralTypeShape::ByteSequence(
+                            terminal_psi::ByteSequenceCarrier::BorrowedView {
+                                access: Some(StructuralAccess::SharedBorrow),
+                            } | terminal_psi::ByteSequenceCarrier::BoundedView {
+                                access: Some(StructuralAccess::SharedBorrow),
+                                ..
+                            }
+                        )
+                    ) || (param.semantic.access == StructuralAccess::SharedBorrow
+                        && matches!(
+                            decl.shape,
+                            StructuralTypeShape::ByteSequence(carrier) if carrier.is_borrowed()
+                        ))
+                });
+            if is_shared_byte_slice {
+                immutable_byte_seqs.push(param.semantic.place);
+            }
+        }
+        if immutable_byte_seqs.is_empty() {
+            return Self::default();
+        }
+        immutable_byte_seqs.sort_unstable();
+        immutable_byte_seqs.dedup();
+        loop {
+            let mut added = false;
+            for block in &function.blocks {
+                for row in &block.instructions {
+                    let derived = match &row.kind {
+                        Kind::ByteSequenceSubslice {
+                            result,
+                            source,
+                            indices,
+                            ..
+                        } if source.path.is_empty() && indices.is_empty() => {
+                            Some((source.place, result.place))
+                        }
+                        Kind::StructuralLeafCopy {
+                            result,
+                            source,
+                            path:
+                                operation_operands::structural_stores::StructuralCopyPath::Ordinary(
+                                    segments,
+                                ),
+                            byte_offset: 0,
+                            indices,
+                            ..
+                        } if segments.is_empty() && indices.is_empty() => {
+                            Some((*source, result.place))
+                        }
+                        _ => None,
+                    };
+                    if let Some((src_place, dst_place)) = derived
+                        && immutable_byte_seqs.binary_search(&src_place).is_ok()
+                        && immutable_byte_seqs.binary_search(&dst_place).is_err()
+                    {
+                        immutable_byte_seqs.push(dst_place);
+                        immutable_byte_seqs.sort_unstable();
+                        added = true;
+                    }
+                }
+            }
+            if !added {
+                break;
+            }
+        }
+        // Fail closed if any instruction writes through a tracked byte sequence.
+        for block in &function.blocks {
+            for row in &block.instructions {
+                if let Kind::ByteSequenceWrite { destination, .. } = &row.kind
+                    && immutable_byte_seqs
+                        .binary_search(&destination.place)
+                        .is_ok()
+                {
+                    return Self::default();
+                }
+            }
+        }
+
+        let mut aliases = Vec::new();
+        let mut elidable_reads = Vec::new();
+        for block in &function.blocks {
+            // Reads in the current block: (result ValueId, read op, seq place, const byte offset).
+            let mut block_reads: Vec<(ValueId, OperationId, PlaceId, u64)> = Vec::new();
+            for row in &block.instructions {
+                match &row.kind {
+                    Kind::ByteSequenceRead {
+                        source,
+                        indices,
+                        index,
+                        length,
+                        ..
+                    } => {
+                        if row.ownership.is_empty()
+                            && source.path.is_empty()
+                            && indices.is_empty()
+                            && immutable_byte_seqs.binary_search(&source.place).is_ok()
+                            && !function.parameters.iter().any(|p| p.value == *length)
+                            && let Some(result) = row.result
+                            && result.scalar_type == u8_ty
+                            && let Ok(slot) = constants.binary_search_by_key(index, |(v, _)| *v)
+                        {
+                            block_reads.push((
+                                result.value,
+                                row.operation,
+                                source.place,
+                                constants[slot].1,
+                            ));
+                        }
+                    }
+                    Kind::EstablishScalarArray {
+                        result,
+                        elements,
+                        storage,
+                    } => {
+                        if elements.is_empty()
+                            || row.result.is_some()
+                            || !row.ownership.is_empty()
+                            || result.multiplicity != StructuralMultiplicity::Unrestricted
+                            || !result.claims.is_empty()
+                            || !result.qualification_establishments.is_empty()
+                            || publication
+                                .is_some_and(|pub_fn| pub_fn.byte_literal(row.operation).is_some())
+                            || !place_aliasing.is_immutable_result(result.place)
+                            || storage.element() != u8_ty
+                            || storage.shape().byte_size != elements.len() as u32
+                            || storage.shape().alignment != 1
+                            || block_reads.len() < elements.len()
+                        {
+                            continue;
+                        }
+                        let mut matched_seq: Option<PlaceId> = None;
+                        let mut base_offset: Option<u64> = None;
+                        let mut read_ops = Vec::with_capacity(elements.len());
+                        let mut ok = true;
+                        for (ordinal, element) in elements.iter().enumerate() {
+                            let Some(&(_, read_op, seq, offset)) =
+                                block_reads.iter().find(|(v, ..)| v == element)
+                            else {
+                                ok = false;
+                                break;
+                            };
+                            match (matched_seq, base_offset) {
+                                (None, None) => {
+                                    if u32::try_from(offset).is_err() {
+                                        ok = false;
+                                        break;
+                                    }
+                                    matched_seq = Some(seq);
+                                    base_offset = Some(offset);
+                                }
+                                (Some(prev_seq), Some(base)) => {
+                                    if seq != prev_seq
+                                        || base.checked_add(ordinal as u64) != Some(offset)
+                                    {
+                                        ok = false;
+                                        break;
+                                    }
+                                }
+                                _ => unreachable!(),
+                            }
+                            read_ops.push(read_op);
+                        }
+                        if ok
+                            && let (Some(sequence), Some(base)) = (matched_seq, base_offset)
+                            && let Ok(base_offset) = u32::try_from(base)
+                        {
+                            aliases.push(ByteSliceArrayAlias {
+                                operation: row.operation,
+                                sequence,
+                                base_offset,
+                            });
+                            elidable_reads.extend(read_ops);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        aliases.sort_unstable_by_key(|a| a.operation);
+        elidable_reads.sort_unstable();
+        elidable_reads.dedup();
+        Self {
+            aliases,
+            elidable_reads,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn alias(&self, operation: OperationId) -> Option<ByteSliceArrayAlias> {
+        self.aliases
+            .binary_search_by_key(&operation, |a| a.operation)
+            .ok()
+            .map(|idx| self.aliases[idx])
+    }
+
+    #[inline]
+    pub(crate) fn is_aliased_array(&self, operation: OperationId) -> bool {
+        self.aliases
+            .binary_search_by_key(&operation, |a| a.operation)
+            .is_ok()
+    }
+
+    #[inline]
+    pub(crate) fn is_elidable_read(&self, operation: OperationId) -> bool {
+        self.elidable_reads.binary_search(&operation).is_ok()
+    }
+}
 
 pub(crate) fn establish(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
@@ -39,6 +326,56 @@ pub(crate) fn establish(
             &[pointer],
             super::super::provenance(row),
         )?;
+        builder
+            .transport
+            .pointers
+            .push((established.place, pointer));
+        return Ok(());
+    }
+    if let Some(alias) = builder.transport.byte_slice_aliases.alias(row.operation)
+        && super::super::views_and_bytes::byte_views::unsliced_payload_offset(
+            source,
+            alias.sequence,
+        ) == 0
+    {
+        let backing = super::super::views_and_bytes::byte_views::backing_pointer(
+            source,
+            builder,
+            row,
+            alias.sequence,
+        )?;
+        let base_pointer = if let Some(view) = builder.transport.view(alias.sequence).copied() {
+            let pointer = super::super::transport_register(builder, established.place, 0)?;
+            builder.emit_byte_view_address(
+                backing,
+                view.byte_offset,
+                pointer,
+                super::super::provenance(row),
+            )?;
+            pointer
+        } else {
+            if alias.base_offset == 0 {
+                builder.pending_provenance.operations.push(row.operation);
+                builder
+                    .pending_provenance
+                    .work
+                    .extend(row.work.iter().copied());
+            }
+            backing
+        };
+        let pointer = if alias.base_offset == 0 {
+            base_pointer
+        } else {
+            let shifted =
+                super::super::transport_register(builder, established.place, alias.base_offset)?;
+            super::super::transport_at_byte_offset(
+                builder,
+                base_pointer,
+                shifted,
+                alias.base_offset,
+                super::super::provenance(row),
+            )?
+        };
         builder
             .transport
             .pointers
@@ -331,5 +668,308 @@ mod tests {
         assert!(!has_image_address);
         assert_eq!(local_slots, 1);
         assert!(instruction_count > 3);
+    }
+
+    #[test]
+    fn contiguous_byte_slice_array_aliases_shared_view_and_rejects_mutable_or_reordered() {
+        use super::{ByteSliceArrayAlias, ByteSliceArrayAliasPlan};
+        use crate::instruction_selection::selection::structural::aggregates::place_aliasing::PlaceAliasingFacts;
+        use legalized_operations::LegalizedValueDefinition;
+        use semantic_vocabulary::ObligationId;
+        use terminal_psi::{
+            ByteSequenceCarrier, StructuralAccess, StructuralArgument,
+            StructuralParameterDeclaration,
+        };
+
+        let make_case = |offsets: [u64; 4], access: StructuralAccess| {
+            let block_id = BlockId::new(1).unwrap();
+            let mut names = TerminalIdentityTableBuilder::default();
+            let u8_ty = StructuralTypeId::new(1).unwrap();
+            let arr_ty = StructuralTypeId::new(2).unwrap();
+            let slice_ty = StructuralTypeId::new(3).unwrap();
+            let u8_scalar = semantic_vocabulary::ScalarType::Integer(
+                semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+            );
+            let u8_closed = ClosedScalarType::Integer(
+                ClosedIntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+            );
+            let u64_closed = ClosedScalarType::Integer(
+                ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+            );
+            let types = vec![
+                StructuralTypeDeclaration {
+                    declaration_identity: Default::default(),
+                    quotient_carrier: None,
+                    id: u8_ty,
+                    identity: names.intern("u8"),
+                    owns_linear_claim: false,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    no_code_affine_cleanup: true,
+                    descriptor_cleanup: false,
+                    has_erased_lifetimes: false,
+                    nominal_cleanup: None,
+                    shape: StructuralTypeShape::PrimitiveScalar(u8_scalar),
+                    scalar_restriction: None,
+                    requires: Vec::new(),
+                },
+                StructuralTypeDeclaration {
+                    declaration_identity: Default::default(),
+                    quotient_carrier: None,
+                    id: arr_ty,
+                    identity: names.intern("[u8; 4]"),
+                    owns_linear_claim: false,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    no_code_affine_cleanup: true,
+                    descriptor_cleanup: false,
+                    has_erased_lifetimes: false,
+                    nominal_cleanup: None,
+                    shape: StructuralTypeShape::FixedArray {
+                        element: u8_ty,
+                        length: ArrayExtent::Literal(4),
+                    },
+                    scalar_restriction: None,
+                    requires: Vec::new(),
+                },
+                StructuralTypeDeclaration {
+                    declaration_identity: Default::default(),
+                    quotient_carrier: None,
+                    id: slice_ty,
+                    identity: names.intern("@[u8]"),
+                    owns_linear_claim: false,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    no_code_affine_cleanup: true,
+                    descriptor_cleanup: false,
+                    has_erased_lifetimes: false,
+                    nominal_cleanup: None,
+                    shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                        access: Some(access),
+                    }),
+                    scalar_restriction: None,
+                    requires: Vec::new(),
+                },
+            ];
+            let layouts =
+                calling_conventions::terminal_layout::StructuralLayouts::new(types.iter()).unwrap();
+            let storage = layouts.scalar_array_storage(arr_ty).unwrap();
+            let src_place = PlaceId::new(1).unwrap();
+            let arr_place = PlaceId::new(2).unwrap();
+            let len_val = ValueId::new(1).unwrap();
+            let site = |node| operation_evidence::provenance::ValueDefinitionSite::Node {
+                block: block_id,
+                node,
+            };
+            let mut instructions = vec![LegalizedScalarInstruction {
+                operation: OperationId::new(1).unwrap(),
+                result: Some(LegalizedValueDefinition {
+                    value: len_val,
+                    definition_site: site(0),
+                    scalar_type: u64_closed,
+                }),
+                kind: LegalizedScalarInstructionKind::ByteSequenceLength {
+                    source: StructuralArgument {
+                        place: src_place,
+                        access: StructuralAccess::SharedBorrow,
+                        path: Vec::new(),
+                    },
+                    indices: Vec::new(),
+                    length_byte_offset: 8,
+                },
+                work: Vec::new(),
+                effect: EffectLink {
+                    input: 0,
+                    output: 1,
+                },
+                ownership: Vec::new(),
+            }];
+            let mut elem_vals = Vec::new();
+            let mut const_vals = Vec::new();
+            for (i, offset) in offsets.into_iter().enumerate() {
+                let c_id = 10 + (i as u64) * 2;
+                let r_id = 11 + (i as u64) * 2;
+                let c_op = OperationId::new(c_id).unwrap();
+                let r_op = OperationId::new(r_id).unwrap();
+                let c_val = ValueId::new(c_id).unwrap();
+                let r_val = ValueId::new(r_id).unwrap();
+                const_vals.push(c_val);
+                elem_vals.push(r_val);
+                instructions.push(LegalizedScalarInstruction {
+                    operation: c_op,
+                    result: Some(LegalizedValueDefinition {
+                        value: c_val,
+                        definition_site: site(1 + (i as u32) * 2),
+                        scalar_type: u64_closed,
+                    }),
+                    kind: LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(
+                        u128::from(offset),
+                    )),
+                    work: Vec::new(),
+                    effect: EffectLink {
+                        input: c_id,
+                        output: c_id + 1,
+                    },
+                    ownership: Vec::new(),
+                });
+                instructions.push(LegalizedScalarInstruction {
+                    operation: r_op,
+                    result: Some(LegalizedValueDefinition {
+                        value: r_val,
+                        definition_site: site(2 + (i as u32) * 2),
+                        scalar_type: u8_closed,
+                    }),
+                    kind: LegalizedScalarInstructionKind::ByteSequenceRead {
+                        source: StructuralArgument {
+                            place: src_place,
+                            access: StructuralAccess::SharedBorrow,
+                            path: Vec::new(),
+                        },
+                        indices: Vec::new(),
+                        index: c_val,
+                        length: len_val,
+                        obligation: ObligationId::new(1 + i as u64).unwrap(),
+                        accepted_fact:
+                            optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]),
+                    },
+                    work: Vec::new(),
+                    effect: EffectLink {
+                        input: r_id,
+                        output: r_id + 1,
+                    },
+                    ownership: Vec::new(),
+                });
+            }
+            let arr_op = OperationId::new(30).unwrap();
+            instructions.push(LegalizedScalarInstruction {
+                operation: arr_op,
+                result: None,
+                kind: LegalizedScalarInstructionKind::EstablishScalarArray {
+                    result: StructuralOperationResult {
+                        place: arr_place,
+                        structural_type: arr_ty,
+                        multiplicity: StructuralMultiplicity::Unrestricted,
+                        qualifications: Vec::new(),
+                        projected_qualifications: Vec::new(),
+                        additional_input_qualifications: Vec::new(),
+                        qualification_establishments: Vec::new(),
+                        claims: Vec::new(),
+                    },
+                    elements: elem_vals.clone(),
+                    storage,
+                },
+                work: Vec::new(),
+                effect: EffectLink {
+                    input: 30,
+                    output: 31,
+                },
+                ownership: Vec::new(),
+            });
+            let slice_shape = calling_conventions::ValueShape {
+                byte_size: 16,
+                alignment: 8,
+                class: calling_conventions::ValueClass::IntegerAggregate,
+            };
+            let call_plan = evaluate_call_plan(
+                CallingPolicy::native_for_target(NativeTarget::host()),
+                &CallSignature {
+                    parameters: vec![slice_shape],
+                    result: None,
+                },
+            )
+            .unwrap();
+            let function = LegalizedScalarFunction {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                call_plan: call_plan.clone(),
+                parameters: Vec::new(),
+                entry_block: block_id,
+                structural: Some(LegalizedStructuralContract {
+                    result: None,
+                    structural_types: types.into(),
+                    parameters: vec![legalized_operations::LegalizedCallUnitParameter {
+                        semantic: StructuralParameterDeclaration {
+                            position: 0,
+                            place: src_place,
+                            structural_type: slice_ty,
+                            access: StructuralAccess::Owned,
+                            multiplicity: StructuralMultiplicity::Unrestricted,
+                            qualifications: Vec::new(),
+                            projected_qualifications: Vec::new(),
+                            additional_input_qualifications: Vec::new(),
+                        },
+                        target: target_vocabulary::TargetStructuralParameter {
+                            place: src_place,
+                            structural_type: slice_ty,
+                            multiplicity: StructuralMultiplicity::Unrestricted,
+                            access: StructuralAccess::Owned,
+                            projected_qualifications: Vec::new(),
+                            shape: slice_shape,
+                            placement: call_plan.parameters[0].clone(),
+                        },
+                    }],
+                    structural_places: Vec::new(),
+                    entry_claims: Vec::new(),
+                    published_service_ceiling: Vec::new(),
+                }),
+                blocks: vec![LegalizedScalarBlock {
+                    id: block_id,
+                    parameters: Vec::new(),
+                    structural_parameters: Arc::from([]),
+                    instructions,
+                    terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                        edge: EdgeId::new(1).unwrap(),
+                        value: LegalizedScalarReturnValue::Unit,
+                        work: Vec::new(),
+                        effect: EffectLink {
+                            input: 31,
+                            output: 32,
+                        },
+                        ownership: Vec::new(),
+                    }),
+                }],
+            };
+            let geometries = NativeGeometries::new(
+                std::iter::once(function.native_layout_inputs()),
+                NativeTarget::host(),
+            )
+            .unwrap();
+            let (decl, inputs) = function.native_layout_inputs();
+            let source = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
+            let aliasing = PlaceAliasingFacts::analyze(&source);
+            let plan = ByteSliceArrayAliasPlan::analyze(&function, &aliasing, None);
+            let required =
+                crate::instruction_selection::selection::value_transport::required_values_with_aliases(
+                    &function,
+                    &[],
+                    None,
+                    Some(&plan),
+                );
+            (plan, required, arr_op, src_place, elem_vals, const_vals)
+        };
+
+        // Positive: contiguous offsets [4, 5, 6, 7] on shared `@[u8]` alias cleanly
+        // and drop all 4 ByteSequenceRead results and their 4 constant indices.
+        let (plan, required, arr_op, src_place, elem_vals, const_vals) =
+            make_case([4, 5, 6, 7], StructuralAccess::SharedBorrow);
+        assert_eq!(
+            plan.alias(arr_op),
+            Some(ByteSliceArrayAlias {
+                operation: arr_op,
+                sequence: src_place,
+                base_offset: 4,
+            })
+        );
+        for v in elem_vals.iter().chain(const_vals.iter()) {
+            assert!(!required.contains(v), "expected {v:?} to be elided");
+        }
+
+        // Negative: non-contiguous offsets [0, 2, 1, 3] must not alias.
+        let (reordered, _, arr_op, _, _, _) =
+            make_case([0, 2, 1, 3], StructuralAccess::SharedBorrow);
+        assert_eq!(reordered.alias(arr_op), None);
+
+        // Negative: mutable `@mutable [u8]` slice must not alias.
+        let (mutable, _, arr_op, _, _, _) =
+            make_case([0, 1, 2, 3], StructuralAccess::MutableBorrow);
+        assert_eq!(mutable.alias(arr_op), None);
     }
 }
