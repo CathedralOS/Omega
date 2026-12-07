@@ -36,9 +36,8 @@ Replace every metaphor with what it means.
 - **Meaning.** No rule, requirement, step, verdict or status changes. If you
   cannot tell what a passage means after reading the code or document it
   names, leave it as it is and list it in your report.
-- **Identifiers.** Keep every command, flag, file path, link target, task ID
-  (`**PACKAGES-UPDATE-TIMEOUT**`), commit hash, count, lane name and skill
-  `name:` exactly. A skill's `description:` may be reworded if every trigger
+- **Identifiers.** Keep every command, flag, file path, link target, task ID,
+  commit hash, count, lane name and skill `name:` exactly. A skill's `description:` may be reworded if every trigger
   phrase stays.
 - **Quoted text.** Keep compiler diagnostics, error messages and other quoted
   output word for word. They are what a reader searches for.
