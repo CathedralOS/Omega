@@ -2800,3 +2800,59 @@ machine entry() -> u32 { bad(1u32) }
         "domain pattern declared on another scalar carrier must be rejected: {wrong_carrier_verdict:?}"
     );
 }
+
+#[test]
+fn unfolded_pure_boolean_machine_records_runtime_call_congruence_with_negative_twins() {
+    let positive = include_str!(
+        "../../../../../../../../../../samples/spec/language/abstract_signature_call/local/main.omg"
+    );
+    let negative = include_str!(
+        "../../../../../../../../../../samples/spec/language/abstract_signature_call/invalid_local/main.omg"
+    );
+    let accepted = crate::tests::build_purpose::judge_build(&format!(
+        "{positive}\nmachine build_entry() crashes? Trap {{ main(); }}\n"
+    ))
+    .unwrap();
+    assert!(
+        matches!(accepted, RouteVerdict::Accepted(_)),
+        "abstract_signature_call/local positive failed: {accepted:?}"
+    );
+    let rejected = crate::tests::build_purpose::judge_build(&format!(
+        "{negative}\nmachine build_entry() crashes? Trap {{ main(); }}\n"
+    ))
+    .unwrap();
+    assert!(
+        matches!(rejected, RouteVerdict::Rejected { .. }),
+        "abstract_signature_call/invalid_local must be rejected: {rejected:?}"
+    );
+
+    let guarded = r#"
+machine is_positive(x: u64) -> bool {
+    x > 0u64
+}
+machine use_positive(x: u64) -> u64 requires is_positive(x) {
+    100u64 / x
+}
+machine entry(x: u64) -> u64 {
+    transition is_positive(x) {
+        true -> use_positive(x),
+        false -> 0u64
+    }
+}
+"#;
+    let guarded_verdict = checked_invocation(guarded).unwrap();
+    assert!(
+        matches!(guarded_verdict, RouteVerdict::Accepted(_)),
+        "guarding on an unfolded pure Boolean machine must prove its contract: {guarded_verdict:?}"
+    );
+
+    let wrong_arm = guarded.replace(
+        "true -> use_positive(x),\n        false -> 0u64",
+        "true -> 0u64,\n        false -> use_positive(x)",
+    );
+    let wrong_arm_verdict = checked_invocation(&wrong_arm).unwrap();
+    assert!(
+        matches!(wrong_arm_verdict, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
+        "false arm of an unfolded pure Boolean machine must not prove its contract: {wrong_arm_verdict:?}"
+    );
+}

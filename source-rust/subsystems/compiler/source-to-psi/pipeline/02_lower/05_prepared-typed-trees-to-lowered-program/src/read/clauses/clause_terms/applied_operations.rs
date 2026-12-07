@@ -162,16 +162,29 @@ impl Program<'_> {
         member: SymbolHandle,
     ) -> Checked<()> {
         let typed = self.typed;
-        let Some((conformance, row)) = typed.owned_conformance_realization(member) else {
-            return Ok(());
-        };
-        let (supplier, requirement) = (conformance.symbol, row.requirement);
+        let (supplier, requirement, direct_machine) =
+            match typed.owned_conformance_realization(member) {
+                Some((conformance, row)) => (conformance.symbol, row.requirement, false),
+                None => (member, member, true),
+            };
         if self.applied_operations.iter().any(|known| {
-            known.owner == id && known.realization == member && known.supplier == supplier
+            known.realization == member
+                && known.supplier == supplier
+                && (known.owner == id || known.everywhere)
         }) {
             return Ok(());
         }
         let (declaration, state) = self.declaration(id, member)?;
+        if direct_machine
+            && (!declaration.body_is_present
+                || !declaration.type_parameters.is_empty()
+                || !declaration.lifetime_parameters.is_empty()
+                || declaration.lexical_region_origin.is_some()
+                || declaration.suspends
+                || declaration.blocks)
+        {
+            return Ok(());
+        }
         let Some(body) = state.returned_expression(typed) else {
             return Ok(());
         };
@@ -252,7 +265,11 @@ impl Program<'_> {
             },
         );
         self.reading_clause_calls = calls;
-        let (holds, _) = read?;
+        let holds = match read {
+            Ok((holds, _)) => holds,
+            Err(_) if direct_machine => return Ok(()),
+            Err(error) => return Err(error),
+        };
         // A false result states the complement directly, as a guard's false
         // arm needs it (`!FirstValidity::valid(frame)` is `frame.tag < 165 ||
         // 165 < frame.tag`).
@@ -278,7 +295,14 @@ impl Program<'_> {
                 },
             ]),
         };
-        let declaration = self.selected_clause_declaration(id, supplier, requirement, member)?;
+        let declaration = if direct_machine {
+            ClauseDeclaration::Source {
+                supplier: None,
+                member: (member.arena_index(), member.generation()),
+            }
+        } else {
+            self.selected_clause_declaration(id, supplier, requirement, member)?
+        };
         self.applied_operations.push(crate::read::AppliedOperation {
             owner: id,
             supplier,

@@ -3568,8 +3568,9 @@ impl Program<'_> {
             self.completed_operators
                 .record_call(owner, expression, occurrence, unfolded.machine);
         }
+        let unfolded_machine = unfolded.machine;
         let retain_inputs = matches!(usage, ClauseUse::Proposition);
-        self.within_clause_call(id, source, unfolded, retain_inputs, |program, callee, body, expected, actual_places| {
+        let term = self.within_clause_call(id, source, unfolded, retain_inputs, |program, callee, body, expected, actual_places| {
             let value = match usage {
                 ClauseUse::Proposition => ClauseTerm::Proposition(program.predicate_body(id,callee,body,expected)?),
                 ClauseUse::Value(_) => match body {
@@ -3622,7 +3623,11 @@ impl Program<'_> {
                 }
             }
             Ok((value, admit_result))
-        })
+        })?;
+        if retain_inputs && !self.mathematical {
+            self.record_realized_definition(id, unfolded_machine)?;
+        }
+        Ok(term)
     }
 
     /// Peel nested `Indexed` selections over an untyped `ArrayLiteral` (one
