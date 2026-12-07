@@ -101,6 +101,7 @@ pub(crate) struct Transport {
     pub(crate) views: Vec<ByteViewHomes>,
     pub(crate) element_views: Vec<ElementViewHomes>,
     pub(crate) fragments: Vec<TransportFragment>,
+    pub(crate) packed_vectors: Vec<(PlaceId, VirtualRegisterId, u32)>,
     pub slots: Vec<SelectedOutgoingArgumentSlot>,
     pub local_slots: Vec<selected_instructions::SelectedLocalStorageSlot>,
     pub calls: Vec<SelectedCallContract>,
