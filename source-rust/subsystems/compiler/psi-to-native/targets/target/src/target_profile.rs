@@ -620,7 +620,9 @@ impl TargetProfile {
                 slot_name: "PhysicalEntry",
                 schema: ProgramEntrySchema::UefiPhysicalImage,
                 semantic_arrival_requirement: "targets::uefi_x86_64::UefiDirectPhysicalEntry::enter",
-                physical_arrival_requirement: Some("targets::uefi_x86_64::UefiDirectPhysicalEntry::enter"),
+                physical_arrival_requirement: Some(
+                    "targets::uefi_x86_64::UefiDirectPhysicalEntry::enter",
+                ),
                 physical_contract_package: Some(ProgramEntryPhysicalContractPackage::UefiX64),
                 boundary_schema: Some("targets::uefi_x86_64::UefiPhysicalImage"),
                 physical_calling_convention: Some(ProgramEntryCallingConvention::MicrosoftX64),
@@ -1014,7 +1016,10 @@ mod tests {
     fn uefi_program_entry_slot_exposes_exact_storage_root_shape() {
         let slot = TargetProfile::UefiX64.program_entry_slot();
         assert_eq!(slot.schema, ProgramEntrySchema::ProgramStorageApplication);
-        assert_eq!(slot.boundary_schema, Some("targets::uefi_x86_64::UefiApplication"));
+        assert_eq!(
+            slot.boundary_schema,
+            Some("targets::uefi_x86_64::UefiApplication")
+        );
         eq!(slot.physical_arrival_requirement => Some("targets::uefi_x86_64::UefiPhysicalEntry::enter"));
         eq!(slot.physical_contract_package => Some(ProgramEntryPhysicalContractPackage::UefiX64));
         let physical_package = slot
