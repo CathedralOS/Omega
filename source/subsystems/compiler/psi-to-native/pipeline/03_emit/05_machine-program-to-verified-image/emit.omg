@@ -4507,11 +4507,16 @@ machine emit_neg_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutab
 }
 
 machine emit_log_not_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, dst_v: u64, a0: u64) -> bool terminates? {
-    let dr: u8 = |ra|::get_val_reg(plan, dst_v);
-    let target: u8 = match dr != |ra|::REG_NONE { true -> dr, _ -> 0 };
-    x64_load_val_gpr(ir, plan, out, vb, a0, target)
-        && x64_alu_ri(out, 6, target, 1) // xor target, 1
-        && match dr != |ra|::REG_NONE { true -> true, _ -> x64_store_gpr_val(plan, out, vb, 0, dst_v) }
+    transition |ra|::is_fused_cmp(plan, dst_v) {
+        true -> true,
+        _ -> {
+            let dr: u8 = |ra|::get_val_reg(plan, dst_v);
+            let target: u8 = match dr != |ra|::REG_NONE { true -> dr, _ -> 0 };
+            x64_load_val_gpr(ir, plan, out, vb, a0, target)
+                && x64_alu_ri(out, 6, target, 1) // xor target, 1
+                && match dr != |ra|::REG_NONE { true -> true, _ -> x64_store_gpr_val(plan, out, vb, 0, dst_v) }
+        }
+    }
 }
 
 // Register-aware BIT_NOT (`not target`, masking narrow unsigned widths identically to emit_mask_width)
@@ -4686,7 +4691,22 @@ machine emit_branch_plan(
             _ -> false
         }
     }
-    machine emit_fc(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, cur_blk: u64, ci: |fir|::Inst, t_blk: u64, f_blk: u64) -> bool terminates? {
+    machine emit_fc(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, cur_blk: u64, ci: |fir|::Inst, t_blk: u64, f_blk: u64) -> bool
+    requires vb <= 16777216 terminates? {
+        let eq_neq: bool = ci.op == 9 || ci.op == 10;
+        let swap: bool = !|ra|::is_const_imm(plan, ci.arg1) && |ra|::is_const_imm(plan, ci.arg0);
+        let lhs: u64 = match swap { true -> ci.arg1, _ -> ci.arg0 };
+        let rhs: u64 = match swap { true -> ci.arg0, _ -> ci.arg1 };
+        let lhs_bool: bool = eq_neq && lhs > 0 && lhs < |fir|::MAX_VALS && ir.vals[lhs].type_id == |fir|::TY_BOOL;
+        let rhs_is_one: bool = lhs_bool && |ra|::is_const_imm(plan, rhs) && |ra|::val_const_bits(ir, plan, rhs) == 1;
+        transition {
+            ci.op == |fir|::OP_LOG_NOT && ci.arg0 > 0 && ci.arg0 < |fir|::MAX_VALS -> do_plain(ir, plan, out, vb, cur_blk, ci.arg0, f_blk, t_blk),
+            rhs_is_one && ci.op == 9 && lhs < |fir|::MAX_VALS -> do_plain(ir, plan, out, vb, cur_blk, lhs, t_blk, f_blk),
+            rhs_is_one && ci.op == 10 && lhs < |fir|::MAX_VALS -> do_plain(ir, plan, out, vb, cur_blk, lhs, f_blk, t_blk),
+            _ -> emit_fc_cmp(prog, ir, plan, out, vb, cur_blk, ci, lhs, rhs, swap, eq_neq, t_blk, f_blk)
+        }
+    }
+    machine emit_fc_cmp(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, cur_blk: u64, ci: |fir|::Inst, lhs: u64, rhs: u64, swap: bool, eq_neq: bool, t_blk: u64, f_blk: u64) -> bool terminates? {
         let sig: bool = ci.arg0 > 0 && ci.arg0 < |fir|::MAX_VALS && |fir|::is_signed_type(|fir|::strip_domains(prog, ir.vals[ci.arg0].type_id));
         let jcc: u8 = match ci.op {
             7  -> match sig { true -> 140, _ -> 130 }, // jl (0x8C) / jb (0x82)
@@ -4694,10 +4714,6 @@ machine emit_branch_plan(
             9  -> 132,                                 // je (0x84)
             _  -> 133                                  // jne (0x85)
         };
-        let eq_neq: bool = ci.op == 9 || ci.op == 10;
-        let swap: bool = !|ra|::is_const_imm(plan, ci.arg1) && |ra|::is_const_imm(plan, ci.arg0);
-        let lhs: u64 = match swap { true -> ci.arg1, _ -> ci.arg0 };
-        let rhs: u64 = match swap { true -> ci.arg0, _ -> ci.arg1 };
         let eff_jcc: u8 = match swap { true -> x64_swap_jcc(jcc), _ -> jcc };
         x64_emit_cmp_pair(ir, plan, out, vb, lhs, rhs, eq_neq)
             && emit_jcc_targets(out, cur_blk, eff_jcc, t_blk, f_blk)

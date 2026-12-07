@@ -2057,13 +2057,19 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             && match dr != |ra|::REG_NONE { true -> true, _ -> a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }
     }
     machine emit_log_not(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
-        let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
-        let r0: u8 = |ra|::get_val_reg(plan, inst.arg0);
-        let rd: u32 = match dr != |ra|::REG_NONE { true -> (dr as u32), _ -> REG_X16 };
-        let rn: u32 = match r0 != |ra|::REG_NONE { true -> (r0 as u32), _ -> REG_X16 };
-        let ok0: bool = match r0 != |ra|::REG_NONE { true -> true, _ -> a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X16, out) };
-        ok0 && emit_word(out, enc_cmp_imm(rn, 0)) && emit_word(out, enc_cset(rd, COND_EQ))
-            && match dr != |ra|::REG_NONE { true -> true, _ -> a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }
+        transition |ra|::is_fused_cmp(plan, inst.dst) {
+            true -> true,
+            _ -> emit_log_not_mat(ir, plan, pc, inst, out)
+        }
+        machine emit_log_not_mat(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+            let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
+            let r0: u8 = |ra|::get_val_reg(plan, inst.arg0);
+            let rd: u32 = match dr != |ra|::REG_NONE { true -> (dr as u32), _ -> REG_X16 };
+            let rn: u32 = match r0 != |ra|::REG_NONE { true -> (r0 as u32), _ -> REG_X16 };
+            let ok0: bool = match r0 != |ra|::REG_NONE { true -> true, _ -> a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X16, out) };
+            ok0 && emit_word(out, enc_cmp_imm(rn, 0)) && emit_word(out, enc_cset(rd, COND_EQ))
+                && match dr != |ra|::REG_NONE { true -> true, _ -> a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }
+        }
     }
     machine emit_select_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
         let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
@@ -2264,13 +2270,31 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             }
         }
         machine emit_fc_br(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cur_blk: u64, ci: |fir|::Inst, t_blk: u64, f_blk: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
-            transition ci.op == |fir|::OP_FCMP {
-                true -> (emit_fcmp_pair_a64(ir, plan, pc, ci.arg0, ci.arg1, out)
+            transition {
+                ci.op == |fir|::OP_FCMP -> (emit_fcmp_pair_a64(ir, plan, pc, ci.arg0, ci.arg1, out)
                     && emit_bcond_targets(cur_blk, fcmp_cond_a64(ci.imm), t_blk, f_blk, out)),
+                ci.op == |fir|::OP_LOG_NOT -> do_plain_br(ir, plan, pc, cur_blk, ci.arg0, f_blk, t_blk, out),
                 _ -> emit_int_fc_br(ir, plan, pc, cur_blk, ci, t_blk, f_blk, out)
             }
         }
         machine emit_int_fc_br(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cur_blk: u64, ci: |fir|::Inst, t_blk: u64, f_blk: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+            let swap: bool = !|ra|::is_const_imm(plan, ci.arg1) && |ra|::is_const_imm(plan, ci.arg0);
+            let lhs: u64 = match swap { true -> ci.arg1, _ -> ci.arg0 };
+            let rhs: u64 = match swap { true -> ci.arg0, _ -> ci.arg1 };
+            let eq_neq: bool = ci.op == 9 || ci.op == 10;
+            let lhs_ty: u16 = match lhs > 0 && lhs < 1024 { true -> ir.vals[lhs].type_id, _ -> 0 };
+            let rhs_is_imm: bool = eq_neq && |ra|::is_scalar_gpr_type(lhs_ty) && |ra|::is_const_imm(plan, rhs);
+            let rhs_c: u64 = match rhs_is_imm { true -> |ra|::val_const_bits(ir, plan, rhs), _ -> 2 };
+            transition {
+                // `x == 0` / `x != 0` on any scalar GPR and `b == true` / `b != true` on bool fold to single `cbz`/`cbnz`.
+                rhs_is_imm && rhs_c == 0 && ci.op == 9 -> do_plain_br(ir, plan, pc, cur_blk, lhs, f_blk, t_blk, out),
+                rhs_is_imm && rhs_c == 0 && ci.op == 10 -> do_plain_br(ir, plan, pc, cur_blk, lhs, t_blk, f_blk, out),
+                rhs_is_imm && rhs_c == 1 && lhs_ty == |fir|::TY_BOOL && ci.op == 9 -> do_plain_br(ir, plan, pc, cur_blk, lhs, t_blk, f_blk, out),
+                rhs_is_imm && rhs_c == 1 && lhs_ty == |fir|::TY_BOOL && ci.op == 10 -> do_plain_br(ir, plan, pc, cur_blk, lhs, f_blk, t_blk, out),
+                _ -> emit_int_cmp_br(ir, plan, pc, cur_blk, ci, lhs, rhs, swap, t_blk, f_blk, out)
+            }
+        }
+        machine emit_int_cmp_br(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cur_blk: u64, ci: |fir|::Inst, lhs: u64, rhs: u64, swap: bool, t_blk: u64, f_blk: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
             let sig: bool = ci.arg0 > 0 && ci.arg0 < 1024 && |fir|::is_signed_type(ir.vals[ci.arg0].type_id);
             let cond: u32 = match ci.op {
                 7  -> match sig { true -> COND_LT, _ -> COND_LO },
@@ -2278,9 +2302,6 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
                 9  -> COND_EQ,
                 _  -> COND_NE
             };
-            let swap: bool = !|ra|::is_const_imm(plan, ci.arg1) && |ra|::is_const_imm(plan, ci.arg0);
-            let lhs: u64 = match swap { true -> ci.arg1, _ -> ci.arg0 };
-            let rhs: u64 = match swap { true -> ci.arg0, _ -> ci.arg1 };
             let fcond: u32 = match swap { true -> swap_cmp_cond_a64(cond), _ -> cond };
             emit_cmp_pair_a64(ir, plan, pc, lhs, rhs, out)
                 && emit_bcond_targets(cur_blk, fcond, t_blk, f_blk, out)

@@ -1378,14 +1378,28 @@ public machine plan_regalloc(
     requires fi <= 1024, ic >= 2, ic <= 1024 terminates? {
         let end_i: u64 = fi + ic;
         transition end_i >= 2 && end_i <= 1024 {
-            true -> call_tf(ir, end_i - 2, end_i - 1, plan),
+            true -> find_prev_and_fuse(ir, fi, end_i - 2, end_i - 1, plan),
             _ -> true
         }
     }
-    machine call_tf(ir: @|fir|::FlatIR, prev: u64, last: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
-        transition prev < 1024 && last < 1024 {
-            true -> try_fuse(ir, prev, last, plan),
+    machine find_prev_and_fuse(ir: @|fir|::FlatIR, fi: u64, cur: u64, last: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
+        transition cur >= fi && cur < 1024 && last < 1024 {
+            true -> step_prev_fuse(ir, fi, cur, last, plan),
             _ -> true
+        }
+    }
+    machine step_prev_fuse(ir: @|fir|::FlatIR, fi: u64, cur: u64, last: u64, plan: @mutable RegAllocPlan) -> bool
+    requires cur < 1024, last < 1024 terminates? {
+        let op: u8 = ir.insts[cur].op;
+        let er: bool = (ir.inst_flags[cur] & |fir|::INST_ERASED) != 0;
+        let zero_byte: bool = er || op == |fir|::OP_NOP
+            || op == |fir|::OP_ASSUME || op == |fir|::OP_ASSERT_REQ || op == |fir|::OP_ASSERT_ENS;
+        transition zero_byte {
+            true -> match cur > fi {
+                true -> find_prev_and_fuse(ir, fi, cur - 1, last, plan),
+                _ -> true
+            },
+            _ -> try_fuse(ir, cur, last, plan)
         }
     }
     machine try_fuse(ir: @|fir|::FlatIR, prev: u64, last: u64, plan: @mutable RegAllocPlan) -> bool
@@ -1398,10 +1412,11 @@ public machine plan_regalloc(
         // (EQ/NE/MI/LS/GT/GE) and their ^1 inverses NaN-safe for direct `b.cond`.
         // Keep x86-64 `ucomisd`/`ucomiss` out of VF_FUSED_CMP (PF parity check needed).
         let is_fp_cmp: bool = plan.arch == ARCH_A64 && ip.op == |fir|::OP_FCMP;
-        let is_cmp: bool = is_int_cmp || is_fp_cmp;
+        let is_log_not: bool = ip.op == |fir|::OP_LOG_NOT && ip.arg0 > 0 && ip.arg0 < 1024;
+        let is_fusible: bool = is_int_cmp || is_fp_cmp || is_log_not;
         let er_p: bool = (ir.inst_flags[prev] & |fir|::INST_ERASED) != 0;
         let er_l: bool = (ir.inst_flags[last] & |fir|::INST_ERASED) != 0;
-        transition !er_p && !er_l && is_cmp && il.op == |fir|::OP_BRANCH && il.arg0 == ip.dst && ip.dst > 0 && ip.dst < 1024 {
+        transition !er_p && !er_l && is_fusible && il.op == |fir|::OP_BRANCH && il.arg0 == ip.dst && ip.dst > 0 && ip.dst < 1024 {
             true -> mark_fused(ip.dst, plan),
             _ -> true
         }
