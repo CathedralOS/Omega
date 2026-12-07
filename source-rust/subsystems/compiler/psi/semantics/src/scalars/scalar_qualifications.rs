@@ -81,7 +81,7 @@ pub fn arithmetic_policy_identity(
 }
 
 /// Exact toolchain-source identity for an applied core numeric policy domain
-/// (`core/numeric_policy/numeric_policy.omg::numeric_policy::{Wrapping,Saturating,Trapping}`).
+/// (`core/numeric/numeric_policy.omg::{Wrapping,Saturating,Trapping}`).
 pub fn core_policy_domain_identity(
     carrier: semantic_vocabulary::ScalarType,
     policy: numerics::arithmetic::ArithmeticDomain,
@@ -100,7 +100,7 @@ pub fn core_policy_domain_identity(
     let carrier_name = semantic_vocabulary::fixed_integer_type(integer)
         .ok()?
         .to_string();
-    let policy_path = format!("numeric_policy::{}", policy.name());
+    let policy_path = policy.name();
     let subject = compound(
         TypeForm::Named,
         [atom(
@@ -117,7 +117,7 @@ pub fn core_policy_domain_identity(
     let declaration_path = compound(
         CoordinateTag::Declaration,
         [
-            atom(CoordinateTag::Path, &policy_path),
+            atom(CoordinateTag::Path, policy_path),
             compound(CoordinateTag::Owner, [subject]),
         ],
     );
