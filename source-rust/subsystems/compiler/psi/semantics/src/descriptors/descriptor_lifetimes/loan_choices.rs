@@ -131,19 +131,9 @@ pub(crate) fn joined_loan_authority(
         }
     }
 
-    let mut without_choice = BTreeSet::new();
-    let mut pending = vec![(location.clone(), false)];
+    let mut pending = vec![location.clone()];
     let mut nodes = BTreeMap::new();
-    while let Some((requested, leaving)) = pending.pop() {
-        if leaving {
-            without_choice.remove(&requested);
-            continue;
-        }
-        if without_choice.contains(&requested) {
-            // A cycle without a known loan at its header does not
-            // establish that every arrival owns the descriptor.
-            return None;
-        }
+    while let Some(requested) = pending.pop() {
         if nodes.contains_key(&requested) {
             continue;
         }
@@ -191,14 +181,37 @@ pub(crate) fn joined_loan_authority(
         if arrivals.is_empty() {
             return None;
         }
-        without_choice.insert(requested.clone());
-        pending.push((requested.clone(), true));
-        pending.extend(
-            arrivals
-                .iter()
-                .map(|arrival| (arrival.source.clone(), false)),
-        );
+        pending.extend(arrivals.iter().map(|arrival| arrival.source.clone()));
         nodes.insert(requested, LoanChoice::Arrivals(arrivals));
+    }
+    // Every arrival node must be inductively grounded by a base-case `Loan` or
+    // `Incoming` node; a self-supporting cycle without one proves no ownership.
+    let mut grounded: BTreeSet<LoanChoiceLocation> = nodes
+        .iter()
+        .filter(|(_, choice)| matches!(choice, LoanChoice::Loan(_) | LoanChoice::Incoming(_)))
+        .map(|(loc, _)| loc.clone())
+        .collect();
+    loop {
+        let mut progressed = false;
+        for (loc, choice) in &nodes {
+            if grounded.contains(loc) {
+                continue;
+            }
+            if let LoanChoice::Arrivals(arrivals) = choice
+                && arrivals
+                    .iter()
+                    .any(|arrival| grounded.contains(&arrival.source))
+            {
+                grounded.insert(loc.clone());
+                progressed = true;
+            }
+        }
+        if !progressed {
+            break;
+        }
+    }
+    if grounded.len() != nodes.len() {
+        return None;
     }
     Some(DescriptorLoanChoice {
         root: location,

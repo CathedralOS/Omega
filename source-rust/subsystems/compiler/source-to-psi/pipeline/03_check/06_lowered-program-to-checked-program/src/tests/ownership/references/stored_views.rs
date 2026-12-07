@@ -697,3 +697,85 @@ machine entry() crashes? Trap {
         "{escape_refusal}"
     );
 }
+
+#[test]
+fn local_array_view_carried_through_inner_loop_inside_outer_loop() {
+    let source = r#"
+machine each(pattern: @mutable [u8], n: u64) -> u64 terminates? {
+    transition n > 0 {
+        true -> plain_token(pattern, 3),
+        false -> 0
+    }
+    machine plain_token(pattern: @mutable [u8], remaining: u64) -> u64
+        requires remaining > 0
+        terminates?
+    {
+        mutable element: [u8; 4];
+        element[0] = 7u8;
+        element[1] = 8u8;
+        element[2] = 9u8;
+        element[3] = 10u8;
+        transition { _ -> plain_append(pattern, remaining, @element[..], 4u64) }
+    }
+    machine plain_append(pattern: @mutable [u8], remaining: u64, element: @[u8], count: u64) -> u64
+        requires remaining > 0
+        terminates?
+    {
+        transition count <= element.length && count <= pattern.length {
+            true -> plain_copy(pattern, remaining, element, count, 0u64),
+            false -> next_index(pattern, remaining)
+        }
+    }
+    machine plain_copy(pattern: @mutable [u8], remaining: u64, element: @[u8], count: u64, at: u64) -> u64
+        requires remaining > 0 && count <= element.length && count <= pattern.length && at <= count
+        terminates?
+    {
+        transition at < count {
+            true -> plain_write(pattern, remaining, element, count, at),
+            false -> next_index(pattern, remaining)
+        }
+    }
+    machine plain_write(pattern: @mutable [u8], remaining: u64, element: @[u8], count: u64, at: u64) -> u64
+        requires remaining > 0 && count <= element.length && count <= pattern.length && at < count
+        terminates?
+    {
+        pattern[at] = element[at];
+        transition { _ -> plain_copy(pattern, remaining, element, count, at + 1u64) }
+    }
+    machine next_index(pattern: @mutable [u8], remaining: u64) -> u64
+        requires remaining > 0
+        terminates?
+    {
+        transition remaining > 1 {
+            true -> plain_token(pattern, remaining - 1),
+            false -> 1
+        }
+    }
+}
+
+machine entry() terminates? crashes? Trap {
+    mutable out: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let _r: u64 = each(@mutable out[..], 1u64);
+    transition out[0] == 7u8 && out[3] == 10u8 {
+        true -> ok(),
+        _ -> bad()
+    }
+    machine ok() {}
+    machine bad() crashes? Trap { crash Trap; }
+}
+"#;
+    assert_eq!(
+        crate::tests::stored_references::run(source),
+        Ok(terminal_interpreter::TerminalExecutionStatus::Complete(
+            terminal_interpreter::TerminalExecutionResult::Unit
+        ))
+    );
+    let negative = source.replace(
+        "plain_append(pattern, remaining, @element[..], 4u64)",
+        "plain_append(@mutable element[..], remaining, @element[..], 4u64)",
+    );
+    let refusal = crate::tests::stored_references::run(&negative).expect_err(
+        "passing both `@mutable element[..]` and `@element[..]` into inner-loop plain_append must conflict",
+    );
+    assert!(refusal.contains("ExclusiveAndShared"), "{refusal}");
+}

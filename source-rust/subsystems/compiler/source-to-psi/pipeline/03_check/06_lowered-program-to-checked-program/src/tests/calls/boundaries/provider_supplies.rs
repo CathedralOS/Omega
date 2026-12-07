@@ -466,7 +466,7 @@ fn a_named_provider_selection_needs_no_edge_on_its_machine() {
 #[test]
 fn a_provider_supply_requires_exactly_one_row_for_each_requirement() {
     let mut typed = typed(&referenced_provider(CONTRACT));
-    let implementation = typed
+    let mut implementation = typed
         .tables
         .conformances
         .get_mut(typed.roots.conformances.start());
@@ -483,15 +483,17 @@ fn a_provider_supply_requires_exactly_one_row_for_each_requirement() {
     };
     let row = row.clone();
     implementation.rows.clear();
+    drop(implementation);
     assert_eq!(
         supply.realization(&typed, supply.slot).unwrap_err(),
         "provider does not give the supplied requirement exactly one machine"
     );
-    let implementation = typed
+    let mut implementation = typed
         .tables
         .conformances
         .get_mut(typed.roots.conformances.start());
     implementation.rows.extend([row.clone(), row]);
+    drop(implementation);
     assert_eq!(
         supply.realization(&typed, supply.slot).unwrap_err(),
         "provider does not give the supplied requirement exactly one machine"
