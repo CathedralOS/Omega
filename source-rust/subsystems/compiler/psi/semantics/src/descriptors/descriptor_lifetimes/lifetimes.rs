@@ -56,6 +56,7 @@ impl DescriptorLifetime {
 
     /// Permission on every path from this occurrence to the queried position.
     /// Arrivals that precede its formation have a separate lender.
+    #[cfg(test)]
     pub(crate) fn authorizes_after_formation(
         &self,
         at: DescriptorPosition,

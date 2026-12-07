@@ -559,3 +559,141 @@ machine entry() crashes? Trap {
     );
     assert!(refusal.contains("ChangeWhileBorrowed"), "{refusal}");
 }
+
+#[test]
+fn local_array_view_forwarded_across_states_in_outer_loop() {
+    let source = r#"
+machine each(pattern: @mutable [u8], n: u64) -> u64 {
+    transition n > 0 {
+        true -> plain_token(pattern, 10),
+        false -> 0
+    }
+    machine plain_token(pattern: @mutable [u8], remaining: u64) -> u64
+        requires remaining > 0
+        terminates by remaining
+    {
+        mutable element: [u8; 16];
+        element[0] = 7u8;
+        transition { _ -> plain_append(pattern, remaining, @element[..]) }
+    }
+    machine plain_append(pattern: @mutable [u8], remaining: u64, element: @[u8]) -> u64
+        requires remaining > 0
+        terminates by remaining
+    {
+        transition element.length > 0 && pattern.length > 0 {
+            true -> plain_write(pattern, remaining, element),
+            false -> next_index(pattern, remaining)
+        }
+    }
+    machine plain_write(pattern: @mutable [u8], remaining: u64, element: @[u8]) -> u64
+        requires remaining > 0 && element.length > 0 && pattern.length > 0
+        terminates by remaining
+    {
+        pattern[0] = element[0];
+        transition { _ -> next_index(pattern, remaining) }
+    }
+    machine next_index(pattern: @mutable [u8], remaining: u64) -> u64
+        requires remaining > 0
+        terminates by remaining
+    {
+        transition remaining > 1 {
+            true -> plain_token(pattern, remaining - 1),
+            false -> 1
+        }
+    }
+}
+
+machine entry() crashes? Trap {
+    mutable out: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let _r: u64 = each(@mutable out[..], 1u64);
+    transition out[0] == 7u8 {
+        true -> ok(),
+        _ -> bad()
+    }
+    machine ok() {}
+    machine bad() crashes? Trap { crash Trap; }
+}
+"#;
+    assert_eq!(
+        crate::tests::stored_references::run(source),
+        Ok(terminal_interpreter::TerminalExecutionStatus::Complete(
+            terminal_interpreter::TerminalExecutionResult::Unit
+        ))
+    );
+    // Negative twin 1: lending `@mutable element[..]` alongside `@element[..]` on
+    // the same loop-state transition must still be refused as a borrow conflict.
+    let negative_alias = source.replace(
+        "plain_append(pattern, remaining, @element[..])",
+        "plain_append(@mutable element[..], remaining, @element[..])",
+    );
+    let alias_refusal = crate::tests::stored_references::run(&negative_alias).expect_err(
+        "passing both `@mutable element[..]` and `@element[..]` to plain_append must conflict",
+    );
+    assert!(
+        alias_refusal.contains("ExclusiveAndShared"),
+        "{alias_refusal}"
+    );
+    // Negative twin 2: keeping `element` live across `next_index` back into
+    // `plain_token` while re-establishing `mutable element: [u8; 16]` must
+    // still be refused with `ChangeWhileBorrowed`.
+    let negative_escape = r#"
+machine each(pattern: @mutable [u8], seed: @[u8], n: u64) -> u64 {
+    transition n > 0 {
+        true -> plain_token(pattern, 10, seed),
+        false -> 0
+    }
+    machine plain_token(pattern: @mutable [u8], remaining: u64, carried: @[u8]) -> u64
+        requires remaining > 0
+        terminates by remaining
+    {
+        mutable element: [u8; 16];
+        element[0] = carried.length as u8;
+        transition { _ -> plain_append(pattern, remaining, @element[..]) }
+    }
+    machine plain_append(pattern: @mutable [u8], remaining: u64, element: @[u8]) -> u64
+        requires remaining > 0
+        terminates by remaining
+    {
+        transition element.length > 0 && pattern.length > 0 {
+            true -> plain_write(pattern, remaining, element),
+            false -> next_index(pattern, remaining, element)
+        }
+    }
+    machine plain_write(pattern: @mutable [u8], remaining: u64, element: @[u8]) -> u64
+        requires remaining > 0 && element.length > 0 && pattern.length > 0
+        terminates by remaining
+    {
+        pattern[0] = element[0];
+        transition { _ -> next_index(pattern, remaining, element) }
+    }
+    machine next_index(pattern: @mutable [u8], remaining: u64, element: @[u8]) -> u64
+        requires remaining > 0
+        terminates by remaining
+    {
+        transition remaining > 1 {
+            true -> plain_token(pattern, remaining - 1, element),
+            false -> 1
+        }
+    }
+}
+
+machine entry() crashes? Trap {
+    mutable out: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let seed: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let _r: u64 = each(@mutable out[..], @seed[..], 1u64);
+    transition out[0] == 7u8 {
+        true -> ok(),
+        _ -> bad()
+    }
+    machine ok() {}
+    machine bad() crashes? Trap { crash Trap; }
+}
+"#;
+    let escape_refusal = crate::tests::stored_references::run(negative_escape).expect_err(
+        "keeping a view of loop-local `element` live across the back-edge must conflict",
+    );
+    assert!(
+        escape_refusal.contains("ChangeWhileBorrowed"),
+        "{escape_refusal}"
+    );
+}

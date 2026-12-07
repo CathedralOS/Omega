@@ -885,28 +885,32 @@ fn borrowed_loan_sources_with_resolve<'a>(
             return Ok(BorrowedLoanSources::Selected(choice));
         }
         // The first arrival at a loop header may carry an input directly;
-        // later arrivals can carry the specific view formed by the loop.
-        // Trace both permissions to their actual formation on each edge.
-        let [(previous_id, previous)] = joined.as_slice() else {
-            return Err(unresolved);
-        };
-        if !previous.authorizes_after_formation(at, descriptor) {
-            return Err(unresolved);
-        }
+        // later arrivals can carry a view formed inside the loop (either a
+        // recurring reborrow of that input or a fresh borrow of loop-local
+        // storage). Trace every arrival edge back to either a live joined loan
+        // or the unique incoming entry view.
         let origins = analysis
             .symbolic_source_origins(machine.id, at, descriptor)
             .ok_or(unresolved)?;
+        let incoming_origins: Vec<_> = origins
+            .iter()
+            .filter(|origin| {
+                incoming_view_query(module, machine, std::slice::from_ref(origin)).is_ok()
+            })
+            .cloned()
+            .collect();
+        if incoming_origins.is_empty() {
+            return Err(unresolved);
+        }
         let original =
-            incoming_view_occurrence(module, machine, &origins).map_err(|_| unresolved)?;
+            incoming_view_occurrence(module, machine, &incoming_origins).map_err(|_| unresolved)?;
         let incoming = crate::descriptor_lifetimes::descriptor_entry_lifetime(
             &flow,
             (machine.entry, 0),
             &original,
         );
         return selected(Some((&original, &incoming)))
-            .filter(|choice| {
-                choice.includes_incoming() && choice.loans().any(|loan| loan == *previous_id)
-            })
+            .filter(|choice| choice.includes_incoming() && choice.loans().next().is_some())
             .map(BorrowedLoanSources::Selected)
             .ok_or(unresolved);
     }
