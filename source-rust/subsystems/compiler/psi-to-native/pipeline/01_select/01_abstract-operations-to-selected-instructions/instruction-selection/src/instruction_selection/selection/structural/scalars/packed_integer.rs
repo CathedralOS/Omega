@@ -847,11 +847,20 @@ pub(crate) fn emit(
         _ => return Err(invalid()),
     };
 
+    enum PackedInput {
+        Vector(VirtualRegisterId),
+        Memory {
+            pointer: VirtualRegisterId,
+            place: semantic_vocabulary::PlaceId,
+            offset: u32,
+            bytes: u32,
+        },
+    }
+
     let result_shape = geometry
         .shape(result.structural_type)
         .map_err(|_| invalid())?;
-    let mut operands = Vec::with_capacity(4);
-    let mut reads = Vec::with_capacity(2);
+    let mut inputs = Vec::with_capacity(input_specs.len());
     for (index, (argument, expected_bytes)) in input_specs.into_iter().enumerate() {
         let root = reference_input::root_type(source, argument.place).ok_or_else(invalid)?;
         let (_, selected) =
@@ -930,6 +939,20 @@ pub(crate) fn emit(
         {
             return Err(invalid());
         }
+        if argument.path.is_empty()
+            && let Some((_, vreg, vbytes)) = builder
+                .transport
+                .packed_vectors
+                .iter()
+                .copied()
+                .find(|(place, _, _)| *place == argument.place)
+        {
+            if vbytes != expected_bytes {
+                return Err(invalid());
+            }
+            inputs.push(PackedInput::Vector(vreg));
+            continue;
+        }
         let projected = leaf_copy::project_operand(source, row, builder, argument, &[])?;
         let pointer = projected.pointer.ok_or_else(invalid)?;
         let address = if projected.byte_offset == 0 {
@@ -944,85 +967,258 @@ pub(crate) fn emit(
                 provenance(row),
             )?
         };
-        operands.push(address);
-        reads.push((argument.place, projected.byte_offset, expected_bytes));
+        inputs.push(PackedInput::Memory {
+            pointer: address,
+            place: argument.place,
+            offset: projected.byte_offset,
+            bytes: expected_bytes,
+        });
     }
 
-    // On AArch64, NEON `ldr q`, `Packed*Reg`, `fmov x, d`, and `umov x, v.d[1]`
-    // are baseline ARMv8-A instructions. Baseline x86-64 targets only guarantee
-    // SSE2, while `PackedLoad128`/`Packed*Reg`/`PackedToGpr64`/`PackedHighToGpr64`
-    // emit VEX encodings on x86-64, so keep baseline x86-64 on its SSE2 path.
+    // On AArch64, NEON `ldr q/d/s`, `str q/d/s`, `Packed*Reg`, `fmov x, d`,
+    // and `umov x, v.d[1]` are baseline ARMv8-A instructions. Baseline x86-64
+    // targets only guarantee SSE2, while `PackedLoad*`/`Packed*Reg`/
+    // `PackedToGpr64`/`PackedHighToGpr64` emit VEX encodings on x86-64, so
+    // keep baseline x86-64 on its SSE2 path.
+    let any_vector_input = inputs
+        .iter()
+        .any(|input| matches!(input, PackedInput::Vector(_)));
+    let all_inputs_loadable = inputs.iter().all(|input| match input {
+        PackedInput::Vector(_) => true,
+        PackedInput::Memory { bytes, .. } => matches!(bytes, 4 | 8 | 16),
+    });
     if builder.environment.target().architecture == target::Architecture::Aarch64
-        && result_shape.byte_size == 16
-        && reads.iter().all(|(_, _, bytes)| *bytes == 16)
+        && matches!(result_shape.byte_size, 4 | 8 | 16)
+        && all_inputs_loadable
         && let Some((reg_kind, reg_key)) = packed_reg_equivalent(kind, &builder.constraints.keys)
-        && let (Some(load128), Some(to_gpr_lo), Some(to_gpr_hi)) = (
-            builder.constraints.keys.packed_load_128,
-            builder.constraints.keys.packed_to_gpr64,
-            builder.constraints.keys.packed_high_to_gpr64,
-        )
-        && builder
-            .transport
-            .place_aliasing
-            .packed_result_returns_in_gpr_pair(source, row.operation, result.place)
     {
-        let vec_ty = vec_u128_scalar_type();
-        let gpr_ty = gpr_u64_scalar_type();
-        let mut vec_operands = Vec::with_capacity(operands.len() + 1);
-        for (&ptr, &(place, offset, bytes)) in operands.iter().zip(reads.iter()) {
-            let v = push_typed_scratch(builder, load128, 1, vec_ty)?;
+        let keys = builder.constraints.keys.clone();
+        let can_load_all = inputs.iter().all(|input| match input {
+            PackedInput::Vector(_) => true,
+            PackedInput::Memory { bytes: 16, .. } => keys.packed_load_128.is_some(),
+            PackedInput::Memory { bytes: 8, .. } => keys.packed_load_64_zero_extend.is_some(),
+            PackedInput::Memory { bytes: 4, .. } => keys.packed_load_32_zero_extend.is_some(),
+            PackedInput::Memory { .. } => false,
+        });
+        let returns_in_gprs = can_load_all
+            && keys.packed_to_gpr64.is_some()
+            && (result_shape.byte_size != 16 || keys.packed_high_to_gpr64.is_some())
+            && builder
+                .transport
+                .place_aliasing
+                .packed_result_returns_in_gprs(
+                    source,
+                    row.operation,
+                    result.place,
+                    result_shape.byte_size,
+                );
+        let local_vector_only = !returns_in_gprs
+            && can_load_all
+            && result_shape.byte_size == 16
+            && result.claims.is_empty()
+            && result.qualification_establishments.is_empty()
+            && keys.packed_load_128.is_some()
+            && keys.packed_load_64_zero_extend.is_some()
+            && keys.packed_load_32_zero_extend.is_some()
+            && keys.packed_store_128.is_some()
+            && keys.packed_store_64.is_some()
+            && keys.packed_store_32.is_some()
+            && builder
+                .transport
+                .place_aliasing
+                .packed_result_is_local_vector_only(
+                    source,
+                    row.operation,
+                    result.place,
+                    |inst, target| {
+                        packed_consumer_admits_aarch64_vector(
+                            inst,
+                            target,
+                            result_shape.byte_size,
+                            &keys,
+                        )
+                    },
+                );
+        let store_key = match result_shape.byte_size {
+            16 => keys.packed_store_128,
+            8 => keys.packed_store_64,
+            4 => keys.packed_store_32,
+            _ => None,
+        };
+        if returns_in_gprs
+            || local_vector_only
+            || (any_vector_input && can_load_all && store_key.is_some())
+        {
+            let vec_ty = vec_u128_scalar_type();
+            let mut vec_operands = Vec::with_capacity(inputs.len() + 1);
+            for input in &inputs {
+                match *input {
+                    PackedInput::Vector(v) => vec_operands.push(v),
+                    PackedInput::Memory {
+                        pointer,
+                        place,
+                        offset,
+                        bytes,
+                    } => {
+                        let (load_kind, load_key) = match bytes {
+                            16 => (
+                                SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                                keys.packed_load_128.ok_or_else(invalid)?,
+                            ),
+                            8 => (
+                                SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset: 0 },
+                                keys.packed_load_64_zero_extend.ok_or_else(invalid)?,
+                            ),
+                            4 => (
+                                SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset: 0 },
+                                keys.packed_load_32_zero_extend.ok_or_else(invalid)?,
+                            ),
+                            _ => return Err(invalid()),
+                        };
+                        let v = push_typed_scratch(builder, load_key, 1, vec_ty)?;
+                        memory(
+                            builder,
+                            row,
+                            place,
+                            offset,
+                            bytes,
+                            SelectedMemoryAccessRole::ReadPlace,
+                        )?;
+                        builder.emit(load_kind, load_key, &[pointer, v], provenance(row))?;
+                        vec_operands.push(v);
+                    }
+                }
+            }
+            let vout = push_typed_scratch(builder, reg_key, vec_operands.len(), vec_ty)?;
+            vec_operands.push(vout);
+            builder.emit(reg_kind, reg_key, &vec_operands, provenance(row))?;
+            if returns_in_gprs {
+                let gpr_ty = gpr_u64_scalar_type();
+                let to_gpr_lo = keys.packed_to_gpr64.ok_or_else(invalid)?;
+                let lo = push_typed_scratch(builder, to_gpr_lo, 1, gpr_ty)?;
+                builder.emit(
+                    SelectedInstructionKind::PackedToGpr64,
+                    to_gpr_lo,
+                    &[vout, lo],
+                    provenance(row),
+                )?;
+                match result_shape.byte_size {
+                    16 => {
+                        let to_gpr_hi = keys.packed_high_to_gpr64.ok_or_else(invalid)?;
+                        let hi = push_typed_scratch(builder, to_gpr_hi, 1, gpr_ty)?;
+                        builder.emit(
+                            SelectedInstructionKind::PackedHighToGpr64,
+                            to_gpr_hi,
+                            &[vout, hi],
+                            provenance(row),
+                        )?;
+                        builder
+                            .transport
+                            .fragments
+                            .push(super::super::TransportFragment {
+                                place: result.place,
+                                byte_offset: 0,
+                                byte_size: 8,
+                                register: lo,
+                            });
+                        builder
+                            .transport
+                            .fragments
+                            .push(super::super::TransportFragment {
+                                place: result.place,
+                                byte_offset: 8,
+                                byte_size: 8,
+                                register: hi,
+                            });
+                    }
+                    8 => {
+                        builder
+                            .transport
+                            .fragments
+                            .push(super::super::TransportFragment {
+                                place: result.place,
+                                byte_offset: 0,
+                                byte_size: 8,
+                                register: lo,
+                            });
+                    }
+                    4 => {
+                        // `sqxtun.8b` writes 8 bytes into the low half of `vout`;
+                        // zero-extending the extracted low 32 bits preserves exact
+                        // parity with a 4-byte `str s / ldr w` return.
+                        let lo32 = transport_register(builder, result.place, 0)?;
+                        builder.emit(
+                            SelectedInstructionKind::ZeroExtendU32,
+                            keys.copy_i64,
+                            &[lo, lo32],
+                            provenance(row),
+                        )?;
+                        builder
+                            .transport
+                            .fragments
+                            .push(super::super::TransportFragment {
+                                place: result.place,
+                                byte_offset: 0,
+                                byte_size: 4,
+                                register: lo32,
+                            });
+                    }
+                    _ => return Err(invalid()),
+                }
+                return Ok(());
+            }
+            if local_vector_only {
+                builder
+                    .transport
+                    .packed_vectors
+                    .push((result.place, vout, result_shape.byte_size));
+                return Ok(());
+            }
+            let slot = builder.transport.push_structural_local_slot(
+                row.operation,
+                result.place,
+                result_shape.byte_size,
+                result_shape.alignment,
+            );
+            let destination =
+                local_storage::address(builder, row, slot, 0, result_shape.byte_size, false)?;
+            let store_kind = match result_shape.byte_size {
+                16 => SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                8 => SelectedInstructionKind::PackedStore64 { byte_offset: 0 },
+                4 => SelectedInstructionKind::PackedStore32 { byte_offset: 0 },
+                _ => return Err(invalid()),
+            };
+            let store_key = store_key.ok_or_else(invalid)?;
             memory(
                 builder,
                 row,
-                place,
-                offset,
-                bytes,
-                SelectedMemoryAccessRole::ReadPlace,
+                result.place,
+                0,
+                result_shape.byte_size,
+                SelectedMemoryAccessRole::WritePlace,
             )?;
-            builder.emit(
-                SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
-                load128,
-                &[ptr, v],
-                provenance(row),
-            )?;
-            vec_operands.push(v);
+            builder.emit(store_kind, store_key, &[destination, vout], provenance(row))?;
+            builder.transport.pointers.push((result.place, destination));
+            return Ok(());
         }
-        let vout = push_typed_scratch(builder, reg_key, vec_operands.len(), vec_ty)?;
-        vec_operands.push(vout);
-        builder.emit(reg_kind, reg_key, &vec_operands, provenance(row))?;
-        let lo = push_typed_scratch(builder, to_gpr_lo, 1, gpr_ty)?;
-        builder.emit(
-            SelectedInstructionKind::PackedToGpr64,
-            to_gpr_lo,
-            &[vout, lo],
-            provenance(row),
-        )?;
-        let hi = push_typed_scratch(builder, to_gpr_hi, 1, gpr_ty)?;
-        builder.emit(
-            SelectedInstructionKind::PackedHighToGpr64,
-            to_gpr_hi,
-            &[vout, hi],
-            provenance(row),
-        )?;
-        builder
-            .transport
-            .fragments
-            .push(super::super::TransportFragment {
-                place: result.place,
-                byte_offset: 0,
-                byte_size: 8,
-                register: lo,
-            });
-        builder
-            .transport
-            .fragments
-            .push(super::super::TransportFragment {
-                place: result.place,
-                byte_offset: 8,
-                byte_size: 8,
-                register: hi,
-            });
-        return Ok(());
+    }
+    if any_vector_input {
+        return Err(invalid());
+    }
+    let mut operands = Vec::with_capacity(inputs.len() + 2);
+    let mut reads = Vec::with_capacity(inputs.len());
+    for input in inputs {
+        let PackedInput::Memory {
+            pointer,
+            place,
+            offset,
+            bytes,
+        } = input
+        else {
+            return Err(invalid());
+        };
+        operands.push(pointer);
+        reads.push((place, offset, bytes));
     }
 
     let slot = builder.transport.push_structural_local_slot(
@@ -1102,6 +1298,56 @@ fn packed_reg_equivalent(
             K::PackedShuffleI16x8Reg { lanes },
             keys.packed_shuffle_i16x8_reg?,
         )),
+        K::PackedShuffleGeneralI16x8 { lanes } => Some((
+            K::PackedShuffleGeneralI16x8Reg { lanes },
+            keys.packed_shuffle_general_i16x8_reg?,
+        )),
+        K::PackedWidenU8x8ToI16x8 | K::PackedWidenU8x4ToI16x8 => Some((
+            K::PackedWidenU8x8ToI16x8Reg,
+            keys.packed_widen_u8x8_to_i16x8_reg?,
+        )),
+        K::PackedWidenI16x4ToI32x4 => Some((
+            K::PackedWidenI16x4ToI32x4Reg,
+            keys.packed_widen_i16x4_to_i32x4_reg?,
+        )),
+        K::PackedWidenLowI16x8ToI32x4 => Some((
+            K::PackedWidenLowI16x8ToI32x4Reg,
+            keys.packed_widen_low_i16x8_to_i32x4_reg?,
+        )),
+        K::PackedWidenHighI16x8ToI32x4 => Some((
+            K::PackedWidenHighI16x8ToI32x4Reg,
+            keys.packed_widen_high_i16x8_to_i32x4_reg?,
+        )),
+        K::PackedWidenDupU8x4ToI16x8 => Some((
+            K::PackedWidenDupU8x4ToI16x8Reg,
+            keys.packed_widen_dup_u8x4_to_i16x8_reg?,
+        )),
+        K::PackedNarrowI16x8ToU8x8Saturating | K::PackedNarrowI16x8ToU8x4Saturating => Some((
+            K::PackedNarrowI16x8ToU8x8SaturatingReg,
+            keys.packed_narrow_i16x8_to_u8x8_saturating_reg?,
+        )),
+        K::PackedNarrowI32x4ToI16x4Saturating => Some((
+            K::PackedNarrowI32x4ToI16x4SaturatingReg,
+            keys.packed_narrow_i32x4_to_i16x4_saturating_reg?,
+        )),
+        K::PackedPackI32x4PairToI16x8Saturating => Some((
+            K::PackedPackI32x4PairToI16x8SaturatingReg,
+            keys.packed_pack_i32x4_pair_to_i16x8_saturating_reg?,
+        )),
+        K::PackedNarrowPairI16x8ToU8x16Saturating => Some((
+            K::PackedNarrowPairI16x8ToU8x16SaturatingReg,
+            keys.packed_narrow_pair_i16x8_to_u8x16_saturating_reg?,
+        )),
+        K::PackedConcatU8x8 => Some((K::PackedConcatU8x8Reg, keys.packed_concat_u8x8_reg?)),
+        K::PackedMulHighI16x8 => Some((K::PackedMulHighI16x8Reg, keys.packed_mul_high_i16x8_reg?)),
+        K::PackedMulHighRoundScaleI16x8 => Some((
+            K::PackedMulHighRoundScaleI16x8Reg,
+            keys.packed_mul_high_round_scale_i16x8_reg?,
+        )),
+        K::PackedAddU64x2 => Some((K::PackedAddU64x2Reg, keys.packed_add_u64x2_reg?)),
+        K::PackedSubU64x2 => Some((K::PackedSubU64x2Reg, keys.packed_sub_u64x2_reg?)),
+        K::PackedMaxI16x8 => Some((K::PackedMaxI16x8Reg, keys.packed_max_i16x8_reg?)),
+        K::PackedCmpEqI16x8 => Some((K::PackedCmpEqI16x8Reg, keys.packed_cmpeq_i16x8_reg?)),
         K::PackedShiftRightArithmeticI16x8 { count } => Some((
             K::PackedShiftRightArithmeticI16x8Reg { count },
             keys.packed_shift_right_i16x8_reg?,
@@ -1171,6 +1417,345 @@ fn packed_reg_equivalent(
         K::PackedMulF64x2 => Some((K::PackedMulF64x2Reg, keys.packed_mul_f64x2_reg?)),
         K::PackedDivF64x2 => Some((K::PackedDivF64x2Reg, keys.packed_div_f64x2_reg?)),
         _ => None,
+    }
+}
+
+fn packed_consumer_admits_aarch64_vector(
+    inst: &LegalizedScalarInstruction,
+    target: semantic_vocabulary::PlaceId,
+    target_bytes: u32,
+    keys: &selected_instructions::SelectedConstraintKeys,
+) -> bool {
+    if is_f32x8_op(&inst.kind) {
+        return false;
+    }
+    let check_arg = |arg: &terminal_psi::StructuralArgument, expected_bytes: u32| -> bool {
+        if arg.place != target {
+            return true;
+        }
+        arg.access == StructuralAccess::SharedBorrow
+            && arg.path.is_empty()
+            && expected_bytes == target_bytes
+    };
+    match &inst.kind {
+        LegalizedScalarInstructionKind::PackedIntegerBinary {
+            result,
+            operation,
+            left,
+            right,
+        } => {
+            if result.place == target {
+                return false;
+            }
+            let (sel_kind, lb, rb) = match operation {
+                PackedIntegerBinaryOperation::WrappingAddI16x8 => {
+                    (SelectedInstructionKind::PackedAddI16x8, 16, 16)
+                }
+                PackedIntegerBinaryOperation::WrappingSubI16x8 => {
+                    (SelectedInstructionKind::PackedSubI16x8, 16, 16)
+                }
+                PackedIntegerBinaryOperation::ShuffleI16x8 { lanes } => {
+                    if PackedShuffleFastPattern::from_lanes(*lanes).is_some() {
+                        (
+                            SelectedInstructionKind::PackedShuffleI16x8 { lanes: *lanes },
+                            16,
+                            16,
+                        )
+                    } else {
+                        (
+                            SelectedInstructionKind::PackedShuffleGeneralI16x8 { lanes: *lanes },
+                            16,
+                            16,
+                        )
+                    }
+                }
+                PackedIntegerBinaryOperation::WrappingAddU8x16 => {
+                    (SelectedInstructionKind::PackedAddU8x16, 16, 16)
+                }
+                PackedIntegerBinaryOperation::MinI16x8 => {
+                    (SelectedInstructionKind::PackedMinI16x8, 16, 16)
+                }
+                PackedIntegerBinaryOperation::CmpGtI16x8 => {
+                    (SelectedInstructionKind::PackedCmpGtI16x8, 16, 16)
+                }
+                PackedIntegerBinaryOperation::BitAndI16x8 => {
+                    (SelectedInstructionKind::PackedBitAndI16x8, 16, 16)
+                }
+                PackedIntegerBinaryOperation::BitAndNotI16x8 => {
+                    (SelectedInstructionKind::PackedBitAndNotI16x8, 16, 16)
+                }
+                PackedIntegerBinaryOperation::WrappingAddU32x4
+                | PackedIntegerBinaryOperation::WrappingAddI32x4 => {
+                    (SelectedInstructionKind::PackedAddU32x4, 16, 16)
+                }
+                PackedIntegerBinaryOperation::UdotU8x16ToU32x4 => {
+                    (SelectedInstructionKind::PackedUdotU8x16ToU32x4, 16, 16)
+                }
+                PackedIntegerBinaryOperation::BitXorU64x2 => {
+                    (SelectedInstructionKind::PackedBitXorU64x2, 16, 16)
+                }
+                PackedIntegerBinaryOperation::ClmulStepU64x2 => {
+                    (SelectedInstructionKind::PackedClmulStepU64x2, 16, 16)
+                }
+                PackedIntegerBinaryOperation::AbsDiffI16x8 => {
+                    (SelectedInstructionKind::PackedAbsDiffI16x8, 16, 16)
+                }
+                PackedIntegerBinaryOperation::WrappingMulI16x8 => {
+                    (SelectedInstructionKind::PackedMulI16x8, 16, 16)
+                }
+                PackedIntegerBinaryOperation::MulHighI16x8 => {
+                    (SelectedInstructionKind::PackedMulHighI16x8, 16, 16)
+                }
+                PackedIntegerBinaryOperation::MulHighRoundScaleI16x8 => (
+                    SelectedInstructionKind::PackedMulHighRoundScaleI16x8,
+                    16,
+                    16,
+                ),
+                PackedIntegerBinaryOperation::WrappingAddU64x2 => {
+                    (SelectedInstructionKind::PackedAddU64x2, 16, 16)
+                }
+                PackedIntegerBinaryOperation::WrappingSubU64x2 => {
+                    (SelectedInstructionKind::PackedSubU64x2, 16, 16)
+                }
+                PackedIntegerBinaryOperation::MaxI16x8 => {
+                    (SelectedInstructionKind::PackedMaxI16x8, 16, 16)
+                }
+                PackedIntegerBinaryOperation::CmpEqI16x8 => {
+                    (SelectedInstructionKind::PackedCmpEqI16x8, 16, 16)
+                }
+                PackedIntegerBinaryOperation::ShuffleBytesU8x16 => {
+                    (SelectedInstructionKind::PackedTblU8x16, 16, 16)
+                }
+                PackedIntegerBinaryOperation::BitOrU8x16 => {
+                    (SelectedInstructionKind::PackedBitOrU8x16, 16, 16)
+                }
+                PackedIntegerBinaryOperation::CmpEqU8x16 => {
+                    (SelectedInstructionKind::PackedCmpEqU8x16, 16, 16)
+                }
+                PackedIntegerBinaryOperation::CmpGtI8x16 => {
+                    (SelectedInstructionKind::PackedCmpGtI8x16, 16, 16)
+                }
+                PackedIntegerBinaryOperation::BitAndU8x16 => {
+                    (SelectedInstructionKind::PackedBitAndU8x16, 16, 16)
+                }
+                PackedIntegerBinaryOperation::BitAndU32x4 => {
+                    (SelectedInstructionKind::PackedBitAndU32x4, 16, 16)
+                }
+                PackedIntegerBinaryOperation::BitAndNotU32x4 => {
+                    (SelectedInstructionKind::PackedBitAndNotU32x4, 16, 16)
+                }
+                PackedIntegerBinaryOperation::BitXorU32x4 => {
+                    (SelectedInstructionKind::PackedBitXorU32x4, 16, 16)
+                }
+                PackedIntegerBinaryOperation::BitOrU32x4 => {
+                    (SelectedInstructionKind::PackedBitOrU32x4, 16, 16)
+                }
+                PackedIntegerBinaryOperation::WrappingSubU8x16 => {
+                    (SelectedInstructionKind::PackedSubU8x16, 16, 16)
+                }
+                PackedIntegerBinaryOperation::MinU8x16 => {
+                    (SelectedInstructionKind::PackedMinU8x16, 16, 16)
+                }
+                PackedIntegerBinaryOperation::MaxU8x16 => {
+                    (SelectedInstructionKind::PackedMaxU8x16, 16, 16)
+                }
+                PackedIntegerBinaryOperation::CmpEqU32x4 => {
+                    (SelectedInstructionKind::PackedCmpEqU32x4, 16, 16)
+                }
+                PackedIntegerBinaryOperation::CmpGtI32x4 => {
+                    (SelectedInstructionKind::PackedCmpGtI32x4, 16, 16)
+                }
+                PackedIntegerBinaryOperation::UnpackLowDoublewordsU32x4 => (
+                    SelectedInstructionKind::PackedShuffleI16x8 {
+                        lanes: [0, 1, 8, 9, 2, 3, 10, 11],
+                    },
+                    16,
+                    16,
+                ),
+                PackedIntegerBinaryOperation::UnpackHighDoublewordsU32x4 => (
+                    SelectedInstructionKind::PackedShuffleI16x8 {
+                        lanes: [4, 5, 12, 13, 6, 7, 14, 15],
+                    },
+                    16,
+                    16,
+                ),
+                PackedIntegerBinaryOperation::UnpackLowQuadwordsU32x4 => (
+                    SelectedInstructionKind::PackedShuffleI16x8 {
+                        lanes: [0, 1, 2, 3, 8, 9, 10, 11],
+                    },
+                    16,
+                    16,
+                ),
+                PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4 => (
+                    SelectedInstructionKind::PackedShuffleI16x8 {
+                        lanes: [4, 5, 6, 7, 12, 13, 14, 15],
+                    },
+                    16,
+                    16,
+                ),
+                PackedIntegerBinaryOperation::WrappingMulI32x4 => {
+                    (SelectedInstructionKind::PackedMulI32x4, 16, 16)
+                }
+                PackedIntegerBinaryOperation::WrappingSubI32x4
+                | PackedIntegerBinaryOperation::WrappingSubU32x4 => {
+                    (SelectedInstructionKind::PackedSubI32x4, 16, 16)
+                }
+                PackedIntegerBinaryOperation::PackI32x4PairToI16x8Saturating => (
+                    SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating,
+                    16,
+                    16,
+                ),
+                PackedIntegerBinaryOperation::ConcatU8x8 => {
+                    (SelectedInstructionKind::PackedConcatU8x8, 8, 8)
+                }
+                PackedIntegerBinaryOperation::NarrowPairI16x8ToU8x16Saturating => (
+                    SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating,
+                    16,
+                    16,
+                ),
+            };
+            packed_reg_equivalent(sel_kind, keys).is_some()
+                && check_arg(left, lb)
+                && check_arg(right, rb)
+        }
+        LegalizedScalarInstructionKind::PackedIntegerUnary {
+            result,
+            operation,
+            source,
+        } => {
+            if result.place == target {
+                return false;
+            }
+            let (sel_kind, ib) = match operation {
+                PackedIntegerUnaryOperation::ShiftRightArithmeticI16x8 { count } => (
+                    SelectedInstructionKind::PackedShiftRightArithmeticI16x8 { count: *count },
+                    16,
+                ),
+                PackedIntegerUnaryOperation::WidenU8x8ToI16x8 => {
+                    (SelectedInstructionKind::PackedWidenU8x8ToI16x8, 8)
+                }
+                PackedIntegerUnaryOperation::NarrowI16x8ToU8x8Saturating => (
+                    SelectedInstructionKind::PackedNarrowI16x8ToU8x8Saturating,
+                    16,
+                ),
+                PackedIntegerUnaryOperation::WidenU8x4ToI16x8 => {
+                    (SelectedInstructionKind::PackedWidenU8x4ToI16x8, 4)
+                }
+                PackedIntegerUnaryOperation::NarrowI16x8ToU8x4Saturating => (
+                    SelectedInstructionKind::PackedNarrowI16x8ToU8x4Saturating,
+                    16,
+                ),
+                PackedIntegerUnaryOperation::AbsI16x8 => {
+                    (SelectedInstructionKind::PackedAbsI16x8, 16)
+                }
+                PackedIntegerUnaryOperation::ShiftRightArithmeticI32x4 { count } => (
+                    SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { count: *count },
+                    16,
+                ),
+                PackedIntegerUnaryOperation::ShiftLeftU32x4 { count } => (
+                    SelectedInstructionKind::PackedShiftLeftU32x4 { count: *count },
+                    16,
+                ),
+                PackedIntegerUnaryOperation::ShiftRightLogicalU32x4 { count } => (
+                    SelectedInstructionKind::PackedShiftRightLogicalU32x4 { count: *count },
+                    16,
+                ),
+                PackedIntegerUnaryOperation::WidenI16x4ToI32x4 => {
+                    (SelectedInstructionKind::PackedWidenI16x4ToI32x4, 8)
+                }
+                PackedIntegerUnaryOperation::NarrowI32x4ToI16x4Saturating => (
+                    SelectedInstructionKind::PackedNarrowI32x4ToI16x4Saturating,
+                    16,
+                ),
+                PackedIntegerUnaryOperation::WidenDupU8x4ToI16x8 => {
+                    (SelectedInstructionKind::PackedWidenDupU8x4ToI16x8, 4)
+                }
+                PackedIntegerUnaryOperation::RoundingShiftRightArithmeticI32x4 { count } => (
+                    SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 {
+                        count: *count,
+                    },
+                    16,
+                ),
+                PackedIntegerUnaryOperation::WidenLowI16x8ToI32x4 => {
+                    (SelectedInstructionKind::PackedWidenLowI16x8ToI32x4, 16)
+                }
+                PackedIntegerUnaryOperation::WidenHighI16x8ToI32x4 => {
+                    (SelectedInstructionKind::PackedWidenHighI16x8ToI32x4, 16)
+                }
+                PackedIntegerUnaryOperation::LoadLeU32x4 => {
+                    (SelectedInstructionKind::PackedBitOrU32x4, 16)
+                }
+                PackedIntegerUnaryOperation::LoadI16x4ZeroExtend
+                | PackedIntegerUnaryOperation::Deinterleave3U8x16
+                | PackedIntegerUnaryOperation::Interleave3U8x16
+                | PackedIntegerUnaryOperation::Deinterleave4U8x16
+                | PackedIntegerUnaryOperation::Interleave4U8x16
+                | PackedIntegerUnaryOperation::Interleave4U8x8
+                | PackedIntegerUnaryOperation::MovemaskU8x16 => return false,
+            };
+            packed_reg_equivalent(sel_kind, keys).is_some() && check_arg(source, ib)
+        }
+        LegalizedScalarInstructionKind::PackedFloatBinary {
+            result,
+            operation,
+            left,
+            right,
+        } => {
+            if result.place == target {
+                return false;
+            }
+            let sel_kind = match operation {
+                semantic_vocabulary::PackedFloatBinaryOperation::AddF32x4 => {
+                    SelectedInstructionKind::PackedAddF32x4
+                }
+                semantic_vocabulary::PackedFloatBinaryOperation::SubF32x4 => {
+                    SelectedInstructionKind::PackedSubF32x4
+                }
+                semantic_vocabulary::PackedFloatBinaryOperation::MulF32x4 => {
+                    SelectedInstructionKind::PackedMulF32x4
+                }
+                semantic_vocabulary::PackedFloatBinaryOperation::DivF32x4 => {
+                    SelectedInstructionKind::PackedDivF32x4
+                }
+                semantic_vocabulary::PackedFloatBinaryOperation::AddF64x2 => {
+                    SelectedInstructionKind::PackedAddF64x2
+                }
+                semantic_vocabulary::PackedFloatBinaryOperation::SubF64x2 => {
+                    SelectedInstructionKind::PackedSubF64x2
+                }
+                semantic_vocabulary::PackedFloatBinaryOperation::MulF64x2 => {
+                    SelectedInstructionKind::PackedMulF64x2
+                }
+                semantic_vocabulary::PackedFloatBinaryOperation::DivF64x2 => {
+                    SelectedInstructionKind::PackedDivF64x2
+                }
+                semantic_vocabulary::PackedFloatBinaryOperation::AddF32x8
+                | semantic_vocabulary::PackedFloatBinaryOperation::SubF32x8
+                | semantic_vocabulary::PackedFloatBinaryOperation::MulF32x8 => return false,
+            };
+            packed_reg_equivalent(sel_kind, keys).is_some()
+                && check_arg(left, 16)
+                && check_arg(right, 16)
+        }
+        LegalizedScalarInstructionKind::PackedFloatTernary {
+            result,
+            operation,
+            a,
+            b,
+            c,
+        } => {
+            if result.place == target {
+                return false;
+            }
+            matches!(
+                operation,
+                semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x4
+            ) && packed_reg_equivalent(SelectedInstructionKind::PackedFmaF32x4, keys).is_some()
+                && check_arg(a, 16)
+                && check_arg(b, 16)
+                && check_arg(c, 16)
+        }
+        _ => false,
     }
 }
 

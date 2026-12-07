@@ -1049,22 +1049,30 @@ impl PlaceAliasingFacts {
             })
     }
 
-    /// True when a 16-byte packed result flows exclusively through optional
-    /// deferred-local and single-field zero-offset wrapper forwarding into a
-    /// direct two-GPR `ReturnAggregate`, so it can be extracted into 64-bit
+    /// True when a 4-, 8-, or 16-byte packed result flows exclusively through
+    /// optional deferred-local and single-field zero-offset wrapper forwarding
+    /// into a direct GPR `ReturnAggregate`, so it can be extracted into GPR
     /// fragments without allocating a stack slot.
-    pub(crate) fn packed_result_returns_in_gpr_pair(
+    pub(crate) fn packed_result_returns_in_gprs(
         &self,
         source: &NativeFunction<'_>,
         producer_op: OperationId,
         result_place: PlaceId,
+        result_bytes: u32,
     ) -> bool {
         let Some(result_placement) = source.call_plan.result.as_ref() else {
             return false;
         };
-        if result_placement.shape.byte_size != 16
-            || !matches!(
-                result_placement.locations.as_slice(),
+        let is_gpr = |reg: &calling_conventions::MachineRegister| {
+            !matches!(
+                reg,
+                calling_conventions::MachineRegister::Aarch64V(_)
+                    | calling_conventions::MachineRegister::X86Xmm(_)
+            )
+        };
+        let locations_match = match (result_bytes, result_placement.locations.as_slice()) {
+            (
+                16,
                 [
                     calling_conventions::ValueLocation::Register {
                         register: r0,
@@ -1075,17 +1083,33 @@ impl PlaceAliasingFacts {
                         register: r1,
                         value_byte_offset: 8,
                         byte_size: 8,
-                    }
-                ] if !matches!(
-                    r0,
-                    calling_conventions::MachineRegister::Aarch64V(_)
-                        | calling_conventions::MachineRegister::X86Xmm(_)
-                ) && !matches!(
-                    r1,
-                    calling_conventions::MachineRegister::Aarch64V(_)
-                        | calling_conventions::MachineRegister::X86Xmm(_)
-                )
-            )
+                    },
+                ],
+            ) => is_gpr(r0) && is_gpr(r1),
+            (
+                8,
+                [
+                    calling_conventions::ValueLocation::Register {
+                        register: r0,
+                        value_byte_offset: 0,
+                        byte_size: 8,
+                    },
+                ],
+            ) => is_gpr(r0),
+            (
+                4,
+                [
+                    calling_conventions::ValueLocation::Register {
+                        register: r0,
+                        value_byte_offset: 0,
+                        byte_size: 4,
+                    },
+                ],
+            ) => is_gpr(r0),
+            _ => false,
+        };
+        if result_placement.shape.byte_size != result_bytes
+            || !locations_match
             || source.structural.is_none()
         {
             return false;
@@ -1136,7 +1160,7 @@ impl PlaceAliasingFacts {
                                 ) if segments.is_empty()
                             )
                             && *byte_offset == 0
-                            && shape.byte_size == 16
+                            && shape.byte_size == result_bytes
                             && indices.is_empty()
                             && result.claims.is_empty()
                             && result.qualification_establishments.is_empty()
@@ -1156,7 +1180,7 @@ impl PlaceAliasingFacts {
                             fields: initializers,
                             shape,
                             ..
-                        } if shape.byte_size == 16
+                        } if shape.byte_size == result_bytes
                             && result.claims.is_empty()
                             && result.qualification_establishments.is_empty()
                             && matches!(
@@ -1307,6 +1331,213 @@ impl PlaceAliasingFacts {
             };
             current_producer = hop_op;
             current = hop_place;
+        }
+        false
+    }
+
+    /// True when a 16-byte packed result flows (optionally through deferred
+    /// local stores across straight-line single-predecessor blocks) exclusively
+    /// to later packed vector consumers along that same straight-line chain,
+    /// never escaping through other instructions, terminators, or other blocks.
+    pub(crate) fn packed_result_is_local_vector_only(
+        &self,
+        source: &NativeFunction<'_>,
+        producer_op: OperationId,
+        result_place: PlaceId,
+        consumer_admits: impl Fn(&LegalizedScalarInstruction, PlaceId) -> bool,
+    ) -> bool {
+        if source.structural.is_none() {
+            return false;
+        }
+        let Some((def_block_idx, def_inst_idx)) =
+            source.blocks.iter().enumerate().find_map(|(b_idx, block)| {
+                block
+                    .instructions
+                    .iter()
+                    .position(|inst| inst.operation == producer_op)
+                    .map(|i_idx| (b_idx, i_idx))
+            })
+        else {
+            return false;
+        };
+        let block_count = source.blocks.len();
+        let block_pos = |id: semantic_vocabulary::BlockId| -> Option<usize> {
+            source.blocks.iter().position(|block| block.id == id)
+        };
+        let mut pred_counts = vec![0u32; block_count];
+        for block in &source.blocks {
+            let mut bump = |target: semantic_vocabulary::BlockId| {
+                if let Some(pos) = block_pos(target) {
+                    pred_counts[pos] = pred_counts[pos].saturating_add(1);
+                }
+            };
+            match &block.terminator {
+                LegalizedScalarTerminator::Jump { successor, .. } => bump(successor.target),
+                LegalizedScalarTerminator::Conditional {
+                    when_true,
+                    when_false,
+                    ..
+                } => {
+                    bump(when_true.target);
+                    bump(when_false.target);
+                }
+                LegalizedScalarTerminator::StructuralCase { cases, .. } => {
+                    for case in cases {
+                        bump(case.target);
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Build the straight-line single-predecessor block chain starting at
+        // `def_block_idx` in strictly ascending block index order so lowering
+        // always visits the producer before every consumer in the chain.
+        let mut chain = vec![def_block_idx];
+        let mut cur_block = def_block_idx;
+        while let LegalizedScalarTerminator::Jump { successor, .. } =
+            &source.blocks[cur_block].terminator
+        {
+            if !successor.structural_bindings.is_empty() || !successor.cleanup_calls.is_empty() {
+                break;
+            }
+            let Some(next_idx) = block_pos(successor.target) else {
+                break;
+            };
+            if next_idx <= cur_block
+                || pred_counts[next_idx] != 1
+                || source.blocks[next_idx].id == source.entry_block
+                || !source.blocks[next_idx].structural_parameters.is_empty()
+            {
+                break;
+            }
+            chain.push(next_idx);
+            cur_block = next_idx;
+        }
+        let mut current = result_place;
+        let mut current_pos = (def_block_idx, def_inst_idx);
+        for _ in 0..4 {
+            for (b_idx, block) in source.blocks.iter().enumerate() {
+                let in_chain = chain.contains(&b_idx);
+                if !in_chain
+                    && block.instructions.iter().any(|inst| {
+                        !self.is_deferred_establish(inst.operation, current)
+                            && instruction_mentions_place(inst, current)
+                    })
+                {
+                    return false;
+                }
+                let terminator_mentions = match &block.terminator {
+                    LegalizedScalarTerminator::Return(returned) => {
+                        return_value_mentions_place(&returned.value, current)
+                    }
+                    LegalizedScalarTerminator::Jump { successor, .. } => {
+                        successor_mentions_place(successor, current)
+                    }
+                    LegalizedScalarTerminator::Conditional {
+                        when_true,
+                        when_false,
+                        ..
+                    } => {
+                        successor_mentions_place(when_true, current)
+                            || successor_mentions_place(when_false, current)
+                    }
+                    LegalizedScalarTerminator::StructuralCase {
+                        source: subject,
+                        cases,
+                        ..
+                    } => {
+                        let subject_place = match subject {
+                            legalized_operations::LegalizedStructuralCaseSource::OperationResult {
+                                result,
+                                ..
+                            } => result.place,
+                            legalized_operations::LegalizedStructuralCaseSource::Parameter {
+                                declaration,
+                            }
+                            | legalized_operations::LegalizedStructuralCaseSource::BorrowedParameter {
+                                declaration,
+                            }
+                            | legalized_operations::LegalizedStructuralCaseSource::BlockParameter {
+                                declaration,
+                                ..
+                            } => declaration.place,
+                        };
+                        subject_place == current
+                            || cases.iter().any(|case| {
+                                case.structural_bindings
+                                    .iter()
+                                    .any(|b| b.semantic.argument.place == current)
+                                    || case
+                                        .cleanup_calls
+                                        .iter()
+                                        .any(|(_, call)| call_mentions_place(call, current))
+                            })
+                    }
+                    LegalizedScalarTerminator::ReturnCleanup {
+                        returned, calls, ..
+                    } => {
+                        calls
+                            .iter()
+                            .any(|(_, call)| call_mentions_place(call, current))
+                            || return_value_mentions_place(&returned.value, current)
+                    }
+                    LegalizedScalarTerminator::InvokeNoNormal { call, .. } => {
+                        call_mentions_place(call, current)
+                    }
+                    LegalizedScalarTerminator::PrivilegeExit {
+                        restored_registers: Some(regs),
+                        ..
+                    } => regs.source == current,
+                    _ => false,
+                };
+                if terminator_mentions {
+                    return false;
+                }
+            }
+
+            let mut next_hop: Option<((usize, usize), PlaceId)> = None;
+            let mut packed_consumers = 0usize;
+            for &b_idx in &chain {
+                for (i_idx, inst) in source.blocks[b_idx].instructions.iter().enumerate() {
+                    if (b_idx, i_idx) == current_pos
+                        || self.is_deferred_establish(inst.operation, current)
+                    {
+                        continue;
+                    }
+                    if !instruction_mentions_place(inst, current) {
+                        continue;
+                    }
+                    if (b_idx, i_idx) < current_pos {
+                        return false;
+                    }
+                    match &inst.kind {
+                        Kind::StoreStructuralField {
+                            destination, value, ..
+                        } if *value == current
+                            && self.is_deferred_store(
+                                inst.operation,
+                                destination.place(),
+                                current,
+                            ) =>
+                        {
+                            if next_hop.is_some() || packed_consumers > 0 {
+                                return false;
+                            }
+                            next_hop = Some(((b_idx, i_idx), destination.place()));
+                        }
+                        _ if next_hop.is_none() && consumer_admits(inst, current) => {
+                            packed_consumers += 1;
+                        }
+                        _ => return false,
+                    }
+                }
+            }
+            if let Some((hop_pos, hop_place)) = next_hop {
+                current_pos = hop_pos;
+                current = hop_place;
+            } else {
+                return packed_consumers > 0;
+            }
         }
         false
     }
@@ -2669,7 +2900,7 @@ mod tests {
         let (decl, inputs) = positive.native_layout_inputs();
         let src = NativeFunction::new(&positive, geometries.get(decl, inputs).unwrap());
         let facts = PlaceAliasingFacts::analyze(&src);
-        assert!(facts.packed_result_returns_in_gpr_pair(&src, op_packed, packed));
+        assert!(facts.packed_result_returns_in_gprs(&src, op_packed, packed, 16));
 
         // Negative: extra non-return borrow of `packed` requires a real stack slot.
         let extra = make_fn(shape, true);
@@ -2681,7 +2912,7 @@ mod tests {
         let (decl, inputs) = extra.native_layout_inputs();
         let src = NativeFunction::new(&extra, geometries.get(decl, inputs).unwrap());
         let facts = PlaceAliasingFacts::analyze(&src);
-        assert!(!facts.packed_result_returns_in_gpr_pair(&src, op_packed, packed));
+        assert!(!facts.packed_result_returns_in_gprs(&src, op_packed, packed, 16));
 
         // Negative: homogeneous float aggregate returned in FP/SIMD registers is not a GPR pair.
         let hfa = make_fn(
@@ -2700,6 +2931,234 @@ mod tests {
         let (decl, inputs) = hfa.native_layout_inputs();
         let src = NativeFunction::new(&hfa, geometries.get(decl, inputs).unwrap());
         let facts = PlaceAliasingFacts::analyze(&src);
-        assert!(!facts.packed_result_returns_in_gpr_pair(&src, op_packed, packed));
+        assert!(!facts.packed_result_returns_in_gprs(&src, op_packed, packed, 16));
+    }
+
+    #[test]
+    fn packed_local_vector_only_accepts_deferred_chain_and_rejects_escape() {
+        let b1 = BlockId::new(1).unwrap();
+        let b2 = BlockId::new(2).unwrap();
+        let elem_ty = StructuralTypeId::new(1).unwrap();
+        let arr_ty = StructuralTypeId::new(2).unwrap();
+        let a = PlaceId::new(1).unwrap();
+        let b = PlaceId::new(2).unwrap();
+        let prod_tmp = PlaceId::new(3).unwrap();
+        let prod_local = PlaceId::new(4).unwrap();
+        let out_place = PlaceId::new(5).unwrap();
+        let op_local = OperationId::new(1).unwrap();
+        let op_udot = OperationId::new(2).unwrap();
+        let op_add = OperationId::new(4).unwrap();
+        let shape = ValueShape {
+            byte_size: 16,
+            alignment: 4,
+            class: ValueClass::Integer,
+        };
+        let make_fn = |escape_to_return: bool| {
+            let mut b2_insts = vec![
+                test_instruction(
+                    2,
+                    Kind::PackedIntegerBinary {
+                        operation:
+                            semantic_vocabulary::PackedIntegerBinaryOperation::UdotU8x16ToU32x4,
+                        left: StructuralArgument {
+                            place: a,
+                            access: StructuralAccess::SharedBorrow,
+                            path: Vec::new(),
+                        },
+                        right: StructuralArgument {
+                            place: b,
+                            access: StructuralAccess::SharedBorrow,
+                            path: Vec::new(),
+                        },
+                        result: test_result(prod_tmp, arr_ty, StructuralMultiplicity::Unrestricted),
+                    },
+                ),
+                test_instruction(
+                    3,
+                    Kind::StoreStructuralField {
+                        destination: StructuralWindowRoot::OwnedResult {
+                            producer: op_local,
+                            result: test_result(
+                                prod_local,
+                                arr_ty,
+                                StructuralMultiplicity::Unrestricted,
+                            ),
+                        },
+                        path: Vec::new(),
+                        field: None,
+                        value: prod_tmp,
+                        byte_offset: 0,
+                        shape,
+                        indices: Vec::new(),
+                    },
+                ),
+                test_instruction(
+                    4,
+                    Kind::PackedIntegerBinary {
+                        operation:
+                            semantic_vocabulary::PackedIntegerBinaryOperation::WrappingAddU32x4,
+                        left: StructuralArgument {
+                            place: a,
+                            access: StructuralAccess::SharedBorrow,
+                            path: Vec::new(),
+                        },
+                        right: StructuralArgument {
+                            place: prod_local,
+                            access: StructuralAccess::SharedBorrow,
+                            path: Vec::new(),
+                        },
+                        result: test_result(
+                            out_place,
+                            arr_ty,
+                            StructuralMultiplicity::Unrestricted,
+                        ),
+                    },
+                ),
+            ];
+            let returned_place = if escape_to_return {
+                prod_local
+            } else {
+                out_place
+            };
+            let returned_op = if escape_to_return { op_local } else { op_add };
+            let signature = CallSignature {
+                parameters: Vec::new(),
+                result: Some(shape),
+            };
+            let target = NativeTarget::host();
+            let call_plan =
+                evaluate_call_plan(CallingPolicy::native_for_target(target), &signature).unwrap();
+            LegalizedScalarFunction {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                call_plan,
+                parameters: Vec::new(),
+                entry_block: b1,
+                structural: Some(LegalizedStructuralContract {
+                    result: None,
+                    structural_types: test_types(elem_ty, arr_ty).into(),
+                    parameters: Vec::new(),
+                    structural_places: vec![
+                        terminal_psi::StructuralPlaceDeclaration {
+                            id: prod_tmp,
+                            kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                                producer: op_udot,
+                                structural_type: arr_ty,
+                            },
+                        },
+                        terminal_psi::StructuralPlaceDeclaration {
+                            id: prod_local,
+                            kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                                producer: op_local,
+                                structural_type: arr_ty,
+                            },
+                        },
+                        terminal_psi::StructuralPlaceDeclaration {
+                            id: out_place,
+                            kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                                producer: op_add,
+                                structural_type: arr_ty,
+                            },
+                        },
+                    ],
+                    entry_claims: Vec::new(),
+                    published_service_ceiling: Vec::new(),
+                }),
+                blocks: vec![
+                    LegalizedScalarBlock {
+                        id: b1,
+                        parameters: Vec::new(),
+                        structural_parameters: Arc::from([]),
+                        instructions: vec![test_instruction(
+                            1,
+                            Kind::EstablishStructuralLocal {
+                                result: test_result(
+                                    prod_local,
+                                    arr_ty,
+                                    StructuralMultiplicity::Unrestricted,
+                                ),
+                                shape,
+                            },
+                        )],
+                        terminator: LegalizedScalarTerminator::Jump {
+                            successor: legalized_operations::LegalizedScalarSuccessor {
+                                target: b2,
+                                edge: EdgeId::new(2).unwrap(),
+                                bindings: Vec::new(),
+                                structural_bindings: Vec::new(),
+                                cleanup_calls: Vec::new(),
+                                work: Vec::new(),
+                            },
+                            effect: EffectLink {
+                                input: 0,
+                                output: 1,
+                            },
+                            ownership: Vec::new(),
+                        },
+                    },
+                    LegalizedScalarBlock {
+                        id: b2,
+                        parameters: Vec::new(),
+                        structural_parameters: Arc::from([]),
+                        instructions: std::mem::take(&mut b2_insts),
+                        terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                            edge: EdgeId::new(1).unwrap(),
+                            value: LegalizedScalarReturnValue::Structural {
+                                source: legalized_operations::LegalizedStructuralCaseSource::OperationResult {
+                                    operation: returned_op,
+                                    result: test_result(
+                                        returned_place,
+                                        arr_ty,
+                                        StructuralMultiplicity::Unrestricted,
+                                    ),
+                                },
+                            },
+                            work: Vec::new(),
+                            effect: EffectLink {
+                                input: 1,
+                                output: 2,
+                            },
+                            ownership: Vec::new(),
+                        }),
+                    },
+                ],
+            }
+        };
+
+        let admits = |inst: &LegalizedScalarInstruction, target: PlaceId| {
+            matches!(
+                &inst.kind,
+                Kind::PackedIntegerBinary {
+                    result,
+                    right,
+                    ..
+                } if result.place != target && right.place == target
+            )
+        };
+
+        // Positive: `prod_tmp` -> deferred store into `prod_local` (established in b1) -> packed add in b2.
+        let positive = make_fn(false);
+        let geometries = NativeGeometries::new(
+            std::iter::once(positive.native_layout_inputs()),
+            NativeTarget::host(),
+        )
+        .unwrap();
+        let (decl, inputs) = positive.native_layout_inputs();
+        let src = NativeFunction::new(&positive, geometries.get(decl, inputs).unwrap());
+        let facts = PlaceAliasingFacts::analyze(&src);
+        assert!(facts.packed_result_is_local_vector_only(&src, op_udot, prod_tmp, admits));
+
+        // Negative: `prod_local` escapes into the block terminator `Return`.
+        let escaping = make_fn(true);
+        let geometries = NativeGeometries::new(
+            std::iter::once(escaping.native_layout_inputs()),
+            NativeTarget::host(),
+        )
+        .unwrap();
+        let (decl, inputs) = escaping.native_layout_inputs();
+        let src = NativeFunction::new(&escaping, geometries.get(decl, inputs).unwrap());
+        let facts = PlaceAliasingFacts::analyze(&src);
+        assert!(!facts.packed_result_is_local_vector_only(&src, op_udot, prod_tmp, admits));
     }
 }

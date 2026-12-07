@@ -570,6 +570,24 @@ pub(crate) fn reseat(
             }
             return Ok(());
         }
+        if let Some((_, vreg, byte_size)) = builder
+            .transport
+            .packed_vectors
+            .iter()
+            .copied()
+            .find(|(place, _, _)| *place == *value)
+        {
+            builder.pending_provenance.operations.push(row.operation);
+            builder
+                .pending_provenance
+                .work
+                .extend(row.work.iter().cloned());
+            builder
+                .transport
+                .packed_vectors
+                .push((destination.place(), vreg, byte_size));
+            return Ok(());
+        }
         return Err(invalid());
     }
     source.structural.as_ref().ok_or(invalid())?;
