@@ -44,6 +44,7 @@ use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/constant_bytes.omg;
 use pipeline/03_check/00_lowered-psi-to-checked-psi/private_progress.omg as progress;
 use pipeline/03_check/00_lowered-psi-to-checked-psi/sync_model.omg as sync_model;
+use pipeline/03_check/00_lowered-psi-to-checked-psi/sync_extract.omg as sync_extract;
 
 use {compiler_foundation}/check_state.omg as cst;
 
@@ -17010,6 +17011,16 @@ public machine check_closed_progress(prog: @|arena|::ProgramArena, bodies: @|pro
         true -> |progress|::Result { error: |progress|::UNPROVED, pos: 0 }, _ -> |progress|::verify(bodies, entry)
     };
     result.error == 0 || refuse_progress(cs, result.error, result.pos)
+}
+
+// Verify a `StaticInterruptWork` event-loop `FlatIR` against an installed
+// interrupt handler `FlatIR` through the unified `sync_extract` + `sync_model`
+// universal (`forall`) kernel (closing `R11_01b` and `R11_02`).
+public machine check_interrupt_work_sync(work_ir: @|fir|::FlatIR, handler_ir: @|fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+    transition |sync_extract|::verify_interrupt_work_pair(work_ir, handler_ir) {
+        true -> true,
+        false -> refuse_progress(cs, |progress|::UNPROVED, work_ir.err_pos)
+    }
 }
 
 machine sync_ret_sum_cache(prog: @|arena|::ProgramArena, cs: @mutable |cst|::CheckState) terminates? {
