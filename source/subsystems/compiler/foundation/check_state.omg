@@ -320,6 +320,9 @@ public data CfgStates {
     cg_hi: [u64; 512];              // slot * 32 + k
     cg_cnt: [u8; 16];               // slot
     param_field_written: [u64; 512]; // slot * 32 + pid (written leaf-field mask on borrowed data param pid)
+    place_key: [u16; 2048];         // slot * 128 + p (versioned scalar/field value identity key)
+    place_agg_key: [u16; 2048];     // slot * 128 + pid (versioned whole-aggregate value identity key)
+    math_app_active: [u32; 16];     // slot -> active bitmask of assumed math-app entries
 }
 
 public data CheckState {
@@ -425,6 +428,18 @@ public data CheckState {
     assumed_props: [u16; 64];      // Active PropIds assumed along the current path
     assumed_prop_count: u8;        // <= 64
     is_theorem: u8;                // 1 if active machine has FLAG_IS_THEOREM
+    // Versioned value identity keys & assumed proof-only math-app forwarding table:
+    next_val_key: u16;             // Monotonic fresh key allocator (reset to 128; 1..127 reserved for entry params)
+    place_key: [u16; 128];         // Current value identity key for scalar/field slot 1..=127
+    place_agg_key: [u16; 128];     // Current value identity key for whole aggregate PlaceId 1..=127
+    val_key: [u16; 1024];          // Value identity key for ValId 1..=1023 (0 => default 32768 + v)
+    math_app_active: u32;          // Active bitmask of assumed math-app entries (bits 0..31)
+    math_app_count: u8;            // Append-only count of recorded math-app entries (0..=32)
+    math_app_decl: [u16; 32];      // DECL_MATH_DEF DeclId for entry e
+    math_app_argc: [u8; 32];       // Ordered argument count (0..=8) for entry e
+    math_app_args_key: [u16; 256]; // e * 8 + k -> canonical val_key of arg k
+    math_app_args_val: [u16; 256]; // e * 8 + k -> ValId of arg k (for exact singleton constant matching)
+    tb_save_math_app: u32;         // Saved math_app_active across commit_branch / restore_branch_undo
 
     // M12 Build unsafe permissions and Extent split/merge results (not in CfgStates):
     admitted_unsafe_mask: u64;

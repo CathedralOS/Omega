@@ -808,10 +808,30 @@ public machine math_decl_proof_term(
     d
 }
 
+const BI_NONE: u8        = 0;
+const BI_INT: u8         = 1;
+const BI_NAT: u8         = 2;
+const BI_RAT: u8         = 3;
+const BI_ADDRESS: u8     = 4;
+const BI_U8: u8          = 5;
+const BI_U16: u8         = 6;
+const BI_U32: u8         = 7;
+const BI_U64: u8         = 8;
+const BI_I8: u8          = 9;
+const BI_I16: u8         = 10;
+const BI_I32: u8         = 11;
+const BI_I64: u8         = 12;
+const BI_F32: u8         = 13;
+const BI_F64: u8         = 14;
+const BI_BOOL: u8        = 15;
+const BI_PROP: u8        = 16;
+const BI_UNTYPED_LIT: u8 = 17;
+
 data MathNameEnv [copy] {
     authored: bool;
     exported: bool;
     type_annotation: bool;
+    want_bool_result: bool;
     file_id: u64;
     aliases: [MathImport; 128];
     alias_count: u64;
@@ -826,6 +846,19 @@ data MathNameEnv [copy] {
     bind_start: [u32; 16];
     bind_len: [u32; 16];
     bind_depth: u32;
+    // Lazily allocated kernel constants for authored scalar/address expressions (0 = unset, else decl_id + 1).
+    bi_ty: [u32; 15];
+    bi_addr_bound: u32;
+    bi_lit_op: u32;
+    bi_embed_op: u32;
+    bi_arith_op: u32;
+    bi_neg_op: u32;
+    bi_cmp_prop_op: u32;
+    bi_cmp_bool_op: u32;
+    bi_logic_prop_op: u32;
+    bi_logic_bool_op: u32;
+    bi_not_prop_op: u32;
+    bi_not_bool_op: u32;
 }
 
 data ExprRes [copy] {
@@ -1061,9 +1094,332 @@ machine env_lookup_decl(src: @[u8], env: @MathNameEnv, ns: u32, nl: u32, file: u
 // Purely tail-recursive (`terminates?`), zero heap, fails closed on any syntax
 // error, unbound identifier, or stack overflow.
 const FRAME_FOUNDATION_ARGUMENT: u8 = 14;
+const FRAME_INFIX: u8               = 15;
+const FRAME_PREFIX: u8              = 16;
 const FOUNDATION_IDENTITY: u8 = 1;
 const FOUNDATION_SQUASH: u8 = 2;
 const FOUNDATION_BOX: u8 = 3;
+
+const INFIX_OR: u8  = 1;  // || (prec 1)
+const INFIX_AND: u8 = 2;  // && (prec 2)
+const INFIX_EQ: u8  = 3;  // == (prec 3)
+const INFIX_NEQ: u8 = 4;  // != (prec 3)
+const INFIX_LE: u8  = 5;  // <= (prec 3)
+const INFIX_LT: u8  = 6;  // <  (prec 3)
+const INFIX_GE: u8  = 7;  // >= (prec 3)
+const INFIX_GT: u8  = 8;  // >  (prec 3)
+const INFIX_ADD: u8 = 9;  // +  (prec 4)
+const INFIX_SUB: u8 = 10; // -  (prec 4)
+const INFIX_MUL: u8 = 11; // *  (prec 5)
+
+machine bi_push_assumption(ks: @mutable MathKernelState, ty: u32) -> u32 terminates? {
+    let idx: u32 = ks.sa.count;
+    let err: u8 = |tm|::sig_push_decl(@mutable ks.sa, |tm|::decl_assumption(0, ty));
+    match err == |lvl|::ERR_OK && idx < 4294967295 {
+        true -> idx + 1,
+        false -> 0
+    }
+}
+
+machine bi_type_sort0(ks: @mutable MathKernelState) -> u32 terminates? {
+    let lv0: u16 = |lvl|::level_const(@mutable ks.la, 0);
+    |tm|::term_sort(@ks.la, @mutable ks.ta, lv0, false)
+}
+
+machine bi_strict_sort0(ks: @mutable MathKernelState) -> u32 terminates? {
+    let lv0: u16 = |lvl|::level_const(@mutable ks.la, 0);
+    |tm|::term_sort(@ks.la, @mutable ks.ta, lv0, true)
+}
+
+machine ensure_bi_ty_id(ks: @mutable MathKernelState, env: @mutable MathNameEnv, kind: u8) -> u32 terminates? {
+    let ku: u64 = kind as u64;
+    transition ku >= 1 && ku <= 14 {
+        true -> get_or_mk(ks, env, ku),
+        false -> 0
+    }
+    machine get_or_mk(ks: @mutable MathKernelState, env: @mutable MathNameEnv, ku: u64) -> u32
+    requires ku >= 1, ku <= 14 terminates? {
+        let cur: u32 = env.bi_ty[ku];
+        transition cur != 0 {
+            true -> cur,
+            false -> {
+                let s0: u32 = bi_type_sort0(ks);
+                let id1: u32 = bi_push_assumption(ks, s0);
+                env.bi_ty[ku] = id1;
+                id1
+            }
+        }
+    }
+}
+
+machine ensure_bi_ty_term(ks: @mutable MathKernelState, env: @mutable MathNameEnv, kind: u8) -> u32 terminates? {
+    let id1: u32 = ensure_bi_ty_id(ks, env, kind);
+    match id1 > 0 {
+        true -> |tm|::term_const0(@mutable ks.ta, id1 - 1),
+        false -> 0
+    }
+}
+
+machine ensure_bi_addr_bound(ks: @mutable MathKernelState, env: @mutable MathNameEnv) -> u32 terminates? {
+    transition env.bi_addr_bound != 0 {
+        true -> |tm|::term_const0(@mutable ks.ta, env.bi_addr_bound - 1),
+        false -> {
+            let int_t: u32 = ensure_bi_ty_term(ks, env, BI_INT);
+            let id1: u32 = match int_t != 0 { true -> bi_push_assumption(ks, int_t), false -> 0 };
+            env.bi_addr_bound = id1;
+            match id1 > 0 { true -> |tm|::term_const0(@mutable ks.ta, id1 - 1), false -> 0 }
+        }
+    }
+}
+
+machine ensure_bi_lit_op(ks: @mutable MathKernelState, env: @mutable MathNameEnv) -> u32 terminates? {
+    transition env.bi_lit_op != 0 {
+        true -> |tm|::term_const0(@mutable ks.ta, env.bi_lit_op - 1),
+        false -> {
+            let s0: u32 = bi_type_sort0(ks);
+            let v0: u32 = |tm|::term_var(@mutable ks.ta, 0);
+            let ty: u32 = |tm|::term_pi(@mutable ks.ta, s0, v0);
+            let id1: u32 = bi_push_assumption(ks, ty);
+            env.bi_lit_op = id1;
+            match id1 > 0 { true -> |tm|::term_const0(@mutable ks.ta, id1 - 1), false -> 0 }
+        }
+    }
+}
+
+machine ensure_bi_embed_op(ks: @mutable MathKernelState, env: @mutable MathNameEnv) -> u32 terminates? {
+    transition env.bi_embed_op != 0 {
+        true -> |tm|::term_const0(@mutable ks.ta, env.bi_embed_op - 1),
+        false -> {
+            let int_t: u32 = ensure_bi_ty_term(ks, env, BI_INT);
+            let s0: u32 = bi_type_sort0(ks);
+            let v0: u32 = |tm|::term_var(@mutable ks.ta, 0);
+            let inner: u32 = match int_t != 0 { true -> |tm|::term_pi(@mutable ks.ta, v0, int_t), false -> 0 };
+            let ty: u32 = match inner != 0 { true -> |tm|::term_pi(@mutable ks.ta, s0, inner), false -> 0 };
+            let id1: u32 = match ty != 0 { true -> bi_push_assumption(ks, ty), false -> 0 };
+            env.bi_embed_op = id1;
+            match id1 > 0 { true -> |tm|::term_const0(@mutable ks.ta, id1 - 1), false -> 0 }
+        }
+    }
+}
+
+machine ensure_bi_arith_op(ks: @mutable MathKernelState, env: @mutable MathNameEnv) -> u32 terminates? {
+    transition env.bi_arith_op != 0 {
+        true -> |tm|::term_const0(@mutable ks.ta, env.bi_arith_op - 1),
+        false -> {
+            let s0: u32 = bi_type_sort0(ks);
+            let v0: u32 = |tm|::term_var(@mutable ks.ta, 0);
+            let v1: u32 = |tm|::term_var(@mutable ks.ta, 1);
+            let v2: u32 = |tm|::term_var(@mutable ks.ta, 2);
+            let p2: u32 = |tm|::term_pi(@mutable ks.ta, v1, v2);
+            let p1: u32 = |tm|::term_pi(@mutable ks.ta, v0, p2);
+            let ty: u32 = |tm|::term_pi(@mutable ks.ta, s0, p1);
+            let id1: u32 = bi_push_assumption(ks, ty);
+            env.bi_arith_op = id1;
+            match id1 > 0 { true -> |tm|::term_const0(@mutable ks.ta, id1 - 1), false -> 0 }
+        }
+    }
+}
+
+machine ensure_bi_neg_op(ks: @mutable MathKernelState, env: @mutable MathNameEnv) -> u32 terminates? {
+    transition env.bi_neg_op != 0 {
+        true -> |tm|::term_const0(@mutable ks.ta, env.bi_neg_op - 1),
+        false -> {
+            let s0: u32 = bi_type_sort0(ks);
+            let v0: u32 = |tm|::term_var(@mutable ks.ta, 0);
+            let v1: u32 = |tm|::term_var(@mutable ks.ta, 1);
+            let p1: u32 = |tm|::term_pi(@mutable ks.ta, v0, v1);
+            let ty: u32 = |tm|::term_pi(@mutable ks.ta, s0, p1);
+            let id1: u32 = bi_push_assumption(ks, ty);
+            env.bi_neg_op = id1;
+            match id1 > 0 { true -> |tm|::term_const0(@mutable ks.ta, id1 - 1), false -> 0 }
+        }
+    }
+}
+
+machine ensure_bi_cmp_op(ks: @mutable MathKernelState, env: @mutable MathNameEnv, as_bool: bool) -> u32 terminates? {
+    let cur: u32 = match as_bool { true -> env.bi_cmp_bool_op, false -> env.bi_cmp_prop_op };
+    transition cur != 0 {
+        true -> |tm|::term_const0(@mutable ks.ta, cur - 1),
+        false -> {
+            let s0: u32 = bi_type_sort0(ks);
+            let ret_t: u32 = match as_bool { true -> |tm|::term_two(@mutable ks.ta), false -> bi_strict_sort0(ks) };
+            let v0: u32 = |tm|::term_var(@mutable ks.ta, 0);
+            let v1: u32 = |tm|::term_var(@mutable ks.ta, 1);
+            let p2: u32 = |tm|::term_pi(@mutable ks.ta, v1, ret_t);
+            let p1: u32 = |tm|::term_pi(@mutable ks.ta, v0, p2);
+            let ty: u32 = |tm|::term_pi(@mutable ks.ta, s0, p1);
+            let id1: u32 = bi_push_assumption(ks, ty);
+            match as_bool { true -> { env.bi_cmp_bool_op = id1; }, false -> { env.bi_cmp_prop_op = id1; } };
+            match id1 > 0 { true -> |tm|::term_const0(@mutable ks.ta, id1 - 1), false -> 0 }
+        }
+    }
+}
+
+machine ensure_bi_logic_op(ks: @mutable MathKernelState, env: @mutable MathNameEnv, as_bool: bool) -> u32 terminates? {
+    let cur: u32 = match as_bool { true -> env.bi_logic_bool_op, false -> env.bi_logic_prop_op };
+    transition cur != 0 {
+        true -> |tm|::term_const0(@mutable ks.ta, cur - 1),
+        false -> {
+            let rt: u32 = match as_bool { true -> |tm|::term_two(@mutable ks.ta), false -> bi_strict_sort0(ks) };
+            let p1: u32 = |tm|::term_pi(@mutable ks.ta, rt, rt);
+            let ty: u32 = |tm|::term_pi(@mutable ks.ta, rt, p1);
+            let id1: u32 = bi_push_assumption(ks, ty);
+            match as_bool { true -> { env.bi_logic_bool_op = id1; }, false -> { env.bi_logic_prop_op = id1; } };
+            match id1 > 0 { true -> |tm|::term_const0(@mutable ks.ta, id1 - 1), false -> 0 }
+        }
+    }
+}
+
+machine ensure_bi_not_op(ks: @mutable MathKernelState, env: @mutable MathNameEnv, as_bool: bool) -> u32 terminates? {
+    let cur: u32 = match as_bool { true -> env.bi_not_bool_op, false -> env.bi_not_prop_op };
+    transition cur != 0 {
+        true -> |tm|::term_const0(@mutable ks.ta, cur - 1),
+        false -> {
+            let rt: u32 = match as_bool { true -> |tm|::term_two(@mutable ks.ta), false -> bi_strict_sort0(ks) };
+            let ty: u32 = |tm|::term_pi(@mutable ks.ta, rt, rt);
+            let id1: u32 = bi_push_assumption(ks, ty);
+            match as_bool { true -> { env.bi_not_bool_op = id1; }, false -> { env.bi_not_prop_op = id1; } };
+            match id1 > 0 { true -> |tm|::term_const0(@mutable ks.ta, id1 - 1), false -> 0 }
+        }
+    }
+}
+
+machine bi_carrier_of_ty_term(ks: @MathKernelState, env: @MathNameEnv, h: u32) -> u8 terminates? {
+    transition (h as u64) < 16384 {
+        true -> chk(ks, env, h as u64),
+        false -> BI_NONE
+    }
+    machine chk(ks: @MathKernelState, env: @MathNameEnv, hu: u64) -> u8
+    requires hu < 16384 terminates? {
+        let tag: u8 = ks.ta.tag[hu];
+        let c0: u32 = ks.ta.c0[hu];
+        transition {
+            tag == |tm|::T_TWO -> BI_BOOL,
+            tag == |tm|::T_SORT && ks.ta.c1[hu] == |tm|::SORT_STRICT -> BI_PROP,
+            tag == |tm|::T_CONST && c0 < 4294967295 -> find_bi(env, c0 + 1, 1),
+            _ -> BI_NONE
+        }
+    }
+    machine find_bi(env: @MathNameEnv, id1: u32, k: u64) -> u8 terminates? {
+        transition k <= 14 {
+            true -> match env.bi_ty[k] == id1 { true -> (k as u8), false -> find_bi(env, id1, k + 1) },
+            false -> BI_NONE
+        }
+    }
+}
+
+machine bi_carrier_of_expr(ks: @MathKernelState, env: @MathNameEnv, h: u32) -> u8 terminates? {
+    transition (h as u64) < 16384 {
+        true -> chk(ks, env, h as u64),
+        false -> BI_NONE
+    }
+    machine chk(ks: @MathKernelState, env: @MathNameEnv, hu: u64) -> u8
+    requires hu < 16384 terminates? {
+        let tag: u8 = ks.ta.tag[hu];
+        let c0: u32 = ks.ta.c0[hu];
+        let c1: u32 = ks.ta.c1[hu];
+        transition {
+            tag == |tm|::T_TWO_ZERO || tag == |tm|::T_TWO_ONE -> BI_BOOL,
+            tag == |tm|::T_ID || tag == |tm|::T_SQUASH -> BI_PROP,
+            tag == |tm|::T_VAR && c0 < env.bind_depth && env.bind_depth <= 16 -> {
+                let slot: u64 = ((env.bind_depth - 1) - c0) as u64;
+                bi_carrier_of_ty_term(ks, env, env.parameter_domains[slot])
+            },
+            tag == |tm|::T_CONST -> chk_const(ks, env, c0),
+            tag == |tm|::T_APPLY -> chk_app(ks, env, c0, c1),
+            _ -> BI_NONE
+        }
+    }
+    machine chk_const(ks: @MathKernelState, env: @MathNameEnv, did: u32) -> u8 terminates? {
+        let id1: u32 = match did < 4294967295 { true -> did + 1, false -> 0 };
+        transition id1 != 0 && id1 == env.bi_addr_bound {
+            true -> BI_INT,
+            false -> {
+                let d: |tm|::Declaration = |tm|::sig_get_decl(@ks.sa, did);
+                bi_carrier_of_ty_term(ks, env, d.ty)
+            }
+        }
+    }
+    machine chk_app(ks: @MathKernelState, env: @MathNameEnv, fn_h: u32, arg_h: u32) -> u8 terminates? {
+        transition (fn_h as u64) < 16384 {
+            true -> chk_app_head(ks, env, fn_h as u64, arg_h),
+            false -> BI_NONE
+        }
+    }
+    machine chk_app_head(ks: @MathKernelState, env: @MathNameEnv, fu: u64, arg_h: u32) -> u8
+    requires fu < 16384 terminates? {
+        let ft: u8 = ks.ta.tag[fu];
+        let fc0: u32 = ks.ta.c0[fu];
+        let fc1: u32 = ks.ta.c1[fu];
+        let fc0_1: u32 = match fc0 < 4294967295 { true -> fc0 + 1, false -> 0 };
+        transition {
+            ft == |tm|::T_CONST && fc0_1 != 0 && fc0_1 == env.bi_lit_op -> {
+                let lk: u8 = bi_carrier_of_ty_term(ks, env, arg_h);
+                match lk == BI_INT { true -> BI_UNTYPED_LIT, false -> lk }
+            },
+            ft == |tm|::T_CONST && fc0_1 != 0 && fc0_1 == env.bi_not_prop_op -> BI_PROP,
+            ft == |tm|::T_CONST && fc0_1 != 0 && fc0_1 == env.bi_not_bool_op -> BI_BOOL,
+            ft == |tm|::T_APPLY -> chk_app2(ks, env, fc0, fc1),
+            _ -> BI_NONE
+        }
+    }
+    machine chk_app2(ks: @MathKernelState, env: @MathNameEnv, f2: u32, a2: u32) -> u8 terminates? {
+        transition (f2 as u64) < 16384 {
+            true -> chk_app2_h(ks, env, f2 as u64, a2),
+            false -> BI_NONE
+        }
+    }
+    machine chk_app2_h(ks: @MathKernelState, env: @MathNameEnv, f2u: u64, a2: u32) -> u8
+    requires f2u < 16384 terminates? {
+        let t2: u8 = ks.ta.tag[f2u];
+        let c0: u32 = ks.ta.c0[f2u];
+        let c1: u32 = ks.ta.c1[f2u];
+        let c0_1: u32 = match c0 < 4294967295 { true -> c0 + 1, false -> 0 };
+        transition {
+            t2 == |tm|::T_CONST && c0_1 != 0 && c0_1 == env.bi_embed_op -> BI_INT,
+            t2 == |tm|::T_CONST && c0_1 != 0 && c0_1 == env.bi_neg_op -> bi_carrier_of_ty_term(ks, env, a2),
+            t2 == |tm|::T_CONST && c0_1 != 0 && c0_1 == env.bi_logic_prop_op -> BI_PROP,
+            t2 == |tm|::T_CONST && c0_1 != 0 && c0_1 == env.bi_logic_bool_op -> BI_BOOL,
+            t2 == |tm|::T_APPLY -> chk_app3(ks, env, c0, c1),
+            _ -> BI_NONE
+        }
+    }
+    machine chk_app3(ks: @MathKernelState, env: @MathNameEnv, f3: u32, ty_arg: u32) -> u8 terminates? {
+        transition (f3 as u64) < 16384 && ks.ta.tag[f3 as u64] == |tm|::T_CONST {
+            true -> {
+                let raw: u32 = ks.ta.c0[f3 as u64];
+                let id1: u32 = match raw < 4294967295 { true -> raw + 1, false -> 0 };
+                match {
+                    id1 != 0 && id1 == env.bi_arith_op -> bi_carrier_of_ty_term(ks, env, ty_arg),
+                    id1 != 0 && id1 == env.bi_cmp_prop_op -> BI_PROP,
+                    id1 != 0 && id1 == env.bi_cmp_bool_op -> BI_BOOL,
+                    _ -> BI_NONE
+                }
+            },
+            false -> BI_NONE
+        }
+    }
+}
+
+machine bi_carrier_from_name(src: @[u8], ns: u32, nl: u32) -> u8 terminates? {
+    transition {
+        span_eq_lit(src, ns, nl, "Int")     -> BI_INT,
+        span_eq_lit(src, ns, nl, "Nat")     -> BI_NAT,
+        span_eq_lit(src, ns, nl, "Rat")     -> BI_RAT,
+        span_eq_lit(src, ns, nl, "address") -> BI_ADDRESS,
+        span_eq_lit(src, ns, nl, "u8")      -> BI_U8,
+        span_eq_lit(src, ns, nl, "u16")     -> BI_U16,
+        span_eq_lit(src, ns, nl, "u32")     -> BI_U32,
+        span_eq_lit(src, ns, nl, "u64")     -> BI_U64,
+        span_eq_lit(src, ns, nl, "i8")      -> BI_I8,
+        span_eq_lit(src, ns, nl, "i16")     -> BI_I16,
+        span_eq_lit(src, ns, nl, "i32")     -> BI_I32,
+        span_eq_lit(src, ns, nl, "i64")     -> BI_I64,
+        span_eq_lit(src, ns, nl, "f32")     -> BI_F32,
+        span_eq_lit(src, ns, nl, "f64")     -> BI_F64,
+        _ -> BI_NONE
+    }
+}
 
 data ParseStack [copy] {
     kind: [u8; 32];   // 1=LAM_DOM 2=LAM_BODY 3=NPI_DOM 4=NPI_COD 5=PI_COD 6=GROUP 7=APP_ARG 8=CALL1 9=C2_A1 10=C2_A2 11=C3_A1 12=C3_A2 13=C3_A3
@@ -1112,9 +1468,50 @@ machine lower_expr_iter(
             p >= end -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM },
             c == 92 -> start_lam(ks, env, st, src, u32_inc(p, 1), end), // '\'
             c == 40 -> start_lparen(ks, env, st, src, p, end),  // '('
+            env.authored && !env.type_annotation && c == 33 -> push_prefix(ks, env, st, src, u32_inc(p, 1), end, 1), // '!'
+            env.authored && !env.type_annotation && c == 45 -> push_prefix(ks, env, st, src, u32_inc(p, 1), end, 2), // unary '-'
+            env.authored && !env.type_annotation && c >= 48 && c <= 57 -> parse_num_lit(ks, env, st, src, p, end),
             env.authored && c == 124 -> qualified_member(ks, env, st, src, p, end),
             is_ident_start(c) -> parse_ident(ks, env, st, src, p, end),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
+        }
+    }
+    machine push_prefix(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], p: u32, end: u32, op: u8
+    ) -> ExprRes terminates? {
+        transition ps_push(st, FRAME_PREFIX, op, 0, 0) {
+            true -> parse_expr(ks, env, st, src, p, end),
+            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_ARENA_OVERFLOW }
+        }
+    }
+    machine parse_num_lit(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], p0: u32, end: u32
+    ) -> ExprRes terminates? {
+        let d_end: u32 = scan_digits(src, p0, end);
+        let s_end: u32 = scan_ident_end(src, d_end, end);
+        let s_len: u32 = match s_end >= d_end { true -> s_end - d_end, false -> 0 };
+        let sk: u8 = match s_len == 0 {
+            true -> BI_INT,
+            false -> bi_carrier_from_name(src, d_end, s_len)
+        };
+        let valid_k: bool = sk == BI_INT || (sk >= BI_U8 && sk <= BI_I64);
+        let lit_op: u32 = match valid_k { true -> ensure_bi_lit_op(ks, env), false -> 0 };
+        let ty_t: u32 = match lit_op != 0 { true -> ensure_bi_ty_term(ks, env, sk), false -> 0 };
+        transition lit_op != 0 && ty_t != 0 {
+            true -> {
+                let h: u32 = |tm|::term_app(@mutable ks.ta, lit_op, ty_t);
+                after_atom(ks, env, st, src, h, s_end, end)
+            },
+            false -> ExprRes { handle: 0, next_pos: p0, err: |lvl|::ERR_TYPE_MISMATCH }
+        }
+        machine scan_digits(src: @[u8], p: u32, end: u32) -> u32 terminates? {
+            let b: u8 = byte_at(src, p, end);
+            transition (b >= 48 && b <= 57) || b == 95 {
+                true -> scan_digits(src, u32_inc(p, 1), end),
+                false -> p
+            }
         }
     }
     machine qualified_member(ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], p: u32, end: u32) -> ExprRes terminates? {
@@ -1284,7 +1681,7 @@ machine lower_expr_iter(
                 let h: u32 = |tm|::term_two_one(@mutable ks.ta);
                 after_atom(ks, env, st, src, h, ne, end)
             },
-            env.authored -> ExprRes { handle: 0, next_pos: ns, err: |lvl|::ERR_UNBOUND_VARIABLE },
+            env.authored -> parse_authored_builtin(ks, env, st, src, ns, nl, ne, end),
             span_eq_lit(src, ns, nl, "Type") -> do_sort(ks, env, st, src, ne, end, false),
             span_eq_lit(src, ns, nl, "Strict") || span_eq_lit(src, ns, nl, "Prop") -> do_sort(ks, env, st, src, ne, end, true),
             span_eq_lit(src, ns, nl, "Two") -> do_two(ks, env, st, src, ne, end),
@@ -1302,6 +1699,43 @@ machine lower_expr_iter(
             span_eq_lit(src, ns, nl, "fst") -> start_call(ks, env, st, src, ne, end, 8, 3),
             span_eq_lit(src, ns, nl, "snd") -> start_call(ks, env, st, src, ne, end, 8, 4),
             _ -> ExprRes { handle: 0, next_pos: ns, err: |lvl|::ERR_UNBOUND_VARIABLE }
+        }
+    }
+    machine parse_authored_builtin(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], ns: u32, nl: u32, ne: u32, end: u32
+    ) -> ExprRes terminates? {
+        let bk: u8 = bi_carrier_from_name(src, ns, nl);
+        let is_addr_cc: bool = bk == BI_ADDRESS && !env.type_annotation
+            && byte_at(src, ne, end) == 58 && byte_at(src, u32_inc(ne, 1), end) == 58;
+        transition {
+            !env.type_annotation && span_eq_lit(src, ns, nl, "embed") -> start_call(ks, env, st, src, ne, end, 8, 5),
+            is_addr_cc -> parse_addr_member(ks, env, st, src, u32_inc(ne, 2), end),
+            bk != BI_NONE -> {
+                let h: u32 = ensure_bi_ty_term(ks, env, bk);
+                match h != 0 {
+                    true -> after_atom(ks, env, st, src, h, ne, end),
+                    false -> ExprRes { handle: 0, next_pos: ns, err: |lvl|::ERR_ARENA_OVERFLOW }
+                }
+            },
+            _ -> ExprRes { handle: 0, next_pos: ns, err: |lvl|::ERR_UNBOUND_VARIABLE }
+        }
+        machine parse_addr_member(
+            ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+            src: @[u8], ms: u32, end: u32
+        ) -> ExprRes terminates? {
+            let me: u32 = scan_ident_end(src, ms, end);
+            let ml: u32 = match me >= ms { true -> me - ms, false -> 0 };
+            transition span_eq_lit(src, ms, ml, "Bound") {
+                true -> {
+                    let h: u32 = ensure_bi_addr_bound(ks, env);
+                    match h != 0 {
+                        true -> after_atom(ks, env, st, src, h, me, end),
+                        false -> ExprRes { handle: 0, next_pos: ms, err: |lvl|::ERR_ARENA_OVERFLOW }
+                    }
+                },
+                false -> ExprRes { handle: 0, next_pos: ms, err: |lvl|::ERR_UNBOUND_VARIABLE }
+            }
         }
     }
     machine do_sort(
@@ -1383,16 +1817,207 @@ machine lower_expr_iter(
     }
 
     // State 2: We have an atom/application value `val` ending at `pos`.
-    // Handle postfix `(arg1, arg2, ...)` application, then infix `->`, then unwind stack.
+    // Handle postfix `(arg1, arg2, ...)`, prefix unwind, authored infix ops, `->`, then unwind stack.
+    machine peek_infix_op(src: @[u8], p: u32, end: u32) -> u8 terminates? {
+        let c0: u8 = byte_at(src, p, end);
+        let c1: u8 = byte_at(src, u32_inc(p, 1), end);
+        transition {
+            c0 == 124 && c1 == 124 -> INFIX_OR,  // "||"
+            c0 == 38 && c1 == 38   -> INFIX_AND, // "&&"
+            c0 == 61 && c1 == 61   -> INFIX_EQ,  // "=="
+            c0 == 33 && c1 == 61   -> INFIX_NEQ, // "!="
+            c0 == 60 && c1 == 61   -> INFIX_LE,  // "<="
+            c0 == 60               -> INFIX_LT,  // "<"
+            c0 == 62 && c1 == 61   -> INFIX_GE,  // ">="
+            c0 == 62               -> INFIX_GT,  // ">"
+            c0 == 43               -> INFIX_ADD, // "+"
+            c0 == 45 && c1 != 62   -> INFIX_SUB, // "-" (not "->")
+            c0 == 42               -> INFIX_MUL, // "*"
+            _ -> 0
+        }
+    }
+    machine infix_prec(op: u8) -> u32 terminates? {
+        transition op {
+            1 -> 1,
+            2 -> 2,
+            3 -> 3, 4 -> 3, 5 -> 3, 6 -> 3, 7 -> 3, 8 -> 3,
+            9 -> 4, 10 -> 4,
+            11 -> 5,
+            _ -> 0
+        }
+    }
+    machine infix_len(op: u8) -> u32 terminates? {
+        transition op {
+            1 -> 2, 2 -> 2, 3 -> 2, 4 -> 2, 5 -> 2, 7 -> 2,
+            _ -> 1
+        }
+    }
+    machine build_prefix_term(ks: @mutable MathKernelState, env: @mutable MathNameEnv, op: u8, val: u32) -> u32 terminates? {
+        let k: u8 = bi_carrier_of_expr(ks, env, val);
+        let wb: bool = env.want_bool_result;
+        transition op {
+            1 -> { // '!'
+                let as_bool: bool = k == BI_BOOL || (k == BI_NONE && wb);
+                let nop: u32 = ensure_bi_not_op(ks, env, as_bool);
+                match nop != 0 { true -> |tm|::term_app(@mutable ks.ta, nop, val), false -> 0 }
+            },
+            2 -> build_prefix_neg(ks, env, k, val),
+            _ -> 0
+        }
+    }
+    machine build_prefix_neg(ks: @mutable MathKernelState, env: @mutable MathNameEnv, k: u8, val: u32) -> u32 terminates? {
+        transition {
+            k == BI_UNTYPED_LIT -> val,
+            k == BI_INT || k == BI_RAT || (k >= BI_I8 && k <= BI_F64) -> {
+                let neg_op: u32 = ensure_bi_neg_op(ks, env);
+                let ty_t: u32 = ensure_bi_ty_term(ks, env, k);
+                match neg_op != 0 && ty_t != 0 {
+                    true -> {
+                        let t1: u32 = |tm|::term_app(@mutable ks.ta, neg_op, ty_t);
+                        |tm|::term_app(@mutable ks.ta, t1, val)
+                    },
+                    false -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
+    machine rewrite_lit_for_carrier(ks: @mutable MathKernelState, env: @mutable MathNameEnv, h: u32, cur_k: u8, target_k: u8) -> u32 terminates? {
+        let can_coerce: bool = cur_k == BI_UNTYPED_LIT && (target_k == BI_INT || target_k == BI_NAT || target_k == BI_RAT || (target_k >= BI_U8 && target_k <= BI_I64));
+        transition can_coerce {
+            true -> {
+                let lit_op: u32 = ensure_bi_lit_op(ks, env);
+                let ty_t: u32 = ensure_bi_ty_term(ks, env, target_k);
+                match lit_op != 0 && ty_t != 0 { true -> |tm|::term_app(@mutable ks.ta, lit_op, ty_t), false -> 0 }
+            },
+            false -> h
+        }
+    }
+    machine build_infix_term(ks: @mutable MathKernelState, env: @mutable MathNameEnv, op: u8, lhs0: u32, rhs0: u32) -> u32 terminates? {
+        let lk: u8 = bi_carrier_of_expr(ks, env, lhs0);
+        let rk: u8 = bi_carrier_of_expr(ks, env, rhs0);
+        let base_k: u8 = match {
+            lk != BI_NONE && lk != BI_UNTYPED_LIT -> lk,
+            rk != BI_NONE && rk != BI_UNTYPED_LIT -> rk,
+            lk == BI_UNTYPED_LIT || rk == BI_UNTYPED_LIT -> BI_INT,
+            _ -> BI_NONE
+        };
+        let lhs: u32 = rewrite_lit_for_carrier(ks, env, lhs0, lk, base_k);
+        let rhs: u32 = rewrite_lit_for_carrier(ks, env, rhs0, rk, base_k);
+        let wb: bool = env.want_bool_result;
+        transition {
+            op == INFIX_OR || op == INFIX_AND -> {
+                let as_bool: bool = base_k == BI_BOOL || (base_k == BI_NONE && wb);
+                let lop: u32 = ensure_bi_logic_op(ks, env, as_bool);
+                match lop != 0 {
+                    true -> {
+                        let t1: u32 = |tm|::term_app(@mutable ks.ta, lop, lhs);
+                        |tm|::term_app(@mutable ks.ta, t1, rhs)
+                    },
+                    false -> 0
+                }
+            },
+            op >= INFIX_ADD -> { // +, -, *
+                let is_num: bool = base_k >= BI_INT && base_k <= BI_F64 && base_k != BI_ADDRESS;
+                let aop: u32 = match is_num { true -> ensure_bi_arith_op(ks, env), false -> 0 };
+                let ty_t: u32 = match aop != 0 { true -> ensure_bi_ty_term(ks, env, base_k), false -> 0 };
+                match aop != 0 && ty_t != 0 && lhs != 0 && rhs != 0 {
+                    true -> {
+                        let t1: u32 = |tm|::term_app(@mutable ks.ta, aop, ty_t);
+                        let t2: u32 = |tm|::term_app(@mutable ks.ta, t1, lhs);
+                        |tm|::term_app(@mutable ks.ta, t2, rhs)
+                    },
+                    false -> 0
+                }
+            },
+            _ -> { // ==, !=, <=, <, >=, >
+                let is_eq: bool = op == INFIX_EQ || op == INFIX_NEQ;
+                let cmp_ok: bool = (base_k >= BI_INT && base_k <= BI_F64) || (is_eq && base_k == BI_BOOL);
+                let cop: u32 = match cmp_ok { true -> ensure_bi_cmp_op(ks, env, wb), false -> 0 };
+                let ty_t: u32 = match cop != 0 {
+                    true -> match base_k == BI_BOOL { true -> |tm|::term_two(@mutable ks.ta), false -> ensure_bi_ty_term(ks, env, base_k) },
+                    false -> 0
+                };
+                match cop != 0 && ty_t != 0 && lhs != 0 && rhs != 0 {
+                    true -> {
+                        let t1: u32 = |tm|::term_app(@mutable ks.ta, cop, ty_t);
+                        let t2: u32 = |tm|::term_app(@mutable ks.ta, t1, lhs);
+                        |tm|::term_app(@mutable ks.ta, t2, rhs)
+                    },
+                    false -> 0
+                }
+            }
+        }
+    }
+    machine has_open_angle_frame(st: @ParseStack, cur: u32) -> bool terminates? {
+        transition cur > 0 && cur <= 32 {
+            true -> chk_f(st, cur - 1),
+            false -> false
+        }
+        machine chk_f(st: @ParseStack, idx: u32) -> bool
+        requires idx < 32 terminates? {
+            let k: u8 = st.kind[idx];
+            transition {
+                k == FRAME_FOUNDATION_ARGUMENT -> true,
+                k == FRAME_INFIX || k == FRAME_PREFIX -> has_open_angle_frame(st, idx),
+                _ -> false
+            }
+        }
+    }
     machine after_atom(
         ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
         src: @[u8], val: u32, pos: u32, end: u32
     ) -> ExprRes terminates? {
         let p: u32 = skip_ws(src, pos, end);
+        let sp: u32 = st.sp;
+        let has_pfx: bool = sp > 0 && sp <= 32 && st.kind[sp - 1] == FRAME_PREFIX;
+        let iop_raw: u8 = match env.authored && !env.type_annotation { true -> peek_infix_op(src, p, end), false -> 0 };
+        let iop: u8 = match iop_raw == INFIX_GT && has_open_angle_frame(st, sp) { true -> 0, false -> iop_raw };
+        let iprec: u32 = infix_prec(iop);
+        let pop_inf: bool = iop != 0 && sp > 0 && sp <= 32 && st.kind[sp - 1] == FRAME_INFIX && st.h1[sp - 1] >= iprec;
         transition {
             byte_at(src, p, end) == 40 -> push_app(ks, env, st, src, val, u32_inc(p, 1), end), // '('
+            sp > 0 && sp <= 32 && has_pfx -> reduce_prefix(ks, env, st, src, val, pos, end, sp - 1),
+            sp > 0 && sp <= 32 && pop_inf -> reduce_infix(ks, env, st, src, val, pos, end, sp - 1),
+            iop != 0 -> push_infix(ks, env, st, src, iop, val, iprec, u32_inc(p, infix_len(iop)), end),
             match_arrow(src, p, end) -> push_arrow(ks, env, st, src, val, u32_inc(p, 2), end), // "->"
             _ -> unwind(ks, env, st, src, val, pos, end)
+        }
+    }
+    machine reduce_prefix(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], val: u32, pos: u32, end: u32, top: u32
+    ) -> ExprRes
+    requires top < 32 terminates? {
+        st.sp = top;
+        let op: u8 = st.subop[top];
+        let h: u32 = build_prefix_term(ks, env, op, val);
+        transition h != 0 {
+            true -> after_atom(ks, env, st, src, h, pos, end),
+            false -> ExprRes { handle: 0, next_pos: pos, err: |lvl|::ERR_TYPE_MISMATCH }
+        }
+    }
+    machine reduce_infix(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], val: u32, pos: u32, end: u32, top: u32
+    ) -> ExprRes
+    requires top < 32 terminates? {
+        st.sp = top;
+        let op: u8 = st.subop[top];
+        let lhs: u32 = st.h0[top];
+        let h: u32 = build_infix_term(ks, env, op, lhs, val);
+        transition h != 0 {
+            true -> after_atom(ks, env, st, src, h, pos, end),
+            false -> ExprRes { handle: 0, next_pos: pos, err: |lvl|::ERR_TYPE_MISMATCH }
+        }
+    }
+    machine push_infix(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], op: u8, lhs: u32, prec: u32, p: u32, end: u32
+    ) -> ExprRes terminates? {
+        transition ps_push(st, FRAME_INFIX, op, lhs, prec) {
+            true -> parse_expr(ks, env, st, src, p, end),
+            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
     }
     machine push_app(
@@ -1460,7 +2085,29 @@ machine lower_expr_iter(
             12 -> cont_c3_a2(ks, env, st, src, val, p, end, a0),
             13 -> cont_c3_a3(ks, env, st, src, val, p, end, a0, a1),
             14 -> finish_foundation_argument(ks, env, st, src, val, p, end, op),
+            15 -> cont_infix(ks, env, st, src, val, pos, end, op, a0),
+            16 -> cont_prefix(ks, env, st, src, val, pos, end, op),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
+        }
+    }
+    machine cont_infix(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], val: u32, pos: u32, end: u32, op: u8, lhs: u32
+    ) -> ExprRes terminates? {
+        let h: u32 = build_infix_term(ks, env, op, lhs, val);
+        transition h != 0 {
+            true -> unwind(ks, env, st, src, h, pos, end),
+            false -> ExprRes { handle: 0, next_pos: pos, err: |lvl|::ERR_TYPE_MISMATCH }
+        }
+    }
+    machine cont_prefix(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], val: u32, pos: u32, end: u32, op: u8
+    ) -> ExprRes terminates? {
+        let h: u32 = build_prefix_term(ks, env, op, val);
+        transition h != 0 {
+            true -> unwind(ks, env, st, src, h, pos, end),
+            false -> ExprRes { handle: 0, next_pos: pos, err: |lvl|::ERR_TYPE_MISMATCH }
         }
     }
     machine cont_lam_dom(
@@ -1551,15 +2198,43 @@ machine lower_expr_iter(
     ) -> ExprRes terminates? {
         transition byte_at(src, p, end) == 41 { // ')'
             true -> {
-                let h: u32 = match op {
-                    1 -> |tm|::term_squash(@mutable ks.ta, a1),
-                    2 -> |tm|::term_box(@mutable ks.ta, a1),
-                    3 -> |tm|::term_fst(@mutable ks.ta, a1),
-                    _ -> |tm|::term_snd(@mutable ks.ta, a1)
-                };
-                after_atom(ks, env, st, src, h, u32_inc(p, 1), end)
+                match op == 5 {
+                    true -> finish_embed(ks, env, st, src, a1, u32_inc(p, 1), end),
+                    false -> {
+                        let h: u32 = match op {
+                            1 -> |tm|::term_squash(@mutable ks.ta, a1),
+                            2 -> |tm|::term_box(@mutable ks.ta, a1),
+                            3 -> |tm|::term_fst(@mutable ks.ta, a1),
+                            _ -> |tm|::term_snd(@mutable ks.ta, a1)
+                        };
+                        after_atom(ks, env, st, src, h, u32_inc(p, 1), end)
+                    }
+                }
             },
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
+        }
+        machine finish_embed(
+            ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+            src: @[u8], arg: u32, next_p: u32, end: u32
+        ) -> ExprRes terminates? {
+            let k: u8 = bi_carrier_of_expr(ks, env, arg);
+            let can_embed: bool = k >= BI_INT && k <= BI_I64;
+            transition {
+                k == BI_UNTYPED_LIT -> after_atom(ks, env, st, src, arg, next_p, end),
+                can_embed -> {
+                    let eop: u32 = ensure_bi_embed_op(ks, env);
+                    let ty_t: u32 = match eop != 0 { true -> ensure_bi_ty_term(ks, env, k), false -> 0 };
+                    match eop != 0 && ty_t != 0 {
+                        true -> {
+                            let t1: u32 = |tm|::term_app(@mutable ks.ta, eop, ty_t);
+                            let h: u32 = |tm|::term_app(@mutable ks.ta, t1, arg);
+                            after_atom(ks, env, st, src, h, next_p, end)
+                        },
+                        false -> ExprRes { handle: 0, next_pos: next_p, err: |lvl|::ERR_ARENA_OVERFLOW }
+                    }
+                },
+                _ -> ExprRes { handle: 0, next_pos: next_p, err: |lvl|::ERR_TYPE_MISMATCH }
+            }
         }
     }
     machine cont_c2_a1(
@@ -1809,6 +2484,7 @@ public machine verify_math_decl_slice(
         let d: MathDeclDesc = decls[i];
         env.authored = d.authored;
         env.exported = d.exported;
+        env.want_bool_result = false;
         env.file_id = d.file_id;
         env.bind_depth = 0;
         env.parameter_count = 0;
@@ -1868,6 +2544,7 @@ public machine verify_math_decl_slice(
             ks: @mutable MathKernelState, env: @mutable MathNameEnv,
             src: @[u8], d: MathDeclDesc, ty_h: u32, budget: @mutable |lvl|::Budget
         ) -> u8 terminates? {
+            env.want_bool_result = (ty_h as u64) < 16384 && ks.ta.tag[ty_h as u64] == |tm|::T_TWO;
             let br: |sub|::TermRes = lower_math_span(ks, env, src, d.body_start, d.body_len, d.body_term, false);
             transition br.err == |lvl|::ERR_OK {
                 true -> thm_check(ks, env, d, ty_h, br.handle, budget),

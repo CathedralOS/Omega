@@ -5928,7 +5928,7 @@ public machine materialize_stream_stubs_for_file_ex(
             with_fields: bool
         ) requires prog.decl_count < 511, fid < 64 terminates? {
             let clean_flags: u8 = e.flags & (~|arena|::FLAG_HAS_BODY);
-            let bsz: u64 = match e.kind == |arena|::DECL_MACHINE || e.kind == |arena|::DECL_CONST {
+            let bsz: u64 = match e.kind == |arena|::DECL_MACHINE || e.kind == |arena|::DECL_CONST || e.kind == |arena|::DECL_MATH_DEF {
                 true -> (e.ret_ty as u64),
                 _ -> e.const_val
             };
@@ -5950,7 +5950,7 @@ public machine materialize_stream_stubs_for_file_ex(
             let cas_l: u64 = match is_arr_c { true -> (e.const_val & 16777215), _ -> 0 };
             let is_rec: bool = with_fields && e.kind == |arena|::DECL_DATA && (e.flags & |arena|::FLAG_IS_SUM) == 0 && e.sub_count > 0;
             let is_sum: bool = e.kind == |arena|::DECL_DATA && (e.flags & |arena|::FLAG_IS_SUM) != 0 && e.sub_count > 0;
-            let is_mach: bool = e.kind == |arena|::DECL_MACHINE && e.sub_count > 0;
+            let is_mach: bool = (e.kind == |arena|::DECL_MACHINE || e.kind == |arena|::DECL_MATH_DEF) && e.sub_count > 0;
             let fm: u64 = match is_rec && prog.member_count < 511 {
                 true -> prog.member_count + 1,
                 _ -> match is_sum && prog.variant_count < 127 { true -> prog.variant_count + 1, _ -> 0 }
@@ -5961,7 +5961,7 @@ public machine materialize_stream_stubs_for_file_ex(
             };
             let fp: u64 = match is_mach && prog.param_count < 1023 { true -> prog.param_count + 1, _ -> 0 };
             let pc_mat: u64 = match is_mach { true -> push_stub_params(prog, sidx, e.first_sub as u64, e.sub_count as u64, 0, 0), _ -> 0 };
-            let pcnt: u64 = match e.kind == |arena|::DECL_MACHINE {
+            let pcnt: u64 = match e.kind == |arena|::DECL_MACHINE || e.kind == |arena|::DECL_MATH_DEF {
                 true -> match pc_mat > 0 { true -> pc_mat, _ -> (e.param_count as u64) },
                 _ -> 0
             };

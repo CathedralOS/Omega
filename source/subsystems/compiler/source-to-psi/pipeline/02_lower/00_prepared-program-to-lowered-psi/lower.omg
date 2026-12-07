@@ -2266,6 +2266,13 @@ machine lower_predicate_atom(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex
             true -> lookup_qualified_decl(src, prog, file, ctok_abs_start(ts, i + 1, base), ctok_len(ts, i + 1), pos, length, |arena|::DECL_MACHINE),
             _ -> lookup_machine_decl(src, prog, scope, pos, length)
         };
+        let mdid: u64 = match did == 0 {
+            true -> match qualified {
+                true -> lookup_qualified_decl(src, prog, file, ctok_abs_start(ts, i + 1, base), ctok_len(ts, i + 1), pos, length, |arena|::DECL_MATH_DEF),
+                _ -> |arena|::lookup_decl_scoped(src, prog, 0, file, |arena|::DECL_MATH_DEF, false, pos, length)
+            },
+            _ -> 0
+        };
         let obs_bit: u8 = match qualified && |arena|::is_byte_observation_alias(src, prog, file, ctok_abs_start(ts, i + 1, base), ctok_len(ts, i + 1)) {
             true -> bobs_bit_of(src, pos, length),
             _ -> 0
@@ -2273,9 +2280,86 @@ machine lower_predicate_atom(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex
         transition {
             obs_bit > 0 && name < 126 -> resolve_bobs_pred(src, prog, ts, name + 2, base, owner, actuals, result, obs_bit, pos, ir),
             did > 0 && did < |arena|::MAX_DECLS && name < 127 -> apply(src, prog, ts, name + 2, base, owner, actuals, result, did, pos, ir),
+            mdid > 0 && mdid < |arena|::MAX_DECLS && name < 127 -> apply_math(src, prog, ts, name + 2, base, owner, actuals, result, mdid, pos, ir),
             // An arithmetic builtin such as embed has no source machine declaration.
-            did == 0 && !qualified -> lower_contract_arith_cmp(src, prog, ts, i, base, owner, actuals, result, ir),
+            did == 0 && mdid == 0 && !qualified -> lower_contract_arith_cmp(src, prog, ts, i, base, owner, actuals, result, ir),
             _ -> err_expr_d(ir, 115, pos)
+        }
+    }
+
+    machine math_ret_is_pred(src: @[u8], d: |arena|::Decl) -> bool terminates? {
+        transition d.ret_type_len == 0 {
+            true -> (d.byte_size == 2 || d.byte_size == 19),
+            _ -> check_span(src, d.ret_type_start, d.ret_type_len)
+        }
+        machine check_span(src: @[u8], s: u64, l: u64) -> bool terminates? {
+            let k_strict: [u8; 6] = "Strict";
+            let k_prop: [u8; 4] = "Prop";
+            let qn: |arena|::QualNameSpan = |arena|::split_file_qual_span(src, s, l);
+            let rs: u64 = match qn.is_qual && qn.name_l > 0 { true -> qn.name_s, _ -> s };
+            let rl: u64 = match qn.is_qual && qn.name_l > 0 { true -> qn.name_l, _ -> l };
+            resolve_builtin_type(src, s, l) == |fir|::TY_BOOL
+                || (rl >= 6 && span_eq(src, rs, 6, @k_strict[..]))
+                || (rl >= 4 && span_eq(src, rs, 4, @k_prop[..]))
+        }
+    }
+
+    machine bind_math_args(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, cur: u64, base: u64, owner: u64, actuals: u64, result: u64, d: |arena|::Decl, k: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
+        transition {
+            k == d.param_count && ctok_kind(ts, cur) == |lex|::TOK_RPAREN -> cur,
+            k < d.param_count && k < 8 && d.first_param < 1024 && d.first_param + k < 1024 && cur <= ts.count
+                -> bind_one_m(src, prog, ts, cur, base, owner, actuals, result, d, k, prog.params[d.first_param + k], pos, ir),
+            _ -> 0
+        }
+        machine bind_one_m(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, cur: u64, base: u64, owner: u64, actuals: u64, result: u64, d: |arena|::Decl, k: u64, param: |arena|::Param, pos: u64, ir: @mutable |fir|::FlatIR) -> u64
+        requires k < 8 terminates? {
+            let ty: u16 = match param.type_len > 0 {
+                true -> resolve_base_type_in_file(src, prog, d.file_id, param.type_start, param.type_len),
+                _ -> match param.type_id > 0 && param.type_id < 100 { true -> param.type_id, _ -> |fir|::TY_NONE }
+            };
+            let arg: ExprResult = match {
+                ty == |fir|::TY_NONE -> err_expr_d(ir, 115, pos),
+                is_int_type(ty) -> lower_contract_arith(src, prog, ts, cur, base, ty, owner, actuals, result, ir),
+                _ -> lower_contract_leaf(src, prog, ts, cur, base, ty, owner, actuals, result, ir)
+            };
+            let ok: bool = arg.val_id > 0 && |fir|::strip_domains(prog, arg.type_id) == ty && |fir|::push_call_arg(ir, arg.val_id, pos) > 0;
+            transition {
+                ok && k + 1 == d.param_count && ctok_kind(ts, arg.next_tok) == |lex|::TOK_RPAREN -> arg.next_tok,
+                ok && k + 1 < d.param_count && arg.next_tok < 127 && ctok_kind(ts, arg.next_tok) == |lex|::TOK_COMMA
+                    -> bind_math_args(src, prog, ts, arg.next_tok + 1, base, owner, actuals, result, d, k + 1, pos, ir),
+                _ -> 0
+            }
+        }
+    }
+
+    machine apply_math(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, cur: u64, base: u64, owner: u64, actuals: u64, result: u64, mdid: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
+    requires mdid < |arena|::MAX_DECLS terminates? {
+        let d: |arena|::Decl = prog.decls[mdid];
+        let saved: u64 = ir.call_arg_count;
+        let supported: bool = d.kind == |arena|::DECL_MATH_DEF
+            && (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) == 0
+            && d.param_count <= 8
+            && math_ret_is_pred(src, d);
+        let rp: u64 = match supported && saved < 511 {
+            true -> bind_math_args(src, prog, ts, cur, base, owner, actuals, result, d, 0, pos, ir),
+            _ -> 0
+        };
+        let first_arg: u64 = match d.param_count > 0 && saved < 511 { true -> saved + 1, _ -> 0 };
+        transition rp > 0 && rp < 128 && saved < 511 {
+            true -> {
+                let old_er: u8 = ir.erased_mode;
+                ir.erased_mode = |fir|::INST_ERASED;
+                let vid: u64 = emit_val_inst_local(|fir|::OP_MATH_APP, |fir|::TY_BOOL, mdid, first_arg, d.param_count, pos, ir);
+                ir.erased_mode = old_er;
+                match vid > 0 {
+                    true -> ExprResult { val_id: vid, type_id: |fir|::TY_BOOL, next_tok: rp + 1 },
+                    _ -> { ir.call_arg_count = saved; err_expr_d(ir, 115, pos) }
+                }
+            },
+            _ -> {
+                ir.call_arg_count = saved;
+                err_expr_d(ir, 115, pos)
+            }
         }
     }
 
@@ -2507,6 +2591,7 @@ machine build_prop_leaf(ir: @mutable |fir|::FlatIR, vid: u64) -> u16 terminates?
             8  -> |fir|::push_prop(ir, |fir|::PROP_CMP, |fir|::CMP_LE, a0, a1),
             9  -> |fir|::push_prop(ir, |fir|::PROP_CMP, |fir|::CMP_EQ, a0, a1),
             10 -> |fir|::push_prop(ir, |fir|::PROP_CMP, |fir|::CMP_NEQ, a0, a1),
+            178 -> |fir|::push_prop(ir, |fir|::PROP_CALL_PRED, (ins.imm & 65535) as u16, a0, a1),
             _  -> 0
         }
     }
@@ -3560,7 +3645,7 @@ machine lower_leaf_slice(src: @[u8], toks: @[|lex|::Token], tcnt: u64, i: u64, b
         let def_ty: u16 = match neg_flag == 1 { true -> |fir|::TY_I64, _ -> |fir|::TY_U64 };
         let out_ty: u16 = match sty != |fir|::TY_NONE {
             true -> match expected_ty == |fir|::TY_NONE || expected_ty == sty { true -> sty, _ -> |fir|::TY_NONE },
-            _ -> match expected_ty == |fir|::TY_NONE { true -> def_ty, _ -> match is_int_type(expected_ty) { true -> expected_ty, _ -> |fir|::TY_NONE } }
+            _ -> match expected_ty == |fir|::TY_NONE { true -> def_ty, _ -> match is_int_type(expected_ty) || (expected_ty == |fir|::TY_ADDRESS && neg_flag == 0) { true -> expected_ty, _ -> |fir|::TY_NONE } }
         };
         transition out_ty != |fir|::TY_NONE {
             true -> emit_const(next_i, pos, val, neg_flag, out_ty, ir),

@@ -881,6 +881,7 @@ machine is_erased_fir_op(op: u8) -> bool terminates? {
         || op == |fir|::OP_ENTRY_STACK
         || op == |fir|::OP_CRITICAL_SECTION
         || (op >= |fir|::OP_QUOTIENT_PROJECT && op <= |fir|::OP_LOCK_TRY)
+        || op == |fir|::OP_MATH_APP
 }
 
 machine ir_val_is_f64(ir: @|fir|::FlatIR, vid: u64, depth: u64) -> bool terminates? {

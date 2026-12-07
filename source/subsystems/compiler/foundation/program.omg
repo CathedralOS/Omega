@@ -1296,7 +1296,31 @@ machine decl_is_dup(src: @[u8], prog: @ProgramArena, d: Decl, cur: u64) -> bool 
         transition {
             base_eq && d.kind == DECL_DOMAIN -> same_dom_carrier(src, prog, ex.const_val, d.const_val),
             base_eq && d.kind == DECL_MEASURE -> spans_equal_arena(src, ex.alias_type_start, ex.alias_type_len, d.alias_type_start, d.alias_type_len),
+            base_eq && d.kind == DECL_MACHINE -> same_mach_sig(src, prog, ex, d),
             _ -> base_eq
+        }
+    }
+    machine same_mach_sig(src: @[u8], prog: @ProgramArena, a: Decl, b: Decl) -> bool terminates? {
+        transition a.param_count == b.param_count {
+            true -> walk_p(src, prog, a.first_param, b.first_param, a.param_count, 0),
+            _ -> false
+        }
+        machine walk_p(src: @[u8], prog: @ProgramArena, fa: u64, fb: u64, n: u64, k: u64) -> bool terminates? {
+            transition k < n && k < 64 && fa < 1024 && fb < 1024 && fa + k < 1024 && fb + k < 1024 {
+                true -> step_p(src, prog, fa, fb, n, k, prog.params[fa + k], prog.params[fb + k]),
+                _ -> true
+            }
+        }
+        machine step_p(src: @[u8], prog: @ProgramArena, fa: u64, fb: u64, n: u64, k: u64, pa: Param, pb: Param) -> bool
+        requires k < 64 terminates? {
+            let eq_ty: bool = match pa.type_len > 0 || pb.type_len > 0 {
+                true -> spans_equal_arena(src, pa.type_start, pa.type_len, pb.type_start, pb.type_len),
+                _ -> pa.type_id == pb.type_id
+            };
+            transition eq_ty {
+                true -> walk_p(src, prog, fa, fb, n, k + 1),
+                _ -> false
+            }
         }
     }
     machine same_dom_carrier(src: @[u8], prog: @ProgramArena, b1: u64, b2: u64) -> bool terminates? {
@@ -4165,12 +4189,23 @@ public machine stream_decl_record_batch(
             }
         }
     }
+    machine is_prop_ret_span(src: @[u8], s: u64, l: u64) -> bool terminates? {
+        let qn: QualNameSpan = split_file_qual_span(src, s, l);
+        let rs: u64 = match qn.is_qual && qn.name_l > 0 { true -> qn.name_s, _ -> s };
+        let rl: u64 = match qn.is_qual && qn.name_l > 0 { true -> qn.name_l, _ -> l };
+        let is_st: bool = rl >= 6 && rs < 1000000000 && rs + 6 <= src.length
+            && src[rs] == 83 && src[rs + 1] == 116 && src[rs + 2] == 114
+            && src[rs + 3] == 105 && src[rs + 4] == 99 && src[rs + 5] == 116;
+        let is_pr: bool = rl >= 4 && rs < 1000000000 && rs + 4 <= src.length
+            && src[rs] == 80 && src[rs + 1] == 114 && src[rs + 2] == 111 && src[rs + 3] == 112;
+        is_st || is_pr
+    }
     machine insert_one(src: @[u8], prog: @ProgramArena, d: Decl, nh: u64, pkg_id: u16, fhash: u32, sidx: @mutable StreamDeclIndex)
     requires sidx.count < 8191 terminates? {
         let slot: u64 = sidx.count + 1;
         let b: u64 = nh & 8191;
         let is_arr_const: bool = d.kind == DECL_CONST && d.alias_type_len >= 2 && d.alias_type_start < src.length && src[d.alias_type_start] == 91;
-        let raw_rty: u16 = match is_arr_const {
+        let raw_rty_base: u16 = match is_arr_const {
             true -> 6,
             _ -> match d.kind == DECL_MACHINE {
                 true -> resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len),
@@ -4179,6 +4214,10 @@ public machine stream_decl_record_batch(
                     _ -> resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len)
                 }
             }
+        };
+        let raw_rty: u16 = match d.kind == DECL_MATH_DEF && raw_rty_base == 0 && is_prop_ret_span(src, d.ret_type_start, d.ret_type_len) {
+            true -> 19,
+            _ -> raw_rty_base
         };
         let is_data_ret: bool = d.kind == DECL_MACHINE && raw_rty == 0 && d.ret_type_len > 0;
         let rty: u16 = match is_data_ret { true -> 100, _ -> raw_rty };
@@ -4197,7 +4236,7 @@ public machine stream_decl_record_batch(
         };
         let is_rec: bool = d.kind == DECL_DATA && (d.flags & FLAG_IS_SUM) == 0 && d.member_count > 0;
         let is_sum: bool = d.kind == DECL_DATA && (d.flags & FLAG_IS_SUM) != 0 && d.member_count > 0;
-        let is_mach: bool = d.kind == DECL_MACHINE && d.param_count > 0;
+        let is_mach: bool = (d.kind == DECL_MACHINE || d.kind == DECL_MATH_DEF) && d.param_count > 0;
         let fsub: u16 = match is_rec || is_sum {
             true -> match sidx.field_count < 65536 { true -> (sidx.field_count as u16), _ -> 0 },
             _ -> match is_mach {
