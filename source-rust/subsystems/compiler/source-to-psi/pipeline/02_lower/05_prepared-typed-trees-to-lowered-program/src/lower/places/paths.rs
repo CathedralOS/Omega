@@ -774,11 +774,7 @@ impl<'a> Lowering<'a> {
             && (held.iter().any(|domain| !whole.contains(domain))
                 || displayed.iter().any(|domain| !shown.contains(domain)))
         {
-            return Err(refuse(
-                self.id,
-                Construct::Machine,
-                Unserved::Expression("a record cast that both adds and removes domains"),
-            ));
+            return Err(self.internal("a record cast that both adds and removes domains"));
         }
         let establishments = self
             .qualifications

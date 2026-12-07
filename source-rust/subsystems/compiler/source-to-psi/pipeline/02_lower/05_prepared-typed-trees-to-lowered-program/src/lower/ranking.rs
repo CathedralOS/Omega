@@ -497,12 +497,12 @@ impl Lowering<'_> {
             ExpressionKind::Cast(operand) => {
                 let ScalarType::Integer(to) = scalar_type else {
                     return Err(
-                        self.unserved_rank("ranking expression has no pure integer normalization")
+                        self.internal("ranking cast target is not a lowered integer carrier")
                     );
                 };
                 let ScalarType::Integer(from) = self.result_type(operand)? else {
                     return Err(
-                        self.unserved_rank("ranking expression has no pure integer normalization")
+                        self.internal("ranking cast operand is not a lowered integer carrier")
                     );
                 };
                 let operand = self.rank_expression(operand, inputs)?;
@@ -516,7 +516,7 @@ impl Lowering<'_> {
                     }
                 } else {
                     return Err(
-                        self.unserved_rank("ranking expression has no pure integer normalization")
+                        self.internal("ranking cast lost its exact integer conversion contract")
                     );
                 };
                 self.emit(operation, Some(scalar_type), kind)?

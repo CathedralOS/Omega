@@ -1,7 +1,7 @@
 //! Bind a source guarantee to the final owner projection on the declared subject.
 use super::Lowering;
 use crate::body::ProjectedContent;
-use crate::{Unserved, refuse};
+use crate::{SourceOrigin, Unpositioned, reject};
 use semantic_vocabulary::{
     ContentAlgebra, ContentConservation, ContentTerm, MachineId, ObligationId, Proposition,
 };
@@ -101,7 +101,11 @@ impl Lowering<'_> {
 }
 
 fn invalid(id: MachineId, detail: &'static str) -> terminal_check_tables::Refusal {
-    refuse(id, Construct::Machine, Unserved::Contract(detail))
+    reject(
+        id,
+        SourceOrigin::Unpositioned(Unpositioned::SpanAbsent),
+        detail,
+    )
 }
 
 fn foreign(id: MachineId, detail: &'static str) -> terminal_check_tables::Refusal {
@@ -111,5 +115,31 @@ fn foreign(id: MachineId, detail: &'static str) -> terminal_check_tables::Refusa
         source_span: None,
         detail: detail.to_owned(),
         obligation: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use terminal_check_tables::RefusalReason;
+
+    #[test]
+    fn content_equation_refusals_classify_violations_and_foreign_handoffs() {
+        let id = MachineId::new(1).expect("nonzero machine id");
+        let duplicate = invalid(id, "duplicate normal content conservation guarantee");
+        assert_eq!(duplicate.reason, RefusalReason::Violation);
+        assert_eq!(
+            duplicate.detail,
+            "duplicate normal content conservation guarantee"
+        );
+
+        let separate = invalid(id, "separation must contain distinct content operands");
+        assert_eq!(separate.reason, RefusalReason::Violation);
+
+        let missing = foreign(
+            id,
+            "content equation lost its published normal-return obligation",
+        );
+        assert_eq!(missing.reason, RefusalReason::ForeignIdentity);
     }
 }
