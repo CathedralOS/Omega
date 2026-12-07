@@ -212,9 +212,14 @@ pub(crate) fn plan_then_apply_with_reusable<Plan: Send, Error>(
 pub(crate) enum ApplyOutcome {
     /// The machine was not modified.
     Unchanged,
+    /// The machine was modified in a way that `ModuleAnalyses` never reads
+    /// (e.g. `StoreStructuralField::disposition`), so the edited machine must
+    /// be committed while leaving cached analyses warm and avoiding caller
+    /// re-plans.
+    AnalysisInvariant,
     /// The machine was modified locally in a way that cannot affect any caller's
-    /// descriptor summary or call fence (e.g. store dispositions or non-invoking
-    /// `DiscardRoot` / `RetireHome` cleanup actions).
+    /// descriptor summary or call fence (e.g. non-invoking `DiscardRoot` /
+    /// `RetireHome` cleanup actions), invalidating only its own cached analysis.
     LocalOnly,
     /// The machine was modified in a way that may affect callers (e.g. adding or
     /// removing an `InvokeOwned` cleanup call), so downstream readers must re-plan.
@@ -839,7 +844,7 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
                     &module.types.structural_types,
                     planned,
                 )? {
-                    ApplyOutcome::Unchanged => {}
+                    ApplyOutcome::Unchanged | ApplyOutcome::AnalysisInvariant => {}
                     ApplyOutcome::LocalOnly => {
                         dirty_slots.push(index);
                     }
@@ -884,7 +889,7 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
                 &module.types.structural_types,
                 next,
             )? {
-                ApplyOutcome::Unchanged => {}
+                ApplyOutcome::Unchanged | ApplyOutcome::AnalysisInvariant => {}
                 ApplyOutcome::LocalOnly => {
                     dirty_slots.push(slot);
                 }
@@ -902,9 +907,9 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
         // Until an application changes a machine in a way callers observe, the
         // module stays as it is here, so the walks planned again share one
         // `ModuleWalks` round reusing unchanged descriptor rows and summaries
-        // from `carried`. Local-only edits are buffered and committed once the
-        // borrow on `module` ends.
-        let mut local_edits: Vec<(usize, TerminalMachine)> = Vec::new();
+        // from `carried`. Local-only and analysis-invariant edits are buffered
+        // and committed once the borrow on `module` ends.
+        let mut local_edits: Vec<(usize, TerminalMachine, bool)> = Vec::new();
         let (edit, next_carried) = {
             let module = &*module;
             let walks =
@@ -933,7 +938,8 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
                 ordinal += 1;
                 match outcome {
                     ApplyOutcome::Unchanged => {}
-                    ApplyOutcome::LocalOnly => local_edits.push((slot, applied)),
+                    ApplyOutcome::AnalysisInvariant => local_edits.push((slot, applied, false)),
+                    ApplyOutcome::LocalOnly => local_edits.push((slot, applied, true)),
                     ApplyOutcome::AffectsCallers => break Some((slot, applied)),
                 }
             };
@@ -941,9 +947,11 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
         };
         carried = next_carried;
         dirty_slots.clear();
-        for (slot, edited) in local_edits {
+        for (slot, edited, dirty) in local_edits {
             module.machines[slot] = edited;
-            dirty_slots.push(slot);
+            if dirty {
+                dirty_slots.push(slot);
+            }
         }
         if let Some((slot, applied)) = edit {
             let id = applied.id;
@@ -1079,6 +1087,57 @@ mod outcome_tests {
             assert!(
                 dirty.contains(&1),
                 "LocalOnly edit must invalidate the edited machine slot in carried analyses (parallel={parallel}): {dirty:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn analysis_invariant_edits_commit_without_dirtying_analyses_or_replanning_callers() {
+        let caller_id = MachineId::new(1).unwrap();
+        let callee_id = MachineId::new(2).unwrap();
+        let updated_entry = semantic_vocabulary::BlockId::new(9).unwrap();
+        for parallel in [false, true] {
+            let mut module = TerminalModule::declarations();
+            module.machines.push(empty_machine(1));
+            module.machines.push(empty_machine(2));
+            let caller_plans = AtomicUsize::new(0);
+            let (_, dirty) = plan_then_apply_speculative_outcomes(
+                &mut module,
+                &[],
+                parallel,
+                None,
+                &[],
+                |_walks, machine| {
+                    if machine.id == caller_id {
+                        caller_plans.fetch_add(1, Ordering::Relaxed);
+                        vec![caller_id, callee_id]
+                    } else {
+                        vec![callee_id]
+                    }
+                },
+                |reads| Some(reads.as_slice()),
+                |machine, _| -> Result<ApplyOutcome, ()> {
+                    if machine.id == callee_id {
+                        machine.entry = updated_entry;
+                        Ok(ApplyOutcome::AnalysisInvariant)
+                    } else {
+                        Ok(ApplyOutcome::Unchanged)
+                    }
+                },
+            )
+            .expect("planning succeeds");
+            assert_eq!(
+                module.machines[1].entry, updated_entry,
+                "AnalysisInvariant edit must commit back to module.machines (parallel={parallel})"
+            );
+            assert_eq!(
+                caller_plans.load(Ordering::Relaxed),
+                1,
+                "AnalysisInvariant edit must not force callers to re-plan (parallel={parallel})"
+            );
+            assert!(
+                dirty.is_empty(),
+                "AnalysisInvariant edit must leave carried analyses warm (parallel={parallel}): {dirty:?}"
             );
         }
     }
