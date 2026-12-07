@@ -108,11 +108,76 @@ machine OmegaScalarCompiler::shifted_field_order(@mutable self, source: @[u8], s
 
 
 // A cast or a computed result can occupy the same scratch word as a place.
-// Field evidence uses a checked place with the exact projected declaration.
+// Field evidence uses a checked place with the exact projected declaration,
+// or an unsigned widening cast of that exact place.
 machine OmegaScalarCompiler::guard_scalar_field(@mutable self, value: i32, root: i32, offset: i32, field: i32) -> i32 {
-    let read: i32 = self.guard_read(value, root);
-    return (read >= 0) && (self.place_offsets[read] == offset) &&
-        (self.place_extent[read] == 8) && (self.place_fields[read] == field);
+    transition self.value_kinds[value] {
+        OmegaCheckedValueKind::RepresentationCast -> widened(self.value_payloads[value])
+        _ -> direct()
+    }
+    machine widened(inner: i32) {
+        let width: i32 = omega_unsigned_width(self.cell_types[49152 + inner]);
+        transition (width > 0) && (omega_unsigned_width(self.cell_types[49152 + value]) >= width) {
+            true -> return self.guard_scalar_field(inner, root, offset, field)
+            _ -> return 0
+        }
+    }
+    machine direct() {
+        let read: i32 = self.guard_read(value, root);
+        return (read >= 0) && (self.place_offsets[read] == offset) &&
+            (self.place_extent[read] == 8) && (self.place_fields[read] == field);
+    }
+}
+
+// Unwrap value-preserving unsigned widening casts to the underlying fixed-offset
+// scalar place, refusing dynamic-offset indexed elements and signed places.
+machine OmegaScalarCompiler::unsigned_place_read(@mutable self, expression: i32) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::Place -> place()
+        OmegaCheckedValueKind::RepresentationCast -> cast(self.value_payloads[expression])
+        _ -> return -1
+    }
+    machine place() {
+        transition (self.place_offsets[expression] >= 0) && (self.place_extent[expression] == 8) &&
+            (omega_unsigned_width(self.place_types[expression]) > 0) {
+            true -> return expression
+            _ -> return -1
+        }
+    }
+    machine cast(value: i32) {
+        let width: i32 = omega_unsigned_width(self.cell_types[49152 + value]);
+        transition (width > 0) && (omega_unsigned_width(self.cell_types[49152 + expression]) >= width) {
+            true -> return self.unsigned_place_read(value)
+            _ -> return -1
+        }
+    }
+}
+
+// Prove an order between two checked unsigned scalar places (such as two fields
+// of a borrowed record) from a pure guard or from place identity when non-strict.
+machine OmegaScalarCompiler::checked_place_order(@mutable self, left: i32, right: i32,
+    guard: i32, truth: i32, strict: i32) -> i32 {
+    let a: i32 = self.unsigned_place_read(left);
+    let b: i32 = self.unsigned_place_read(right);
+    transition (a >= 0) && (b >= 0) {
+        true -> reflexive(a, b)
+        _ -> return 0
+    }
+    machine reflexive(a: i32, b: i32) {
+        transition (strict == 0) && (self.place_roots[a] == self.place_roots[b]) &&
+            (self.place_offsets[a] == self.place_offsets[b]) && (self.place_fields[a] == self.place_fields[b]) &&
+            (self.place_indirect[a] == self.place_indirect[b]) {
+            true -> return 1
+            _ -> guarded(a, b)
+        }
+    }
+    machine guarded(a: i32, b: i32) {
+        return (guard >= 0) && (self.pure_value(guard) == 1) &&
+            (self.guard_implies(OmegaGuardGoal::PlaceOrder(
+                self.place_roots[a], self.place_offsets[a], self.place_fields[a],
+                self.place_roots[b], self.place_offsets[b], self.place_fields[b],
+                strict), guard, truth) == 1);
+    }
 }
 
 // An immutable scalar copy still names the current field value when the
