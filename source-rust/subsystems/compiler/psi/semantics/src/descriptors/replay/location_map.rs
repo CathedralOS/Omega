@@ -51,6 +51,10 @@ impl<Value> LocationMap<Value> {
         Self::default()
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.pages.is_empty()
+    }
+
     fn page_for_root(&self, root: PlaceId) -> Result<usize, usize> {
         let page = (root.get() - 1) / ROOTS_PER_PAGE;
         self.pages.binary_search_by_key(&page, |(page, _)| *page)

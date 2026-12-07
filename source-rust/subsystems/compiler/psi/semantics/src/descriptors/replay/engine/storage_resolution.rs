@@ -256,9 +256,26 @@ impl<'a> Replay<'a> {
         location: &DescriptorLocation,
         completed: Option<(MachineId, DescriptorPosition)>,
     ) -> Option<DescriptorLocation> {
+        if state.slots.is_direct_storage(location) {
+            return Some(location.clone());
+        }
         self.resolve_storage(machine, state, location, completed)?
             .local_coordinate()
             .cloned()
+    }
+
+    pub(crate) fn canonical_storage_cow<'loc>(
+        &self,
+        machine: &DescriptorMachine,
+        state: &State,
+        location: &'loc DescriptorLocation,
+        completed: Option<(MachineId, DescriptorPosition)>,
+    ) -> Option<std::borrow::Cow<'loc, DescriptorLocation>> {
+        if state.slots.is_direct_storage(location) {
+            return Some(std::borrow::Cow::Borrowed(location));
+        }
+        self.canonical_storage(machine, state, location, completed)
+            .map(std::borrow::Cow::Owned)
     }
 
     pub(crate) fn canonical_storage_with_depth(
@@ -307,6 +324,9 @@ impl<'a> Replay<'a> {
         location: &DescriptorLocation,
         completed: Option<(MachineId, DescriptorPosition)>,
     ) -> Option<StorageResolution> {
+        if state.slots.is_direct_storage(location) {
+            return Some(StorageResolution::Unique(location.clone()));
+        }
         let depth = DescriptorReadDepth::at(machine, state, None);
         let _capture = depth.capture(completed);
         self.resolve_storage_with_depth(machine, state, location, &depth)
@@ -335,6 +355,10 @@ impl<'a> Replay<'a> {
         location: &DescriptorLocation,
         depth: &DescriptorReadDepth<'_>,
     ) -> Option<StorageResolution> {
+        if state.slots.is_direct_storage(location) {
+            let _guard = depth.enter()?;
+            return Some(StorageResolution::Unique(location.clone()));
+        }
         self.resolve_storage_branch(machine, state, location.clone(), depth, None, Vec::new())
     }
 

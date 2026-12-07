@@ -30,6 +30,10 @@ impl PartialEq for Copies {
 impl Eq for Copies {}
 
 impl Copies {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.members.is_empty()
+    }
+
     fn lookup(&self, location: &DescriptorLocation) -> Result<usize, usize> {
         self.members
             .binary_search_by(|(member, _)| member.cmp(location))
@@ -64,6 +68,9 @@ impl Copies {
         subject: &DescriptorLocation,
         limit: usize,
     ) -> Option<BTreeSet<DescriptorLocation>> {
+        if self.members.is_empty() {
+            return Some(BTreeSet::from([subject.clone()]));
+        }
         let mut found = BTreeSet::from([subject.clone()]);
         let mut pending = vec![subject.clone()];
         let mut applied = BTreeSet::new();
@@ -147,6 +154,9 @@ impl Copies {
     }
 
     pub(crate) fn meet(&self, other: &Self) -> Self {
+        if self.is_empty() || other.is_empty() {
+            return Self::default();
+        }
         if self == other {
             return self.clone();
         }
@@ -199,9 +209,17 @@ impl<'read> Transfer<'read> {
     ) -> bool {
         match self {
             Self::Operation { position, .. } => {
+                if machine.calls.contains_key(&position) {
+                    return false;
+                }
+                if machine.storage_derivations.is_empty()
+                    && machine.projections.is_empty()
+                    && machine.contents_queries.is_empty()
+                {
+                    return true;
+                }
                 let key = (position, source.clone(), destination.clone());
-                !machine.calls.contains_key(&position)
-                    && !machine.storage_derivations.contains(&key)
+                !machine.storage_derivations.contains(&key)
                     && !machine.projections.contains_key(&key)
                     && !machine.contents_queries.contains_key(&key)
             }
@@ -212,20 +230,18 @@ impl<'read> Transfer<'read> {
         }
     }
 
-    pub(crate) fn copies_value(
+    pub(crate) fn copies_transported_value(
         self,
-        machine: &DescriptorMachine,
         source: &DescriptorLocation,
         destination: &DescriptorLocation,
     ) -> bool {
-        self.transports_value(machine, source, destination)
-            && match self {
-                Self::Operation { .. } => true,
-                Self::Arrival { edge, .. } => edge.bindings.iter().any(|binding| {
-                    binding.access == StructuralAccess::Owned
-                        && binding.locations() == Some((source, destination))
-                }),
-            }
+        match self {
+            Self::Operation { .. } => true,
+            Self::Arrival { edge, .. } => edge.bindings.iter().any(|binding| {
+                binding.access == StructuralAccess::Owned
+                    && binding.locations() == Some((source, destination))
+            }),
+        }
     }
 }
 
@@ -368,6 +384,10 @@ impl Storage {
             && !location.path.contains(&DescriptorPathSegment::Referent)
     }
 
+    pub(crate) fn has_case_types(&self) -> bool {
+        !self.case_types.is_empty()
+    }
+
     pub(crate) fn copy_type(
         &self,
         replay: &Replay<'_>,
@@ -375,7 +395,7 @@ impl Storage {
         source: &DescriptorLocation,
         destination: &DescriptorLocation,
     ) -> bool {
-        if !self.contains(source) || !self.contains(destination) {
+        if self.case_types.is_empty() || !self.contains(source) || !self.contains(destination) {
             return false;
         }
         let Some(source_type) = location_type(replay, machine, source) else {
