@@ -729,6 +729,7 @@ fn constant_artifact(through_boundary: bool) -> Arc<CanonicalTerminalArtifact> {
         content_partition_compositions: Vec::new(),
         contract: MachineContract {
             result: TerminalMachineResult::Scalar(result),
+            termination: semantic_vocabulary::Termination::Terminates,
             ..MachineContract::empty(ContractId::new(1).unwrap())
         },
         assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
@@ -1327,37 +1328,35 @@ fn fixed_activation_sizes_a_staged_worker_and_does_not_substitute_a_windows_stac
                         inbound_ordinals: &[],
                     })
                     .unwrap();
-                let planned = plan_transfer(frame, transport);
-                if profile == TargetProfile::WindowsX64 {
-                    assert_eq!(
-                        planned.unwrap_err(),
-                        "fixed activation has no stack-transfer layout for this target entry"
-                    );
+                let (layout, transfer) = plan_transfer(frame, transport).unwrap();
+                let job_frame = transfer
+                    .transfer()
+                    .job
+                    .operations
+                    .iter()
+                    .find_map(|operation| match operation {
+                        AdapterOperation::Frame {
+                            bytes, enter: true, ..
+                        } => Some(*bytes),
+                        _ => None,
+                    })
+                    .expect("the scalar result travels through the job adapter");
+                // This leaf has no local frame. The call into the adapter and
+                // its call into the leaf each push an eight-byte return address,
+                // and Microsoft x64 adds 32 bytes of home/shadow space.
+                let shadow = if profile == TargetProfile::WindowsX64 {
+                    32
                 } else {
-                    let (layout, transfer) = planned.unwrap();
-                    let job_frame = transfer
-                        .transfer()
-                        .job
-                        .operations
-                        .iter()
-                        .find_map(|operation| match operation {
-                            AdapterOperation::Frame {
-                                bytes, enter: true, ..
-                            } => Some(*bytes),
-                            _ => None,
-                        })
-                        .expect("the scalar result travels through the job adapter");
-                    // This leaf has no local frame. The call into the adapter and
-                    // its call into the leaf each push an eight-byte return address.
-                    let demand = u64::from(job_frame) + 2 * 8;
-                    let stack = layout.stack_range();
-                    assert_eq!(
-                        stack.end - stack.start,
-                        demand.next_multiple_of(layout.alignment())
-                    );
-                    assert!(layout.fits(0x1000, stack.end));
-                    assert!(!layout.fits(0x1000, stack.end - 1));
-                }
+                    0
+                };
+                let demand = u64::from(job_frame) + 2 * 8 + shadow;
+                let stack = layout.stack_range();
+                assert_eq!(
+                    stack.end - stack.start,
+                    demand.next_multiple_of(layout.alignment())
+                );
+                assert!(layout.fits(0x1000, stack.end));
+                assert!(!layout.fits(0x1000, stack.end - 1));
             },
         );
     }
@@ -1391,7 +1390,7 @@ fn placed_scalar_return_has_the_expected_bytes_on_every_hosted_target() {
         let ordinary = emit(false);
         // Return 7 in the ABI result register, then return to the caller.
         let expected: &[u8] = match profile.native_target().architecture {
-            target::Architecture::X86_64 => &[0x48, 0xb8, 7, 0, 0, 0, 0, 0, 0, 0, 0xc3],
+            target::Architecture::X86_64 => &[0xb8, 7, 0, 0, 0, 0xc3],
             target::Architecture::Aarch64 => &[0xe0, 0, 0x80, 0xd2, 0xc0, 3, 0x5f, 0xd6],
         };
         assert_eq!(ordinary, expected, "{profile:?}");
