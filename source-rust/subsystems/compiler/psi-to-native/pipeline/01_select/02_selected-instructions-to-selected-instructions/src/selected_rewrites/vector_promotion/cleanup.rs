@@ -1727,15 +1727,20 @@ pub(super) fn dce_and_copy_prop(
             for inst in &block.instructions {
                 if matches!(
                     inst.kind,
-                    SelectedInstructionKind::CopyI64 | SelectedInstructionKind::PackedCopy256Reg
+                    SelectedInstructionKind::CopyI64
+                        | SelectedInstructionKind::PackedCopy128Reg
+                        | SelectedInstructionKind::PackedCopy256Reg
                 ) && inst.operands.len() == 2
                     && inst.operands[0].fixed_view.is_none()
                     && inst.operands[1].fixed_view.is_none()
                     && inst.operands[1].tied_to.is_none()
                     && ((matches!(inst.kind, SelectedInstructionKind::CopyI64)
                         && is_pure_scalar_provenance(&inst.provenance))
-                        || (matches!(inst.kind, SelectedInstructionKind::PackedCopy256Reg)
-                            && inst.provenance.edges.is_empty()
+                        || (matches!(
+                            inst.kind,
+                            SelectedInstructionKind::PackedCopy128Reg
+                                | SelectedInstructionKind::PackedCopy256Reg
+                        ) && inst.provenance.edges.is_empty()
                             && inst.provenance.obligations.is_empty()))
                     && !inst
                         .provenance

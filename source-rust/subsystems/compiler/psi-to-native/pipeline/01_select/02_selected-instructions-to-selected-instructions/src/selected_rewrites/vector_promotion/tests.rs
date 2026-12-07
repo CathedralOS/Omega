@@ -7885,3 +7885,292 @@ fn dce_eliminates_dead_frame_address_and_edge_copy_by_transferring_provenance_to
     assert!(host.provenance.operations.contains(&op_fa));
     assert_eq!(host.provenance.work.len(), 1);
 }
+
+#[test]
+fn eliminates_inlined_gpr_pair_return_round_trips_between_packed_ops_on_aarch64() {
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let fa_key = keys.frame_address.unwrap();
+    let store_key = keys.store.unwrap();
+    let load128_key = keys.packed_load_128.unwrap();
+    let store128_key = keys.packed_store_128.unwrap();
+    let tbl_reg_key = keys.packed_tbl_u8x16_reg.unwrap();
+    let or_reg_key = keys.packed_bit_or_u8x16_reg.unwrap();
+    let add_reg_key = keys.packed_add_u8x16_reg.unwrap();
+    let to_lo_key = keys.packed_to_gpr64.unwrap();
+    let to_hi_key = keys.packed_high_to_gpr64.unwrap();
+    let from_pair_key = keys.packed_from_gpr64_pair.unwrap();
+    let ret_key = keys.return_unit;
+
+    let fa_row = env.constraint(fa_key).unwrap();
+    let store_row = env.constraint(store_key).unwrap();
+    let load128_row = env.constraint(load128_key).unwrap();
+    let store128_row = env.constraint(store128_key).unwrap();
+    let tbl_reg_row = env.constraint(tbl_reg_key).unwrap();
+    let or_reg_row = env.constraint(or_reg_key).unwrap();
+    let add_reg_row = env.constraint(add_reg_key).unwrap();
+    let to_lo_row = env.constraint(to_lo_key).unwrap();
+    let to_hi_row = env.constraint(to_hi_key).unwrap();
+    let from_pair_row = env.constraint(from_pair_key).unwrap();
+
+    let gp_class = fa_row.operands[0].class;
+    let vec_class = tbl_reg_row.operands[2].class;
+    let u128_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
+    let slot = LocalStorageSlotId::Inlined {
+        call_site: 0,
+        slot_index: 0,
+    };
+
+    let ext_in = VirtualRegisterId(0);
+    let ext_mask = VirtualRegisterId(1);
+    let ext_or = VirtualRegisterId(2);
+    let ext_out = VirtualRegisterId(3);
+    let v_in = VirtualRegisterId(4);
+    let v_mask = VirtualRegisterId(5);
+    let v_tbl = VirtualRegisterId(6);
+    let g_lo_a = VirtualRegisterId(7);
+    let g_hi_a = VirtualRegisterId(8);
+    let slot_ptr = VirtualRegisterId(9);
+    let v_reloaded = VirtualRegisterId(10);
+    let v_or_rhs = VirtualRegisterId(11);
+    let v_or = VirtualRegisterId(12);
+    let g_lo_b = VirtualRegisterId(13);
+    let g_hi_b = VirtualRegisterId(14);
+    let v_repacked = VirtualRegisterId(15);
+    let v_final = VirtualRegisterId(16);
+
+    let mk_param = |id: VirtualRegisterId, parameter_index: usize, val: u64| VirtualRegister {
+        id,
+        scalar_type: i64_ty(),
+        class: gp_class,
+        origin: VirtualRegisterOrigin::EntryParameter {
+            parameter_index,
+            source_value: ValueId::new(val).unwrap(),
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    };
+    let mk_res = |id: VirtualRegisterId, inst: u32, val: u64, is_vec: bool| VirtualRegister {
+        id,
+        scalar_type: if is_vec { u128_ty } else { i64_ty() },
+        class: if is_vec { vec_class } else { gp_class },
+        origin: VirtualRegisterOrigin::InstructionResult {
+            instruction: SelectedInstructionId(inst),
+            source_value: ValueId::new(val).unwrap(),
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    };
+    let mk_inst = |id: u32,
+                   kind: SelectedInstructionKind,
+                   key: register_model::RegisterConstraintKey,
+                   row: &RegisterInstructionConstraint,
+                   vregs: &[VirtualRegisterId]| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind,
+        constraint: key,
+        operands: vregs
+            .iter()
+            .enumerate()
+            .map(|(i, &r)| op_from(row, i, r))
+            .collect(),
+        implicit_uses: row.implicit_uses.clone(),
+        implicit_defs: row.implicit_defs.clone(),
+        clobbers: row.clobbers.clone(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
+
+    let vregs = vec![
+        mk_param(ext_in, 0, 1),
+        mk_param(ext_mask, 1, 2),
+        mk_param(ext_or, 2, 3),
+        mk_param(ext_out, 3, 4),
+        mk_res(v_in, 0, 5, true),
+        mk_res(v_mask, 1, 6, true),
+        mk_res(v_tbl, 2, 7, true),
+        mk_res(g_lo_a, 3, 8, false),
+        mk_res(g_hi_a, 4, 9, false),
+        mk_res(slot_ptr, 5, 10, false),
+        mk_res(v_reloaded, 8, 11, true),
+        mk_res(v_or_rhs, 9, 12, true),
+        mk_res(v_or, 10, 13, true),
+        mk_res(g_lo_b, 11, 14, false),
+        mk_res(g_hi_b, 12, 15, false),
+        mk_res(v_repacked, 13, 16, true),
+        mk_res(v_final, 14, 17, true),
+    ];
+
+    // Exercises both #10103 inlined return patterns back-to-back:
+    // Case A: PackedTblU8x16Reg -> PackedToGpr64/PackedHighToGpr64 -> Store(slot+0/+8) -> PackedLoad128(slot) -> PackedBitOrU8x16Reg
+    // Case B: PackedBitOrU8x16Reg -> PackedToGpr64/PackedHighToGpr64 -> PackedFromGpr64Pair -> PackedAddU8x16Reg
+    let insts = vec![
+        mk_inst(
+            0,
+            SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+            load128_key,
+            load128_row,
+            &[ext_in, v_in],
+        ),
+        mk_inst(
+            1,
+            SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+            load128_key,
+            load128_row,
+            &[ext_mask, v_mask],
+        ),
+        mk_inst(
+            2,
+            SelectedInstructionKind::PackedTblU8x16Reg,
+            tbl_reg_key,
+            tbl_reg_row,
+            &[v_in, v_mask, v_tbl],
+        ),
+        mk_inst(
+            3,
+            SelectedInstructionKind::PackedToGpr64,
+            to_lo_key,
+            to_lo_row,
+            &[v_tbl, g_lo_a],
+        ),
+        mk_inst(
+            4,
+            SelectedInstructionKind::PackedHighToGpr64,
+            to_hi_key,
+            to_hi_row,
+            &[v_tbl, g_hi_a],
+        ),
+        mk_inst(
+            5,
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(slot),
+                byte_offset: 0,
+            },
+            fa_key,
+            fa_row,
+            &[slot_ptr],
+        ),
+        mk_inst(
+            6,
+            SelectedInstructionKind::Store {
+                byte_offset: 0,
+                byte_size: 8,
+            },
+            store_key,
+            store_row,
+            &[slot_ptr, g_lo_a],
+        ),
+        mk_inst(
+            7,
+            SelectedInstructionKind::Store {
+                byte_offset: 8,
+                byte_size: 8,
+            },
+            store_key,
+            store_row,
+            &[slot_ptr, g_hi_a],
+        ),
+        mk_inst(
+            8,
+            SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+            load128_key,
+            load128_row,
+            &[slot_ptr, v_reloaded],
+        ),
+        mk_inst(
+            9,
+            SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+            load128_key,
+            load128_row,
+            &[ext_or, v_or_rhs],
+        ),
+        mk_inst(
+            10,
+            SelectedInstructionKind::PackedBitOrU8x16Reg,
+            or_reg_key,
+            or_reg_row,
+            &[v_reloaded, v_or_rhs, v_or],
+        ),
+        mk_inst(
+            11,
+            SelectedInstructionKind::PackedToGpr64,
+            to_lo_key,
+            to_lo_row,
+            &[v_or, g_lo_b],
+        ),
+        mk_inst(
+            12,
+            SelectedInstructionKind::PackedHighToGpr64,
+            to_hi_key,
+            to_hi_row,
+            &[v_or, g_hi_b],
+        ),
+        mk_inst(
+            13,
+            SelectedInstructionKind::PackedFromGpr64Pair,
+            from_pair_key,
+            from_pair_row,
+            &[g_lo_b, g_hi_b, v_repacked],
+        ),
+        mk_inst(
+            14,
+            SelectedInstructionKind::PackedAddU8x16Reg,
+            add_reg_key,
+            add_reg_row,
+            &[v_repacked, v_or_rhs, v_final],
+        ),
+        mk_inst(
+            15,
+            SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+            store128_key,
+            store128_row,
+            &[ext_out, v_final],
+        ),
+    ];
+
+    let mut funcs = vec![base_function(
+        vec![SelectedLocalStorageSlot {
+            id: slot,
+            byte_size: 16,
+            alignment: 16,
+        }],
+        vregs,
+        insts,
+        SelectedInstructionId(16),
+        ret_key,
+    )];
+
+    promote_and_simplify(&mut funcs, &env).unwrap();
+
+    let kinds: Vec<_> = funcs[0].blocks[0]
+        .instructions
+        .iter()
+        .map(|i| i.kind)
+        .collect();
+    assert!(
+        kinds.iter().all(|k| !matches!(
+            k,
+            SelectedInstructionKind::PackedToGpr64
+                | SelectedInstructionKind::PackedHighToGpr64
+                | SelectedInstructionKind::PackedFromGpr64Pair
+                | SelectedInstructionKind::PackedCopy128Reg
+                | SelectedInstructionKind::FrameAddress { .. }
+                | SelectedInstructionKind::Store { .. }
+                | SelectedInstructionKind::Store64 { .. }
+        )),
+        "expected zero GPR-pair round-trips, stack stores, or copies between consecutive packed ops, got {kinds:?}"
+    );
+    assert_eq!(
+        kinds
+            .iter()
+            .filter(|k| matches!(k, SelectedInstructionKind::PackedLoad128 { .. }))
+            .count(),
+        3,
+        "only the 3 external PackedLoad128 instructions should remain (local reload eliminated)"
+    );
+    assert!(
+        funcs[0].local_storage_slots.is_empty(),
+        "promoted inlined 16B stack slot should be pruned"
+    );
+}

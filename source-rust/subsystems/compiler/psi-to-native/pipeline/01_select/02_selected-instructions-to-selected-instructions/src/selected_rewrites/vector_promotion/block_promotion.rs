@@ -79,13 +79,21 @@ impl<'a> BlockCtx<'a> {
                 }
                 let writes_through =
                     pos == 0 && pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes);
+                let promoted_packed_load = pos == 0
+                    && self.packed_keys.copy_128_reg.is_some()
+                    && matches!(
+                        inst.kind,
+                        SelectedInstructionKind::PackedLoad128 { .. }
+                            | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
+                            | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
+                    );
                 let derives = pos == 0
                     && matches!(
                         inst.kind,
                         SelectedInstructionKind::CopyI64
                             | SelectedInstructionKind::AddressOffset { .. }
                     );
-                !(writes_through || derives)
+                !(writes_through || promoted_packed_load || derives)
             })
         })
     }
@@ -491,6 +499,159 @@ impl<'a> BlockCtx<'a> {
                             } else {
                                 self.ext_load4_origin.insert(dst, orig);
                             }
+                        }
+                    }
+                    out.push(inst.clone());
+                }
+                SelectedInstructionKind::PackedToGpr64 => {
+                    if inst.operands.len() == 2 {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if !self.multi_def_vregs.contains(&src)
+                            && !self.multi_def_vregs.contains(&dst)
+                        {
+                            let bytes = std::array::from_fn(|i| SymByte::VecLaneByte {
+                                vreg: src,
+                                byte_index: i as u8,
+                            });
+                            self.gpr_bytes.insert(dst, bytes);
+                        }
+                    }
+                    out.push(inst.clone());
+                }
+                SelectedInstructionKind::PackedHighToGpr64 => {
+                    if inst.operands.len() == 2 {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if !self.multi_def_vregs.contains(&src)
+                            && !self.multi_def_vregs.contains(&dst)
+                        {
+                            let bytes = std::array::from_fn(|i| SymByte::VecLaneByte {
+                                vreg: src,
+                                byte_index: (i + 8) as u8,
+                            });
+                            self.gpr_bytes.insert(dst, bytes);
+                        }
+                    }
+                    out.push(inst.clone());
+                }
+                SelectedInstructionKind::PackedFromGpr64Pair => {
+                    if inst.operands.len() == 3
+                        && inst.operands[2].fixed_view.is_none()
+                        && inst.operands[2].tied_to.is_none()
+                        && inst.provenance.obligations.is_empty()
+                        && inst.provenance.edges.is_empty()
+                        && let Some(copy_key) = self.packed_keys.copy_128_reg
+                    {
+                        let lo = inst.operands[0].virtual_register;
+                        let hi = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        let lo_bytes = self.gpr_bytes_or_symbolic(lo);
+                        let hi_bytes = self.gpr_bytes_or_symbolic(hi);
+                        if let Some(v) = match_vec_lanes(&lo_bytes, 0)
+                            && match_vec_lanes(&hi_bytes, 8) == Some(v)
+                            && !self.multi_def_vregs.contains(&v)
+                        {
+                            let copy_row = constraint_row(self.environment, copy_key)?;
+                            out.push(SelectedInstruction {
+                                id: inst.id,
+                                kind: SelectedInstructionKind::PackedCopy128Reg,
+                                constraint: copy_key,
+                                operands: make_operands(copy_row, &[v, dst]),
+                                implicit_uses: copy_row.implicit_uses.clone(),
+                                implicit_defs: copy_row.implicit_defs.clone(),
+                                clobbers: copy_row.clobbers.clone(),
+                                provenance: inst.provenance.clone(),
+                            });
+                            continue;
+                        }
+                    }
+                    out.push(inst.clone());
+                }
+                SelectedInstructionKind::PackedLoad128 { byte_offset }
+                | SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset }
+                | SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset } => {
+                    let width: u32 = match inst.kind {
+                        SelectedInstructionKind::PackedLoad128 { .. } => 16,
+                        SelectedInstructionKind::PackedLoad64ZeroExtend { .. } => 8,
+                        SelectedInstructionKind::PackedLoad32ZeroExtend { .. } => 4,
+                        _ => unreachable!(),
+                    };
+                    if inst.operands.len() == 2
+                        && let Some(PtrOrigin::Local { slot, offset }) =
+                            self.resolve_ptr(inst.operands[0].virtual_register)
+                    {
+                        let dst = inst.operands[1].virtual_register;
+                        let total_off = offset + *byte_offset;
+                        let in_bounds =
+                            (total_off as usize) + (width as usize) <= self.slot_bytes[&slot].len();
+                        let all_known = in_bounds
+                            && !self.slot_bytes[&slot]
+                                [(total_off as usize)..(total_off as usize + width as usize)]
+                                .iter()
+                                .any(|b| matches!(b, SymByte::Unknown));
+                        if all_known
+                            && inst.operands[1].fixed_view.is_none()
+                            && inst.operands[1].tied_to.is_none()
+                            && inst.provenance.obligations.is_empty()
+                            && inst.provenance.edges.is_empty()
+                            && let Some(copy_key) = self.packed_keys.copy_128_reg
+                        {
+                            let (_, resolved_v) = self.resolve_packed_local_slice(
+                                &mut out, slot, total_off, width, false, None,
+                            )?;
+                            if width <= 8 {
+                                self.vec_high8_zero.insert(dst, true);
+                            }
+                            let copy_row = constraint_row(self.environment, copy_key)?;
+                            out.push(SelectedInstruction {
+                                id: inst.id,
+                                kind: SelectedInstructionKind::PackedCopy128Reg,
+                                constraint: copy_key,
+                                operands: make_operands(copy_row, &[resolved_v, dst]),
+                                implicit_uses: copy_row.implicit_uses.clone(),
+                                implicit_defs: copy_row.implicit_defs.clone(),
+                                clobbers: copy_row.clobbers.clone(),
+                                provenance: inst.provenance.clone(),
+                            });
+                            self.mem_delete.insert(inst.id);
+                            continue;
+                        }
+                        self.flush_pending_overlap(&mut out, slot, total_off, width, false)?;
+                    }
+                    out.push(inst.clone());
+                }
+                SelectedInstructionKind::PackedStore128 { byte_offset }
+                | SelectedInstructionKind::PackedStore64 { byte_offset }
+                | SelectedInstructionKind::PackedStore32 { byte_offset } => {
+                    let width: u32 = match inst.kind {
+                        SelectedInstructionKind::PackedStore128 { .. } => 16,
+                        SelectedInstructionKind::PackedStore64 { .. } => 8,
+                        SelectedInstructionKind::PackedStore32 { .. } => 4,
+                        _ => unreachable!(),
+                    };
+                    if inst.operands.len() == 2
+                        && let Some(PtrOrigin::Local { slot, offset }) =
+                            self.resolve_ptr(inst.operands[0].virtual_register)
+                    {
+                        let src_v = inst.operands[1].virtual_register;
+                        let total_off = offset + *byte_offset;
+                        if is_pure_provenance(&inst.provenance) {
+                            self.record_local_vec_write(&mut out, slot, total_off, width, src_v)?;
+                            self.mem_delete.insert(inst.id);
+                            continue;
+                        }
+                        self.flush_pending_overlap(&mut out, slot, total_off, width, true)?;
+                        if let Some(target) = self.slot_bytes.get_mut(&slot)
+                            && (total_off as usize) + (width as usize) <= target.len()
+                        {
+                            for i in 0..(width as usize) {
+                                target[(total_off as usize) + i] = SymByte::VecLaneByte {
+                                    vreg: src_v,
+                                    byte_index: i as u8,
+                                };
+                            }
+                            self.maybe_complete_local_vec_chunk(slot, total_off, width);
                         }
                     }
                     out.push(inst.clone());

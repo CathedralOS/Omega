@@ -652,13 +652,21 @@ fn collect_slot_raw_read_blocks(
                 };
                 let writes_through =
                     pos == 0 && pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes);
+                let promoted_packed_load = pos == 0
+                    && packed_keys.copy_128_reg.is_some()
+                    && matches!(
+                        inst.kind,
+                        SelectedInstructionKind::PackedLoad128 { .. }
+                            | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
+                            | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
+                    );
                 let derives = pos == 0
                     && matches!(
                         inst.kind,
                         SelectedInstructionKind::CopyI64
                             | SelectedInstructionKind::AddressOffset { .. }
                     );
-                if !(writes_through || derives) {
+                if !(writes_through || promoted_packed_load || derives) {
                     raw_read_blocks.entry(slot).or_default().insert(b_idx);
                 }
             }
@@ -881,6 +889,34 @@ fn compute_chunk_liveness(
     let mut touched: BTreeSet<(LocalStorageSlotId, u32)> = BTreeSet::new();
     for block in &function.blocks {
         for inst in &block.instructions {
+            if let SelectedInstructionKind::PackedLoad128 { byte_offset }
+            | SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset }
+            | SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset }
+            | SelectedInstructionKind::PackedStore128 { byte_offset }
+            | SelectedInstructionKind::PackedStore64 { byte_offset }
+            | SelectedInstructionKind::PackedStore32 { byte_offset } = inst.kind
+            {
+                let w = match inst.kind {
+                    SelectedInstructionKind::PackedLoad128 { .. }
+                    | SelectedInstructionKind::PackedStore128 { .. } => 16u32,
+                    SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
+                    | SelectedInstructionKind::PackedStore64 { .. } => 8u32,
+                    _ => 4u32,
+                };
+                if let Some(op) = inst.operands.first()
+                    && let Some(&(_, slot, base_off)) =
+                        slot_analysis.ptr_to_slot_global.get(&op.virtual_register)
+                {
+                    let off = base_off.saturating_add(byte_offset);
+                    let size = slot_sizes.get(&slot).copied().unwrap_or(0);
+                    let mut c_off = (off / 16) * 16;
+                    while c_off < off.saturating_add(w) && (c_off as usize) + 16 <= size {
+                        touched.insert((slot, c_off));
+                        c_off += 16;
+                    }
+                }
+                continue;
+            }
             let Some(spec) = packed_op_spec(&inst.kind) else {
                 continue;
             };
@@ -1128,6 +1164,16 @@ fn promote_function(
         b.instructions.iter().any(|inst| {
             packed_op_spec(&inst.kind).is_some()
                 || vec256_promotion::is_vec256_instruction(&inst.kind)
+                || matches!(
+                    inst.kind,
+                    SelectedInstructionKind::PackedLoad128 { .. }
+                        | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
+                        | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
+                        | SelectedInstructionKind::PackedStore128 { .. }
+                        | SelectedInstructionKind::PackedToGpr64
+                        | SelectedInstructionKind::PackedHighToGpr64
+                        | SelectedInstructionKind::PackedFromGpr64Pair
+                )
         })
     });
     if has_foreign_call && !has_packed_op {
