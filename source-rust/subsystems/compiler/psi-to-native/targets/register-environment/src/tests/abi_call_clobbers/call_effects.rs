@@ -26,7 +26,12 @@ fn selected_call_rules(
     keys.call_unit
         .iter()
         .chain(&keys.call_unit_mixed)
-        .map(|key| (*key, MachineSemanticKind::CallUnit))
+        .flat_map(|key| {
+            [
+                (*key, MachineSemanticKind::CallUnit),
+                (*key, MachineSemanticKind::TailCall),
+            ]
+        })
         .chain(
             keys.call_scalar
                 .iter()
@@ -87,7 +92,10 @@ fn every_selected_call_rule_binds_the_declared_abi_call_contract() {
                 MachineCallEffect::ExternalNormalReturnV1 {
                     pre_call_stack_alignment: convention.stack_alignment,
                 }
-            } else if *semantic == MachineSemanticKind::InvokeNoNormal {
+            } else if matches!(
+                *semantic,
+                MachineSemanticKind::InvokeNoNormal | MachineSemanticKind::TailCall
+            ) {
                 MachineCallEffect::InternalNoNormalV1 {
                     pre_call_stack_alignment: convention.stack_alignment,
                 }
@@ -112,7 +120,7 @@ fn every_selected_call_rule_binds_the_declared_abi_call_contract() {
                 .count();
             let (arguments, results) = row.operands.split_at(arity);
             match semantic {
-                MachineSemanticKind::CallUnit => {
+                MachineSemanticKind::CallUnit | MachineSemanticKind::TailCall => {
                     assert!(results.is_empty(), "{key:?}")
                 }
                 MachineSemanticKind::CallScalar => {
@@ -208,12 +216,17 @@ fn every_selected_call_rule_binds_the_declared_abi_call_contract() {
                     encoded.control,
                     if supervisor {
                         MachineEncodedControlEffect::SupervisorCallV1
+                    } else if *semantic == MachineSemanticKind::TailCall {
+                        MachineEncodedControlEffect::DirectRelativeTailCallV1
                     } else {
                         MachineEncodedControlEffect::DirectRelativeCallV1
                     },
                     "{key:?}"
                 );
-                match (case.target.architecture, supervisor) {
+                match (
+                    case.target.architecture,
+                    supervisor || *semantic == MachineSemanticKind::TailCall,
+                ) {
                     (Architecture::X86_64, false) => {
                         assert_eq!(
                             encoded.memory,
