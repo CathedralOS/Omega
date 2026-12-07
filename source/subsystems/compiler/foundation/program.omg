@@ -3163,7 +3163,7 @@ public machine is_byte_observation_alias(src: @[u8], prog: @ProgramArena, cur_fi
         let rl: u64 = prog.mods.imp_root_len[i];
         let rel_s: u64 = match prog.mods.imp_rel_len[i] > 0 { true -> prog.mods.imp_rel_start[i], _ -> prog.imports[i].path_start };
         let rel_l: u64 = match prog.mods.imp_rel_len[i] > 0 { true -> prog.mods.imp_rel_len[i], _ -> prog.imports[i].path_len };
-        let want: [u8; 51] = "language/core/collections/byte_observation.omg";
+        let want: [u8; 46] = "language/core/collections/byte_observation.omg";
         span_is_omega(src, rs, rl) && span_eq_lit(src, rel_s, rel_l, @want[..])
     }
     machine span_eq_lit(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool terminates? {

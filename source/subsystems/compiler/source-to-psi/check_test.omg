@@ -1248,7 +1248,7 @@ machine test_check_m10_self_recursion_and_signed_measure(
     let signed: [u8; 93] = "machine down(n:i64)->i64 requires n>=0 terminates by n{transition n==0{true->0,_->down(n-1)}}";
     let signed_ok: bool = !compile_and_check_mono(@signed[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NATURAL_CARRIER;
 
-    let core_alias: [u8; 152] = "use {omega}/language/core/math/nat.omg as order; machine down(n:u8)->u8 terminates by n -> |order|::Nat::Descending{transition n>0u8{true->down(n-1u8),_->n}}";
+    let core_alias: [u8; 157] = "use {omega}/language/core/math/nat.omg as order; machine down(n:u8)->u8 terminates by n -> |order|::Nat::Descending{transition n>0u8{true->down(n-1u8),_->n}}";
     let core_alias_ok: bool = compile_and_check_mono(@core_alias[..], ts, prog, mono, ir, cs);
 
     let different_file: [u8; 125] = "use other/nat.omg; machine down(n:u8)->u8 terminates by n -> |nat|::Nat::Descending{transition n>0u8{true->down(n-1u8),_->n}}";
@@ -1306,20 +1306,20 @@ machine test_check_m10_increasing_to_and_callees(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
-    let pos: [u8; 291] = "use {omega}/language/core/math/nat.omg; machine scan(i:u64,lim:u64)->u64 requires i<=lim terminates by i -> |nat|::Nat::IncreasingTo(lim){transition i<lim{true->scan(i+1,lim),_->i}} public machine helper(x:u64)->u64{x} machine priv(x:u64)->u64{x} machine outer()->u64{let a:u64=helper(5);priv(a)}";
+    let pos: [u8; 296] = "use {omega}/language/core/math/nat.omg; machine scan(i:u64,lim:u64)->u64 requires i<=lim terminates by i -> |nat|::Nat::IncreasingTo(lim){transition i<lim{true->scan(i+1,lim),_->i}} public machine helper(x:u64)->u64{x} machine priv(x:u64)->u64{x} machine outer()->u64{let a:u64=helper(5);priv(a)}";
     let ok_p: bool = compile_and_check_mono(@pos[..], ts, prog, mono, ir, cs);
 
-    let t5_n: [u8; 153] = "use {omega}/language/core/math/nat.omg; machine scan_bad(i:u64,lim:u64)->u64 requires i<=lim terminates by i -> |nat|::Nat::IncreasingTo(lim){scan_bad(i,lim)}";
+    let t5_n: [u8; 158] = "use {omega}/language/core/math/nat.omg; machine scan_bad(i:u64,lim:u64)->u64 requires i<=lim terminates by i -> |nat|::Nat::IncreasingTo(lim){scan_bad(i,lim)}";
     let ok5n: bool = !compile_and_check(@t5_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE;
 
-    let inc_alias: [u8; 187] = "use {omega}/language/core/math/nat.omg as order; machine scan(i:u64,lim:u64)->u64 requires i<=lim terminates by i -> |order|::Nat::IncreasingTo(lim){transition i<lim{true->scan(i+1,lim),_->i}}";
+    let inc_alias: [u8; 192] = "use {omega}/language/core/math/nat.omg as order; machine scan(i:u64,lim:u64)->u64 requires i<=lim terminates by i -> |order|::Nat::IncreasingTo(lim){transition i<lim{true->scan(i+1,lim),_->i}}";
     let ok_inc_alias: bool = compile_and_check_mono(@inc_alias[..], ts, prog, mono, ir, cs);
     let inc_other: [u8; 160] = "use other/nat.omg; machine scan(i:u64,lim:u64)->u64 requires i<=lim terminates by i -> |nat|::Nat::IncreasingTo(lim){transition i<lim{true->scan(i+1,lim),_->i}}";
     let ok_inc_other: bool = !compile_and_check_mono(@inc_other[..], ts, prog, mono, ir, cs) && prog.err_kind == |arena|::CHK_TERM_UNRESOLVED_VIEW;
     let inc_local: [u8; 181] = "machine Nat::IncreasingTo(c:u64,l:u64)->u64{0} machine scan(i:u64,lim:u64)->u64 requires i<=lim terminates by i -> Nat::IncreasingTo(lim){transition i<lim{true->scan(i+1,lim),_->i}}";
     let ok_inc_local: bool = !compile_and_check_mono(@inc_local[..], ts, prog, mono, ir, cs) && prog.err_kind == |arena|::CHK_TERM_UNRESOLVED_VIEW;
 
-    let bd_alias: [u8; 191] = "use {omega}/language/core/math/nat.omg as order; machine scan(i:u64,lim:u64)->u64 requires i<=lim terminates by (i,lim) -> |order|::Nat::BoundedDistance{transition i<lim{true->scan(i+1,lim),_->i}}";
+    let bd_alias: [u8; 196] = "use {omega}/language/core/math/nat.omg as order; machine scan(i:u64,lim:u64)->u64 requires i<=lim terminates by (i,lim) -> |order|::Nat::BoundedDistance{transition i<lim{true->scan(i+1,lim),_->i}}";
     let ok_bd_alias: bool = compile_and_check_mono(@bd_alias[..], ts, prog, mono, ir, cs);
     let bd_other: [u8; 164] = "use other/nat.omg; machine scan(i:u64,lim:u64)->u64 requires i<=lim terminates by (i,lim) -> |nat|::Nat::BoundedDistance{transition i<lim{true->scan(i+1,lim),_->i}}";
     let ok_bd_other: bool = !compile_and_check_mono(@bd_other[..], ts, prog, mono, ir, cs) && prog.err_kind == |arena|::CHK_TERM_UNRESOLVED_VIEW;
@@ -1491,10 +1491,10 @@ machine test_check_m11_quantifiers_and_squash(
     let t7_nb: [u8; 183] = "data Pos=machine(x:u8) requires x!=0 ensures x>0; machine nz_pos(x:u8) requires x!=0 ensures x>0{} machine bad_use<Step:Pos>(n:u8){Step(n);} machine main()->u8{bad_use::<nz_pos>(5);0}";
     let ok7nb: bool = !compile_and_check_mono(@t7_nb[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_LEMMA_PRECOND;
 
-    let t8_p: [u8; 163] = "use {omega}/language/core/proof/foundation.omg as proof; machine elim_ok(s:|proof|::Squash<u64>)->|proof|::Squash<u64>{let w [erased]:u64=Squash::elim(s);Squash::new(w)}";
+    let t8_p: [u8; 169] = "use {omega}/language/core/proof/foundation.omg as proof; machine elim_ok(s:|proof|::Squash<u64>)->|proof|::Squash<u64>{let w [erased]:u64=Squash::elim(s);Squash::new(w)}";
     let ok8p: bool = compile_and_check(@t8_p[..], ts, prog, mono, ir, cs);
 
-    let t8_n: [u8; 122] = "use {omega}/language/core/proof/foundation.omg as proof; machine elim_bad(s [erased]:|proof|::Squash<u64>)->u64{Squash::elim(s)}";
+    let t8_n: [u8; 128] = "use {omega}/language/core/proof/foundation.omg as proof; machine elim_bad(s [erased]:|proof|::Squash<u64>)->u64{Squash::elim(s)}";
     let ok8n: bool = !compile_and_check(@t8_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_QUANTIFIER_FAIL;
 
     transition {
@@ -1654,7 +1654,7 @@ machine test_check_m12_native_borrows_and_admission(
     mutable prov: |arena|::ProviderTable;
 
     // T7 positive: borrow_mutable_at with RawMemoryRead + RawMemoryWrite allowed
-    let t7_p: [u8; 178] = "use {omega}/language/core/memory/unsafe.omg as unsafe; machine raw_ok(a:address)->u8 reaches RawMemoryRead+RawMemoryWrite{let m:@mutable u8=|unsafe|::borrow_mutable_at::<u8>(a);$m=5;$m}";
+    let t7_p: [u8; 185] = "use {omega}/language/core/memory/unsafe.omg as unsafe; machine raw_ok(a:address)->u8 reaches RawMemoryRead+RawMemoryWrite{let m:@mutable u8=|unsafe|::borrow_mutable_at::<u8>(a);$m=5;$m}";
     |arena|::reset_providers(@mutable prov, 1);
     let adm7: bool = |arena|::enable_unsafe_atom(@mutable prov, |arena|::BOUNDARY_BIT_RAW_MEM_READ)
         && |arena|::enable_unsafe_atom(@mutable prov, |arena|::BOUNDARY_BIT_RAW_MEM_WRITE);
@@ -1672,7 +1672,7 @@ machine test_check_m12_native_borrows_and_admission(
         && !prov.ok && prov.err_code == |cst|::CHK_UNSAFE_NOT_ADMITTED;
 
     // T8 positive: upgrade_mutability allowed with BorrowMutabilityUpgrade; ends `m`, then reads `$r`
-    let t8_p: [u8; 173] = "use {omega}/language/core/memory/unsafe.omg as unsafe; machine up_ok(r:@u64)->u64 reaches BorrowMutabilityUpgrade{let m:@mutable u64=|unsafe|::upgrade_mutability::<u64>(r);$m=7;$r}";
+    let t8_p: [u8; 180] = "use {omega}/language/core/memory/unsafe.omg as unsafe; machine up_ok(r:@u64)->u64 reaches BorrowMutabilityUpgrade{let m:@mutable u64=|unsafe|::upgrade_mutability::<u64>(r);$m=7;$r}";
     |arena|::reset_providers(@mutable prov, 1);
     let adm8: bool = |arena|::enable_unsafe_atom(@mutable prov, |arena|::BOUNDARY_BIT_BORROW_UPGRADE);
     let ok8p: bool = adm8 && |index|::scan_file(@t8_p[..], ts, prog) && lower_plain(@t8_p[..], prog, mono, 1, ts, ir) && |chk|::check_machine_prov(prog, @prov, ir, cs);
@@ -1683,7 +1683,7 @@ machine test_check_m12_native_borrows_and_admission(
         && !|chk|::check_machine_prov(prog, @prov, ir, cs) && cs.err_kind == |cst|::CHK_UNSAFE_NOT_ADMITTED;
 
     // T8 negative (b): reading `$r` while `m` is active -> CHK_BORROW_CONFLICT
-    let t8_nb: [u8; 186] = "use {omega}/language/core/memory/unsafe.omg as unsafe; machine up_bad(r:@u64)->u64 reaches BorrowMutabilityUpgrade{let m:@mutable u64=|unsafe|::upgrade_mutability::<u64>(r);let v:u64=$r;$m=7;v}";
+    let t8_nb: [u8; 193] = "use {omega}/language/core/memory/unsafe.omg as unsafe; machine up_bad(r:@u64)->u64 reaches BorrowMutabilityUpgrade{let m:@mutable u64=|unsafe|::upgrade_mutability::<u64>(r);let v:u64=$r;$m=7;v}";
     |arena|::reset_providers(@mutable prov, 1);
     let adm8b: bool = |arena|::enable_unsafe_atom(@mutable prov, |arena|::BOUNDARY_BIT_BORROW_UPGRADE);
     let ok8nb: bool = adm8b && |index|::scan_file(@t8_nb[..], ts, prog) && lower_plain(@t8_nb[..], prog, mono, 1, ts, ir)
@@ -2427,37 +2427,37 @@ machine test_check_math_app_forwarding_mutations(ts: @mutable |lex|::TokenStream
 
 machine test_check_byte_obs_clauses_views(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     // Positive 1: guarded valid_utf8(v) discharges call on local alias copy and vice versa.
-    let p_alias: [u8; 234] = "use {omega}/language/core/collections/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(v: @[u8]) { let a: @[u8] = v; transition |bytes|::valid_utf8(v) { true -> c(a), false -> {} } }";
+    let p_alias: [u8; 229] = "use {omega}/language/core/collections/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(v: @[u8]) { let a: @[u8] = v; transition |bytes|::valid_utf8(v) { true -> c(a), false -> {} } }";
     let ok_p1: bool = compile_and_check_mono(@p_alias[..], ts, prog, mono, ir, cs) && cs.ok;
 
-    let p_alias_rev: [u8; 234] = "use {omega}/language/core/collections/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(v: @[u8]) { let a: @[u8] = v; transition |bytes|::valid_utf8(a) { true -> c(v), false -> {} } }";
+    let p_alias_rev: [u8; 229] = "use {omega}/language/core/collections/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(v: @[u8]) { let a: @[u8] = v; transition |bytes|::valid_utf8(a) { true -> c(v), false -> {} } }";
     let ok_p2: bool = compile_and_check_mono(@p_alias_rev[..], ts, prog, mono, ir, cs) && cs.ok;
 
     // Positive 2: ascii_only implies valid_utf8 directly and across nested subslices; no_nul survives subslicing.
-    let p_ascii_utf8: [u8; 190] = "use {omega}/language/core/collections/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(v: @[u8]) requires |bytes|::ascii_only(v) { c(v); }";
+    let p_ascii_utf8: [u8; 185] = "use {omega}/language/core/collections/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(v: @[u8]) requires |bytes|::ascii_only(v) { c(v); }";
     let ok_p3: bool = compile_and_check_mono(@p_ascii_utf8[..], ts, prog, mono, ir, cs) && cs.ok;
 
-    let p_sub_ascii_utf8: [u8; 261] = "use {omega}/language/core/collections/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(v: @[u8]) requires |bytes|::ascii_only(v) && v.length >= 4 { let s1: @[u8] = @v[1..4]; let s2: @[u8] = @s1[0..2]; c(s2); }";
+    let p_sub_ascii_utf8: [u8; 256] = "use {omega}/language/core/collections/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(v: @[u8]) requires |bytes|::ascii_only(v) && v.length >= 4 { let s1: @[u8] = @v[1..4]; let s2: @[u8] = @s1[0..2]; c(s2); }";
     let ok_p4: bool = compile_and_check_mono(@p_sub_ascii_utf8[..], ts, prog, mono, ir, cs) && cs.ok;
 
-    let p_sub_nonul: [u8; 224] = "use {omega}/language/core/collections/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::no_nul(v) {} machine f(v: @[u8]) requires |bytes|::no_nul(v) && v.length >= 2 { let s: @[u8] = @v[0..1]; c(s); }";
+    let p_sub_nonul: [u8; 219] = "use {omega}/language/core/collections/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::no_nul(v) {} machine f(v: @[u8]) requires |bytes|::no_nul(v) && v.length >= 2 { let s: @[u8] = @v[0..1]; c(s); }";
     let ok_p5: bool = compile_and_check_mono(@p_sub_nonul[..], ts, prog, mono, ir, cs) && cs.ok;
 
     // Positive 3: valid UTF-8 literal discharges domain predicate.
-    let p_lit_utf8: [u8; 199] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8]::Utf8 requires |bytes|::valid_utf8(@self[..]); machine c(t: @[u8] in Utf8) {} machine f() { c(\"quit\" as +Utf8); }";
+    let p_lit_utf8: [u8; 194] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8]::Utf8 requires |bytes|::valid_utf8(@self[..]); machine c(t: @[u8] in Utf8) {} machine f() { c(\"quit\" as +Utf8); }";
     let ok_p6: bool = compile_and_check_mono(@p_lit_utf8[..], ts, prog, mono, ir, cs) && cs.ok;
 
     // Negatives: unguarded view, valid_utf8 -/-> ascii_only, non-hereditary subslices, invalid UTF-8 literal.
-    let n_unguarded: [u8; 158] = "use {omega}/language/core/collections/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(v: @[u8]) { c(v); }";
+    let n_unguarded: [u8; 153] = "use {omega}/language/core/collections/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(v: @[u8]) { c(v); }";
     let ok_n1: bool = !compile_and_check_mono(@n_unguarded[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
 
-    let n_utf8_ascii: [u8; 190] = "use {omega}/language/core/collections/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::ascii_only(v) {} machine f(v: @[u8]) requires |bytes|::valid_utf8(v) { c(v); }";
+    let n_utf8_ascii: [u8; 185] = "use {omega}/language/core/collections/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::ascii_only(v) {} machine f(v: @[u8]) requires |bytes|::valid_utf8(v) { c(v); }";
     let ok_n2: bool = !compile_and_check_mono(@n_utf8_ascii[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
 
-    let n_sub_utf8: [u8; 232] = "use {omega}/language/core/collections/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(v: @[u8]) requires |bytes|::valid_utf8(v) && v.length >= 2 { let s: @[u8] = @v[0..1]; c(s); }";
+    let n_sub_utf8: [u8; 227] = "use {omega}/language/core/collections/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(v: @[u8]) requires |bytes|::valid_utf8(v) && v.length >= 2 { let s: @[u8] = @v[0..1]; c(s); }";
     let ok_n3: bool = !compile_and_check_mono(@n_sub_utf8[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
 
-    let n_sub_nonempty: [u8; 230] = "use {omega}/language/core/collections/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::non_empty(v) {} machine f(v: @[u8]) requires |bytes|::non_empty(v) && v.length >= 2 { let s: @[u8] = @v[0..1]; c(s); }";
+    let n_sub_nonempty: [u8; 225] = "use {omega}/language/core/collections/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::non_empty(v) {} machine f(v: @[u8]) requires |bytes|::non_empty(v) && v.length >= 2 { let s: @[u8] = @v[0..1]; c(s); }";
     let ok_n4: bool = !compile_and_check_mono(@n_sub_nonempty[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
 
     let n_lit_bad_utf8: [u8; 199] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8]::Utf8 requires |bytes|::valid_utf8(@self[..]); machine c(t: @[u8] in Utf8) {} machine f() { c(\"\\xFF\" as +Utf8); }";
@@ -2468,27 +2468,27 @@ machine test_check_byte_obs_clauses_views(ts: @mutable |lex|::TokenStream, prog:
 
 machine test_check_byte_obs_clauses_mutations(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     // Positive 1: saved ascii_only verdict on @mutable [u8] survives a disjoint array write.
-    let p_saved_disjoint: [u8; 376] = "use {omega}/language/core/collections/byte_observation.omg as bytes; machine c(v: @[u8]) -> u8 requires |bytes|::ascii_only(v) && v.length >= 1 { v[0] } machine f() -> u8 { mutable b: [u8; 1] = [65u8]; mutable o: [u8; 1] = [65u8]; let v: @mutable [u8] = @mutable b[0..1]; let ok: bool = |bytes|::ascii_only(v); o[0] = 255u8; transition ok { true -> c(v), false -> 0u8 } }";
+    let p_saved_disjoint: [u8; 371] = "use {omega}/language/core/collections/byte_observation.omg as bytes; machine c(v: @[u8]) -> u8 requires |bytes|::ascii_only(v) && v.length >= 1 { v[0] } machine f() -> u8 { mutable b: [u8; 1] = [65u8]; mutable o: [u8; 1] = [65u8]; let v: @mutable [u8] = @mutable b[0..1]; let ok: bool = |bytes|::ascii_only(v); o[0] = 255u8; transition ok { true -> c(v), false -> 0u8 } }";
     let ok_p1: bool = compile_and_check_mono(@p_saved_disjoint[..], ts, prog, mono, ir, cs) && cs.ok;
 
     // Positive 2: subslice of qualified @mutable [u8; 4] in Ascii retains Ascii before mutation.
-    let p_mut_sub_ascii: [u8; 344] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 4]::Ascii requires |bytes|::ascii_only(@self[..]); domain [u8]::Ascii requires |bytes|::ascii_only(@self[..]); machine c(s: @[u8] in Ascii) {} machine f(b: @mutable [u8; 4] in Ascii) ensures b in Ascii { let p: @[u8] = @(b as -Ascii)[0..2]; c(p as +Ascii); }";
+    let p_mut_sub_ascii: [u8; 339] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 4]::Ascii requires |bytes|::ascii_only(@self[..]); domain [u8]::Ascii requires |bytes|::ascii_only(@self[..]); machine c(s: @[u8] in Ascii) {} machine f(b: @mutable [u8; 4] in Ascii) ensures b in Ascii { let p: @[u8] = @(b as -Ascii)[0..2]; c(p as +Ascii); }";
     let ok_p2: bool = compile_and_check_mono(@p_mut_sub_ascii[..], ts, prog, mono, ir, cs) && cs.ok;
 
     // Negative 1: overlapping write through view retires saved ascii_only verdict.
-    let n_saved_write: [u8; 347] = "use {omega}/language/core/collections/byte_observation.omg as bytes; machine c(v: @[u8]) -> u8 requires |bytes|::ascii_only(v) && v.length >= 1 { v[0] } machine f() -> u8 { mutable b: [u8; 1] = [65u8]; let v: @mutable [u8] = @mutable b[0..1]; let ok: bool = |bytes|::ascii_only(v); v[0] = 255u8; transition ok { true -> c(v), false -> 0u8 } }";
+    let n_saved_write: [u8; 342] = "use {omega}/language/core/collections/byte_observation.omg as bytes; machine c(v: @[u8]) -> u8 requires |bytes|::ascii_only(v) && v.length >= 1 { v[0] } machine f() -> u8 { mutable b: [u8; 1] = [65u8]; let v: @mutable [u8] = @mutable b[0..1]; let ok: bool = |bytes|::ascii_only(v); v[0] = 255u8; transition ok { true -> c(v), false -> 0u8 } }";
     let ok_n1: bool = !compile_and_check_mono(@n_saved_write[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
 
     // Negative 2: mutable call on view retires saved ascii_only verdict.
-    let n_saved_call: [u8; 408] = "use {omega}/language/core/collections/byte_observation.omg as bytes; machine w(v: @mutable [u8]) requires v.length >= 1 { v[0] = 255u8; } machine c(v: @[u8]) -> u8 requires |bytes|::ascii_only(v) && v.length >= 1 { v[0] } machine f() -> u8 { mutable b: [u8; 1] = [65u8]; let v: @mutable [u8] = @mutable b[0..1]; let ok: bool = |bytes|::ascii_only(v); w(v); transition ok { true -> c(v), false -> 0u8 } }";
+    let n_saved_call: [u8; 403] = "use {omega}/language/core/collections/byte_observation.omg as bytes; machine w(v: @mutable [u8]) requires v.length >= 1 { v[0] = 255u8; } machine c(v: @[u8]) -> u8 requires |bytes|::ascii_only(v) && v.length >= 1 { v[0] } machine f() -> u8 { mutable b: [u8; 1] = [65u8]; let v: @mutable [u8] = @mutable b[0..1]; let ok: bool = |bytes|::ascii_only(v); w(v); transition ok { true -> c(v), false -> 0u8 } }";
     let ok_n2: bool = !compile_and_check_mono(@n_saved_call[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
 
     // Negative 3: reassigning mutable slice alias drops premise from prior view.
-    let n_alias_reassign: [u8; 229] = "use {omega}/language/core/collections/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(a: @[u8], b: @[u8]) requires |bytes|::valid_utf8(a) { mutable x: @[u8] = a; x = b; c(x); }";
+    let n_alias_reassign: [u8; 224] = "use {omega}/language/core/collections/byte_observation.omg as bytes; machine c(v: @[u8]) requires |bytes|::valid_utf8(v) {} machine f(a: @[u8], b: @[u8]) requires |bytes|::valid_utf8(a) { mutable x: @[u8] = a; x = b; c(x); }";
     let ok_n3: bool = !compile_and_check_mono(@n_alias_reassign[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
 
     // Negative 4: non-ASCII byte write into qualified @mutable [u8; 4] in Ascii invalidates subslice Ascii.
-    let n_mut_bad_write: [u8; 351] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 4]::Ascii requires |bytes|::ascii_only(@self[..]); domain [u8]::Ascii requires |bytes|::ascii_only(@self[..]); machine c(s: @[u8] in Ascii) {} machine f(b: @mutable [u8; 4] in Ascii) { (b as -Ascii)[0] = 255u8; let p: @[u8] = @(b as -Ascii)[0..2]; c(p as +Ascii); }";
+    let n_mut_bad_write: [u8; 346] = "use {omega}/language/core/collections/byte_observation.omg as bytes; domain [u8; 4]::Ascii requires |bytes|::ascii_only(@self[..]); domain [u8]::Ascii requires |bytes|::ascii_only(@self[..]); machine c(s: @[u8] in Ascii) {} machine f(b: @mutable [u8; 4] in Ascii) { (b as -Ascii)[0] = 255u8; let p: @[u8] = @(b as -Ascii)[0..2]; c(p as +Ascii); }";
     let ok_n4: bool = !compile_and_check_mono(@n_mut_bad_write[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DOMAIN_PREDICATE;
 
     ok_p1 && ok_p2 && ok_n1 && ok_n2 && ok_n3 && ok_n4

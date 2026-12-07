@@ -8803,7 +8803,7 @@ machine resolve_named_ranks(src: @[u8], prog: @mutable |arena|::ProgramArena, di
     requires did < |arena|::MAX_DECLS terminates? {
         let fid: u64 = prog.decls[did].file_id;
         let imp: u64 = |arena|::find_file_import(src, prog, fid, alias_s, alias_l);
-        let module_path: [u8; 21] = "language/core/math/nat.omg";
+        let module_path: [u8; 26] = "language/core/math/nat.omg";
         transition fid < 64 && imp > 0 && imp < |arena|::MAX_IMPORTS
             && |arena|::resolve_pkg_dep(src, prog, prog.mods.file_pkg_id[fid], prog.mods.imp_root_start[imp], prog.mods.imp_root_len[imp]) == |arena|::PKG_OMEGA
             && span_eq_lit(src, prog.mods.imp_rel_start[imp], prog.mods.imp_rel_len[imp], @module_path[..]) {
@@ -8887,7 +8887,7 @@ machine resolve_named_ranks(src: @[u8], prog: @mutable |arena|::ProgramArena, di
     }
     machine ordinary_builtin_machine(src: @[u8], prog: @|arena|::ProgramArena, d: |arena|::Decl,
         os: u64, ol: u64, ns: u64, nl: u64) -> bool terminates? {
-        let module_path: [u8; 21] = "language/core/math/nat.omg";
+        let module_path: [u8; 26] = "language/core/math/nat.omg";
         let canonical: bool = d.body_len == 0 && d.file_id > 0 && d.file_id < 64 && prog.mods.file_pkg_id[d.file_id] == |arena|::PKG_OMEGA
             && span_eq_lit(src, prog.files[d.file_id].path_start, prog.files[d.file_id].path_len, @module_path[..]);
         let s: u64 = d.name_start;
