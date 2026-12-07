@@ -88,12 +88,32 @@ impl Slots {
         location: DescriptorLocation,
         value: Value,
     ) {
-        let shared = if value.is_none() {
-            shared_none_value()
-        } else {
-            Arc::new(value)
-        };
-        self.insert_shared(location, shared);
+        if !location.path.is_empty() && value.is_none() {
+            self.record_unknown_projected(location.root);
+        }
+        let Slots {
+            values,
+            alias_index,
+            ..
+        } = self;
+        values.insert_value_tracking_new(
+            location,
+            value,
+            |value| {
+                if value.is_none() {
+                    shared_none_value()
+                } else {
+                    Arc::new(value)
+                }
+            },
+            |inserted| {
+                if let Some(index) = alias_index
+                    && index.may_redirect(inserted)
+                {
+                    index.insert_indirect(inserted.clone());
+                }
+            },
+        );
     }
 
     fn record_unknown_projected(&mut self, root: PlaceId) {
@@ -116,11 +136,10 @@ impl Slots {
             alias_index,
             ..
         } = self;
-        let may_redirect = alias_index
-            .as_ref()
-            .is_some_and(|index| index.may_redirect(&location));
-        values.insert_tracking_new(location, value, |inserted| {
-            if may_redirect && let Some(index) = alias_index {
+        values.insert_shared_tracking_new(location, value, |inserted| {
+            if let Some(index) = alias_index
+                && index.may_redirect(inserted)
+            {
                 index.insert_indirect(inserted.clone());
             }
         });
@@ -279,33 +298,34 @@ impl Slots {
         if !root.path.is_empty() && value.is_none() {
             self.record_unknown_projected(root.root);
         }
-        let shared = Arc::new(value);
         let Slots {
             values,
             alias_index,
             ..
         } = self;
-        let may_redirect = alias_index
+        let root_for_indirect = alias_index
             .as_ref()
-            .is_some_and(|index| index.may_redirect(&root));
-        let mut removed_root_key = None;
-        let had_descendants = {
-            let root_for_indirect = if alias_index.is_some() {
-                Some(root.clone())
-            } else {
-                None
-            };
-            let had = values.replace_subtree(root, shared, |inserted| {
-                if may_redirect && let Some(index) = alias_index {
+            .is_some_and(|index| !index.indirect.is_empty())
+            .then(|| root.clone());
+        let had_descendants = values.replace_subtree_value(
+            root,
+            value,
+            |value| {
+                if value.is_none() {
+                    shared_none_value()
+                } else {
+                    Arc::new(value)
+                }
+            },
+            |inserted| {
+                if let Some(index) = alias_index
+                    && index.may_redirect(inserted)
+                {
                     index.insert_indirect(inserted.clone());
                 }
-            });
-            if had {
-                removed_root_key = root_for_indirect;
-            }
-            had
-        };
-        if had_descendants && let (Some(index), Some(root_key)) = (alias_index, removed_root_key) {
+            },
+        );
+        if had_descendants && let (Some(index), Some(root_key)) = (alias_index, root_for_indirect) {
             index.remove_descendants_strict(&root_key);
         }
     }

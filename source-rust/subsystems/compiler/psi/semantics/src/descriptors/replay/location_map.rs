@@ -187,6 +187,123 @@ impl<V: Eq> LocationMap<Arc<V>> {
             visit,
         );
     }
+
+    /// Insert or update an `Arc<V>` entry, checking pointer equality before
+    /// deep value equality or copy-on-write page detachment.
+    pub(super) fn insert_shared_tracking_new(
+        &mut self,
+        location: DescriptorLocation,
+        value: Arc<V>,
+        on_new: impl FnOnce(&DescriptorLocation),
+    ) -> Option<Arc<V>> {
+        let index = match self.page(&location) {
+            Ok(index) => index,
+            Err(index) => {
+                on_new(&location);
+                let page_num = (location.root.get() - 1) / ROOTS_PER_PAGE;
+                self.pages
+                    .insert(index, (page_num, Arc::new(vec![(location, value)])));
+                return None;
+            }
+        };
+        let page = &mut self.pages[index].1;
+        match page.binary_search_by(|(key, _)| key.cmp(&location)) {
+            Ok(pos) => {
+                if Arc::ptr_eq(&page[pos].1, &value)
+                    || (Arc::get_mut(page).is_none() && *page[pos].1 == *value)
+                {
+                    return Some(value);
+                }
+                Some(std::mem::replace(&mut Arc::make_mut(page)[pos].1, value))
+            }
+            Err(pos) => {
+                on_new(&location);
+                Arc::make_mut(page).insert(pos, (location, value));
+                None
+            }
+        }
+    }
+
+    /// Insert or update an `Arc<V>` slot from an owned `V`, allocating via
+    /// `wrap` only when the key is new or its stored value actually changes.
+    pub(super) fn insert_value_tracking_new(
+        &mut self,
+        location: DescriptorLocation,
+        value: V,
+        wrap: impl FnOnce(V) -> Arc<V>,
+        on_new: impl FnOnce(&DescriptorLocation),
+    ) {
+        let index = match self.page(&location) {
+            Ok(index) => index,
+            Err(index) => {
+                on_new(&location);
+                let page_num = (location.root.get() - 1) / ROOTS_PER_PAGE;
+                self.pages
+                    .insert(index, (page_num, Arc::new(vec![(location, wrap(value))])));
+                return;
+            }
+        };
+        let page = &mut self.pages[index].1;
+        match page.binary_search_by(|(key, _)| key.cmp(&location)) {
+            Ok(pos) => {
+                if *page[pos].1 == value {
+                    return;
+                }
+                Arc::make_mut(page)[pos].1 = wrap(value);
+            }
+            Err(pos) => {
+                on_new(&location);
+                Arc::make_mut(page).insert(pos, (location, wrap(value)));
+            }
+        }
+    }
+
+    /// Replace `root` with `value` and drain all strict descendants, checking
+    /// `Arc::ptr_eq` and value equality before allocating or copying the page.
+    pub(super) fn replace_subtree_value(
+        &mut self,
+        root: DescriptorLocation,
+        value: V,
+        wrap: impl FnOnce(V) -> Arc<V>,
+        on_new_root: impl FnOnce(&DescriptorLocation),
+    ) -> bool {
+        let index = match self.page(&root) {
+            Ok(index) => index,
+            Err(index) => {
+                on_new_root(&root);
+                let page_num = (root.root.get() - 1) / ROOTS_PER_PAGE;
+                self.pages
+                    .insert(index, (page_num, Arc::new(vec![(root, wrap(value))])));
+                return false;
+            }
+        };
+        let page = &mut self.pages[index].1;
+        let start = page.partition_point(|(key, _)| key < &root);
+        let has_exact = page.get(start).is_some_and(|(key, _)| key == &root);
+        let desc_start = start + usize::from(has_exact);
+        let mut desc_end = desc_start;
+        while desc_end < page.len() && root.contains(&page[desc_end].0) {
+            desc_end += 1;
+        }
+        let had_descendants = desc_end > desc_start;
+        if !had_descendants && has_exact && *page[start].1 == value {
+            return false;
+        }
+        if !has_exact {
+            on_new_root(&root);
+        }
+        let shared = wrap(value);
+        let mutable = Arc::make_mut(page);
+        if had_descendants {
+            mutable.drain(desc_start..desc_end);
+        }
+        if has_exact {
+            mutable[start].1 = shared;
+        } else {
+            mutable.insert(start, (root, shared));
+        }
+        had_descendants
+    }
 }
 
 impl<Value> LocationMap<Value> {
@@ -362,6 +479,7 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
     /// Replace `root` with `value` and remove all strict descendants of `root`
     /// in a single contiguous drain. Returns `true` if any strict descendants
     /// were removed.
+    #[cfg(test)]
     pub(super) fn replace_subtree(
         &mut self,
         root: DescriptorLocation,
