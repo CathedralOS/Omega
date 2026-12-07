@@ -1924,6 +1924,12 @@ pub(super) fn dce_and_copy_prop(
                         .operations
                         .iter()
                         .any(|op| protected_foreign_ops.binary_search(op).is_ok());
+                let has_any_def = inst.operands.iter().any(|op| {
+                    matches!(
+                        op.access,
+                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                    )
+                });
                 let has_live_def = inst.operands.iter().any(|op| {
                     matches!(
                         op.access,
@@ -1931,7 +1937,10 @@ pub(super) fn dce_and_copy_prop(
                     ) && (used.contains(&op.virtual_register)
                         || multi_def_vregs.contains(&op.virtual_register))
                 });
-                if protected || has_live_def {
+                // Instructions with no explicit Def/UseDef operands (e.g. flag-setting
+                // compares like `ScalarFloatCompareFlags` or `CompareI64*`) exist solely
+                // for their implicit or memory effects and must never be dropped by DCE.
+                if protected || !has_any_def || has_live_def {
                     keep.push(inst);
                     continue;
                 }

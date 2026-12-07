@@ -7341,3 +7341,245 @@ fn scalar_unsigned_immediate_limit_queries_target_architecture() {
     assert!(x86_64.admits_scalar_unsigned_immediate(i32::MAX as u64));
     assert!(!x86_64.admits_scalar_unsigned_immediate(i32::MAX as u64 + 1));
 }
+
+/// `ScalarFloatCompareFlags` has no explicit `Def` operand (only implicit `nzcv`),
+/// so `dce_and_copy_prop` must never delete it or the float arithmetic feeding it.
+/// Regression test for `#10009` miscompiling sequential AArch64 `fcmp` + `b.lo`
+/// branches (e.g. `sin_f64_unchecked::reduce`).
+#[test]
+fn dce_preserves_scalar_float_compare_flags_before_conditional_branches() {
+    use selected_instructions::{
+        IeeeFloatArithmeticForm, IeeeFloatArithmeticOperation, SelectedSuccessor,
+        SelectedSuccessorRole,
+    };
+    use semantic_vocabulary::{IeeeFloatFormat, ScalarType};
+
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let fcmp_flags_key = keys.scalar_float_compare_flags.unwrap();
+    let fbin_key = keys.scalar_float_binary_reg.unwrap();
+    let br_key = keys.conditional_branch;
+    let ret_key = keys.return_unit;
+
+    let fcmp_row = env.constraint(fcmp_flags_key).unwrap();
+    let fbin_row = env.constraint(fbin_key).unwrap();
+    let br_row = env.constraint(br_key).unwrap();
+    let vec_class = fcmp_row.operands[0].class;
+
+    let v_x = VirtualRegisterId(0);
+    let v_k = VirtualRegisterId(1);
+    let v_pi = VirtualRegisterId(2);
+    let v_one = VirtualRegisterId(3);
+    let v_hi = VirtualRegisterId(4);
+    let v_dead = VirtualRegisterId(5);
+    let f64_ty = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
+    let mk_vreg = |id: VirtualRegisterId, origin: VirtualRegisterOrigin| VirtualRegister {
+        id,
+        class: vec_class,
+        scalar_type: f64_ty,
+        origin,
+        definition_site: None,
+        entry_fixed_view: None,
+    };
+    let mk_inst = |id: u32,
+                   kind: SelectedInstructionKind,
+                   key: register_model::RegisterConstraintKey,
+                   row: &RegisterInstructionConstraint,
+                   ops: &[VirtualRegisterId]| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind,
+        constraint: key,
+        operands: ops
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| op_from(row, i, v))
+            .collect(),
+        implicit_uses: row.implicit_uses.clone(),
+        implicit_defs: row.implicit_defs.clone(),
+        clobbers: row.clobbers.clone(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
+    let succ = |blk: u32, src: u64, edge: u64| SelectedSuccessor {
+        block: SelectedBlockId(blk),
+        role: SelectedSuccessorRole::Semantic,
+        source_target: BlockId::new(src).unwrap(),
+        psi_edge: Some(EdgeId::new(edge).unwrap()),
+        structural_case: None,
+        bindings: vec![],
+        structural_bindings: vec![],
+        work: vec![],
+    };
+    let br_lt =
+        |id: u32, less: u32, not_less: u32| SelectedTerminator::ConditionalBranchU64LessThan {
+            instruction: SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind: SelectedInstructionKind::ConditionalBranchU64LessThan,
+                constraint: br_key,
+                operands: vec![],
+                implicit_uses: br_row.implicit_uses.clone(),
+                implicit_defs: vec![],
+                clobbers: br_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            when_less: succ(less, (less + 1) as u64, (id * 2) as u64),
+            when_not_less: succ(not_less, (not_less + 1) as u64, (id * 2 + 1) as u64),
+        };
+
+    // Block 0: hi = pi * k; dead = x * pi; fcmp(k, 1.0); b.lo -> Block 2 else Block 1
+    // Block 1: fcmp(hi, x); b.lo -> Block 0 (loop) else Block 2
+    // Block 2: return
+    let mut func = base_function(
+        vec![],
+        vec![
+            mk_vreg(
+                v_x,
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                },
+            ),
+            mk_vreg(
+                v_k,
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(2).unwrap(),
+                    parameter_index: 1,
+                },
+            ),
+            mk_vreg(
+                v_pi,
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(3).unwrap(),
+                    parameter_index: 2,
+                },
+            ),
+            mk_vreg(
+                v_one,
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(4).unwrap(),
+                    parameter_index: 3,
+                },
+            ),
+            mk_vreg(
+                v_hi,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(0),
+                    source_value: ValueId::new(5).unwrap(),
+                },
+            ),
+            mk_vreg(
+                v_dead,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(1),
+                    source_value: ValueId::new(6).unwrap(),
+                },
+            ),
+        ],
+        vec![],
+        SelectedInstructionId(20),
+        ret_key,
+    );
+    func.blocks = vec![
+        SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![
+                mk_inst(
+                    0,
+                    SelectedInstructionKind::ScalarFloatBinaryReg {
+                        form: IeeeFloatArithmeticForm {
+                            operation: IeeeFloatArithmeticOperation::Multiply,
+                            format: IeeeFloatFormat::Binary64,
+                        },
+                    },
+                    fbin_key,
+                    fbin_row,
+                    &[v_pi, v_k, v_hi],
+                ),
+                mk_inst(
+                    1,
+                    SelectedInstructionKind::ScalarFloatBinaryReg {
+                        form: IeeeFloatArithmeticForm {
+                            operation: IeeeFloatArithmeticOperation::Multiply,
+                            format: IeeeFloatFormat::Binary64,
+                        },
+                    },
+                    fbin_key,
+                    fbin_row,
+                    &[v_x, v_pi, v_dead],
+                ),
+                mk_inst(
+                    2,
+                    SelectedInstructionKind::ScalarFloatCompareFlags {
+                        format: IeeeFloatFormat::Binary64,
+                    },
+                    fcmp_flags_key,
+                    fcmp_row,
+                    &[v_k, v_one],
+                ),
+            ],
+            terminator: br_lt(10, 2, 1),
+        },
+        SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: vec![mk_inst(
+                3,
+                SelectedInstructionKind::ScalarFloatCompareFlags {
+                    format: IeeeFloatFormat::Binary64,
+                },
+                fcmp_flags_key,
+                fcmp_row,
+                &[v_hi, v_x],
+            )],
+            terminator: br_lt(11, 0, 2),
+        },
+        SelectedBlock {
+            id: SelectedBlockId(2),
+            origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+            instructions: vec![],
+            terminator: SelectedTerminator::Return {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(12),
+                    kind: SelectedInstructionKind::ReturnUnit,
+                    constraint: ret_key,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                psi_return_edge: EdgeId::new(30).unwrap(),
+            },
+        },
+    ]
+    .into();
+
+    super::cleanup::dce_and_copy_prop(
+        &mut func,
+        &std::collections::HashMap::new(),
+        &std::collections::HashSet::new(),
+        &std::collections::HashMap::new(),
+        &std::collections::HashSet::new(),
+        &std::collections::HashSet::new(),
+    );
+
+    // Block 0 must keep `hi = pi * k` and `fcmp(k, 1.0)`, while dropping `dead = x * pi`.
+    assert_eq!(func.blocks[0].instructions.len(), 2);
+    assert_eq!(func.blocks[0].instructions[0].id, SelectedInstructionId(0));
+    assert_eq!(
+        func.blocks[0].instructions[1].kind,
+        SelectedInstructionKind::ScalarFloatCompareFlags {
+            format: IeeeFloatFormat::Binary64,
+        }
+    );
+    // Block 1 must keep `fcmp(hi, x)`.
+    assert_eq!(func.blocks[1].instructions.len(), 1);
+    assert_eq!(
+        func.blocks[1].instructions[0].kind,
+        SelectedInstructionKind::ScalarFloatCompareFlags {
+            format: IeeeFloatFormat::Binary64,
+        }
+    );
+}
