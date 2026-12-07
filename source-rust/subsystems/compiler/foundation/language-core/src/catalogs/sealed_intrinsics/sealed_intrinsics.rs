@@ -245,10 +245,12 @@ pub enum PackedIntegerPrimitive {
     SubF64x2,
     MulF64x2,
     DivF64x2,
+    MulHighI16x8,
+    MulHighRoundScaleI16x8,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 86] = [
+    pub const ALL: [Self; 88] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -335,6 +337,8 @@ impl PackedIntegerPrimitive {
         Self::SubF64x2,
         Self::MulF64x2,
         Self::DivF64x2,
+        Self::MulHighI16x8,
+        Self::MulHighRoundScaleI16x8,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -430,6 +434,8 @@ impl PackedIntegerPrimitive {
             Self::SubF64x2 => "vsubpd",
             Self::MulF64x2 => "vmulpd",
             Self::DivF64x2 => "vdivpd",
+            Self::MulHighI16x8 => "vpmulhw",
+            Self::MulHighRoundScaleI16x8 => "vpmulhrsw",
         }
     }
 
@@ -496,7 +502,9 @@ impl PackedIntegerPrimitive {
             | Self::AddF64x2
             | Self::SubF64x2
             | Self::MulF64x2
-            | Self::DivF64x2 => 2,
+            | Self::DivF64x2
+            | Self::MulHighI16x8
+            | Self::MulHighRoundScaleI16x8 => 2,
             Self::FmaF32x4
             | Self::FmaF32x8
             | Self::Dot1F32x64
@@ -1030,6 +1038,22 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
             PackedIntegerPrimitive::WrappingMulI16x8,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vpmulhw",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::MulHighI16x8,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vpmulhrsw",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::MulHighRoundScaleI16x8,
         )),
     ),
     row(

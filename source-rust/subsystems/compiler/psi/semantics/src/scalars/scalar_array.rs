@@ -48,8 +48,16 @@ pub fn packed_integer_array_type<'types>(
             (IntegerSign::Signed, 32, 4)
         }
         (
-            WrappingAddI16x8 | WrappingSubI16x8 | MinI16x8 | CmpGtI16x8 | BitAndI16x8
-            | BitAndNotI16x8 | AbsDiffI16x8 | WrappingMulI16x8,
+            WrappingAddI16x8
+            | WrappingSubI16x8
+            | MinI16x8
+            | CmpGtI16x8
+            | BitAndI16x8
+            | BitAndNotI16x8
+            | AbsDiffI16x8
+            | WrappingMulI16x8
+            | MulHighI16x8
+            | MulHighRoundScaleI16x8,
             _,
         )
         | (

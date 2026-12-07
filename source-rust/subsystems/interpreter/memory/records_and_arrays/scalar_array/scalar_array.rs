@@ -2021,6 +2021,13 @@ fn packed_binary_lanes(
             (i32::from(left[i]) - i32::from(right[i])).unsigned_abs() as u16 as i16
         }),
         WrappingMulI16x8 => std::array::from_fn(|i| left[i].wrapping_mul(right[i])),
+        MulHighI16x8 => {
+            std::array::from_fn(|i| ((i32::from(left[i]) * i32::from(right[i])) >> 16) as i16)
+        }
+        MulHighRoundScaleI16x8 => std::array::from_fn(|i| {
+            let scaled = (((i32::from(left[i]) * i32::from(right[i])) >> 14) + 1) >> 1;
+            scaled.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
+        }),
         WrappingAddU8x16
         | WrappingAddU32x4
         | UdotU8x16ToU32x4

@@ -1662,6 +1662,8 @@ impl<'a> BlockCtx<'a> {
             | SelectedInstructionKind::PackedSubF64x2
             | SelectedInstructionKind::PackedMulF64x2
             | SelectedInstructionKind::PackedDivF64x2
+            | SelectedInstructionKind::PackedMulHighI16x8
+            | SelectedInstructionKind::PackedMulHighRoundScaleI16x8
             | SelectedInstructionKind::PackedMulI32x4
             | SelectedInstructionKind::PackedSubI32x4
             | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
@@ -1853,6 +1855,18 @@ impl<'a> BlockCtx<'a> {
                         SelectedInstructionKind::PackedDivF64x2Reg,
                         self.packed_keys
                             .div_f64x2_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedMulHighI16x8 => (
+                        SelectedInstructionKind::PackedMulHighI16x8Reg,
+                        self.packed_keys
+                            .mul_high_i16x8_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedMulHighRoundScaleI16x8 => (
+                        SelectedInstructionKind::PackedMulHighRoundScaleI16x8Reg,
+                        self.packed_keys
+                            .mul_high_round_scale_i16x8_reg
                             .ok_or_else(StructuralRewriteError::custody)?,
                     ),
                     SelectedInstructionKind::PackedMulI32x4 => (

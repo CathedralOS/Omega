@@ -193,6 +193,10 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
             packed_sub_f64x2: Some(crate::AARCH64_PACKED_SUB_F64X2),
             packed_mul_f64x2: Some(crate::AARCH64_PACKED_MUL_F64X2),
             packed_div_f64x2: Some(crate::AARCH64_PACKED_DIV_F64X2),
+            packed_mul_high_i16x8: Some(crate::AARCH64_PACKED_MUL_HIGH_I16X8),
+            packed_mul_high_round_scale_i16x8: Some(
+                crate::AARCH64_PACKED_MUL_HIGH_ROUND_SCALE_I16X8,
+            ),
             packed_add_u8x16_reg: Some(crate::AARCH64_PACKED_ADD_U8X16_REG),
             packed_min_i16x8_reg: Some(crate::AARCH64_PACKED_MIN_I16X8_REG),
             packed_cmpgt_i16x8_reg: Some(crate::AARCH64_PACKED_CMPGT_I16X8_REG),
@@ -277,6 +281,10 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
             packed_sub_f64x2_reg: Some(crate::AARCH64_PACKED_SUB_F64X2_REG),
             packed_mul_f64x2_reg: Some(crate::AARCH64_PACKED_MUL_F64X2_REG),
             packed_div_f64x2_reg: Some(crate::AARCH64_PACKED_DIV_F64X2_REG),
+            packed_mul_high_i16x8_reg: Some(crate::AARCH64_PACKED_MUL_HIGH_I16X8_REG),
+            packed_mul_high_round_scale_i16x8_reg: Some(
+                crate::AARCH64_PACKED_MUL_HIGH_ROUND_SCALE_I16X8_REG,
+            ),
             packed_copy_128_reg: Some(crate::AARCH64_PACKED_COPY_128_REG),
             packed_concat_u8x8_reg: Some(crate::AARCH64_PACKED_CONCAT_U8X8_REG),
             packed_shuffle_general_i16x8_reg: Some(crate::AARCH64_PACKED_SHUFFLE_GENERAL_I16X8_REG),

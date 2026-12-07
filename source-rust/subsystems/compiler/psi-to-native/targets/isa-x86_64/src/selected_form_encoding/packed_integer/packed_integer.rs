@@ -398,6 +398,7 @@ fn spec(
         Kind::PackedAddI16x8
         | Kind::PackedSubI16x8
         | Kind::PackedMulI16x8
+        | Kind::PackedMulHighI16x8
         | Kind::PackedAddU8x16
         | Kind::PackedMinI16x8
         | Kind::PackedCmpGtI16x8
@@ -446,6 +447,13 @@ fn spec(
                 Kind::PackedMulI16x8 => (
                     Family::PackedMulI16x8,
                     Insn::MulLowWords {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedMulHighI16x8 => (
+                    Family::PackedMulHighI16x8,
+                    Insn::MulHighWords {
                         destination_xmm: 0,
                         source_xmm: 1,
                     },
@@ -946,6 +954,105 @@ fn spec(
                 .find(|&candidate| candidate != l && candidate != r && candidate != d)
                 .expect("four candidates minus at most three operands");
             let mut spec = pure_spec(signed_word_distance(l, r, d, scratch).to_vec(), operands, 2);
+            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            Ok(spec)
+        }
+        Kind::PackedMulHighRoundScaleI16x8 => {
+            let [left, right, dst] = loop_regs::<3>(
+                physical,
+                alternative,
+                Family::PackedMulHighRoundScaleI16x8,
+                operands,
+                3,
+            )?;
+            // `pmulhrsw` matches saturating Q15 (`sqrdmulh`) on every pair except
+            // `(-32768, -32768)`, which wraps to `-32768` (0x8000) and is the only
+            // input pair that can produce `0x8000`. Flip `0x8000` to `0x7FFF` (+32767).
+            Ok(mem_spec(
+                vec![
+                    Insn::LoadUnaligned {
+                        destination_xmm: 0,
+                        base: left,
+                    },
+                    Insn::LoadUnaligned {
+                        destination_xmm: 1,
+                        base: right,
+                    },
+                    Insn::MulHighRoundScaleWords {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                    Insn::CompareEqualWords {
+                        destination_xmm: 2,
+                        source_xmm: 2,
+                    },
+                    Insn::ShiftLeftWords { xmm: 2, count: 15 },
+                    Insn::CompareEqualWords {
+                        destination_xmm: 2,
+                        source_xmm: 0,
+                    },
+                    Insn::XorPacked {
+                        destination_xmm: 0,
+                        source_xmm: 2,
+                    },
+                    Insn::StoreUnaligned {
+                        base: dst,
+                        source_xmm: 0,
+                    },
+                ],
+                operands,
+                &["xmm0", "xmm1", "xmm2"],
+                BINARY_MEM,
+            ))
+        }
+        Kind::PackedMulHighRoundScaleI16x8Reg => {
+            check_alt(
+                physical,
+                alternative,
+                Family::PackedMulHighRoundScaleI16x8Reg,
+            )?;
+            let &[l, r, d] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (l, r, d) = (
+                resolve_xmm(physical, l)?,
+                resolve_xmm(physical, r)?,
+                resolve_xmm(physical, d)?,
+            );
+            let scratch = (0..4)
+                .find(|&candidate| candidate != l && candidate != r && candidate != d)
+                .expect("four candidates minus at most three operands");
+            let mut spec = pure_spec(
+                vec![
+                    Insn::Vpmulhrsw {
+                        destination_xmm: d,
+                        left_xmm: l,
+                        right_xmm: r,
+                    },
+                    Insn::Vpcmpeqw {
+                        destination_xmm: scratch,
+                        left_xmm: scratch,
+                        right_xmm: scratch,
+                    },
+                    Insn::VpsllwImm {
+                        destination_xmm: scratch,
+                        source_xmm: scratch,
+                        count: 15,
+                    },
+                    Insn::Vpcmpeqw {
+                        destination_xmm: scratch,
+                        left_xmm: d,
+                        right_xmm: scratch,
+                    },
+                    Insn::Vpxor {
+                        destination_xmm: d,
+                        left_xmm: d,
+                        right_xmm: scratch,
+                    },
+                ],
+                operands,
+                2,
+            );
             spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
             Ok(spec)
         }
@@ -1549,6 +1656,7 @@ fn spec(
         Kind::PackedAddI16x8Reg
         | Kind::PackedSubI16x8Reg
         | Kind::PackedMulI16x8Reg
+        | Kind::PackedMulHighI16x8Reg
         | Kind::PackedAddU8x16Reg
         | Kind::PackedMinI16x8Reg
         | Kind::PackedCmpGtI16x8Reg
@@ -1584,6 +1692,7 @@ fn spec(
                 Kind::PackedAddI16x8Reg => Family::PackedAddI16x8Reg,
                 Kind::PackedSubI16x8Reg => Family::PackedSubI16x8Reg,
                 Kind::PackedMulI16x8Reg => Family::PackedMulI16x8Reg,
+                Kind::PackedMulHighI16x8Reg => Family::PackedMulHighI16x8Reg,
                 Kind::PackedAddU8x16Reg => Family::PackedAddU8x16Reg,
                 Kind::PackedMinI16x8Reg => Family::PackedMinI16x8Reg,
                 Kind::PackedCmpGtI16x8Reg => Family::PackedCmpGtI16x8Reg,
@@ -1638,6 +1747,11 @@ fn spec(
                     right_xmm: r,
                 },
                 Kind::PackedMulI16x8Reg => Insn::Vpmullw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMulHighI16x8Reg => Insn::Vpmulhw {
                     destination_xmm: d,
                     left_xmm: l,
                     right_xmm: r,

@@ -3293,3 +3293,111 @@ public machine main() crashes? Trap {
         }
     }
 }
+
+#[test]
+fn hardware_i16x8_vpmulhw_and_vpmulhrsw_ops_match_psi_and_native() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/i16x8.omg as i16x8;
+use {system}/arch/x86_64.omg as x86;
+use {system}/arch/aarch64.omg as arm;
+
+public machine main() crashes? Trap {
+    // 1. Portable i16x8::mul_high (vpmulhw) & i16x8::mul_high_round_scale (vpmulhrsw / sqrdmulh)
+    // Includes positive, negative, rounding ties, and the (-32768, -32768) saturation edge case.
+    let a: |simd|::Lanes<i16, 8> = |i16x8|::load(@[
+        32767i16, -32768i16, -32768i16, 16384i16,
+        20000i16, -12345i16, 1000i16, -1i16
+    ]);
+    let b: |simd|::Lanes<i16, 8> = |i16x8|::load(@[
+        32767i16, -32768i16, 32767i16, 16384i16,
+        22970i16, 11277i16, -1000i16, 1i16
+    ]);
+
+    let hi: |simd|::Lanes<i16, 8> = |i16x8|::mul_high(@a, @b);
+    let hrs: |simd|::Lanes<i16, 8> = |i16x8|::mul_high_round_scale(@a, @b);
+    // Chained op to exercise promoted register forms
+    let chained: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@hi, @hrs);
+
+    let ok_hi: bool =
+        hi.values[0] == 16383i16
+        && hi.values[1] == 16384i16
+        && hi.values[2] == -16384i16
+        && hi.values[3] == 4096i16
+        && hi.values[4] == 7009i16
+        && hi.values[5] == -2125i16
+        && hi.values[6] == -16i16
+        && hi.values[7] == -1i16;
+
+    let ok_hrs: bool =
+        hrs.values[0] == 32766i16
+        && hrs.values[1] == 32767i16
+        && hrs.values[2] == -32767i16
+        && hrs.values[3] == 8192i16
+        && hrs.values[4] == 14020i16
+        && hrs.values[5] == -4248i16
+        && hrs.values[6] == -31i16
+        && hrs.values[7] == 0i16;
+
+    let ok_chain: bool =
+        chained.values[3] == 12288i16
+        && chained.values[6] == -47i16
+        && chained.values[7] == -1i16;
+
+    // 2. Per-architecture wrappers: aarch64 vmulhq_s16 / vqrdmulhq_s16 and x86_64 mm_mulhi_epi16 / mm_mulhrs_epi16
+    let aa: |arm|::Int16x8 = |arm|::Int16x8 {
+        lanes: [16384i16, -32768i16, 20000i16, -12345i16, 32767i16, 1000i16, -1i16, 0i16]
+    };
+    let ab: |arm|::Int16x8 = |arm|::Int16x8 {
+        lanes: [16384i16, -32768i16, 22970i16, 11277i16, 32767i16, -1000i16, 1i16, 12345i16]
+    };
+    let ahi: |arm|::Int16x8 = |arm|::vmulhq_s16(@aa, @ab);
+    let ahrs: |arm|::Int16x8 = |arm|::vqrdmulhq_s16(@aa, @ab);
+
+    let xa: |x86|::M128i = |x86|::mm_set1_epi16(16384i16);
+    let xb: |x86|::M128i = |x86|::mm_set1_epi16(16384i16);
+    let xhi: |x86|::M128i = |x86|::mm_mulhi_epi16(@xa, @xb);
+    let xhrs: |x86|::M128i = |x86|::mm_mulhrs_epi16(@xa, @xb);
+
+    let ok_arch: bool =
+        ahi.lanes[0] == 4096i16
+        && ahi.lanes[1] == 16384i16
+        && ahrs.lanes[0] == 8192i16
+        && ahrs.lanes[1] == 32767i16
+        && ahrs.lanes[2] == 14020i16
+        && xhi.bytes[0] == 0u8
+        && xhi.bytes[1] == 16u8
+        && xhrs.bytes[0] == 0u8
+        && xhrs.bytes[1] == 32u8;
+
+    let ok: bool = ok_hi && ok_hrs && ok_chain && ok_arch;
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}

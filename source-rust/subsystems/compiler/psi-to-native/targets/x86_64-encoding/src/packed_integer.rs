@@ -40,6 +40,18 @@ pub enum Instruction {
         destination_xmm: u8,
         source_xmm: u8,
     },
+    MulHighWords {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    MulHighRoundScaleWords {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    CompareEqualWords {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
     AddBytes {
         destination_xmm: u8,
         source_xmm: u8,
@@ -148,6 +160,10 @@ pub enum Instruction {
         xmm: u8,
         count: u8,
     },
+    ShiftLeftWords {
+        xmm: u8,
+        count: u8,
+    },
     ShiftLeftDoublewords {
         xmm: u8,
         count: u8,
@@ -222,6 +238,21 @@ pub enum Instruction {
         right_xmm: u8,
     },
     Vpmullw {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpmulhw {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpmulhrsw {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpcmpeqw {
         destination_xmm: u8,
         left_xmm: u8,
         right_xmm: u8,
@@ -306,6 +337,11 @@ pub enum Instruction {
         source_xmm: u8,
     },
     VpsrawImm {
+        destination_xmm: u8,
+        source_xmm: u8,
+        count: u8,
+    },
+    VpsllwImm {
         destination_xmm: u8,
         source_xmm: u8,
         count: u8,
@@ -665,6 +701,31 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => reg_bin(1, 0xd5, destination_xmm, left_xmm, right_xmm),
+            Self::Vpmulhw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xe5, destination_xmm, left_xmm, right_xmm),
+            Self::Vpmulhrsw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x0b,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpcmpeqw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x75, destination_xmm, left_xmm, right_xmm),
             Self::Vpaddb {
                 destination_xmm,
                 left_xmm,
@@ -775,6 +836,21 @@ impl Instruction {
                 vvvv: destination_xmm,
                 opcode: 0x71,
                 reg: 4,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: Some(count),
+            }),
+            Self::VpsllwImm {
+                destination_xmm,
+                source_xmm,
+                count,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: destination_xmm,
+                opcode: 0x71,
+                reg: 6,
                 rm: source_xmm,
                 mem_disp: None,
                 imm8: Some(count),
@@ -1527,6 +1603,30 @@ impl Instruction {
                     },
                     after_modrm,
                 ),
+                (1, 1, false, 0xe5) => (
+                    Self::Vpmulhw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x0b) => (
+                    Self::Vpmulhrsw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x75) => (
+                    Self::Vpcmpeqw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
                 (1, 1, false, 0xfc) => (
                     Self::Vpaddb {
                         destination_xmm: reg,
@@ -1757,6 +1857,20 @@ impl Instruction {
                     }
                     (
                         Self::VpsrawImm {
+                            destination_xmm: vvvv,
+                            source_xmm: rm,
+                            count,
+                        },
+                        tail,
+                    )
+                }
+                (1, 1, false, 0x71) if reg == 6 => {
+                    let (&count, tail) = after_modrm.split_first()?;
+                    if count >= 16 {
+                        return None;
+                    }
+                    (
+                        Self::VpsllwImm {
                             destination_xmm: vvvv,
                             source_xmm: rm,
                             count,
@@ -2043,11 +2157,20 @@ impl Instruction {
         if let Self::AbsWordsSigned {
             destination_xmm,
             source_xmm,
+        }
+        | Self::MulHighRoundScaleWords {
+            destination_xmm,
+            source_xmm,
         } = self
         {
             if destination_xmm >= 16 || source_xmm >= 16 {
                 return None;
             }
+            let op3 = match self {
+                Self::AbsWordsSigned { .. } => 0x1d,
+                Self::MulHighRoundScaleWords { .. } => 0x0b,
+                _ => unreachable!(),
+            };
             output.push(0x66);
             let rex = 0x40 | ((destination_xmm >> 3) << 2) | (source_xmm >> 3);
             if rex != 0x40 {
@@ -2056,7 +2179,7 @@ impl Instruction {
             output.extend([
                 0x0f,
                 0x38,
-                0x1d,
+                op3,
                 0xc0 | ((destination_xmm & 7) << 3) | (source_xmm & 7),
             ]);
             return Some(());
@@ -2091,6 +2214,14 @@ impl Instruction {
                 destination_xmm,
                 source_xmm,
             } => (0x66, 0xd5, destination_xmm, source_xmm, true, None),
+            Self::MulHighWords {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0xe5, destination_xmm, source_xmm, true, None),
+            Self::CompareEqualWords {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0x75, destination_xmm, source_xmm, true, None),
             Self::AddBytes {
                 destination_xmm,
                 source_xmm,
@@ -2192,6 +2323,12 @@ impl Instruction {
                     return None;
                 }
                 (0x66, 0x71, 4, xmm, true, Some(count))
+            }
+            Self::ShiftLeftWords { xmm, count } => {
+                if count >= 16 {
+                    return None;
+                }
+                (0x66, 0x71, 6, xmm, true, Some(count))
             }
             Self::ShiftLeftDoublewords { xmm, count } => {
                 if count >= 32 {
@@ -2315,15 +2452,22 @@ impl Instruction {
             [rex @ (0x41 | 0x44 | 0x45), rest @ ..] => ((rex & 4) << 1, (rex & 1) << 3, rest),
             _ => (0, 0, bytes),
         };
-        if let [0x0f, 0x38, 0x1d, modrm, rest @ ..] = bytes {
+        if let [0x0f, 0x38, op3 @ (0x1d | 0x0b), modrm, rest @ ..] = bytes {
             if prefix == 0x66 && (modrm >> 6) == 3 {
-                return Some((
-                    Self::AbsWordsSigned {
-                        destination_xmm: reg_high | ((modrm >> 3) & 7),
-                        source_xmm: rm_high | (modrm & 7),
+                let destination_xmm = reg_high | ((modrm >> 3) & 7);
+                let source_xmm = rm_high | (modrm & 7);
+                let insn = match op3 {
+                    0x1d => Self::AbsWordsSigned {
+                        destination_xmm,
+                        source_xmm,
                     },
-                    rest,
-                ));
+                    0x0b => Self::MulHighRoundScaleWords {
+                        destination_xmm,
+                        source_xmm,
+                    },
+                    _ => unreachable!(),
+                };
+                return Some((insn, rest));
             }
             return None;
         }
@@ -2350,6 +2494,20 @@ impl Instruction {
                 )),
                 0xd5 => Some((
                     Self::MulLowWords {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0xe5 => Some((
+                    Self::MulHighWords {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0x75 => Some((
+                    Self::CompareEqualWords {
                         destination_xmm: reg,
                         source_xmm: rm,
                     },
@@ -2527,6 +2685,10 @@ impl Instruction {
                     let (&count, tail) = rest.split_first()?;
                     (count < 16)
                         .then_some((Self::ShiftRightArithmeticWords { xmm: rm, count }, tail))
+                }
+                0x71 if reg == 6 => {
+                    let (&count, tail) = rest.split_first()?;
+                    (count < 16).then_some((Self::ShiftLeftWords { xmm: rm, count }, tail))
                 }
                 0x72 if reg == 6 => {
                     let (&count, tail) = rest.split_first()?;

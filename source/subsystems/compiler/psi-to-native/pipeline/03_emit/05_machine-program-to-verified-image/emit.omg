@@ -6270,6 +6270,8 @@ machine emit_simd_packed(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64
             78 -> emit_sse2_rr(out, 92, 193),   // vsubpd: subpd xmm0, xmm1 (66 0F 5C C1)
             79 -> emit_sse2_rr(out, 89, 193),   // vmulpd: mulpd xmm0, xmm1 (66 0F 59 C1)
             80 -> emit_sse2_rr(out, 94, 193),   // vdivpd: divpd xmm0, xmm1 (66 0F 5E C1)
+            81 -> emit_sse2_rr(out, 229, 193),  // vpmulhw: pmulhw xmm0, xmm1 (66 0F E5 C1)
+            82 -> (emit_ssse3_rr(out, 11, 193) && emit_sse2_rr(out, 117, 210) && emit_sse2_sh_imm(out, 113, 242, 15) && emit_sse2_rr(out, 117, 208) && emit_sse2_rr(out, 239, 194)), // vpmulhrsw + saturate -32768 -> 32767
             _ -> false
         }
     }

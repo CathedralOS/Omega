@@ -393,6 +393,22 @@ public machine mm_mullo_epi16(a: @M128i, b: @M128i) -> M128i {
     i16x8_to_m128i(@out)
 }
 
+public machine mm_mulhi_epi16(a: @M128i, b: @M128i) -> M128i {
+    let la: [i16; 8] = m128i_to_i16x8(a);
+    let lb: [i16; 8] = m128i_to_i16x8(b);
+    mutable out: [i16; 8];
+    asm { vpmulhw out, la, lb }
+    i16x8_to_m128i(@out)
+}
+
+public machine mm_mulhrs_epi16(a: @M128i, b: @M128i) -> M128i {
+    let la: [i16; 8] = m128i_to_i16x8(a);
+    let lb: [i16; 8] = m128i_to_i16x8(b);
+    mutable out: [i16; 8];
+    asm { vpmulhrsw out, la, lb }
+    i16x8_to_m128i(@out)
+}
+
 public machine mm_min_epi16(a: @M128i, b: @M128i) -> M128i {
     let la: [i16; 8] = m128i_to_i16x8(a);
     let lb: [i16; 8] = m128i_to_i16x8(b);

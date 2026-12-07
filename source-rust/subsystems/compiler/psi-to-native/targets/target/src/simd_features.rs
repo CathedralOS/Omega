@@ -132,16 +132,19 @@ pub const fn packed_primitive_features(
         | P::AddF64x2
         | P::SubF64x2
         | P::MulF64x2
-        | P::DivF64x2 => SimdTargetFeatureRequirement {
+        | P::DivF64x2
+        | P::MulHighI16x8 => SimdTargetFeatureRequirement {
             x86_64: sse2,
             aarch64: neon,
         },
 
-        // SSSE3: pshufb / pabsw.
-        P::AbsI16x8 | P::ShuffleBytesU8x16 => SimdTargetFeatureRequirement {
-            x86_64: ssse3,
-            aarch64: neon,
-        },
+        // SSSE3: pshufb / pabsw / pmulhrsw.
+        P::AbsI16x8 | P::ShuffleBytesU8x16 | P::MulHighRoundScaleI16x8 => {
+            SimdTargetFeatureRequirement {
+                x86_64: ssse3,
+                aarch64: neon,
+            }
+        }
 
         // SSE4.1: pmovzxbw / pmovsxwd / pmulld.
         P::WidenU8x8ToI16x8

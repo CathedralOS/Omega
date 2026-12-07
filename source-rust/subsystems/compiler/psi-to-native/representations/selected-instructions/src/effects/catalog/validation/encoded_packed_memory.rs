@@ -110,6 +110,8 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
                 | MachineSemanticKind::PackedSubF64x2
                 | MachineSemanticKind::PackedMulF64x2
                 | MachineSemanticKind::PackedDivF64x2
+                | MachineSemanticKind::PackedMulHighI16x8
+                | MachineSemanticKind::PackedMulHighRoundScaleI16x8
                 | MachineSemanticKind::PackedMulI32x4
                 | MachineSemanticKind::PackedSubI32x4
                 | MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating

@@ -439,6 +439,14 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::DivF64x2 => crate::body::PackedIntegerOperation::FloatBinary(
                 semantic_vocabulary::PackedFloatBinaryOperation::DivF64x2,
             ),
+            PackedIntegerPrimitive::MulHighI16x8 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::MulHighI16x8,
+            ),
+            PackedIntegerPrimitive::MulHighRoundScaleI16x8 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::MulHighRoundScaleI16x8,
+                )
+            }
         };
         let free = self.machine_lifetimes(target);
         let mut bound = crate::read::regions::Substitution::new();

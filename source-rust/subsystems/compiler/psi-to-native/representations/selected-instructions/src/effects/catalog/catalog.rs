@@ -216,6 +216,8 @@ machine_semantic_kinds! {
     { fixed PackedSubF64x2 },
     { fixed PackedMulF64x2 },
     { fixed PackedDivF64x2 },
+    { fixed PackedMulHighI16x8 },
+    { fixed PackedMulHighRoundScaleI16x8 },
     { fixed PackedAddU32x4Reg },
     { fixed PackedUdotU8x16ToU32x4Reg },
     { fixed PackedBitXorU64x2Reg },
@@ -265,6 +267,8 @@ machine_semantic_kinds! {
     { fixed PackedSubF64x2Reg },
     { fixed PackedMulF64x2Reg },
     { fixed PackedDivF64x2Reg },
+    { fixed PackedMulHighI16x8Reg },
+    { fixed PackedMulHighRoundScaleI16x8Reg },
     { fixed PackedMulAddI32x4Reg },
     { fixed PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg },
     { fixed PackedCopy128Reg },
@@ -613,6 +617,8 @@ pub enum MachineAlternativeFamily {
     PackedSubF64x2,
     PackedMulF64x2,
     PackedDivF64x2,
+    PackedMulHighI16x8,
+    PackedMulHighRoundScaleI16x8,
     PackedMulI32x4,
     PackedShiftRightArithmeticI32x4,
     PackedWidenI16x4ToI32x4,
@@ -668,6 +674,8 @@ pub enum MachineAlternativeFamily {
     PackedSubF64x2Reg,
     PackedMulF64x2Reg,
     PackedDivF64x2Reg,
+    PackedMulHighI16x8Reg,
+    PackedMulHighRoundScaleI16x8Reg,
     PackedMulI32x4Reg,
     PackedShiftRightArithmeticI32x4Reg,
     PackedWidenI16x4ToI32x4Reg,
@@ -936,6 +944,8 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedSubF64x2 => Self::PackedSubF64x2,
             MachineSemanticKind::PackedMulF64x2 => Self::PackedMulF64x2,
             MachineSemanticKind::PackedDivF64x2 => Self::PackedDivF64x2,
+            MachineSemanticKind::PackedMulHighI16x8 => Self::PackedMulHighI16x8,
+            MachineSemanticKind::PackedMulHighRoundScaleI16x8 => Self::PackedMulHighRoundScaleI16x8,
             MachineSemanticKind::PackedMulI32x4 => Self::PackedMulI32x4,
             MachineSemanticKind::PackedShiftRightArithmeticI32x4 => {
                 Self::PackedShiftRightArithmeticI32x4
@@ -1003,6 +1013,10 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedSubF64x2Reg => Self::PackedSubF64x2Reg,
             MachineSemanticKind::PackedMulF64x2Reg => Self::PackedMulF64x2Reg,
             MachineSemanticKind::PackedDivF64x2Reg => Self::PackedDivF64x2Reg,
+            MachineSemanticKind::PackedMulHighI16x8Reg => Self::PackedMulHighI16x8Reg,
+            MachineSemanticKind::PackedMulHighRoundScaleI16x8Reg => {
+                Self::PackedMulHighRoundScaleI16x8Reg
+            }
             MachineSemanticKind::PackedMulI32x4Reg => Self::PackedMulI32x4Reg,
             MachineSemanticKind::PackedShiftRightArithmeticI32x4Reg => {
                 Self::PackedShiftRightArithmeticI32x4Reg

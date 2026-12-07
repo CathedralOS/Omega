@@ -401,6 +401,18 @@ public machine vmulq_s16(a: @Int16x8, b: @Int16x8) -> Int16x8 {
     Int16x8 { lanes: out }
 }
 
+public machine vmulhq_s16(a: @Int16x8, b: @Int16x8) -> Int16x8 {
+    mutable out: [i16; 8];
+    asm { vpmulhw out, a.lanes, b.lanes }
+    Int16x8 { lanes: out }
+}
+
+public machine vqrdmulhq_s16(a: @Int16x8, b: @Int16x8) -> Int16x8 {
+    mutable out: [i16; 8];
+    asm { vpmulhrsw out, a.lanes, b.lanes }
+    Int16x8 { lanes: out }
+}
+
 public machine vabsq_s16(a: @Int16x8) -> Int16x8 {
     mutable out: [i16; 8];
     asm { vpabsw out, a.lanes }
