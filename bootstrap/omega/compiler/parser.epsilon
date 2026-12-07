@@ -653,6 +653,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     self.membership_domain_end = 0;
     self.match_depth = 0;
     self.active_arm_scope = -1;
+    self.transition_arm_depth = 0;
     self.status = OmegaParserStatus::Parsing;
     self.diagnostic_code = OmegaParseDiagnosticCode::None;
     self.diagnostic_start = 0;
@@ -7174,7 +7175,6 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     machine statement_arm_keyword() {
         transition self.scan.keyword {
-            OmegaKeywordKind::Transition -> incomplete_root()
             OmegaKeywordKind::Machine -> incomplete_root()
             _ -> state_body_keyword()
         }
@@ -7213,7 +7213,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.transition_statements[target].result_expression = expression;
         self.transition_statements[target].target.end = self.scan.token_end;
         self.arm_scope_ends[self.active_arm_scope] = self.statement_count;
-        self.active_arm_scope = -1;
+        self.transition_arm_depth = self.transition_arm_depth - 1;
+        self.active_arm_scope = self.transition_arm_scopes[self.transition_arm_depth];
         self.transition_has_subject = self.transition_statements[target].has_subject;
         self.transition_subject_expression = self.transition_statements[target].subject;
         self.cursor = self.scan.next_cursor;
@@ -7627,6 +7628,14 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine enter_transition_scope() {
+        transition self.transition_arm_depth < 128 {
+            true -> push_transition_scope()
+            _ -> resource_failure(OmegaParserResource::ExpressionDepth, 128, self.transition_arm_depth + 1)
+        }
+    }
+    machine push_transition_scope() {
+        self.transition_arm_scopes[self.transition_arm_depth] = self.active_arm_scope;
+        self.transition_arm_depth = self.transition_arm_depth + 1;
         self.active_arm_scope = self.statement_count - 1;
         transition true { true -> resume_state_body() }
     }
