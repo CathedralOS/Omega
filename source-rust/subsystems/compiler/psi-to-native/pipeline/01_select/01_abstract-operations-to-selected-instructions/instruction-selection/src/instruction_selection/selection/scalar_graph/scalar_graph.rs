@@ -286,6 +286,8 @@ pub(crate) fn select_function(
         wide_definitions: Vec::new(),
         scalar_float_plan: ieee_float_arithmetic::ScalarFloatPlan::default(),
         live_float_registers: ieee_float_arithmetic::LiveFloatRegisters::default(),
+        conversion_alias_plan: integer_conversion::ConversionAliasPlan::default(),
+        available_addresses: BlockAddressTable::default(),
         branch_compare_inverted: false,
         transport: structural::Transport {
             place_aliasing: structural::aggregates::place_aliasing::PlaceAliasingFacts::analyze(
@@ -307,6 +309,11 @@ pub(crate) fn select_function(
         &builder.required_values,
         &assembly_values,
         hardware_entry.is_none(),
+    );
+    builder.conversion_alias_plan = integer_conversion::ConversionAliasPlan::analyze(
+        source,
+        &assembly_values,
+        &builder.required_values,
     );
     let float_branch_target = builder
         .scalar_float_plan
@@ -1190,6 +1197,36 @@ pub(crate) fn push_scratch(
     Some(id)
 }
 
+/// Block-local table of already-materialized pure transport addresses (scaled
+/// element indices, indexed element addresses, and constant pointer offsets).
+///
+/// Keyed by the active `SelectedBlockId` and cleared on any call instruction so
+/// temporary address registers never leak across blocks or extend live ranges
+/// across call boundaries.
+#[derive(Default)]
+pub(crate) struct BlockAddressTable {
+    block: Option<SelectedBlockId>,
+    scaled_indices: Vec<(VirtualRegisterId, u64, VirtualRegisterId)>,
+    indexed_addresses: Vec<(VirtualRegisterId, VirtualRegisterId, VirtualRegisterId)>,
+    offset_addresses: Vec<(VirtualRegisterId, u32, VirtualRegisterId)>,
+}
+
+impl BlockAddressTable {
+    pub(crate) fn clear(&mut self) {
+        self.block = None;
+        self.scaled_indices.clear();
+        self.indexed_addresses.clear();
+        self.offset_addresses.clear();
+    }
+
+    fn sync_block(&mut self, block: Option<SelectedBlockId>) {
+        if self.block != block {
+            self.clear();
+            self.block = block;
+        }
+    }
+}
+
 pub(crate) struct Builder<'a> {
     pub(crate) installations: &'a bound_installations::BoundInstallations,
     pub(crate) publication: Option<&'a target_vocabulary::NativeFunctionPublication>,
@@ -1236,6 +1273,8 @@ pub(crate) struct Builder<'a> {
     )>,
     pub(crate) scalar_float_plan: ieee_float_arithmetic::ScalarFloatPlan,
     pub(crate) live_float_registers: ieee_float_arithmetic::LiveFloatRegisters,
+    pub(crate) conversion_alias_plan: integer_conversion::ConversionAliasPlan,
+    pub(crate) available_addresses: BlockAddressTable,
     pub(crate) branch_compare_inverted: bool,
 }
 
@@ -1538,6 +1577,99 @@ impl Builder<'_> {
         )
     }
 
+    pub(crate) fn lookup_scaled_index(
+        &mut self,
+        index: VirtualRegisterId,
+        stride: u64,
+    ) -> Option<VirtualRegisterId> {
+        let block = self.open_block.map(|b| b.id);
+        self.available_addresses.sync_block(block);
+        self.available_addresses
+            .scaled_indices
+            .iter()
+            .find(|(existing_index, existing_stride, _)| {
+                *existing_index == index && *existing_stride == stride
+            })
+            .map(|(_, _, scaled)| *scaled)
+    }
+
+    pub(crate) fn record_scaled_index(
+        &mut self,
+        index: VirtualRegisterId,
+        stride: u64,
+        scaled: VirtualRegisterId,
+    ) {
+        let block = self.open_block.map(|b| b.id);
+        if block.is_some() {
+            self.available_addresses.sync_block(block);
+            self.available_addresses
+                .scaled_indices
+                .push((index, stride, scaled));
+        }
+    }
+
+    pub(crate) fn lookup_indexed_address(
+        &mut self,
+        base: VirtualRegisterId,
+        scaled: VirtualRegisterId,
+    ) -> Option<VirtualRegisterId> {
+        let block = self.open_block.map(|b| b.id);
+        self.available_addresses.sync_block(block);
+        self.available_addresses
+            .indexed_addresses
+            .iter()
+            .find(|(existing_base, existing_scaled, _)| {
+                *existing_base == base && *existing_scaled == scaled
+            })
+            .map(|(_, _, joined)| *joined)
+    }
+
+    pub(crate) fn record_indexed_address(
+        &mut self,
+        base: VirtualRegisterId,
+        scaled: VirtualRegisterId,
+        joined: VirtualRegisterId,
+    ) {
+        let block = self.open_block.map(|b| b.id);
+        if block.is_some() {
+            self.available_addresses.sync_block(block);
+            self.available_addresses
+                .indexed_addresses
+                .push((base, scaled, joined));
+        }
+    }
+
+    pub(crate) fn lookup_offset_address(
+        &mut self,
+        base: VirtualRegisterId,
+        byte_offset: u32,
+    ) -> Option<VirtualRegisterId> {
+        let block = self.open_block.map(|b| b.id);
+        self.available_addresses.sync_block(block);
+        self.available_addresses
+            .offset_addresses
+            .iter()
+            .find(|(existing_base, existing_offset, _)| {
+                *existing_base == base && *existing_offset == byte_offset
+            })
+            .map(|(_, _, address)| *address)
+    }
+
+    pub(crate) fn record_offset_address(
+        &mut self,
+        base: VirtualRegisterId,
+        byte_offset: u32,
+        address: VirtualRegisterId,
+    ) {
+        let block = self.open_block.map(|b| b.id);
+        if block.is_some() {
+            self.available_addresses.sync_block(block);
+            self.available_addresses
+                .offset_addresses
+                .push((base, byte_offset, address));
+        }
+    }
+
     pub(crate) fn emit(
         &mut self,
         kind: SelectedInstructionKind,
@@ -1721,6 +1853,15 @@ impl Builder<'_> {
             };
             *definition = id;
             self.pending_result_origins.swap_remove(position);
+        }
+        if kind.call_target().is_some()
+            || matches!(
+                kind,
+                SelectedInstructionKind::NormalizedForeignCall { .. }
+                    | SelectedInstructionKind::AtomicFence
+            )
+        {
+            self.available_addresses.clear();
         }
         self.instructions.push(instruction);
         Ok(())

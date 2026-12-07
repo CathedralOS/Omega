@@ -200,6 +200,12 @@ pub(crate) fn scale_at_site(
                 },
             ),
         )?;
+        if provenance.as_data().work.is_empty()
+            && let Some(cached) = builder.lookup_indexed_address(address, scaled)
+        {
+            address = cached;
+            continue;
+        }
         let joined = transport_register(builder, place, byte_offset)?;
         builder.emit_byte_view_address(
             address,
@@ -213,6 +219,7 @@ pub(crate) fn scale_at_site(
                 },
             ),
         )?;
+        builder.record_indexed_address(address, scaled, joined);
         address = joined;
     }
     Ok(address)
