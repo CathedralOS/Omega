@@ -644,16 +644,19 @@ pub(super) fn visit_statement(
     if !retained.statement(statement) {
         return;
     }
-    for (role, expression) in program.tables.expression_roots(statement) {
-        if retained.statement_expression(role) {
-            if let (StatementRootRole::CallArgument, StatementNode::Call(call)) = (role, statement)
-            {
-                retained.call_operand(program, StaticArgumentCall::Statement(call), expression);
-            } else {
-                visit_expression(program, retained, expression);
+    program
+        .tables
+        .visit_expression_roots(statement, |role, expression| {
+            if retained.statement_expression(role) {
+                if let (StatementRootRole::CallArgument, StatementNode::Call(call)) =
+                    (role, statement)
+                {
+                    retained.call_operand(program, StaticArgumentCall::Statement(call), expression);
+                } else {
+                    visit_expression(program, retained, expression);
+                }
             }
-        }
-    }
+        });
     match statement {
         StatementNode::Assembly(_) => {}
         StatementNode::Call(call) => {

@@ -151,10 +151,17 @@ impl crate::source_state::TypedTreeTables {
             // Evaluating a block evaluates its statements, then its value.
             ExpressionNode::Block(block) => {
                 for statement in self.statement_table.statements(block.statements) {
-                    for (_, root) in self.expression_roots(statement) {
-                        if child(root) {
-                            return;
-                        }
+                    if self
+                        .try_visit_expression_roots(statement, |_, root| {
+                            if child(root) {
+                                std::ops::ControlFlow::Break(())
+                            } else {
+                                std::ops::ControlFlow::Continue(())
+                            }
+                        })
+                        .is_break()
+                    {
+                        return;
                     }
                 }
                 child(block.tail);
@@ -294,9 +301,9 @@ impl crate::source_state::TypedTreeTables {
         statement: &crate::source_state::statement::StatementNode,
     ) -> Vec<ExpressionHandle> {
         let mut blocks = Vec::new();
-        for (_, root) in self.expression_roots(statement) {
+        self.visit_expression_roots(statement, |_, root| {
             self.direct_blocks(root, &mut blocks);
-        }
+        });
         let mut position = 0;
         while let Some(&block) = blocks.get(position) {
             if let ExpressionNode::Block(found) = self.expression_table.expression(block) {

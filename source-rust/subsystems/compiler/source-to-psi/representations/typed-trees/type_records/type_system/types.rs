@@ -336,23 +336,28 @@ impl TypeReferenceTable {
         &self,
         reference: TypeReferenceHandle,
     ) -> impl Iterator<Item = &crate::source_state::type_aliases::TypeAliasApplication> {
-        let index = self
-            .alias_applications_by_instance
-            .0
-            .get_or_init(|| AliasApplicationRows::build(&self.type_alias_applications));
-        let current = index.revision == self.type_alias_applications.revision();
-        let indexed = if current {
-            index.for_instance(reference)
+        let (indexed, scanned) = if self.type_alias_applications.is_empty() {
+            (&[][..], None)
         } else {
-            &[]
+            let index = self
+                .alias_applications_by_instance
+                .0
+                .get_or_init(|| AliasApplicationRows::build(&self.type_alias_applications));
+            let current = index.revision == self.type_alias_applications.revision();
+            let indexed = if current {
+                index.for_instance(reference)
+            } else {
+                &[]
+            };
+            let scanned = (!current).then(|| {
+                self.type_alias_applications
+                    .iter()
+                    .filter_map(move |(_, application)| {
+                        (application.instance == reference).then_some(application)
+                    })
+            });
+            (indexed, scanned)
         };
-        let scanned = (!current).then(|| {
-            self.type_alias_applications
-                .iter()
-                .filter_map(move |(_, application)| {
-                    (application.instance == reference).then_some(application)
-                })
-        });
         indexed
             .iter()
             .map(|(_, handle)| self.type_alias_applications.get(*handle))
