@@ -240,6 +240,20 @@ pub(crate) fn select_function(
         })
         .unwrap_or_default();
     let publication = input.plan().publication.function(source.machine);
+    let place_aliasing =
+        structural::aggregates::place_aliasing::PlaceAliasingFacts::analyze(source);
+    let byte_slice_aliases = structural::aggregates::scalar_array::ByteSliceArrayAliasPlan::analyze(
+        source,
+        &place_aliasing,
+        publication,
+    );
+    let required_values =
+        crate::instruction_selection::selection::value_transport::required_values_with_aliases(
+            source,
+            &assembly_values,
+            publication,
+            Some(&byte_slice_aliases),
+        );
     let mut builder = Builder {
         environment,
         backings,
@@ -268,12 +282,7 @@ pub(crate) fn select_function(
             Vec::new()
         },
         pending_provenance: SelectedInstructionProvenance::default(),
-        required_values:
-            crate::instruction_selection::selection::value_transport::required_values_with_publication(
-                source,
-                &assembly_values,
-                publication,
-            ),
+        required_values,
         class,
         constraints,
         catalog,
@@ -295,9 +304,8 @@ pub(crate) fn select_function(
         available_addresses: BlockAddressTable::default(),
         branch_compare_inverted: false,
         transport: structural::Transport {
-            place_aliasing: structural::aggregates::place_aliasing::PlaceAliasingFacts::analyze(
-                source,
-            ),
+            place_aliasing,
+            byte_slice_aliases,
             ..structural::Transport::default()
         },
     };
@@ -346,13 +354,14 @@ pub(crate) fn select_function(
             .constraint(constraints.keys.compare_i64_immediate)
             .is_some(),
     };
-    let immediate_constants = integer_arithmetic::ImmediateConstants::analyze(
+    let immediate_constants = integer_arithmetic::ImmediateConstants::analyze_with_aliases(
         source,
         immediate_capabilities,
         &branch_suffix_starts,
         &assembly_values,
         &builder.required_values,
         publication,
+        Some(&builder.transport.byte_slice_aliases),
     );
     structural::entry(function, source, hardware_entry, environment, &mut builder)?;
     if let Some(hardware_entry) = hardware_entry {
@@ -674,6 +683,27 @@ pub(crate) fn select_function(
                     .pending_provenance
                     .operations
                     .push(operation.operation);
+                builder
+                    .pending_provenance
+                    .work
+                    .extend(operation.work.iter().copied());
+                continue;
+            }
+            if let LegalizedScalarInstructionKind::ByteSequenceRead { obligation, .. } =
+                operation.kind
+                && builder
+                    .transport
+                    .byte_slice_aliases
+                    .is_elidable_read(operation.operation)
+                && let Some(result) = operation.result
+                && !builder.required_values.contains(&result.value)
+            {
+                builder
+                    .pending_provenance
+                    .operations
+                    .push(operation.operation);
+                builder.pending_provenance.values.push(result.value);
+                builder.pending_provenance.obligations.push(obligation);
                 builder
                     .pending_provenance
                     .work

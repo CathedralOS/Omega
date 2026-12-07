@@ -91,6 +91,7 @@ pub(crate) struct FoldedCompareImmediate<'a> {
 }
 
 impl<'a> ImmediateConstants<'a> {
+    #[cfg(test)]
     pub(crate) fn analyze(
         source: &'a legalized_operations::LegalizedScalarFunction,
         capabilities: ImmediateCapabilities,
@@ -98,6 +99,28 @@ impl<'a> ImmediateConstants<'a> {
         pinned_values: &[semantic_vocabulary::ValueId],
         required_values: &crate::instruction_selection::selection::value_transport::RequiredValues,
         publication: Option<&target_vocabulary::NativeFunctionPublication>,
+    ) -> Self {
+        Self::analyze_with_aliases(
+            source,
+            capabilities,
+            branch_suffix_starts,
+            pinned_values,
+            required_values,
+            publication,
+            None,
+        )
+    }
+
+    pub(crate) fn analyze_with_aliases(
+        source: &'a legalized_operations::LegalizedScalarFunction,
+        capabilities: ImmediateCapabilities,
+        branch_suffix_starts: &[usize],
+        pinned_values: &[semantic_vocabulary::ValueId],
+        required_values: &crate::instruction_selection::selection::value_transport::RequiredValues,
+        publication: Option<&target_vocabulary::NativeFunctionPublication>,
+        byte_slice_aliases: Option<
+            &crate::instruction_selection::selection::construction::scalar_graph::structural::aggregates::scalar_array::ByteSliceArrayAliasPlan,
+        >,
     ) -> Self {
         let mut entries = Vec::new();
         let mut subslice_byte_places = Vec::new();
@@ -165,7 +188,13 @@ impl<'a> ImmediateConstants<'a> {
                 ) || crate::instruction_selection::selection::value_transport::is_pooled_scalar_array(
                     instruction,
                     publication,
-                ) {
+                ) || byte_slice_aliases.is_some_and(|plan| {
+                    plan.is_aliased_array(instruction.operation)
+                        || (plan.is_elidable_read(instruction.operation)
+                            && instruction
+                                .result
+                                .is_some_and(|res| !required_values.contains(&res.value)))
+                }) {
                     continue;
                 }
                 instruction.visit_scalar_operands(|value| {
@@ -194,7 +223,13 @@ impl<'a> ImmediateConstants<'a> {
                 ) || crate::instruction_selection::selection::value_transport::is_pooled_scalar_array(
                     instruction,
                     publication,
-                ) {
+                ) || byte_slice_aliases.is_some_and(|plan| {
+                    plan.is_aliased_array(instruction.operation)
+                        || (plan.is_elidable_read(instruction.operation)
+                            && instruction
+                                .result
+                                .is_some_and(|res| !required_values.contains(&res.value)))
+                }) {
                     continue;
                 }
                 let is_branch_compare = index == branch_suffix;

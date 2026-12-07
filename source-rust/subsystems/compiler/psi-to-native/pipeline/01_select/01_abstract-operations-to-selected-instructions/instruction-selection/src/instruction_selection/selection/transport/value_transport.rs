@@ -92,14 +92,30 @@ pub(crate) fn required_values_with_publication(
     pinned: &[ValueId],
     publication: Option<&target_vocabulary::NativeFunctionPublication>,
 ) -> RequiredValues {
+    required_values_with_aliases(function, pinned, publication, None)
+}
+
+pub(crate) fn required_values_with_aliases(
+    function: &legalized_operations::LegalizedScalarFunction,
+    pinned: &[ValueId],
+    publication: Option<&target_vocabulary::NativeFunctionPublication>,
+    byte_slice_aliases: Option<
+        &crate::instruction_selection::selection::construction::scalar_graph::structural::aggregates::scalar_array::ByteSliceArrayAliasPlan,
+    >,
+) -> RequiredValues {
     let mut pending = pinned.to_vec();
     let mut incoming: Vec<(ValueId, ValueId)> = Vec::new();
     for block in &function.blocks {
         for instruction in &block.instructions {
-            if is_pooled_scalar_array(instruction, publication) {
+            if is_pooled_scalar_array(instruction, publication)
+                || byte_slice_aliases
+                    .is_some_and(|plan| plan.is_aliased_array(instruction.operation))
+            {
                 continue;
             }
-            if is_elidable_pure_scalar(instruction)
+            if (is_elidable_pure_scalar(instruction)
+                || byte_slice_aliases
+                    .is_some_and(|plan| plan.is_elidable_read(instruction.operation)))
                 && let Some(result) = instruction.result
             {
                 instruction.visit_scalar_operands(|value| incoming.push((result.value, value)));
