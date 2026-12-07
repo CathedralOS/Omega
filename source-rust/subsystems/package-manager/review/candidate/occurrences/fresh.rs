@@ -14,7 +14,10 @@ impl PackageReviewRound<'_> {
         product: project_build::PlannedProduct,
         reusable_source: Option<(project_build::RetainedPackageSourceReview, bool)>,
     ) -> Result<(), CompileResolvedPackageReviewsError> {
-        let checked = self.compile_occurrence(&occurrence, &product, reusable_source)?;
+        let mut checked = self.compile_occurrence(&occurrence, &product, reusable_source)?;
+        if self.retain_source_reviews {
+            checked.retained_product = Some(product);
+        }
         self.retain_occurrence(&occurrence, &inputs, &build_snapshot, checked)
     }
 
@@ -124,6 +127,7 @@ impl PackageReviewRound<'_> {
             facts: std::sync::Arc::new(facts),
             policy_bytes,
             retained_source,
+            retained_product: None,
         })
     }
 }
