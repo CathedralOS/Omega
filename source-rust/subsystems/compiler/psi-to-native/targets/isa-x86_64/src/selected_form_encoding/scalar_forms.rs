@@ -39,7 +39,7 @@ fn integer_bits(value: IntegerValue) -> Result<u64, Error> {
 
 fn u12(value: IntegerValue) -> Result<u32, Error> {
     match value {
-        IntegerValue::Unsigned(v) if v <= 4095 => Ok(v as u32),
+        IntegerValue::Unsigned(v) if v <= i32::MAX as u128 => Ok(v as u32),
         _ => Err(Error::ImmediateOutsideU12),
     }
 }

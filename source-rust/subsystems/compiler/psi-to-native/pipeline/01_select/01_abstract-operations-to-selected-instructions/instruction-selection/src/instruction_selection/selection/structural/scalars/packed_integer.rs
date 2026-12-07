@@ -160,6 +160,22 @@ pub(crate) fn emit(
                         .packed_mul_i16x8
                         .ok_or_else(invalid)?,
                 ),
+                PackedIntegerBinaryOperation::MulHighI16x8 => (
+                    SelectedInstructionKind::PackedMulHighI16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_mul_high_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::MulHighRoundScaleI16x8 => (
+                    SelectedInstructionKind::PackedMulHighRoundScaleI16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_mul_high_round_scale_i16x8
+                        .ok_or_else(invalid)?,
+                ),
                 PackedIntegerBinaryOperation::ShuffleBytesU8x16 => (
                     SelectedInstructionKind::PackedTblU8x16,
                     builder

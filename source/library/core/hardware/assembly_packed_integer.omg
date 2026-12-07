@@ -437,3 +437,14 @@ reaches none
 public machine vdivpd<'left, 'right>(left: @'left [f64; 2], right: @'right [f64; 2]) -> [f64; 2]
 reaches none
 ;
+
+// Lane-wise signed 16-bit high multiply: ((left[i] as i32 * right[i] as i32) >> 16) as i16.
+public machine vpmulhw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
+reaches none
+;
+
+// Lane-wise signed 16-bit saturating rounding doubling high multiply (Q15):
+// clamp((((left[i] as i32 * right[i] as i32) >> 14) + 1) >> 1, -32768, 32767) as i16.
+public machine vpmulhrsw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
+reaches none
+;

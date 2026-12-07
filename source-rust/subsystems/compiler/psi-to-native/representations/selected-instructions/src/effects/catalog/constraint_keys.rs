@@ -361,6 +361,10 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedSubF64x2 => return self.rows.packed_sub_f64x2,
             MachineSemanticKind::PackedMulF64x2 => return self.rows.packed_mul_f64x2,
             MachineSemanticKind::PackedDivF64x2 => return self.rows.packed_div_f64x2,
+            MachineSemanticKind::PackedMulHighI16x8 => return self.rows.packed_mul_high_i16x8,
+            MachineSemanticKind::PackedMulHighRoundScaleI16x8 => {
+                return self.rows.packed_mul_high_round_scale_i16x8;
+            }
             MachineSemanticKind::PackedMulI32x4 => return self.rows.packed_mul_i32x4,
             MachineSemanticKind::PackedShiftRightArithmeticI32x4 => {
                 return self.rows.packed_shift_right_i32x4;
@@ -521,6 +525,12 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedSubF64x2Reg => return self.rows.packed_sub_f64x2_reg,
             MachineSemanticKind::PackedMulF64x2Reg => return self.rows.packed_mul_f64x2_reg,
             MachineSemanticKind::PackedDivF64x2Reg => return self.rows.packed_div_f64x2_reg,
+            MachineSemanticKind::PackedMulHighI16x8Reg => {
+                return self.rows.packed_mul_high_i16x8_reg;
+            }
+            MachineSemanticKind::PackedMulHighRoundScaleI16x8Reg => {
+                return self.rows.packed_mul_high_round_scale_i16x8_reg;
+            }
             MachineSemanticKind::PackedMulI32x4Reg => return self.rows.packed_mul_i32x4_reg,
             MachineSemanticKind::PackedShiftRightArithmeticI32x4Reg => {
                 return self.rows.packed_shift_right_i32x4_reg;

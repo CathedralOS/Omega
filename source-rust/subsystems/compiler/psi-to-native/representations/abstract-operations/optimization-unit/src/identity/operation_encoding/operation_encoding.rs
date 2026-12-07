@@ -287,6 +287,8 @@ field!(
         semantic_vocabulary::PackedIntegerBinaryOperation::MaxU8x16 => bytes.u8(35),
         semantic_vocabulary::PackedIntegerBinaryOperation::CmpEqU32x4 => bytes.u8(36),
         semantic_vocabulary::PackedIntegerBinaryOperation::CmpGtI32x4 => bytes.u8(37),
+        semantic_vocabulary::PackedIntegerBinaryOperation::MulHighI16x8 => bytes.u8(38),
+        semantic_vocabulary::PackedIntegerBinaryOperation::MulHighRoundScaleI16x8 => bytes.u8(39),
     }
 );
 field!(

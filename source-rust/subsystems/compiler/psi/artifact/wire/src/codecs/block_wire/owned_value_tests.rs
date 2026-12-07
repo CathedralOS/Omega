@@ -174,6 +174,8 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         binary(MaxU8x16),
         binary(CmpEqU32x4),
         binary(CmpGtI32x4),
+        binary(MulHighI16x8),
+        binary(MulHighRoundScaleI16x8),
         unary(ShiftRightArithmeticI32x4 { count: 15 }),
         unary(RoundingShiftRightArithmeticI32x4 { count: 15 }),
         unary(WidenI16x4ToI32x4),

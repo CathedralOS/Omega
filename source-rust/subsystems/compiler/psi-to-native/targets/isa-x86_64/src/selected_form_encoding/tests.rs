@@ -506,7 +506,7 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
         encode_x86_64_selected_form(
             p,
             Kind::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(4096)
+                immediate: IntegerValue::Unsigned(i32::MAX as u128 + 1),
             },
             Key {
                 family: Family::CompareI64Immediate,

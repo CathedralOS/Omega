@@ -137,6 +137,8 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedSubF64x2Reg
         | PackedMulF64x2Reg
         | PackedDivF64x2Reg
+        | PackedMulHighI16x8Reg
+        | PackedMulHighRoundScaleI16x8Reg
         | PackedMulI32x4Reg
         | PackedShiftRightArithmeticI32x4Reg { .. }
         | PackedRoundingShiftRightArithmeticI32x4Reg { .. }
@@ -203,6 +205,8 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedSubF64x2
         | PackedMulF64x2
         | PackedDivF64x2
+        | PackedMulHighI16x8
+        | PackedMulHighRoundScaleI16x8
         | PackedMulI32x4
         | PackedShiftRightArithmeticI32x4 { .. }
         | PackedWidenI16x4ToI32x4

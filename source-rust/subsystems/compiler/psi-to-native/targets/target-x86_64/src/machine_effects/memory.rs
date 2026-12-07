@@ -52,6 +52,7 @@ macro_rules! declared_semantics {
             | Semantic::PackedSubF64x2
             | Semantic::PackedMulF64x2
             | Semantic::PackedDivF64x2
+            | Semantic::PackedMulHighI16x8
             | Semantic::PackedSubF32x4
             | Semantic::PackedMulF32x4
             | Semantic::PackedFmaF32x4
@@ -61,6 +62,7 @@ macro_rules! declared_semantics {
             | Semantic::PackedStepUpF32x64
             | Semantic::PackedSincDot2F32x8
             | Semantic::PackedAbsDiffI16x8
+            | Semantic::PackedMulHighRoundScaleI16x8
             | Semantic::PackedMulI16x8
             | Semantic::PackedTblU8x16
             | Semantic::PackedBitOrU8x16
@@ -185,6 +187,8 @@ pub(super) fn declaration(
         | Semantic::PackedSubF64x2
         | Semantic::PackedMulF64x2
         | Semantic::PackedDivF64x2
+        | Semantic::PackedMulHighI16x8
+        | Semantic::PackedMulHighRoundScaleI16x8
         | Semantic::PackedSubF32x4
         | Semantic::PackedMulF32x4
         | Semantic::PackedAbsDiffI16x8
@@ -215,6 +219,8 @@ pub(super) fn declaration(
                 crate::encoder_resolved(53, Some(59))
             } else if semantic == Semantic::PackedAbsDiffI16x8 {
                 crate::encoder_resolved(36, Some(42))
+            } else if semantic == Semantic::PackedMulHighRoundScaleI16x8 {
+                crate::encoder_resolved(34, Some(40))
             } else if semantic == Semantic::PackedClmulStepU64x2 {
                 crate::encoder_resolved(28, Some(34))
             } else if matches!(
