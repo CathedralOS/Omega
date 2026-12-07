@@ -8,16 +8,20 @@ use crate::names::scopes::MachineScope;
 pub(in crate::names) fn assign_measure_expression_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
+    declaration_scopes: &crate::names::scopes::DeclarationScopeIndex,
 ) {
-    let attached_machines = crate::names::scopes::attached_machines(program);
-    let binder_roles = crate::names::scopes::BinderRoles::of(program, symbols);
+    if program.roots.measures.is_empty() {
+        return;
+    }
+    let attached_machines = &declaration_scopes.attached_machines;
+    let binder_roles = &declaration_scopes.binder_roles;
     let declarations = &mut program.tables.declarations;
     let expressions = &mut program.tables.bodies.expressions;
     for measure in &program.roots.measures {
         let parameters = measure.parameter.as_slice();
         let scope = MachineScope {
-            attached_machines: &attached_machines,
-            binder_roles: &binder_roles,
+            attached_machines,
+            binder_roles,
             symbol: SymbolHandle::invalid(),
             lexical_requirements: crate::names::scopes::LexicalRequirements::none(),
             type_parameters: &[],

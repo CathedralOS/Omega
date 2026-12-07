@@ -79,7 +79,11 @@ fn symbol_key(symbol: SymbolHandle) -> (u32, u32) {
     (symbol.arena_index(), symbol.generation())
 }
 
-pub(crate) fn normalize(program: &mut SymbolResolvedTrees, work: &[SymbolHandle]) {
+pub(crate) fn normalize(
+    program: &mut SymbolResolvedTrees,
+    work: &[SymbolHandle],
+    declaration_scopes: Option<&crate::names::scopes::DeclarationScopeIndex>,
+) {
     if work.is_empty() {
         return;
     }
@@ -92,9 +96,12 @@ pub(crate) fn normalize(program: &mut SymbolResolvedTrees, work: &[SymbolHandle]
             continue;
         }
         if machine.attached_data_symbol.is_valid() {
-            let names = entry_names.get_or_insert_with(|| {
-                let attached = attached_machines(program);
-                EntryNames::of(program, &attached)
+            let names = entry_names.get_or_insert_with(|| match declaration_scopes {
+                Some(scopes) => EntryNames::of(program, &scopes.attached_machines),
+                None => {
+                    let attached = attached_machines(program);
+                    EntryNames::of(program, &attached)
+                }
             });
             if !unambiguous_canonical_entry(program, names, machine) {
                 continue;

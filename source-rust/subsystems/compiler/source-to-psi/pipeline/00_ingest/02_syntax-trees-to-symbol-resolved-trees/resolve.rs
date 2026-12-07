@@ -407,6 +407,10 @@ pub(crate) fn finish_resolved_tables(
         headers_rewalked,
         first_signature_contract,
     );
-    crate::names::recursive_tail_calls::normalize(&mut lowerer.symbol_resolved_trees, machines);
+    crate::names::recursive_tail_calls::normalize(
+        &mut lowerer.symbol_resolved_trees,
+        machines,
+        lowerer.declaration_scopes.as_deref(),
+    );
     Ok(())
 }

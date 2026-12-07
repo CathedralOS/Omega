@@ -36,7 +36,7 @@ fn assign_program_symbols(
     storage: crate::lowering::lowerer::StorageWatermarks,
     runtime_callable_scopes: &mut runtime_callable_scopes::RuntimeCallableScopes,
     runtime_callable_contracts: &[crate::source_resolved::callable_values::RuntimeCallableContractHandle],
-) -> Vec<Diagnostic> {
+) -> (Option<scopes::DeclarationScopeIndex>, Vec<Diagnostic>) {
     let mut diagnostics = assign_top_level_symbols(program, symbols);
     // Parameter symbols exist after declaration assignment. A witness is a child of its
     // exact binding, and becomes visible only to that binding's lexical successors.
@@ -56,7 +56,7 @@ fn assign_program_symbols(
             storage.package_openings,
         ) {
             diagnostics.push(error);
-            return diagnostics;
+            return (None, diagnostics);
         }
         Some(program.symbols.clone())
     } else {
@@ -65,7 +65,7 @@ fn assign_program_symbols(
     let symbols = symbols_with_openings.as_ref().unwrap_or(symbols);
     if let Err(error) = runtime_callable_scopes.bind_program(program) {
         diagnostics.push(error);
-        return diagnostics;
+        return (None, diagnostics);
     }
     assign_generic_application_origin_symbols(program, symbols, generic_origin_frontier);
     let mut callable_openings = runtime_callable_types::CallableOpenings::default();
@@ -78,7 +78,7 @@ fn assign_program_symbols(
         Ok(scopes) => scopes,
         Err(errors) => {
             diagnostics.extend(errors);
-            return diagnostics;
+            return (None, diagnostics);
         }
     };
     if let Err(errors) = callable_openings.include_machine_bindings(
@@ -88,7 +88,7 @@ fn assign_program_symbols(
         Some(&declaration_scopes.declaration_type_scopes),
     ) {
         diagnostics.extend(errors);
-        return diagnostics;
+        return (None, diagnostics);
     }
     if let Err(errors) = runtime_callable_types::assign_signatures(
         program,
@@ -98,11 +98,15 @@ fn assign_program_symbols(
         Some(&declaration_scopes.declaration_type_scopes),
     ) {
         diagnostics.extend(errors);
-        return diagnostics;
+        return (None, diagnostics);
     }
-    type_references::assign_declaration_type_value_expression_symbols(program, symbols);
+    type_references::assign_declaration_type_value_expression_symbols(
+        program,
+        symbols,
+        &declaration_scopes,
+    );
     mathematical::assign_mathematical_expression_symbols(program, symbols);
-    measures::assign_measure_expression_symbols(program, symbols);
+    measures::assign_measure_expression_symbols(program, symbols, &declaration_scopes);
     if let Err(errors) = assign_contract_reference_symbols(
         program,
         symbols,
@@ -119,7 +123,7 @@ fn assign_program_symbols(
     {
         diagnostics.extend(errors);
     }
-    diagnostics
+    (Some(declaration_scopes), diagnostics)
 }
 
 fn assign_symbols(
@@ -135,7 +139,7 @@ fn assign_symbols(
     )],
     runtime_callable_scopes: &mut runtime_callable_scopes::RuntimeCallableScopes,
     integers: &SpelledIntegers,
-) -> Result<(), Vec<Diagnostic>> {
+) -> Result<Option<scopes::DeclarationScopeIndex>, Vec<Diagnostic>> {
     let mut evidence = Vec::new();
     let mut symbols = build_symbol_table(
         &mut evidence,
@@ -155,7 +159,7 @@ fn assign_symbols(
     let runtime_callable_contracts = symbol_table::append_runtime_callable_symbols(program, 0);
     crate::lowering::operand_owners::bind_program(program, operand_bindings)?;
     let symbols = program.symbols.clone();
-    let diagnostics = assign_program_symbols(
+    let (declaration_scopes, diagnostics) = assign_program_symbols(
         program,
         &symbols,
         generic_origin_frontier,
@@ -164,7 +168,7 @@ fn assign_symbols(
         &runtime_callable_contracts,
     );
     if diagnostics.is_empty() {
-        Ok(())
+        Ok(declaration_scopes)
     } else {
         Err(diagnostics)
     }
@@ -186,7 +190,7 @@ fn assign_symbols_against_resolved_base(
     )],
     runtime_callable_scopes: &mut runtime_callable_scopes::RuntimeCallableScopes,
     integers: &SpelledIntegers,
-) -> Result<(), Vec<Diagnostic>> {
+) -> Result<Option<scopes::DeclarationScopeIndex>, Vec<Diagnostic>> {
     let mut evidence = Vec::new();
     symbol_table::extend_symbol_table(
         &mut evidence,
@@ -214,7 +218,7 @@ fn assign_symbols_against_resolved_base(
         symbol_table::append_runtime_callable_symbols(program, storage.runtime_callable_contracts);
     crate::lowering::operand_owners::bind_program(program, operand_bindings)?;
     let symbols = program.symbols.clone();
-    let diagnostics = assign_program_symbols(
+    let (declaration_scopes, diagnostics) = assign_program_symbols(
         program,
         &symbols,
         generic_origin_frontier,
@@ -223,7 +227,7 @@ fn assign_symbols_against_resolved_base(
         &runtime_callable_contracts,
     );
     if diagnostics.is_empty() {
-        Ok(())
+        Ok(declaration_scopes)
     } else {
         Err(diagnostics)
     }
@@ -237,17 +241,42 @@ fn assign_symbols_against_resolved_base(
 pub(crate) fn assign_constant_expression_symbols(
     program: &mut SymbolResolvedTrees,
     initializers: impl IntoIterator<Item = crate::source_resolved::expression::ExpressionHandle>,
+    declaration_scopes: Option<&scopes::DeclarationScopeIndex>,
 ) {
     let initializers = initializers.into_iter().collect::<Vec<_>>();
     if initializers.is_empty() {
         return;
     }
-    let attached_machines = scopes::attached_machines(program);
-    let binder_roles = scopes::BinderRoles::of(program, &program.symbols);
+    let owned_attached;
+    let owned_roles;
+    let (attached_machines, binder_roles) = match declaration_scopes {
+        Some(scopes) => (&scopes.attached_machines, &scopes.binder_roles),
+        None => {
+            owned_attached = scopes::attached_machines(program);
+            owned_roles = scopes::BinderRoles::of(program, &program.symbols);
+            (&owned_attached, &owned_roles)
+        }
+    };
+    let owner_by_initializer = (initializers.len() > 1).then(|| {
+        let mut by_expr = arena::HandleKeyMap::default();
+        for declaration in program.roots.const_declarations.iter() {
+            if declaration.initializer.is_valid() {
+                by_expr
+                    .entry(declaration.initializer)
+                    .or_insert(declaration.symbol);
+            }
+            if declaration.authored_initializer.is_valid() {
+                by_expr
+                    .entry(declaration.authored_initializer)
+                    .or_insert(declaration.symbol);
+            }
+        }
+        by_expr
+    });
     let declarations = &mut program.tables.declarations;
     let mut scope = scopes::MachineScope {
-        attached_machines: &attached_machines,
-        binder_roles: &binder_roles,
+        attached_machines,
+        binder_roles,
         symbol: symbols::SymbolHandle::invalid(),
         lexical_requirements: scopes::LexicalRequirements::none(),
         type_parameters: &[],
@@ -267,17 +296,23 @@ pub(crate) fn assign_constant_expression_symbols(
         type_constraints: &program.tables.types.constraints,
     };
     for initializer in initializers {
-        scope.symbol = program
-            .roots
-            .const_declarations
-            .iter()
-            .find(|declaration| {
-                declaration.initializer == initializer
-                    || declaration.authored_initializer == initializer
-            })
-            .map_or_else(symbols::SymbolHandle::invalid, |declaration| {
-                declaration.symbol
-            });
+        scope.symbol = match &owner_by_initializer {
+            Some(by_expr) => by_expr
+                .get(&initializer)
+                .copied()
+                .unwrap_or_else(symbols::SymbolHandle::invalid),
+            None => program
+                .roots
+                .const_declarations
+                .iter()
+                .find(|declaration| {
+                    declaration.initializer == initializer
+                        || declaration.authored_initializer == initializer
+                })
+                .map_or_else(symbols::SymbolHandle::invalid, |declaration| {
+                    declaration.symbol
+                }),
+        };
         expressions::assign_expression_table_symbols(
             &program.symbols,
             &scope,
@@ -313,7 +348,7 @@ pub(crate) fn assign_declarations(
     let operand_bindings = crate::lowering::operand_owners::bindings(lowerer)?;
     let seeded_roots = lowerer.seed.map(|seed| (seed.roots, seed.storage));
     let first_machine = seeded_roots.map_or(0, |(roots, _)| roots.machines);
-    match seeded_roots {
+    let declaration_scopes = match seeded_roots {
         None => assign_symbols(
             &mut lowerer.symbol_resolved_trees,
             lowerer.sources.take(),
@@ -346,9 +381,9 @@ pub(crate) fn assign_declarations(
                 &operand_bindings,
                 &mut lowerer.runtime_callable_scopes,
                 &integers,
-            )?;
+            )?
         }
-    }
+    };
     lowerer.bound_generic_application_origins = lowerer
         .symbol_resolved_trees
         .tables
@@ -375,8 +410,11 @@ pub(crate) fn assign_declarations(
     let header_overlaps = repeated_locals::check_bindings_for_machines(
         &lowerer.symbol_resolved_trees,
         &new_machines,
-        None,
+        declaration_scopes
+            .as_ref()
+            .map(|scopes| &scopes.declaration_type_scopes),
     )?;
+    lowerer.declaration_scopes = declaration_scopes.map(Arc::new);
     lowerer
         .symbol_resolved_trees
         .generic_binding_overlaps

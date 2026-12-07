@@ -160,7 +160,11 @@ pub(super) fn complete_initializer_receipt_dependencies(
     if roots.is_empty() {
         return Ok(());
     }
-    assign_constant_expression_symbols(&mut lowerer.symbol_resolved_trees, roots.iter().copied());
+    assign_constant_expression_symbols(
+        &mut lowerer.symbol_resolved_trees,
+        roots.iter().copied(),
+        lowerer.declaration_scopes.as_deref(),
+    );
     loop {
         let demand =
             collect_machine_body_demand(&lowerer.symbol_resolved_trees, &[], &roots, None)
