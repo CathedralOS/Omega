@@ -1082,6 +1082,7 @@ fn expression_homes<'b>(
         ExpressionKind::OwnedTemporary { value: operand, .. }
         | ExpressionKind::Not(operand)
         | ExpressionKind::BitwiseNot(operand)
+        | ExpressionKind::IntegerBitOp { operand, .. }
         | ExpressionKind::Cast(operand)
         | ExpressionKind::Requalify(operand)
         | ExpressionKind::Establish { operand, .. }

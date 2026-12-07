@@ -61,6 +61,12 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | BitwiseAndI64
         | BitwiseOrI64
         | BitwiseNotI64
+        | TrailingZerosU64
+        | TrailingZerosU32
+        | LeadingZerosU64
+        | LeadingZerosU32
+        | SwapBytesU64
+        | SwapBytesU32
         | BitwiseXorI64
         | ZeroExtendU8
         | ZeroExtendU16

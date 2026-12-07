@@ -230,6 +230,7 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
         ExpressionKind::OwnedTemporary { value: operand, .. }
         | ExpressionKind::Not(operand)
         | ExpressionKind::BitwiseNot(operand)
+        | ExpressionKind::IntegerBitOp { operand, .. }
         | ExpressionKind::NativeBorrow { operand, .. }
         | ExpressionKind::EstablishActivationClaim {
             committed: operand, ..

@@ -162,6 +162,7 @@ pub(crate) fn operation_place_accesses(operation: &O) -> Vec<PlaceId> {
         | O::IntegerLessOrEqual { .. }
         | O::BorrowAt { .. }
         | O::IntegerBitwiseNot { .. }
+        | O::IntegerBitOp { .. }
         | O::IntegerWiden { .. }
         | O::IntegerExactCast { .. }
         | O::ScalarRepresentationView { .. }

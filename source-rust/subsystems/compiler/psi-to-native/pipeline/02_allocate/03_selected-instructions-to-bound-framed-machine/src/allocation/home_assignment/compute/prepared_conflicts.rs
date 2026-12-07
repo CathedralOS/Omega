@@ -27,7 +27,7 @@ pub(crate) struct PreparedConflicts {
     offsets: Vec<u32>,
     entries: Vec<PreparedNeighbor>,
     affinity_offsets: Vec<u32>,
-    affinity_entries: Vec<u32>,
+    affinity_entries: Vec<PreparedNeighbor>,
     view_count: usize,
     physical_counts: Vec<u16>,
     max_any_physical_conflicts: usize,
@@ -197,6 +197,12 @@ impl PreparedConflicts {
         let mut neighbors_strictly_sorted = ranges.early_clobbers.is_empty()
             && domains.iter().all(|d| d.extra_members.is_empty())
             && domains.windows(2).all(|w| w[0].leader() < w[1].leader());
+        let mut row_unsorted = if neighbors_strictly_sorted {
+            Vec::new()
+        } else {
+            vec![false; domain_count]
+        };
+        let mut any_row_unsorted = false;
         let mut prev_pair = (VirtualRegisterId(0), VirtualRegisterId(0));
         let mut first_pair = true;
         for interference in &ranges.interference {
@@ -205,6 +211,10 @@ impl PreparedConflicts {
                     || (!first_pair && (interference.lower, interference.higher) <= prev_pair)
                 {
                     neighbors_strictly_sorted = false;
+                    // Earlier rows were written while `neighbors_strictly_sorted` held,
+                    // so every prior row is already strictly ascending; only subsequent
+                    // out-of-order writes need per-row tracking.
+                    row_unsorted.resize(domain_count, false);
                 }
                 prev_pair = (interference.lower, interference.higher);
                 first_pair = false;
@@ -222,12 +232,26 @@ impl PreparedConflicts {
                 left_defines: false,
                 right_defines: false,
             };
-            let lc = &mut cursors[left];
-            entries[*lc as usize] = PreparedNeighbor::new(right as u32, pair);
-            *lc += 1;
-            let rc = &mut cursors[right];
-            entries[*rc as usize] = PreparedNeighbor::new(left as u32, pair);
-            *rc += 1;
+            let l_pos = cursors[left] as usize;
+            if !neighbors_strictly_sorted
+                && l_pos > offsets[left] as usize
+                && entries[l_pos - 1].neighbor() >= right as u32
+            {
+                row_unsorted[left] = true;
+                any_row_unsorted = true;
+            }
+            entries[l_pos] = PreparedNeighbor::new(right as u32, pair);
+            cursors[left] = (l_pos + 1) as u32;
+            let r_pos = cursors[right] as usize;
+            if !neighbors_strictly_sorted
+                && r_pos > offsets[right] as usize
+                && entries[r_pos - 1].neighbor() >= left as u32
+            {
+                row_unsorted[right] = true;
+                any_row_unsorted = true;
+            }
+            entries[r_pos] = PreparedNeighbor::new(left as u32, pair);
+            cursors[right] = (r_pos + 1) as u32;
         }
         for early_clobber in &ranges.early_clobbers {
             let Some(definition) = lookup(early_clobber.def_virtual_register) else {
@@ -240,8 +264,14 @@ impl PreparedConflicts {
                 if definition == used_domain {
                     continue;
                 }
-                let dc = &mut cursors[definition];
-                entries[*dc as usize] = PreparedNeighbor::new(
+                let d_pos = cursors[definition] as usize;
+                if d_pos > offsets[definition] as usize
+                    && entries[d_pos - 1].neighbor() >= used_domain as u32
+                {
+                    row_unsorted[definition] = true;
+                    any_row_unsorted = true;
+                }
+                entries[d_pos] = PreparedNeighbor::new(
                     used_domain as u32,
                     DomainPair {
                         interferes: false,
@@ -249,9 +279,15 @@ impl PreparedConflicts {
                         right_defines: false,
                     },
                 );
-                *dc += 1;
-                let uc = &mut cursors[used_domain];
-                entries[*uc as usize] = PreparedNeighbor::new(
+                cursors[definition] = (d_pos + 1) as u32;
+                let u_pos = cursors[used_domain] as usize;
+                if u_pos > offsets[used_domain] as usize
+                    && entries[u_pos - 1].neighbor() >= definition as u32
+                {
+                    row_unsorted[used_domain] = true;
+                    any_row_unsorted = true;
+                }
+                entries[u_pos] = PreparedNeighbor::new(
                     definition as u32,
                     DomainPair {
                         interferes: false,
@@ -259,10 +295,10 @@ impl PreparedConflicts {
                         right_defines: true,
                     },
                 );
-                *uc += 1;
+                cursors[used_domain] = (u_pos + 1) as u32;
             }
         }
-        if !neighbors_strictly_sorted {
+        if any_row_unsorted {
             let mut write_pos = 0usize;
             let mut relations = None;
             for domain in 0..domain_count {
@@ -273,21 +309,14 @@ impl PreparedConflicts {
                 if len == 0 {
                     continue;
                 }
-                if len == 1 {
-                    if write_pos != start {
-                        entries[write_pos] = entries[start];
-                    }
-                    write_pos += 1;
-                    continue;
-                }
-                let row = &mut entries[start..end];
-                if row.windows(2).all(|w| w[0].neighbor() < w[1].neighbor()) {
+                if !row_unsorted[domain] {
                     if write_pos != start {
                         entries.copy_within(start..end, write_pos);
                     }
                     write_pos += len;
                     continue;
                 }
+                let row = &mut entries[start..end];
                 let new_len = if len <= 32 {
                     row.sort_unstable();
                     let mut kept = 0usize;
@@ -558,20 +587,45 @@ impl PreparedConflicts {
         let mut affinity_offsets = Vec::new();
         let mut affinity_entries = Vec::new();
         if !affinities.is_empty() {
-            affinity_offsets.reserve(domain_count + 1);
-            affinity_offsets.push(0);
-            for domain in 0..domain_count {
-                let start = offsets[domain] as usize;
-                let end = offsets[domain + 1] as usize;
-                for (position, entry) in entries[start..end].iter().enumerate() {
-                    if !affinities
-                        .get_domain_affinities(entry.neighbor() as usize)
-                        .is_empty()
-                    {
-                        affinity_entries.push((start + position) as u32);
+            // The conflict graph is symmetric (`REV_MASK` commutes with OR), so
+            // scanning only the rows of domains that actually carry affinities
+            // finds every `(u, v)` where `v` has affinities in ascending `v`
+            // order without scanning unrelated conflict rows.
+            let mut aff_counts = vec![0u32; domain_count];
+            let mut active_affinity_domains = Vec::new();
+            for v in 0..domain_count {
+                if affinities.get_domain_affinities(v).is_empty() {
+                    continue;
+                }
+                active_affinity_domains.push(v);
+                let start = offsets[v] as usize;
+                let end = offsets[v + 1] as usize;
+                for entry in &entries[start..end] {
+                    aff_counts[entry.neighbor() as usize] += 1;
+                }
+            }
+            affinity_offsets = vec![0u32; domain_count + 1];
+            for i in 0..domain_count {
+                affinity_offsets[i + 1] = affinity_offsets[i] + aff_counts[i];
+            }
+            let total_aff = affinity_offsets[domain_count] as usize;
+            if total_aff > 0 {
+                let mut aff_cursors = affinity_offsets.clone();
+                affinity_entries = vec![PreparedNeighbor::default(); total_aff];
+                for v in active_affinity_domains {
+                    let start = offsets[v] as usize;
+                    let end = offsets[v + 1] as usize;
+                    let v_shifted = (v as u32) << 3;
+                    for entry in &entries[start..end] {
+                        let u = entry.neighbor() as usize;
+                        let pos = aff_cursors[u] as usize;
+                        affinity_entries[pos] =
+                            PreparedNeighbor(v_shifted | u32::from(entry.rev_relations_mask()));
+                        aff_cursors[u] = (pos + 1) as u32;
                     }
                 }
-                affinity_offsets.push(affinity_entries.len() as u32);
+            } else {
+                affinity_offsets.clear();
             }
         }
         Ok(Self {
@@ -616,10 +670,9 @@ impl PreparedConflicts {
     ) -> impl Iterator<Item = (usize, DomainPair)> + '_ {
         let start = self.affinity_offsets.get(domain).copied().unwrap_or(0) as usize;
         let end = self.affinity_offsets.get(domain + 1).copied().unwrap_or(0) as usize;
-        self.affinity_entries[start..end].iter().map(|&position| {
-            let entry = self.entries[position as usize];
-            (entry.neighbor() as usize, entry.pair())
-        })
+        self.affinity_entries[start..end]
+            .iter()
+            .map(|&entry| (entry.neighbor() as usize, entry.pair()))
     }
 
     #[inline]
@@ -738,5 +791,138 @@ mod tests {
                 .collect();
             assert_eq!(actual, expected);
         }
+    }
+
+    #[test]
+    fn mixed_sorted_rows_and_affinity_neighbors_preserve_exact_directed_pairs() {
+        use super::super::domain::AllocationDomain;
+        use super::super::prepared_affinities::PreparedAffinities;
+        use super::PreparedConflicts;
+        use register_environment::baseline_target_register_environment;
+        use register_homes::VirtualRegisterAllocationLegality;
+        use selected_instructions::{
+            CopyAffinity, EarlyClobberConstraint, EarlyClobberUse, FunctionLiveRanges,
+            LiveRangePoint, LivenessPosition, SelectedBlockId, SelectedInstructionId,
+            VirtualInterference, VirtualRegisterId,
+        };
+        use semantic_vocabulary::MachineId;
+        use target::NativeTarget;
+
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let view = &env.physical().model().views[0];
+        let leg: Vec<_> = (0..4)
+            .map(|id| VirtualRegisterAllocationLegality {
+                virtual_register: VirtualRegisterId(id),
+                class: view.class,
+                spans: Vec::new(),
+                early_clobber_points: Vec::new(),
+                entry_transitions: Vec::new(),
+            })
+            .collect();
+        // Domain 0 merges v0 and v3 (creating a duplicate/out-of-order edge),
+        // while domains 1 and 2 are singletons.
+        let domains = vec![
+            AllocationDomain {
+                leader_member: &leg[0],
+                extra_members: vec![&leg[3]],
+                first_point: LiveRangePoint(0),
+                candidates_mask: 1u128 << view.id.0,
+                candidates: Vec::new(),
+            },
+            AllocationDomain {
+                leader_member: &leg[1],
+                extra_members: Vec::new(),
+                first_point: LiveRangePoint(0),
+                candidates_mask: 1u128 << view.id.0,
+                candidates: Vec::new(),
+            },
+            AllocationDomain {
+                leader_member: &leg[2],
+                extra_members: Vec::new(),
+                first_point: LiveRangePoint(0),
+                candidates_mask: 1u128 << view.id.0,
+                candidates: Vec::new(),
+            },
+        ];
+        let domain_of = vec![0u32, 1, 2, 0];
+        let ranges = FunctionLiveRanges {
+            machine: MachineId::new(1).unwrap(),
+            block_domains: Vec::new(),
+            virtual_registers: Vec::new(),
+            architectural_units: Vec::new(),
+            interference: vec![
+                VirtualInterference {
+                    lower: VirtualRegisterId(0),
+                    higher: VirtualRegisterId(2),
+                },
+                VirtualInterference {
+                    lower: VirtualRegisterId(1),
+                    higher: VirtualRegisterId(3),
+                },
+                VirtualInterference {
+                    lower: VirtualRegisterId(2),
+                    higher: VirtualRegisterId(3),
+                },
+            ]
+            .into(),
+            tied_pairs: Vec::new(),
+            edge_transfers: Vec::new(),
+            copy_affinities: vec![CopyAffinity {
+                block: SelectedBlockId(0),
+                instruction: SelectedInstructionId(0),
+                source: VirtualRegisterId(1),
+                destination: VirtualRegisterId(2),
+            }],
+            early_clobbers: vec![EarlyClobberConstraint {
+                block: SelectedBlockId(0),
+                position: LivenessPosition(1),
+                instruction: SelectedInstructionId(1),
+                early_point: LiveRangePoint(1),
+                def_operand: 0,
+                def_virtual_register: VirtualRegisterId(0),
+                def_class: view.class,
+                def_point: LiveRangePoint(2),
+                uses: vec![EarlyClobberUse {
+                    operand: 1,
+                    virtual_register: VirtualRegisterId(1),
+                    class: view.class,
+                }],
+            }],
+        };
+        let affinities =
+            PreparedAffinities::new(domains.len(), &domain_of, &ranges.copy_affinities);
+        let conflicts = PreparedConflicts::new(
+            0,
+            &domains,
+            &domain_of,
+            &ranges,
+            env.physical(),
+            &affinities,
+        )
+        .unwrap();
+
+        // Domain 0 defines against domain 1 (early clobber) and interferes with both 1 and 2.
+        let d0: Vec<_> = conflicts
+            .get_constrained_neighbors_with_pair(0)
+            .map(|(n, p)| (n, p.interferes, p.left_defines, p.right_defines))
+            .collect();
+        assert_eq!(d0, vec![(1, true, true, false), (2, true, false, false)]);
+
+        // Domain 1 sees domain 0 as right_defines + interferes, and neither 0 nor 2 has an
+        // affinity edge back to domain 1 except domain 2 is not constrained with domain 1.
+        let d1: Vec<_> = conflicts
+            .get_constrained_neighbors_with_pair(1)
+            .map(|(n, p)| (n, p.interferes, p.left_defines, p.right_defines))
+            .collect();
+        assert_eq!(d1, vec![(0, true, false, true)]);
+
+        // Affinity neighbors of domain 0 must match domains 1 and 2 with exact directed flags.
+        let aff0: Vec<_> = conflicts
+            .get_affinity_neighbors_with_pair(0)
+            .map(|(n, p)| (n, p.interferes, p.left_defines, p.right_defines))
+            .collect();
+        assert_eq!(aff0, vec![(1, true, true, false), (2, true, false, false)]);
+        assert!(!conflicts.has_affinity_neighbor(1));
+        assert!(!conflicts.has_affinity_neighbor(2));
     }
 }

@@ -198,6 +198,12 @@ fn declaration(
         | Semantic::BitwiseAndI64
         | Semantic::BitwiseOrI64
         | Semantic::BitwiseNotI64
+        | Semantic::TrailingZerosU64
+        | Semantic::TrailingZerosU32
+        | Semantic::LeadingZerosU64
+        | Semantic::LeadingZerosU32
+        | Semantic::SwapBytesU64
+        | Semantic::SwapBytesU32
         | Semantic::BitwiseXorI64
         | Semantic::ByteViewAddress
         | Semantic::WrappingAddI64
@@ -458,7 +464,11 @@ fn encoded_effects(
             effects.implicit_unit_uses = units("condition_flags");
             effects
         }
-        Semantic::ExtendIntegerWord => clobber_flags(vec![0], vec![1]),
+        Semantic::ExtendIntegerWord
+        | Semantic::TrailingZerosU64
+        | Semantic::TrailingZerosU32
+        | Semantic::LeadingZerosU64
+        | Semantic::LeadingZerosU32 => clobber_flags(vec![0], vec![1]),
         Semantic::MaterializeI64 if variant == 1 => clobber_flags(vec![], vec![0]),
         Semantic::MaterializeI64 | Semantic::ImageAddress | Semantic::PackedMaterializeZero => {
             plain(vec![], vec![0])
@@ -485,6 +495,8 @@ fn encoded_effects(
         | Semantic::SignExtendI32
         | Semantic::ZeroExtendU32
         | Semantic::BitwiseNotI64
+        | Semantic::SwapBytesU64
+        | Semantic::SwapBytesU32
         | Semantic::ExactAddI64Immediate
         | Semantic::ExactSubtractI64Immediate
         | Semantic::ShiftLeftI64Immediate
@@ -879,7 +891,13 @@ fn size(semantic: Semantic) -> Size {
         Semantic::BitwiseAndI64
         | Semantic::BitwiseOrI64
         | Semantic::BitwiseNotI64
+        | Semantic::SwapBytesU64
         | Semantic::BitwiseXorI64 => crate::encoder_resolved(3, Some(6)),
+        Semantic::SwapBytesU32 => crate::encoder_resolved(2, Some(6)),
+        Semantic::TrailingZerosU64 => crate::encoder_resolved(11, Some(12)),
+        Semantic::TrailingZerosU32 => crate::encoder_resolved(10, Some(12)),
+        Semantic::LeadingZerosU64 => crate::encoder_resolved(14, Some(16)),
+        Semantic::LeadingZerosU32 => crate::encoder_resolved(13, Some(16)),
         Semantic::ByteViewAddress | Semantic::WrappingAddI64 | Semantic::ExactAddI64 => {
             crate::encoder_resolved(4, Some(5))
         }

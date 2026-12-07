@@ -535,6 +535,12 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         }
         SelectedInstructionKind::BitwiseOrI64 => MachineSemanticKind::BitwiseOrI64,
         SelectedInstructionKind::BitwiseNotI64 => MachineSemanticKind::BitwiseNotI64,
+        SelectedInstructionKind::TrailingZerosU64 => MachineSemanticKind::TrailingZerosU64,
+        SelectedInstructionKind::TrailingZerosU32 => MachineSemanticKind::TrailingZerosU32,
+        SelectedInstructionKind::LeadingZerosU64 => MachineSemanticKind::LeadingZerosU64,
+        SelectedInstructionKind::LeadingZerosU32 => MachineSemanticKind::LeadingZerosU32,
+        SelectedInstructionKind::SwapBytesU64 => MachineSemanticKind::SwapBytesU64,
+        SelectedInstructionKind::SwapBytesU32 => MachineSemanticKind::SwapBytesU32,
         SelectedInstructionKind::ConditionalBranchNonZero => {
             MachineSemanticKind::ConditionalBranchNonZero
         }

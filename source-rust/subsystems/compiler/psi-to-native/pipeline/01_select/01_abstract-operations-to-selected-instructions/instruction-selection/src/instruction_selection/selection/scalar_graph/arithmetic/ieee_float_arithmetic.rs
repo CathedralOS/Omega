@@ -290,6 +290,7 @@ pub(crate) fn is_float_vec_barrier(instruction: &LegalizedScalarInstruction) -> 
             | LegalizedScalarInstructionKind::BitwiseOr { .. }
             | LegalizedScalarInstructionKind::BitwiseXor { .. }
             | LegalizedScalarInstructionKind::BitwiseNot { .. }
+            | LegalizedScalarInstructionKind::BitOp { .. }
     )
 }
 

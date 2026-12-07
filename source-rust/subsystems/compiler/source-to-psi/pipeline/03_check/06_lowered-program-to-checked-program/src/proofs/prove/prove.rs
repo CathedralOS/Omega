@@ -606,14 +606,15 @@ pub(crate) struct Prover<'a> {
     arrival_equations: Vec<usize>,
     arrival_definitions: ValueRows<Option<usize>>,
     transport: crate::known::TransportInputs,
-    /// `[upper, lower]` in the exact declared value namespace. A contract
-    /// witness may begin at any real formal ID, not only at value one.
-    bounds: ValueRows<[Slot; 2]>,
+    /// `[upper, lower]` in the exact declared value namespace, allocated on
+    /// first bound write so goals proved from exact facts or closed arithmetic
+    /// do not allocate dense value tables.
+    bounds: Option<ValueRows<[Slot; 2]>>,
     /// Memoized bounds for non-zero `assumptions.scoped_depth`, keyed by
     /// `(value, direction, scoped_depth)` so in-place branch/implication
     /// refutation stays memoized without mixing assumption indices with
     /// `scoped_depth == 0`.
-    scoped_bounds: std::collections::HashMap<(ValueId, usize, usize), Slot>,
+    scoped_bounds: std::collections::HashMap<(ValueId, usize, usize), Slot, CandidateHash>,
     /// Each branch indexes its own facts, including the assumption added on entry.
     bound_facts: BoundFacts,
     /// All order facts stay fixed within one branch. Repeated failed goals
@@ -622,9 +623,11 @@ pub(crate) struct Prover<'a> {
     /// For each term asked about, the facts that bound it from above and
     /// from below (`mathematical_relation_image`), by `Direction::index`.
     facts_bounding: [std::collections::HashMap<IntegerMathTerm, Arc<[usize]>, CandidateHash>; 2],
-    /// Each fact as a mathematical relation, read the first time a bound
-    /// image asks for it.
-    fact_relations: Vec<std::cell::OnceCell<Option<arithmetic::mathematical_bounds::FactRelation>>>,
+    /// Each fact as a mathematical relation, allocated lazily the first time a
+    /// bound image asks for it.
+    fact_relations: std::cell::OnceCell<
+        Vec<std::cell::OnceCell<Option<arithmetic::mathematical_bounds::FactRelation>>>,
+    >,
     /// Pre-parsed difference-constraint graph built lazily on first order
     /// search so repeated queries never re-parse facts or fan out through zero.
     order_graph: std::cell::OnceCell<ordering::premise_order::OrderGraph>,
@@ -1247,12 +1250,6 @@ impl<'a> Prover<'a> {
                 );
         }
         let bound_facts = BoundFacts::new(&facts, &definitions);
-        let fact_relations = facts.iter().map(|_| std::cell::OnceCell::new()).collect();
-        let bounds = definitions.like([Slot::Unknown, Slot::Unknown]);
-        #[cfg(test)]
-        {
-            activity.value_rows = activity.value_rows.saturating_add(bounds.row_count());
-        }
         let mode = activity.mode();
         Self {
             mode,
@@ -1272,11 +1269,11 @@ impl<'a> Prover<'a> {
             arrival_equations,
             arrival_definitions,
             transport,
-            bounds,
-            scoped_bounds: std::collections::HashMap::new(),
+            bounds: None,
+            scoped_bounds: std::collections::HashMap::with_hasher(CandidateHash::default()),
             bound_facts,
             order_contradiction: std::cell::OnceCell::new(),
-            fact_relations,
+            fact_relations: std::cell::OnceCell::new(),
             facts_bounding: std::array::from_fn(|_| {
                 std::collections::HashMap::with_hasher(CandidateHash::default())
             }),

@@ -96,6 +96,7 @@ impl WorkSchedule {
             | OperationKind::MachineAddress { .. }
             | OperationKind::IeeeFloatConstant { .. }
             | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+            | OperationKind::IntegerBitOp { .. }
             | OperationKind::IeeeFloatCompare { .. }
             | OperationKind::ScalarRepresentationView { .. }
             | OperationKind::BooleanConstant { .. }

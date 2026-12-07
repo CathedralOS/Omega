@@ -472,6 +472,10 @@ pub enum ExpressionKind {
     },
     Not(Box<Expression>),
     BitwiseNot(Box<Expression>),
+    IntegerBitOp {
+        operation: semantic_vocabulary::ScalarBitOperation,
+        operand: Box<Expression>,
+    },
     /// `operand as T` between plain integer types: total widening, or exact
     /// narrowing with representability proved (`wiki/spec/language/domains.md`).
     Cast(Box<Expression>),

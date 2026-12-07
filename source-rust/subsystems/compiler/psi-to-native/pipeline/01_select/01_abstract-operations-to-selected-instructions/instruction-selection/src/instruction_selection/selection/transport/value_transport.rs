@@ -39,6 +39,7 @@ pub(crate) fn is_elidable_pure_scalar(instruction: &LegalizedScalarInstruction) 
             | LegalizedScalarInstructionKind::BitwiseOr { .. }
             | LegalizedScalarInstructionKind::BitwiseXor { .. }
             | LegalizedScalarInstructionKind::BitwiseNot { .. }
+            | LegalizedScalarInstructionKind::BitOp { .. }
             | LegalizedScalarInstructionKind::WrappingAdd { .. }
             | LegalizedScalarInstructionKind::WrappingSubtract { .. }
             | LegalizedScalarInstructionKind::WrappingMultiply { .. }

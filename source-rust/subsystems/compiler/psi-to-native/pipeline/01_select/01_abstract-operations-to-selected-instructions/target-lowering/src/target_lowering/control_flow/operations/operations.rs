@@ -1238,6 +1238,7 @@ pub(crate) fn lower_operation(
         | AbstractOperation::IntegerBitwiseAnd { .. }
         | abstract_operations::bitwise_or_xor_pair_pattern!(..)
         | AbstractOperation::IntegerBitwiseNot { .. }
+        | AbstractOperation::IntegerBitOp { .. }
         | AbstractOperation::IntegerShift { .. }
         | AbstractOperation::IntegerExactCast { .. } => {
             observations::lower(operation, site, prepared)

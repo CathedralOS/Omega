@@ -200,6 +200,7 @@ fn drain_integer(expr: &mut TargetIntegerExpression, stack: &mut Vec<DropWork>) 
         TargetIntegerExpression::ByteSequenceRead { index, .. }
         | TargetIntegerExpression::ElementViewRead { index, .. }
         | TargetIntegerExpression::BitwiseNot { operand: index, .. }
+        | TargetIntegerExpression::BitOp { operand: index, .. }
         | TargetIntegerExpression::IntegerWiden { operand: index, .. }
         | TargetIntegerExpression::IntegerExactCast { operand: index, .. } => {
             push_integer(index, stack);
@@ -801,6 +802,23 @@ fn trees_equal(initial: EqWork<'_>) -> bool {
                         stack.push(EqWork::Integer(l_operand, r_operand));
                     }
                     (
+                        TargetIntegerExpression::BitOp {
+                            psi_operation: l_op,
+                            operation: l_kind,
+                            operand: l_operand,
+                        },
+                        TargetIntegerExpression::BitOp {
+                            psi_operation: r_op,
+                            operation: r_kind,
+                            operand: r_operand,
+                        },
+                    ) => {
+                        if l_op != r_op || l_kind != r_kind {
+                            return false;
+                        }
+                        stack.push(EqWork::Integer(l_operand, r_operand));
+                    }
+                    (
                         TargetIntegerExpression::IntegerWiden {
                             psi_operation: l_op,
                             source_type: l_st,
@@ -1025,6 +1043,10 @@ enum CloneFrame {
     },
     IntegerBitwiseNot {
         psi_operation: OperationId,
+    },
+    IntegerBitOp {
+        psi_operation: OperationId,
+        operation: semantic_vocabulary::ScalarBitOperation,
     },
     IntegerWiden {
         psi_operation: OperationId,
@@ -1439,6 +1461,17 @@ fn run_clone<'a>(mut work: Vec<CloneWork<'a>>, built: &mut CloneBuffers) {
                     }));
                     work.push(CloneWork::VisitInteger(operand));
                 }
+                TargetIntegerExpression::BitOp {
+                    psi_operation,
+                    operation,
+                    operand,
+                } => {
+                    work.push(CloneWork::Build(CloneFrame::IntegerBitOp {
+                        psi_operation: *psi_operation,
+                        operation: *operation,
+                    }));
+                    work.push(CloneWork::VisitInteger(operand));
+                }
                 TargetIntegerExpression::IntegerWiden {
                     psi_operation,
                     source_type,
@@ -1707,6 +1740,17 @@ fn run_clone<'a>(mut work: Vec<CloneWork<'a>>, built: &mut CloneBuffers) {
                     let operand = Box::new(built.integers.pop().expect("cloned operand"));
                     built.integers.push(TargetIntegerExpression::BitwiseNot {
                         psi_operation,
+                        operand,
+                    });
+                }
+                CloneFrame::IntegerBitOp {
+                    psi_operation,
+                    operation,
+                } => {
+                    let operand = Box::new(built.integers.pop().expect("cloned operand"));
+                    built.integers.push(TargetIntegerExpression::BitOp {
+                        psi_operation,
+                        operation,
                         operand,
                     });
                 }

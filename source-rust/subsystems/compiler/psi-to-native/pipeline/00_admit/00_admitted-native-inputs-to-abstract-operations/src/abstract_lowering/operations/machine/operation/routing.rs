@@ -916,7 +916,9 @@ pub(super) fn lower(
         | terminal_psi::integer_less_or_equal_pair_pattern!(..) => {
             integer_constants_and_relations::lower(operation)
         }
-        OperationKind::IntegerBitwiseNot { .. } => integer_bitwise::lower(operation),
+        OperationKind::IntegerBitwiseNot { .. } | OperationKind::IntegerBitOp { .. } => {
+            integer_bitwise::lower(operation)
+        }
         OperationKind::IntegerWiden { .. }
         | OperationKind::IntegerExactCast { .. }
         | OperationKind::ScalarRepresentationView { .. } => {

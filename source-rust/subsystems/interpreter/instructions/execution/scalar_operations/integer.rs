@@ -197,6 +197,47 @@ impl TerminalExecution<'_> {
         self.store_scalar(operation, stored)
     }
 
+    pub(crate) fn execute_integer_bit_op(
+        &mut self,
+        operation: &terminal_psi::Operation,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        dispatched_operation!(operation => IntegerBitOp { operation: op, operand });
+        let scalar_type = integer_scalar_type(operation)?;
+        let (operand_type, operand) = self.integer_operand_big(operand)?;
+        if operand_type != scalar_type {
+            return Err(malformed());
+        }
+        let bits: u64 = operand.to_u64().ok_or(malformed())?;
+        if !scalar_type.is_computational()
+            || scalar_type.sign() != semantic_vocabulary::IntegerSign::Unsigned
+        {
+            return Err(malformed());
+        }
+        let result: u64 = match (scalar_type.bits(), op) {
+            (Some(64), semantic_vocabulary::ScalarBitOperation::TrailingZeros) => {
+                u64::from(bits.trailing_zeros())
+            }
+            (Some(32), semantic_vocabulary::ScalarBitOperation::TrailingZeros) => {
+                u64::from((bits as u32).trailing_zeros())
+            }
+            (Some(64), semantic_vocabulary::ScalarBitOperation::LeadingZeros) => {
+                u64::from(bits.leading_zeros())
+            }
+            (Some(32), semantic_vocabulary::ScalarBitOperation::LeadingZeros) => {
+                u64::from((bits as u32).leading_zeros())
+            }
+            (Some(64), semantic_vocabulary::ScalarBitOperation::SwapBytes) => bits.swap_bytes(),
+            (Some(32), semantic_vocabulary::ScalarBitOperation::SwapBytes) => {
+                u64::from((bits as u32).swap_bytes())
+            }
+            _ => return Err(malformed()),
+        };
+        let stored =
+            TerminalScalarValue::from_integer_big(scalar_type, bignum::BigInt::from(result))
+                .ok_or(malformed())?;
+        self.store_scalar(operation, stored)
+    }
+
     fn execute_integer_unary_cast(
         &mut self,
         operation: &terminal_psi::Operation,

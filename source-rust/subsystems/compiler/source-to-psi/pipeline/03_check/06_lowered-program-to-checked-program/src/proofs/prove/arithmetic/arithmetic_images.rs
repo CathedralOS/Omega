@@ -163,6 +163,16 @@ impl<'a> Prover<'a> {
         preferred: Option<&IntegerMathTerm>,
     ) -> Result<(Result<ProofNode, Unproven>, Option<ProofNode>), Unproven> {
         if let IntegerMathTerm::Embed(scalar) = term {
+            if matches!(
+                scalar.as_ref(),
+                ScalarTerm::Value { .. }
+                    | ScalarTerm::Integer { .. }
+                    | ScalarTerm::WideInteger { .. }
+                    | ScalarTerm::Boolean(_)
+                    | ScalarTerm::Application { .. }
+            ) {
+                return Err("embedded arithmetic does not expand");
+            }
             let lifted = lift_exact_integer_order(&Proposition::LessOrEqual(
                 scalar.as_ref().clone(),
                 scalar.as_ref().clone(),

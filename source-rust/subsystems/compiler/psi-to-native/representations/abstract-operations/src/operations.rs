@@ -641,6 +641,13 @@ define_abstract_operations! {
         scalar_type: IntegerType,
         operand: ValueId,
     },
+    IntegerBitOp {
+        psi_operation: OperationId,
+        result: ValueId,
+        scalar_type: IntegerType,
+        operation: semantic_vocabulary::ScalarBitOperation,
+        operand: ValueId,
+    },
     IntegerWiden {
         psi_operation: OperationId,
         result: ValueId,
@@ -1389,6 +1396,7 @@ impl AbstractOperation {
             | Self::IntegerLessThan { psi_operation, .. }
             | Self::IntegerLessOrEqual { psi_operation, .. }
             | Self::IntegerBitwiseNot { psi_operation, .. }
+            | Self::IntegerBitOp { psi_operation, .. }
             | Self::IntegerWiden { psi_operation, .. }
             | Self::IntegerExactCast { psi_operation, .. }
             | Self::ScalarRepresentationView { psi_operation, .. }

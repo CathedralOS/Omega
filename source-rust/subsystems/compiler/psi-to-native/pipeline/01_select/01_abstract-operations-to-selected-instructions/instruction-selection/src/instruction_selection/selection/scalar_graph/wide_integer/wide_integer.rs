@@ -707,6 +707,9 @@ pub(crate) fn try_emit(
                 builder,
             )?;
         }
+        LegalizedScalarInstructionKind::BitOp { .. } => {
+            return Err(SelectedInstructionError::custody());
+        }
         LegalizedScalarInstructionKind::BitwiseNot { operand } => {
             arithmetic::emit_bitwise_not(operation, *operand, result, integer, builder)?;
         }

@@ -1261,6 +1261,7 @@ fn audit_instruction_places(
         | Kind::BitwiseOr { .. }
         | Kind::BitwiseXor { .. }
         | Kind::BitwiseNot { .. }
+        | Kind::BitOp { .. }
         | Kind::Compare { .. } => {}
     }
 }
@@ -2559,6 +2560,7 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
             Kind::BooleanNot { operand }
             | Kind::IntegerWiden { operand, .. }
             | Kind::BitwiseNot { operand }
+            | Kind::BitOp { operand, .. }
             | Kind::IntegerExactCast { operand, .. }
             | Kind::ScalarRepresentationView { operand, .. }
             | Kind::TrappingConvert { operand, .. } => remap_val(operand, map),
