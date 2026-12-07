@@ -283,7 +283,12 @@ pub(crate) fn select_function(
         edge_work: Vec::new(),
         definitions: Vec::new(),
         wide_definitions: Vec::new(),
-        transport: structural::Transport::default(),
+        transport: structural::Transport {
+            place_aliasing: structural::aggregates::place_aliasing::PlaceAliasingFacts::analyze(
+                source,
+            ),
+            ..structural::Transport::default()
+        },
     };
     let hardware_entry = input
         .plan()

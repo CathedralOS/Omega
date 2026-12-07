@@ -17,6 +17,18 @@ pub(crate) fn establish(
     let (established, shape) =
         crate::instruction_selection::selection::zeroed_structural_input::home(source, row)
             .ok_or(SelectedInstructionError::custody())?;
+    if builder
+        .transport
+        .place_aliasing
+        .is_deferred_establish(row.operation, established.place)
+    {
+        builder.pending_provenance.operations.push(row.operation);
+        builder
+            .pending_provenance
+            .work
+            .extend(row.work.iter().cloned());
+        return Ok(());
+    }
     let leaf_stores = (shape.byte_size <= super::super::zero_fill::INLINE_HOME_MAX_BYTES)
         .then(|| {
             crate::instruction_selection::selection::zeroed_structural_input::storage(

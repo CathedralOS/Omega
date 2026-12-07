@@ -49,12 +49,21 @@ pub(crate) fn build(
                     &returned.value,
                 )
                 .ok_or_else(|| SelectedInstructionError::custody())?;
-            (
-                slot.structural_place()
-                    .ok_or_else(|| SelectedInstructionError::custody())?,
-                placement,
-                Some(slot),
-            )
+            let place = slot
+                .structural_place()
+                .ok_or_else(|| SelectedInstructionError::custody())?;
+            let slot = (builder
+                .transport
+                .local_slots
+                .iter()
+                .any(|home| home.id == slot)
+                || !builder
+                    .transport
+                    .pointers
+                    .iter()
+                    .any(|(owner, _)| *owner == place))
+            .then_some(slot);
+            (place, placement, slot)
         };
     let empty_return =
         crate::instruction_selection::selection::scalar_call_abi::empty_aggregate_placement(

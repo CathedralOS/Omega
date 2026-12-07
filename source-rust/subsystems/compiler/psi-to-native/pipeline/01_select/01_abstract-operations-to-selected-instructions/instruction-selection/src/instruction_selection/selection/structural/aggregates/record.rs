@@ -28,6 +28,76 @@ pub(crate) fn establish(
     else {
         return Err(invalid());
     };
+    // A single-field zero-offset wrapper record whose field covers the entire
+    // record with compatible alignment reuses its immutable source pointer
+    // directly instead of allocating a new stack slot and copying the bytes.
+    if shape.byte_size > 0
+        && result.claims.is_empty()
+        && result.qualification_establishments.is_empty()
+        && matches!(
+            result.multiplicity,
+            terminal_psi::StructuralMultiplicity::Unrestricted
+                | terminal_psi::StructuralMultiplicity::Affine
+        )
+        && !super::place_aliasing::is_view_descriptor(source, result.structural_type)
+        && builder
+            .transport
+            .place_aliasing
+            .is_immutable_result(result.place)
+        && let [(offset, field_shape, _)] = fields.as_slice()
+        && *offset == 0
+        && field_shape.byte_size == shape.byte_size
+        && field_shape.alignment >= shape.alignment
+        && let [initializer] = initializers.as_slice()
+        && let terminal_psi::RecordFieldValue::Structural(arg) = &initializer.value
+        && arg.access == terminal_psi::StructuralAccess::Owned
+        && arg.path.is_empty()
+        && source.structural.is_some()
+        && builder
+            .transport
+            .place_aliasing
+            .is_immutable_source(arg.place)
+        && crate::instruction_selection::selection::reference_input::root_type(source, arg.place)
+            .is_some_and(|root| {
+                !super::place_aliasing::is_view_descriptor(source, root)
+                    && source.geometry().shape(root).ok().is_some_and(|src_shape| {
+                        src_shape.byte_size >= shape.byte_size
+                            && src_shape.alignment >= shape.alignment
+                    })
+                    && crate::instruction_selection::structural_inputs::structural_reference_input::reference_formation_geometry_at(
+                        root,
+                        crate::instruction_selection::selection::arrival_parameter_input::parameter(
+                            source, arg.place,
+                        ),
+                        &arg.path,
+                        source.geometry(),
+                    )
+                    .is_some_and(|geometry| {
+                        geometry.readable
+                            && geometry.byte_offset == 0
+                            && geometry.pointer_slots.is_empty()
+                            && geometry.elements.is_empty()
+                    })
+            })
+    {
+        let mut pointers = builder
+            .transport
+            .pointers
+            .iter()
+            .filter(|(place, _)| *place == arg.place);
+        if let Some((_, pointer)) = pointers.next()
+            && pointers.next().is_none()
+        {
+            let pointer = *pointer;
+            builder.pending_provenance.operations.push(row.operation);
+            builder
+                .pending_provenance
+                .work
+                .extend(row.work.iter().cloned());
+            builder.transport.pointers.push((result.place, pointer));
+            return Ok(());
+        }
+    }
     let covered = covered_field_ranges(
         source,
         builder,
