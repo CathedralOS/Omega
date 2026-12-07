@@ -3005,8 +3005,12 @@ fn a_boundary_conformer_is_not_a_named_direct_entry() {
         .program,
     );
     assert!(
-        matches!(verdicts.as_slice(), [Ok(RouteVerdict::FallBack(refusal))]
-        if refusal.detail.contains("boundary conformer is callable only through its provider slot")),
+        matches!(verdicts.as_slice(), [Ok(RouteVerdict::Rejected { violations, .. })]
+        if violations.iter().any(|violation| {
+            violation
+                .statement
+                .contains("boundary conformer is callable only through its provider slot")
+        })),
         "{verdicts:?}"
     );
 }
