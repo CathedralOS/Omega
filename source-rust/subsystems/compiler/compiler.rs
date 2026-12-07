@@ -26,6 +26,27 @@ pub use source_compiler::{
     DeclarationUsageAdvisories, PublishedPsi, StageSource, check_with_declaration_usage, inspect,
 };
 
+/// Source-checked package declarations and target publication, before semantic
+/// bindings and independent component descriptions enter native provider review.
+pub struct CheckedPackageSource {
+    declarations: source_compiler::CheckedPackageDeclarations,
+    publication: source_compiler::PublishedTargetProgram,
+}
+
+impl CheckedPackageSource {
+    pub fn declarations(&self) -> &source_compiler::CheckedPackageDeclarations {
+        &self.declarations
+    }
+}
+
+/// Provider selection and component assumptions derived for one checked source
+/// package under a specific set of accepted semantic bindings.
+pub struct ReviewedPackageProviders {
+    pub providers: SelectedProviderResult,
+    pub component: Option<package_compilation::IndependentComponentDescription>,
+    pub component_assumptions: Vec<review_evidence::record::PackagePolicyComponentAssumption>,
+}
+
 /// Declaration and deployment findings from the same checked Product.
 pub struct ReviewedPackage {
     pub declarations: source_compiler::CheckedPackageDeclarations,
@@ -34,14 +55,67 @@ pub struct ReviewedPackage {
     pub component_assumptions: Vec<review_evidence::record::PackagePolicyComponentAssumption>,
 }
 
+pub fn review_package_source(
+    source: StageSource<'_>,
+    target: target::TargetProfile,
+    inputs: &package_compilation::PackageCompilationInputs,
+    accounting: &mut source_compiler::compile_time_invocations::SourceCompletionAccounting,
+) -> Result<CheckedPackageSource, Vec<Diagnostic>> {
+    let (declarations, publication) =
+        source_to_psi::review_package(source, target.target_name(), accounting)?;
+    if publication.subject() != Some(inputs.root()) {
+        return Err(vec![
+            Diagnostic::error("package review and its deployment have different source subjects")
+                .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
+        ]);
+    }
+    Ok(CheckedPackageSource {
+        declarations,
+        publication,
+    })
+}
+
+pub fn review_package_providers(
+    checked: &CheckedPackageSource,
+    target: SourceNativeTarget<'_>,
+    inputs: &package_compilation::PackageCompilationInputs,
+) -> Result<ReviewedPackageProviders, Vec<Diagnostic>> {
+    review_publication_providers(checked.publication.clone(), target, inputs)
+}
+
+pub fn review_checked_package(
+    checked: CheckedPackageSource,
+    target: SourceNativeTarget<'_>,
+    inputs: &package_compilation::PackageCompilationInputs,
+) -> Result<ReviewedPackage, Vec<Diagnostic>> {
+    let CheckedPackageSource {
+        declarations,
+        publication,
+    } = checked;
+    let reviewed = review_publication_providers(publication, target, inputs)?;
+    Ok(ReviewedPackage {
+        declarations,
+        providers: reviewed.providers,
+        component: reviewed.component,
+        component_assumptions: reviewed.component_assumptions,
+    })
+}
+
 pub fn review_package(
     source: StageSource<'_>,
     target: SourceNativeTarget<'_>,
     inputs: &package_compilation::PackageCompilationInputs,
     accounting: &mut source_compiler::compile_time_invocations::SourceCompletionAccounting,
 ) -> Result<ReviewedPackage, Vec<Diagnostic>> {
-    let (declarations, publication) =
-        source_to_psi::review_package(source, target.profile.target_name(), accounting)?;
+    let checked = review_package_source(source, target.profile, inputs, accounting)?;
+    review_checked_package(checked, target, inputs)
+}
+
+fn review_publication_providers(
+    publication: source_compiler::PublishedTargetProgram,
+    target: SourceNativeTarget<'_>,
+    inputs: &package_compilation::PackageCompilationInputs,
+) -> Result<ReviewedPackageProviders, Vec<Diagnostic>> {
     if publication.subject() != Some(inputs.root()) {
         return Err(vec![
             Diagnostic::error("package review and its deployment have different source subjects")
@@ -98,9 +172,8 @@ pub fn review_package(
         imported,
         inputs.root(),
     )?;
-    Ok(ReviewedPackage {
+    Ok(ReviewedPackageProviders {
         component_assumptions,
-        declarations,
         providers,
         component: description.map(|bytes| {
             package_compilation::IndependentComponentDescription::new(

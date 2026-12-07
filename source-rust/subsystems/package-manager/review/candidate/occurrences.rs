@@ -39,6 +39,7 @@ pub(super) struct RetainedPackageReviews {
     pub(super) reviews: CompilerIssuedPackageReviewSet,
     pub(super) occurrences: Vec<RetainedOccurrenceCompile>,
     pub(super) carried: usize,
+    pub(super) reused_source: usize,
     accounting: SourceCompletionAccounting,
 }
 
@@ -55,7 +56,6 @@ pub(super) struct OccurrenceFacts {
     component_description: Option<IndependentComponentDescription>,
 }
 
-#[derive(Debug, Clone)]
 pub(super) struct RetainedOccurrenceCompile {
     pub(super) position: usize, // Position in the dependency-first occurrence order.
     pub(super) purpose: DependencyPurpose,
@@ -63,6 +63,7 @@ pub(super) struct RetainedOccurrenceCompile {
     pub(super) build_snapshot: BuildSnapshotRequest, // Source inventory and output roster captured by build evaluation.
     pub(super) policy_canonical_bytes: usize, // Canonical-policy bytes added to the running retained-policy total.
     pub(super) compilation: Arc<OccurrenceFacts>,
+    pub(super) retained_source: Option<project_build::RetainedPackageSourceReview>,
 }
 
 pub(super) struct PackageReviewPass<'pass> {
@@ -177,6 +178,7 @@ impl<'pass> PackageReviewPass<'pass> {
         source_bindings: &mut PackageSourceBindings,
         builds: &crate::project::PackageReviewBuilds,
         prior: Option<RetainedPackageReviews>,
+        retain_source_reviews: bool,
     ) -> Result<RetainedPackageReviews, CompileResolvedPackageReviewsError> {
         // Both passes walk the same roster. Each prior review and its occurrence
         // were appended together and can be consumed only once.
@@ -185,7 +187,7 @@ impl<'pass> PackageReviewPass<'pass> {
                 .into_iter()
                 .zip(pass.reviews.into_reviews())
         });
-        let mut round = self.begin_round(source_bindings);
+        let mut round = self.begin_round(source_bindings, retain_source_reviews);
         for occurrence in self.occurrences() {
             if let Err(error) = round.review_occurrence(occurrence, builds, previous.next()) {
                 return Err(error.with_source_completion_accounting(round.accounting));
@@ -200,6 +202,7 @@ impl<'pass> PackageReviewPass<'pass> {
     fn begin_round<'round>(
         &'round self,
         source_bindings: &'round mut PackageSourceBindings,
+        retain_source_reviews: bool,
     ) -> PackageReviewRound<'round> {
         PackageReviewRound {
             closure: self.closure,
@@ -211,6 +214,8 @@ impl<'pass> PackageReviewPass<'pass> {
             review_positions: vec![[None; 2]; self.closure.graph().packages().len()],
             occurrences: Vec::new(),
             carried_occurrences: 0,
+            reused_source_occurrences: 0,
+            retain_source_reviews,
             accounting: Default::default(),
             retained_policy_canonical_total: 0,
         }
@@ -228,6 +233,8 @@ struct PackageReviewRound<'pass> {
     review_positions: Vec<[Option<usize>; 2]>, // Index into `reviews` of each package position's review, by purpose slot.
     occurrences: Vec<RetainedOccurrenceCompile>,
     carried_occurrences: usize, // Occurrences carried forward instead of compiled.
+    reused_source_occurrences: usize, // Occurrences reusing discovery's checked source judgment.
+    retain_source_reviews: bool,
     accounting: SourceCompletionAccounting,
     retained_policy_canonical_total: usize,
 }
@@ -265,6 +272,7 @@ struct CompletedOccurrence {
     review: CompilerIssuedPackageReview,
     facts: Arc<OccurrenceFacts>,
     policy_bytes: usize,
+    retained_source: Option<project_build::RetainedPackageSourceReview>,
 }
 
 impl<'pass> PackageReviewRound<'pass> {
@@ -278,19 +286,41 @@ impl<'pass> PackageReviewRound<'pass> {
         let product = builds
             .product(&inputs)
             .map_err(|failure| occurrence.compilation_error(self.execution_profile, failure))?;
-        if let Some((previous, review)) = prior
-            && self.carry_prior_compile(
+        let mut reusable_source = None;
+        if let Some((mut previous, review)) = prior
+            && self.matches_prior_build(
                 &occurrence,
-                &inputs,
                 &build_snapshot,
                 &product,
-                previous,
-                review,
+                &previous,
+                &review,
             )?
         {
-            return Ok(());
+            if previous.inputs == inputs {
+                self.retain_occurrence(
+                    &occurrence,
+                    &inputs,
+                    &build_snapshot,
+                    CompletedOccurrence {
+                        review,
+                        facts: previous.compilation,
+                        policy_bytes: previous.policy_canonical_bytes,
+                        retained_source: None,
+                    },
+                )?;
+                self.carried_occurrences += 1;
+                return Ok(());
+            }
+            if previous.inputs.same_source_review_inputs(&inputs)
+                && let Some(retained) = previous.retained_source.take()
+            {
+                reusable_source = Some((
+                    retained,
+                    previous.inputs.same_provider_review_inputs(&inputs),
+                ));
+            }
         }
-        self.retain_product(occurrence, inputs, build_snapshot, product)
+        self.retain_product(occurrence, inputs, build_snapshot, product, reusable_source)
     }
 
     fn assemble_occurrence_inputs(
@@ -403,14 +433,13 @@ impl<'pass> PackageReviewRound<'pass> {
         Ok((inputs, build_snapshot))
     }
 
-    fn carry_prior_compile(
-        &mut self,
+    fn matches_prior_build(
+        &self,
         occurrence: &PackageReviewOccurrence<'_>,
-        unanswered_inputs: &PackageCompilationInputs,
         build_snapshot: &BuildSnapshotRequest,
         product: &project_build::PlannedProduct,
-        previous: RetainedOccurrenceCompile,
-        review: CompilerIssuedPackageReview,
+        previous: &RetainedOccurrenceCompile,
+        review: &CompilerIssuedPackageReview,
     ) -> Result<bool, CompileResolvedPackageReviewsError> {
         let PackageReviewOccurrence {
             position,
@@ -420,7 +449,6 @@ impl<'pass> PackageReviewRound<'pass> {
         } = *occurrence;
         if previous.position != position
             || previous.purpose != purpose
-            || previous.inputs != *unanswered_inputs
             || previous.build_snapshot != *build_snapshot
         {
             return Ok(false);
@@ -428,38 +456,23 @@ impl<'pass> PackageReviewRound<'pass> {
         let evaluated = product.evaluated();
         // Source and snapshot identity can match even if this Build's restricted
         // grants, observations, generated source or provider decisions changed.
-        if occurrence.resolution != review.resolution()
-            || product
+        Ok(occurrence.resolution == review.resolution()
+            && product
                 .reviewed_build_requests(checked_target)
                 .map_err(|diagnostics| {
                     occurrence.compilation_error(self.execution_profile, diagnostics.into())
                 })?
-                != review.restricted_build_requests()
-            || evaluated.configuration.evaluation_usage != review.build_evaluation_usage()
-            || evaluated.configuration.observation_summary.as_ref()
-                != review.build_observation_summary()
-            || product.reviewed_preparations().map_err(|diagnostics| {
+                == review.restricted_build_requests()
+            && evaluated.configuration.evaluation_usage == review.build_evaluation_usage()
+            && evaluated.configuration.observation_summary.as_ref()
+                == review.build_observation_summary()
+            && product.reviewed_preparations().map_err(|diagnostics| {
                 occurrence.compilation_error(self.execution_profile, diagnostics.into())
-            })? != review.preparations()
-            || &product
+            })? == review.preparations()
+            && &product
                 .build_handoff(checked_target)
                 .map_err(|failure| occurrence.compilation_error(self.execution_profile, failure))?
-                != review.build_handoff()
-        {
-            return Ok(false);
-        }
-        self.retain_occurrence(
-            occurrence,
-            unanswered_inputs,
-            build_snapshot,
-            CompletedOccurrence {
-                review,
-                facts: previous.compilation,
-                policy_bytes: previous.policy_canonical_bytes,
-            },
-        )?;
-        self.carried_occurrences += 1;
-        Ok(true)
+                == review.build_handoff())
     }
 
     fn retain_occurrence(
@@ -479,6 +492,7 @@ impl<'pass> PackageReviewRound<'pass> {
             review,
             facts: compile,
             policy_bytes: policy_canonical_bytes,
+            retained_source,
         } = completed;
         derive_source_consumption_commitment(&compile.consumed_units, unanswered_inputs)
             .and_then(|commitment| {
@@ -527,6 +541,7 @@ impl<'pass> PackageReviewRound<'pass> {
             build_snapshot: build_snapshot.clone(),
             policy_canonical_bytes,
             compilation: compile,
+            retained_source,
         });
         Ok(())
     }
@@ -586,6 +601,7 @@ impl<'pass> PackageReviewRound<'pass> {
             },
             occurrences: self.occurrences,
             carried: self.carried_occurrences,
+            reused_source: self.reused_source_occurrences,
             accounting: self.accounting,
         }
     }

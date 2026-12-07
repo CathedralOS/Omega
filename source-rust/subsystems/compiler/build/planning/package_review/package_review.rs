@@ -73,6 +73,15 @@ impl crate::PlannedProduct {
     }
 }
 
+/// Source-checked package judgment (and its provider review) retained across the
+/// discovery and bound passes of one candidate review so the bound pass re-runs
+/// only the stages whose inputs actually changed when semantic bindings arrive.
+pub struct RetainedPackageSourceReview {
+    source: compiler::CheckedPackageSource,
+    providers: compiler::ReviewedPackageProviders,
+    accounting: source_compiler::compile_time_invocations::SourceCompletionAccounting,
+}
+
 impl crate::ProductStage<'_> {
     pub fn review_policy(
         &self,
@@ -86,29 +95,156 @@ impl crate::ProductStage<'_> {
             })
     }
 
+    pub fn review_policy_retaining_source(
+        &self,
+        profile: TargetProfile,
+    ) -> Result<
+        (CheckedPackagePolicy, RetainedPackageSourceReview),
+        build_evaluation_result::CompileFailure,
+    > {
+        let mut accounting = Default::default();
+        self.collect_policy_retaining_source(profile, &mut accounting)
+            .map_err(|mut diagnostics| {
+                self.product.attribute_diagnostics(&mut diagnostics);
+                build_evaluation_result::CompileFailure::source_completion(diagnostics, accounting)
+            })
+    }
+
+    pub fn review_policy_from_source(
+        &self,
+        profile: TargetProfile,
+        retained: RetainedPackageSourceReview,
+        reuse_providers: bool,
+    ) -> Result<CheckedPackagePolicy, build_evaluation_result::CompileFailure> {
+        let RetainedPackageSourceReview {
+            source,
+            providers,
+            mut accounting,
+        } = retained;
+        let result = if reuse_providers {
+            self.collect_policy_from_retained_providers(profile, source, providers, &mut accounting)
+        } else {
+            drop(providers);
+            self.collect_policy_from_owned_source(profile, source, &mut accounting)
+        };
+        result.map_err(|mut diagnostics| {
+            self.product.attribute_diagnostics(&mut diagnostics);
+            build_evaluation_result::CompileFailure::source_completion(diagnostics, accounting)
+        })
+    }
+
     fn collect_policy(
         &self,
         profile: TargetProfile,
         accounting: &mut source_compiler::compile_time_invocations::SourceCompletionAccounting,
     ) -> Result<CheckedPackagePolicy, Vec<Diagnostic>> {
-        let product = self.product;
-        let inputs = product.package_inputs().ok_or_else(|| {
-            vec![
-                Diagnostic::error("package review requires the acquired package graph")
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
-            ]
-        })?;
+        let inputs = self.review_package_inputs()?;
+        let checked = compiler::review_package_source(self.source(), profile, inputs, accounting)?;
+        self.collect_policy_from_owned_source(profile, checked, accounting)
+    }
+
+    fn collect_policy_retaining_source(
+        &self,
+        profile: TargetProfile,
+        accounting: &mut source_compiler::compile_time_invocations::SourceCompletionAccounting,
+    ) -> Result<(CheckedPackagePolicy, RetainedPackageSourceReview), Vec<Diagnostic>> {
+        let inputs = self.review_package_inputs()?;
+        let checked = compiler::review_package_source(self.source(), profile, inputs, accounting)?;
+        let reviewed = compiler::review_package_providers(
+            &checked,
+            self.native_target(profile, Vec::new())?,
+            inputs,
+        )?;
+        let retained_accounting = accounting.clone();
+        let policy = self.project_checked_policy(
+            profile,
+            inputs,
+            checked.declarations(),
+            &reviewed.providers,
+            reviewed.component.clone(),
+            reviewed.component_assumptions.clone(),
+            accounting,
+        )?;
+        Ok((
+            policy,
+            RetainedPackageSourceReview {
+                source: checked,
+                providers: reviewed,
+                accounting: retained_accounting,
+            },
+        ))
+    }
+
+    fn collect_policy_from_retained_providers(
+        &self,
+        profile: TargetProfile,
+        checked: compiler::CheckedPackageSource,
+        reviewed: compiler::ReviewedPackageProviders,
+        accounting: &mut source_compiler::compile_time_invocations::SourceCompletionAccounting,
+    ) -> Result<CheckedPackagePolicy, Vec<Diagnostic>> {
+        let inputs = self.review_package_inputs()?;
+        self.project_checked_policy(
+            profile,
+            inputs,
+            checked.declarations(),
+            &reviewed.providers,
+            reviewed.component,
+            reviewed.component_assumptions,
+            accounting,
+        )
+    }
+
+    fn collect_policy_from_owned_source(
+        &self,
+        profile: TargetProfile,
+        checked: compiler::CheckedPackageSource,
+        accounting: &mut source_compiler::compile_time_invocations::SourceCompletionAccounting,
+    ) -> Result<CheckedPackagePolicy, Vec<Diagnostic>> {
+        let inputs = self.review_package_inputs()?;
         let compiler::ReviewedPackage {
             declarations,
             providers: selected,
             component,
             component_assumptions,
-        } = compiler::review_package(
-            self.source(),
+        } = compiler::review_checked_package(
+            checked,
             self.native_target(profile, Vec::new())?,
             inputs,
-            accounting,
         )?;
+        self.project_checked_policy(
+            profile,
+            inputs,
+            &declarations,
+            &selected,
+            component,
+            component_assumptions,
+            accounting,
+        )
+    }
+
+    fn review_package_inputs(
+        &self,
+    ) -> Result<&package_compilation::PackageCompilationInputs, Vec<Diagnostic>> {
+        self.product.package_inputs().ok_or_else(|| {
+            vec![
+                Diagnostic::error("package review requires the acquired package graph")
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
+            ]
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn project_checked_policy(
+        &self,
+        profile: TargetProfile,
+        inputs: &package_compilation::PackageCompilationInputs,
+        declarations: &source_compiler::CheckedPackageDeclarations,
+        selected: &compiler::SelectedProviderResult,
+        component: Option<IndependentComponentDescription>,
+        component_assumptions: Vec<review_evidence::record::PackagePolicyComponentAssumption>,
+        accounting: &mut source_compiler::compile_time_invocations::SourceCompletionAccounting,
+    ) -> Result<CheckedPackagePolicy, Vec<Diagnostic>> {
+        let product = self.product;
         let accepted = declarations.accepted()?;
         let source = product.source();
         let evaluation = product.evaluated();
@@ -119,8 +255,7 @@ impl crate::ProductStage<'_> {
             base_source_consumption_commitment: evaluation.base_source_consumption_commitment,
         }
         .seal(accepted.source(), Some(inputs))?;
-        let input =
-            input::PolicySource::checked(&declarations, &sources, product, inputs, profile)?;
+        let input = input::PolicySource::checked(declarations, &sources, product, inputs, profile)?;
         let package = inputs.root();
         let services = services::identities(
             input.typed(),
@@ -128,8 +263,8 @@ impl crate::ProductStage<'_> {
             input.sources().exact_toolchain_sources(),
             source_provenance::DependencyScope::Product,
         )?;
-        let unsafe_authority = input.unsafe_authority(inputs, &selected)?;
-        let native_execution = input.native_execution(inputs, &selected)?;
+        let unsafe_authority = input.unsafe_authority(inputs, selected)?;
+        let native_execution = input.native_execution(inputs, selected)?;
         let mut accounted_services = unsafe_authority.services;
         accounted_services.extend(native_execution.services);
         accounted_services.extend(entry_contract_services(
@@ -142,14 +277,14 @@ impl crate::ProductStage<'_> {
         let policy = policy::project(
             &services,
             &input,
-            &selected,
+            selected,
             profile,
             package,
             component_assumptions,
             &accounted_services,
         )?;
         let semantic_binding_candidates =
-            semantic_bindings::candidates(&services, &input, &selected, &policy, profile)?;
+            semantic_bindings::candidates(&services, &input, selected, &policy, profile)?;
         let selected_build_machine_identity = evaluation
             .configuration
             .selected_machine_identity(input.typed())?

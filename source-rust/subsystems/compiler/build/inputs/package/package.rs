@@ -364,6 +364,35 @@ impl PackageCompilationInputs {
         Arc::clone(&self.source)
     }
 
+    /// Whether two review occurrences share every input read by source checking
+    /// (`source_to_psi::review_package`), differing at most in accepted semantic
+    /// bindings or independent component descriptions applied after source checking.
+    pub fn same_source_review_inputs(&self, other: &Self) -> bool {
+        self.source == other.source
+            && self.target.purpose == other.target.purpose
+            && self.target.dependency_build_handoffs == other.target.dependency_build_handoffs
+    }
+
+    /// Whether two review occurrences also share every input read by native
+    /// provider review (`compiler::review_package_providers`): the source review
+    /// inputs, imported component descriptions, and terminal-authority
+    /// permissions carried on accepted semantic bindings.
+    pub fn same_provider_review_inputs(&self, other: &Self) -> bool {
+        self.same_source_review_inputs(other)
+            && self.target.independent_component_descriptions
+                == other.target.independent_component_descriptions
+            && self
+                .target
+                .accepted_semantic_bindings
+                .values()
+                .all(|binding| binding.terminal_authority_permissions().is_empty())
+            && other
+                .target
+                .accepted_semantic_bindings
+                .values()
+                .all(|binding| binding.terminal_authority_permissions().is_empty())
+    }
+
     pub fn into_parts(
         self,
     ) -> (

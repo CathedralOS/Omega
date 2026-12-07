@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Source choices for one deployment, judged by the same stage that published the Psi.
+#[derive(Clone)]
 pub struct PublishedTargetProgram {
     pub(crate) subject: Option<semantic_vocabulary::PackageKeyIdentity>,
     pub(crate) artifact: PublishedPsi,
