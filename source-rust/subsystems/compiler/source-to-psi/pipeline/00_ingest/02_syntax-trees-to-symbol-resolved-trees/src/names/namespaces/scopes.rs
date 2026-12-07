@@ -96,6 +96,7 @@ pub(in crate::names) fn record_declaration_owners(
     symbols: &mut SymbolTable,
 ) -> Result<(), Vec<diagnostics::Diagnostic>> {
     let mut ownership = Vec::new();
+    let mut seen = arena::HandleSet::new();
     let mut diagnostics = Vec::new();
     for conformance in program.conformances.iter() {
         for row in conformance
@@ -112,10 +113,7 @@ pub(in crate::names) fn record_declaration_owners(
                     continue;
                 }
             };
-            if ownership
-                .iter()
-                .any(|(declaration, _)| *declaration == machine)
-            {
+            if !seen.insert(machine) {
                 diagnostics.push(
                     diagnostics::Diagnostic::error(
                         "owned conformance realization has ambiguous enclosing capture scope",
@@ -325,7 +323,7 @@ fn attached_machine_list(program: &SymbolResolvedTrees) -> Vec<AttachedMachine> 
             (!closed_realization
                 && machine.symbol.is_valid()
                 && machine.attached_data_symbol.is_valid())
-            .then_some(AttachedMachine {
+            .then(|| AttachedMachine {
                 owner: machine.attached_data_symbol,
                 machine: machine.symbol,
                 entry: program
@@ -612,7 +610,7 @@ impl TraitLexicalScopes {
                 (trait_definition.symbol, requirements)
             })
             .collect();
-        let trait_by_implementation: std::collections::HashMap<_, _> = program
+        let trait_by_implementation: arena::HandleKeyMap<_, _> = program
             .conformances
             .iter()
             .map(|implementation| (implementation.symbol, implementation.trait_symbol))

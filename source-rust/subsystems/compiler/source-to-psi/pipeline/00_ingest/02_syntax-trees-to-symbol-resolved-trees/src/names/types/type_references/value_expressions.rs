@@ -28,9 +28,10 @@ use crate::source_resolved::name::DiagnosticName;
 pub(in crate::names) fn assign_declaration_type_value_expression_symbols(
     program: &mut crate::source_resolved::SymbolResolvedTrees,
     symbols: &SymbolTable,
+    declaration_scopes: &crate::names::scopes::DeclarationScopeIndex,
 ) {
-    let attached_machines = crate::names::scopes::attached_machines(program);
-    let binder_roles = crate::names::scopes::BinderRoles::of(program, symbols);
+    let attached_machines = &declaration_scopes.attached_machines;
+    let binder_roles = &declaration_scopes.binder_roles;
     let declarations = &mut program.tables.declarations;
     let applications = program
         .roots
@@ -69,8 +70,8 @@ pub(in crate::names) fn assign_declaration_type_value_expression_symbols(
         let scope = MachineScope {
             symbol: owner,
             lexical_requirements: crate::names::scopes::LexicalRequirements::none(),
-            attached_machines: &attached_machines,
-            binder_roles: &binder_roles,
+            attached_machines,
+            binder_roles,
             type_parameters: declarations.data_type_parameters.span_or_empty(parameters),
             attached_data_symbol: SymbolHandle::invalid(),
             inherited_data_members: None,
@@ -101,8 +102,8 @@ pub(in crate::names) fn assign_declaration_type_value_expression_symbols(
         let scope = MachineScope {
             symbol: owner,
             lexical_requirements: crate::names::scopes::LexicalRequirements::none(),
-            attached_machines: &attached_machines,
-            binder_roles: &binder_roles,
+            attached_machines,
+            binder_roles,
             type_parameters: declarations.data_type_parameters.span_or_empty(parameters),
             attached_data_symbol: SymbolHandle::invalid(),
             inherited_data_members: None,
@@ -156,8 +157,8 @@ pub(in crate::names) fn assign_declaration_type_value_expression_symbols(
             let scope = MachineScope {
                 symbol: declaration.symbol,
                 lexical_requirements: crate::names::scopes::LexicalRequirements::none(),
-                attached_machines: &attached_machines,
-                binder_roles: &binder_roles,
+                attached_machines,
+                binder_roles,
                 type_parameters: &[],
                 attached_data_symbol: SymbolHandle::invalid(),
                 inherited_data_members: None,
@@ -191,8 +192,8 @@ pub(in crate::names) fn assign_declaration_type_value_expression_symbols(
         let scope = MachineScope {
             symbol: owner,
             lexical_requirements: crate::names::scopes::LexicalRequirements::none(),
-            attached_machines: &attached_machines,
-            binder_roles: &binder_roles,
+            attached_machines,
+            binder_roles,
             type_parameters: parameters,
             attached_data_symbol: SymbolHandle::invalid(),
             inherited_data_members: None,
@@ -243,8 +244,8 @@ pub(in crate::names) fn assign_declaration_type_value_expression_symbols(
         let mut scope = MachineScope {
             symbol: definition.symbol,
             lexical_requirements: crate::names::scopes::LexicalRequirements::none(),
-            attached_machines: &attached_machines,
-            binder_roles: &binder_roles,
+            attached_machines,
+            binder_roles,
             type_parameters: declarations
                 .data_type_parameters
                 .span_or_empty(definition.type_parameters),
