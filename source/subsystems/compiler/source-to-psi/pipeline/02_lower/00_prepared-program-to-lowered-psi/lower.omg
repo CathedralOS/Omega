@@ -47,6 +47,7 @@ use {compiler_foundation}/flat_ir.omg as fir;
 use representations/layout.omg as lay;
 use representations/mono.omg as mono;
 use pipeline/02_lower/00_prepared-program-to-lowered-psi/const_patterns.omg as cpat;
+use pipeline/02_lower/00_prepared-program-to-lowered-psi/record_omission.omg as ro;
 
 public machine lifecycle_example() -> bool terminates? {
     mutable ts: |lex|::TokenStream;
@@ -5745,29 +5746,14 @@ requires i < 4092 terminates? {
             _ -> |fir|::push_place_sized(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: 1, copy_kind: d.copy_kind, lifetime_origin: 0, type_id: ty, elem_type: 0, name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: fc }, d.byte_size, d.align, pos)
         };
         let exp_base: u16 = match expected_ty > |fir|::TY_QUAL_BASE { true -> |fir|::strip_domains(prog, expected_ty), _ -> expected_ty };
-        let has_d2: bool = pid > 0 && rec_lit_has_dot2(ts, f_i, 0);
-        let zii_ok: bool = match has_d2 {
-            true -> {
-                let zv: u64 = emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 0, pos, ir);
-                zv > 0 && |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: ty, dst: pid, arg0: zv, arg1: 0, imm: 0, src_tok: pos }, pos) > 0
-            },
-            _ -> true
+        let o_scan: |ro|::RecordOmissionScan = |ro|::scan_record_omission(ts, f_i);
+        let zii_ok: bool = match pid > 0 && o_scan.ok && o_scan.has_dot2 {
+            true -> |ro|::emit_record_zero_init(ty, pid, pos, ir),
+            _ -> o_scan.ok
         };
         transition pid > 0 && zii_ok && (expected_ty == |fir|::TY_NONE || exp_base == ty || exp_base == |fir|::TY_DATA_BASE) {
             true -> walk_f(src, prog, mono, prov, ts, f_i, pid, did, ty, d.copy_kind, pos, base, ir),
             _ -> err_expr_d(ir, 134, pos)
-        }
-    }
-
-    machine rec_lit_has_dot2(ts: @|lex|::TokenStream, cur: u64, depth: u64) -> bool terminates? {
-        let k: u16 = tok_kind(ts, cur);
-        transition {
-            depth == 0 && k == |lex|::TOK_DOT2 -> true,
-            depth == 0 && (k == |lex|::TOK_RBRACE || k == |lex|::TOK_EOF) -> false,
-            (k == |lex|::TOK_LBRACE || k == |lex|::TOK_LPAREN || k == |lex|::TOK_LBRACKET) && depth < 16 && cur < 4094 -> rec_lit_has_dot2(ts, cur + 1, depth + 1),
-            (k == |lex|::TOK_RBRACE || k == |lex|::TOK_RPAREN || k == |lex|::TOK_RBRACKET) && depth > 0 && cur < 4094 -> rec_lit_has_dot2(ts, cur + 1, depth - 1),
-            k != |lex|::TOK_EOF && cur <= ts.count && cur < 4094 -> rec_lit_has_dot2(ts, cur + 1, depth),
-            _ -> false
         }
     }
 
@@ -16612,13 +16598,23 @@ machine lower_nested_record_init(src: @[u8], prog: @mutable |arena|::ProgramAren
         true -> scan_angle_close(ts, head_end + 1, base).next_tok,
         _ -> head_end
     };
-    transition name_ok && lb_i < 4094 && tok_kind(ts, lb_i) == |lex|::TOK_LBRACE {
+    let hdr_ok: bool = name_ok && lb_i < 4094 && tok_kind(ts, lb_i) == |lex|::TOK_LBRACE;
+    let o_scan: |ro|::RecordOmissionScan = match hdr_ok {
+        true -> |ro|::scan_record_omission(ts, lb_i + 1),
+        _ -> |ro|::RecordOmissionScan { ok: false, has_dot2: false, close_brace_tok: 0, explicit_fields: 0 }
+    };
+    let zii_ok: bool = match hdr_ok && o_scan.ok && o_scan.has_dot2 {
+        true -> |ro|::emit_nested_zero_fields(prog, pid, did, base_leaf, base_off, pos, ir),
+        _ -> hdr_ok && o_scan.ok
+    };
+    transition hdr_ok && zii_ok {
         true -> walk(src, prog, mono, prov, ts, lb_i + 1, pid, did, base_leaf, base_off, base, ir),
         _ -> fail_zero_d(ir, 183, pos)
     }
     machine walk(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, cur: u64, pid: u64, did: u64, base_leaf: u64, base_off: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
         transition {
             tok_kind(ts, cur) == |lex|::TOK_RBRACE && cur < |lex|::TOK_LAST -> (cur + 1),
+            cur < 4094 && tok_kind(ts, cur) == |lex|::TOK_DOT2 && tok_kind(ts, cur + 1) == |lex|::TOK_RBRACE -> (cur + 2),
             true -> step(src, prog, mono, prov, ts, cur, pid, did, base_leaf, base_off, base, ir)
         }
     }
@@ -16769,13 +16765,24 @@ machine lower_record_init(src: @[u8], prog: @mutable |arena|::ProgramArena, mono
         true -> scan_angle_close(ts, head_end + 1, base).next_tok,
         _ -> head_end
     };
-    transition name_ok && lb_i < 4094 && tok_kind(ts, lb_i) == |lex|::TOK_LBRACE {
+    let hdr_ok: bool = name_ok && lb_i < 4094 && tok_kind(ts, lb_i) == |lex|::TOK_LBRACE;
+    let o_scan: |ro|::RecordOmissionScan = match hdr_ok {
+        true -> |ro|::scan_record_omission(ts, lb_i + 1),
+        _ -> |ro|::RecordOmissionScan { ok: false, has_dot2: false, close_brace_tok: 0, explicit_fields: 0 }
+    };
+    let rec_ty: u16 = match did < |arena|::MAX_DECLS { true -> (|fir|::TY_DATA_BASE + (did as u16)), _ -> |fir|::TY_NONE };
+    let zii_ok: bool = match hdr_ok && o_scan.ok && o_scan.has_dot2 {
+        true -> rec_ty != |fir|::TY_NONE && |ro|::emit_record_zero_init(rec_ty, pid, pos, ir),
+        _ -> hdr_ok && o_scan.ok
+    };
+    transition hdr_ok && zii_ok {
         true -> walk(src, prog, mono, prov, ts, lb_i + 1, pid, did, base, ir),
         _ -> fail_zero_d(ir, 185, pos)
     }
     machine walk(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, cur: u64, pid: u64, did: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
         transition {
             tok_kind(ts, cur) == |lex|::TOK_RBRACE && cur < 4094 && tok_kind(ts, cur + 1) == |lex|::TOK_SEMI -> (cur + 2),
+            cur < 4093 && tok_kind(ts, cur) == |lex|::TOK_DOT2 && tok_kind(ts, cur + 1) == |lex|::TOK_RBRACE && tok_kind(ts, cur + 2) == |lex|::TOK_SEMI -> (cur + 3),
             true -> step(src, prog, mono, prov, ts, cur, pid, did, base, ir)
         }
     }
