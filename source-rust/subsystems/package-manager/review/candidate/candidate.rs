@@ -79,6 +79,7 @@ fn review_candidate(
                 &[],
                 root_build_snapshot,
                 None,
+                true,
                 source_bindings,
                 builds,
             )
@@ -111,6 +112,7 @@ fn review_candidate(
             &discovered,
             root_build_snapshot,
             Some(preliminary),
+            false,
             source_bindings,
             builds,
         )
@@ -125,7 +127,12 @@ fn note_pass_accounting(
     let result = run()?;
     let occurrences = result.occurrences.len();
     let carried = result.carried;
-    timings::note(|| format!("review_pass {pass} occurrences={occurrences} carried={carried}"));
+    let reused_source = result.reused_source;
+    timings::note(|| {
+        format!(
+            "review_pass {pass} occurrences={occurrences} carried={carried} reused_source={reused_source}"
+        )
+    });
     Ok(result)
 }
 
@@ -134,6 +141,7 @@ fn review_pass(
     bindings: &[ConsumerScopedSemanticBindingReviewInput],
     root_build_snapshot: Option<&BuildSnapshotRequest>,
     prior: Option<RetainedPackageReviews>,
+    retain_source_reviews: bool,
     source_bindings: &mut PackageSourceBindings,
     builds: &crate::project::PackageReviewBuilds,
 ) -> Result<RetainedPackageReviews, CompileResolvedPackageReviewsError> {
@@ -171,7 +179,7 @@ fn review_pass(
         &bindings,
         root_build_snapshot,
     )?;
-    plan.review(source_bindings, builds, prior)
+    plan.review(source_bindings, builds, prior, retain_source_reviews)
 }
 
 pub(crate) fn build_observation_commitment(
@@ -208,8 +216,17 @@ mod tests {
         let target = closure.for_exact_target(profile);
         let mut bindings = PackageSourceBindings::default();
         bindings.size_for(&closure);
-        let mut pass =
-            |prior| review_pass(&target, &[], None, prior, &mut bindings, &project.builds);
+        let mut pass = |prior| {
+            review_pass(
+                &target,
+                &[],
+                None,
+                prior,
+                false,
+                &mut bindings,
+                &project.builds,
+            )
+        };
         let preliminary = pass(None).unwrap();
         let [review] = preliminary.reviews.reviews() else {
             panic!("expected one package review");
@@ -297,8 +314,16 @@ public machine exercise() -> u64 reaches BufferIo {
         let target = closure.for_exact_target(profile);
         let mut bindings = PackageSourceBindings::default();
         bindings.size_for(&closure);
-        let reviewed =
-            review_pass(&target, &[], None, None, &mut bindings, &project.builds).unwrap();
+        let reviewed = review_pass(
+            &target,
+            &[],
+            None,
+            None,
+            false,
+            &mut bindings,
+            &project.builds,
+        )
+        .unwrap();
         let [review] = reviewed.reviews.reviews() else {
             panic!("expected one package review");
         };
@@ -314,6 +339,169 @@ public machine exercise() -> u64 reaches BufferIo {
         assert!(
             !method_names.contains(&"send_unused"),
             "unreached generic template should be omitted: {method_names:?}"
+        );
+        session.close().unwrap();
+    }
+
+    #[test]
+    fn bound_pass_reuses_checked_source_when_semantic_bindings_change() {
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        package_compilation::toolchain_library::configure(&repository.join("source/library"))
+            .unwrap();
+        let profile = target::TargetProfile::host_if_supported().unwrap();
+        let workspace = TemporaryDirectory::create("reuse-checked-source-review", false).unwrap();
+        let package_root = workspace.path().join("pkg");
+        std::fs::create_dir_all(&package_root).unwrap();
+        let build_source = format!(
+            r#"use {{omega}}/language/core/process_exit.omg as process;
+use main.omg as lib;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Package {{ name: "exit_provider" }};
+    Build::select_provider::<|process|::ProcessExit, |lib|::NativeProcessExit>(builder, {});
+}}"#,
+            profile.target_name()
+        );
+        std::fs::write(package_root.join("build.omg"), build_source).unwrap();
+        std::fs::write(
+            package_root.join("main.omg"),
+            r#"use {omega}/language/core/never.omg;
+use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process_exit_native.omg as exit_primitive;
+
+public NativeProcessExit satisfies |process_exit|::ProcessExit {
+    machine exit_process(return_code: i32) -> |never|::Never
+    reaches |process_exit|::ProcessExit {
+        |exit_primitive|::ProcessExitPrimitive(return_code);
+    }
+}
+
+public machine exercise(code: i32) -> |never|::Never reaches |process_exit|::ProcessExit {
+    |process_exit|::ProcessExit::exit_process(code)
+}
+"#,
+        )
+        .unwrap();
+        let entry = package_root.join("build.omg");
+        let preparation =
+            crate::dependencies::begin_local_project_preparation(&entry, &[profile], true).unwrap();
+        let session_root = workspace.path().join("session");
+        std::fs::create_dir_all(&session_root).unwrap();
+        let mut session = PackageBuildSession::create(&session_root).unwrap();
+        let project = crate::project::resolve_build_sources(
+            &mut session,
+            preparation.acquire_root().unwrap(),
+            &mut preparation.source_acquisitions().unwrap(),
+            Default::default(),
+        )
+        .unwrap();
+        let closure = project.sources.into_source_closure();
+        let target = closure.for_exact_target(profile);
+        let mut bindings = PackageSourceBindings::default();
+        bindings.size_for(&closure);
+
+        let preliminary = review_pass(
+            &target,
+            &[],
+            None,
+            None,
+            true,
+            &mut bindings,
+            &project.builds,
+        )
+        .unwrap();
+        let discovered =
+            candidate_semantic_binding_inputs(&preliminary.reviews, closure.graph().root())
+                .unwrap();
+        assert_eq!(discovered.len(), 1);
+        assert!(preliminary.occurrences[0].retained_source.is_some());
+
+        let bound = review_pass(
+            &target,
+            &discovered,
+            None,
+            Some(preliminary),
+            false,
+            &mut bindings,
+            &project.builds,
+        )
+        .unwrap();
+        assert_eq!(bound.carried, 0);
+        assert_eq!(bound.reused_source, 1);
+        assert!(bound.occurrences[0].retained_source.is_none());
+
+        let fresh_bound = review_pass(
+            &target,
+            &discovered,
+            None,
+            None,
+            false,
+            &mut bindings,
+            &project.builds,
+        )
+        .unwrap();
+        assert_eq!(bound.reviews, fresh_bound.reviews);
+        assert_eq!(
+            format!("{:?}", bound.source_completion_accounting()),
+            format!("{:?}", fresh_bound.source_completion_accounting())
+        );
+
+        // Non-root dependencies carry permission-free semantic bindings in the
+        // bound pass; verify that reusing both the checked source and native
+        // provider review matches a fresh compilation bit-for-bit.
+        let cleared_bindings: Vec<_> = discovered
+            .iter()
+            .map(|input| {
+                let binding = input
+                    .binding()
+                    .clone()
+                    .with_terminal_authority_permissions(
+                        Vec::new(),
+                        &terminal_psi::TerminalIdentityTable::from(vec![String::new()]),
+                    )
+                    .unwrap();
+                ConsumerScopedSemanticBindingReviewInput::new(
+                    input.consumer().clone(),
+                    input.checked_context(),
+                    binding,
+                )
+            })
+            .collect();
+        let preliminary_for_cleared = review_pass(
+            &target,
+            &[],
+            None,
+            None,
+            true,
+            &mut bindings,
+            &project.builds,
+        )
+        .unwrap();
+        let bound_cleared = review_pass(
+            &target,
+            &cleared_bindings,
+            None,
+            Some(preliminary_for_cleared),
+            false,
+            &mut bindings,
+            &project.builds,
+        )
+        .unwrap();
+        assert_eq!(bound_cleared.carried, 0);
+        assert_eq!(bound_cleared.reused_source, 1);
+        let fresh_cleared = review_pass(
+            &target,
+            &cleared_bindings,
+            None,
+            None,
+            false,
+            &mut bindings,
+            &project.builds,
+        )
+        .unwrap();
+        assert_eq!(bound_cleared.reviews, fresh_cleared.reviews);
+        assert_eq!(
+            format!("{:?}", bound_cleared.source_completion_accounting()),
+            format!("{:?}", fresh_cleared.source_completion_accounting())
         );
         session.close().unwrap();
     }
