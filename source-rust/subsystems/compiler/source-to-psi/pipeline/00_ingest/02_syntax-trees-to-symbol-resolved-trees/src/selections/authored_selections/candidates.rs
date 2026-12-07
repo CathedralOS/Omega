@@ -160,16 +160,16 @@ fn collect_expression_subtree(
 pub(super) fn expression_candidates(
     program: &SymbolResolvedTrees,
     expression: ExpressionHandle,
+    type_predicates: &SortedExpressionHandles,
     type_operands: &SortedExpressionHandles,
     contract_clause_expressions: &SortedExpressionHandles,
-) -> Result<Vec<Candidate>, Diagnostic> {
+    candidates: &mut Vec<Candidate>,
+) -> Result<(), Diagnostic> {
     let expressions = &program.tables.bodies.expressions;
     let expression_span = expressions.source_span(expression);
-    let mut candidates = Vec::new();
 
     match expressions.expression(expression) {
-        ExpressionNode::Binary(_)
-            if crate::names::type_predicates::is_type_predicate(program, expression) => {}
+        ExpressionNode::Binary(_) if type_predicates.contains(expression) => {}
         ExpressionNode::Indexed(_) if type_operands.contains(expression) => {}
         ExpressionNode::Binary(_) | ExpressionNode::Indexed(_) | ExpressionNode::Unary(_) => {
             candidates.push(Candidate {
@@ -227,7 +227,7 @@ pub(super) fn expression_candidates(
                 BuildOperation::from_call_target(call.target.as_str())
                     .is_some_and(BuildOperation::selects_product_declarations)
                     && !call.target_symbol.is_valid(),
-                &mut candidates,
+                candidates,
             );
         }
         ExpressionNode::Cast(cast) if !cast.semantic_domain.is_empty() => {
@@ -324,7 +324,7 @@ pub(super) fn expression_candidates(
                 std::slice::from_ref(selected),
                 &[],
                 false,
-                &mut candidates,
+                candidates,
             );
         }
         ExpressionNode::Name(path) => {
@@ -427,7 +427,7 @@ pub(super) fn expression_candidates(
 
     candidates
         .retain(|candidate| candidate.source_span.span.start < candidate.source_span.span.end);
-    Ok(candidates)
+    Ok(())
 }
 
 pub(super) fn is_selectable_declaration_symbol(
