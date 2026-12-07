@@ -1,5 +1,5 @@
 """Evaluate cross-file constant initializers with unit-local expression rows."""
-from compiler_cases import run_cases
+from compiler_cases import encode, run_cases
 
 
 def constants(first):
@@ -38,8 +38,40 @@ def payload_units():
     return (first + constants(0), second + constants(250))
 
 
+def service_later_data_units(target_decl, stale_decl):
+    # Staged mode resets parser counts after indexing each file, so the last
+    # indexed file's local data_items[0] remains in parser.data_items[0] while
+    # check_service_declarations checks an earlier file's boundary trait
+    # against a later file's data declaration (global index 0). Keeping the
+    # unused lifetime-parameterized helper in a dependency package leaves it
+    # out of subject demand while still exercising staged indexing.
+    main = ("use {dep}/service.omg; use {dep}/stale.omg; machine main()->u8{42}" +
+            constants(0) + " " * 262144).encode("utf-8")
+    service = ("use types.omg; public boundary trait LaterSvc {"
+               " machine act(x:i32)->|types|::Target reaches LaterSvc; }").encode("utf-8")
+    later = (target_decl + constants(250)).encode("utf-8")
+    stale = stale_decl.encode("utf-8")
+    return encode(
+        [("app", 0), ("dep", 0)],
+        [(0, 1, "dep")],
+        [(0, main), (1, service), (1, later), (1, stale)],
+        0, b"main",
+        paths=["main.omg", "service.omg", "types.omg", "stale.omg"],
+    )[0]
+
+
 if __name__ == "__main__":
     run_cases(__doc__, [("cross-file", (caller + constants(0), provider + constants(250)), 42),
                         ("linked-payload", payload_units(), 42),
-                        ("later-file", mixed_units(), 42)],
-              [("cross-file-cycle", (caller, provider.replace("|main|::Seed", "|main|::Answer")), 1)])
+                        ("later-file", mixed_units(), 42),
+                        ("staged-service-later-data-lifetimes",
+                         service_later_data_units(
+                             "public data Target requires false {}",
+                             "data Stale<'a> { bytes: @'a [u8]; }",
+                         ), 42)],
+              [("cross-file-cycle", (caller, provider.replace("|main|::Seed", "|main|::Answer")), 1),
+               ("staged-service-later-data-missing-lifetime",
+                service_later_data_units(
+                    "public data Target<'a> { bytes: @'a [u8]; }",
+                    "data Plain { x: u8; }",
+                ), 1)])
