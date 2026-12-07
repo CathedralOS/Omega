@@ -57,11 +57,16 @@ pub(crate) fn build(
                 .local_slots
                 .iter()
                 .any(|home| home.id == slot)
-                || !builder
+                || (!builder
                     .transport
                     .pointers
                     .iter()
-                    .any(|(owner, _)| *owner == place))
+                    .any(|(owner, _)| *owner == place)
+                    && !builder
+                        .transport
+                        .fragments
+                        .iter()
+                        .any(|fragment| fragment.place == place)))
             .then_some(slot);
             (place, placement, slot)
         };
@@ -185,7 +190,9 @@ pub(crate) fn build(
     } else {
         for location in &placement.locations {
             let ValueLocation::Register {
-                value_byte_offset, ..
+                value_byte_offset,
+                byte_size,
+                ..
             } = location
             else {
                 return Err(SelectedInstructionError::custody());
@@ -195,8 +202,12 @@ pub(crate) fn build(
                 .transport
                 .fragments
                 .iter()
-                .find(|(owner, position, _)| *owner == place && *position == offset)
-                .map(|(_, _, register)| *register)
+                .find(|fragment| {
+                    fragment.place == place
+                        && fragment.byte_offset == offset
+                        && fragment.byte_size >= *byte_size
+                })
+                .map(|fragment| fragment.register)
                 .ok_or_else(|| SelectedInstructionError::custody())?;
             let output = super::super::structural::transport_register(builder, place, offset)?;
             builder.emit_copy_i64(input, output, Default::default())?;

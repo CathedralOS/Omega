@@ -31,6 +31,11 @@ pub(crate) struct PlaceAliasingFacts {
     /// Places that may be mutated, mutably borrowed, carry claims/qualifications,
     /// or participate in block-parameter/foreign-call/opaque-storage operations.
     mutated: Vec<PlaceId>,
+    /// Places that have at least one use requiring a memory address (borrowed call,
+    /// `EstablishReference`, `StructuralCase`, indirect return, sub-field path read,
+    /// or `deferred_locals` source/destination) and therefore cannot live solely in
+    /// `Transport.fragments`.
+    needs_memory_home: Vec<PlaceId>,
     /// Structural locals established in a block whose sole write across the entire
     /// function is a full-extent `StoreStructuralField` from an immutable
     /// pointer-backed source in the same block, with no intervening mentions.
@@ -40,6 +45,7 @@ pub(crate) struct PlaceAliasingFacts {
 impl PlaceAliasingFacts {
     pub(crate) fn analyze(source: &NativeFunction<'_>) -> Self {
         let mut mutated: Vec<PlaceId> = Vec::new();
+        let mut needs_memory_home: Vec<PlaceId> = Vec::new();
         let mut pointer_backed: Vec<(PlaceId, StructuralTypeId)> = Vec::new();
         let mut store_counts: Vec<(PlaceId, u32)> = Vec::new();
         let mut other_mutated: Vec<PlaceId> = Vec::new();
@@ -48,15 +54,25 @@ impl PlaceAliasingFacts {
             list.push(place);
         };
 
-        // 1. Function structural parameters: only `SharedBorrow` parameters are immutable.
+        // 1. Function structural parameters: `SharedBorrow` parameters are always
+        //    immutable, and unrestricted/affine non-descriptor `Owned` parameters
+        //    are immutable unless mutated or mutably borrowed in the body.
         if let Some(structural) = source.structural.as_ref() {
             for parameter in &structural.parameters {
-                if parameter.semantic.access == StructuralAccess::SharedBorrow {
-                    pointer_backed
-                        .push((parameter.semantic.place, parameter.semantic.structural_type));
-                } else {
-                    mark(&mut mutated, parameter.semantic.place);
-                    mark(&mut other_mutated, parameter.semantic.place);
+                match parameter.semantic.access {
+                    StructuralAccess::SharedBorrow => {
+                        pointer_backed
+                            .push((parameter.semantic.place, parameter.semantic.structural_type));
+                    }
+                    StructuralAccess::Owned
+                        if matches!(
+                            parameter.semantic.multiplicity,
+                            StructuralMultiplicity::Unrestricted | StructuralMultiplicity::Affine
+                        ) && !is_view_descriptor(source, parameter.semantic.structural_type) => {}
+                    _ => {
+                        mark(&mut mutated, parameter.semantic.place);
+                        mark(&mut other_mutated, parameter.semantic.place);
+                    }
                 }
             }
         }
@@ -86,14 +102,32 @@ impl PlaceAliasingFacts {
             };
 
         let mark_call = |call: &LegalizedScalarCall,
+                         allow_owned_readonly: bool,
                          mutated: &mut Vec<PlaceId>,
-                         other_mutated: &mut Vec<PlaceId>| {
+                         other_mutated: &mut Vec<PlaceId>,
+                         needs_memory_home: &mut Vec<PlaceId>| {
             for arg in &call.arguments {
-                if let LegalizedScalarArgument::Structural { semantic, .. } = arg
-                    && semantic.access != StructuralAccess::SharedBorrow
+                if let LegalizedScalarArgument::Structural {
+                    semantic,
+                    target,
+                    indices,
+                } = arg
                 {
-                    mutated.push(semantic.place);
-                    other_mutated.push(semantic.place);
+                    let readonly = semantic.access == StructuralAccess::SharedBorrow
+                        || (allow_owned_readonly && semantic.access == StructuralAccess::Owned);
+                    if !readonly {
+                        mutated.push(semantic.place);
+                        other_mutated.push(semantic.place);
+                    }
+                    if !allow_owned_readonly
+                        || semantic.access != StructuralAccess::Owned
+                        || !semantic.path.is_empty()
+                        || !indices.is_empty()
+                        || target.source_byte_offset != 0
+                        || !fragment_compatible_call_argument(target)
+                    {
+                        needs_memory_home.push(semantic.place);
+                    }
                 }
             }
             for binding in &call.access_bindings {
@@ -102,6 +136,7 @@ impl PlaceAliasingFacts {
                 {
                     mutated.push(semantic.place);
                     other_mutated.push(semantic.place);
+                    needs_memory_home.push(semantic.place);
                 }
             }
             if let Some(result) = &call.structural_result {
@@ -127,26 +162,105 @@ impl PlaceAliasingFacts {
         for block in &source.blocks {
             for row in &block.instructions {
                 match &row.kind {
-                    Kind::PackedIntegerUnary { result, .. }
-                    | Kind::PackedIntegerBinary { result, .. }
-                    | Kind::PackedFloatUnary { result, .. }
-                    | Kind::PackedFloatBinary { result, .. }
-                    | Kind::PackedFloatTernary { result, .. }
-                    | Kind::EstablishRecord { result, .. }
-                    | Kind::EstablishStructuralArray { result, .. }
-                    | Kind::EstablishScalarArray { result, .. }
-                    | Kind::StructuralLeafCopy { result, .. }
+                    Kind::PackedIntegerUnary {
+                        source: src,
+                        result,
+                        ..
+                    }
+                    | Kind::PackedFloatUnary {
+                        source: src,
+                        result,
+                        ..
+                    } => {
+                        needs_memory_home.push(src.place);
+                        pointer_backed.push((result.place, result.structural_type));
+                        mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
+                    }
+                    Kind::PackedIntegerBinary {
+                        left,
+                        right,
+                        result,
+                        ..
+                    }
+                    | Kind::PackedFloatBinary {
+                        left,
+                        right,
+                        result,
+                        ..
+                    } => {
+                        needs_memory_home.push(left.place);
+                        needs_memory_home.push(right.place);
+                        pointer_backed.push((result.place, result.structural_type));
+                        mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
+                    }
+                    Kind::PackedFloatTernary {
+                        a, b, c, result, ..
+                    } => {
+                        needs_memory_home.push(a.place);
+                        needs_memory_home.push(b.place);
+                        needs_memory_home.push(c.place);
+                        pointer_backed.push((result.place, result.structural_type));
+                        mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
+                    }
+                    Kind::EstablishRecord { result, fields, .. } => {
+                        for field in fields {
+                            if let RecordFieldValue::Structural(arg) = &field.value
+                                && (arg.access != StructuralAccess::Owned || !arg.path.is_empty())
+                            {
+                                needs_memory_home.push(arg.place);
+                            }
+                        }
+                        pointer_backed.push((result.place, result.structural_type));
+                        mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
+                    }
+                    Kind::EstablishStructuralArray {
+                        result, elements, ..
+                    } => {
+                        for arg in elements {
+                            needs_memory_home.push(arg.place);
+                        }
+                        pointer_backed.push((result.place, result.structural_type));
+                        mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
+                    }
+                    Kind::StructuralLeafCopy {
+                        result,
+                        source: src,
+                        byte_offset,
+                        indices,
+                        path,
+                        ..
+                    } => {
+                        let whole = matches!(
+                            path,
+                            operation_operands::structural_stores::StructuralCopyPath::Ordinary(p)
+                                if p.is_empty()
+                        );
+                        if !whole || *byte_offset != 0 || !indices.is_empty() {
+                            needs_memory_home.push(*src);
+                        }
+                        pointer_backed.push((result.place, result.structural_type));
+                        mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
+                    }
+                    Kind::EstablishScalarArray { result, .. }
                     | Kind::EstablishZeroedStructural { result, .. }
                     | Kind::EstablishStructuralLocal { result, .. } => {
                         pointer_backed.push((result.place, result.structural_type));
                         mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
                     }
-                    Kind::EstablishCase { result, .. } => {
+                    Kind::EstablishCase { result, fields, .. } => {
+                        for field in fields {
+                            if let RecordFieldValue::Structural(arg) = &field.value
+                                && (arg.access != StructuralAccess::Owned || !arg.path.is_empty())
+                            {
+                                needs_memory_home.push(arg.place);
+                            }
+                        }
                         mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
                     }
                     Kind::StoreStructuralField { destination, .. } => {
                         let dest = destination.place();
                         mutated.push(dest);
+                        needs_memory_home.push(dest);
                         if let Some((_, count)) = store_counts.iter_mut().find(|(p, _)| *p == dest)
                         {
                             *count = count.saturating_add(1);
@@ -159,17 +273,33 @@ impl PlaceAliasingFacts {
                         mutated.push(destination.place());
                         other_mutated.push(destination.place());
                     }
-                    Kind::PrimitiveLocalStore { destination, .. }
-                    | Kind::ByteSequenceStore { destination, .. } => {
+                    Kind::PrimitiveLocalStore { destination, .. } => {
                         mutated.push(*destination);
                         other_mutated.push(*destination);
+                    }
+                    Kind::ByteSequenceStore {
+                        destination,
+                        source: src,
+                        ..
+                    } => {
+                        mutated.push(*destination);
+                        other_mutated.push(*destination);
+                        needs_memory_home.push(*src);
                     }
                     Kind::EstablishPrimitiveLocal { result, .. } => {
                         mutated.push(result.place);
                         other_mutated.push(result.place);
                     }
-                    Kind::StructuralByteSequenceFieldStore { destination, .. }
-                    | Kind::StructuralByteViewFieldStore { destination, .. }
+                    Kind::StructuralByteSequenceFieldStore {
+                        destination,
+                        source: src,
+                        ..
+                    } => {
+                        mutated.push(destination.place);
+                        other_mutated.push(destination.place);
+                        needs_memory_home.push(*src);
+                    }
+                    Kind::StructuralByteViewFieldStore { destination, .. }
                     | Kind::StructuralByteSequenceFieldByteStore { destination, .. }
                     | Kind::ByteSequenceWrite { destination, .. }
                     | Kind::ElementViewWrite { destination, .. } => {
@@ -183,6 +313,7 @@ impl PlaceAliasingFacts {
                     } => {
                         mutated.push(result.place);
                         other_mutated.push(result.place);
+                        needs_memory_home.push(src.place);
                         if !is_shared_reference_type(result.structural_type) {
                             mutated.push(src.place);
                             other_mutated.push(src.place);
@@ -255,10 +386,20 @@ impl PlaceAliasingFacts {
                     | Kind::EstablishActivationClaim { result, .. }
                     | Kind::EstablishNativeCodeLayout { result, .. }
                     | Kind::HostedReadByte { result, .. }
-                    | Kind::IeeeFloatClassify { result, .. }
-                    | Kind::EstablishByteSequenceConcatenation { result, .. } => {
+                    | Kind::IeeeFloatClassify { result, .. } => {
                         mutated.push(result.place);
                         other_mutated.push(result.place);
+                    }
+                    Kind::EstablishByteSequenceConcatenation {
+                        result,
+                        left,
+                        right,
+                        ..
+                    } => {
+                        mutated.push(result.place);
+                        other_mutated.push(result.place);
+                        needs_memory_home.push(left.source());
+                        needs_memory_home.push(right.source());
                     }
                     Kind::MergeActivationClaim {
                         result,
@@ -312,7 +453,13 @@ impl PlaceAliasingFacts {
                             other_mutated.push(arg.place);
                         }
                         for call in calls {
-                            mark_call(call, &mut mutated, &mut other_mutated);
+                            mark_call(
+                                call,
+                                false,
+                                &mut mutated,
+                                &mut other_mutated,
+                                &mut needs_memory_home,
+                            );
                         }
                     }
                     Kind::StaticInterrupt { token, result, .. } => {
@@ -382,9 +529,18 @@ impl PlaceAliasingFacts {
                             other_mutated.push(place);
                         }
                     }
-                    Kind::AccessorScalarAccess { location, .. } => {
+                    Kind::AccessorScalarAccess {
+                        location, transfer, ..
+                    } => {
                         mutated.push(location.place);
                         other_mutated.push(location.place);
+                        if let target_vocabulary::storage::AccessorTransfer::Structural {
+                            replacement: Some((arg, _)),
+                            ..
+                        } = transfer
+                        {
+                            needs_memory_home.push(arg.place);
+                        }
                     }
                     Kind::AtomicAccess {
                         location, outcome, ..
@@ -397,7 +553,13 @@ impl PlaceAliasingFacts {
                         }
                     }
                     Kind::Call(call) => {
-                        mark_call(call, &mut mutated, &mut other_mutated);
+                        mark_call(
+                            call,
+                            true,
+                            &mut mutated,
+                            &mut other_mutated,
+                            &mut needs_memory_home,
+                        );
                     }
                     Kind::NormalizedForeignCall(call) => {
                         for arg in &call.structural_arguments {
@@ -405,19 +567,46 @@ impl PlaceAliasingFacts {
                             other_mutated.push(arg.place);
                         }
                     }
-                    // Pure reads and scalar-only instructions never mutate any place.
-                    Kind::PrimitiveScalarRead { .. }
-                    | Kind::StructuralScalarFieldRead { .. }
-                    | Kind::StructuralByteSequenceFieldRead { .. }
-                    | Kind::StructuralByteSequenceFieldLength { .. }
-                    | Kind::StructuralCaseMembership { .. }
-                    | Kind::ByteSequenceRead { .. }
-                    | Kind::ByteSequenceLength { .. }
-                    | Kind::ByteSequencePredicate { .. }
-                    | Kind::ByteSequenceEqual { .. }
-                    | Kind::ElementViewRead { .. }
-                    | Kind::ElementViewLength { .. }
-                    | Kind::ProgramImageAddress { .. }
+                    Kind::StructuralScalarFieldRead { source: arg, .. } => {
+                        let fragment_ok = direct_fragment_scalar_read_geometry(source, row)
+                            .is_some_and(|(place, offset, size)| {
+                                place == arg.place
+                                    && size > 0
+                                    && offset / 8 == (offset + size - 1) / 8
+                            });
+                        if !fragment_ok {
+                            needs_memory_home.push(arg.place);
+                        }
+                    }
+                    Kind::PrimitiveScalarRead { source: src, .. } => {
+                        let fragment_ok = direct_fragment_scalar_read_geometry(source, row)
+                            .is_some_and(|(place, offset, size)| {
+                                place == *src && size > 0 && offset / 8 == (offset + size - 1) / 8
+                            });
+                        if !fragment_ok {
+                            needs_memory_home.push(*src);
+                        }
+                    }
+                    Kind::StructuralCaseMembership { source: src, .. } => {
+                        needs_memory_home.push(*src);
+                    }
+                    Kind::StructuralByteSequenceFieldRead { source: arg, .. }
+                    | Kind::StructuralByteSequenceFieldLength { source: arg, .. }
+                    | Kind::ByteSequenceRead { source: arg, .. }
+                    | Kind::ByteSequenceLength { source: arg, .. }
+                    | Kind::ElementViewRead { source: arg, .. }
+                    | Kind::ElementViewLength { source: arg, .. } => {
+                        needs_memory_home.push(arg.place);
+                    }
+                    Kind::ByteSequenceEqual { left, right } => {
+                        needs_memory_home.push(left.source());
+                        needs_memory_home.push(right.source());
+                    }
+                    Kind::ByteSequencePredicate { operand, .. } => {
+                        needs_memory_home.push(operand.source());
+                    }
+                    // Scalar-only instructions never touch structural places.
+                    Kind::ProgramImageAddress { .. }
                     | Kind::MachineAddress { .. }
                     | Kind::ReadSegmentSelector { .. }
                     | Kind::ReadTaskRegister { .. }
@@ -468,13 +657,54 @@ impl PlaceAliasingFacts {
                     }
                 };
 
+            let mark_return = |returned: &legalized_operations::LegalizedScalarReturn,
+                               needs_memory_home: &mut Vec<PlaceId>| {
+                match &returned.value {
+                    legalized_operations::LegalizedScalarReturnValue::Structural {
+                        source:
+                            legalized_operations::LegalizedStructuralCaseSource::OperationResult {
+                                result,
+                                ..
+                            },
+                    } => {
+                        if !return_placement_fragment_compatible(source.call_plan.result.as_ref()) {
+                            needs_memory_home.push(result.place);
+                        }
+                    }
+                    legalized_operations::LegalizedScalarReturnValue::SharedDescriptor {
+                        place,
+                    }
+                    | legalized_operations::LegalizedScalarReturnValue::StructuralParameter {
+                        place,
+                    } => {
+                        needs_memory_home.push(*place);
+                    }
+                    _ => {}
+                }
+            };
+
             match &block.terminator {
                 LegalizedScalarTerminator::InvokeNoNormal { call, .. } => {
-                    mark_call(call, &mut mutated, &mut other_mutated);
+                    mark_call(
+                        call,
+                        false,
+                        &mut mutated,
+                        &mut other_mutated,
+                        &mut needs_memory_home,
+                    );
                 }
-                LegalizedScalarTerminator::ReturnCleanup { calls, .. } => {
+                LegalizedScalarTerminator::ReturnCleanup {
+                    returned, calls, ..
+                } => {
+                    mark_return(returned, &mut needs_memory_home);
                     for (_, call) in calls {
-                        mark_call(call, &mut mutated, &mut other_mutated);
+                        mark_call(
+                            call,
+                            false,
+                            &mut mutated,
+                            &mut other_mutated,
+                            &mut needs_memory_home,
+                        );
                     }
                 }
                 LegalizedScalarTerminator::ExternalCompletion {
@@ -482,6 +712,7 @@ impl PlaceAliasingFacts {
                     ..
                 } => {
                     for arg in structural_arguments {
+                        needs_memory_home.push(arg.place);
                         if arg.access != StructuralAccess::SharedBorrow {
                             mutated.push(arg.place);
                             other_mutated.push(arg.place);
@@ -494,6 +725,15 @@ impl PlaceAliasingFacts {
                         &mut mutated,
                         &mut other_mutated,
                     );
+                    for (_, call) in &successor.cleanup_calls {
+                        mark_call(
+                            call,
+                            false,
+                            &mut mutated,
+                            &mut other_mutated,
+                            &mut needs_memory_home,
+                        );
+                    }
                 }
                 LegalizedScalarTerminator::Conditional {
                     when_true,
@@ -510,19 +750,69 @@ impl PlaceAliasingFacts {
                         &mut mutated,
                         &mut other_mutated,
                     );
+                    for (_, call) in when_true
+                        .cleanup_calls
+                        .iter()
+                        .chain(&when_false.cleanup_calls)
+                    {
+                        mark_call(
+                            call,
+                            false,
+                            &mut mutated,
+                            &mut other_mutated,
+                            &mut needs_memory_home,
+                        );
+                    }
                 }
-                LegalizedScalarTerminator::StructuralCase { cases, .. } => {
+                LegalizedScalarTerminator::StructuralCase {
+                    source: subject,
+                    cases,
+                    ..
+                } => {
+                    match subject {
+                        legalized_operations::LegalizedStructuralCaseSource::OperationResult {
+                            result,
+                            ..
+                        } => needs_memory_home.push(result.place),
+                        legalized_operations::LegalizedStructuralCaseSource::BlockParameter {
+                            declaration,
+                            ..
+                        }
+                        | legalized_operations::LegalizedStructuralCaseSource::Parameter {
+                            declaration,
+                        }
+                        | legalized_operations::LegalizedStructuralCaseSource::BorrowedParameter {
+                            declaration,
+                        } => needs_memory_home.push(declaration.place),
+                    }
                     for case in cases {
                         mark_bindings(&case.structural_bindings, &mut mutated, &mut other_mutated);
                         for (_, call) in &case.cleanup_calls {
-                            mark_call(call, &mut mutated, &mut other_mutated);
+                            mark_call(
+                                call,
+                                false,
+                                &mut mutated,
+                                &mut other_mutated,
+                                &mut needs_memory_home,
+                            );
                         }
                     }
                 }
+                LegalizedScalarTerminator::PrivilegeExit {
+                    restored_registers: Some(regs),
+                    ..
+                } => {
+                    needs_memory_home.push(regs.source);
+                }
+                LegalizedScalarTerminator::Return(returned) => {
+                    mark_return(returned, &mut needs_memory_home);
+                }
                 LegalizedScalarTerminator::EliminateEmpty { .. }
                 | LegalizedScalarTerminator::Crash { .. }
-                | LegalizedScalarTerminator::PrivilegeExit { .. }
-                | LegalizedScalarTerminator::Return(_) => {}
+                | LegalizedScalarTerminator::PrivilegeExit {
+                    restored_registers: None,
+                    ..
+                } => {}
             }
         }
 
@@ -690,15 +980,27 @@ impl PlaceAliasingFacts {
             }
         }
         deferred_locals.sort_unstable_by_key(|entry| entry.dest);
+        for entry in &deferred_locals {
+            needs_memory_home.push(entry.source);
+            needs_memory_home.push(entry.dest);
+        }
+        needs_memory_home.sort_unstable();
+        needs_memory_home.dedup();
 
         Self {
             mutated,
+            needs_memory_home,
             deferred_locals,
         }
     }
 
     pub(crate) fn is_immutable_result(&self, place: PlaceId) -> bool {
         self.mutated.binary_search(&place).is_err()
+    }
+
+    pub(crate) fn is_fragment_eligible(&self, place: PlaceId) -> bool {
+        self.mutated.binary_search(&place).is_err()
+            && self.needs_memory_home.binary_search(&place).is_err()
     }
 
     pub(crate) fn is_immutable_source(&self, place: PlaceId) -> bool {
@@ -731,6 +1033,123 @@ pub(crate) fn is_view_descriptor(source: &NativeFunction<'_>, ty: StructuralType
             .geometry()
             .declaration(ty)
             .is_ok_and(|decl| decl.shape.is_view_descriptor())
+    })
+}
+
+/// Returns `(place, byte_offset, byte_size)` when `row` is a direct,
+/// canonical, non-fragmented 1/2/4/8-byte scalar read (`StructuralScalarFieldRead`
+/// or `PrimitiveScalarRead`) with no runtime indices and no pointer indirections.
+pub(crate) fn direct_fragment_scalar_read_geometry(
+    source: &NativeFunction<'_>,
+    row: &LegalizedScalarInstruction,
+) -> Option<(PlaceId, u32, u32)> {
+    let expected_place = match &row.kind {
+        Kind::StructuralScalarFieldRead {
+            source: argument,
+            case: None,
+            ..
+        } if argument.path.is_empty() => argument.place,
+        Kind::PrimitiveScalarRead {
+            source: place,
+            indices,
+            ..
+        } if indices.is_empty() => *place,
+        _ => return None,
+    };
+    let definition = row.result?;
+    let (place, byte_offset, pointer_slots) =
+        crate::instruction_selection::selection::primitive_local_input::read_geometry(source, row)?;
+    if place != expected_place || !pointer_slots.is_empty() {
+        return None;
+    }
+    if crate::instruction_selection::selection::primitive_local_input::read_storage_fragments(
+        source, row,
+    )
+    .is_some()
+    {
+        return None;
+    }
+    let codec = crate::instruction_selection::selection::primitive_local_input::read_storage_codec(
+        source, row,
+    )?;
+    let canonical =
+        runtime_abi::ScalarStorageCodec::from_scalar(definition.scalar_type.as_checking())?;
+    if codec != canonical || !matches!(codec.byte_size(), 1 | 2 | 4 | 8) {
+        return None;
+    }
+    let shape =
+        calling_conventions::terminal_layout::register_storage_shape(definition.scalar_type)?;
+    if shape.byte_size != u32::from(codec.byte_size()) {
+        return None;
+    }
+    Some((place, byte_offset, shape.byte_size))
+}
+
+fn fragment_compatible_call_argument(target: &target_vocabulary::TargetStructuralArgument) -> bool {
+    if target.shape.byte_size == 0 || target.shape.byte_size > 16 {
+        return false;
+    }
+    if crate::instruction_selection::selection::aggregate_result_input::indirect_argument(
+        &target.destination,
+    )
+    .is_some()
+    {
+        return true;
+    }
+    target
+        .destination
+        .locations
+        .iter()
+        .all(|location| match location {
+            calling_conventions::ValueLocation::Register {
+                value_byte_offset,
+                byte_size,
+                ..
+            }
+            | calling_conventions::ValueLocation::Stack {
+                value_byte_offset,
+                byte_size,
+                ..
+            } => {
+                *byte_size > 0
+                    && value_byte_offset
+                        .checked_add(*byte_size)
+                        .is_some_and(|end| {
+                            end <= target.shape.byte_size && *value_byte_offset / 8 == (end - 1) / 8
+                        })
+            }
+            _ => false,
+        })
+}
+
+fn return_placement_fragment_compatible(
+    placement: Option<&calling_conventions::ValuePlacement>,
+) -> bool {
+    let Some(placement) = placement else {
+        return false;
+    };
+    if !crate::instruction_selection::selection::aggregate_result_input::direct_fragments(placement)
+        || crate::instruction_selection::selection::aggregate_result_input::indirect_result(
+            placement,
+        )
+        .is_some()
+    {
+        return false;
+    }
+    let total = placement.shape.byte_size;
+    if total == 0 || total > 16 {
+        return false;
+    }
+    placement.locations.iter().all(|location| match location {
+        calling_conventions::ValueLocation::Register {
+            value_byte_offset,
+            byte_size,
+            ..
+        } => {
+            (*value_byte_offset == 0 && *byte_size == total.min(8))
+                || (*value_byte_offset == 8 && total > 8 && *byte_size == total - 8)
+        }
+        _ => false,
     })
 }
 
@@ -1251,5 +1670,222 @@ mod tests {
         assert!(!facts.is_immutable_source(passed));
         assert!(!facts.is_immutable_result(param));
         assert!(!facts.is_immutable_source(param));
+    }
+
+    #[test]
+    fn fragment_eligibility_accepts_direct_reads_and_owned_calls_and_rejects_borrows() {
+        let mut names = TerminalIdentityTableBuilder::default();
+        let u64_closed =
+            semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let u64_ty = StructuralTypeId::new(1).unwrap();
+        let rec_ty = StructuralTypeId::new(2).unwrap();
+        let f1 = semantic_vocabulary::StructuralFieldId::new(1).unwrap();
+        let f2 = semantic_vocabulary::StructuralFieldId::new(2).unwrap();
+        let lo_ident = names.intern("lo");
+        let hi_ident = names.intern("hi");
+        let types = vec![
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: u64_ty,
+                identity: names.intern("u64"),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::PrimitiveScalar(u64_scalar),
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: rec_ty,
+                identity: names.intern("Pair"),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Record {
+                    fields: vec![
+                        terminal_psi::StructuralFieldDeclaration {
+                            declaration_identity: Default::default(),
+                            inline_carrier: None,
+                            id: f1,
+                            identity: lo_ident,
+                            field_type: terminal_psi::StructuralFieldType::Scalar(u64_scalar),
+                            relevance: terminal_psi::BindingRelevance::Relevant,
+                            storage: None,
+                        },
+                        terminal_psi::StructuralFieldDeclaration {
+                            declaration_identity: Default::default(),
+                            inline_carrier: None,
+                            id: f2,
+                            identity: hi_ident,
+                            field_type: terminal_psi::StructuralFieldType::Scalar(u64_scalar),
+                            relevance: terminal_psi::BindingRelevance::Relevant,
+                            storage: None,
+                        },
+                    ],
+                    storage: terminal_psi::StructuralRecordStorage::Packed,
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+        ];
+        let shape = ValueShape::integer(16, 8);
+        let call_plan = evaluate_call_plan(
+            CallingPolicy::native_for_target(NativeTarget::host()),
+            &CallSignature {
+                parameters: Vec::new(),
+                result: None,
+            },
+        )
+        .unwrap();
+        let borrow_call_plan = evaluate_call_plan(
+            CallingPolicy::native_for_target(NativeTarget::host()),
+            &CallSignature {
+                parameters: vec![ValueShape::borrowed_reference(16, 8)],
+                result: None,
+            },
+        )
+        .unwrap();
+        let frag_place = PlaceId::new(10).unwrap();
+        let borrowed_place = PlaceId::new(11).unwrap();
+        let b1 = BlockId::new(1).unwrap();
+        let mut read_row = test_instruction(
+            3,
+            Kind::PrimitiveScalarRead {
+                source: frag_place,
+                path: vec![terminal_psi::StructuralPathSegment::Field(lo_ident)],
+                indices: Vec::new(),
+                storage_scalar: u64_scalar,
+            },
+        );
+        read_row.result = Some(legalized_operations::LegalizedValueDefinition {
+            value: semantic_vocabulary::ValueId::new(1).unwrap(),
+            definition_site: operation_evidence::provenance::ValueDefinitionSite::Node {
+                block: b1,
+                node: 2,
+            },
+            scalar_type: semantic_vocabulary::ClosedScalarType::Integer(u64_closed),
+        });
+        let borrow_call = legalized_operations::LegalizedScalarCall {
+            suspension_crossing: None,
+            arguments: vec![legalized_operations::LegalizedScalarArgument::Structural {
+                semantic: StructuralArgument {
+                    place: borrowed_place,
+                    access: StructuralAccess::SharedBorrow,
+                    path: Vec::new(),
+                },
+                indices: Vec::new(),
+                target: target_vocabulary::TargetStructuralArgument {
+                    opened_referent: None,
+                    place: borrowed_place,
+                    access: StructuralAccess::SharedBorrow,
+                    path: Vec::new(),
+                    root_structural_type: rec_ty,
+                    structural_type: rec_ty,
+                    shape,
+                    source_byte_offset: 0,
+                    fixed_array_length: None,
+                    element_stride: None,
+                    indices: Vec::new(),
+                    source: target_vocabulary::TargetStructuralArgumentSource::StructuralHome {
+                        psi_operation: OperationId::new(2).unwrap(),
+                    },
+                    destination: borrow_call_plan.parameters[0].clone(),
+                },
+            }],
+            call_plan: borrow_call_plan,
+            source: target_vocabulary::NativeCallOrigin::Authored,
+            target: target_vocabulary::NativeCallTarget::Machine(MachineId::new(2).unwrap()),
+            result_placement: None,
+            structural_result: None,
+            claim_transfers: Vec::new(),
+            requirement_obligations: Vec::new(),
+            crash_continuations: Vec::new(),
+            descriptor_origins: Vec::new(),
+            access_bindings: Vec::new(),
+        };
+        let function = LegalizedScalarFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan,
+            parameters: Vec::new(),
+            entry_block: b1,
+            structural: Some(LegalizedStructuralContract {
+                result: None,
+                structural_types: types.into(),
+                parameters: Vec::new(),
+                structural_places: vec![
+                    terminal_psi::StructuralPlaceDeclaration {
+                        id: frag_place,
+                        kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                            producer: OperationId::new(1).unwrap(),
+                            structural_type: rec_ty,
+                        },
+                    },
+                    terminal_psi::StructuralPlaceDeclaration {
+                        id: borrowed_place,
+                        kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                            producer: OperationId::new(2).unwrap(),
+                            structural_type: rec_ty,
+                        },
+                    },
+                ],
+                entry_claims: Vec::new(),
+                published_service_ceiling: Vec::new(),
+            }),
+            blocks: vec![LegalizedScalarBlock {
+                id: b1,
+                parameters: Vec::new(),
+                structural_parameters: Arc::from([]),
+                instructions: vec![
+                    test_instruction(
+                        1,
+                        Kind::EstablishZeroedStructural {
+                            result: test_result(
+                                frag_place,
+                                rec_ty,
+                                StructuralMultiplicity::Unrestricted,
+                            ),
+                            shape,
+                        },
+                    ),
+                    test_instruction(
+                        2,
+                        Kind::EstablishZeroedStructural {
+                            result: test_result(
+                                borrowed_place,
+                                rec_ty,
+                                StructuralMultiplicity::Unrestricted,
+                            ),
+                            shape,
+                        },
+                    ),
+                    read_row,
+                    test_instruction(4, Kind::Call(borrow_call)),
+                ],
+                terminator: ret_unit(1),
+            }],
+        };
+        let geometries = NativeGeometries::new(
+            std::iter::once(function.native_layout_inputs()),
+            NativeTarget::host(),
+        )
+        .unwrap();
+        let (decl, inputs) = function.native_layout_inputs();
+        let source = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
+        let facts = PlaceAliasingFacts::analyze(&source);
+        assert!(facts.is_fragment_eligible(frag_place));
+        assert!(facts.is_immutable_result(borrowed_place));
+        assert!(!facts.is_fragment_eligible(borrowed_place));
     }
 }

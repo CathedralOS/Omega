@@ -111,7 +111,9 @@ pub(crate) fn read(
     } else {
         projection_origin(source, builder, row, place, byte_offset, &pointer_slots)?
     };
-    let pointer = pointer.ok_or_else(invalid)?;
+    let Some(pointer) = pointer else {
+        return read_from_fragments(source, builder, row, place, byte_offset, pointer_slots);
+    };
     let pointer = if matches!(&row.kind,
         LegalizedScalarInstructionKind::StructuralScalarFieldRead { source, .. }
         if matches!(source.path.first(), Some(terminal_psi::StructuralPathSegment::Referent)))
@@ -259,6 +261,97 @@ pub(crate) fn read(
                 .collect(),
         ),
     )?;
+    normalize_storage_load(builder, definition, output)
+}
+
+fn read_from_fragments(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+    place: semantic_vocabulary::PlaceId,
+    byte_offset: u32,
+    pointer_slots: &[crate::instruction_selection::structural_inputs::structural_reference_input::PointerSlot],
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let eligible_read = match &row.kind {
+        LegalizedScalarInstructionKind::StructuralScalarFieldRead {
+            source: argument,
+            case: None,
+            ..
+        } => argument.place == place && argument.path.is_empty(),
+        LegalizedScalarInstructionKind::PrimitiveScalarRead {
+            source: src,
+            indices,
+            ..
+        } => *src == place && indices.is_empty(),
+        _ => false,
+    };
+    if !pointer_slots.is_empty() || !eligible_read {
+        return Err(invalid());
+    }
+    let definition = row.result.ok_or_else(invalid)?;
+    if read_storage_fragments(source, row).is_some() {
+        return Err(invalid());
+    }
+    let codec = read_storage_codec(source, row).ok_or_else(invalid)?;
+    let canonical =
+        runtime_abi::ScalarStorageCodec::from_scalar(definition.scalar_type.as_checking())
+            .ok_or_else(invalid)?;
+    if codec != canonical || !matches!(codec.byte_size(), 1 | 2 | 4 | 8) {
+        return Err(invalid());
+    }
+    let shape =
+        calling_conventions::terminal_layout::register_storage_shape(definition.scalar_type)
+            .ok_or_else(invalid)?;
+    if shape.byte_size != u32::from(codec.byte_size()) {
+        return Err(invalid());
+    }
+    let fragment = builder
+        .transport
+        .fragments
+        .iter()
+        .find(|fragment| {
+            fragment.place == place
+                && fragment.byte_offset <= byte_offset
+                && byte_offset.checked_add(shape.byte_size).is_some_and(|end| {
+                    end <= fragment.byte_offset.saturating_add(fragment.byte_size)
+                })
+        })
+        .copied()
+        .ok_or_else(invalid)?;
+    let shift_bytes = byte_offset - fragment.byte_offset;
+    let shifted = if shift_bytes == 0 {
+        fragment.register
+    } else {
+        super::super::fragmented_scalar::shift(
+            builder,
+            row,
+            place,
+            fragment.register,
+            u64::from(shift_bytes) * 8,
+            false,
+        )?
+    };
+    let bits = if shape.byte_size == 8 || shift_bytes + shape.byte_size == 8 {
+        shifted
+    } else {
+        let mask_bits = super::super::fragmented_scalar::mask(u64::from(shape.byte_size) * 8)?;
+        let mask = super::super::fragmented_scalar::constant(builder, row, place, mask_bits)?;
+        super::super::fragmented_scalar::binary(
+            builder,
+            row,
+            place,
+            SelectedInstructionKind::BitwiseAndI64,
+            shifted,
+            mask,
+        )?
+    };
+    let output = builder.register(
+        definition.value,
+        definition.definition_site,
+        definition.scalar_type,
+    )?;
+    let provenance = operation_provenance(row, vec![definition.value]);
+    builder.emit_copy_i64(bits, output, provenance)?;
     normalize_storage_load(builder, definition, output)
 }
 

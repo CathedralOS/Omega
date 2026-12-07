@@ -1,9 +1,7 @@
 use super::super::runtime_address::{cross_references, footprint, projection_origin, scale};
 use super::super::{Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind};
 use crate::instruction_selection::SelectedInstructionError;
-use crate::instruction_selection::selection::aggregate_result_input::{
-    block_home, inline_argument_fragments,
-};
+use crate::instruction_selection::selection::aggregate_result_input::block_home;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::local_storage;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::provenance;
@@ -33,13 +31,23 @@ pub(crate) fn copy(
         builder.transport.pointers.push((result.place, pointer));
         return Ok(());
     }
-    if let Some(pointer) = immutable_copy_alias(function, row, builder) {
+    if let Some((pointer, emitted_instruction)) = immutable_copy_alias(function, row, builder)? {
+        if !emitted_instruction {
+            builder.pending_provenance.operations.push(row.operation);
+            builder
+                .pending_provenance
+                .work
+                .extend(row.work.iter().cloned());
+        }
+        builder.transport.pointers.push((result.place, pointer));
+        return Ok(());
+    }
+    if fragment_copy_alias(function, row, builder) {
         builder.pending_provenance.operations.push(row.operation);
         builder
             .pending_provenance
             .work
             .extend(row.work.iter().cloned());
-        builder.transport.pointers.push((result.place, pointer));
         return Ok(());
     }
     let slot = builder.transport.push_structural_local_slot(
@@ -262,13 +270,14 @@ fn shared_parameter_alias(
     pointers.next().is_none().then_some(*pointer)
 }
 
-/// A whole-place copy of an immutable plain aggregate reuses the source's
-/// pointer instead of allocating a fresh stack slot and copying its bytes.
+/// A whole-place or constant-offset sub-field copy of an immutable plain
+/// aggregate reuses the source's pointer (adjusted by `byte_offset` when
+/// non-zero) instead of allocating a fresh stack slot and copying its bytes.
 fn immutable_copy_alias(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     row: &LegalizedScalarInstruction,
-    builder: &Builder<'_>,
-) -> Option<VirtualRegisterId> {
+    builder: &mut Builder<'_>,
+) -> Result<Option<(VirtualRegisterId, bool)>, SelectedInstructionError> {
     let LegalizedScalarInstructionKind::StructuralLeafCopy {
         result,
         source,
@@ -279,16 +288,12 @@ fn immutable_copy_alias(
         ..
     } = &row.kind
     else {
-        return None;
+        return Ok(None);
     };
-    let whole = matches!(
-        path,
-        operation_operands::structural_stores::StructuralCopyPath::Ordinary(path)
-            if path.is_empty()
-    );
-    if !whole
-        || *byte_offset != 0
-        || shape.byte_size == 0
+    let operation_operands::structural_stores::StructuralCopyPath::Ordinary(segments) = path else {
+        return Ok(None);
+    };
+    if shape.byte_size == 0
         || !indices.is_empty()
         || !result.claims.is_empty()
         || !result.qualification_establishments.is_empty()
@@ -307,24 +312,165 @@ fn immutable_copy_alias(
             .place_aliasing
             .is_immutable_source(*source)
     {
-        return None;
+        return Ok(None);
     }
-    let root =
-        crate::instruction_selection::selection::reference_input::root_type(function, *source)?;
+    let Some(root) =
+        crate::instruction_selection::selection::reference_input::root_type(function, *source)
+    else {
+        return Ok(None);
+    };
     if super::place_aliasing::is_view_descriptor(function, root) {
-        return None;
+        return Ok(None);
     }
-    let src_shape = function.geometry().shape(root).ok()?;
-    if src_shape.byte_size < shape.byte_size || src_shape.alignment < shape.alignment {
-        return None;
+    let Ok(src_shape) = function.geometry().shape(root) else {
+        return Ok(None);
+    };
+    if segments.is_empty() {
+        if *byte_offset != 0
+            || src_shape.byte_size < shape.byte_size
+            || src_shape.alignment < shape.alignment
+        {
+            return Ok(None);
+        }
+    } else {
+        if function.structural.is_none() {
+            return Ok(None);
+        }
+        let Some(geometry) = leaf_copy_geometry(
+            root,
+            crate::instruction_selection::selection::arrival_parameter_input::parameter(
+                function, *source,
+            ),
+            segments,
+            result.structural_type,
+            function.geometry(),
+        ) else {
+            return Ok(None);
+        };
+        if !geometry.readable
+            || !geometry.pointer_slots.is_empty()
+            || !geometry.elements.is_empty()
+            || geometry.byte_offset != *byte_offset
+            || byte_offset
+                .checked_add(shape.byte_size)
+                .is_none_or(|end| end > src_shape.byte_size)
+            || src_shape.alignment < shape.alignment
+            || !byte_offset.is_multiple_of(u32::from(shape.alignment))
+        {
+            return Ok(None);
+        }
     }
     let mut pointers = builder
         .transport
         .pointers
         .iter()
         .filter(|(place, _)| *place == *source);
-    let (_, pointer) = pointers.next()?;
-    pointers.next().is_none().then_some(*pointer)
+    let Some((_, pointer)) = pointers.next() else {
+        return Ok(None);
+    };
+    if pointers.next().is_some() {
+        return Ok(None);
+    }
+    let pointer = *pointer;
+    if *byte_offset == 0 {
+        return Ok(Some((pointer, false)));
+    }
+    let adjusted = super::super::encoded_scalar::backing_address(
+        builder,
+        row,
+        result.place,
+        pointer,
+        *byte_offset,
+    )?;
+    Ok(Some((adjusted, true)))
+}
+
+/// A whole-place copy of a fragment-resident immutable aggregate forwards the
+/// source's register fragments directly when the copy itself needs no memory home.
+fn fragment_copy_alias(
+    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    row: &LegalizedScalarInstruction,
+    builder: &mut Builder<'_>,
+) -> bool {
+    let LegalizedScalarInstructionKind::StructuralLeafCopy {
+        result,
+        source,
+        byte_offset,
+        shape,
+        indices,
+        path,
+        ..
+    } = &row.kind
+    else {
+        return false;
+    };
+    let whole = matches!(
+        path,
+        operation_operands::structural_stores::StructuralCopyPath::Ordinary(segments)
+            if segments.is_empty()
+    );
+    if !whole
+        || *byte_offset != 0
+        || shape.byte_size == 0
+        || !indices.is_empty()
+        || !result.claims.is_empty()
+        || !result.qualification_establishments.is_empty()
+        || !matches!(
+            result.multiplicity,
+            terminal_psi::StructuralMultiplicity::Unrestricted
+                | terminal_psi::StructuralMultiplicity::Affine
+        )
+        || super::place_aliasing::is_view_descriptor(function, result.structural_type)
+        || !builder
+            .transport
+            .place_aliasing
+            .is_fragment_eligible(result.place)
+        || !builder
+            .transport
+            .place_aliasing
+            .is_immutable_source(*source)
+        || builder
+            .transport
+            .pointers
+            .iter()
+            .any(|(place, _)| *place == *source)
+    {
+        return false;
+    }
+    let mut fragments: Vec<super::super::TransportFragment> = builder
+        .transport
+        .fragments
+        .iter()
+        .copied()
+        .filter(|fragment| fragment.place == *source && fragment.byte_size > 0)
+        .collect();
+    if fragments.is_empty() {
+        return false;
+    }
+    fragments.sort_unstable_by_key(|fragment| fragment.byte_offset);
+    let mut cursor = 0u32;
+    for fragment in &fragments {
+        let Some(end) = fragment.byte_offset.checked_add(fragment.byte_size) else {
+            return false;
+        };
+        if fragment.byte_offset != cursor || end > shape.byte_size {
+            return false;
+        }
+        cursor = end;
+    }
+    if cursor != shape.byte_size {
+        return false;
+    }
+    for fragment in fragments {
+        builder
+            .transport
+            .fragments
+            .push(super::super::TransportFragment {
+                place: result.place,
+                ..fragment
+            });
+    }
+    true
 }
 
 pub(crate) fn reseat(
@@ -616,7 +762,7 @@ fn copy_bytes(
 
 #[allow(clippy::too_many_arguments)]
 fn copy_from_fragments(
-    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    _source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     row: &LegalizedScalarInstruction,
     place: &semantic_vocabulary::PlaceId,
     destination: CopyEnd<'_>,
@@ -628,56 +774,48 @@ fn copy_from_fragments(
     if !indices.is_empty() {
         return Err(invalid());
     }
-    let parameter = source
-        .structural
-        .as_ref()
-        .and_then(|signature| {
-            signature
-                .parameters
-                .iter()
-                .find(|parameter| parameter.semantic.place == *place)
-        })
-        .ok_or_else(|| invalid())?;
-    if !inline_argument_fragments(&parameter.target.placement) {
-        return Err(invalid());
-    }
     let leaf_end = byte_offset
         .checked_add(shape.byte_size)
-        .ok_or_else(|| invalid())?;
-    for location in &parameter.target.placement.locations {
-        let (fragment_offset, width) = match location {
-            calling_conventions::ValueLocation::Register {
-                value_byte_offset,
-                byte_size,
-                ..
-            }
-            | calling_conventions::ValueLocation::Stack {
-                value_byte_offset,
-                byte_size,
-                ..
-            } => ((*value_byte_offset), *byte_size),
-            _ => return Err(invalid()),
-        };
-        let fragment_end = fragment_offset
-            .checked_add(width)
-            .ok_or_else(|| invalid())?;
-        if fragment_end <= byte_offset || fragment_offset >= leaf_end {
-            continue;
-        }
-        if fragment_offset < byte_offset || fragment_end > leaf_end {
+        .ok_or_else(invalid)?;
+    let mut fragments: Vec<super::super::TransportFragment> = builder
+        .transport
+        .fragments
+        .iter()
+        .copied()
+        .filter(|fragment| fragment.place == *place)
+        .filter(|fragment| {
+            let Some(end) = fragment.byte_offset.checked_add(fragment.byte_size) else {
+                return false;
+            };
+            end > byte_offset && fragment.byte_offset < leaf_end
+        })
+        .collect();
+    if fragments.is_empty() {
+        return Err(invalid());
+    }
+    fragments.sort_unstable_by_key(|fragment| fragment.byte_offset);
+    let mut cursor = byte_offset;
+    for fragment in &fragments {
+        let fragment_end = fragment
+            .byte_offset
+            .checked_add(fragment.byte_size)
+            .ok_or_else(invalid)?;
+        if fragment.byte_size == 0 || fragment.byte_offset != cursor || fragment_end > leaf_end {
             return Err(invalid());
         }
-        let value = builder
-            .transport
-            .fragments
-            .iter()
-            .find(|(stored, offset, _)| *stored == *place && *offset == fragment_offset)
-            .map(|(_, _, value)| *value)
-            .ok_or_else(|| invalid())?;
+        cursor = fragment_end;
+    }
+    if cursor != leaf_end {
+        return Err(invalid());
+    }
+    for fragment in fragments {
+        let fragment_offset = fragment.byte_offset;
+        let width = fragment.byte_size;
+        let value = fragment.register;
         let offset = destination
             .byte_offset
             .checked_add(fragment_offset - byte_offset)
-            .ok_or_else(|| invalid())?;
+            .ok_or_else(invalid)?;
         let (pointer, displacement) = super::super::memory_pointer(
             builder,
             row,

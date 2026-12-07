@@ -85,6 +85,14 @@ pub(crate) fn establish_atomic_outcome(
     atomic_outcome::establish(source, row, builder, observed, expected, scalar)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TransportFragment {
+    pub(crate) place: PlaceId,
+    pub(crate) byte_offset: u32,
+    pub(crate) byte_size: u32,
+    pub(crate) register: VirtualRegisterId,
+}
+
 #[derive(Default)]
 pub(crate) struct Transport {
     pub(crate) parameter_homes: Vec<bool>,
@@ -92,7 +100,7 @@ pub(crate) struct Transport {
     pub pointers: Vec<(PlaceId, VirtualRegisterId)>,
     pub(crate) views: Vec<ByteViewHomes>,
     pub(crate) element_views: Vec<ElementViewHomes>,
-    pub fragments: Vec<(PlaceId, u32, VirtualRegisterId)>,
+    pub(crate) fragments: Vec<TransportFragment>,
     pub slots: Vec<SelectedOutgoingArgumentSlot>,
     pub local_slots: Vec<selected_instructions::SelectedLocalStorageSlot>,
     pub calls: Vec<SelectedCallContract>,

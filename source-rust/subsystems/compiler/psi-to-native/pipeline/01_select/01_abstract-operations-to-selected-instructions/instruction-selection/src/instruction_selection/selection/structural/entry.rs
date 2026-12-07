@@ -133,7 +133,7 @@ pub(crate) fn entry(
                 let ValueLocation::Register {
                     register,
                     value_byte_offset,
-                    ..
+                    byte_size,
                 } = location
                 else {
                     return Err(invalid());
@@ -145,7 +145,12 @@ pub(crate) fn entry(
                 let offset = *value_byte_offset;
                 let output = transport_register(builder, place, offset)?;
                 builder.emit_copy_i64(input, output, SelectedInstructionProvenance::default())?;
-                builder.transport.fragments.push((place, offset, output));
+                builder.transport.fragments.push(super::TransportFragment {
+                    place,
+                    byte_offset: offset,
+                    byte_size: *byte_size,
+                    register: output,
+                });
             }
             retain_owned_home(source, parameter, builder)?;
             continue;
@@ -322,8 +327,8 @@ fn retain_owned_home(
             .transport
             .fragments
             .iter()
-            .find(|(stored, byte_offset, _)| *stored == place && *byte_offset == offset)
-            .map(|(_, _, value)| *value)
+            .find(|fragment| fragment.place == place && fragment.byte_offset == offset)
+            .map(|fragment| fragment.register)
             .ok_or_else(|| invalid())?;
         store_home_range(builder, source, place, pointer, offset, width, value)?;
     }
