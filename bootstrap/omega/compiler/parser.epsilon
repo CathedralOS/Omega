@@ -606,6 +606,9 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     self.struct_literal_type_member_count = 0;
     self.struct_literal_first_field = 0;
     self.struct_literal_start = 0;
+    self.struct_literal_owner_type = -1;
+    self.struct_literal_pending_owner_type = -1;
+    self.struct_literal_pending_start = 0;
     self.struct_field_name_start = 0;
     self.struct_field_name_end = 0;
     self.struct_field_value = 0;
@@ -8359,7 +8362,86 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition self.scan.punctuation {
             OmegaPunctuationKind::LeftParen -> begin_call_arguments()
             OmegaPunctuationKind::ColonColon -> applied_owner()
+            OmegaPunctuationKind::LeftBrace -> applied_struct_literal()
             _ -> incomplete_root()
+        }
+    }
+
+    machine applied_struct_literal() {
+        transition self.call_acknowledgements {
+            0 -> applied_struct_literal_path()
+            _ -> invalid_acknowledgement()
+        }
+    }
+    machine applied_struct_literal_path() {
+        transition (self.call_owner_type < 0) && (self.call_starts_at_self == 0) &&
+            (self.call_name_member_count == self.call_path_member_count) &&
+            (self.call_path_member_count <= 2) {
+            true -> build_applied_struct_literal_owner()
+            _ -> incomplete_root()
+        }
+    }
+    machine build_applied_struct_literal_owner() {
+        let owner_type: i32 = self.applied_call_owner();
+        transition owner_type >= 0 {
+            true -> enter_applied_struct_literal(owner_type, 1)
+            _ -> resource_failure(OmegaParserResource::TypeNodes, 16384, self.type_reference_count + 1)
+        }
+    }
+    machine applied_member_struct_literal() {
+        transition self.call_acknowledgements {
+            0 -> enter_applied_struct_literal(self.call_owner_type, 0)
+            _ -> invalid_acknowledgement()
+        }
+    }
+    machine enter_applied_struct_literal(owner_type: i32, clear_static_args: i32) {
+        transition self.call_context {
+            OmegaCallParseContext::Statement -> finish_applied_statement_struct_literal(owner_type, clear_static_args)
+            OmegaCallParseContext::Expression -> check_applied_expression_struct_literal(owner_type, clear_static_args)
+            _ -> incomplete_root()
+        }
+    }
+    machine check_applied_expression_struct_literal(owner_type: i32, clear_static_args: i32) {
+        transition self.call_result_consumer {
+            OmegaExpressionConsumer::Requirement -> incomplete_root()
+            OmegaExpressionConsumer::TransitionHead -> incomplete_root()
+            OmegaExpressionConsumer::IndexedIndex -> incomplete_root()
+            OmegaExpressionConsumer::TransitionPatternFieldValue -> incomplete_root()
+            OmegaExpressionConsumer::CallArgument -> finish_applied_expression_struct_literal(owner_type, clear_static_args, 1)
+            OmegaExpressionConsumer::StructFieldValue -> finish_applied_expression_struct_literal(owner_type, clear_static_args, 1)
+            _ -> finish_applied_expression_struct_literal(owner_type, clear_static_args, 0)
+        }
+    }
+    machine finish_applied_statement_struct_literal(owner_type: i32, clear_static_args: i32) {
+        self.expression_consumer = OmegaExpressionConsumer::ExpressionStatement;
+        transition true { true -> commit_applied_struct_literal(owner_type, clear_static_args, 0) }
+    }
+    machine finish_applied_expression_struct_literal(owner_type: i32, clear_static_args: i32, pop_call: i32) {
+        self.expression_consumer = self.call_result_consumer;
+        transition true { true -> commit_applied_struct_literal(owner_type, clear_static_args, pop_call) }
+    }
+    machine commit_applied_struct_literal(owner_type: i32, clear_static_args: i32, pop_call: i32) {
+        self.argument_first_path_member = self.call_first_path_member;
+        self.argument_path_member_count = self.call_path_member_count;
+        self.argument_starts_at_self = 0;
+        self.argument_name_member_count = self.call_path_member_count;
+        self.argument_path_kind = OmegaPathExpressionKind::Name;
+        self.struct_literal_pending_owner_type = owner_type;
+        self.struct_literal_pending_start = self.call_start;
+        transition clear_static_args {
+            1 -> release_applied_struct_literal_args(pop_call)
+            _ -> dispatch_applied_struct_literal(pop_call)
+        }
+    }
+    machine release_applied_struct_literal_args(pop_call: i32) {
+        self.call_machine_argument_count = 0;
+        self.static_machine_argument_count = self.call_first_machine_argument;
+        transition true { true -> dispatch_applied_struct_literal(pop_call) }
+    }
+    machine dispatch_applied_struct_literal(pop_call: i32) {
+        transition pop_call {
+            1 -> restore_call_frame(1)
+            _ -> begin_struct_literal()
         }
     }
 
@@ -8414,6 +8496,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition self.scan.punctuation {
             OmegaPunctuationKind::LeftParen -> begin_call_arguments()
             OmegaPunctuationKind::ColonColon -> after_double_colon(216)
+            OmegaPunctuationKind::LeftBrace -> applied_member_struct_literal()
             _ -> incomplete_root()
         }
     }
@@ -9285,6 +9368,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine begin_struct_literal_from_path() {
+        self.struct_literal_pending_owner_type = -1;
+        self.struct_literal_pending_start =
+            self.members[self.argument_first_path_member].start;
         transition self.expression_consumer {
             OmegaExpressionConsumer::IndexedIndex -> incomplete_root()
             _ -> check_struct_literal_type_path()
@@ -9324,6 +9410,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine save_struct_literal_context() {
         let frame: i32 = self.struct_literal_frame_count;
         self.struct_literal_frames[frame].consumer = self.struct_literal_consumer;
+        self.struct_literal_frames[frame].owner_type = self.struct_literal_owner_type;
         self.struct_literal_frames[frame].first_type_member = self.struct_literal_first_type_member;
         self.struct_literal_frames[frame].type_member_count = self.struct_literal_type_member_count;
         self.struct_literal_frames[frame].start = self.struct_literal_start;
@@ -9338,14 +9425,14 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine begin_struct_literal_after_save() {
         self.struct_literal_consumer = self.expression_consumer;
+        self.struct_literal_owner_type = self.struct_literal_pending_owner_type;
         self.struct_literal_first_type_member =
             self.argument_first_path_member;
         self.struct_literal_type_member_count =
             self.argument_path_member_count;
         self.struct_literal_pending_head = -1;
         self.struct_literal_pending_tail = -1;
-        self.struct_literal_start =
-            self.members[self.argument_first_path_member].start;
+        self.struct_literal_start = self.struct_literal_pending_start;
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(55) }
     }
@@ -9537,6 +9624,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition true { true -> publish_struct_literal_fields(self.pending_struct_fields[pending].next) }
     }
     machine publish_struct_literal() {
+        self.struct_literals[self.struct_literal_count].owner_type =
+            self.struct_literal_owner_type;
         self.struct_literals[self.struct_literal_count].first_type_member =
             self.struct_literal_first_type_member;
         self.struct_literals[self.struct_literal_count].type_member_count =
@@ -9573,6 +9662,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         let frame: OmegaStructLiteralParseFrame =
             self.struct_literal_frames[self.struct_literal_frame_count];
         self.struct_literal_consumer = frame.consumer;
+        self.struct_literal_owner_type = frame.owner_type;
         self.struct_literal_first_type_member = frame.first_type_member;
         self.struct_literal_type_member_count = frame.type_member_count;
         self.struct_literal_start = frame.start;
@@ -10062,13 +10152,17 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine restore_enclosing_call() {
+        transition true { true -> restore_call_frame(0) }
+    }
+
+    machine restore_call_frame(after: i32) {
         transition self.call_parse_frame_count > 0 {
-            true -> restore_enclosing_call_bounded()
+            true -> restore_enclosing_call_bounded(after)
             _ -> internal_failure()
         }
     }
 
-    machine restore_enclosing_call_bounded() {
+    machine restore_enclosing_call_bounded(after: i32) {
         self.call_parse_frame_count = self.call_parse_frame_count - 1;
         let frame: OmegaCallParseFrame = self.call_parse_frames[self.call_parse_frame_count];
         self.call_owner_type = frame.owner_type;
@@ -10084,7 +10178,10 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.call_acknowledgements = frame.acknowledgements;
         self.call_pending_head = frame.pending_head;
         self.call_pending_tail = frame.pending_tail;
-        transition true { true -> scan_semantic(54) }
+        transition after {
+            1 -> begin_struct_literal()
+            _ -> scan_semantic(54)
+        }
     }
 
     machine call_semicolon_token() {
