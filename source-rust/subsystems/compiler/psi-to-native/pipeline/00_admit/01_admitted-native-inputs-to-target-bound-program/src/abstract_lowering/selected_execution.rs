@@ -28,11 +28,7 @@ pub(crate) fn lower_native_callable(
     )
     .map_err(crate::abstract_lowering::admit_providers::artifact_lowering_error)?;
     let input = scope
-        .lower(
-            &[],
-            checked_scope.local_adapters(),
-            execution.evidence().map(std::sync::Arc::as_ref),
-        )
+        .lower(&[], checked_scope.local_adapters(), execution.evidence())
         .map_err(crate::abstract_lowering::admit_providers::artifact_lowering_error)?;
     let input = input
         .bind_selected_provider_coordinates(artifact, execution.selection())
@@ -75,7 +71,7 @@ pub fn lower_native_execution(
         .lower_with_private_entry_ram(
             private_entry_ram,
             execution.local_adapters(),
-            execution.evidence().map(std::sync::Arc::as_ref),
+            execution.evidence(),
         )
         .map_err(crate::abstract_lowering::admit_providers::artifact_lowering_error)?;
     input

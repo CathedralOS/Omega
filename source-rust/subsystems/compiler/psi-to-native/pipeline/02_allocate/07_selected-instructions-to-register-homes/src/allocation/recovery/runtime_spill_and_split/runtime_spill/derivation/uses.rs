@@ -33,6 +33,7 @@ pub(super) struct VictimUses<'source> {
     pub structural_uses: Vec<StructuralArgumentUse>,
     pub resident_bindings: BTreeSet<(EdgeId, usize)>,
     pub retained_uses: BTreeSet<(SelectedInstructionId, u16)>,
+    pub register_instruction_spans: Vec<Option<(usize, usize, bool)>>,
 }
 
 /// Returns whether `register` belongs to the pre-normalization return-transport
@@ -289,6 +290,7 @@ pub(super) fn collect_victim_uses<'source>(
     let mut uses = 0usize;
     let mut use_blocks = Vec::new();
     let mut flexible_uses = vec![false; function.blocks.len()];
+    let mut register_instruction_spans = vec![None; function.blocks.len()];
     let mut use_positions: Vec<slot::BlockUsePositions> = function
         .blocks
         .iter()
@@ -543,10 +545,11 @@ pub(super) fn collect_victim_uses<'source>(
                 }
             }
         }
-        if let Some((start_idx, end_idx, has_interior)) = function
+        let span_detail = function
             .blocks
-            .block_register_instruction_span_detail(current_block_index, register)
-        {
+            .scan_register_instruction_span_detail(current_block_index, register);
+        register_instruction_spans[current_block_index] = span_detail;
+        if let Some((start_idx, end_idx, has_interior)) = span_detail {
             let mut visit_instruction =
                 |instruction_index: usize,
                  instruction: &selected_instructions::SelectedInstruction|
@@ -721,6 +724,7 @@ pub(super) fn collect_victim_uses<'source>(
         structural_uses,
         resident_bindings,
         retained_uses,
+        register_instruction_spans,
     })
 }
 

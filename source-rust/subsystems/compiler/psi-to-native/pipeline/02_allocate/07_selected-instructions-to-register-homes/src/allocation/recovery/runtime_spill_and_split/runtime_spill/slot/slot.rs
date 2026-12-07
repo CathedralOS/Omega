@@ -1088,6 +1088,16 @@ fn shareable(
         return true;
     }
 
+    // A block entry cannot simultaneously carry the victim's value (`NEW`) for
+    // `window` and keep the slot clean (`EXISTING`) for `candidate`.
+    if candidate
+        .needs_entry_clean_blocks
+        .iter()
+        .any(|&block_index| window.needs_entry_new[block_index])
+    {
+        return false;
+    }
+
     scratch.reset();
     for &block_index in &window.store_blocks {
         scratch.set_exit_and_queue(block_index, NEW);
