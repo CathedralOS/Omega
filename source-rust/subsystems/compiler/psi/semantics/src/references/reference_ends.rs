@@ -5,8 +5,7 @@
 
 use crate::descriptor_lifetimes::{
     DeadTailCutoff, DescriptorLocation, DescriptorPosition, FlowPredecessors, StructuralTypeIndex,
-    canonical_descriptor_location, descriptor_continuation_locations_indexed,
-    descriptor_entry_lifetime_with_contents_indexed,
+    descriptor_continuation_locations_indexed, descriptor_entry_lifetime_with_contents_indexed,
     descriptor_location_lifetime_with_contents_indexed,
 };
 use crate::descriptor_results::{
@@ -755,33 +754,23 @@ fn required_contents(
                     "indexed store lost its destination type",
                 )
             })?;
-            let Some(array) = crate::plain_affine::runtime_array_region(
-                module.types.structural_types.iter(),
-                root_type,
-                path,
-            ) else {
+            let Some(array) =
+                crate::plain_affine::runtime_array_region(type_index, root_type, path)
+            else {
                 continue;
             };
-            if !crate::projection_stays_in_inline_storage(
-                module.types.structural_types.iter(),
-                root_type,
-                path,
-            ) {
+            if !crate::projection_stays_in_inline_storage(type_index, root_type, path) {
                 continue;
             }
-            let location = canonical_descriptor_location(
-                &module.types.structural_types,
-                *destination,
-                root_type,
-                &array,
-            )
-            .ok_or_else(|| {
-                Error::local(
-                    machine.id,
-                    Some(operation.id),
-                    "indexed store lost its inline array",
-                )
-            })?;
+            let location = type_index
+                .canonical_descriptor_location(*destination, root_type, &array)
+                .ok_or_else(|| {
+                    Error::local(
+                        machine.id,
+                        Some(operation.id),
+                        "indexed store lost its inline array",
+                    )
+                })?;
             let ordinal = u32::try_from(ordinal).map_err(|_| {
                 Error::local(
                     machine.id,
@@ -1560,27 +1549,22 @@ fn machine_candidates(
                         "reference disposition has no exact owned path",
                     )
                 })?;
-                let resolved = if !crate::projection_stays_in_inline_storage(
-                    module.types.structural_types.iter(),
-                    root_type,
-                    &path,
-                ) {
-                    None
-                } else {
-                    let Some(tip) = crate::runtime_structural_path_tip(
-                        module.types.structural_types.iter(),
-                        root_type,
-                        &path,
-                    ) else {
-                        return Err(Error::at_position(
-                            machine,
-                            at,
-                            None,
-                            "reference disposition lost its leaf type",
-                        ));
+                let resolved =
+                    if !crate::projection_stays_in_inline_storage(type_index, root_type, &path) {
+                        None
+                    } else {
+                        let Some(tip) =
+                            crate::runtime_structural_path_tip(type_index, root_type, &path)
+                        else {
+                            return Err(Error::at_position(
+                                machine,
+                                at,
+                                None,
+                                "reference disposition lost its leaf type",
+                            ));
+                        };
+                        tip.shape.is_borrowed_descriptor().then_some(path)
                     };
-                    tip.shape.is_borrowed_descriptor().then_some(path)
-                };
                 resolved_paths.insert(location.clone(), resolved);
             }
             let Some(path) = resolved_paths[&location].clone() else {

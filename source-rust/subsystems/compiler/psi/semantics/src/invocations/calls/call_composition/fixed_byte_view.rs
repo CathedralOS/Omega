@@ -65,10 +65,10 @@ pub fn borrowed_referent_presentation<'types>(
 }
 
 pub fn fixed_byte_extent<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     identity: semantic_vocabulary::StructuralTypeId,
 ) -> Option<u64> {
-    match types.clone().find(|row| row.id == identity)?.shape {
+    match types.find_declaration(identity)?.shape {
         StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
             capacity, ..
         }) => Some(capacity),
@@ -76,7 +76,7 @@ pub fn fixed_byte_extent<'types>(
             element,
             length: terminal_psi::ArrayExtent::Literal(length),
         } => {
-            let element = types.clone().find(|row| row.id == element)?;
+            let element = types.find_declaration(element)?;
             matches!(element.shape,
                 StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer))
                     if integer.sign() == IntegerSign::Unsigned

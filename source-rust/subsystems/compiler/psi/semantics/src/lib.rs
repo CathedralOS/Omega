@@ -131,7 +131,7 @@ pub use references::reference_origins::{
     reference_origin_type, reference_result_contents, reference_result_refines_regions,
     validate_descriptor_result_regions,
 };
-pub(crate) use references::reference_origins::{ReferenceInventory, reference_inventory};
+pub(crate) use references::reference_origins::{ReferenceInventory, reference_inventory_indexed};
 pub use references::reference_storage_geometry::{
     RecordStorageResolver, ReferenceArrayWindow, ReferenceByteWindow, ReferenceRecordField,
     ReferenceRepeatedField, ReferenceScalarStorage, ReferenceStorageGeometry,

@@ -947,7 +947,7 @@ impl Projection {
     /// Only inline selections can use the backing array's initialization.
     pub fn captured_array_window<'a>(
         &self,
-        types: impl Iterator<Item = &'a terminal_psi::StructuralTypeDeclaration> + Clone,
+        types: impl crate::StructuralDeclarations<'a>,
         root: semantic_vocabulary::StructuralTypeId,
         position_exists: impl FnMut(Position) -> bool,
     ) -> Option<CapturedArrayWindow> {
@@ -985,7 +985,8 @@ impl Projection {
         let last_window = windows.next_back();
         let byte_recast = matches!(last_window, Some(AddressStep::Window { referent: Some(ty), .. }) if ty == structural_type);
         let typed_window = if byte_recast {
-            crate::representation_view_declaration(types.clone(), *structural_type, *stored_scalar)
+            types
+                .representation_view(*structural_type, *stored_scalar)
                 .is_some()
                 && matches!(source.shape, StructuralTypeShape::FixedArray { .. })
                 && crate::representation_byte_extent(types.clone(), source.id).is_some()
@@ -1031,7 +1032,7 @@ impl Projection {
     /// supplies the parameter authority of a direct incoming view parameter.
     pub(crate) fn captured_window_reference_backing<'a>(
         &self,
-        types: impl Iterator<Item = &'a terminal_psi::StructuralTypeDeclaration> + Clone,
+        types: impl crate::StructuralDeclarations<'a>,
         root: semantic_vocabulary::StructuralTypeId,
         reference: semantic_vocabulary::StructuralTypeId,
         direct_view_access: Option<terminal_psi::StructuralAccess>,

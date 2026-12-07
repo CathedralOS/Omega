@@ -123,6 +123,20 @@ pub(crate) fn reference_inventory<'types>(
     collect_reference_inventory(types, root, maximum_leaves, false)
 }
 
+pub(crate) fn reference_inventory_indexed(
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    root: StructuralTypeId,
+    maximum_leaves: usize,
+) -> Option<ReferenceInventory> {
+    collect_reference_inventory_with(
+        |id| types.find(id),
+        |id| types.contains_reference(id),
+        root,
+        maximum_leaves,
+        false,
+    )
+}
+
 impl ReferenceInventory {
     /// At a call, the caller can lend an intact shared array before its length
     /// is known. The array itself must stay available until the call returns.

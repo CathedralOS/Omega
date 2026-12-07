@@ -18,7 +18,8 @@ pub use call_results::{
 };
 pub use descriptor_regions::{reference_result_contents, validate_descriptor_result_regions};
 pub(crate) use result_regions::{
-    ReferenceInventory, ReferenceLeaf, reference_inventory, reference_leaves,
+    ReferenceInventory, ReferenceLeaf, reference_inventory, reference_inventory_indexed,
+    reference_leaves,
 };
 
 pub struct ReferenceOriginBinding<'origin> {

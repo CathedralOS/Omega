@@ -301,7 +301,7 @@ impl<'a> Replay<'a> {
         let path = self.resolved_location(machine, state, backing, depth)?.0;
         let root = *machine.place_types.get(&backing.root)?;
         Some(crate::reference_source_projection_compatible(
-            self.types.iter(),
+            &*self.type_index,
             root,
             &path,
             reference,
@@ -462,9 +462,9 @@ impl<'a> Replay<'a> {
         reference: StructuralTypeId,
     ) -> Option<bool> {
         let window = projection
-            .captured_array_window(self.types.iter(), root, |at| machine.flow.contains_key(&at))?;
+            .captured_array_window(&*self.type_index, root, |at| machine.flow.contains_key(&at))?;
         Some(crate::reference_source_projection_compatible(
-            self.types.iter(),
+            &*self.type_index,
             window.presentation,
             window.selection(),
             reference,
@@ -486,7 +486,7 @@ impl<'a> Replay<'a> {
         let root = *machine.place_types.get(&source)?;
         match projection.captured_address_path() {
             Ok(path) => Some(crate::reference_source_projection_compatible(
-                self.types.iter(),
+                &*self.type_index,
                 root,
                 &path,
                 reference,
@@ -1097,7 +1097,7 @@ impl<'a> Replay<'a> {
                             };
                             for (path, projection) in candidates {
                                 if !crate::reference_source_projection_compatible(
-                                    self.types.iter(),
+                                    &*self.type_index,
                                     root_type,
                                     &path,
                                     reference,

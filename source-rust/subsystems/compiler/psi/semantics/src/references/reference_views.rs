@@ -338,7 +338,7 @@ pub fn reference_source_storage_path<'types, 'path>(
 }
 
 pub fn reference_source_projection_compatible<'types>(
-    types: impl Iterator<Item = &'types terminal_psi::StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     path: &[terminal_psi::StructuralPathSegment],
     reference: StructuralTypeId,
@@ -783,7 +783,7 @@ pub fn shared_direct_byte_descriptor_source(
 }
 
 pub fn reference_source_compatible<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     source: StructuralTypeId,
     reference: StructuralTypeId,
 ) -> bool {
@@ -797,7 +797,7 @@ pub fn reference_source_compatible<'types>(
 
 /// Checks whether `source` can be referenced as `referent` under `access`.
 pub fn reference_referent_compatible<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     source: StructuralTypeId,
     referent: StructuralTypeId,
     access: StructuralAccess,

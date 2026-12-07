@@ -806,8 +806,8 @@ fn reference_call_lifetimes_with_index(
     let has_reference_contents = analysis
         .type_index()
         .contains_reference(result.structural_type);
-    let result_inventory = crate::reference_inventory(
-        module.types.structural_types.iter(),
+    let result_inventory = crate::reference_inventory_indexed(
+        analysis.type_index(),
         result.structural_type,
         usize::MAX,
     )
