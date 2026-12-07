@@ -1,13 +1,112 @@
+// Reject ordinary `<` comparisons with a stack-only lexer scan before taking
+// an OmegaParser snapshot. Only balanced `<...>` followed by a valid equality
+// operand boundary can parse as an applied type operand.
+machine OmegaParser::might_be_equality_application(@mutable self, source: @[u8]) -> i32 {
+    let look: OmegaLexScan = self.scan;
+    transition true { true -> scan(look, look.next_cursor, 1, 0) }
+    machine scan(look: OmegaLexScan, cursor: i32, angles: i32, parens: i32) {
+        transition look.scan_significant(source, cursor) {
+            OmegaParserScanResult::Token -> token(look, angles, parens)
+            _ -> return 0
+        }
+    }
+    machine token(look: OmegaLexScan, angles: i32, parens: i32) {
+        transition look.token_kind {
+            OmegaTokenKind::Punctuation -> punctuation(look, angles, parens)
+            _ -> scan(look, look.next_cursor, angles, parens)
+        }
+    }
+    machine punctuation(look: OmegaLexScan, angles: i32, parens: i32) {
+        transition look.punctuation {
+            OmegaPunctuationKind::LeftParen -> scan(look, look.next_cursor, angles, parens + 1)
+            OmegaPunctuationKind::LeftBracket -> scan(look, look.next_cursor, angles, parens + 1)
+            OmegaPunctuationKind::RightParen -> close_paren(look, angles, parens)
+            OmegaPunctuationKind::RightBracket -> close_paren(look, angles, parens)
+            OmegaPunctuationKind::Semicolon -> top_level_stop(look, angles, parens)
+            OmegaPunctuationKind::LeftBrace -> return 0
+            OmegaPunctuationKind::RightBrace -> return 0
+            OmegaPunctuationKind::AndAnd -> top_level_stop(look, angles, parens)
+            OmegaPunctuationKind::PipePipe -> top_level_stop(look, angles, parens)
+            OmegaPunctuationKind::Less -> open_angle(look, angles, parens)
+            OmegaPunctuationKind::Greater -> close_angle(look, angles, parens)
+            OmegaPunctuationKind::GreaterGreater -> close_double_angle(look, angles, parens)
+            OmegaPunctuationKind::GreaterEqual -> conservative_angle(look, angles, parens)
+            _ -> scan(look, look.next_cursor, angles, parens)
+        }
+    }
+    machine close_paren(look: OmegaLexScan, angles: i32, parens: i32) {
+        transition parens > 0 {
+            true -> scan(look, look.next_cursor, angles, parens - 1)
+            _ -> return 0
+        }
+    }
+    machine top_level_stop(look: OmegaLexScan, angles: i32, parens: i32) {
+        transition parens == 0 {
+            true -> return 0
+            _ -> scan(look, look.next_cursor, angles, parens)
+        }
+    }
+    machine open_angle(look: OmegaLexScan, angles: i32, parens: i32) {
+        transition parens == 0 {
+            true -> scan(look, look.next_cursor, angles + 1, 0)
+            _ -> scan(look, look.next_cursor, angles, parens)
+        }
+    }
+    machine close_angle(look: OmegaLexScan, angles: i32, parens: i32) {
+        transition parens == 0 {
+            true -> pop_one(look, angles)
+            _ -> scan(look, look.next_cursor, angles, parens)
+        }
+    }
+    machine pop_one(look: OmegaLexScan, angles: i32) {
+        transition angles == 1 {
+            true -> after_close(look)
+            _ -> scan(look, look.next_cursor, angles - 1, 0)
+        }
+    }
+    machine close_double_angle(look: OmegaLexScan, angles: i32, parens: i32) {
+        transition parens == 0 {
+            true -> pop_two(look, angles)
+            _ -> scan(look, look.next_cursor, angles, parens)
+        }
+    }
+    machine pop_two(look: OmegaLexScan, angles: i32) {
+        transition angles {
+            1 -> return 0
+            2 -> after_close(look)
+            _ -> scan(look, look.next_cursor, angles - 2, 0)
+        }
+    }
+    machine conservative_angle(look: OmegaLexScan, angles: i32, parens: i32) {
+        transition parens == 0 {
+            true -> return 1
+            _ -> scan(look, look.next_cursor, angles, parens)
+        }
+    }
+    machine after_close(look: OmegaLexScan) {
+        transition look.scan_significant(source, look.next_cursor) {
+            OmegaParserScanResult::Token -> return self.ends_equality_token(source, look)
+            _ -> return 0
+        }
+    }
+}
+
 // Try the ordinary type grammar on an immutable snapshot of the expression parser.
 machine OmegaParser::try_equality_application(@mutable self, source: @[u8]) -> i32 {
-    let trial: OmegaParser = self;
-    trial.member_count = self.argument_first_path_member;
-    trial.cursor = self.members[self.argument_first_path_member].start;
-    trial.type_consumer = OmegaTypeConsumer::AppliedOperand;
-    trial.read_unit_grammar(source, OmegaGrammarGoal::AppliedOperand);
-    transition trial.status {
-        OmegaParserStatus::Parsing -> parsed_type_equality(trial)
+    transition self.might_be_equality_application(source) {
+        1 -> snapshot()
         _ -> return 0
+    }
+    machine snapshot() {
+        let trial: OmegaParser = self;
+        trial.member_count = self.argument_first_path_member;
+        trial.cursor = self.members[self.argument_first_path_member].start;
+        trial.type_consumer = OmegaTypeConsumer::AppliedOperand;
+        trial.read_unit_grammar(source, OmegaGrammarGoal::AppliedOperand);
+        transition trial.status {
+            OmegaParserStatus::Parsing -> parsed_type_equality(trial)
+            _ -> return 0
+        }
     }
     machine parsed_type_equality(trial: OmegaParser) {
         transition (trial.applied_type >= 0) && (trial.ends_equality_operand(source) == 1) {
@@ -29,10 +128,13 @@ machine OmegaParser::try_equality_application(@mutable self, source: @[u8]) -> i
 // Call and index arguments have their own expression frames. Unwrap only the
 // parentheses of this operand when looking for an adjoining equality.
 machine OmegaParser::ends_equality_operand(@mutable self, source: @[u8]) -> i32 {
-    let look: OmegaLexScan = self.scan;
-    transition look.token_kind {
-        OmegaTokenKind::Punctuation -> delimiter(look)
-        OmegaTokenKind::Identifier -> frame(look, self.expression_group_count)
+    return self.ends_equality_token(source, self.scan);
+}
+
+machine OmegaParser::ends_equality_token(@mutable self, source: @[u8], initial: OmegaLexScan) -> i32 {
+    transition initial.token_kind {
+        OmegaTokenKind::Punctuation -> delimiter(initial)
+        OmegaTokenKind::Identifier -> frame(initial, self.expression_group_count)
         _ -> return 0
     }
     machine delimiter(look: OmegaLexScan) {
