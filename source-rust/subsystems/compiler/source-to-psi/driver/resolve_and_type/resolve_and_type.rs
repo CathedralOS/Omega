@@ -390,7 +390,7 @@ struct CompletedRoots {
 }
 
 impl CompletedRoots {
-    fn insert(&mut self, symbol: symbols::SymbolHandle) {
+    fn insert(&mut self, symbol: symbols::SymbolHandle) -> bool {
         if symbol.is_valid() {
             let slot = symbol.arena_index() as usize;
             if self.by_slot.len() <= slot {
@@ -399,18 +399,21 @@ impl CompletedRoots {
             }
             let recorded = self.by_slot[slot];
             if recorded == symbol {
-                return;
+                return false;
             }
             if !recorded.is_valid() {
                 self.by_slot[slot] = symbol;
                 self.order.push(symbol);
-                return;
+                return true;
             }
         }
         // The invalid handle, or another generation of an occupied slot,
         // keeps the exact handle comparison of the ordered roster.
         if !self.order.contains(&symbol) {
             self.order.push(symbol);
+            true
+        } else {
+            false
         }
     }
 }
@@ -514,8 +517,12 @@ fn next_demand_batch_for_request(
             .collect();
         files.sort_unstable_by_key(|id| id.0);
         files.dedup();
+        let mut in_batch = CompletedRoots::default();
+        for &symbol in &batch {
+            in_batch.insert(symbol);
+        }
         for symbol in frontier.pending_machines_in_sources(&files) {
-            if !batch.contains(&symbol) {
+            if in_batch.insert(symbol) {
                 batch.push(symbol);
             }
         }

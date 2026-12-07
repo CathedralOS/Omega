@@ -110,6 +110,14 @@ impl Drop for TraitMut<'_> {
 }
 
 impl TraitDeclarationTable {
+    pub fn reserve(&mut self, additional: usize) {
+        if additional == 0 {
+            return;
+        }
+        self.arena.reserve(additional);
+        Arc::make_mut(&mut self.by_symbol).reserve(additional);
+    }
+
     pub fn from_rooted_arena(arena: RootedArena<TraitDefinition>) -> Self {
         let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<TraitDefinition>>> =
             HandleKeyMap::default();
@@ -393,6 +401,14 @@ impl Drop for TraitSignatureMut<'_> {
 }
 
 impl TraitSignatureTable {
+    pub fn reserve(&mut self, additional: usize) {
+        if additional == 0 {
+            return;
+        }
+        self.arena.reserve(additional);
+        Arc::make_mut(&mut self.by_symbol).reserve(additional);
+    }
+
     pub fn from_rooted_arena(arena: RootedArena<StateSignature>) -> Self {
         let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<StateSignature>>> =
             HandleKeyMap::default();

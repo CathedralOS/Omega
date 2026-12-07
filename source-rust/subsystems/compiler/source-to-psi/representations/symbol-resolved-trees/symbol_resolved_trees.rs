@@ -125,6 +125,51 @@ impl SymbolResolvedTrees {
             pending_token_shape_comparisons: Vec::new(),
         }
     }
+
+    /// Pre-size hot declaration, type, expression, and statement arenas from
+    /// parsed syntax counts before fresh resolution populates this forest.
+    pub fn reserve_for_syntax_counts(
+        &mut self,
+        root_items: usize,
+        expressions: usize,
+        statements: usize,
+        transition_targets: usize,
+        type_references: usize,
+        constraints: usize,
+    ) {
+        self.tables.declarations.machine_states.reserve(root_items);
+        self.tables
+            .declarations
+            .machine_state_handles
+            .reserve(root_items);
+        self.tables
+            .declarations
+            .state_parameters
+            .reserve(root_items * 2);
+        self.tables.declarations.data_members.reserve(root_items);
+        self.tables
+            .declarations
+            .data_type_parameters
+            .reserve(root_items);
+        self.tables
+            .declarations
+            .signature_contracts
+            .reserve(root_items);
+        self.tables
+            .declarations
+            .child_type_references
+            .reserve(type_references);
+        self.tables.types.constraints.reserve(constraints);
+        self.tables
+            .types
+            .references
+            .reserve(type_references, constraints);
+        self.tables.bodies.expressions.reserve(expressions);
+        self.tables
+            .bodies
+            .statements
+            .reserve(statements, transition_targets);
+    }
 }
 
 impl Deref for SymbolResolvedTrees {

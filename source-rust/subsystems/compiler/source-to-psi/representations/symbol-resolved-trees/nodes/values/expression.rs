@@ -97,6 +97,27 @@ macro_rules! expression_node_accessors {
 }
 
 impl ExpressionTable {
+    /// Pre-size the expression arena and its aligned metadata vectors before
+    /// bulk lowering so resolution avoids repeated early `Vec` growth.
+    pub fn reserve(&mut self, expressions: usize) {
+        self.nodes.expressions.reserve(expressions);
+        self.nodes.source_spans.reserve(expressions);
+        self.nodes.unresolved_names.reserve(expressions);
+        self.nodes.materialization_sources.reserve(expressions);
+        self.nodes
+            .authored_expression_exposures
+            .reserve(expressions);
+        self.nodes
+            .compiler_selection_partitions
+            .reserve(expressions);
+        self.nodes
+            .authored_selection_occurrences
+            .reserve(expressions);
+        self.spans.expression_handles.reserve(expressions / 2);
+        self.spans.name_path_members.reserve(expressions / 2);
+        self.spans.name_path_member_symbols.reserve(expressions / 2);
+    }
+
     pub fn insert_static_member(
         &mut self,
         member: StaticMachineArgument,

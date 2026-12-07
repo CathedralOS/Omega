@@ -250,6 +250,15 @@ impl std::ops::Deref for DataDefinitionTable {
 }
 
 impl DataDefinitionTable {
+    pub fn reserve(&mut self, additional: usize) {
+        if additional == 0 {
+            return;
+        }
+        self.arena.reserve(additional);
+        Arc::make_mut(&mut self.by_symbol).reserve(additional);
+        Arc::make_mut(&mut self.by_name).reserve(additional);
+    }
+
     pub fn from_rooted_arena(arena: RootedArena<DataDefinition>) -> Self {
         let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<DataDefinition>>> =
             HandleKeyMap::default();
@@ -654,6 +663,15 @@ impl Drop for DataMemberMut<'_> {
 }
 
 impl DataMemberTable {
+    pub fn reserve(&mut self, additional: usize) {
+        if additional == 0 {
+            return;
+        }
+        self.arena.reserve(additional);
+        Arc::make_mut(&mut self.field_by_symbol).reserve(additional);
+        Arc::make_mut(&mut self.variant_by_symbol).reserve(additional);
+    }
+
     pub fn from_rooted_arena(arena: RootedArena<DataMember>) -> Self {
         let mut field_by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<DataMember>>> =
             HandleKeyMap::default();
@@ -990,6 +1008,14 @@ impl Drop for DataPayloadFieldMut<'_> {
 }
 
 impl DataPayloadFieldTable {
+    pub fn reserve(&mut self, additional: usize) {
+        if additional == 0 {
+            return;
+        }
+        self.arena.reserve(additional);
+        Arc::make_mut(&mut self.by_symbol).reserve(additional);
+    }
+
     pub fn from_rooted_arena(arena: RootedArena<DataField>) -> Self {
         let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<DataField>>> =
             HandleKeyMap::default();

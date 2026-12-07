@@ -66,7 +66,7 @@ pub use source_review::{
 pub use spelled_declarations::{
     DomainDeclarationTable, DomainMut, OperatorDeclarationTable, OperatorMut,
 };
-pub use storage::{HandleSet, TypedTreeRoots, TypedTreeTables};
+pub use storage::{HandleSet, TypedTreeRoots, TypedTreeTableCapacity, TypedTreeTables};
 pub use symbol_rebinding::{PreparedSymbolRebinding, SymbolRebinding};
 pub use trait_declarations::{
     TraitDeclarationTable, TraitMut, TraitSignatureMut, TraitSignatureTable,
