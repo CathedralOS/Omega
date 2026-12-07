@@ -1,0 +1,501 @@
+use {omega}/language/core/float/float.omg as flt;
+use {omega}/language/core/numeric/numeric_conversion.omg as convert;
+
+// Safe Intel-intrinsics / `core::arch::x86_64`-parity SIMD library over
+// checked Layer 0 `asm` instructions plus standard ISA-level ergonomics
+// (zero-instruction register casts, constructors, operand-flip and flag-to-bool
+// helpers, and checked-slice memory bridges).
+
+public data M128i {
+    bytes: [u8; 16];
+}
+
+public data M128 {
+    lanes: [f32; 4];
+}
+
+public data M256 {
+    lanes: [f32; 8];
+}
+
+// --- Internal lane-view helpers ---
+
+machine m128i_to_i16x8(v: @M128i) -> [i16; 8] {
+    [
+        |convert|::narrow_u16_to_i16_wrapping((v.bytes[0] as u16) | ((v.bytes[1] as u16) << 8u16)),
+        |convert|::narrow_u16_to_i16_wrapping((v.bytes[2] as u16) | ((v.bytes[3] as u16) << 8u16)),
+        |convert|::narrow_u16_to_i16_wrapping((v.bytes[4] as u16) | ((v.bytes[5] as u16) << 8u16)),
+        |convert|::narrow_u16_to_i16_wrapping((v.bytes[6] as u16) | ((v.bytes[7] as u16) << 8u16)),
+        |convert|::narrow_u16_to_i16_wrapping((v.bytes[8] as u16) | ((v.bytes[9] as u16) << 8u16)),
+        |convert|::narrow_u16_to_i16_wrapping((v.bytes[10] as u16) | ((v.bytes[11] as u16) << 8u16)),
+        |convert|::narrow_u16_to_i16_wrapping((v.bytes[12] as u16) | ((v.bytes[13] as u16) << 8u16)),
+        |convert|::narrow_u16_to_i16_wrapping((v.bytes[14] as u16) | ((v.bytes[15] as u16) << 8u16))
+    ]
+}
+
+machine i16x8_to_m128i(a: @[i16; 8]) -> M128i {
+    let w0: u16 = |convert|::narrow_i16_to_u16_wrapping(a[0]);
+    let w1: u16 = |convert|::narrow_i16_to_u16_wrapping(a[1]);
+    let w2: u16 = |convert|::narrow_i16_to_u16_wrapping(a[2]);
+    let w3: u16 = |convert|::narrow_i16_to_u16_wrapping(a[3]);
+    let w4: u16 = |convert|::narrow_i16_to_u16_wrapping(a[4]);
+    let w5: u16 = |convert|::narrow_i16_to_u16_wrapping(a[5]);
+    let w6: u16 = |convert|::narrow_i16_to_u16_wrapping(a[6]);
+    let w7: u16 = |convert|::narrow_i16_to_u16_wrapping(a[7]);
+    M128i {
+        bytes: [
+            (w0 & 255u16) as u8, (w0 >> 8u16) as u8,
+            (w1 & 255u16) as u8, (w1 >> 8u16) as u8,
+            (w2 & 255u16) as u8, (w2 >> 8u16) as u8,
+            (w3 & 255u16) as u8, (w3 >> 8u16) as u8,
+            (w4 & 255u16) as u8, (w4 >> 8u16) as u8,
+            (w5 & 255u16) as u8, (w5 >> 8u16) as u8,
+            (w6 & 255u16) as u8, (w6 >> 8u16) as u8,
+            (w7 & 255u16) as u8, (w7 >> 8u16) as u8
+        ]
+    }
+}
+
+machine m128i_to_u32x4(v: @M128i) -> [u32; 4] {
+    mutable out: [u32; 4];
+    asm { vload_le_u32x4 out, v.bytes }
+    out
+}
+
+machine u32x4_to_m128i(a: @[u32; 4]) -> M128i {
+    M128i {
+        bytes: [
+            (a[0] & 255u32) as u8, ((a[0] >> 8u32) & 255u32) as u8, ((a[0] >> 16u32) & 255u32) as u8, (a[0] >> 24u32) as u8,
+            (a[1] & 255u32) as u8, ((a[1] >> 8u32) & 255u32) as u8, ((a[1] >> 16u32) & 255u32) as u8, (a[1] >> 24u32) as u8,
+            (a[2] & 255u32) as u8, ((a[2] >> 8u32) & 255u32) as u8, ((a[2] >> 16u32) & 255u32) as u8, (a[2] >> 24u32) as u8,
+            (a[3] & 255u32) as u8, ((a[3] >> 8u32) & 255u32) as u8, ((a[3] >> 16u32) & 255u32) as u8, (a[3] >> 24u32) as u8
+        ]
+    }
+}
+
+machine m128i_to_i32x4(v: @M128i) -> [i32; 4] {
+    let u: [u32; 4] = m128i_to_u32x4(v);
+    [
+        |convert|::narrow_u32_to_i32_wrapping(u[0]),
+        |convert|::narrow_u32_to_i32_wrapping(u[1]),
+        |convert|::narrow_u32_to_i32_wrapping(u[2]),
+        |convert|::narrow_u32_to_i32_wrapping(u[3])
+    ]
+}
+
+machine i32x4_to_m128i(a: @[i32; 4]) -> M128i {
+    let u: [u32; 4] = [
+        |convert|::narrow_i32_to_u32_wrapping(a[0]),
+        |convert|::narrow_i32_to_u32_wrapping(a[1]),
+        |convert|::narrow_i32_to_u32_wrapping(a[2]),
+        |convert|::narrow_i32_to_u32_wrapping(a[3])
+    ];
+    u32x4_to_m128i(@u)
+}
+
+// --- Constructors & register-view casts ---
+
+public machine mm_setzero_si128() -> M128i {
+    M128i {
+        bytes: [
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+        ]
+    }
+}
+
+public machine mm_set1_epi8(value: i8) -> M128i {
+    let b: u8 = |convert|::narrow_i8_to_u8_wrapping(value);
+    M128i {
+        bytes: [
+            b, b, b, b, b, b, b, b,
+            b, b, b, b, b, b, b, b
+        ]
+    }
+}
+
+public machine mm_set1_epi16(value: i16) -> M128i {
+    let a: [i16; 8] = [value, value, value, value, value, value, value, value];
+    i16x8_to_m128i(@a)
+}
+
+public machine mm_set1_epi32(value: i32) -> M128i {
+    let a: [i32; 4] = [value, value, value, value];
+    i32x4_to_m128i(@a)
+}
+
+public machine mm_setr_epi32(e0: i32, e1: i32, e2: i32, e3: i32) -> M128i {
+    let a: [i32; 4] = [e0, e1, e2, e3];
+    i32x4_to_m128i(@a)
+}
+
+public machine mm_setzero_ps() -> M128 {
+    M128 { lanes: [0.0f32, 0.0f32, 0.0f32, 0.0f32] }
+}
+
+public machine mm_set1_ps(value: f32) -> M128 {
+    M128 { lanes: [value, value, value, value] }
+}
+
+public machine mm_set_ps(e3: f32, e2: f32, e1: f32, e0: f32) -> M128 {
+    M128 { lanes: [e0, e1, e2, e3] }
+}
+
+public machine mm_setr_ps(e0: f32, e1: f32, e2: f32, e3: f32) -> M128 {
+    M128 { lanes: [e0, e1, e2, e3] }
+}
+
+public machine mm256_setzero_ps() -> M256 {
+    M256 { lanes: [0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32] }
+}
+
+public machine mm256_set1_ps(value: f32) -> M256 {
+    let src: [f32; 1] = [value];
+    mutable out: [f32; 8];
+    asm { splat_f32x8 out, src }
+    M256 { lanes: out }
+}
+
+public machine mm_castps_si128(v: @M128) -> M128i {
+    let u: [u32; 4] = [
+        |flt|::to_bits(v.lanes[0]),
+        |flt|::to_bits(v.lanes[1]),
+        |flt|::to_bits(v.lanes[2]),
+        |flt|::to_bits(v.lanes[3])
+    ];
+    u32x4_to_m128i(@u)
+}
+
+public machine mm_castsi128_ps(v: @M128i) -> M128 {
+    let u: [u32; 4] = m128i_to_u32x4(v);
+    M128 {
+        lanes: [
+            |flt|::from_bits(u[0]),
+            |flt|::from_bits(u[1]),
+            |flt|::from_bits(u[2]),
+            |flt|::from_bits(u[3])
+        ]
+    }
+}
+
+// --- Safe checked-slice loads and stores ---
+
+public machine mm_loadu_si128(source: @[u8], offset: u64) -> M128i
+requires source.length >= 16u64 && offset <= source.length - 16u64 {
+    M128i {
+        bytes: [
+            source[offset], source[offset + 1u64], source[offset + 2u64], source[offset + 3u64],
+            source[offset + 4u64], source[offset + 5u64], source[offset + 6u64], source[offset + 7u64],
+            source[offset + 8u64], source[offset + 9u64], source[offset + 10u64], source[offset + 11u64],
+            source[offset + 12u64], source[offset + 13u64], source[offset + 14u64], source[offset + 15u64]
+        ]
+    }
+}
+
+public machine mm_storeu_si128(destination: @mutable [u8], offset: u64, value: @M128i)
+requires destination.length >= 16u64 && offset <= destination.length - 16u64 {
+    destination[offset] = value.bytes[0];
+    destination[offset + 1u64] = value.bytes[1];
+    destination[offset + 2u64] = value.bytes[2];
+    destination[offset + 3u64] = value.bytes[3];
+    destination[offset + 4u64] = value.bytes[4];
+    destination[offset + 5u64] = value.bytes[5];
+    destination[offset + 6u64] = value.bytes[6];
+    destination[offset + 7u64] = value.bytes[7];
+    destination[offset + 8u64] = value.bytes[8];
+    destination[offset + 9u64] = value.bytes[9];
+    destination[offset + 10u64] = value.bytes[10];
+    destination[offset + 11u64] = value.bytes[11];
+    destination[offset + 12u64] = value.bytes[12];
+    destination[offset + 13u64] = value.bytes[13];
+    destination[offset + 14u64] = value.bytes[14];
+    destination[offset + 15u64] = value.bytes[15];
+}
+
+public machine mm_loadu_ps(source: @[f32], offset: u64) -> M128
+requires source.length >= 4u64 && offset <= source.length - 4u64 {
+    M128 {
+        lanes: [
+            source[offset],
+            source[offset + 1u64],
+            source[offset + 2u64],
+            source[offset + 3u64]
+        ]
+    }
+}
+
+public machine mm_storeu_ps(destination: @mutable [f32], offset: u64, value: @M128)
+requires destination.length >= 4u64 && offset <= destination.length - 4u64 {
+    destination[offset] = value.lanes[0];
+    destination[offset + 1u64] = value.lanes[1];
+    destination[offset + 2u64] = value.lanes[2];
+    destination[offset + 3u64] = value.lanes[3];
+}
+
+public machine mm256_loadu_ps(source: @[f32], offset: u64) -> M256
+requires source.length >= 8u64 && offset <= source.length - 8u64 {
+    M256 {
+        lanes: [
+            source[offset], source[offset + 1u64], source[offset + 2u64], source[offset + 3u64],
+            source[offset + 4u64], source[offset + 5u64], source[offset + 6u64], source[offset + 7u64]
+        ]
+    }
+}
+
+public machine mm256_storeu_ps(destination: @mutable [f32], offset: u64, value: @M256)
+requires destination.length >= 8u64 && offset <= destination.length - 8u64 {
+    destination[offset] = value.lanes[0];
+    destination[offset + 1u64] = value.lanes[1];
+    destination[offset + 2u64] = value.lanes[2];
+    destination[offset + 3u64] = value.lanes[3];
+    destination[offset + 4u64] = value.lanes[4];
+    destination[offset + 5u64] = value.lanes[5];
+    destination[offset + 6u64] = value.lanes[6];
+    destination[offset + 7u64] = value.lanes[7];
+}
+
+// --- SSE2 integer & bitwise ---
+
+public machine mm_add_epi8(a: @M128i, b: @M128i) -> M128i {
+    mutable out: [u8; 16];
+    asm { vpaddb out, a.bytes, b.bytes }
+    M128i { bytes: out }
+}
+
+public machine mm_cmpeq_epi8(a: @M128i, b: @M128i) -> M128i {
+    mutable out: [u8; 16];
+    asm { vpcmpeqb out, a.bytes, b.bytes }
+    M128i { bytes: out }
+}
+
+public machine mm_cmpgt_epi8(a: @M128i, b: @M128i) -> M128i {
+    mutable out: [u8; 16];
+    asm { vpcmpgtb out, a.bytes, b.bytes }
+    M128i { bytes: out }
+}
+
+public machine mm_cmplt_epi8(a: @M128i, b: @M128i) -> M128i {
+    mm_cmpgt_epi8(b, a)
+}
+
+public machine mm_and_si128(a: @M128i, b: @M128i) -> M128i {
+    mutable out: [u8; 16];
+    asm { vpand_u8x16 out, a.bytes, b.bytes }
+    M128i { bytes: out }
+}
+
+public machine mm_or_si128(a: @M128i, b: @M128i) -> M128i {
+    mutable out: [u8; 16];
+    asm { vpor out, a.bytes, b.bytes }
+    M128i { bytes: out }
+}
+
+public machine mm_xor_si128(a: @M128i, b: @M128i) -> M128i {
+    mutable out: [u8; 16];
+    asm { vpxor out, a.bytes, b.bytes }
+    M128i { bytes: out }
+}
+
+public machine mm_andnot_si128(a: @M128i, b: @M128i) -> M128i {
+    let ua: [u32; 4] = m128i_to_u32x4(a);
+    let ub: [u32; 4] = m128i_to_u32x4(b);
+    mutable out: [u32; 4];
+    asm { vpandn_u32x4 out, ua, ub }
+    u32x4_to_m128i(@out)
+}
+
+public machine mm_movemask_epi8(a: @M128i) -> u32 {
+    mutable mask: [u32; 1];
+    asm { vpmovmskb mask, a.bytes }
+    mask[0]
+}
+
+// Flag-to-bool ergonomic wrapper: returns true iff (a & b) == 0 across all 128 bits.
+public machine mm_testz_si128(a: @M128i, b: @M128i) -> bool {
+    let prod: M128i = mm_and_si128(a, b);
+    let zero: M128i = mm_setzero_si128();
+    let eq: M128i = mm_cmpeq_epi8(@prod, @zero);
+    mm_movemask_epi8(@eq) == 65535u32
+}
+
+public machine mm_add_epi16(a: @M128i, b: @M128i) -> M128i {
+    let la: [i16; 8] = m128i_to_i16x8(a);
+    let lb: [i16; 8] = m128i_to_i16x8(b);
+    mutable out: [i16; 8];
+    asm { vpaddw out, la, lb }
+    i16x8_to_m128i(@out)
+}
+
+public machine mm_sub_epi16(a: @M128i, b: @M128i) -> M128i {
+    let la: [i16; 8] = m128i_to_i16x8(a);
+    let lb: [i16; 8] = m128i_to_i16x8(b);
+    mutable out: [i16; 8];
+    asm { vpsubw out, la, lb }
+    i16x8_to_m128i(@out)
+}
+
+public machine mm_mullo_epi16(a: @M128i, b: @M128i) -> M128i {
+    let la: [i16; 8] = m128i_to_i16x8(a);
+    let lb: [i16; 8] = m128i_to_i16x8(b);
+    mutable out: [i16; 8];
+    asm { vpmullw out, la, lb }
+    i16x8_to_m128i(@out)
+}
+
+public machine mm_min_epi16(a: @M128i, b: @M128i) -> M128i {
+    let la: [i16; 8] = m128i_to_i16x8(a);
+    let lb: [i16; 8] = m128i_to_i16x8(b);
+    mutable out: [i16; 8];
+    asm { vpminsw out, la, lb }
+    i16x8_to_m128i(@out)
+}
+
+public machine mm_cmpgt_epi16(a: @M128i, b: @M128i) -> M128i {
+    let la: [i16; 8] = m128i_to_i16x8(a);
+    let lb: [i16; 8] = m128i_to_i16x8(b);
+    mutable out: [i16; 8];
+    asm { vpcmpgtw out, la, lb }
+    i16x8_to_m128i(@out)
+}
+
+public machine mm_cmplt_epi16(a: @M128i, b: @M128i) -> M128i {
+    mm_cmpgt_epi16(b, a)
+}
+
+public machine mm_srai_epi16<const Count: u64>(a: @M128i) -> M128i
+requires Count < 16u64 {
+    let la: [i16; 8] = m128i_to_i16x8(a);
+    mutable out: [i16; 8];
+    asm { vpsraw out, la, Count }
+    i16x8_to_m128i(@out)
+}
+
+public machine mm_add_epi32(a: @M128i, b: @M128i) -> M128i {
+    let la: [i32; 4] = m128i_to_i32x4(a);
+    let lb: [i32; 4] = m128i_to_i32x4(b);
+    mutable out: [i32; 4];
+    asm { vpaddd_i32 out, la, lb }
+    i32x4_to_m128i(@out)
+}
+
+public machine mm_sub_epi32(a: @M128i, b: @M128i) -> M128i {
+    let la: [i32; 4] = m128i_to_i32x4(a);
+    let lb: [i32; 4] = m128i_to_i32x4(b);
+    mutable out: [i32; 4];
+    asm { vpsubd_i32 out, la, lb }
+    i32x4_to_m128i(@out)
+}
+
+public machine mm_slli_epi32<const Count: u64>(a: @M128i) -> M128i
+requires Count < 32u64 {
+    let ua: [u32; 4] = m128i_to_u32x4(a);
+    mutable out: [u32; 4];
+    asm { vpslld out, ua, Count }
+    u32x4_to_m128i(@out)
+}
+
+public machine mm_srli_epi32<const Count: u64>(a: @M128i) -> M128i
+requires Count < 32u64 {
+    let ua: [u32; 4] = m128i_to_u32x4(a);
+    mutable out: [u32; 4];
+    asm { vpsrld out, ua, Count }
+    u32x4_to_m128i(@out)
+}
+
+public machine mm_srai_epi32<const Count: u64>(a: @M128i) -> M128i
+requires Count < 32u64 {
+    let la: [i32; 4] = m128i_to_i32x4(a);
+    mutable out: [i32; 4];
+    asm { vpsrad out, la, Count }
+    i32x4_to_m128i(@out)
+}
+
+// --- SSSE3 ---
+
+public machine mm_shuffle_epi8(table: @M128i, indices: @M128i) -> M128i {
+    mutable out: [u8; 16];
+    asm { vpshufb out, table.bytes, indices.bytes }
+    M128i { bytes: out }
+}
+
+public machine mm_abs_epi16(a: @M128i) -> M128i {
+    let la: [i16; 8] = m128i_to_i16x8(a);
+    mutable out: [i16; 8];
+    asm { vpabsw out, la }
+    i16x8_to_m128i(@out)
+}
+
+// --- SSE4.1 ---
+
+public machine mm_mullo_epi32(a: @M128i, b: @M128i) -> M128i {
+    let la: [i32; 4] = m128i_to_i32x4(a);
+    let lb: [i32; 4] = m128i_to_i32x4(b);
+    mutable out: [i32; 4];
+    asm { vpmulld out, la, lb }
+    i32x4_to_m128i(@out)
+}
+
+// --- SSE / FMA3 / AVX 128-bit & 256-bit float ---
+
+public machine mm_add_ps(a: @M128, b: @M128) -> M128 {
+    mutable out: [f32; 4];
+    asm { vaddps out, a.lanes, b.lanes }
+    M128 { lanes: out }
+}
+
+public machine mm_sub_ps(a: @M128, b: @M128) -> M128 {
+    mutable out: [f32; 4];
+    asm { vsubps out, a.lanes, b.lanes }
+    M128 { lanes: out }
+}
+
+public machine mm_mul_ps(a: @M128, b: @M128) -> M128 {
+    mutable out: [f32; 4];
+    asm { vmulps out, a.lanes, b.lanes }
+    M128 { lanes: out }
+}
+
+public machine mm_fmadd_ps(a: @M128, b: @M128, c: @M128) -> M128 {
+    mutable out: [f32; 4];
+    asm { vfmaddps out, a.lanes, b.lanes, c.lanes }
+    M128 { lanes: out }
+}
+
+public machine mm256_add_ps(a: @M256, b: @M256) -> M256 {
+    mutable out: [f32; 8];
+    asm { add_f32x8 out, a.lanes, b.lanes }
+    M256 { lanes: out }
+}
+
+public machine mm256_sub_ps(a: @M256, b: @M256) -> M256 {
+    mutable out: [f32; 8];
+    asm { sub_f32x8 out, a.lanes, b.lanes }
+    M256 { lanes: out }
+}
+
+public machine mm256_mul_ps(a: @M256, b: @M256) -> M256 {
+    mutable out: [f32; 8];
+    asm { mul_f32x8 out, a.lanes, b.lanes }
+    M256 { lanes: out }
+}
+
+// Fused multiply-add: a * b + c (Intel operand order).
+public machine mm256_fmadd_ps(a: @M256, b: @M256, c: @M256) -> M256 {
+    mutable out: [f32; 8];
+    asm { fma_f32x8 out, c.lanes, a.lanes, b.lanes }
+    M256 { lanes: out }
+}
+
+public machine mm256_hsum_ps(a: @M256) -> f32 {
+    mutable out: [f32; 1];
+    asm { hsum_f32x8 out, a.lanes }
+    out[0]
+}
+
+// --- PCLMULQDQ ---
+
+public machine mm_clmul_fold_si128(acc: @M128i, k: @M128i) -> M128i {
+    mutable out: [u8; 16];
+    asm { vclmul_step out, acc.bytes, k.bytes }
+    M128i { bytes: out }
+}

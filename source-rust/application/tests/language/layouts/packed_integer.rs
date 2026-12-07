@@ -2640,3 +2640,191 @@ public machine main() crashes? Trap {
 "#;
     assert_silent_return_under_each_selection(source);
 }
+
+#[test]
+fn arch_x86_64_safe_intrinsics_match_psi_and_native() {
+    let source = r#"
+use {system}/arch/x86_64.omg as x86;
+
+public machine main() crashes? Trap {
+    let raw: [u8; 20] = [
+        0u8, 0u8,
+        10u8, 20u8, 30u8, 40u8, 50u8, 60u8, 70u8, 80u8,
+        90u8, 100u8, 110u8, 120u8, 130u8, 140u8, 150u8, 160u8,
+        0u8, 0u8
+    ];
+    let v: |x86|::M128i = |x86|::mm_loadu_si128(@raw[..], 2u64);
+    let ones: |x86|::M128i = |x86|::mm_set1_epi8(1i8);
+    let sum8: |x86|::M128i = |x86|::mm_add_epi8(@v, @ones);
+    let zero: |x86|::M128i = |x86|::mm_setzero_si128();
+    let tz_true: bool = |x86|::mm_testz_si128(@v, @zero);
+    let tz_false: bool = |x86|::mm_testz_si128(@v, @v);
+
+    // mm_cmplt_epi8(v, ones): signed bytes < 1 => lanes 12..15 (130..160 as i8 are negative)
+    // bits 12..15 => 4096 + 8192 + 16384 + 32768 = 61440
+    let lt8: |x86|::M128i = |x86|::mm_cmplt_epi8(@v, @ones);
+    let lt8_mask: u32 = |x86|::mm_movemask_epi8(@lt8);
+
+    // Reverse first 4 bytes via mm_shuffle_epi8 (0x80 zeros lanes 4..15)
+    let shuf_idx: |x86|::M128i = |x86|::M128i {
+        bytes: [
+            3u8, 2u8, 1u8, 0u8, 128u8, 128u8, 128u8, 128u8,
+            128u8, 128u8, 128u8, 128u8, 128u8, 128u8, 128u8, 128u8
+        ]
+    };
+    let shuf: |x86|::M128i = |x86|::mm_shuffle_epi8(@v, @shuf_idx);
+
+    let i32a: |x86|::M128i = |x86|::mm_setr_epi32(2i32, -4i32, 6i32, 8i32);
+    let i32b: |x86|::M128i = |x86|::mm_set1_epi32(3i32);
+    let prod32: |x86|::M128i = |x86|::mm_mullo_epi32(@i32a, @i32b);
+    let shifted32: |x86|::M128i = |x86|::mm_srai_epi32::<1>(@prod32);
+
+    // Float 128-bit FMA + cast round-trip
+    let fa: |x86|::M128 = |x86|::mm_setr_ps(1.5f32, 2.0f32, 3.0f32, 4.0f32);
+    let fb: |x86|::M128 = |x86|::mm_set1_ps(2.0f32);
+    let fc: |x86|::M128 = |x86|::mm_set_ps(1.0f32, 0.5f32, 0.25f32, 0.125f32);
+    let fma4: |x86|::M128 = |x86|::mm_fmadd_ps(@fa, @fb, @fc);
+    let f_bits: |x86|::M128i = |x86|::mm_castps_si128(@fma4);
+    let f_rt: |x86|::M128 = |x86|::mm_castsi128_ps(@f_bits);
+
+    // AVX 256-bit splat + FMA + hsum: (2.0 * 3.0 + 1.0) * 8 = 56.0
+    let y_a: |x86|::M256 = |x86|::mm256_set1_ps(2.0f32);
+    let y_b: |x86|::M256 = |x86|::mm256_set1_ps(3.0f32);
+    let y_c: |x86|::M256 = |x86|::mm256_set1_ps(1.0f32);
+    let y_fma: |x86|::M256 = |x86|::mm256_fmadd_ps(@y_a, @y_b, @y_c);
+    let y_sum: f32 = |x86|::mm256_hsum_ps(@y_fma);
+
+    let ok: bool =
+        sum8.bytes[0] == 11u8 && sum8.bytes[15] == 161u8
+        && tz_true && !tz_false
+        && lt8_mask == 61440u32
+        && shuf.bytes[0] == 40u8 && shuf.bytes[3] == 10u8 && shuf.bytes[4] == 0u8
+        && shifted32.bytes[0] == 3u8
+        && f_rt.lanes[0] == 3.125f32 && f_rt.lanes[1] == 4.25f32 && f_rt.lanes[2] == 6.5f32 && f_rt.lanes[3] == 9.0f32
+        && y_sum == 56.0f32;
+
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn arch_x86_64_loadu_si128_rejects_out_of_bounds_slice_at_compile_time() {
+    let source = r#"
+use {system}/arch/x86_64.omg as x86;
+
+public machine main() {
+    let raw: [u8; 16] = [
+        0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8,
+        8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8
+    ];
+    let _v: |x86|::M128i = |x86|::mm_loadu_si128(@raw[..], 1u64);
+}
+"#;
+    let scratch = project_source(source);
+    let (output, report) = observations::run(&scratch, &["--check"], &["build.omg"]);
+    assert!(
+        !output.status.success(),
+        "out-of-bounds mm_loadu_si128 must be refused at compile time:\n{report}"
+    );
+}
+
+#[test]
+fn arch_aarch64_safe_intrinsics_match_psi_and_native() {
+    let source = r#"
+use {system}/arch/aarch64.omg as arm;
+
+public machine main() crashes? Trap {
+    let lo: |arm|::Uint8x8 = |arm|::Uint8x8 { lanes: [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8] };
+    let hi: |arm|::Uint8x8 = |arm|::Uint8x8 { lanes: [9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8] };
+    let full: |arm|::Uint8x16 = |arm|::vcombine_u8(@lo, @hi);
+    let hi_back: |arm|::Uint8x8 = |arm|::vget_high_u8(@full);
+    let ones: |arm|::Uint8x16 = |arm|::vdupq_n_u8(1u8);
+    let acc0: |arm|::Uint32x4 = |arm|::vdupq_n_u32(10u32);
+    // vdotq_u32: acc + [1+2+3+4, 5+6+7+8, 9+10+11+12, 13+14+15+16] = [20, 36, 52, 68]
+    let dot: |arm|::Uint32x4 = |arm|::vdotq_u32(@acc0, @full, @ones);
+
+    // RGB24 planar vld3q_u8 / vst3q_u8 round-trip (16 pixels * 3 channels = 48 bytes)
+    let rgb_in: [u8; 48] = [
+        1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8,
+        13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8,
+        25u8, 26u8, 27u8, 28u8, 29u8, 30u8, 31u8, 32u8, 33u8, 34u8, 35u8, 36u8,
+        37u8, 38u8, 39u8, 40u8, 41u8, 42u8, 43u8, 44u8, 45u8, 46u8, 47u8, 48u8
+    ];
+    let planes: |arm|::Uint8x16x3 = |arm|::vld3q_u8(@rgb_in);
+    mutable rgb_out: [u8; 48];
+    |arm|::vst3q_u8(@mutable rgb_out, @planes);
+
+    // Rounding shift & float FMA (ACLE order: acc + a * b)
+    let s32v: |arm|::Int32x4 = |arm|::Int32x4 { lanes: [3i32, 5i32, -3i32, 8i32] };
+    let rshr: |arm|::Int32x4 = |arm|::vrshrq_n_s32::<1>(@s32v);
+    let facc: |arm|::Float32x4 = |arm|::vdupq_n_f32(1.0f32);
+    let fa: |arm|::Float32x4 = |arm|::Float32x4 { lanes: [2.0f32, 3.0f32, 4.0f32, 5.0f32] };
+    let fb: |arm|::Float32x4 = |arm|::vdupq_n_f32(2.0f32);
+    let ffma: |arm|::Float32x4 = |arm|::vfmaq_f32(@facc, @fa, @fb);
+
+    let ok: bool =
+        hi_back.lanes[0] == 9u8 && hi_back.lanes[7] == 16u8
+        && dot.lanes[0] == 20u32 && dot.lanes[1] == 36u32 && dot.lanes[2] == 52u32 && dot.lanes[3] == 68u32
+        && planes.v0.lanes[0] == 1u8 && planes.v0.lanes[1] == 4u8
+        && planes.v1.lanes[0] == 2u8 && planes.v2.lanes[0] == 3u8
+        && rgb_out[0] == 1u8 && rgb_out[1] == 2u8 && rgb_out[2] == 3u8 && rgb_out[47] == 48u8
+        && rshr.lanes[0] == 2i32 && rshr.lanes[1] == 3i32 && rshr.lanes[2] == -1i32 && rshr.lanes[3] == 4i32
+        && ffma.lanes[0] == 5.0f32 && ffma.lanes[1] == 7.0f32 && ffma.lanes[2] == 9.0f32 && ffma.lanes[3] == 11.0f32;
+
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}
