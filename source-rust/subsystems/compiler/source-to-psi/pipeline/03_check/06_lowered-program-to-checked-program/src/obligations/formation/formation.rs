@@ -249,4 +249,78 @@ mod refusal_tests {
             RefusalReason::ForeignIdentity
         );
     }
+
+    #[test]
+    fn proved_goal_under_multi_push_disjunction_is_discarded_after_pop() {
+        use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarTerm};
+        use terminal_psi::ValueDeclaration;
+
+        let m1 = MachineId::new(1).unwrap();
+        let module = TerminalModule::for_entry(m1);
+        let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let var =
+            |id: u64| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(u64_ty));
+        let lit = |value: u128| ScalarTerm::Integer {
+            scalar_type: u64_ty,
+            value: IntegerValue::Unsigned(value),
+        };
+        let decl = |id: u64| ValueDeclaration {
+            id: ValueId::new(id).unwrap(),
+            scalar_type: ScalarType::Integer(u64_ty),
+            qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+        };
+        let a = var(1);
+        let b = var(2);
+        let c = var(3);
+        let div_c_b = ScalarTerm::ExactIntegerDivide {
+            scalar_type: u64_ty,
+            left: Box::new(c),
+            right: Box::new(b.clone()),
+        };
+        let div_eq_one = Proposition::Equal(div_c_b, lit(1));
+        // 3-way disjunction: `a == 0 || b == 0 || (c / b) == 1`.
+        // Forming the third arm pushes two temporary premises (`a != 0` and
+        // `b != 0`) and pops both in a single `pop_implication_premise(2)`.
+        let guarded_disjunction = Proposition::Disjunction(vec![
+            Proposition::Equal(a, lit(0)),
+            Proposition::Equal(b.clone(), lit(0)),
+            div_eq_one.clone(),
+        ]);
+
+        // Negative twin: after the disjunction pops its temporary premises, a
+        // subsequent unguarded `c / b == 1` must not reuse the cached `b != 0`.
+        let mut activity = crate::ProofSearchActivity::default();
+        let mut negative = Scope::for_signature(
+            &module,
+            m1,
+            vec![decl(1), decl(2), decl(3)],
+            &[],
+            &TerminalMachineResult::Unit,
+            &mut activity,
+        );
+        assert!(
+            negative
+                .clauses(
+                    &[guarded_disjunction.clone(), div_eq_one.clone()],
+                    "requires"
+                )
+                .is_err(),
+            "goal proved under a popped disjunction premise must not leak"
+        );
+
+        // Positive twin: supplying `b >= 1` outside the disjunction makes both
+        // occurrences form cleanly.
+        let b_ge_1 = Proposition::LessOrEqual(lit(1), b);
+        let mut positive = Scope::for_signature(
+            &module,
+            m1,
+            vec![decl(1), decl(2), decl(3)],
+            &[],
+            &TerminalMachineResult::Unit,
+            &mut activity,
+        );
+        positive
+            .clauses(&[b_ge_1, guarded_disjunction, div_eq_one], "requires")
+            .expect("outer bound must allow both guarded and unguarded divisions");
+    }
 }
