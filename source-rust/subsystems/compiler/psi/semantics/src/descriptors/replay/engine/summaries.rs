@@ -331,7 +331,7 @@ impl<'a> Replay<'a> {
             return false;
         };
         !path.contains(&StructuralPathSegment::Referent)
-            && !external_backing(self.types, root_type, &path)
+            && !external_backing(&*self.type_index, root_type, &path)
     }
 
     pub(crate) fn exported(
@@ -481,7 +481,7 @@ impl<'a> Replay<'a> {
                     terminal_psi::reading_borrow_pair_pattern!()
                         | StructuralAccess::WriteOnlyBorrow
                 ) && !(access == StructuralAccess::Owned
-                    && external_backing(self.types, structural_type, &projection.path))
+                    && external_backing(&*self.type_index, structural_type, &projection.path))
                 {
                     return None;
                 }

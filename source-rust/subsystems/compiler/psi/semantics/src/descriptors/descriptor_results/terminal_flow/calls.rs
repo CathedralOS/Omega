@@ -73,9 +73,9 @@ impl FlowAdapter<'_> {
         // When the module provides a closed finite roster of realized
         // descriptors for this contract, replay joins their summaries instead
         // of retiring every writable argument slot.
-        let call = public_invocation(
+        let call = public_invocation_indexed(
             operation.id,
-            &self.module.types.structural_types,
+            self.zeroed_cases.types(),
             self.slot_kind,
             &contract,
             realizations.clone(),
@@ -90,8 +90,8 @@ impl FlowAdapter<'_> {
                 .iter()
                 .filter(|actual| actual.access != StructuralAccess::SharedBorrow)
             {
-                step.definitions.extend(writable_descriptor_slots(
-                    &self.module.types.structural_types,
+                step.definitions.extend(writable_descriptor_slots_indexed(
+                    self.zeroed_cases.types(),
                     &self.graph.place_types,
                     actual,
                     self.slot_kind,
@@ -164,8 +164,8 @@ impl FlowAdapter<'_> {
                                 && formal.access != StructuralAccess::Owned
                                 && formal.access == actual.access
                                 && actual.path.is_empty()
-                                && self.slot_kind.borrows_inline_storage(
-                                    &self.module.types.structural_types,
+                                && self.slot_kind.borrows_inline_storage_indexed(
+                                    self.zeroed_cases.types(),
                                     actual.place,
                                     formal.structural_type,
                                 )
@@ -178,9 +178,9 @@ impl FlowAdapter<'_> {
                     );
                 }
             }
-            let mut call = public_invocation(
+            let mut call = public_invocation_indexed(
                 operation.id,
-                &self.module.types.structural_types,
+                self.zeroed_cases.types(),
                 self.slot_kind,
                 &public,
                 if implemented {
@@ -201,6 +201,7 @@ impl FlowAdapter<'_> {
                     self.tracks_native_addresses,
                     &mut call,
                     self.module,
+                    self.zeroed_cases.types(),
                     self.machine,
                     terminal_graph_machine(self.machines, callee)?,
                     position,
@@ -263,7 +264,7 @@ impl FlowAdapter<'_> {
                                 && self.graph.place_types.get(&actual.place).is_some_and(
                                     |root_ty| {
                                         !super::super::external_backing(
-                                            &self.module.types.structural_types,
+                                            self.zeroed_cases.types(),
                                             *root_ty,
                                             &actual.path,
                                         )
@@ -368,6 +369,7 @@ impl FlowAdapter<'_> {
                 self.machine,
                 position,
                 self.module,
+                self.zeroed_cases.types(),
                 callee_body,
                 self.slot_kind,
                 semantic_vocabulary::InvocationSite::Operation(operation.id),
@@ -608,9 +610,9 @@ impl FlowAdapter<'_> {
                 // executes no helper body and writes no protected field.
                 *needs_invocation_summary = false;
             } else if self.slot_kind != DescriptorSlotKind::AccessOrigins {
-                let call = provider_invocation_with_write_effect(
+                let call = provider_invocation_with_write_effect_indexed(
                     operation.id,
-                    &self.module.types.structural_types,
+                    self.zeroed_cases.types(),
                     self.slot_kind,
                     declaration,
                     structural_arguments,
@@ -750,7 +752,7 @@ impl FlowAdapter<'_> {
                                 .is_ok_and(|declared| declared.len() == slots.len())
                         })
             })
-            && super::super::provider_outputs_cover_writable_slots(types, declaration)
+            && super::super::provider_outputs_cover_writable_slots_indexed(indexed, declaration)
             && actuals.iter().all(|actual| {
                 let Some(root_type) = self.graph.place_types.get(&actual.place) else {
                     return false;

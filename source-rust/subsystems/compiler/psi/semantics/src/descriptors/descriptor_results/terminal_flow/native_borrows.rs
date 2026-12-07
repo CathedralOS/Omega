@@ -340,4 +340,134 @@ impl DescriptorMachine {
             .insert((position, source, destination), Projection::upgraded());
         Some(())
     }
+
+    pub(crate) fn native_address_actual_indexed<'a>(
+        &self,
+        types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+        _position: DescriptorPosition,
+        parameter: ValueId,
+        sources: impl IntoIterator<Item = (DescriptorPosition, &'a StructuralArgument)>,
+        exact: bool,
+        parameters: Vec<ValueId>,
+        opaque: bool,
+    ) -> Option<NativeAddressActual> {
+        Some(NativeAddressActual {
+            parameter,
+            exact,
+            parameters,
+            opaque,
+            sources: sources
+                .into_iter()
+                .map(|(at, source)| self.native_observation_indexed(types, at, source))
+                .collect::<Option<Vec<_>>>()?,
+        })
+    }
+
+    fn native_observation_indexed(
+        &self,
+        types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+        at: DescriptorPosition,
+        source: &StructuralArgument,
+    ) -> Option<NativeAddressObservation> {
+        let root = *self.place_types.get(&source.place)?;
+        let (location, projection, capture) =
+            captured_storage_source_indexed(types, source.place, &source.path, root, at)?;
+        Some(NativeAddressObservation {
+            at,
+            location,
+            projection,
+            storage_address: capture == CapturedBacking::StorageAddress,
+            pointee: crate::runtime_structural_path_tip(types, root, &source.path)
+                .map(|row| row.id),
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn native_address_borrow_indexed<'a>(
+        &mut self,
+        types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+        position: DescriptorPosition,
+        step: &mut DescriptorFlowStep,
+        operation: semantic_vocabulary::OperationId,
+        result: &terminal_psi::StructuralOperationResult,
+        sources: impl IntoIterator<Item = (DescriptorPosition, &'a StructuralArgument)>,
+        exact: bool,
+        parameters: Vec<ValueId>,
+        opaque: bool,
+    ) -> Option<()> {
+        let destination = DescriptorLocation::whole(result.place);
+        let StructuralTypeShape::Reference { referent, .. } =
+            types.find(result.structural_type)?.shape
+        else {
+            return None;
+        };
+        let mut known = false;
+        let mut needs_native_formation = false;
+        let mut reads = Vec::new();
+        for (at, source) in sources {
+            known = true;
+            let mut observed = self.native_observation_indexed(types, at, source)?;
+            let enclosing = !exact || observed.pointee != Some(referent);
+            needs_native_formation |= enclosing;
+            if enclosing {
+                observed.projection = Some(
+                    observed
+                        .projection
+                        .unwrap_or_else(|| Projection::new(&[]))
+                        .into_native_enclosing_storage(),
+                );
+            }
+            reads.push(observed);
+        }
+        if known {
+            step.native_borrow = Some(Box::new((destination.clone(), reads)));
+        }
+        let origins = self.originations.entry(position).or_default();
+        origins.retain(|(location, _)| location != &destination);
+        if !known || opaque || needs_native_formation || !parameters.is_empty() {
+            origins.push((
+                destination,
+                DescriptorCallOrigin::NativeAddress {
+                    opaque,
+                    exact_parameters: exact,
+                    parameters,
+                    machine: self.id,
+                    operation,
+                    place: result.place,
+                    carrier: result.structural_type,
+                    projection: Projection::new(&[]),
+                },
+            ));
+        }
+        Some(())
+    }
+
+    pub(crate) fn mutability_upgrade_indexed(
+        &mut self,
+        types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+        position: DescriptorPosition,
+        step: &mut DescriptorFlowStep,
+        source: &StructuralArgument,
+        result: &terminal_psi::StructuralOperationResult,
+    ) -> Option<()> {
+        let query = super::super::contents::descriptor_contents_query_indexed(
+            types,
+            source.place,
+            *self.place_types.get(&source.place)?,
+            &source.path,
+            None,
+        )?;
+        let source = query.observation();
+        let destination = DescriptorLocation::whole(result.place);
+        step.replace_value_inputs([source.clone()]);
+        step.derivations.push((source.clone(), destination.clone()));
+        if let Some(origins) = self.originations.get_mut(&position) {
+            origins.retain(|(location, _)| location != &destination);
+        }
+        self.contents_queries
+            .insert((position, source.clone(), destination.clone()), query);
+        self.projections
+            .insert((position, source, destination), Projection::upgraded());
+        Some(())
+    }
 }

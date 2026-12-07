@@ -318,7 +318,7 @@ pub(crate) fn is_shared_reference_carrier<'types>(
 }
 
 pub fn reference_source_storage_path<'types, 'path>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     path: &'path [terminal_psi::StructuralPathSegment],
 ) -> &'path [terminal_psi::StructuralPathSegment] {

@@ -22,8 +22,49 @@ pub fn borrowed_result_leaves<'types>(
     multiplicity: StructuralMultiplicity,
     maximum_leaves: usize,
 ) -> Result<Vec<BorrowedResultLeaf>, &'static str> {
+    borrowed_result_leaves_with(
+        |id| {
+            let mut declarations = types.clone().filter(|row| row.id == id);
+            let declaration = declarations
+                .next()
+                .ok_or("dynamic result has an unknown structural type")?;
+            if declarations.next().is_some() {
+                return Err("dynamic result has an ambiguous structural type");
+            }
+            Ok(declaration)
+        },
+        root,
+        multiplicity,
+        maximum_leaves,
+    )
+}
+
+pub(crate) fn borrowed_result_leaves_indexed<'types>(
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'types>,
+    root: StructuralTypeId,
+    multiplicity: StructuralMultiplicity,
+    maximum_leaves: usize,
+) -> Result<Vec<BorrowedResultLeaf>, &'static str> {
+    borrowed_result_leaves_with(
+        |id| match (types.unique(id), types.find(id)) {
+            (Some(declaration), _) => Ok(declaration),
+            (None, Some(_)) => Err("dynamic result has an ambiguous structural type"),
+            (None, None) => Err("dynamic result has an unknown structural type"),
+        },
+        root,
+        multiplicity,
+        maximum_leaves,
+    )
+}
+
+fn borrowed_result_leaves_with<'types>(
+    lookup: impl Fn(StructuralTypeId) -> Result<&'types StructuralTypeDeclaration, &'static str>,
+    root: StructuralTypeId,
+    multiplicity: StructuralMultiplicity,
+    maximum_leaves: usize,
+) -> Result<Vec<BorrowedResultLeaf>, &'static str> {
     let mut roster = BorrowedResultRoster {
-        types,
+        lookup,
         multiplicity,
         maximum_leaves,
         active: Vec::new(),
@@ -36,16 +77,16 @@ pub fn borrowed_result_leaves<'types>(
     Ok(roster.leaves)
 }
 
-struct BorrowedResultRoster<I> {
-    types: I,
+struct BorrowedResultRoster<F> {
+    lookup: F,
     multiplicity: StructuralMultiplicity,
     maximum_leaves: usize,
     active: Vec<StructuralTypeId>,
     leaves: Vec<BorrowedResultLeaf>,
 }
 
-impl<'types, I: Iterator<Item = &'types StructuralTypeDeclaration> + Clone>
-    BorrowedResultRoster<I>
+impl<'types, F: Fn(StructuralTypeId) -> Result<&'types StructuralTypeDeclaration, &'static str>>
+    BorrowedResultRoster<F>
 {
     fn push(
         &mut self,
@@ -75,13 +116,7 @@ impl<'types, I: Iterator<Item = &'types StructuralTypeDeclaration> + Clone>
         if self.active.contains(&root) {
             return Err("dynamic result contains a cyclic owned type");
         }
-        let mut declarations = self.types.clone().filter(|row| row.id == root);
-        let declaration = declarations
-            .next()
-            .ok_or("dynamic result has an unknown structural type")?;
-        if declarations.next().is_some() {
-            return Err("dynamic result has an ambiguous structural type");
-        }
+        let declaration = (self.lookup)(root)?;
         match &declaration.shape {
             StructuralTypeShape::Reference { access, referent } => {
                 return self.push(path, *access, BorrowedResultLeafKind::Reference(*referent));
@@ -92,9 +127,8 @@ impl<'types, I: Iterator<Item = &'types StructuralTypeDeclaration> + Clone>
                 | ByteSequenceCarrier::BoundedView { access, .. },
             ) => {
                 let access = if path.is_empty() {
-                    crate::descriptors::descriptor_results::descriptor_value_access(
-                        self.types.clone(),
-                        root,
+                    crate::descriptors::descriptor_results::descriptor_value_access_declaration(
+                        declaration,
                         self.multiplicity,
                     )
                     .ok_or("dynamic result descriptor has incompatible access and multiplicity")?
