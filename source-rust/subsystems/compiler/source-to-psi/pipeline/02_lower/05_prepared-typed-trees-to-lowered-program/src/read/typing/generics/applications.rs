@@ -132,7 +132,8 @@ impl<'source> Program<'source> {
                         .map(|machine| machine.symbol)
                         != Some(target))
             {
-                return Err(unavailable(
+                return Err(foreign(
+                    id,
                     "generic application has another source owner or declaration",
                 ));
             }
@@ -482,7 +483,8 @@ impl<'source> Program<'source> {
             | crate::source_state::data::TypeParameterKind::Value { type_reference }) =
                 parameter.kind
             else {
-                return Err(unavailable(
+                return Err(foreign(
+                    id,
                     "generic application changed its declared binder kind",
                 ));
             };
