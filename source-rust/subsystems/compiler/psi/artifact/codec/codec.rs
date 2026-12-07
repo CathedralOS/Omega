@@ -22,7 +22,7 @@ const PUBLISHED_ARTIFACT_FORMAT_MARKER: u16 = 4;
 #[derive(Debug, Clone)]
 struct PublicationSection {
     metadata: std::sync::Arc<psi_publication_records::PublishedEntryMetadata>,
-    evidence: Option<std::sync::Arc<crate::EvidenceSeals>>,
+    evidence: Option<crate::EncodedOperationEvidence>,
     bytes: std::sync::Arc<[u8]>,
 }
 
@@ -155,11 +155,11 @@ impl CanonicalTerminalArtifact {
         }
         let metadata_bytes = record_storage::encode(metadata.as_ref(), Default::default())
             .map_err(|error| CanonicalTerminalArtifactError::Publication(error.to_string()))?;
-        let evidence_bytes = evidence
-            .as_deref()
-            .map(crate::encode_operation_evidence)
+        let (evidence, evidence_bytes) = evidence
+            .map(crate::EncodedOperationEvidence::encode)
             .transpose()
-            .map_err(CanonicalTerminalArtifactError::Semantic)?;
+            .map_err(CanonicalTerminalArtifactError::Semantic)?
+            .unzip();
         let mut bytes = Vec::new();
         encode_section_len(&mut bytes, metadata_bytes.len());
         bytes.extend_from_slice(&metadata_bytes);
@@ -200,6 +200,11 @@ impl CanonicalTerminalArtifact {
     }
 
     pub fn published_evidence(&self) -> Option<&std::sync::Arc<crate::EvidenceSeals>> {
+        self.encoded_evidence()
+            .map(crate::EncodedOperationEvidence::evidence)
+    }
+
+    pub fn encoded_evidence(&self) -> Option<&crate::EncodedOperationEvidence> {
         self.publication.as_ref()?.evidence.as_ref()
     }
 
