@@ -23,6 +23,15 @@ pub enum FrameProtocolEffect {
         register: MachineRegister,
         frame_offset_bytes: u32,
     },
+    /// The instruction stores (prologue) or reloads (epilogue) two adjacent
+    /// 8-byte registers at `frame_offset_bytes` (`first`) and
+    /// `frame_offset_bytes + 8` (`second`) above the stack pointer when that
+    /// instruction executes.
+    RegisterPair {
+        first: MachineRegister,
+        second: MachineRegister,
+        frame_offset_bytes: u32,
+    },
     /// The instruction leaves the stack pointer and preserved registers as
     /// they were: a stack-commit probe or an address computation.
     Unchanged,

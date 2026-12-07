@@ -413,9 +413,30 @@ fn arm64_codes(codes: &[u8], start: usize) -> Result<Arm64Frame, String> {
                 frame_bytes += u64::from(byte) * 16;
                 1
             }
+            0x40..=0x7f => {
+                let offset = u64::from(byte & 63) * 8;
+                saved.push((MachineRegister::Aarch64X(29), frame_bytes + offset));
+                saved.push((MachineRegister::Aarch64X(30), frame_bytes + offset + 8));
+                1
+            }
             0xc0..=0xc7 => {
                 let low = next(1)?[0];
                 frame_bytes += (u64::from(byte & 7) << 8 | u64::from(low)) * 16;
+                2
+            }
+            0xc8..=0xcb => {
+                let low = next(1)?[0];
+                let index = (byte & 3) << 2 | low >> 6;
+                if index > 9 {
+                    return Err(format!("ARM64 save_regp index {index} is out of range"));
+                }
+                let offset = u64::from(low & 63) * 8;
+                let first = 19 + index;
+                saved.push((MachineRegister::Aarch64X(first), frame_bytes + offset));
+                saved.push((
+                    MachineRegister::Aarch64X(first + 1),
+                    frame_bytes + offset + 8,
+                ));
                 2
             }
             0xd0..=0xd3 | 0xdc..=0xdd => {
@@ -427,6 +448,21 @@ fn arm64_codes(codes: &[u8], start: usize) -> Result<Arm64Frame, String> {
                     MachineRegister::Aarch64V(8 + ((byte & 1) << 2 | low >> 6))
                 };
                 saved.push((register, frame_bytes + offset));
+                2
+            }
+            0xd8..=0xd9 => {
+                let low = next(1)?[0];
+                let index = (byte & 1) << 2 | low >> 6;
+                if index > 6 {
+                    return Err(format!("ARM64 save_fregp index {index} is out of range"));
+                }
+                let offset = u64::from(low & 63) * 8;
+                let first = 8 + index;
+                saved.push((MachineRegister::Aarch64V(first), frame_bytes + offset));
+                saved.push((
+                    MachineRegister::Aarch64V(first + 1),
+                    frame_bytes + offset + 8,
+                ));
                 2
             }
             0xe0 => {

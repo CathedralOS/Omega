@@ -119,6 +119,9 @@ fn append_unwind_info(
                     }
                 }
             }
+            FrameProtocolEffect::RegisterPair { .. } => {
+                return Err(unrepresentable("a paired register save on x64"));
+            }
         }
     }
     let count = u8::try_from(slots.len())

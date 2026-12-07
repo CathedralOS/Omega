@@ -38,16 +38,12 @@ pub fn encode_planned_aapcs64_frame_protocol(
     let mut prologue_steps = FrameProtocolSteps::default();
     let mut epilogue_steps = FrameProtocolSteps::default();
     append_frame_allocation(&mut prologue, &mut prologue_steps, upper_bytes, probe)?;
-    for slot in slots {
-        let relative = Aarch64FrameSlot {
-            offset_bytes: slot.offset_bytes - lower_bytes,
-            ..*slot
-        };
-        append_slot(
+    let transfers = plan_slot_transfers(model, slots, lower_bytes)?;
+    for transfer in &transfers {
+        append_transfer(
             &mut prologue,
             &mut prologue_steps,
-            model,
-            &relative,
+            *transfer,
             scratch,
             false,
         )?;
@@ -56,19 +52,8 @@ pub fn encode_planned_aapcs64_frame_protocol(
         append_frame_allocation(&mut prologue, &mut prologue_steps, lower_bytes, probe)?;
         append_stack_adjust(&mut epilogue, &mut epilogue_steps, lower_bytes, false)?;
     }
-    for slot in slots.iter().rev() {
-        let relative = Aarch64FrameSlot {
-            offset_bytes: slot.offset_bytes - lower_bytes,
-            ..*slot
-        };
-        append_slot(
-            &mut epilogue,
-            &mut epilogue_steps,
-            model,
-            &relative,
-            scratch,
-            true,
-        )?;
+    for transfer in transfers.iter().rev() {
+        append_transfer(&mut epilogue, &mut epilogue_steps, *transfer, scratch, true)?;
     }
     append_stack_adjust(&mut epilogue, &mut epilogue_steps, upper_bytes, false)?;
     Ok(EncodedFrameProtocol {
@@ -124,41 +109,156 @@ fn record(
         .ok_or(Aarch64FrameProtocolError::InvalidFrameSize)
 }
 
-/// Save or reload one slot. A slot beyond the scaled 12-bit displacement first
-/// forms its address in the scratch register; those words change nothing an
-/// unwinder restores, and the final store or load moves the register.
-fn append_slot(
+#[derive(Debug, Clone, Copy)]
+enum SlotTransfer {
+    Single {
+        register: Register,
+        offset_bytes: u64,
+    },
+    Pair {
+        first: Register,
+        second: Register,
+        offset_bytes: u64,
+    },
+}
+
+fn pairable_registers(first: Register, second: Register) -> bool {
+    // Only pair consecutive registers that both AArch64 signed-offset `stp`/`ldp`
+    // and Windows ARM64 `.xdata` (`save_regp`, `save_fplr`, `save_fregp`) encode
+    // directly within `[sp, #0..=504]`.
+    matches!(
+        (first, second),
+        (Register::X(a @ 19..=27), Register::X(b)) if b == a + 1
+    ) || matches!((first, second), (Register::X(29), Register::X(30)))
+        || matches!(
+            (first, second),
+            (Register::D(a @ 8..=14), Register::D(b)) if b == a + 1
+        )
+}
+
+fn plan_slot_transfers(
+    model: &ValidatedPhysicalRegisterModel,
+    slots: &[Aarch64FrameSlot],
+    lower_bytes: u64,
+) -> Result<Vec<SlotTransfer>, Aarch64FrameProtocolError> {
+    let mut resolved = Vec::with_capacity(slots.len());
+    for slot in slots {
+        resolved.push((register(model, slot.view)?, slot.offset_bytes - lower_bytes));
+    }
+    let mut transfers = Vec::with_capacity(resolved.len());
+    let mut index = 0;
+    while index < resolved.len() {
+        let (first, offset_bytes) = resolved[index];
+        if let Some(&(second, next_offset)) = resolved.get(index + 1)
+            && next_offset == offset_bytes + 8
+            && offset_bytes <= MAX_DIRECT_SAVE_OFFSET_BYTES
+            && pairable_registers(first, second)
+        {
+            transfers.push(SlotTransfer::Pair {
+                first,
+                second,
+                offset_bytes,
+            });
+            index += 2;
+        } else {
+            transfers.push(SlotTransfer::Single {
+                register: first,
+                offset_bytes,
+            });
+            index += 1;
+        }
+    }
+    Ok(transfers)
+}
+
+fn machine_register(register: Register) -> MachineRegister {
+    match register {
+        Register::X(number) => MachineRegister::Aarch64X(number),
+        Register::D(number) | Register::Q(number) => MachineRegister::Aarch64V(number),
+    }
+}
+
+/// Save or reload one slot or one adjacent pair. A single slot beyond the scaled
+/// 12-bit displacement first forms its address in the scratch register; those
+/// words change nothing an unwinder restores, and the final store or load moves
+/// the register.
+fn append_transfer(
     bytes: &mut Vec<u8>,
     steps: &mut FrameProtocolSteps,
-    model: &ValidatedPhysicalRegisterModel,
-    slot: &Aarch64FrameSlot,
+    transfer: SlotTransfer,
     scratch: Option<u8>,
     load: bool,
 ) -> Result<(), Aarch64FrameProtocolError> {
-    let start = bytes.len();
-    let saved = register(model, slot.view)?;
-    append_memory(bytes, saved, slot.offset_bytes, scratch, load)?;
-    let words = (bytes.len() - start) / 4;
-    for word in 1..words {
-        record(
-            steps,
-            &bytes[..start + 4 * word],
-            FrameProtocolEffect::Unchanged,
-        )?;
+    match transfer {
+        SlotTransfer::Single {
+            register: saved,
+            offset_bytes,
+        } => {
+            let start = bytes.len();
+            append_memory(bytes, saved, offset_bytes, scratch, load)?;
+            let words = (bytes.len() - start) / 4;
+            for word in 1..words {
+                record(
+                    steps,
+                    &bytes[..start + 4 * word],
+                    FrameProtocolEffect::Unchanged,
+                )?;
+            }
+            record(
+                steps,
+                bytes,
+                FrameProtocolEffect::Register {
+                    register: machine_register(saved),
+                    frame_offset_bytes: u32::try_from(offset_bytes)
+                        .map_err(|_| Aarch64FrameProtocolError::OffsetOutOfRange)?,
+                },
+            )
+        }
+        SlotTransfer::Pair {
+            first,
+            second,
+            offset_bytes,
+        } => {
+            append_pair_memory(bytes, first, second, offset_bytes, load)?;
+            record(
+                steps,
+                bytes,
+                FrameProtocolEffect::RegisterPair {
+                    first: machine_register(first),
+                    second: machine_register(second),
+                    frame_offset_bytes: u32::try_from(offset_bytes)
+                        .map_err(|_| Aarch64FrameProtocolError::OffsetOutOfRange)?,
+                },
+            )
+        }
     }
-    let register = match saved {
-        Register::X(number) => MachineRegister::Aarch64X(number),
-        Register::D(number) | Register::Q(number) => MachineRegister::Aarch64V(number),
+}
+
+fn append_pair_memory(
+    bytes: &mut Vec<u8>,
+    first: Register,
+    second: Register,
+    offset_bytes: u64,
+    load: bool,
+) -> Result<(), Aarch64FrameProtocolError> {
+    if !offset_bytes.is_multiple_of(8) || offset_bytes > MAX_DIRECT_SAVE_OFFSET_BYTES {
+        return Err(Aarch64FrameProtocolError::OffsetOutOfRange);
+    }
+    let imm7 = (offset_bytes / 8) as u32;
+    let (base, rt1, rt2) = match (first, second) {
+        (Register::X(rt1), Register::X(rt2)) => {
+            (if load { 0xa940_0000 } else { 0xa900_0000 }, rt1, rt2)
+        }
+        (Register::D(rt1), Register::D(rt2)) => {
+            (if load { 0x6d40_0000 } else { 0x6d00_0000 }, rt1, rt2)
+        }
+        _ => return Err(Aarch64FrameProtocolError::NonCanonicalSlots),
     };
-    record(
-        steps,
+    append_word(
         bytes,
-        FrameProtocolEffect::Register {
-            register,
-            frame_offset_bytes: u32::try_from(slot.offset_bytes)
-                .map_err(|_| Aarch64FrameProtocolError::OffsetOutOfRange)?,
-        },
-    )
+        base | (imm7 << 15) | (u32::from(rt2) << 10) | (31 << 5) | u32::from(rt1),
+    );
+    Ok(())
 }
 
 fn append_probe_touch(bytes: &mut Vec<u8>) {
