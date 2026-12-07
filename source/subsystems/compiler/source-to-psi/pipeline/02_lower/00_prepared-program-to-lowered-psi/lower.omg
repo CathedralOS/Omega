@@ -46,6 +46,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use representations/layout.omg as lay;
 use representations/mono.omg as mono;
+use pipeline/02_lower/00_prepared-program-to-lowered-psi/const_patterns.omg as cpat;
 
 public machine lifecycle_example() -> bool terminates? {
     mutable ts: |lex|::TokenStream;
@@ -11564,7 +11565,7 @@ requires i < 4090 terminates? {
     }
     machine pm_int_arm(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, cur: u64, subj_v: u64, subj_ty: u16, res_p: u64, res_ty: u16, eff_exp: u16, arm_jmps: @mutable [u64; 16], jcnt: u64, exp: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
     requires cur < 4090, jcnt < 15 terminates? {
-        let pat: ExprResult = lower_pat_int(src, ts, cur, subj_ty, base, ir);
+        let pat: ExprResult = lower_pat_int(src, prog, ts, cur, subj_ty, base, ir);
         let p_ok: bool = pat.val_id > 0 && pat.next_tok < 4092 && tok_kind(ts, pat.next_tok) == |lex|::TOK_ARROW;
         let cmp_v: u64 = match p_ok {
             true -> emit_val_inst(|fir|::OP_CMP_EQ, |fir|::TY_BOOL, subj_v, pat.val_id, 0, pos, ir),
@@ -13014,21 +13015,10 @@ data MatchArmStep [copy] {
     is_irrefutable: u8;
 }
 
-// Helper: parse integer literal (or `-int`) at `cur` -> ExprResult (val_id = const ValId).
-machine lower_pat_int(src: @[u8], ts: @|lex|::TokenStream, cur: u64, ty: u16, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
-    let is_neg: bool = tok_kind(ts, cur) == |lex|::TOK_MINUS && cur < 4094 && tok_kind(ts, cur + 1) == |lex|::TOK_INT;
-    let tok_i: u64 = match is_neg { true -> cur + 1, _ -> cur };
-    let p_pos: u64 = tok_abs_start(ts, tok_i, base);
-    let p_len: u64 = tok_len(ts, tok_i);
-    let parsed: |lex|::ParsedInt = |lex|::parse_int_span(src, p_pos, p_len);
-    let sty: u16 = suffix_to_type(parsed.suf_kind);
-    let neg_f: u64 = match is_neg { true -> 1, _ -> 0 };
-    let ok: bool = tok_i < |lex|::TOK_LAST && tok_kind(ts, tok_i) == |lex|::TOK_INT && parsed.ok && (sty == |fir|::TY_NONE || sty == ty);
-    let vid: u64 = match ok { true -> emit_val_inst(|fir|::OP_CONST_INT, ty, neg_f, 0, parsed.val, p_pos, ir), _ -> 0 };
-    transition vid > 0 && tok_i < |lex|::TOK_LAST {
-        true -> ExprResult { val_id: vid, type_id: ty, next_tok: tok_i + 1 },
-        _ -> err_expr_d(ir, 175, p_pos)
-    }
+// Helper: parse qualified `|alias|::CONST`, local `CONST`, or integer literal (`[-]INT`) at `cur`.
+machine lower_pat_int(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, cur: u64, ty: u16, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+    let r: |cpat|::PatConstResult = |cpat|::lower_int_or_const_pat(src, prog, ts, cur, ty, base, ir);
+    ExprResult { val_id: r.val_id, type_id: r.type_id, next_tok: r.next_tok }
 }
 
 // Helper: bind one record field pattern `f` or `f: bind_name` from `subj_pid` -> next_tok (0 = fail).
@@ -14811,7 +14801,7 @@ requires lb_i < 4094 terminates? {
                 ts: @|lex|::TokenStream, ai: u64, sv: u64, sty: u16, jmps: @mutable [u64; 32], jcnt: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR
             ) -> u64
             requires jcnt < 32 terminates? {
-                let pat: ExprResult = lower_pat_int(src, ts, ai, sty, base, ir);
+                let pat: ExprResult = lower_pat_int(src, prog, ts, ai, sty, base, ir);
                 let p_ok: bool = pat.val_id > 0 && pat.next_tok < 4092 && tok_kind(ts, pat.next_tok) == |lex|::TOK_ARROW;
                 let cv: u64 = match p_ok { true -> emit_val_inst(|fir|::OP_CMP_EQ, |fir|::TY_BOOL, sv, pat.val_id, 0, pos, ir), _ -> 0 };
                 let br: u64 = match cv > 0 { true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_BOOL, dst: 0, arg0: cv, arg1: 0, imm: 0, src_tok: pos }, pos), _ -> 0 };
@@ -15713,7 +15703,9 @@ machine lower_one_match_arm(
         let is_sum_pat: bool = is_q_sum_pat || (sum_did > 0 && cur < 4090 && k == |lex|::TOK_IDENT && tok_kind(ts, cur + 1) == |lex|::TOK_COLON2 && tok_kind(ts, cur + 2) == |lex|::TOK_IDENT);
         let is_dom_pat: bool = sum_did == 0 && rec_did > 0 && cur < 4090 && k == |lex|::TOK_IDENT && tok_kind(ts, cur + 1) == |lex|::TOK_COLON2 && tok_kind(ts, cur + 2) == |lex|::TOK_IDENT && tok_kind(ts, cur + 3) == |lex|::TOK_ARROW;
         let is_rec_pat: bool = rec_did > 0 && cur < 4090 && k == |lex|::TOK_IDENT && tok_kind(ts, cur + 1) == |lex|::TOK_LBRACE;
-        let is_bare_bind: bool = sum_did == 0 && rec_did == 0 && cur < 4093 && k == |lex|::TOK_IDENT && !is_wild && !is_wild_if && tok_kind(ts, cur + 1) == |lex|::TOK_ARROW;
+        let is_q_const_pat: bool = sum_did == 0 && rec_did == 0 && is_int_type(subj.type_id) && |cpat|::is_qualified_const_pat(ts, cur);
+        let is_local_const_pat: bool = sum_did == 0 && rec_did == 0 && is_int_type(subj.type_id) && !is_wild && !is_wild_if && |cpat|::is_local_const_pat(src, prog, ts, cur, base);
+        let is_bare_bind: bool = sum_did == 0 && rec_did == 0 && cur < 4093 && k == |lex|::TOK_IDENT && !is_wild && !is_wild_if && !is_local_const_pat && tok_kind(ts, cur + 1) == |lex|::TOK_ARROW;
         let saved_pc: u64 = ir.place_count;
         transition {
             cur >= 4090 -> MatchArmStep { ok: false, next_tok: 0, res_p: 0, res_ty: |fir|::TY_NONE, jmp_id: 0, is_irrefutable: 0 },
@@ -15727,7 +15719,7 @@ machine lower_one_match_arm(
                 -> branch_arm(src, prog, mono, prov, ts, subj.val_id, cur + 2, res_p, res_ty, pos, base, ir),
             subj.type_id == |fir|::TY_BOOL && k == |lex|::TOK_FALSE && tok_kind(ts, cur + 1) == |lex|::TOK_ARROW
                 -> branch_false_pat(src, prog, mono, prov, ts, subj.val_id, cur + 2, res_p, res_ty, pos, base, ir),
-            is_int_type(subj.type_id) && (k == |lex|::TOK_INT || k == |lex|::TOK_MINUS)
+            is_int_type(subj.type_id) && (k == |lex|::TOK_INT || k == |lex|::TOK_MINUS || is_q_const_pat || is_local_const_pat)
                 -> lower_int_or_range_arm(src, prog, mono, prov, ts, cur, subj, res_p, res_ty, pos, base, ir),
             _ -> MatchArmStep { ok: false, next_tok: 0, res_p: 0, res_ty: |fir|::TY_NONE, jmp_id: 0, is_irrefutable: 0 }
         }
@@ -15965,7 +15957,7 @@ machine lower_one_match_arm(
     }
 
     machine lower_int_or_range_arm(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, cur: u64, subj: ExprResult, res_p: u64, res_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> MatchArmStep terminates? {
-        let lo: ExprResult = lower_pat_int(src, ts, cur, subj.type_id, base, ir);
+        let lo: ExprResult = lower_pat_int(src, prog, ts, cur, subj.type_id, base, ir);
         let sep_k: u16 = tok_kind(ts, lo.next_tok);
         transition {
             lo.val_id == 0 -> err_arm(),
@@ -15985,7 +15977,7 @@ machine lower_one_match_arm(
     }
 
     machine do_range_pat(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, subj: ExprResult, lo_v: u64, hi_i: u64, inclusive: bool, res_p: u64, res_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> MatchArmStep terminates? {
-        let hi: ExprResult = lower_pat_int(src, ts, hi_i, subj.type_id, base, ir);
+        let hi: ExprResult = lower_pat_int(src, prog, ts, hi_i, subj.type_id, base, ir);
         let c_lo: u64 = match hi.val_id > 0 { true -> emit_val_inst(|fir|::OP_CMP_LE, |fir|::TY_BOOL, lo_v, subj.val_id, 0, pos, ir), _ -> 0 };
         let hi_op: u8 = match inclusive { true -> |fir|::OP_CMP_LE, _ -> |fir|::OP_CMP_LT };
         let c_hi: u64 = match c_lo > 0 { true -> emit_val_inst(hi_op, |fir|::TY_BOOL, subj.val_id, hi.val_id, 0, pos, ir), _ -> 0 };
