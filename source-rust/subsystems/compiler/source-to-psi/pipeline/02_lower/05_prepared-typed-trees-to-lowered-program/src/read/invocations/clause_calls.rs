@@ -1690,7 +1690,7 @@ impl Program<'_> {
             let (actual, supplied) = self
                 .clause_term(id, scope, argument, ClauseUse::Scalar(Some(scalar)))?
                 .scalar(id)?;
-            if supplied.scalar() != Some(scalar) {
+            if supplied != ValueType::plain(scalar) {
                 return Err(self.mistyped(
                     id,
                     crate::SourceOrigin::of(self.typed.expression_table.source_span(argument)),
