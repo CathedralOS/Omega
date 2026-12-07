@@ -64,6 +64,7 @@ pub(super) struct RetainedOccurrenceCompile {
     pub(super) policy_canonical_bytes: usize, // Canonical-policy bytes added to the running retained-policy total.
     pub(super) compilation: Arc<OccurrenceFacts>,
     pub(super) retained_source: Option<project_build::RetainedPackageSourceReview>,
+    pub(super) retained_product: Option<project_build::PlannedProduct>,
 }
 
 pub(super) struct PackageReviewPass<'pass> {
@@ -273,6 +274,7 @@ struct CompletedOccurrence {
     facts: Arc<OccurrenceFacts>,
     policy_bytes: usize,
     retained_source: Option<project_build::RetainedPackageSourceReview>,
+    retained_product: Option<project_build::PlannedProduct>,
 }
 
 impl<'pass> PackageReviewRound<'pass> {
@@ -280,12 +282,25 @@ impl<'pass> PackageReviewRound<'pass> {
         &mut self,
         occurrence: PackageReviewOccurrence<'_>,
         builds: &crate::project::PackageReviewBuilds,
-        prior: Option<(RetainedOccurrenceCompile, CompilerIssuedPackageReview)>,
+        mut prior: Option<(RetainedOccurrenceCompile, CompilerIssuedPackageReview)>,
     ) -> Result<(), CompileResolvedPackageReviewsError> {
         let (inputs, build_snapshot) = self.assemble_occurrence_inputs(&occurrence)?;
-        let product = builds
-            .product(&inputs)
-            .map_err(|failure| occurrence.compilation_error(self.execution_profile, failure))?;
+        let product = if let Some((previous, _)) = &mut prior
+            && previous.position == occurrence.position
+            && previous.purpose == occurrence.purpose
+            && previous.build_snapshot == build_snapshot
+            && previous.inputs.same_source_review_inputs(&inputs)
+            && let Some(mut retained_product) = previous.retained_product.take()
+            && retained_product
+                .rebind_package_inputs(inputs.clone())
+                .is_ok()
+        {
+            retained_product
+        } else {
+            builds
+                .product(&inputs)
+                .map_err(|failure| occurrence.compilation_error(self.execution_profile, failure))?
+        };
         let mut reusable_source = None;
         if let Some((mut previous, review)) = prior
             && self.matches_prior_build(
@@ -306,6 +321,7 @@ impl<'pass> PackageReviewRound<'pass> {
                         facts: previous.compilation,
                         policy_bytes: previous.policy_canonical_bytes,
                         retained_source: None,
+                        retained_product: None,
                     },
                 )?;
                 self.carried_occurrences += 1;
@@ -493,6 +509,7 @@ impl<'pass> PackageReviewRound<'pass> {
             facts: compile,
             policy_bytes: policy_canonical_bytes,
             retained_source,
+            retained_product,
         } = completed;
         derive_source_consumption_commitment(&compile.consumed_units, unanswered_inputs)
             .and_then(|commitment| {
@@ -542,6 +559,7 @@ impl<'pass> PackageReviewRound<'pass> {
             policy_canonical_bytes,
             compilation: compile,
             retained_source,
+            retained_product,
         });
         Ok(())
     }

@@ -123,6 +123,34 @@ impl PlannedProduct {
     pub fn package_inputs(&self) -> Option<&PackageCompilationInputs> {
         self.package_inputs.as_ref()
     }
+
+    /// Rebinds this already-settled `PlannedProduct` to updated target-level
+    /// review inputs (such as accepted semantic bindings or independent
+    /// component descriptions) when its source inputs, compilation purpose,
+    /// and dependency Build handoffs are identical to the inputs it was
+    /// settled under.
+    pub fn rebind_package_inputs(
+        &mut self,
+        inputs: PackageCompilationInputs,
+    ) -> Result<(), Vec<Diagnostic>> {
+        if !self.suppliers.is_empty() {
+            return Err(vec![Diagnostic::error(
+                "cannot rebind a settled Product that already holds component suppliers",
+            )]);
+        }
+        let Some(existing) = &self.package_inputs else {
+            return Err(vec![Diagnostic::error(
+                "settled Product has no package inputs to rebind",
+            )]);
+        };
+        if !existing.same_source_review_inputs(&inputs) {
+            return Err(vec![Diagnostic::error(
+                "cannot rebind settled Product when source review inputs changed",
+            )]);
+        }
+        self.package_inputs = Some(inputs);
+        Ok(())
+    }
     /// Source subject carried by `build_handoff`. A Build-purpose handoff
     /// retains the sources consumed before seeding unimported validation-subject
     /// modules so full-package review and `open_pending_for_handoff` produce the

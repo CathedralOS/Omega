@@ -414,6 +414,24 @@ public machine exercise(code: i32) -> |never|::Never reaches |process_exit|::Pro
                 .unwrap();
         assert_eq!(discovered.len(), 1);
         assert!(preliminary.occurrences[0].retained_source.is_some());
+        assert!(preliminary.occurrences[0].retained_product.is_some());
+
+        // Negative control: rebinding a settled Product across a different
+        // compilation purpose refuses fail-closed.
+        let mismatched_purpose_inputs = preliminary.occurrences[0]
+            .inputs
+            .clone()
+            .with_compilation_purpose(build_declarations::DependencyPurpose::Build)
+            .unwrap();
+        let mut probe_product = project
+            .builds
+            .product(&preliminary.occurrences[0].inputs)
+            .unwrap();
+        assert!(
+            probe_product
+                .rebind_package_inputs(mismatched_purpose_inputs)
+                .is_err()
+        );
 
         let bound = review_pass(
             &target,
@@ -428,6 +446,7 @@ public machine exercise(code: i32) -> |never|::Never reaches |process_exit|::Pro
         assert_eq!(bound.carried, 0);
         assert_eq!(bound.reused_source, 1);
         assert!(bound.occurrences[0].retained_source.is_none());
+        assert!(bound.occurrences[0].retained_product.is_none());
 
         let fresh_bound = review_pass(
             &target,
