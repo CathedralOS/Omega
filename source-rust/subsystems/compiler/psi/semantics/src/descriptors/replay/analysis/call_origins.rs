@@ -53,7 +53,7 @@ impl DescriptorAnalysis<'_> {
         if !summary.result.unknown().is_empty() {
             return Err("callee descriptor result has no established origin");
         }
-        let mut origins = BTreeSet::new();
+        let mut origins = super::super::engine::OriginSet::new();
         for slot in summary
             .result
             .slots()

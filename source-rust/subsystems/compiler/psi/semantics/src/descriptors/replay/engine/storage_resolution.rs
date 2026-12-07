@@ -396,15 +396,12 @@ impl<'a> Replay<'a> {
         }
     }
 
-    pub(super) fn captured_storage_origins(
-        &self,
-        resolution: StorageResolution,
-    ) -> BTreeSet<Origin> {
+    pub(super) fn captured_storage_origins(&self, resolution: StorageResolution) -> OriginSet {
         match resolution {
             StorageResolution::Unique(location)
                 if !location.path.contains(&DescriptorPathSegment::Referent) =>
             {
-                BTreeSet::from([Origin::Storage(location)])
+                OriginSet::singleton(Origin::Storage(location))
             }
             StorageResolution::Projected(origin)
                 if matches!(
@@ -413,7 +410,7 @@ impl<'a> Replay<'a> {
                         | DescriptorCallOrigin::AccessFormation { .. }
                 ) || matches!(&origin, DescriptorCallOrigin::Argument { projection, .. } if projection.has_captured_reference_crossing() == Ok(false)) =>
             {
-                BTreeSet::from([Origin::Backing(origin)])
+                OriginSet::singleton(Origin::Backing(origin))
             }
             StorageResolution::Alternatives(origins) => origins
                 .into_iter()
@@ -427,7 +424,7 @@ impl<'a> Replay<'a> {
                     Origin::CapturedStorage(StorageResolution::OpaqueProjection(origin, reason))
                 })
                 .collect(),
-            other => BTreeSet::from([Origin::CapturedStorage(other)]),
+            other => OriginSet::singleton(Origin::CapturedStorage(other)),
         }
     }
 
@@ -604,7 +601,7 @@ impl<'a> Replay<'a> {
         machine: &DescriptorMachine,
         state: &State,
         current: &DescriptorLocation,
-        origins: &BTreeSet<Origin>,
+        origins: &OriginSet,
         depth: &DescriptorReadDepth<'_>,
         captured_entry: Option<DescriptorLocation>,
         expansions: Vec<(DescriptorLocation, usize)>,
@@ -726,11 +723,11 @@ impl<'a> Replay<'a> {
         machine: &DescriptorMachine,
         state: &State,
         location: &DescriptorLocation,
-        origins: &BTreeSet<Origin>,
+        origins: &OriginSet,
         depth: &DescriptorReadDepth<'_>,
     ) -> Option<StorageResolution> {
         let empty_suffix = DescriptorLocation::whole(location.root);
-        let mut captured = BTreeSet::new();
+        let mut captured = OriginSet::new();
         let mut resolutions = Vec::with_capacity(origins.len());
         let mut has_external = false;
         for origin in origins {
@@ -1577,7 +1574,9 @@ impl<'a> Replay<'a> {
                 Origin::CapturedStorage(account) => {
                     let values = self.project(
                         machine,
-                        Some(BTreeSet::from([Origin::CapturedStorage(account.clone())])),
+                        Some(OriginSet::singleton(Origin::CapturedStorage(
+                            account.clone(),
+                        ))),
                         Some(&projection),
                     )?;
                     (values.len() == 1)

@@ -212,12 +212,12 @@ impl<'a> Replay<'a> {
                         };
                         after
                             .slots_mut()
-                            .insert(location.clone(), Some(BTreeSet::from([origin])));
+                            .insert(location.clone(), Some(OriginSet::singleton(origin)));
                     }
                 }
                 if let Some(formation) = step.native_borrow.as_deref() {
                     let (destination, sources) = formation;
-                    let mut values = BTreeSet::new();
+                    let mut values = OriginSet::new();
                     if let Some(issued) = machine.originations.get(&position) {
                         for (location, origin) in issued {
                             if location == destination
@@ -571,12 +571,12 @@ impl<'a> Replay<'a> {
                         };
                         after
                             .slots_mut()
-                            .insert(location.clone(), Some(BTreeSet::from([origin])));
+                            .insert(location.clone(), Some(OriginSet::singleton(origin)));
                     }
                 }
                 if let Some(formation) = step.native_borrow.as_deref() {
                     let (destination, sources) = formation;
-                    let mut values = BTreeSet::new();
+                    let mut values = OriginSet::new();
                     if let Some(issued) = machine.originations.get(&position) {
                         for (location, origin) in issued {
                             if location == destination

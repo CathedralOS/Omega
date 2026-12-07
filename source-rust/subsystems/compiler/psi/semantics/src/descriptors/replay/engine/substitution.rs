@@ -476,7 +476,7 @@ impl<'a> Replay<'a> {
                     &query.owner,
                     reads,
                 )?;
-                let mut backing = BTreeSet::new();
+                let mut backing = OriginSet::new();
                 for owner in owners {
                     match owner {
                         Origin::ProducedContents(packet) => {
@@ -513,12 +513,12 @@ impl<'a> Replay<'a> {
             DescriptorStoredOrigin::Invocation {
                 carrier_type,
                 projection,
-            } => Some(BTreeSet::from([Origin::Backing(
+            } => Some(OriginSet::singleton(Origin::Backing(
                 DescriptorCallOrigin::Invocation {
                     carrier_type: *carrier_type,
                     projection: projection.clone(),
                 },
-            )])),
+            ))),
             DescriptorStoredOrigin::Provider(_) | DescriptorStoredOrigin::ProducedContents(_) => {
                 None
             }
@@ -528,7 +528,7 @@ impl<'a> Replay<'a> {
                 place,
                 carrier,
                 projection,
-            } => Some(BTreeSet::from([Origin::Backing(
+            } => Some(OriginSet::singleton(Origin::Backing(
                 DescriptorCallOrigin::AccessFormation {
                     machine: *machine,
                     operation: *operation,
@@ -536,7 +536,7 @@ impl<'a> Replay<'a> {
                     carrier: *carrier,
                     projection: projection.clone(),
                 },
-            )])),
+            ))),
             DescriptorStoredOrigin::NativeAddress {
                 machine: formed_in,
                 operation,
@@ -552,7 +552,7 @@ impl<'a> Replay<'a> {
                 else {
                     return None;
                 };
-                let mut origins = BTreeSet::new();
+                let mut origins = OriginSet::new();
                 let mut forwarded = BTreeSet::new();
                 let mut forwarded_exact = *exact_parameters;
                 let mut opaque = *opaque;
@@ -594,20 +594,18 @@ impl<'a> Replay<'a> {
                 }
                 Some(origins)
             }
-            DescriptorStoredOrigin::Empty => Some(BTreeSet::from([Origin::Backing(
+            DescriptorStoredOrigin::Empty => Some(OriginSet::singleton(Origin::Backing(
                 DescriptorCallOrigin::Empty,
-            )])),
+            ))),
             // Only the caller's result slot can name the moved roster;
             // the returned-slot replay installs it before substitution.
             DescriptorStoredOrigin::Carried { .. } => None,
-            DescriptorStoredOrigin::Literal { machine, place } => {
-                Some(BTreeSet::from([Origin::Backing(
-                    DescriptorCallOrigin::Literal {
-                        machine: *machine,
-                        place: *place,
-                    },
-                )]))
-            }
+            DescriptorStoredOrigin::Literal { machine, place } => Some(OriginSet::singleton(
+                Origin::Backing(DescriptorCallOrigin::Literal {
+                    machine: *machine,
+                    place: *place,
+                }),
+            )),
             DescriptorStoredOrigin::Parameter {
                 position,
                 projection,

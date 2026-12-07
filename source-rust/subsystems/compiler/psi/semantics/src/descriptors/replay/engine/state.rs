@@ -15,7 +15,7 @@ pub(super) struct AliasIndex {
     // Sorted independent roots. The flag includes direct projections when
     // the root itself cannot redirect them through a reference or view.
     pub(super) independent: Arc<[(PlaceId, bool)]>,
-    pub(super) indirect: Arc<BTreeSet<DescriptorLocation>>,
+    pub(super) indirect: Arc<Vec<DescriptorLocation>>,
 }
 
 impl AliasIndex {
@@ -30,6 +30,18 @@ impl AliasIndex {
             && (!self.independent[index].1
                 || location.path.contains(&DescriptorPathSegment::Referent)
                 || location.path.last() == Some(&DescriptorPathSegment::UnknownContents))
+    }
+
+    fn insert_indirect(&mut self, location: DescriptorLocation) {
+        if let Err(pos) = self.indirect.binary_search(&location) {
+            Arc::make_mut(&mut self.indirect).insert(pos, location);
+        }
+    }
+
+    fn remove_indirect(&mut self, location: &DescriptorLocation) {
+        if let Ok(pos) = self.indirect.binary_search(location) {
+            Arc::make_mut(&mut self.indirect).remove(pos);
+        }
     }
 }
 
@@ -66,7 +78,7 @@ impl Slots {
             && index.may_redirect(&location)
             && !self.values.contains_key(&location)
         {
-            Arc::make_mut(&mut index.indirect).insert(location.clone());
+            index.insert_indirect(location.clone());
         }
         self.values.insert(location, value);
     }
@@ -146,10 +158,8 @@ impl Slots {
             .collect::<Vec<_>>();
         for key in descendants {
             self.values.remove(&key);
-            if let Some(index) = &mut self.alias_index
-                && index.indirect.contains(&key)
-            {
-                Arc::make_mut(&mut index.indirect).remove(&key);
+            if let Some(index) = &mut self.alias_index {
+                index.remove_indirect(&key);
             }
         }
         self.insert(root, value);
@@ -408,26 +418,25 @@ pub(super) fn merge_state(existing: &mut State, incoming: &State) -> bool {
         changed = true;
     }
     existing.contents_invalidated |= incoming.contents_invalidated;
-    for query in before
-        .contents
-        .keys()
-        .chain(incoming.contents.keys())
-        .cloned()
-        .collect::<BTreeSet<_>>()
-    {
-        let value = match (
-            before.effect_contents(&query),
-            incoming.effect_contents(&query),
-        ) {
-            (Some(mut left), Some(right)) => {
-                left.extend(right);
-                Some(left)
+    if !(before.contents.is_empty() && incoming.contents.is_empty()) {
+        for query in before
+            .contents
+            .keys()
+            .chain(incoming.contents.keys())
+            .cloned()
+            .collect::<BTreeSet<_>>()
+        {
+            let value = match (
+                before.effect_contents(&query),
+                incoming.effect_contents(&query),
+            ) {
+                (Some(left), Some(right)) => Some(left.union_with(&right)),
+                _ => None,
+            };
+            if existing.contents.get(&query) != Some(&value) {
+                existing.contents_mut().insert(query, value);
+                changed = true;
             }
-            _ => None,
-        };
-        if existing.contents.get(&query) != Some(&value) {
-            existing.contents_mut().insert(query, value);
-            changed = true;
         }
     }
     let prior_cases = before.cases.clone();
@@ -444,7 +453,7 @@ pub(super) fn merge_state(existing: &mut State, incoming: &State) -> bool {
     );
     changed
 }
-pub(super) fn is_empty_case_slot(origins: &BTreeSet<Origin>) -> bool {
+pub(super) fn is_empty_case_slot(origins: &OriginSet) -> bool {
     origins.len() == 1
         && matches!(
             origins.first(),
@@ -490,7 +499,7 @@ pub(super) fn merge_slots(
                     } else if left.is_subset(right) {
                         Arc::clone(value)
                     } else {
-                        Arc::new(Some(left.union(right).cloned().collect()))
+                        Arc::new(Some(left.union_with(right)))
                     }
                 }
                 _ => Arc::clone(unknown.get_or_insert_with(|| Arc::new(None))),
@@ -597,11 +606,11 @@ impl State {
             .take_while(move |(query, _)| query.root == root)
     }
 
-    pub(super) fn incoming_effect(query: &DescriptorContentsQuery) -> BTreeSet<Origin> {
-        BTreeSet::from([Origin::IncomingContents(
+    pub(super) fn incoming_effect(query: &DescriptorContentsQuery) -> OriginSet {
+        OriginSet::singleton(Origin::IncomingContents(
             query.clone(),
             Projection::new(&[]),
-        )])
+        ))
     }
 
     pub(super) fn effect_contents(&self, query: &DescriptorContentsQuery) -> Value {

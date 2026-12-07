@@ -45,7 +45,7 @@ fn multiple_writes_find_indirect_aliases_and_preserve_sibling_snapshots() {
         .collect();
     assert_eq!(slots.aliases(&written, resolve), expected);
     let before = slots.clone();
-    slots.replace_subtree(field.clone(), Some(BTreeSet::new()));
+    slots.replace_subtree(field.clone(), Some(OriginSet::new()));
     assert!(slots.get(&nested).is_none());
     assert_eq!(before.get(&nested), Some(&None));
     assert_eq!(slots.get(&sibling), Some(&None));
@@ -207,7 +207,7 @@ fn completed_position_maps_share_ownership_preserve_snapshots_and_failure_fences
     let mut replay = Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::References);
     let completed = replay.states(id, 0).unwrap();
     assert_eq!(completed.keys().copied().collect::<Vec<_>>(), positions);
-    let original = Some(BTreeSet::from([Origin::Incoming(parameter.clone())]));
+    let original = Some(OriginSet::from([Origin::Incoming(parameter.clone())]));
     assert_eq!(
         completed[&positions[0]].slots.get(&parameter),
         Some(&original)
@@ -468,8 +468,8 @@ fn replacement_preserves_both_maps_in_pre_write_snapshot() {
         root: slot.root,
         steps: Vec::new(),
     };
-    let old = Some(BTreeSet::from([Origin::Storage(location(2))]));
-    let new = Some(BTreeSet::from([Origin::Storage(location(3))]));
+    let old = Some(OriginSet::from([Origin::Storage(location(2))]));
+    let new = Some(OriginSet::from([Origin::Storage(location(3))]));
     let mut before = State::default();
     before.slots_mut().insert(slot.clone(), old.clone());
     before.contents_mut().insert(query.clone(), old.clone());
@@ -498,7 +498,7 @@ fn equal_input_states_still_materialize_incoming_contents_at_join() {
         root: location(1).root,
         steps: Vec::new(),
     };
-    let original = BTreeSet::from([Origin::Storage(location(2))]);
+    let original = OriginSet::from([Origin::Storage(location(2))]);
     let mut before = State::default();
     before
         .contents_mut()
@@ -519,14 +519,14 @@ fn ordered_slot_join_preserves_absence_unknown_and_captured_origins() {
     let variants = [
         None,
         Some(None),
-        Some(Some(BTreeSet::new())),
-        Some(Some(BTreeSet::from([Origin::Storage(location(8))]))),
-        Some(Some(BTreeSet::from([Origin::Storage(location(9))]))),
-        Some(Some(BTreeSet::from([
+        Some(Some(OriginSet::new())),
+        Some(Some(OriginSet::from([Origin::Storage(location(8))]))),
+        Some(Some(OriginSet::from([Origin::Storage(location(9))]))),
+        Some(Some(OriginSet::from([
             Origin::Storage(location(8)),
             Origin::Storage(location(9)),
         ]))),
-        Some(Some(BTreeSet::from([
+        Some(Some(OriginSet::from([
             Origin::Storage(location(9)),
             Origin::Storage(location(10)),
         ]))),
@@ -573,9 +573,7 @@ fn ordered_slot_join_preserves_absence_unknown_and_captured_origins() {
                     .collect::<BTreeSet<_>>();
                 for key in keys {
                     let value = match (before.slots.get(&key), incoming.slots.get(&key)) {
-                        (Some(Some(left)), Some(Some(right))) => {
-                            Some(left.union(right).cloned().collect())
-                        }
+                        (Some(Some(left)), Some(Some(right))) => Some(left.union_with(right)),
                         _ => None,
                     };
                     expected.slots_mut().insert(key, value);
@@ -597,7 +595,7 @@ fn join_slot_updates_release_only_the_scratch_snapshot_before_writing() {
     for index in 1..=64 {
         existing.slots_mut().insert(
             location(index),
-            Some(BTreeSet::from([Origin::Storage(location(100 + index))])),
+            Some(OriginSet::from([Origin::Storage(location(100 + index))])),
         );
     }
     let mut incoming = State {
@@ -606,7 +604,7 @@ fn join_slot_updates_release_only_the_scratch_snapshot_before_writing() {
     };
     incoming.slots_mut().insert(
         location(64),
-        Some(BTreeSet::from([Origin::Storage(location(200))])),
+        Some(OriginSet::from([Origin::Storage(location(200))])),
     );
     assert_eq!(Arc::strong_count(&existing.slots), 1);
     assert_eq!(Arc::weak_count(&existing.slots), 0);
@@ -615,7 +613,7 @@ fn join_slot_updates_release_only_the_scratch_snapshot_before_writing() {
     assert_eq!(Arc::as_ptr(&existing.slots), unique_map);
     assert_eq!(
         existing.slots.get(&location(64)),
-        Some(&Some(BTreeSet::from([
+        Some(&Some(OriginSet::from([
             Origin::Storage(location(164)),
             Origin::Storage(location(200)),
         ]))),
@@ -627,7 +625,7 @@ fn join_slot_updates_release_only_the_scratch_snapshot_before_writing() {
     let original_slots = (*retained.slots).clone();
     incoming.slots_mut().insert(
         location(64),
-        Some(BTreeSet::from([Origin::Storage(location(201))])),
+        Some(OriginSet::from([Origin::Storage(location(201))])),
     );
     assert!(merge_state(&mut existing, &incoming));
     assert!(!Arc::ptr_eq(&existing.slots, &retained.slots));
@@ -877,7 +875,7 @@ fn native_borrow_results_follow_scalar_address_actuals_back_to_their_storage() {
     let mut observed = state.clone();
     observed.slots_mut().insert(
         temporary.clone(),
-        Some(BTreeSet::from([Origin::Storage(input.clone())])),
+        Some(OriginSet::from([Origin::Storage(input.clone())])),
     );
     let formal = ValueId::new(1).unwrap();
     let forwarded = ValueId::new(2).unwrap();
@@ -1031,7 +1029,7 @@ fn native_writes_name_only_the_formals_or_storage_backing_the_written_reference(
     ] {
         state.slots_mut().insert(
             descriptor.clone(),
-            Some(BTreeSet::from([Origin::Backing(origin)])),
+            Some(OriginSet::from([Origin::Backing(origin)])),
         );
         assert_eq!(
             replay.native_write_targets(&machine, &state, &written),
@@ -1040,7 +1038,7 @@ fn native_writes_name_only_the_formals_or_storage_backing_the_written_reference(
     }
     state.slots_mut().insert(
         descriptor.clone(),
-        Some(BTreeSet::from([
+        Some(OriginSet::from([
             Origin::Backing(DescriptorCallOrigin::NativeAddress {
                 opaque: true,
                 exact_parameters: false,
@@ -1187,7 +1185,7 @@ fn returned_storage_borrows_keep_the_resident_argument_after_replacement() {
     let mut state = replay.initial(&machine).unwrap();
     state.slots_mut().insert(
         resident.clone(),
-        Some(BTreeSet::from([Origin::Storage(replacement.clone())])),
+        Some(OriginSet::from([Origin::Storage(replacement.clone())])),
     );
     let arguments = [Some(resident.clone())];
     let contents = [Some(DescriptorContentsQuery::from_location(&resident))];
@@ -1209,7 +1207,7 @@ fn returned_storage_borrows_keep_the_resident_argument_after_replacement() {
             },
             &origin,
         ),
-        Some(BTreeSet::from([Origin::Storage(expected)])),
+        Some(OriginSet::from([Origin::Storage(expected)])),
     );
 
     // A stored reference still follows its current pointer value.
@@ -1223,7 +1221,7 @@ fn returned_storage_borrows_keep_the_resident_argument_after_replacement() {
     for target in [resident, replacement] {
         state.slots_mut().insert(
             descriptor.clone(),
-            Some(BTreeSet::from([Origin::Storage(target.clone())])),
+            Some(OriginSet::from([Origin::Storage(target.clone())])),
         );
         assert_eq!(
             replay.substitute_actuals(
@@ -1237,7 +1235,7 @@ fn returned_storage_borrows_keep_the_resident_argument_after_replacement() {
                 },
                 &origin,
             ),
-            Some(BTreeSet::from([Origin::Storage(target)])),
+            Some(OriginSet::from([Origin::Storage(target)])),
         );
     }
 }
@@ -2043,7 +2041,7 @@ fn cleanup_actions_replay_in_order_at_their_real_edge_and_normal_exit() {
     let graph = [machine, consumer];
     let mut replay = Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::References);
     replay.prepare_states(identity).unwrap();
-    let expected = |raw| Some(BTreeSet::from([Origin::Incoming(location(raw))]));
+    let expected = |raw| Some(OriginSet::from([Origin::Incoming(location(raw))]));
     let value = |state: &State, raw| replay.read(&graph[0], state, &location(raw));
     assert_eq!(
         value(
@@ -2304,7 +2302,7 @@ fn referent_contents_keep_the_pointer_backing_origin() {
     let pointer = replay.read(&machine, &state, &parameter);
     assert_eq!(
         pointer,
-        Some(BTreeSet::from([Origin::Incoming(parameter.clone())]))
+        Some(OriginSet::from([Origin::Incoming(parameter.clone())]))
     );
     assert_eq!(replay.read_contents(&machine, &state, &query), pointer);
 }
@@ -2362,7 +2360,7 @@ fn incoming_reference_aliases_keep_the_original_referent_and_refuse_ambiguity() 
     let mut state = replay.initial(&machine).unwrap();
     state.slots_mut().insert(
         returned.clone(),
-        Some(BTreeSet::from([Origin::Incoming(original.clone())])),
+        Some(OriginSet::from([Origin::Incoming(original.clone())])),
     );
     let mut asked = returned.clone();
     asked.path.push(DescriptorPathSegment::Referent);
@@ -2376,7 +2374,7 @@ fn incoming_reference_aliases_keep_the_original_referent_and_refuse_ambiguity() 
     replacement.path.push(DescriptorPathSegment::Referent);
     state.slots_mut().insert(
         original.clone(),
-        Some(BTreeSet::from([Origin::Storage(replacement)])),
+        Some(OriginSet::from([Origin::Storage(replacement)])),
     );
     assert_eq!(
         replay.canonical_storage(&machine, &state, &asked, None),
@@ -2398,7 +2396,7 @@ fn incoming_reference_aliases_keep_the_original_referent_and_refuse_ambiguity() 
     );
     state.slots_mut().insert(
         returned.clone(),
-        Some(BTreeSet::from([
+        Some(OriginSet::from([
             Origin::Incoming(original),
             Origin::Incoming(other),
         ])),
@@ -2505,7 +2503,7 @@ fn exact_incoming_contents_keep_entry_identity_without_blessing_unknown_state() 
     entry_descriptor.path.push(DescriptorPathSegment::Referent);
     state.slots_mut().insert(
         held.clone(),
-        Some(BTreeSet::from([Origin::IncomingContents(
+        Some(OriginSet::from([Origin::IncomingContents(
             DescriptorContentsQuery::from_location(&entry_descriptor),
             Projection::new(&[]),
         )])),
@@ -2585,7 +2583,7 @@ fn exact_incoming_contents_keep_entry_identity_without_blessing_unknown_state() 
     let logical = Origin::Storage(opaque.local_coordinate().unwrap().clone());
     assert_eq!(
         replay.resolved(machine, replay.captured_storage_origins(opaque.clone())),
-        replay.resolved(machine, BTreeSet::from([logical.clone()])),
+        replay.resolved(machine, OriginSet::from([logical.clone()])),
         "unknown pointers retain their logical source for symbolic queries"
     );
     let parameter = |origin: &Origin| match replay.exported(machine, origin) {
@@ -2611,7 +2609,7 @@ fn exact_incoming_contents_keep_entry_identity_without_blessing_unknown_state() 
     );
     state.slots_mut().insert(
         source.clone(),
-        Some(BTreeSet::from([Origin::Incoming(source)])),
+        Some(OriginSet::from([Origin::Incoming(source)])),
     );
     let known_family = replay
         .resolve_storage(machine, &state, &known, None)
@@ -2722,7 +2720,7 @@ fn projected_reference_families_keep_the_declared_referee_type() {
         };
         state.slots_mut().insert(
             location(3),
-            Some(BTreeSet::from([origin(location(1).root)])),
+            Some(OriginSet::from([origin(location(1).root)])),
         );
         let valid = replay
             .resolve_storage(machine, &state, &asked, None)
@@ -2738,7 +2736,7 @@ fn projected_reference_families_keep_the_declared_referee_type() {
         );
         state.slots_mut().insert(
             location(3),
-            Some(BTreeSet::from([origin(location(2).root)])),
+            Some(OriginSet::from([origin(location(2).root)])),
         );
         let invalid = replay
             .resolve_storage(machine, &state, &asked, None)
@@ -2798,10 +2796,10 @@ fn an_indexed_reference_arrival_keeps_address_and_contents_separate() {
     let mut state = State::default();
     Arc::make_mut(&mut state.arrival_backing).insert(
         captured.clone(),
-        Some(BTreeSet::from([Origin::Backing(address.clone())])),
+        Some(OriginSet::from([Origin::Backing(address.clone())])),
     );
     for referent in [location(2), location(3)] {
-        let contents = BTreeSet::from([Origin::Storage(referent)]);
+        let contents = OriginSet::from([Origin::Storage(referent)]);
         state
             .slots_mut()
             .insert(captured.clone(), Some(contents.clone()));
@@ -2861,7 +2859,7 @@ fn opaque_contents_follow_the_reference_to_their_actual_input() {
     let expected = Origin::IncomingContents(packet(source), Projection::new(&[]));
     assert_eq!(
         replay.read_contents(machine, &state, &query),
-        Some(BTreeSet::from([expected]))
+        Some(OriginSet::from([expected]))
     );
     state.slots_mut().insert(borrowed, None);
     assert_eq!(replay.read_contents(machine, &state, &query), None);
@@ -3056,7 +3054,7 @@ fn an_opaque_arrival_keeps_its_input_loan_observations() {
     };
     assert_eq!(
         replay.read(&graph[0], &states[&target], &packet(arrival)),
-        Some(BTreeSet::from([Origin::Incoming(packet(
+        Some(OriginSet::from([Origin::Incoming(packet(
             parameter.clone()
         ))])),
     );
@@ -3254,7 +3252,7 @@ fn check_indexed_arrival_capture(contents_available: bool) {
     after.slots_mut().insert(source.clone(), new_origin);
     after.slots_mut().insert(
         captured.clone(),
-        Some(BTreeSet::from([Origin::Storage(replacement.clone())])),
+        Some(OriginSet::from([Origin::Storage(replacement.clone())])),
     );
     let StorageResolution::Projected(DescriptorCallOrigin::Argument {
         source: original,
@@ -3290,7 +3288,7 @@ fn check_indexed_arrival_capture(contents_available: bool) {
     );
     Arc::make_mut(&mut after.arrival_backing).insert(
         captured.clone(),
-        Some(BTreeSet::from([
+        Some(OriginSet::from([
             Origin::Backing(DescriptorCallOrigin::Argument {
                 source: source.root,
                 projection: held.clone(),
@@ -3700,11 +3698,11 @@ fn a_store_through_a_captured_element_names_every_member_of_a_fixed_collection()
         let mut state = State::default();
         state.slots_mut().insert(
             owner.clone(),
-            Some(BTreeSet::from([Origin::Storage(owner.clone())])),
+            Some(OriginSet::from([Origin::Storage(owner.clone())])),
         );
         Arc::make_mut(&mut state.arrival_backing).insert(
             header.clone(),
-            Some(BTreeSet::from([Origin::Backing(
+            Some(OriginSet::from([Origin::Backing(
                 DescriptorCallOrigin::Argument {
                     source: owner.root,
                     projection,
@@ -3887,7 +3885,7 @@ fn branch_selected_storage_keeps_every_backing_origin() {
         std::slice::from_ref(&machine),
         DescriptorSlotKind::References,
     );
-    let origins = BTreeSet::from([
+    let origins = OriginSet::from([
         Origin::Storage(left.clone()),
         Origin::Storage(right.clone()),
     ]);
@@ -3921,7 +3919,7 @@ fn branch_selected_storage_keeps_every_backing_origin() {
     ));
     // A family keeps complete address accounts for both inputs.
     // Capturing it must neither choose one input nor invent a new home.
-    let held = BTreeSet::from([
+    let held = OriginSet::from([
         Origin::Backing(DescriptorCallOrigin::Argument {
             source: left.root,
             projection: Projection::new(&[]),
@@ -4179,7 +4177,7 @@ fn descriptor_backing_storage_resolves_projected_and_external_views_without_reap
 
     // Positive 1: a view held in a projected struct field (`holder.view`)
     // backed by `bytes` resolves to `bytes` without re-appending `.view`.
-    let captured_bytes: BTreeSet<Origin> = [Origin::CapturedStorage(StorageResolution::Unique(
+    let captured_bytes: OriginSet = [Origin::CapturedStorage(StorageResolution::Unique(
         bytes_loc.clone(),
     ))]
     .into();
@@ -4199,7 +4197,7 @@ fn descriptor_backing_storage_resolves_projected_and_external_views_without_reap
 
     // Positive 2: a projected view field backed by an incoming parameter
     // resolves to that incoming parameter without re-appending `.view`.
-    let incoming_origin: BTreeSet<Origin> = [Origin::Incoming(incoming_view_loc.clone())].into();
+    let incoming_origin: OriginSet = [Origin::Incoming(incoming_view_loc.clone())].into();
     let resolution = replay
         .descriptor_backing_storage(machine, &state, &holder_view_loc, &incoming_origin, &depth)
         .expect("projected view descriptor backed by incoming view must resolve");
@@ -4216,7 +4214,7 @@ fn descriptor_backing_storage_resolves_projected_and_external_views_without_reap
 
     // Positive 3: an external `OwnerBacking` view (such as `ActivationStep::Returned.retained`)
     // resolves to the displayed descriptor slot itself.
-    let owner_backing: BTreeSet<Origin> = [Origin::OwnerBacking(OwnerBacking {
+    let owner_backing: OriginSet = [Origin::OwnerBacking(OwnerBacking {
         preparation: BoundaryMachineId::new(1).unwrap(),
         owner: Box::new(Origin::Incoming(incoming_view_loc.clone())),
         worker_result: None,
@@ -4265,14 +4263,14 @@ fn descriptor_backing_storage_resolves_projected_and_external_views_without_reap
 
     // Negative twin: an empty/inactive origin set is refused (returns `None`),
     // and an invalid backing projection is still rejected with no exact declared path.
-    let empty_origins: BTreeSet<Origin> = [Origin::Backing(DescriptorCallOrigin::Empty)].into();
+    let empty_origins: OriginSet = [Origin::Backing(DescriptorCallOrigin::Empty)].into();
     assert!(
         replay
             .descriptor_backing_storage(machine, &state, &holder_view_loc, &empty_origins, &depth)
             .is_none()
     );
 
-    let bogus_backing: BTreeSet<Origin> = [Origin::Backing(DescriptorCallOrigin::Argument {
+    let bogus_backing: OriginSet = [Origin::Backing(DescriptorCallOrigin::Argument {
         source: bytes_loc.root,
         projection: Projection::new(&[StructuralPathSegment::Field(TerminalIdentityIndex(999))]),
     })]
