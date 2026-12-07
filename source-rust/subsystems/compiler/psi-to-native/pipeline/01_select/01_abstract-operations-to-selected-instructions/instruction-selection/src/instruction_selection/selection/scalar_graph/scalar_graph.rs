@@ -763,7 +763,16 @@ pub(crate) fn select_function(
                     | LegalizedScalarInstructionKind::BooleanNot { .. }
             ) && operation_index < branch_suffix
             {
-                boolean_value::emit(operation, &immediate_constants, &mut builder)?
+                let prefer_less_than_flags =
+                    control::materialized_branch_compare_index(block, branch_suffix, |v| {
+                        builder.required_values.contains(&v)
+                    }) == Some(operation_index);
+                boolean_value::emit(
+                    operation,
+                    &immediate_constants,
+                    &mut builder,
+                    prefer_less_than_flags,
+                )?
             } else {
                 match &operation.kind {
                     LegalizedScalarInstructionKind::ProgramImageAddress { .. }
