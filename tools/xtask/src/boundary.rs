@@ -261,7 +261,7 @@ pub fn forbidden_rules() -> Vec<Rule> {
                 dependency: VERIFIED_OPTIMIZATION_INPUT,
             },
             Allowance {
-                owner: NATIVE_STAGES[1],
+                owner: native_stages::TARGET_LOWERING,
                 dependency: VERIFIED_OPTIMIZATION_INPUT,
             },
         ],
@@ -335,7 +335,12 @@ pub fn forbidden_rules() -> Vec<Rule> {
     });
     rules.extend(native_stages::rules());
     rules.push(rule(
-        NATIVE_STAGES[2..=5].to_vec(),
+        vec![
+            native_stages::INSTRUCTION_SELECTION,
+            NATIVE_STAGES[2],
+            NATIVE_STAGES[3],
+            NATIVE_STAGES[4],
+        ],
         vec![EARLIER_PROGRAM_FORMS, SEALED_TERMINAL_MODULE],
         "physical planning reads the retained target operations",
     ));
@@ -498,7 +503,7 @@ const AFTER_PREPARATION: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/representations/machine-code",
     "source-rust/subsystems/compiler/psi-to-native/representations/object-file/published",
     "source-rust/subsystems/compiler/psi-to-native/targets/register-environment",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/05_target-operations-to-selected-instructions",
+    native_stages::INSTRUCTION_SELECTION,
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/06_selected-instructions-to-selected-instructions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/07_selected-instructions-to-register-homes",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout",
@@ -572,7 +577,7 @@ const SELECTION_REPRESENTATIONS: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/representations/machine-code",
     "source-rust/subsystems/compiler/psi-to-native/representations/object-file/published",
     "source-rust/subsystems/compiler/psi-to-native/targets/register-environment",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/05_target-operations-to-selected-instructions",
+    native_stages::INSTRUCTION_SELECTION,
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/06_selected-instructions-to-selected-instructions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/07_selected-instructions-to-register-homes",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout",
@@ -944,13 +949,13 @@ const PLAN_VALIDATOR_ENTRIES: &[&str] = &[
 /// The crate that defines the validator, and the one production caller: the
 /// explicit stage-validator request (`omega --validator ...`).
 const PLAN_VALIDATOR_CALLERS: &[&str] = &[
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/04_abstract-operations-to-target-operations/src/preparation/",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/04_abstract-operations-to-selected-instructions/target-lowering/src/preparation/",
     "source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/verify_published_objects.rs",
 ];
 
 /// The target-operation accessor for its working program.
 const WORKING_PROGRAM_ACCESSORS: &[&str] = &["working_program_for_validation"];
-const TARGET_REPLAY_RECORD: &str = "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/04_abstract-operations-to-target-operations/src/target_replay.rs";
+const TARGET_REPLAY_RECORD: &str = "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/04_abstract-operations-to-selected-instructions/target-lowering/src/target_replay.rs";
 /// Binding belongs to the driver after preparation, not to setters on the
 /// prepared stage output. Neither the old definitions nor callers may return.
 const RETIRED_INSTALLATION_SETTERS: &[&str] = &[
@@ -959,7 +964,7 @@ const RETIRED_INSTALLATION_SETTERS: &[&str] = &[
 ];
 /// Stage 04 and the published-object validator.
 const WORKING_PROGRAM_READERS: &[&str] = &[
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/04_abstract-operations-to-target-operations/src/target_lowering/",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/04_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/",
     "source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/verify_published_objects.rs",
 ];
 
@@ -1049,7 +1054,7 @@ fn call_violations_in(
 /// parameters past the first are configuration.
 const SINGLE_FORM_ENTRIES: &[(&str, &str, usize)] = &[
     (
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/05_target-operations-to-selected-instructions/src/select_instructions.rs",
+        "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/04_abstract-operations-to-selected-instructions/instruction-selection/src/select_instructions.rs",
         "select_instructions",
         1,
     ),
@@ -1203,12 +1208,12 @@ fn retained_publication_violations(root: &Path) -> Vec<String> {
         &[],
         "only the accepted source judgment can issue target provider demand for its published artifact",
     ));
-    errors.extend(call_violations(root, &["retain_selected_body_facts"], &["source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/05_target-operations-to-selected-instructions/src/select_instructions.rs"], &[("source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts/src/lib.rs", "pub fn retain_selected_body_facts(")], "only instruction selection may issue the joined body facts"));
+    errors.extend(call_violations(root, &["retain_selected_body_facts"], &["source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/04_abstract-operations-to-selected-instructions/instruction-selection/src/select_instructions.rs"], &[("source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts/src/lib.rs", "pub fn retain_selected_body_facts(")], "only instruction selection may issue the joined body facts"));
     errors.extend(call_violations(root, &["into_framed_body_facts"], &["source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/07_selected-instructions-to-register-homes/entry-planning/src/imports.rs"], &[("source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts/src/lib.rs", "pub fn into_framed_body_facts(")], "only frame publication may open the carried body facts"));
     errors.extend(call_violations(
         root,
         &["retain_target_operations"],
-        &["source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/04_abstract-operations-to-target-operations/src/target_lowering/target_lowering.rs"],
+        &["source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/04_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/target_lowering.rs"],
         &[(TARGET_REPLAY_RECORD, "pub(crate) fn retain_target_operations(")],
         "only native program planning can issue the archived target with its emitted facts",
     ));
@@ -1753,9 +1758,9 @@ mod tests {
             workspace_root: "/repo".into(),
             packages: vec![
                 pkg("entry-planning", INSTALLATION_BINDING, &key),
-                pkg("frame-planning", linear_pipeline::NATIVE_STAGES[4], &key),
+                pkg("frame-planning", linear_pipeline::NATIVE_STAGES[3], &key),
                 pkg("bound-framed-machine", BOUND_FRAMED_MACHINE, &key),
-                pkg("native-encoding", linear_pipeline::NATIVE_STAGES[5], &key),
+                pkg("native-encoding", linear_pipeline::NATIVE_STAGES[4], &key),
             ],
         };
         let violations = forbidden_dependency_violations(&metadata, &rules).unwrap();
@@ -1911,12 +1916,12 @@ mod tests {
 
     #[test]
     fn only_the_native_driver_runs_omega_stages() {
-        let library = linear_pipeline::NATIVE_STAGES[5];
+        let library = linear_pipeline::NATIVE_STAGES[4];
         let stages = linear_pipeline::NATIVE_STAGES;
         for (owner, dependency, kind, permitted) in [
-            (native_stages::DRIVER, stages[4], None, true),
-            (stages[6], stages[5], None, false),
+            (native_stages::DRIVER, stages[3], None, true),
             (stages[5], stages[4], None, false),
+            (stages[4], stages[3], None, false),
             (
                 linear_pipeline::PSI_STAGES[7],
                 SOURCE_PROVIDER_PUBLICATION,
@@ -1958,7 +1963,7 @@ mod tests {
             (PACKAGE_MANAGER, linear_pipeline::SOURCE_DRIVER, None, false),
             (PACKAGE_MANAGER, linear_pipeline::TEXT_READER, None, true),
             (library, stages[0], None, false),
-            (library, stages[4], None, false),
+            (library, stages[3], None, false),
             (native_stages::IMAGE_EMISSION, stages[1], None, false),
             (
                 native_stages::PRODUCT_PUBLICATION,
@@ -1997,22 +2002,22 @@ mod tests {
     fn shared_receipt_consumers_preserve_stage_boundaries() {
         for (owner, dependency, permitted) in [
             (
-                linear_pipeline::NATIVE_STAGES[1],
+                native_stages::TARGET_LOWERING,
                 linear_pipeline::NATIVE_STAGES[0],
                 false,
             ),
             (
-                linear_pipeline::NATIVE_STAGES[2],
+                native_stages::INSTRUCTION_SELECTION,
                 linear_pipeline::NATIVE_STAGES[0],
                 false,
             ),
             (
-                linear_pipeline::NATIVE_STAGES[2],
-                linear_pipeline::NATIVE_STAGES[1],
+                native_stages::INSTRUCTION_SELECTION,
+                native_stages::TARGET_LOWERING,
                 false,
             ),
             (
-                linear_pipeline::NATIVE_STAGES[3],
+                linear_pipeline::NATIVE_STAGES[2],
                 linear_pipeline::NATIVE_STAGES[0],
                 false,
             ),
@@ -2458,7 +2463,7 @@ mod tests {
                 workspace_root: "/repo".to_owned(),
                 packages: vec![pkg(
                     "selection",
-                    linear_pipeline::NATIVE_STAGES[2],
+                    native_stages::INSTRUCTION_SELECTION,
                     &[("dependency", dependency, kind)],
                 )],
             };
@@ -2923,9 +2928,9 @@ mod tests {
         let rules = forbidden_rules();
         for (owner, permitted) in [
             (linear_pipeline::NATIVE_STAGES[0], true),
-            (linear_pipeline::NATIVE_STAGES[1], true),
+            (native_stages::TARGET_LOWERING, true),
             (native_stages::OBJECT_REPLAY, false),
-            (linear_pipeline::NATIVE_STAGES[2], false),
+            (native_stages::INSTRUCTION_SELECTION, false),
             (PUBLISHED_RUNTIME_INPUT, false),
             (native_stages::IMAGE_EMISSION, false),
             (native_stages::NATIVE_ARTIFACT, false),

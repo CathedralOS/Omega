@@ -32,8 +32,8 @@ native-scalar-inputs = { path = "pipeline/00_admit/01_admitted-native-inputs-to-
 published-object-verification = { path = "verification/published-objects" }
 entry-planning = { path = "pipeline/02_allocate/07_selected-instructions-to-register-homes/entry-planning" }
 provider-realization = { package = "admitted-native-inputs-to-target-bound-program", path = "pipeline/00_admit/01_admitted-native-inputs-to-target-bound-program" }
-target-lowering = { package = "abstract-operations-to-target-operations", path = "pipeline/01_select/04_abstract-operations-to-target-operations" }
-instruction-selection = { package = "target-operations-to-selected-instructions", path = "pipeline/01_select/05_target-operations-to-selected-instructions" }
+target-lowering = { package = "abstract-operations-to-target-operations", path = "pipeline/01_select/04_abstract-operations-to-selected-instructions/target-lowering" }
+instruction-selection = { package = "target-operations-to-selected-instructions", path = "pipeline/01_select/04_abstract-operations-to-selected-instructions/instruction-selection" }
 selected-rewrites = { package = "selected-instructions-to-selected-instructions", path = "pipeline/01_select/06_selected-instructions-to-selected-instructions" }
 allocation = { package = "selected-instructions-to-register-homes", path = "pipeline/02_allocate/07_selected-instructions-to-register-homes" }
 installation-admission = { path = "verification/installation-admission" }
@@ -69,11 +69,11 @@ entry-planning = { path = "pipeline/02_allocate/07_selected-instructions-to-regi
 iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder"] }
 isa-aarch64 = { path = "targets/isa-aarch64" }
 isa-x86_64 = { path = "targets/isa-x86_64" }
-instruction-selection = { package = "target-operations-to-selected-instructions", path = "pipeline/01_select/05_target-operations-to-selected-instructions", features = ["test-support"] }
+instruction-selection = { package = "target-operations-to-selected-instructions", path = "pipeline/01_select/04_abstract-operations-to-selected-instructions/instruction-selection", features = ["test-support"] }
 native-compiler = { path = ".", features = ["test-support"] }
 placement = { package = "selected-form-encoding-to-resolved-layout", path = "pipeline/03_emit/12_selected-form-encoding-to-resolved-layout", features = ["test-support"] }
 provider-realization = { package = "admitted-native-inputs-to-target-bound-program", path = "pipeline/00_admit/01_admitted-native-inputs-to-target-bound-program", features = ["test-support"] }
-target-lowering = { package = "abstract-operations-to-target-operations", path = "pipeline/01_select/04_abstract-operations-to-target-operations", features = ["test-support"] }
+target-lowering = { package = "abstract-operations-to-target-operations", path = "pipeline/01_select/04_abstract-operations-to-selected-instructions/target-lowering", features = ["test-support"] }
 native-object = { path = "representations/object-file" }
 optimization-unit = { path = "representations/abstract-operations/optimization-unit" }
 verified-optimization-input = { path = "representations/abstract-operations/verified-optimization-input" }

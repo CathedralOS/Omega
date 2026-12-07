@@ -11,10 +11,9 @@ fn recycled(root: &str, path: &str) -> bool {
         .is_ok_and(|relative| relative.iter().any(|component| component == "_recycling"))
 }
 
-pub(super) const NATIVE_STAGES: [&str; 7] = [
+pub(super) const NATIVE_STAGES: [&str; 6] = [
     "source-rust/subsystems/compiler/psi-to-native/pipeline/00_admit/01_admitted-native-inputs-to-target-bound-program",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/04_abstract-operations-to-target-operations",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/05_target-operations-to-selected-instructions",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/04_abstract-operations-to-selected-instructions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/06_selected-instructions-to-selected-instructions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/07_selected-instructions-to-register-homes",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout",
@@ -589,7 +588,7 @@ mod tests {
         const SOURCE_RECORDS: &str =
             "source-rust/subsystems/compiler/source-to-psi/representations/new-records";
         const ENCODING: &str = "source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoding-admission";
-        let stage11 = NATIVE_STAGES[5];
+        let stage11 = NATIVE_STAGES[4];
         let publication = PSI_STAGES[7];
         let receipts =
             "source-rust/subsystems/compiler/source-to-psi/representations/evaluation-receipts";
@@ -600,7 +599,7 @@ mod tests {
                     "records",
                     RECORDS,
                     &[
-                        ("allocation", NATIVE_STAGES[4], None),
+                        ("allocation", NATIVE_STAGES[3], None),
                         ("helper", "helper", None),
                         ("encoding", ENCODING, None),
                     ],
@@ -610,7 +609,7 @@ mod tests {
                     SOURCE_RECORDS,
                     &[("typing", PSI_STAGES[3], None)],
                 ),
-                pkg("helper", "helper", &[("selection", NATIVE_STAGES[3], None)]),
+                pkg("helper", "helper", &[("selection", NATIVE_STAGES[2], None)]),
                 pkg("encoding", ENCODING, &[("stage11", stage11, None)]),
                 pkg("receipts", receipts, &[("publication", publication, None)]),
                 pkg(
@@ -620,10 +619,10 @@ mod tests {
                 ),
                 pkg(
                     "allocation",
-                    NATIVE_STAGES[4],
+                    NATIVE_STAGES[3],
                     &[("records", RECORDS, None)],
                 ),
-                pkg("selection", NATIVE_STAGES[3], &[]),
+                pkg("selection", NATIVE_STAGES[2], &[]),
                 pkg(
                     "typing",
                     PSI_STAGES[3],
@@ -829,7 +828,7 @@ mod tests {
         packages.push(pkg(
             "image-emission",
             native_stages::IMAGE_EMISSION,
-            &[(name(NATIVE_STAGES[5]), NATIVE_STAGES[5], None)],
+            &[(name(NATIVE_STAGES[4]), NATIVE_STAGES[4], None)],
         ));
         packages.push(pkg(
             "native-artifact",
@@ -839,16 +838,16 @@ mod tests {
         packages.push(pkg(
             SHARED,
             SHARED,
-            &[(name(NATIVE_STAGES[3]), NATIVE_STAGES[3], None)],
+            &[(name(NATIVE_STAGES[2]), NATIVE_STAGES[2], None)],
         ));
         // Stage 07 links stage 06 both directly and through `shared`.
         let stage_07 = packages
             .iter_mut()
-            .find(|p| p.manifest_path.contains(NATIVE_STAGES[4]))
+            .find(|p| p.manifest_path.contains(NATIVE_STAGES[3]))
             .unwrap();
         stage_07.dependencies.push(Dependency {
-            name: name(NATIVE_STAGES[3]).to_owned(),
-            path: Some(format!("/repo/{}", NATIVE_STAGES[3])),
+            name: name(NATIVE_STAGES[2]).to_owned(),
+            path: Some(format!("/repo/{}", NATIVE_STAGES[2])),
             kind: None,
             features: Vec::new(),
         });
@@ -866,9 +865,9 @@ mod tests {
         .into_iter()
         .filter(|error| error.starts_with("forbidden production dependency"))
         .collect();
-        let stage_06 = name(NATIVE_STAGES[3]);
-        let stage_07_name = name(NATIVE_STAGES[4]);
-        let stage_12 = name(NATIVE_STAGES[5]);
+        let stage_06 = name(NATIVE_STAGES[2]);
+        let stage_07_name = name(NATIVE_STAGES[3]);
+        let stage_12 = name(NATIVE_STAGES[4]);
         for chain in [
             format!(": {stage_07_name} -> {stage_06} "),
             format!(": {stage_07_name} -> shared -> {stage_06} "),
@@ -965,9 +964,9 @@ mod tests {
         edge(PSI_STAGES[6], SHARED, None);
         edge(PSI_STAGES[6], PSI_STAGES[5], Some("dev"));
         edge(NATIVE_STAGES[1], SHARED, None);
-        edge(NATIVE_STAGES[4], SHARED, None);
+        edge(NATIVE_STAGES[3], SHARED, None);
         edge(SHARED, NATIVE_STAGES[0], None);
-        edge(NATIVE_STAGES[3], NATIVE_STAGES[5], None);
+        edge(NATIVE_STAGES[2], NATIVE_STAGES[4], None);
         edge(FRONTEND[0], FRONTEND[1], Some("dev"));
         edge(FRONTEND[1], SHARED, Some("build"));
         edge(SHARED, ENCODER, None);
@@ -979,7 +978,7 @@ mod tests {
         })
         .unwrap();
         assert!(errors.iter().any(|v| {
-            v.contains("04_abstract-operations-to-target-operations -> shared -> test-encoder")
+            v.contains("04_abstract-operations-to-selected-instructions -> shared -> test-encoder")
         }));
         assert!(errors.iter().any(|v| {
             v.contains("01_tokens-to-syntax-trees -> shared -> 00_source-files-to-tokens")
