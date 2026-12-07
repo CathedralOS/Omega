@@ -90,81 +90,114 @@ pub(crate) mod call_applications {
                     self.machine_states(machine).iter().flat_map(|state| {
                         self.body_statement_handles(state.statement_nodes)
                             .filter_map(|handle| {
-                                let call = self.statement_table.statement(handle).as_call()?;
-                                (call.authored_machine_application.is_valid()
-                                    || !call.machine_arguments.is_empty()
-                                    || has_region_telescope(self, call.target_symbol)
-                                    || implementation_namespace(self, call.receiver_symbol)
-                                    || (call.runtime_call.is_none()
-                                        && call.installed_interrupt_operation.is_none()
-                                        && call.static_requirement_dispatch.is_none()
-                                        && self
-                                            .trait_machine_signature(call.target_symbol)
-                                            .is_some())
-                                    || (!call.static_machine_parameter.is_valid()
-                                        && call.static_requirement_dispatch.is_none()
-                                        && direct_declaration(self, call.target_symbol).is_some()))
-                                .then(|| (handle, machine.symbol, call.clone()))
+                                self.statement_call_needs_static_argument_context(handle)
+                                    .then_some((handle, machine.symbol))
                             })
                     })
                 })
                 .collect::<Vec<_>>();
             let mut previous_owner = None;
-            for (handle, owner, mut call) in statement_calls {
+            for (handle, owner) in statement_calls {
                 if previous_owner != Some(owner) {
                     self.begin_declaration_output();
                     previous_owner = Some(owner);
                 }
-                if let Some((_, query)) =
-                    crate::source_state::reflection::construction::selected_declaration_query(
-                        self,
-                        call.target_symbol,
-                    )
-                {
-                    let arguments = self
-                        .statement_table
-                        .expression_handles(call.arguments)
-                        .to_vec();
-                    self.retain_description_operand_sources(&arguments, owner, query)?;
-                }
-                let original_arguments = call.machine_arguments.clone();
-                self.retain_static_operand_sources(&mut call.machine_arguments, owner)?;
-                let declaration = (!call.static_machine_parameter.is_valid()
-                    && call.static_requirement_dispatch.is_none())
-                .then(|| direct_declaration(self, call.target_symbol))
-                .flatten();
-                let application = if call.authored_machine_application.is_valid() {
-                    call.authored_machine_application
-                } else {
-                    self.expression_table.retain_static_machine_application(
-                        call.target_symbol,
-                        call.target.clone(),
-                        &call.machine_arguments,
-                    )
-                };
-                self.retain_application_source_context(application, owner, declaration);
-                self.retain_application_operand_sources(
-                    application,
-                    &original_arguments,
-                    &call.machine_arguments,
-                )?;
-                let arguments = call.machine_arguments;
-                let destination = self
-                    .statement_table
-                    .statement(handle)
-                    .as_call()
-                    .expect("retaining a source application does not replace its call");
-                if destination.authored_machine_application == application
-                    && destination.machine_arguments == arguments
-                {
-                    continue;
-                }
-                let Some(call) = self.statement_table.call_mut(handle) else {
-                    unreachable!("retaining a source application does not replace its call");
-                };
-                call.authored_machine_application = application;
-                call.machine_arguments = arguments;
+                self.retain_statement_call_static_argument_context_in_owner(handle, owner)?;
             }
+            Ok(())
+        }
+
+        /// Whether a statement call needs a retained source application context
+        /// (its target, static arguments, and lexical owner).
+        pub fn statement_call_needs_static_argument_context(
+            &self,
+            handle: crate::source_state::statement::StatementHandle,
+        ) -> bool {
+            let Some(call) = self.statement_table.statement(handle).as_call() else {
+                return false;
+            };
+            call.authored_machine_application.is_valid()
+                || !call.machine_arguments.is_empty()
+                || has_region_telescope(self, call.target_symbol)
+                || implementation_namespace(self, call.receiver_symbol)
+                || (call.runtime_call.is_none()
+                    && call.installed_interrupt_operation.is_none()
+                    && call.static_requirement_dispatch.is_none()
+                    && self.trait_machine_signature(call.target_symbol).is_some())
+                || (!call.static_machine_parameter.is_valid()
+                    && call.static_requirement_dispatch.is_none()
+                    && direct_declaration(self, call.target_symbol).is_some())
+        }
+
+        /// Gives the statement call at `handle` the same retained source
+        /// application context that `retain_static_argument_contexts` builds,
+        /// scoped to that single statement and its lexical owner `owner`.
+        pub fn retain_statement_call_static_argument_context(
+            &mut self,
+            handle: crate::source_state::statement::StatementHandle,
+            owner: SymbolHandle,
+        ) -> Result<(), &'static str> {
+            self.begin_declaration_output();
+            self.retain_statement_call_static_argument_context_in_owner(handle, owner)
+        }
+
+        fn retain_statement_call_static_argument_context_in_owner(
+            &mut self,
+            handle: crate::source_state::statement::StatementHandle,
+            owner: SymbolHandle,
+        ) -> Result<(), &'static str> {
+            let Some(mut call) = self.statement_table.statement(handle).as_call().cloned() else {
+                return Ok(());
+            };
+            if let Some((_, query)) =
+                crate::source_state::reflection::construction::selected_declaration_query(
+                    self,
+                    call.target_symbol,
+                )
+            {
+                let arguments = self
+                    .statement_table
+                    .expression_handles(call.arguments)
+                    .to_vec();
+                self.retain_description_operand_sources(&arguments, owner, query)?;
+            }
+            let original_arguments = call.machine_arguments.clone();
+            self.retain_static_operand_sources(&mut call.machine_arguments, owner)?;
+            let declaration = (!call.static_machine_parameter.is_valid()
+                && call.static_requirement_dispatch.is_none())
+            .then(|| direct_declaration(self, call.target_symbol))
+            .flatten();
+            let application = if call.authored_machine_application.is_valid() {
+                call.authored_machine_application
+            } else {
+                self.expression_table.retain_static_machine_application(
+                    call.target_symbol,
+                    call.target.clone(),
+                    &call.machine_arguments,
+                )
+            };
+            self.retain_application_source_context(application, owner, declaration);
+            self.retain_application_operand_sources(
+                application,
+                &original_arguments,
+                &call.machine_arguments,
+            )?;
+            let arguments = call.machine_arguments;
+            let destination = self
+                .statement_table
+                .statement(handle)
+                .as_call()
+                .expect("retaining a source application does not replace its call");
+            if destination.authored_machine_application == application
+                && destination.machine_arguments == arguments
+            {
+                return Ok(());
+            }
+            let Some(call) = self.statement_table.call_mut(handle) else {
+                unreachable!("retaining a source application does not replace its call");
+            };
+            call.authored_machine_application = application;
+            call.machine_arguments = arguments;
             Ok(())
         }
 

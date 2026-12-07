@@ -1061,7 +1061,7 @@ fn deferred_destinations_do_not_complete_or_hide_expression_identity() {
             .unwrap()
     );
     assert_eq!(
-        receiving.contexts[value.arena_index() as usize].known,
+        receiving.contexts.get(value).unwrap().known,
         [(exact, owner)]
     );
     assert!(
@@ -1070,7 +1070,7 @@ fn deferred_destinations_do_not_complete_or_hide_expression_identity() {
             .unwrap()
     );
     assert_eq!(
-        receiving.contexts[value.arena_index() as usize].known,
+        receiving.contexts.get(value).unwrap().known,
         [(exact, owner), (exact, data)]
     );
 
@@ -1190,5 +1190,41 @@ fn unreceived_domain_cast_selects_call_result_domains() {
                 .iter()
                 .any(|row| row.request == DeferredRequest::CallResultDomainMismatch),
         "domain cast omitting -Tag/=Tag must still refuse"
+    );
+}
+
+#[test]
+fn sparse_expression_table_scales_with_touched_entries_across_spill() {
+    let mut table = SparseExpressionTable::<u32>::default();
+    assert!(table.is_empty());
+
+    let high_base = 120_000u32;
+    for offset in 0..64u32 {
+        let handle = ExpressionHandle::from_arena_index(high_base + offset * 7);
+        table.insert(handle, offset * 10);
+    }
+    // Re-inserting an existing key updates in place without growing storage.
+    let updated = ExpressionHandle::from_arena_index(high_base + 5 * 7);
+    table.insert(updated, 999);
+    *table.entry_or_default(ExpressionHandle::from_arena_index(high_base + 100 * 7)) = 42;
+
+    assert_eq!(table.entries.len(), 65);
+    assert!(
+        table.buckets.len() <= 256,
+        "buckets must scale with touched entries, not highest arena index: {}",
+        table.buckets.len()
+    );
+    for offset in 0..64u32 {
+        let handle = ExpressionHandle::from_arena_index(high_base + offset * 7);
+        let expected = if offset == 5 { 999 } else { offset * 10 };
+        assert_eq!(table.get(handle), Some(&expected));
+    }
+    assert_eq!(
+        table.get(ExpressionHandle::from_arena_index(high_base + 100 * 7)),
+        Some(&42)
+    );
+    assert_eq!(
+        table.get(ExpressionHandle::from_arena_index(high_base + 1)),
+        None
     );
 }

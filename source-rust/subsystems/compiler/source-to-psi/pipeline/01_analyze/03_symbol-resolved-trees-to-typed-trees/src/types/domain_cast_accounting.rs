@@ -121,7 +121,14 @@ pub(crate) fn type_for_domain_selection(
         runs.push(run);
     };
     for run in runs.iter().rev() {
-        match account_run(source, program, Some(owner), run, &[], carrier) {
+        match account_run(
+            source,
+            program,
+            Some(owner),
+            run,
+            &crate::expressions::construction_destinations::CastDestinations::default(),
+            carrier,
+        ) {
             Ok(()) => {
                 let outer = run.last().expect("a collected cast run is nonempty").0;
                 carrier = declared_type(program, owner, outer);
@@ -338,7 +345,7 @@ impl PreparedCasts {
         source: &crate::source_resolved::SymbolResolvedTrees,
         program: &mut TypedTrees,
         owners: &crate::expressions::operand_owners::CohortOperandOwners,
-        cast_destinations: &[TypeReferenceHandle],
+        cast_destinations: &crate::expressions::call_and_product_selections::construction_destinations::CastDestinations,
     ) -> Result<(), Diagnostic> {
         let run = &self.runs[position];
         let symbol_key = |symbol: SymbolHandle| (symbol.arena_index(), symbol.generation());
@@ -592,15 +599,12 @@ fn operand_type(
     program: &mut TypedTrees,
     owner: Option<SymbolHandle>,
     run: &Run,
-    cast_destinations: &[TypeReferenceHandle],
+    cast_destinations: &crate::expressions::call_and_product_selections::construction_destinations::CastDestinations,
 ) -> Result<TypeReferenceHandle, Unaccounted> {
     let (first, first_cast, _) = run[0];
     let operand = first_cast.value;
     let label = entry_label(program, &first_cast);
-    let destination = cast_destinations
-        .get(run[run.len() - 1].0.arena_index() as usize)
-        .copied()
-        .filter(|destination| destination.is_valid());
+    let destination = cast_destinations.get(run[run.len() - 1].0);
     // A quoted or array literal received by a fixed array is that array's
     // plain carrier: `"000" as +Utf8` into `[u8; 3] in Utf8` is the 3-byte
     // array the literal spells, which the entries then give the domain
@@ -693,14 +697,11 @@ fn operand_type(
             DeferredRequest::DomainCastOperandType,
         ));
     }
-    if let Some(destination) = cast_destinations
-        .get(run[run.len() - 1].0.arena_index() as usize)
-        .filter(|destination| destination.is_valid())
-    {
+    if let Some(destination) = destination {
         // The anonymous operand starts unqualified. Taking the full
         // expected type here would silently insert its domains before
         // the authored entries have accounted for them.
-        return Ok(flatten(program, *destination).0);
+        return Ok(flatten(program, destination).0);
     }
     for (handle, cast, _) in run {
         if cast.semantic_domain.is_empty() {
@@ -1010,7 +1011,7 @@ fn account_run(
     program: &mut TypedTrees,
     owner: Option<SymbolHandle>,
     run: &Run,
-    cast_destinations: &[TypeReferenceHandle],
+    cast_destinations: &crate::expressions::call_and_product_selections::construction_destinations::CastDestinations,
     known_operand: Option<TypeReferenceHandle>,
 ) -> Result<(), Unaccounted> {
     let outermost = run[run.len() - 1].0;

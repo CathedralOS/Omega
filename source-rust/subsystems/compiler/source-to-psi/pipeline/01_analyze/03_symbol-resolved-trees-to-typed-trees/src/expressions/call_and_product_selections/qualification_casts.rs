@@ -17,7 +17,7 @@ pub(crate) fn normalize_qualification_casts_in_cohort(
     program: &mut TypedTrees,
     cohort: &crate::lowerer::TypingCohort<'_>,
     owners: &mut CohortOperandOwners,
-    cast_destinations: &[TypeReferenceHandle],
+    cast_destinations: &super::construction_destinations::CastDestinations,
 ) -> Result<(), Diagnostic> {
     let expression_frontier = cohort.typed_expressions;
     let sites = expression_table(program)

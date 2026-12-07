@@ -10,7 +10,7 @@ pub(crate) fn prepare(
     program: &mut TypedTrees,
     frontier: usize,
     type_frontier: usize,
-    cast_destinations: &[crate::source_state::types::TypeReferenceHandle],
+    cast_destinations: &crate::expressions::construction_destinations::CastDestinations,
 ) -> Result<(), diagnostics::Diagnostic> {
     let cohort = crate::lowerer::TypingCohort::for_expression_meanings(frontier, type_frontier);
     let mut owners = crate::expressions::operand_owners::CohortOperandOwners::full(program);
@@ -22,7 +22,7 @@ pub(crate) fn prepare_in_cohort(
     program: &mut TypedTrees,
     cohort: &crate::lowerer::TypingCohort<'_>,
     owners: &mut crate::expressions::operand_owners::CohortOperandOwners,
-    cast_destinations: &[crate::source_state::types::TypeReferenceHandle],
+    cast_destinations: &crate::expressions::construction_destinations::CastDestinations,
 ) -> Result<(), diagnostics::Diagnostic> {
     enum Meaning {
         Cast(usize),

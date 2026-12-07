@@ -213,164 +213,136 @@ impl CohortOperandOwners {
     }
 }
 
-/// Retain static argument contexts for the calls `cohort` added.
+/// Retain static argument contexts for the expression and statement calls
+/// `cohort` added.
 ///
 /// A continuing cohort gives each new expression call its context through
-/// `retain_call_static_argument_context`, walking only the cohort's
-/// declarations. Statement calls have no such per-call operation in typed
-/// trees, so a cohort machine with a statement call that needs a context
-/// (`cohort_has_static_statement_calls`) still runs the program-wide pass, as
-/// does a fresh cohort. Returns whether the program-wide pass ran, since it
-/// may rewrite retained declarations.
+/// `retain_call_static_argument_context` and each new statement call through
+/// `retain_statement_call_static_argument_context`, walking only the cohort's
+/// declarations instead of the whole program. Returns whether the program-wide
+/// pass ran, since it may rewrite retained declarations.
 pub(crate) fn retain_cohort_static_argument_contexts(
     program: &mut TypedTrees,
     cohort: &TypingCohort<'_>,
 ) -> Result<bool, &'static str> {
-    if cohort.is_fresh() || cohort_has_static_statement_calls(program, cohort) {
+    if cohort.is_fresh() {
         return program.retain_static_argument_contexts().map(|()| true);
     }
-    if program.expression_table.expression_count() <= cohort.typed_expressions {
-        return Ok(false);
-    }
-    let new_calls = program
-        .expression_table
-        .iter_expressions_from(cohort.typed_expressions + 1)
-        .filter(|(_, node)| matches!(node, ExpressionNode::Call(_)))
-        .count();
-    if new_calls == 0 {
-        return Ok(false);
-    }
-
-    struct CohortCalls {
-        selected: DeclarationSelection,
-        expression_frontier: usize,
-        owner: SymbolHandle,
-        outer: Vec<SymbolHandle>,
-        seen: ScopedOccurrences<ExpressionNode>,
-        calls: Vec<(ExpressionHandle, SymbolHandle)>,
-    }
-    impl Extend<SymbolHandle> for CohortCalls {
-        fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, _: T) {}
-    }
-    impl TypedReferences for CohortCalls {
-        fn derived_declaration_references(&self) -> bool {
-            false
-        }
-        fn collects_symbols(&self) -> bool {
-            false
-        }
-        fn declaration(&mut self, owner: SymbolHandle) -> bool {
-            if !self.selected.contains(owner) {
-                return false;
-            }
-            self.owner = owner;
-            self.outer.clear();
-            true
-        }
-        fn enter_lexical_scope(&mut self, owner: SymbolHandle) {
-            self.outer.push(self.owner);
-            if owner.is_valid() {
-                self.owner = owner;
-            }
-        }
-        fn leave_lexical_scope(&mut self) {
-            if let Some(owner) = self.outer.pop() {
-                self.owner = owner;
-            }
-        }
-        fn expression(&mut self, expression: ExpressionHandle) -> bool {
-            if !self.seen.insert(self.owner, expression) {
-                return false;
-            }
-            if expression.arena_index() as usize > self.expression_frontier {
-                self.calls.push((expression, self.owner));
-            }
-            true
-        }
-    }
-
-    let mut collector = CohortCalls {
-        selected: cohort.declarations(program),
-        expression_frontier: cohort.typed_expressions,
-        owner: SymbolHandle::invalid(),
-        outer: Vec::new(),
-        seen: ScopedOccurrences::default(),
-        calls: Vec::new(),
-    };
-    visit_program(program, &mut collector);
-    // A new call that the cohort's declarations do not reach belongs to a
-    // retained declaration; only the program-wide pass gives it its context.
-    let mut reached_calls = collector
-        .calls
-        .iter()
-        .filter(|(expression, _)| program.expression_table.call_node(*expression).is_some())
-        .map(|(expression, _)| expression.arena_index())
-        .collect::<Vec<_>>();
-    reached_calls.sort_unstable();
-    reached_calls.dedup();
-    if reached_calls.len() != new_calls {
-        return program.retain_static_argument_contexts().map(|()| true);
-    }
-    for (expression, owner) in collector.calls {
-        if program.expression_table.call_node(expression).is_some() {
-            program.retain_call_static_argument_context(expression, owner)?;
-        }
-    }
-    Ok(false)
-}
-
-/// Whether a machine in `cohort` has a statement call that
-/// `TypedTrees::retain_static_argument_contexts` would give a source
-/// application. The predicate is that pass's own statement filter. It includes
-/// ordinary direct calls to a machine or state, because their result evidence
-/// needs the exact declaration and lexical owner too.
-fn cohort_has_static_statement_calls(program: &TypedTrees, cohort: &TypingCohort<'_>) -> bool {
-    let direct_declaration = |target: SymbolHandle| {
-        program
-            .machine_by_symbol(target)
-            .or_else(|| program.machine_holding_state(target))
-            .is_some()
-    };
-    let has_region_telescope = |target: SymbolHandle| {
-        program
-            .machine_by_symbol(target)
-            .or_else(|| program.machine_holding_state(target))
-            .is_some_and(|machine| !machine.lifetime_parameters.is_empty())
-    };
-    let implementation_namespace = |symbol: SymbolHandle| {
-        symbol.is_valid()
-            && (program.conformance_by_symbol(symbol).is_some()
-                || program.symbols.get(symbol).kind == SymbolKind::ConformanceParameter)
-    };
-    program
+    let statement_calls = program
         .machines()
         .iter()
         .enumerate()
         .filter(|(ordinal, machine)| cohort.owns_machine(*ordinal, machine.symbol))
-        .any(|(_, machine)| {
-            program.machine_states(machine).iter().any(|state| {
+        .flat_map(|(_, machine)| {
+            program.machine_states(machine).iter().flat_map(|state| {
                 program
                     .body_statement_handles(state.statement_nodes)
-                    .any(|handle| {
-                        let Some(call) = program.statement_table.statement(handle).as_call() else {
-                            return false;
-                        };
-                        call.authored_machine_application.is_valid()
-                            || !call.machine_arguments.is_empty()
-                            || has_region_telescope(call.target_symbol)
-                            || implementation_namespace(call.receiver_symbol)
-                            || (call.runtime_call.is_none()
-                                && call.installed_interrupt_operation.is_none()
-                                && call.static_requirement_dispatch.is_none()
-                                && program
-                                    .trait_machine_signature(call.target_symbol)
-                                    .is_some())
-                            || (!call.static_machine_parameter.is_valid()
-                                && call.static_requirement_dispatch.is_none()
-                                && direct_declaration(call.target_symbol))
+                    .filter_map(|handle| {
+                        program
+                            .statement_call_needs_static_argument_context(handle)
+                            .then_some((handle, machine.symbol))
                     })
             })
         })
+        .collect::<Vec<_>>();
+    let new_calls = if program.expression_table.expression_count() > cohort.typed_expressions {
+        program
+            .expression_table
+            .iter_expressions_from(cohort.typed_expressions + 1)
+            .filter(|(_, node)| matches!(node, ExpressionNode::Call(_)))
+            .count()
+    } else {
+        0
+    };
+    let expression_calls = if new_calls > 0 {
+        struct CohortCalls<'a> {
+            program: &'a TypedTrees,
+            selected: DeclarationSelection,
+            expression_frontier: usize,
+            owner: SymbolHandle,
+            outer: Vec<SymbolHandle>,
+            seen: ScopedOccurrences<ExpressionNode>,
+            calls: Vec<(ExpressionHandle, SymbolHandle)>,
+        }
+        impl Extend<SymbolHandle> for CohortCalls<'_> {
+            fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, _: T) {}
+        }
+        impl TypedReferences for CohortCalls<'_> {
+            fn derived_declaration_references(&self) -> bool {
+                false
+            }
+            fn collects_symbols(&self) -> bool {
+                false
+            }
+            fn declaration(&mut self, owner: SymbolHandle) -> bool {
+                if !self.selected.contains(owner) {
+                    return false;
+                }
+                self.owner = owner;
+                self.outer.clear();
+                true
+            }
+            fn enter_lexical_scope(&mut self, owner: SymbolHandle) {
+                self.outer.push(self.owner);
+                if owner.is_valid() {
+                    self.owner = owner;
+                }
+            }
+            fn leave_lexical_scope(&mut self) {
+                if let Some(owner) = self.outer.pop() {
+                    self.owner = owner;
+                }
+            }
+            fn expression(&mut self, expression: ExpressionHandle) -> bool {
+                if !self.seen.insert(self.owner, expression) {
+                    return false;
+                }
+                if expression.arena_index() as usize > self.expression_frontier
+                    && self
+                        .program
+                        .expression_table
+                        .call_node(expression)
+                        .is_some()
+                {
+                    self.calls.push((expression, self.owner));
+                }
+                true
+            }
+        }
+
+        let mut collector = CohortCalls {
+            program,
+            selected: cohort.declarations(program),
+            expression_frontier: cohort.typed_expressions,
+            owner: SymbolHandle::invalid(),
+            outer: Vec::new(),
+            seen: ScopedOccurrences::default(),
+            calls: Vec::new(),
+        };
+        visit_program(program, &mut collector);
+        // A new call that the cohort's declarations do not reach belongs to a
+        // retained declaration; only the program-wide pass gives it its context.
+        let mut reached_calls = collector
+            .calls
+            .iter()
+            .map(|(expression, _)| expression.arena_index())
+            .collect::<Vec<_>>();
+        reached_calls.sort_unstable();
+        reached_calls.dedup();
+        if reached_calls.len() != new_calls {
+            return program.retain_static_argument_contexts().map(|()| true);
+        }
+        collector.calls
+    } else {
+        Vec::new()
+    };
+    for (expression, owner) in expression_calls {
+        program.retain_call_static_argument_context(expression, owner)?;
+    }
+    for (handle, owner) in statement_calls {
+        program.retain_statement_call_static_argument_context(handle, owner)?;
+    }
+    Ok(false)
 }
 
 /// Returns `true` when an incremental cohort introduced declarations, trait scopes, or invocation
@@ -480,5 +452,64 @@ mod tests {
             Some(DeferredRequest::UndeclaredCallName),
         );
         assert!(program.deferred_refusal(bystander).is_none());
+    }
+
+    #[test]
+    fn incremental_statement_call_retains_static_context_without_whole_program_walk() {
+        let source = r#"
+            machine sink<T>(value: T) {}
+            machine caller(x: u32) {
+                sink::<u32>(x);
+            }
+        "#;
+        let mut program = crate::qualified_operator_home_tests::checked(&[("main.omg", source)])
+            .expect("program types cleanly");
+        let caller = program
+            .machines()
+            .iter()
+            .find(|machine| machine.name.as_str() == "caller")
+            .unwrap()
+            .symbol;
+        let statement_handle = program
+            .machine_states(program.machine_by_symbol(caller).unwrap())
+            .iter()
+            .flat_map(|state| program.body_statement_handles(state.statement_nodes))
+            .find(|&handle| program.statement_call_needs_static_argument_context(handle))
+            .expect("caller contains a statement call needing static argument context");
+        let original_application = program
+            .statement_table
+            .statement(statement_handle)
+            .as_call()
+            .unwrap()
+            .authored_machine_application;
+        assert!(original_application.is_valid());
+
+        // Clear the retained application to confirm the cohort-scoped pass re-establishes it.
+        program
+            .statement_table
+            .call_mut(statement_handle)
+            .unwrap()
+            .authored_machine_application =
+            crate::source_state::static_applications::StaticMachineApplicationHandle::invalid();
+
+        let completed = [caller];
+        let mut cohort =
+            crate::lowerer::TypingCohort::for_machines(program.machines().len(), &completed);
+        cohort.typed_expressions = program.expression_table.expression_count();
+
+        let walked_whole_program =
+            super::retain_cohort_static_argument_contexts(&mut program, &cohort)
+                .expect("cohort-scoped statement call retention succeeds");
+        assert!(
+            !walked_whole_program,
+            "statement calls inside the cohort must not trigger a whole-program static-context walk"
+        );
+        let retained_application = program
+            .statement_table
+            .statement(statement_handle)
+            .as_call()
+            .unwrap()
+            .authored_machine_application;
+        assert!(retained_application.is_valid());
     }
 }
