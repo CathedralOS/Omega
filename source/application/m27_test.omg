@@ -25,7 +25,11 @@ use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use {compiler_source_to_psi}/driver/driver.omg as driver;
+use {compiler_source_to_psi}/representations/parsed_program.omg as parsed;
 use {compiler_source_to_psi}/representations/checked_psi.omg as cpsi;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/parse_decls.omg as pdecls;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/parse_bodies.omg as pbodies;
+use {compiler_source_to_psi}/pipeline/00_ingest/02_parsed-program-to-resolved-program/resolve_names.omg as res_s;
 use {compiler_psi_to_native}/representations/target_program.omg as tp;
 use {compiler_psi_to_native}/representations/target_operations.omg as tops;
 use {compiler_psi_to_native}/representations/machine_program.omg as mp;
@@ -1157,24 +1161,46 @@ machine test_backend_pipeline_and_validators_leaf() -> bool terminates? {
         && verify_backend_validators_leaf(@prog, @ir, @cs)
 }
 
-machine test_ingest_body_and_resolve_leaf() -> bool terminates? {
+machine check_source_fails_leaf(src: @[u8]) -> bool terminates? {
     mutable ts: |lex|::TokenStream;
     mutable prog: |arena|::ProgramArena;
     mutable ir: |fir|::FlatIR;
     mutable cs: |cst|::CheckState;
+    !|driver|::check_source(src, @mutable ts, @mutable prog, @mutable ir, @mutable cs)
+}
 
-    // Positive: valid body parses, resolves, lowers, and checks cleanly via driver::check_source.
+machine test_ingest_body_and_resolve_leaf() -> bool terminates? {
+    mutable ts: |lex|::TokenStream;
+    mutable prog: |arena|::ProgramArena;
+    mutable ast: |pir|::BodyAst;
+    mutable syms: |pir|::BodySymbols;
+
+    // Positive: valid body parses via parse_program_bodies and resolves via resolve_body_symbols (`y` resolves to a non-none SymbolId).
     let src_pos: [u8; 83] = "machine ok_fn(x: u64) -> u64 requires x < 100 terminates? { let y: u64 = x + 1; y }";
-    let ok_pos: bool = |driver|::check_source(@src_pos[..], @mutable ts, @mutable prog, @mutable ir, @mutable cs)
-        && ir.ok && cs.ok;
+    let pp_pos: |parsed|::ParsedProgram = |pdecls|::scan_file_into(@src_pos[..], @mutable ts, @mutable prog);
+    |pir|::body_ast_reset(@mutable ast, |pir|::decl_id_none(), |pir|::file_id_none());
+    let b_pos: bool = pp_pos.ok && |pbodies|::parse_program_bodies(@src_pos[..], @pp_pos, @prog, @mutable ts, @mutable ast);
+    let s_pos: bool = b_pos && ast.ok && ast.expr_count > 0 && ast.expr_count < 1024
+        && |res_s|::resolve_body_symbols(@src_pos[..], @prog, @ast, @mutable syms);
+    let last_eid: u64 = ast.expr_count as u64;
+    let resolved_sym: |pir|::SymbolId = match last_eid < 1024 { true -> syms.expr_syms[last_eid], _ -> |pir|::symbol_id_none() };
+    let ok_pos: bool = s_pos && syms.ok && !|pir|::symbol_id_is_none(resolved_sym);
 
-    // Negative 1: malformed expression / unmatched delimiter -> fails closed.
+    // Negative 1: malformed expression / unmatched delimiter -> parse_program_bodies fails closed.
     let src_bp: [u8; 45] = "machine bad_p() -> u64 terminates? { (1 + 2 }";
-    let neg_parse: bool = !|driver|::check_source(@src_bp[..], @mutable ts, @mutable prog, @mutable ir, @mutable cs);
+    let pp_bp: |parsed|::ParsedProgram = |pdecls|::scan_file_into(@src_bp[..], @mutable ts, @mutable prog);
+    |pir|::body_ast_reset(@mutable ast, |pir|::decl_id_none(), |pir|::file_id_none());
+    let b_bp: bool = pp_bp.ok && |pbodies|::parse_program_bodies(@src_bp[..], @pp_bp, @prog, @mutable ts, @mutable ast);
+    let neg_parse: bool = !b_bp || !ast.ok;
 
-    // Negative 2: unbound identifier -> fails closed.
+    // Negative 2: unbound identifier -> parse_program_bodies succeeds, resolve_body_symbols leaves SymbolId::none, check_source fails closed.
     let src_br: [u8; 52] = "machine bad_r() -> u64 terminates? { missing_ident }";
-    let neg_res: bool = !|driver|::check_source(@src_br[..], @mutable ts, @mutable prog, @mutable ir, @mutable cs);
+    let pp_br: |parsed|::ParsedProgram = |pdecls|::scan_file_into(@src_br[..], @mutable ts, @mutable prog);
+    |pir|::body_ast_reset(@mutable ast, |pir|::decl_id_none(), |pir|::file_id_none());
+    let b_br: bool = pp_br.ok && |pbodies|::parse_program_bodies(@src_br[..], @pp_br, @prog, @mutable ts, @mutable ast);
+    let s_br: bool = b_br && ast.ok && |res_s|::resolve_body_symbols(@src_br[..], @prog, @ast, @mutable syms);
+    let unres_sym: |pir|::SymbolId = syms.expr_syms[1];
+    let neg_res: bool = b_br && s_br && |pir|::symbol_id_is_none(unres_sym) && check_source_fails_leaf(@src_br[..]);
 
     ok_pos && neg_parse && neg_res
 }

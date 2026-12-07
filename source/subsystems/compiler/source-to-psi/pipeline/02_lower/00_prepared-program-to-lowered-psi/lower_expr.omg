@@ -5579,6 +5579,13 @@ data DomCastOne [copy] {
     imp_keep: u64;
     next_tok: u64;
 }
+machine effective_domain_file(prog: @|arena|::ProgramArena) -> u64 terminates? {
+    let afid: u64 = prog.mods.active_fid as u64;
+    transition afid > 0 && afid < |arena|::MAX_FILES && prog.files[afid].path_len > 0 {
+        true -> afid,
+        _ -> 0
+    }
+}
 // Standalone acyclic helper for one `=D` / `-D` / `+D` clause in `scan_domain_cast_ops`.
 machine parse_one_dom_cast_op(
     src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, cur: u64,
@@ -5591,7 +5598,7 @@ requires cur < 4093 terminates? {
     let last_l: u64 = match end_i > cur + 1 { true -> |lres|::tok_len(ts, end_i - 1), _ -> 0 };
     let d_e: u64 = match last_s < 1000000000 && last_l < 1000000000 { true -> last_s + last_l, _ -> 0 };
     let d_l: u64 = match d_e >= d_s && d_e > 0 { true -> d_e - d_s, _ -> 0 };
-    let bit: u8 = |fir|::lookup_domain_bit(src, prog, base_ty, d_s, d_l);
+    let bit: u8 = |fir|::lookup_domain_bit_checked(src, prog, base_ty, d_s, d_l, effective_domain_file(prog));
     let s_path: [u8; 4] = "Path";
     let is_bundled_path: bool = bit == 0 && end_i > cur + 1 && |lres|::tok_kind(ts, cur + 1) == |lex|::TOK_PIPE
         && base_ty == |fir|::TY_SLICE && |lres|::span_eq(src, last_s, last_l, @s_path[..]);

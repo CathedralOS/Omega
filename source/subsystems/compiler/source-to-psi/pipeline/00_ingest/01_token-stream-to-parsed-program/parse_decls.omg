@@ -271,15 +271,16 @@ requires use_idx < |lex|::TOK_CAP terminates? {
             let k: u16 = tok.kind;
             let gap: bool = prev_end > 0 && tok.start != prev_end;
             let next_triv: bool = has_triv || gap;
+            let tok_e: u64 = match tok.start <= 1000000000 && tok.len <= 1000000000 { true -> tok.start + tok.len, _ -> 0 };
             let k_omg: [u8; 3] = "omg";
             transition {
                 k == |lex|::TOK_SLASH && comp_len > 0 && !saw_dot && nlen < 256 -> {
                     norm[nlen] = 47;
-                    walk_norm(src, ts, i + 1, last_tok, norm, nlen + 1, 0, 0, 0, 0, false, next_triv)
+                    walk_norm(src, ts, i + 1, last_tok, norm, nlen + 1, 0, tok_e, 0, 0, false, next_triv)
                 },
                 k == |lex|::TOK_DOT && comp_len > 0 && !saw_dot && nlen < 256 -> {
                     norm[nlen] = 46;
-                    walk_norm(src, ts, i + 1, last_tok, norm, nlen + 1, comp_len, 0, stem_s, stem_e, true, next_triv)
+                    walk_norm(src, ts, i + 1, last_tok, norm, nlen + 1, comp_len, tok_e, stem_s, stem_e, true, next_triv)
                 },
                 saw_dot -> match i == last_tok && k == |lex|::TOK_IDENT && tok.len == 3 && tok.start <= 1000000000 && span_eq_lit(src, tok.start, 3, @k_omg[..]) && nlen <= 253 {
                     true -> {

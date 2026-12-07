@@ -483,6 +483,27 @@ public machine resolve_stream_const_expr(
     }
 }
 
+const RES_EXPR: u8 = 1;
+const RES_STMT: u8 = 2;
+const RES_EXTRA: u8 = 3;
+const RES_STRUCT_FIELDS: u8 = 4;
+const RES_ARM_PAIRS: u8 = 5;
+const RES_BLOCK_STMTS: u8 = 6;
+const RES_LET_BIND: u8 = 7;
+const RES_POP_SCOPE: u8 = 8;
+
+data ResWork [copy] {
+    kind: u8;
+    a: u32;
+    b: u32;
+    c: u32;
+}
+
+data ResStack {
+    count: u64;
+    items: [ResWork; 256];
+}
+
 // Resolve lexical names across a frozen `BodyAst` into `BodySymbols`.
 public machine resolve_body_symbols(
     src: @[u8],
@@ -498,7 +519,7 @@ public machine resolve_body_symbols(
     sc.depth = 0;
     seed_params(prog, did, @mutable sc);
     let ok_s: bool = match ast.root_stmt.raw > 0 {
-        true -> walk_stmt(src, prog, did, fid, ast, ast.root_stmt.raw, @mutable sc, syms, 128),
+        true -> walk_root_stmt(src, prog, did, fid, ast, ast.root_stmt.raw, @mutable sc, syms),
         _ -> true
     };
     let ok_t: bool = resolve_ty_nodes(src, prog, fid, ast, syms, 1);
@@ -589,7 +610,109 @@ public machine resolve_body_symbols(
         match k9 == 0 { true -> lookup_qualified_decl_in_file(src, prog, fid, al_s, al_l, ms, ml, |arena|::DECL_MEASURE), _ -> k9 }
     }
 
-    machine walk_expr(
+    machine push_work(stk: @mutable ResStack, syms: @mutable |pir|::BodySymbols, w: ResWork) -> bool terminates? {
+        let n: u64 = stk.count;
+        transition n < 256 {
+            true -> {
+                stk.items[n] = w;
+                stk.count = n + 1;
+                true
+            },
+            _ -> { syms.ok = false; false }
+        }
+    }
+
+    machine push_work2(stk: @mutable ResStack, syms: @mutable |pir|::BodySymbols, w1: ResWork, w2: ResWork) -> bool terminates? {
+        let n: u64 = stk.count;
+        transition n < 255 {
+            true -> {
+                stk.items[n] = w1;
+                stk.items[n + 1] = w2;
+                stk.count = n + 2;
+                true
+            },
+            _ -> { syms.ok = false; false }
+        }
+    }
+
+    machine push_work3(stk: @mutable ResStack, syms: @mutable |pir|::BodySymbols, w1: ResWork, w2: ResWork, w3: ResWork) -> bool terminates? {
+        let n: u64 = stk.count;
+        transition n < 254 {
+            true -> {
+                stk.items[n] = w1;
+                stk.items[n + 1] = w2;
+                stk.items[n + 2] = w3;
+                stk.count = n + 3;
+                true
+            },
+            _ -> { syms.ok = false; false }
+        }
+    }
+
+    machine walk_root_stmt(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        scope_did: u64,
+        fid: u64,
+        ast: @|pir|::BodyAst,
+        root_raw: u32,
+        sc: @mutable LexicalScope,
+        syms: @mutable |pir|::BodySymbols
+    ) -> bool terminates? {
+        mutable stk: ResStack;
+        stk.count = 1;
+        stk.items[0] = ResWork { kind: RES_STMT, a: root_raw, b: 0, c: 0 };
+        run_res_loop(src, prog, scope_did, fid, ast, sc, @mutable stk, syms, 8192)
+    }
+
+    machine run_res_loop(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        scope_did: u64,
+        fid: u64,
+        ast: @|pir|::BodyAst,
+        sc: @mutable LexicalScope,
+        stk: @mutable ResStack,
+        syms: @mutable |pir|::BodySymbols,
+        fuel: u64
+    ) -> bool terminates? {
+        transition {
+            !syms.ok -> false,
+            stk.count == 0 -> true,
+            fuel > 0 && stk.count <= 256 -> step_res_work(src, prog, scope_did, fid, ast, sc, stk, syms, fuel),
+            _ -> { syms.ok = false; false }
+        }
+    }
+
+    machine step_res_work(
+        src: @[u8],
+        prog: @|arena|::ProgramArena,
+        scope_did: u64,
+        fid: u64,
+        ast: @|pir|::BodyAst,
+        sc: @mutable LexicalScope,
+        stk: @mutable ResStack,
+        syms: @mutable |pir|::BodySymbols,
+        fuel: u64
+    ) -> bool
+    requires fuel > 0, stk.count > 0, stk.count <= 256 terminates? {
+        let top: u64 = stk.count - 1;
+        let w: ResWork = stk.items[top];
+        stk.count = top;
+        transition {
+            w.kind == RES_EXPR -> step_res_expr(src, prog, scope_did, fid, ast, w.a, sc, stk, syms, fuel),
+            w.kind == RES_STMT -> step_res_stmt(src, prog, scope_did, fid, ast, w.a, sc, stk, syms, fuel),
+            w.kind == RES_EXTRA -> step_res_extra(src, prog, scope_did, fid, ast, w.a, w.b, w.c, sc, stk, syms, fuel),
+            w.kind == RES_STRUCT_FIELDS -> step_res_fields(src, prog, scope_did, fid, ast, w.a, w.b, w.c, sc, stk, syms, fuel),
+            w.kind == RES_ARM_PAIRS -> step_res_arms(src, prog, scope_did, fid, ast, w.a, w.b, w.c, sc, stk, syms, fuel),
+            w.kind == RES_BLOCK_STMTS -> step_res_blk(src, prog, scope_did, fid, ast, w.a, w.b, w.c, sc, stk, syms, fuel),
+            w.kind == RES_LET_BIND -> step_res_let_bind(src, prog, scope_did, fid, ast, w.a, w.b, sc, stk, syms, fuel),
+            w.kind == RES_POP_SCOPE -> step_res_pop_scope(src, prog, scope_did, fid, ast, w.a, sc, stk, syms, fuel),
+            _ -> { syms.ok = false; false }
+        }
+    }
+
+    machine step_res_expr(
         src: @[u8],
         prog: @|arena|::ProgramArena,
         scope_did: u64,
@@ -597,12 +720,38 @@ public machine resolve_body_symbols(
         ast: @|pir|::BodyAst,
         eid_raw: u32,
         sc: @mutable LexicalScope,
+        stk: @mutable ResStack,
         syms: @mutable |pir|::BodySymbols,
         fuel: u64
-    ) -> bool terminates? {
-        transition eid_raw > 0 && eid_raw <= ast.expr_count && (eid_raw as u64) < 1024 && fuel > 0 {
-            true -> do_e(src, prog, scope_did, fid, ast, eid_raw, sc, syms, fuel),
+    ) -> bool
+    requires fuel > 0 terminates? {
+        transition eid_raw > 0 && eid_raw <= ast.expr_count && (eid_raw as u64) < 1024 {
+            true -> do_e(src, prog, scope_did, fid, ast, eid_raw, sc, stk, syms, fuel),
             _ -> { syms.ok = false; false }
+        }
+    }
+
+    machine push_and_loop(
+        src: @[u8], prog: @|arena|::ProgramArena, scope_did: u64, fid: u64, ast: @|pir|::BodyAst,
+        sc: @mutable LexicalScope, stk: @mutable ResStack, syms: @mutable |pir|::BodySymbols, w: ResWork, fuel: u64
+    ) -> bool
+    requires fuel > 0 terminates? {
+        let ok: bool = push_work(stk, syms, w);
+        transition ok {
+            true -> run_res_loop(src, prog, scope_did, fid, ast, sc, stk, syms, fuel - 1),
+            _ -> false
+        }
+    }
+
+    machine push2_and_loop(
+        src: @[u8], prog: @|arena|::ProgramArena, scope_did: u64, fid: u64, ast: @|pir|::BodyAst,
+        sc: @mutable LexicalScope, stk: @mutable ResStack, syms: @mutable |pir|::BodySymbols, w1: ResWork, w2: ResWork, fuel: u64
+    ) -> bool
+    requires fuel > 0 terminates? {
+        let ok: bool = push_work2(stk, syms, w1, w2);
+        transition ok {
+            true -> run_res_loop(src, prog, scope_did, fid, ast, sc, stk, syms, fuel - 1),
+            _ -> false
         }
     }
 
@@ -614,6 +763,7 @@ public machine resolve_body_symbols(
         ast: @|pir|::BodyAst,
         eid_raw: u32,
         sc: @mutable LexicalScope,
+        stk: @mutable ResStack,
         syms: @mutable |pir|::BodySymbols,
         fuel: u64
     ) -> bool
@@ -623,229 +773,342 @@ public machine resolve_body_symbols(
         let sp: |pir|::ByteSpan = ast.expr_spans[eidx];
         let eid: |pir|::ExprId = |pir|::expr_id_of(eid_raw);
         transition {
-            node.kind == EXPR_INT || node.kind == EXPR_BOOL || node.kind == EXPR_STRING -> true,
-            node.kind == EXPR_IDENT -> {
-                let lhit: |pir|::SymbolId = scope_lookup(src, sc, sp.start_byte as u64, sp.len as u64, sc.count);
-                let sym: |pir|::SymbolId = match lhit.raw > 0 {
-                    true -> lhit,
-                    _ -> resolve_global_name(src, prog, scope_did, fid, sp.start_byte as u64, sp.len as u64)
-                };
-                |pir|::body_symbols_set_expr(syms, eid, sym)
-            },
-            node.kind == EXPR_QUAL_IDENT -> match (node.extra_start as u64) + 2 < 2048 {
-                true -> {
-                    let ms: u64 = ast.extra[(node.extra_start as u64) + 1] as u64;
-                    let ml: u64 = ast.extra[(node.extra_start as u64) + 2] as u64;
-                    let qdid: u64 = lookup_any_qual_decl(src, prog, fid, node.a as u64, node.b as u64, ms, ml);
-                    let sym: |pir|::SymbolId = match qdid > 0 {
-                        true -> symbol_pack(|resolved|::SYM_KIND_IMPORT, |arena|::to_handle_u32(qdid)),
-                        _ -> |pir|::symbol_id_none()
-                    };
-                    |pir|::body_symbols_set_expr(syms, eid, sym)
-                },
-                _ -> { syms.ok = false; false }
-            },
-            node.kind == EXPR_CALL -> {
-                let ok_c: bool = walk_expr(src, prog, scope_did, fid, ast, node.a, sc, syms, fuel - 1);
-                let ok_a: bool = walk_extra_exprs(src, prog, scope_did, fid, ast, node.extra_start, node.extra_len, sc, syms, fuel - 1, 0);
-                ok_c && ok_a
-            },
-            node.kind == EXPR_ARRAY -> {
-                let ok_cnt: bool = match node.a > 0 { true -> walk_expr(src, prog, scope_did, fid, ast, node.a, sc, syms, fuel - 1), _ -> true };
-                let ok_el: bool = walk_extra_exprs(src, prog, scope_did, fid, ast, node.extra_start, node.extra_len, sc, syms, fuel - 1, 0);
-                ok_cnt && ok_el
-            },
-            node.kind == EXPR_STRUCT -> {
-                let ok_t: bool = match node.a > 0 { true -> walk_expr(src, prog, scope_did, fid, ast, node.a, sc, syms, fuel - 1), _ -> true };
-                let ok_f: bool = walk_struct_fields(src, prog, scope_did, fid, ast, node.extra_start, node.extra_len, sc, syms, fuel - 1, 0);
-                ok_t && ok_f
-            },
-            node.kind == EXPR_MATCH || node.kind == EXPR_TRANSITION -> {
-                let ok_sc: bool = match node.a > 0 { true -> walk_expr(src, prog, scope_did, fid, ast, node.a, sc, syms, fuel - 1), _ -> true };
-                let ok_arms: bool = walk_arm_pairs(src, prog, scope_did, fid, ast, node.extra_start, node.extra_len, sc, syms, fuel - 1, 0);
-                ok_sc && ok_arms
-            },
-            node.kind == EXPR_BLOCK -> walk_stmt(src, prog, scope_did, fid, ast, node.a, sc, syms, fuel - 1),
+            node.kind == EXPR_INT || node.kind == EXPR_BOOL || node.kind == EXPR_STRING ->
+                run_res_loop(src, prog, scope_did, fid, ast, sc, stk, syms, fuel - 1),
+            node.kind == EXPR_IDENT -> do_e_ident(src, prog, scope_did, fid, ast, sp, eid, sc, stk, syms, fuel),
+            node.kind == EXPR_QUAL_IDENT -> do_e_qual(src, prog, scope_did, fid, ast, node, eid, sc, stk, syms, fuel),
+            node.kind == EXPR_CALL -> push2_and_loop(src, prog, scope_did, fid, ast, sc, stk, syms,
+                ResWork { kind: RES_EXTRA, a: node.extra_start, b: node.extra_len, c: 0 },
+                ResWork { kind: RES_EXPR, a: node.a, b: 0, c: 0 }, fuel),
+            node.kind == EXPR_ARRAY -> do_e_opt_then(src, prog, scope_did, fid, ast, node.a, ResWork { kind: RES_EXTRA, a: node.extra_start, b: node.extra_len, c: 0 }, sc, stk, syms, fuel),
+            node.kind == EXPR_STRUCT -> do_e_opt_then(src, prog, scope_did, fid, ast, node.a, ResWork { kind: RES_STRUCT_FIELDS, a: node.extra_start, b: node.extra_len, c: 0 }, sc, stk, syms, fuel),
+            node.kind == EXPR_MATCH || node.kind == EXPR_TRANSITION -> do_e_opt_then(src, prog, scope_did, fid, ast, node.a, ResWork { kind: RES_ARM_PAIRS, a: node.extra_start, b: node.extra_len, c: 0 }, sc, stk, syms, fuel),
+            node.kind == EXPR_BLOCK -> push_and_loop(src, prog, scope_did, fid, ast, sc, stk, syms, ResWork { kind: RES_STMT, a: node.a, b: 0, c: 0 }, fuel),
             node.kind == EXPR_UNARY || node.kind == EXPR_BORROW || node.kind == EXPR_FIELD || node.kind == EXPR_CAST ->
-                walk_expr(src, prog, scope_did, fid, ast, node.a, sc, syms, fuel - 1),
-            node.kind == EXPR_BINARY || node.kind == EXPR_INDEX -> {
-                let ok1: bool = walk_expr(src, prog, scope_did, fid, ast, node.a, sc, syms, fuel - 1);
-                let ok2: bool = walk_expr(src, prog, scope_did, fid, ast, node.b, sc, syms, fuel - 1);
-                ok1 && ok2
-            },
-            node.kind == EXPR_SLICE -> {
-                let ok1: bool = walk_expr(src, prog, scope_did, fid, ast, node.a, sc, syms, fuel - 1);
-                let ok2: bool = match node.b > 0 { true -> walk_expr(src, prog, scope_did, fid, ast, node.b, sc, syms, fuel - 1), _ -> true };
-                ok1 && ok2
-            },
-            node.kind == EXPR_RANGE -> {
-                let ok1: bool = match node.a > 0 { true -> walk_expr(src, prog, scope_did, fid, ast, node.a, sc, syms, fuel - 1), _ -> true };
-                let ok2: bool = match node.b > 0 { true -> walk_expr(src, prog, scope_did, fid, ast, node.b, sc, syms, fuel - 1), _ -> true };
-                ok1 && ok2
-            },
+                push_and_loop(src, prog, scope_did, fid, ast, sc, stk, syms, ResWork { kind: RES_EXPR, a: node.a, b: 0, c: 0 }, fuel),
+            node.kind == EXPR_BINARY || node.kind == EXPR_INDEX -> push2_and_loop(src, prog, scope_did, fid, ast, sc, stk, syms,
+                ResWork { kind: RES_EXPR, a: node.b, b: 0, c: 0 },
+                ResWork { kind: RES_EXPR, a: node.a, b: 0, c: 0 }, fuel),
+            node.kind == EXPR_SLICE -> do_e_slice(src, prog, scope_did, fid, ast, node, sc, stk, syms, fuel),
+            node.kind == EXPR_RANGE -> do_e_range(src, prog, scope_did, fid, ast, node, sc, stk, syms, fuel),
             _ -> { syms.ok = false; false }
         }
     }
 
-    machine walk_struct_fields(
+    machine do_e_ident(
         src: @[u8], prog: @|arena|::ProgramArena, scope_did: u64, fid: u64, ast: @|pir|::BodyAst,
-        ex_s: u32, ex_l: u32, sc: @mutable LexicalScope, syms: @mutable |pir|::BodySymbols, fuel: u64, k: u32
-    ) -> bool terminates? {
-        let slot: u64 = (ex_s as u64) + 1 + (k as u64) + 2;
-        transition fuel > 0 && (k as u64) + 2 < (ex_l as u64) && (k as u64) < 2048 && slot <= (ast.extra_count as u64) && slot < 2048 {
-            true -> {
-                let ok1: bool = walk_expr(src, prog, scope_did, fid, ast, ast.extra[slot], sc, syms, fuel);
-                let ok2: bool = walk_struct_fields(src, prog, scope_did, fid, ast, ex_s, ex_l, sc, syms, fuel, k + 3);
-                ok1 && ok2
-            },
-            _ -> ((k as u64) >= (ex_l as u64))
+        sp: |pir|::ByteSpan, eid: |pir|::ExprId, sc: @mutable LexicalScope, stk: @mutable ResStack, syms: @mutable |pir|::BodySymbols, fuel: u64
+    ) -> bool
+    requires fuel > 0 terminates? {
+        let lhit: |pir|::SymbolId = scope_lookup(src, sc, sp.start_byte as u64, sp.len as u64, sc.count);
+        let sym: |pir|::SymbolId = match lhit.raw > 0 {
+            true -> lhit,
+            _ -> resolve_global_name(src, prog, scope_did, fid, sp.start_byte as u64, sp.len as u64)
+        };
+        transition |pir|::body_symbols_set_expr(syms, eid, sym) {
+            true -> run_res_loop(src, prog, scope_did, fid, ast, sc, stk, syms, fuel - 1),
+            _ -> { syms.ok = false; false }
         }
     }
 
-    machine walk_arm_pairs(
+    machine do_e_qual(
         src: @[u8], prog: @|arena|::ProgramArena, scope_did: u64, fid: u64, ast: @|pir|::BodyAst,
-        ex_s: u32, ex_l: u32, sc: @mutable LexicalScope, syms: @mutable |pir|::BodySymbols, fuel: u64, k: u32
-    ) -> bool terminates? {
+        node: |pir|::AstExprNode, eid: |pir|::ExprId, sc: @mutable LexicalScope, stk: @mutable ResStack, syms: @mutable |pir|::BodySymbols, fuel: u64
+    ) -> bool
+    requires fuel > 0 terminates? {
+        transition (node.extra_start as u64) + 2 < 2048 {
+            true -> do_e_qual_inb(src, prog, scope_did, fid, ast, node, eid, sc, stk, syms, fuel),
+            _ -> { syms.ok = false; false }
+        }
+        machine do_e_qual_inb(
+            src: @[u8], prog: @|arena|::ProgramArena, scope_did: u64, fid: u64, ast: @|pir|::BodyAst,
+            node: |pir|::AstExprNode, eid: |pir|::ExprId, sc: @mutable LexicalScope, stk: @mutable ResStack, syms: @mutable |pir|::BodySymbols, fuel: u64
+        ) -> bool
+        requires (node.extra_start as u64) + 2 < 2048, fuel > 0 terminates? {
+            let ms: u64 = ast.extra[(node.extra_start as u64) + 1] as u64;
+            let ml: u64 = ast.extra[(node.extra_start as u64) + 2] as u64;
+            let qdid: u64 = lookup_any_qual_decl(src, prog, fid, node.a as u64, node.b as u64, ms, ml);
+            let sym: |pir|::SymbolId = match qdid > 0 {
+                true -> symbol_pack(|resolved|::SYM_KIND_IMPORT, |arena|::to_handle_u32(qdid)),
+                _ -> |pir|::symbol_id_none()
+            };
+            transition |pir|::body_symbols_set_expr(syms, eid, sym) {
+                true -> run_res_loop(src, prog, scope_did, fid, ast, sc, stk, syms, fuel - 1),
+                _ -> { syms.ok = false; false }
+            }
+        }
+    }
+
+    machine do_e_opt_then(
+        src: @[u8], prog: @|arena|::ProgramArena, scope_did: u64, fid: u64, ast: @|pir|::BodyAst,
+        opt_expr: u32, w_after: ResWork, sc: @mutable LexicalScope, stk: @mutable ResStack, syms: @mutable |pir|::BodySymbols, fuel: u64
+    ) -> bool
+    requires fuel > 0 terminates? {
+        let ok: bool = match opt_expr > 0 {
+            true -> push_work2(stk, syms, w_after, ResWork { kind: RES_EXPR, a: opt_expr, b: 0, c: 0 }),
+            _ -> push_work(stk, syms, w_after)
+        };
+        transition ok {
+            true -> run_res_loop(src, prog, scope_did, fid, ast, sc, stk, syms, fuel - 1),
+            _ -> false
+        }
+    }
+
+    machine do_e_slice(
+        src: @[u8], prog: @|arena|::ProgramArena, scope_did: u64, fid: u64, ast: @|pir|::BodyAst,
+        node: |pir|::AstExprNode, sc: @mutable LexicalScope, stk: @mutable ResStack, syms: @mutable |pir|::BodySymbols, fuel: u64
+    ) -> bool
+    requires fuel > 0 terminates? {
+        let ok: bool = match node.b > 0 {
+            true -> push_work2(stk, syms, ResWork { kind: RES_EXPR, a: node.b, b: 0, c: 0 }, ResWork { kind: RES_EXPR, a: node.a, b: 0, c: 0 }),
+            _ -> push_work(stk, syms, ResWork { kind: RES_EXPR, a: node.a, b: 0, c: 0 })
+        };
+        transition ok {
+            true -> run_res_loop(src, prog, scope_did, fid, ast, sc, stk, syms, fuel - 1),
+            _ -> false
+        }
+    }
+
+    machine do_e_range(
+        src: @[u8], prog: @|arena|::ProgramArena, scope_did: u64, fid: u64, ast: @|pir|::BodyAst,
+        node: |pir|::AstExprNode, sc: @mutable LexicalScope, stk: @mutable ResStack, syms: @mutable |pir|::BodySymbols, fuel: u64
+    ) -> bool
+    requires fuel > 0 terminates? {
+        let ok1: bool = match node.b > 0 {
+            true -> push_work(stk, syms, ResWork { kind: RES_EXPR, a: node.b, b: 0, c: 0 }),
+            _ -> true
+        };
+        let ok2: bool = match ok1 && node.a > 0 {
+            true -> push_work(stk, syms, ResWork { kind: RES_EXPR, a: node.a, b: 0, c: 0 }),
+            _ -> ok1
+        };
+        transition ok2 {
+            true -> run_res_loop(src, prog, scope_did, fid, ast, sc, stk, syms, fuel - 1),
+            _ -> false
+        }
+    }
+
+    machine step_res_fields(
+        src: @[u8], prog: @|arena|::ProgramArena, scope_did: u64, fid: u64, ast: @|pir|::BodyAst,
+        ex_s: u32, ex_l: u32, k: u32, sc: @mutable LexicalScope, stk: @mutable ResStack, syms: @mutable |pir|::BodySymbols, fuel: u64
+    ) -> bool
+    requires fuel > 0 terminates? {
+        let slot: u64 = (ex_s as u64) + 1 + (k as u64) + 2;
+        transition {
+            (k as u64) >= (ex_l as u64) -> run_res_loop(src, prog, scope_did, fid, ast, sc, stk, syms, fuel - 1),
+            (k as u64) + 2 < (ex_l as u64) && (k as u64) < 2048 && slot <= (ast.extra_count as u64) && slot < 2048 ->
+                step_field_push(src, prog, scope_did, fid, ast, ex_s, ex_l, k, slot, sc, stk, syms, fuel),
+            _ -> { syms.ok = false; false }
+        }
+        machine step_field_push(
+            src: @[u8], prog: @|arena|::ProgramArena, scope_did: u64, fid: u64, ast: @|pir|::BodyAst,
+            ex_s: u32, ex_l: u32, k: u32, slot: u64, sc: @mutable LexicalScope, stk: @mutable ResStack, syms: @mutable |pir|::BodySymbols, fuel: u64
+        ) -> bool
+        requires (k as u64) < 2048, slot < 2048, fuel > 0 terminates? {
+            let ok: bool = push_work2(stk, syms,
+                ResWork { kind: RES_STRUCT_FIELDS, a: ex_s, b: ex_l, c: k + 3 },
+                ResWork { kind: RES_EXPR, a: ast.extra[slot], b: 0, c: 0 }
+            );
+            transition ok {
+                true -> run_res_loop(src, prog, scope_did, fid, ast, sc, stk, syms, fuel - 1),
+                _ -> false
+            }
+        }
+    }
+
+    machine step_res_arms(
+        src: @[u8], prog: @|arena|::ProgramArena, scope_did: u64, fid: u64, ast: @|pir|::BodyAst,
+        ex_s: u32, ex_l: u32, k: u32, sc: @mutable LexicalScope, stk: @mutable ResStack, syms: @mutable |pir|::BodySymbols, fuel: u64
+    ) -> bool
+    requires fuel > 0 terminates? {
         let pslot: u64 = (ex_s as u64) + 1 + (k as u64);
         let bslot: u64 = pslot + 1;
-        transition fuel > 0 && (k as u64) + 1 < (ex_l as u64) && (k as u64) < 2048 && pslot < 2048 && bslot <= (ast.extra_count as u64) && bslot < 2048 {
-            true -> {
-                let pat_e: u32 = ast.extra[pslot];
-                let body_e: u32 = ast.extra[bslot];
-                let ok1: bool = match pat_e > 0 { true -> walk_expr(src, prog, scope_did, fid, ast, pat_e, sc, syms, fuel), _ -> true };
-                let ok2: bool = walk_expr(src, prog, scope_did, fid, ast, body_e, sc, syms, fuel);
-                let ok3: bool = walk_arm_pairs(src, prog, scope_did, fid, ast, ex_s, ex_l, sc, syms, fuel, k + 2);
-                ok1 && ok2 && ok3
-            },
-            _ -> ((k as u64) >= (ex_l as u64))
+        transition {
+            (k as u64) >= (ex_l as u64) -> run_res_loop(src, prog, scope_did, fid, ast, sc, stk, syms, fuel - 1),
+            (k as u64) + 1 < (ex_l as u64) && (k as u64) < 2048 && pslot < 2048 && bslot <= (ast.extra_count as u64) && bslot < 2048 ->
+                step_arm_push(src, prog, scope_did, fid, ast, ex_s, ex_l, k, pslot, bslot, sc, stk, syms, fuel),
+            _ -> { syms.ok = false; false }
+        }
+        machine step_arm_push(
+            src: @[u8], prog: @|arena|::ProgramArena, scope_did: u64, fid: u64, ast: @|pir|::BodyAst,
+            ex_s: u32, ex_l: u32, k: u32, pslot: u64, bslot: u64, sc: @mutable LexicalScope, stk: @mutable ResStack, syms: @mutable |pir|::BodySymbols, fuel: u64
+        ) -> bool
+        requires (k as u64) < 2048, pslot < 2048, bslot < 2048, fuel > 0 terminates? {
+            let pat_e: u32 = ast.extra[pslot];
+            let body_e: u32 = ast.extra[bslot];
+            let next_w: ResWork = ResWork { kind: RES_ARM_PAIRS, a: ex_s, b: ex_l, c: k + 2 };
+            let body_w: ResWork = ResWork { kind: RES_EXPR, a: body_e, b: 0, c: 0 };
+            let ok: bool = match pat_e > 0 {
+                true -> push_work3(stk, syms, next_w, body_w, ResWork { kind: RES_EXPR, a: pat_e, b: 0, c: 0 }),
+                _ -> push_work2(stk, syms, next_w, body_w)
+            };
+            transition ok {
+                true -> run_res_loop(src, prog, scope_did, fid, ast, sc, stk, syms, fuel - 1),
+                _ -> false
+            }
         }
     }
 
-    machine walk_extra_exprs(
-        src: @[u8],
-        prog: @|arena|::ProgramArena,
-        scope_did: u64,
-        fid: u64,
-        ast: @|pir|::BodyAst,
-        ex_s: u32,
-        ex_l: u32,
-        sc: @mutable LexicalScope,
-        syms: @mutable |pir|::BodySymbols,
-        fuel: u64,
-        k: u32
-    ) -> bool terminates? {
+    machine step_res_extra(
+        src: @[u8], prog: @|arena|::ProgramArena, scope_did: u64, fid: u64, ast: @|pir|::BodyAst,
+        ex_s: u32, ex_l: u32, k: u32, sc: @mutable LexicalScope, stk: @mutable ResStack, syms: @mutable |pir|::BodySymbols, fuel: u64
+    ) -> bool
+    requires fuel > 0 terminates? {
         let slot: u64 = (ex_s as u64) + 1 + (k as u64);
-        transition fuel > 0 && k < ex_l && (k as u64) < 2048 && slot <= (ast.extra_count as u64) && slot < 2048 {
-            true -> {
-                let ok1: bool = walk_expr(src, prog, scope_did, fid, ast, ast.extra[slot], sc, syms, fuel);
-                let ok2: bool = walk_extra_exprs(src, prog, scope_did, fid, ast, ex_s, ex_l, sc, syms, fuel, k + 1);
-                ok1 && ok2
-            },
-            _ -> match k >= ex_l { true -> true, _ -> { syms.ok = false; false } }
+        transition {
+            k >= ex_l -> run_res_loop(src, prog, scope_did, fid, ast, sc, stk, syms, fuel - 1),
+            (k as u64) < 2048 && slot <= (ast.extra_count as u64) && slot < 2048 ->
+                step_extra_push(src, prog, scope_did, fid, ast, ex_s, ex_l, k, slot, sc, stk, syms, fuel),
+            _ -> { syms.ok = false; false }
+        }
+        machine step_extra_push(
+            src: @[u8], prog: @|arena|::ProgramArena, scope_did: u64, fid: u64, ast: @|pir|::BodyAst,
+            ex_s: u32, ex_l: u32, k: u32, slot: u64, sc: @mutable LexicalScope, stk: @mutable ResStack, syms: @mutable |pir|::BodySymbols, fuel: u64
+        ) -> bool
+        requires (k as u64) < 2048, slot < 2048, fuel > 0 terminates? {
+            let ok: bool = push_work2(stk, syms,
+                ResWork { kind: RES_EXTRA, a: ex_s, b: ex_l, c: k + 1 },
+                ResWork { kind: RES_EXPR, a: ast.extra[slot], b: 0, c: 0 }
+            );
+            transition ok {
+                true -> run_res_loop(src, prog, scope_did, fid, ast, sc, stk, syms, fuel - 1),
+                _ -> false
+            }
         }
     }
 
-    machine walk_stmt(
-        src: @[u8],
-        prog: @|arena|::ProgramArena,
-        scope_did: u64,
-        fid: u64,
-        ast: @|pir|::BodyAst,
-        sid_raw: u32,
-        sc: @mutable LexicalScope,
-        syms: @mutable |pir|::BodySymbols,
-        fuel: u64
-    ) -> bool terminates? {
-        transition sid_raw > 0 && sid_raw <= ast.stmt_count && (sid_raw as u64) < 512 && fuel > 0 {
-            true -> do_s(src, prog, scope_did, fid, ast, sid_raw, sc, syms, fuel),
+    machine step_res_stmt(
+        src: @[u8], prog: @|arena|::ProgramArena, scope_did: u64, fid: u64, ast: @|pir|::BodyAst,
+        sid_raw: u32, sc: @mutable LexicalScope, stk: @mutable ResStack, syms: @mutable |pir|::BodySymbols, fuel: u64
+    ) -> bool
+    requires fuel > 0 terminates? {
+        transition sid_raw > 0 && sid_raw <= ast.stmt_count && (sid_raw as u64) < 512 {
+            true -> do_s(src, prog, scope_did, fid, ast, sid_raw, sc, stk, syms, fuel),
             _ -> { syms.ok = false; false }
         }
     }
 
     machine do_s(
-        src: @[u8],
-        prog: @|arena|::ProgramArena,
-        scope_did: u64,
-        fid: u64,
-        ast: @|pir|::BodyAst,
-        sid_raw: u32,
-        sc: @mutable LexicalScope,
-        syms: @mutable |pir|::BodySymbols,
-        fuel: u64
+        src: @[u8], prog: @|arena|::ProgramArena, scope_did: u64, fid: u64, ast: @|pir|::BodyAst,
+        sid_raw: u32, sc: @mutable LexicalScope, stk: @mutable ResStack, syms: @mutable |pir|::BodySymbols, fuel: u64
     ) -> bool
     requires (sid_raw as u64) < 512, fuel > 0 terminates? {
         let sidx: u64 = sid_raw as u64;
         let node: |pir|::AstStmtNode = ast.stmts[sidx];
         transition {
-            node.kind == STMT_BLOCK -> {
-                let saved_cnt: u64 = sc.count;
-                match sc.depth < 65535 { true -> { sc.depth = sc.depth + 1; }, _ -> {} };
-                let ok: bool = walk_block_stmts(src, prog, scope_did, fid, ast, node.extra_start, node.extra_len, sc, syms, fuel - 1, 0);
-                sc.count = saved_cnt;
-                match sc.depth > 0 { true -> { sc.depth = sc.depth - 1; }, _ -> {} };
-                ok
-            },
-            node.kind == STMT_LET -> {
-                let ok_init: bool = match node.b > 0 {
-                    true -> walk_expr(src, prog, scope_did, fid, ast, node.b, sc, syms, fuel - 1),
-                    _ -> true
-                };
-                let ok_bind: bool = match (node.extra_start as u64) + 2 < 2048 && sc.count < 256 {
-                    true -> {
-                        let ns: u32 = ast.extra[(node.extra_start as u64) + 1];
-                        let nl: u32 = ast.extra[(node.extra_start as u64) + 2];
-                        let idx: u64 = sc.count;
-                        sc.entries[idx] = ScopeEntry {
-                            name_start: ns, name_len: nl, kind: |resolved|::SYM_KIND_LOCAL, slot: sid_raw, depth: sc.depth
-                        };
-                        sc.count = idx + 1;
-                        true
-                    },
-                    _ -> { syms.ok = false; false }
-                };
-                ok_init && ok_bind
-            },
-            node.kind == STMT_EXPR -> walk_expr(src, prog, scope_did, fid, ast, node.a, sc, syms, fuel - 1),
+            node.kind == STMT_BLOCK -> do_s_block(src, prog, scope_did, fid, ast, node, sc, stk, syms, fuel),
+            node.kind == STMT_LET -> do_s_let(src, prog, scope_did, fid, ast, sid_raw, node, sc, stk, syms, fuel),
+            node.kind == STMT_EXPR -> push_and_loop(src, prog, scope_did, fid, ast, sc, stk, syms, ResWork { kind: RES_EXPR, a: node.a, b: 0, c: 0 }, fuel),
             node.kind == STMT_RETURN -> match node.a > 0 {
-                true -> walk_expr(src, prog, scope_did, fid, ast, node.a, sc, syms, fuel - 1),
-                _ -> true
+                true -> push_and_loop(src, prog, scope_did, fid, ast, sc, stk, syms, ResWork { kind: RES_EXPR, a: node.a, b: 0, c: 0 }, fuel),
+                _ -> run_res_loop(src, prog, scope_did, fid, ast, sc, stk, syms, fuel - 1)
             },
-            node.kind == STMT_MATCH || node.kind == STMT_TRANSITION -> {
-                let ok_sc: bool = match node.a > 0 { true -> walk_expr(src, prog, scope_did, fid, ast, node.a, sc, syms, fuel - 1), _ -> true };
-                let ok_arms: bool = walk_arm_pairs(src, prog, scope_did, fid, ast, node.extra_start, node.extra_len, sc, syms, fuel - 1, 0);
-                ok_sc && ok_arms
+            node.kind == STMT_MATCH || node.kind == STMT_TRANSITION ->
+                do_e_opt_then(src, prog, scope_did, fid, ast, node.a, ResWork { kind: RES_ARM_PAIRS, a: node.extra_start, b: node.extra_len, c: 0 }, sc, stk, syms, fuel),
+            node.kind == STMT_ASSIGN -> push2_and_loop(src, prog, scope_did, fid, ast, sc, stk, syms,
+                ResWork { kind: RES_EXPR, a: node.b, b: 0, c: 0 },
+                ResWork { kind: RES_EXPR, a: node.a, b: 0, c: 0 }, fuel),
+            node.kind == STMT_NESTED_MACHINE -> run_res_loop(src, prog, scope_did, fid, ast, sc, stk, syms, fuel - 1),
+            _ -> { syms.ok = false; false }
+        }
+        machine do_s_block(
+            src: @[u8], prog: @|arena|::ProgramArena, scope_did: u64, fid: u64, ast: @|pir|::BodyAst,
+            node: |pir|::AstStmtNode, sc: @mutable LexicalScope, stk: @mutable ResStack, syms: @mutable |pir|::BodySymbols, fuel: u64
+        ) -> bool
+        requires fuel > 0 terminates? {
+            transition sc.count <= 256 {
+                true -> {
+                    let saved_cnt: u32 = sc.count as u32;
+                    match sc.depth < 65535 { true -> { sc.depth = sc.depth + 1; }, _ -> {} };
+                    push2_and_loop(src, prog, scope_did, fid, ast, sc, stk, syms,
+                        ResWork { kind: RES_POP_SCOPE, a: saved_cnt, b: 0, c: 0 },
+                        ResWork { kind: RES_BLOCK_STMTS, a: node.extra_start, b: node.extra_len, c: 0 }, fuel)
+                },
+                _ -> { syms.ok = false; false }
+            }
+        }
+        machine do_s_let(
+            src: @[u8], prog: @|arena|::ProgramArena, scope_did: u64, fid: u64, ast: @|pir|::BodyAst,
+            sid_raw: u32, node: |pir|::AstStmtNode, sc: @mutable LexicalScope, stk: @mutable ResStack, syms: @mutable |pir|::BodySymbols, fuel: u64
+        ) -> bool
+        requires fuel > 0 terminates? {
+            let bind_w: ResWork = ResWork { kind: RES_LET_BIND, a: sid_raw, b: node.extra_start, c: 0 };
+            let ok: bool = match node.b > 0 {
+                true -> push_work2(stk, syms, bind_w, ResWork { kind: RES_EXPR, a: node.b, b: 0, c: 0 }),
+                _ -> push_work(stk, syms, bind_w)
+            };
+            transition ok {
+                true -> run_res_loop(src, prog, scope_did, fid, ast, sc, stk, syms, fuel - 1),
+                _ -> false
+            }
+        }
+    }
+
+    machine step_res_let_bind(
+        src: @[u8], prog: @|arena|::ProgramArena, scope_did: u64, fid: u64, ast: @|pir|::BodyAst,
+        sid_raw: u32, ex_s: u32, sc: @mutable LexicalScope, stk: @mutable ResStack, syms: @mutable |pir|::BodySymbols, fuel: u64
+    ) -> bool
+    requires fuel > 0 terminates? {
+        transition (ex_s as u64) + 2 < 2048 && sc.count < 256 {
+            true -> do_bind(src, prog, scope_did, fid, ast, sid_raw, ex_s, sc, stk, syms, fuel),
+            _ -> { syms.ok = false; false }
+        }
+        machine do_bind(
+            src: @[u8], prog: @|arena|::ProgramArena, scope_did: u64, fid: u64, ast: @|pir|::BodyAst,
+            sid_raw: u32, ex_s: u32, sc: @mutable LexicalScope, stk: @mutable ResStack, syms: @mutable |pir|::BodySymbols, fuel: u64
+        ) -> bool
+        requires (ex_s as u64) + 2 < 2048, sc.count < 256, fuel > 0 terminates? {
+            let ns: u32 = ast.extra[(ex_s as u64) + 1];
+            let nl: u32 = ast.extra[(ex_s as u64) + 2];
+            let idx: u64 = sc.count;
+            sc.entries[idx] = ScopeEntry {
+                name_start: ns, name_len: nl, kind: |resolved|::SYM_KIND_LOCAL, slot: sid_raw, depth: sc.depth
+            };
+            sc.count = idx + 1;
+            run_res_loop(src, prog, scope_did, fid, ast, sc, stk, syms, fuel - 1)
+        }
+    }
+
+    machine step_res_pop_scope(
+        src: @[u8], prog: @|arena|::ProgramArena, scope_did: u64, fid: u64, ast: @|pir|::BodyAst,
+        saved_cnt: u32, sc: @mutable LexicalScope, stk: @mutable ResStack, syms: @mutable |pir|::BodySymbols, fuel: u64
+    ) -> bool
+    requires fuel > 0 terminates? {
+        transition (saved_cnt as u64) <= 256 {
+            true -> {
+                sc.count = saved_cnt as u64;
+                match sc.depth > 0 { true -> { sc.depth = sc.depth - 1; }, _ -> {} };
+                run_res_loop(src, prog, scope_did, fid, ast, sc, stk, syms, fuel - 1)
             },
-            node.kind == STMT_ASSIGN -> {
-                let ok1: bool = walk_expr(src, prog, scope_did, fid, ast, node.a, sc, syms, fuel - 1);
-                let ok2: bool = walk_expr(src, prog, scope_did, fid, ast, node.b, sc, syms, fuel - 1);
-                ok1 && ok2
-            },
-            node.kind == STMT_NESTED_MACHINE -> true,
             _ -> { syms.ok = false; false }
         }
     }
 
-    machine walk_block_stmts(
-        src: @[u8],
-        prog: @|arena|::ProgramArena,
-        scope_did: u64,
-        fid: u64,
-        ast: @|pir|::BodyAst,
-        ex_s: u32,
-        ex_l: u32,
-        sc: @mutable LexicalScope,
-        syms: @mutable |pir|::BodySymbols,
-        fuel: u64,
-        k: u32
-    ) -> bool terminates? {
+    machine step_res_blk(
+        src: @[u8], prog: @|arena|::ProgramArena, scope_did: u64, fid: u64, ast: @|pir|::BodyAst,
+        ex_s: u32, ex_l: u32, k: u32, sc: @mutable LexicalScope, stk: @mutable ResStack, syms: @mutable |pir|::BodySymbols, fuel: u64
+    ) -> bool
+    requires fuel > 0 terminates? {
         let slot: u64 = (ex_s as u64) + 1 + (k as u64);
-        transition fuel > 0 && k < ex_l && (k as u64) < 2048 && slot <= (ast.extra_count as u64) && slot < 2048 {
-            true -> {
-                let ok1: bool = walk_stmt(src, prog, scope_did, fid, ast, ast.extra[slot], sc, syms, fuel);
-                let ok2: bool = walk_block_stmts(src, prog, scope_did, fid, ast, ex_s, ex_l, sc, syms, fuel, k + 1);
-                ok1 && ok2
-            },
-            _ -> match k >= ex_l { true -> true, _ -> { syms.ok = false; false } }
+        transition {
+            k >= ex_l -> run_res_loop(src, prog, scope_did, fid, ast, sc, stk, syms, fuel - 1),
+            (k as u64) < 2048 && slot <= (ast.extra_count as u64) && slot < 2048 ->
+                step_blk_push(src, prog, scope_did, fid, ast, ex_s, ex_l, k, slot, sc, stk, syms, fuel),
+            _ -> { syms.ok = false; false }
+        }
+        machine step_blk_push(
+            src: @[u8], prog: @|arena|::ProgramArena, scope_did: u64, fid: u64, ast: @|pir|::BodyAst,
+            ex_s: u32, ex_l: u32, k: u32, slot: u64, sc: @mutable LexicalScope, stk: @mutable ResStack, syms: @mutable |pir|::BodySymbols, fuel: u64
+        ) -> bool
+        requires (k as u64) < 2048, slot < 2048, fuel > 0 terminates? {
+            let ok: bool = push_work2(stk, syms,
+                ResWork { kind: RES_BLOCK_STMTS, a: ex_s, b: ex_l, c: k + 1 },
+                ResWork { kind: RES_STMT, a: ast.extra[slot], b: 0, c: 0 }
+            );
+            transition ok {
+                true -> run_res_loop(src, prog, scope_did, fid, ast, sc, stk, syms, fuel - 1),
+                _ -> false
+            }
         }
     }
 
