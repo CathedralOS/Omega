@@ -1264,7 +1264,7 @@ crossing id binding the call-side suspension demand; 0 records none).
 | 116 | WriteOnlyPrimitiveStore | destination place id + structural path + value id + receiving obligation id; restricted-endpoint form |
 | 119 | AtomicFence | `u8` ordering (1 Receive, 2 Publish, 3 ReceivePublish; others reject) |
 | 120 | EstablishAccessReference | structural argument + `u8` resident flag (1 + base field id + length field id + granted domain id + resident domain id; 0 interprets the source's own declared RAM) |
-| 121 | RegisterAccess | service id + `u16` catalog identity + declared scalar input IDs |
+| 121 | RegisterAccess | service id + `u16` catalog identity + declared scalar input IDs (plus target machine id for `0x302` `ModelSpecificEntryWrite`) |
 | 122 | EstablishNativeCodeLayout | machine id |
 | 123 | StorageAddress | structural argument |
 | 124 | MoveStructuralValue | structural argument (owned source) |

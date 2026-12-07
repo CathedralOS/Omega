@@ -24,6 +24,8 @@ pub enum Statement {
     RegisterAccess {
         operation: language_core::inline_assembly::AsmRegisterOperation,
         inputs: Vec<Expression>,
+        /// Compiler-sealed entry-stub machine targeted by `ModelSpecificEntryWrite` (`wrmsr` for `IA32_LSTAR`).
+        entry_target: Option<semantic_vocabulary::MachineId>,
         source_service: Option<semantic_vocabulary::ServiceReachId>,
         service: Option<semantic_vocabulary::ServiceId>,
         source: SourceOrigin,

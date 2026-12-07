@@ -597,6 +597,9 @@ pub(super) fn describe_kind(kind: ObligationKind) -> String {
             terminal_check_tables::obligations::AssemblyInstructionCheck::SysretLstarConfiguration => {
                 String::from("sysret IA32_LSTAR configuration")
             }
+            terminal_check_tables::obligations::AssemblyInstructionCheck::MsrSealedEntryIndex => {
+                String::from("wrmsr sealed entry-stub target MSR")
+            }
             terminal_check_tables::obligations::AssemblyInstructionCheck::FxStateBufferAlignment => {
                 String::from("fxsave64/fxrstor64 16-byte buffer alignment")
             }

@@ -308,6 +308,14 @@ impl TargetReach {
                         }
                         OperationKind::EstablishNativeCodeLayout { machine }
                         | OperationKind::MachineAddress { machine } => pending.push(*machine),
+                        OperationKind::RegisterAccess {
+                            event:
+                                terminal_psi::RegisterAccessEvent::ModelSpecificEntryWrite {
+                                    target,
+                                    ..
+                                },
+                            ..
+                        } => pending.push(*target),
                         OperationKind::BoundaryCall { boundary, .. } => {
                             index.retain_boundary(
                                 module,

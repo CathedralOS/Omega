@@ -56,7 +56,8 @@ pub fn capture(
                             continue;
                         }
                         RegisterOperation::ModelSpecificRead => ModelSpecificAccess::Read,
-                        RegisterOperation::ModelSpecificWrite => ModelSpecificAccess::Write,
+                        RegisterOperation::ModelSpecificWrite
+                        | RegisterOperation::ModelSpecificEntryWrite => ModelSpecificAccess::Write,
                         _ => continue,
                     };
                     result

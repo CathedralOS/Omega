@@ -199,6 +199,8 @@ pub enum AssemblyInstructionCheck {
     SysretStarConfiguration,
     /// `sysret` / `sysretq`: valid canonical `IA32_LSTAR` entry MSR configuration.
     SysretLstarConfiguration,
+    /// `wrmsr` with a compiler-sealed entry-stub identity must target `IA32_LSTAR` (`0xC000_0082`).
+    MsrSealedEntryIndex,
     /// `fxsave64` / `fxrstor64`: 16-byte-aligned 512-byte buffer.
     FxStateBufferAlignment,
 }

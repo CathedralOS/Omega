@@ -108,7 +108,20 @@ fn x86_register_signatures_retain_exact_carriers_and_catalog_identity() {
             AsmTargetApplicability::X86_64
         );
     }
-    for tag in [0x202, 0x302, 0x404, u16::MAX] {
+    let entry_write = AsmRegisterOperation::ModelSpecificEntryWrite;
+    assert_eq!(
+        AsmRegisterOperation::from_catalog_tag(entry_write.catalog_tag()),
+        Some(entry_write)
+    );
+    assert_eq!(entry_write.input_carriers(), &[U32]);
+    assert_eq!(entry_write.result_carrier(), None);
+    assert!(entry_write.requires_service_authority());
+    assert!(entry_write.is_admitted());
+    assert_eq!(
+        entry_write.target_applicability(),
+        AsmTargetApplicability::X86_64
+    );
+    for tag in [0x202, 0x303, 0x404, u16::MAX] {
         assert_eq!(AsmRegisterOperation::from_catalog_tag(tag), None);
     }
 }

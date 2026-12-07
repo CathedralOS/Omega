@@ -223,18 +223,26 @@ fn collect_msr_writes(proposition: &Proposition, out: &mut Vec<(ScalarTerm, Scal
     }
 }
 
-/// Finds the latest unshadowed dominating `ModelSpecificWritten` fact for
+/// Finds the latest unshadowed dominating MSR write (`ModelSpecificWritten`
+/// numeric fact or sealed `ModelSpecificEntryWrite` operation) for
 /// `target_msr` at `at` and forms the goal proving both MSR index equality and
 /// the architectural value invariant.
 fn sysret_msr_goal(
+    lowered: &TerminalMachine,
     graph: &Graph,
     tables: &MachineTables,
     at: ProgramPoint,
     target_msr: u32,
     value_goal: fn(ScalarTerm) -> Proposition,
 ) -> Proposition {
-    // Collect all ModelSpecificWritten facts with their program points.
-    let mut writes: Vec<(ProgramPoint, ScalarTerm, ScalarTerm)> = Vec::new();
+    enum MsrWriteValue {
+        Numeric(ScalarTerm),
+        SealedEntry,
+    }
+
+    // Collect all ModelSpecificWritten facts and sealed entry-stub MSR writes
+    // with their program points.
+    let mut writes: Vec<(ProgramPoint, ScalarTerm, MsrWriteValue)> = Vec::new();
     for (_, row) in tables.knowledge.iter() {
         let Some(proposition) = tables.propositions.get(row.proposition) else {
             continue;
@@ -242,14 +250,28 @@ fn sysret_msr_goal(
         let mut pairs = Vec::new();
         collect_msr_writes(&proposition, &mut pairs);
         for (index, value) in pairs {
-            writes.push((row.available_from, index, value));
+            writes.push((row.available_from, index, MsrWriteValue::Numeric(value)));
+        }
+    }
+    let u32_ty = u32_type();
+    for operation in lowered.operations() {
+        if let OperationKind::RegisterAccess {
+            event: RegisterAccessEvent::ModelSpecificEntryWrite { index, .. },
+            ..
+        } = operation.kind
+        {
+            writes.push((
+                ProgramPoint::AfterOperation(operation.id),
+                ScalarTerm::value(index, ScalarType::Integer(u32_ty)),
+                MsrWriteValue::SealedEntry,
+            ));
         }
     }
 
     // Find dominating writes that could apply to `target_msr`, keeping only
     // those not shadowed by any strictly later write (either to `target_msr`
     // or to an unknown MSR index).
-    let mut best: Option<(ProgramPoint, &ScalarTerm, &ScalarTerm)> = None;
+    let mut best: Option<(ProgramPoint, &ScalarTerm, &MsrWriteValue)> = None;
     for (point, index, value) in &writes {
         let point = *point;
         if !graph.dominates(point, at).unwrap_or(false) {
@@ -314,10 +336,21 @@ fn sysret_msr_goal(
         return Proposition::Equal(u32_lit(0), u32_lit(target_msr));
     }
 
-    Proposition::Conjunction(vec![
-        Proposition::Equal(index.clone(), u32_lit(target_msr)),
-        value_goal(value.clone()),
-    ])
+    match value {
+        MsrWriteValue::Numeric(value) => Proposition::Conjunction(vec![
+            Proposition::Equal(index.clone(), u32_lit(target_msr)),
+            value_goal(value.clone()),
+        ]),
+        MsrWriteValue::SealedEntry => {
+            if target_msr == X86_MSR_IA32_LSTAR {
+                // A compiler-sealed entry-stub identity always materializes to
+                // a non-zero canonical `.text` entry address in the image.
+                Proposition::Equal(index.clone(), u32_lit(target_msr))
+            } else {
+                Proposition::Equal(u32_lit(0), u32_lit(target_msr))
+            }
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -361,6 +394,32 @@ pub(crate) fn goal<'a>(
                 ));
             };
             Ok(cr3_root_goal(value))
+        }
+        (ExecutionSite::Operation(operation), AssemblyInstructionCheck::MsrSealedEntryIndex) => {
+            let Some(op) = lowered.operation(operation) else {
+                return Err(refusal(
+                    RefusalReason::ForeignIdentity,
+                    id,
+                    concerns,
+                    "sealed MSR entry obligation names no operation",
+                ));
+            };
+            let OperationKind::RegisterAccess {
+                event: RegisterAccessEvent::ModelSpecificEntryWrite { index, .. },
+                ..
+            } = op.kind
+            else {
+                return Err(refusal(
+                    RefusalReason::ForeignIdentity,
+                    id,
+                    concerns,
+                    "sealed MSR entry obligation does not name a sealed MSR entry write operation",
+                ));
+            };
+            Ok(Proposition::Equal(
+                ScalarTerm::value(index, ScalarType::Integer(u32_type())),
+                u32_lit(X86_MSR_IA32_LSTAR),
+            ))
         }
         (ExecutionSite::Operation(operation), AssemblyInstructionCheck::FxStateBufferAlignment) => {
             storage.fx_state_buffer_alignment_goal(references, tables, operation, concerns)
@@ -431,6 +490,7 @@ pub(crate) fn goal<'a>(
                     PrivilegeExitKind::SystemReturn,
                     AssemblyInstructionCheck::SysretStarConfiguration,
                 ) if operands.len() == 2 => Ok(sysret_msr_goal(
+                    lowered,
                     storage.graph(),
                     tables,
                     at,
@@ -441,6 +501,7 @@ pub(crate) fn goal<'a>(
                     PrivilegeExitKind::SystemReturn,
                     AssemblyInstructionCheck::SysretLstarConfiguration,
                 ) if operands.len() == 2 => Ok(sysret_msr_goal(
+                    lowered,
                     storage.graph(),
                     tables,
                     at,

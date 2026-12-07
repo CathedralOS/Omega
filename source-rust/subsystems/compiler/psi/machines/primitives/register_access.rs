@@ -1,7 +1,7 @@
 use language_core::inline_assembly::{
     AsmInterruptControlKind, AsmRegisterOperation, AsmSystemRegister,
 };
-use semantic_vocabulary::ValueId;
+use semantic_vocabulary::{MachineId, ValueId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RegisterAccessEvent<Operand = ValueId> {
@@ -34,6 +34,11 @@ pub enum RegisterAccessEvent<Operand = ValueId> {
         index: Operand,
         value: Operand,
     },
+    /// Write a compiler-sealed symbolic entry-stub identity to an admitted MSR (`IA32_LSTAR`).
+    ModelSpecificEntryWrite {
+        index: Operand,
+        target: MachineId,
+    },
 }
 
 impl<Operand> RegisterAccessEvent<Operand> {
@@ -49,6 +54,7 @@ impl<Operand> RegisterAccessEvent<Operand> {
             Self::PortWrite { .. } => AsmRegisterOperation::PortWrite,
             Self::ModelSpecificRead { .. } => AsmRegisterOperation::ModelSpecificRead,
             Self::ModelSpecificWrite { .. } => AsmRegisterOperation::ModelSpecificWrite,
+            Self::ModelSpecificEntryWrite { .. } => AsmRegisterOperation::ModelSpecificEntryWrite,
         }
     }
 
@@ -64,6 +70,7 @@ impl<Operand> RegisterAccessEvent<Operand> {
             Self::PortWrite { port, value } => [Some(port), Some(value)],
             Self::ModelSpecificRead { index } => [Some(index), None],
             Self::ModelSpecificWrite { index, value } => [Some(index), Some(value)],
+            Self::ModelSpecificEntryWrite { index, .. } => [Some(index), None],
         }
         .into_iter()
         .flatten()
@@ -99,6 +106,12 @@ impl<Operand> RegisterAccessEvent<Operand> {
                 index: map(index)?,
                 value: map(value)?,
             },
+            Self::ModelSpecificEntryWrite { index, target } => {
+                RegisterAccessEvent::ModelSpecificEntryWrite {
+                    index: map(index)?,
+                    target: *target,
+                }
+            }
         })
     }
 }
