@@ -114,6 +114,59 @@ pub(super) struct Span {
     len: u32,
 }
 
+impl Span {
+    pub const EMPTY: Self = Self { start: 0, len: 0 };
+
+    pub const fn is_empty(self) -> bool {
+        self.len == 0
+    }
+}
+
+/// Dense metadata column indexed by `Rows` IDs, sharing its frozen body prefix
+/// across clones just like `Rows` and `Slices`.
+#[derive(Debug, Clone)]
+pub(super) struct SharedColumn<T> {
+    body: Option<std::sync::Arc<Vec<T>>>,
+    phase: Vec<T>,
+}
+
+impl<T> Default for SharedColumn<T> {
+    fn default() -> Self {
+        Self {
+            body: None,
+            phase: Vec::new(),
+        }
+    }
+}
+
+impl<T: Copy> SharedColumn<T> {
+    pub fn share_body(&mut self) {
+        if self.phase.is_empty() {
+            return;
+        }
+        assert!(self.body.is_none(), "body column already shared");
+        let block = std::mem::take(&mut self.phase);
+        self.body = Some(std::sync::Arc::new(block));
+    }
+
+    pub fn len(&self) -> usize {
+        self.body.as_ref().map_or(0, |b| b.len()) + self.phase.len()
+    }
+
+    pub fn push(&mut self, value: T) {
+        self.phase.push(value);
+    }
+
+    pub fn get(&self, id: u32) -> Option<T> {
+        let id = id as usize;
+        match &self.body {
+            Some(body) if id < body.len() => Some(body[id]),
+            Some(body) => self.phase.get(id - body.len()).copied(),
+            None => self.phase.get(id).copied(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct OperandBlock<T> {
     elements: Vec<T>,

@@ -5,7 +5,7 @@ mod arena;
 mod operands;
 mod scalar;
 
-use self::arena::{Rows, Slices, Span, postorder};
+use self::arena::{Rows, SharedColumn, Slices, Span, postorder};
 use self::operands::{Identities, Identity, Mathematics};
 use self::scalar::{TermId, Terms};
 use numerics::float_projection::FloatProjectionContractIdentity;
@@ -59,8 +59,9 @@ type Conversion = (
 #[derive(Debug, Clone, Default)]
 pub struct MachinePropositions {
     rows: Rows<Node>,
-    // Only a proposition asserted as a knowledge row needs a dependency list.
-    inputs: Vec<Option<(Span, bool)>>,
+    // Dense per-node value dependencies computed bottom-up once when a node is
+    // first interned, so compound propositions reuse their children's slices.
+    inputs: SharedColumn<(Span, bool)>,
     input_values: Slices<ValueId>,
     members: Slices<FactId>,
     terms: Terms,
@@ -75,6 +76,7 @@ pub struct MachinePropositions {
 impl MachinePropositions {
     pub fn share_body(&mut self) {
         self.rows.share_body();
+        self.inputs.share_body();
         self.input_values.share_body();
         self.members.share_body();
         self.terms.share_body();
@@ -90,9 +92,62 @@ impl MachinePropositions {
         self.intern_ref(&value)
     }
 
+    fn combine_child_inputs(
+        &mut self,
+        parts: &[FactId],
+        scratch: &mut Vec<ValueId>,
+    ) -> (Span, bool) {
+        if parts.is_empty() {
+            return (Span::EMPTY, true);
+        }
+        if let [only] = parts {
+            return self
+                .inputs
+                .get(only.0)
+                .expect("child proposition interned before parent");
+        }
+        let mut complete = true;
+        let mut single_span: Option<Span> = None;
+        let mut needs_merge = false;
+        for &child in parts {
+            let (span, child_complete) = self
+                .inputs
+                .get(child.0)
+                .expect("child proposition interned before parent");
+            complete &= child_complete;
+            if span.is_empty() {
+                continue;
+            }
+            match single_span {
+                None => single_span = Some(span),
+                Some(existing) if existing == span => {}
+                Some(_) => needs_merge = true,
+            }
+        }
+        let span = if !needs_merge {
+            single_span.unwrap_or(Span::EMPTY)
+        } else {
+            scratch.clear();
+            for &child in parts {
+                let (span, _) = self
+                    .inputs
+                    .get(child.0)
+                    .expect("child proposition interned before parent");
+                if !span.is_empty() {
+                    scratch.extend_from_slice(self.input_values.get(span));
+                }
+            }
+            scratch.sort_unstable();
+            scratch.dedup();
+            self.input_values.intern(scratch)
+        };
+        (span, complete)
+    }
+
     pub fn intern_ref(&mut self, value: &Proposition) -> FactId {
         use Proposition as P;
-        let id = postorder(
+        let mut scratch = Vec::new();
+        postorder(
             value,
             |term, work| match term {
                 P::Conjunction(parts) | P::Disjunction(parts) => work.extend(parts),
@@ -189,26 +244,39 @@ impl MachinePropositions {
                         self.terms.intern(value),
                     ),
                 };
+                let raw = self.rows.intern(node);
+                if raw as usize == self.inputs.len() {
+                    let entry = match term {
+                        P::Conjunction(_)
+                        | P::Disjunction(_)
+                        | P::Implication { .. }
+                        | P::IsMere(_)
+                        | P::Squash(_)
+                        | P::Boxed(_)
+                        | P::Universal { .. } => self.combine_child_inputs(parts, &mut scratch),
+                        P::Truth | P::Falsehood => (Span::EMPTY, true),
+                        P::Atom(_)
+                        | P::IeeeFloatComparison { .. }
+                        | P::StructuralCaseMembership { .. }
+                        | P::ContentConservation(_) => (Span::EMPTY, false),
+                        _ => {
+                            scratch.clear();
+                            let complete = term.visit_value_ids(|id| scratch.push(id));
+                            scratch.sort_unstable();
+                            scratch.dedup();
+                            (self.input_values.intern(&scratch), complete)
+                        }
+                    };
+                    self.inputs.push(entry);
+                }
                 output.truncate(start);
-                FactId(self.rows.intern(node))
+                FactId(raw)
             },
-        );
-        let slot = id.0 as usize;
-        if self.inputs.len() <= slot {
-            self.inputs.resize(slot + 1, None);
-        }
-        if self.inputs[slot].is_none() {
-            let mut values = Vec::new();
-            let complete = value.visit_value_ids(|id| values.push(id));
-            values.sort_unstable();
-            values.dedup();
-            self.inputs[slot] = Some((self.input_values.intern(&values), complete));
-        }
-        id
+        )
     }
 
     pub fn value_inputs(&self, id: FactId) -> Option<(&[ValueId], bool)> {
-        let (span, complete) = self.inputs.get(id.0 as usize).copied().flatten()?;
+        let (span, complete) = self.inputs.get(id.0)?;
         Some((self.input_values.get(span), complete))
     }
 
@@ -351,5 +419,147 @@ impl MachinePropositions {
             detail: String::from("identity is past the end of this machine's table"),
             obligation: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{
+        IntegerMathTerm, IntegerSign, ScalarTerm, ScalarType, StructuralCaseSubject,
+    };
+
+    fn u64_type() -> ScalarType {
+        ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"))
+    }
+
+    fn val(raw: u64) -> ScalarTerm {
+        ScalarTerm::value(ValueId::new(raw).expect("non-zero value id"), u64_type())
+    }
+
+    fn expected_inputs(proposition: &Proposition) -> (Vec<ValueId>, bool) {
+        let mut values = Vec::new();
+        let complete = proposition.visit_value_ids(|id| values.push(id));
+        values.sort_unstable();
+        values.dedup();
+        (values, complete)
+    }
+
+    #[test]
+    fn bottom_up_value_inputs_match_visit_value_ids_across_forms() {
+        let mut table = MachinePropositions::default();
+        let v1 = val(1);
+        let v2 = val(2);
+        let v3 = val(3);
+        let v4 = val(4);
+        let eq_12 = Proposition::Equal(v1.clone(), v2.clone());
+        let lt_23 = Proposition::LessThan(v2.clone(), v3.clone());
+        let le_34 = Proposition::LessOrEqual(v3.clone(), v4.clone());
+        let math_eq = Proposition::IntegerMathEqual(
+            IntegerMathTerm::embed(v1.clone()).expect("embed v1"),
+            IntegerMathTerm::embed(v4.clone()).expect("embed v4"),
+        );
+        let atom = Proposition::Atom(PropositionId::new(7).expect("prop id"));
+        let case_prop = Proposition::StructuralCaseMembership {
+            subject: StructuralCaseSubject::new(PlaceId::new(1).expect("place id"), Vec::new()),
+            case: StructuralCaseId::new(2).expect("case id"),
+        };
+        let port = Proposition::PortWritten {
+            port: v1.clone(),
+            byte: v3.clone(),
+        };
+        let msr = Proposition::ModelSpecificWritten {
+            index: v2.clone(),
+            value: v4.clone(),
+        };
+        let samples = vec![
+            Proposition::Truth,
+            Proposition::Falsehood,
+            atom.clone(),
+            case_prop.clone(),
+            eq_12.clone(),
+            lt_23.clone(),
+            le_34.clone(),
+            math_eq.clone(),
+            port.clone(),
+            msr.clone(),
+            Proposition::Conjunction(Vec::new()),
+            Proposition::Disjunction(Vec::new()),
+            Proposition::Conjunction(vec![eq_12.clone()]),
+            Proposition::Conjunction(vec![eq_12.clone(), eq_12.clone()]),
+            Proposition::Conjunction(vec![eq_12.clone(), lt_23.clone(), Proposition::Truth]),
+            Proposition::Disjunction(vec![lt_23.clone(), atom.clone(), le_34.clone()]),
+            Proposition::Implication {
+                premise: Box::new(eq_12.clone()),
+                conclusion: Box::new(Proposition::Implication {
+                    premise: Box::new(lt_23.clone()),
+                    conclusion: Box::new(le_34.clone()),
+                }),
+            },
+            Proposition::Implication {
+                premise: Box::new(case_prop.clone()),
+                conclusion: Box::new(eq_12.clone()),
+            },
+            Proposition::IsMere(Box::new(eq_12.clone())),
+            Proposition::Squash(Box::new(Proposition::Conjunction(vec![
+                lt_23.clone(),
+                atom.clone(),
+            ]))),
+            Proposition::Boxed(Box::new(math_eq.clone())),
+            Proposition::Universal {
+                carrier: StructuralTypeId::new(5).expect("type id"),
+                binder: PlaceId::new(9).expect("place id"),
+                body: Box::new(Proposition::Conjunction(vec![port, msr])),
+            },
+        ];
+
+        for prop in &samples {
+            let id = table.intern_ref(prop);
+            let (actual, actual_complete) = table.value_inputs(id).expect("inputs recorded");
+            let (expected, expected_complete) = expected_inputs(prop);
+            assert_eq!(actual, expected.as_slice(), "values mismatch for {prop:?}");
+            assert_eq!(
+                actual_complete, expected_complete,
+                "completeness mismatch for {prop:?}"
+            );
+            assert_eq!(table.get(id).as_ref(), Some(prop));
+        }
+    }
+
+    #[test]
+    fn share_body_and_deep_chains_preserve_exact_value_inputs() {
+        let mut base = MachinePropositions::default();
+        let leaf_a = Proposition::Equal(val(10), val(20));
+        let leaf_b = Proposition::LessThan(val(20), val(30));
+        let body_id = base.intern_ref(&leaf_a);
+        base.share_body();
+
+        let mut phase = base.clone();
+        assert_eq!(phase.intern_ref(&leaf_a), body_id);
+        let mut chain = leaf_a.clone();
+        for step in 0..128u64 {
+            let extra = Proposition::LessOrEqual(val(10 + (step % 5)), val(20 + (step % 3)));
+            chain = Proposition::Conjunction(vec![chain, extra, leaf_b.clone()]);
+        }
+        let chain = Proposition::Universal {
+            carrier: StructuralTypeId::new(3).expect("type id"),
+            binder: PlaceId::new(4).expect("place id"),
+            body: Box::new(Proposition::Implication {
+                premise: Box::new(Proposition::IsMere(Box::new(leaf_b))),
+                conclusion: Box::new(Proposition::Boxed(Box::new(chain))),
+            }),
+        };
+        let chain_id = phase.intern_ref(&chain);
+        let (actual, actual_complete) = phase.value_inputs(chain_id).expect("chain inputs");
+        let (expected, expected_complete) = expected_inputs(&chain);
+        assert_eq!(actual, expected.as_slice());
+        assert_eq!(actual_complete, expected_complete);
+
+        let (body_actual, body_complete) = phase.value_inputs(body_id).expect("body inputs");
+        assert_eq!(
+            body_actual,
+            &[ValueId::new(10).unwrap(), ValueId::new(20).unwrap()]
+        );
+        assert!(body_complete);
     }
 }
