@@ -19,10 +19,10 @@ The bootstrap compiler supports the [documented self-host subset](../SUBSET.md)
 sufficient for its successor, and every supported facility preserves Omega
 semantics. Unsupported forms fail explicitly. Under
 [validation subjects](../../../wiki/spec/build/validation_subjects.md), unused
-files and bodies in dependency packages (`core`, `allocation`, `system`) are
-outside the subject closure; moving the Epsilon compiler from whole-packet
-checking to demand-driven dependency loading is tracked under `OMEGA-D` in
-[`../../../TASKS_BOOTSTRAP.md`](../../../TASKS_BOOTSTRAP.md). The maintained Rust
+files in dependency packages (`core`, `allocation`, `system`) are skipped via
+[demand-driven unit loading](construction/demand.epsilon), while every unit of
+the subject package, Build-selected provider/ceiling owners, and their
+transitive `use` closure stay checked in full. The maintained Rust
 compiler is a development comparator, never a semantic stage hidden inside the
 bootstrap route. Formal bootstrap correctness certificates are outside current
 acceptance; ordinary language checks and contracts still apply.
@@ -227,10 +227,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,914,013 bytes with SHA-256
-`6947d5aa102c40717f2494159fbe83beece2b535f29ccb8a622fdb77b429af10`.
-The manifest itself is 12,486 bytes, SHA-256
-`231d7f9d38b7c9747afcedde7cb0fba584e964cfee47021fc70bd157e87791c7`;
+The manifest materializes 1,923,794 bytes with SHA-256
+`72d8c12d01938ff59a7094c53cf1d0dded05b2b539f85945e581da06646ba316`.
+The manifest itself is 12,656 bytes, SHA-256
+`ab2e84f778cb301fde7668ef611081380f05340d690a00488dfa9f7ca6cd4cf8`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.

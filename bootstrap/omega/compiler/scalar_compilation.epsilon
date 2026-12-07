@@ -4443,8 +4443,14 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     // body. This pass installs disjoint machine/state/parameter header rows.
     machine unit_imports(unit: i32) {
         transition unit < self.parser.sources.unit_count {
-            true -> unit_import_view(unit)
+            true -> unit_import_demanded(unit)
             _ -> aliases()
+        }
+    }
+    machine unit_import_demanded(unit: i32) {
+        transition self.parser.sources.unit_included(unit) {
+            1 -> unit_import_view(unit)
+            _ -> unit_imports(unit + 1)
         }
     }
     machine unit_import_view(unit: i32) {
@@ -5506,8 +5512,14 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine start_unit(unit: i32) {
         transition unit < self.parser.sources.unit_count {
-            true -> start_unit_bodies(unit)
+            true -> start_unit_demanded(unit)
             _ -> check_entry()
+        }
+    }
+    machine start_unit_demanded(unit: i32) {
+        transition self.parser.sources.unit_included(unit) {
+            1 -> start_unit_bodies(unit)
+            _ -> start_unit(unit + 1)
         }
     }
     machine start_unit_bodies(unit: i32) {

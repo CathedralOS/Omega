@@ -13,6 +13,11 @@ machine OmegaSourceSet::single(@mutable self, length: i32) {
     self.units[0].end = length;
     self.units[0].path.start = 0;
     self.units[0].path.end = 0;
+    self.demand_active = 0;
+}
+
+machine OmegaSourceSet::unit_included(@mutable self, unit: i32) -> i32 {
+    return (self.demand_active == 0) || (self.unit_demanded[unit] == 1);
 }
 
 machine OmegaSourceSet::equal_name(

@@ -1,0 +1,191 @@
+// Demand-driven unit loading under wiki/spec/build/validation_subjects.md.
+// Follow explicit `use` edges from the active Build file or from all files of
+// the subject package (plus Build-selected providers and reach-ceiling sites),
+// skipping unreferenced files in dependency packages.
+machine OmegaScalarCompiler::reset_demand(@mutable self) {
+    self.parser.sources.demand_active = 1;
+    self.construction.demand_head = 0;
+    self.construction.demand_tail = 0;
+    transition true { true -> clear(0) }
+    machine clear(index: i32) {
+        transition index < self.parser.sources.unit_count {
+            true -> zero(index)
+            _ -> return
+        }
+    }
+    machine zero(index: i32) {
+        self.parser.sources.unit_demanded[index] = 0;
+        transition true { true -> clear(index + 1) }
+    }
+}
+
+machine OmegaScalarCompiler::enqueue_demanded_unit(@mutable self, unit: i32, limit: i32) {
+    transition (unit >= 0) && (unit < limit) && (self.parser.sources.unit_demanded[unit] == 0) &&
+        (self.construction.demand_tail < 512) {
+        true -> retain()
+        _ -> return
+    }
+    machine retain() {
+        self.parser.sources.unit_demanded[unit] = 1;
+        self.construction.demand_queue[self.construction.demand_tail] = unit;
+        self.construction.demand_tail = self.construction.demand_tail + 1;
+    }
+}
+
+machine OmegaScalarCompiler::enqueue_demanded_span(@mutable self, span: OmegaRelativeSpan, limit: i32) {
+    transition span.end > 0 {
+        true -> add()
+        _ -> return
+    }
+    machine add() {
+        self.enqueue_demanded_unit(self.parser.sources.unit_at(span.start), limit);
+    }
+}
+
+// Scan top-level `use` statements in one already-demanded unit and enqueue
+// every resolved target unit. Lexical or import syntax errors stop scanning
+// here and are reported when the full parser reads this demanded unit.
+machine OmegaScalarCompiler::scan_unit_demands(@mutable self, source: @[u8], unit: i32, limit: i32) {
+    let start: i32 = self.parser.sources.units[unit].start;
+    let end: i32 = self.parser.sources.units[unit].end;
+    let lexer: OmegaLexScan = self.parser.scan;
+    lexer.validate_lexical(source[start..end]);
+    self.parser.scan = lexer;
+    transition self.parser.scan.accepted {
+        1 -> begin(start, end)
+        _ -> return
+    }
+    machine begin(start: i32, end: i32) {
+        self.parser.cursor = start;
+        transition true { true -> next(end, 0) }
+    }
+    machine next(end: i32, depth: i32) {
+        transition self.parser.scan_significant_token(source[0..end]) {
+            OmegaParserScanResult::Token -> token(end, depth)
+            _ -> return
+        }
+    }
+    machine token(end: i32, depth: i32) {
+        transition self.parser.scan.token_kind {
+            OmegaTokenKind::Keyword -> keyword(end, depth)
+            OmegaTokenKind::Punctuation -> punctuation(end, depth)
+            _ -> advance(end, depth)
+        }
+    }
+    machine keyword(end: i32, depth: i32) {
+        transition depth {
+            0 -> keyword_top(end)
+            _ -> advance(end, depth)
+        }
+    }
+    machine keyword_top(end: i32) {
+        transition self.parser.scan.keyword {
+            OmegaKeywordKind::Use -> import_item(end)
+            _ -> advance(end, 0)
+        }
+    }
+    machine import_item(end: i32) {
+        self.parser.cursor = self.parser.scan.next_cursor;
+        self.parser.use_count = 0;
+        self.parser.member_count = 0;
+        transition self.parser.file_import(source[0..end]) {
+            1 -> resolved(end)
+            _ -> return
+        }
+    }
+    machine resolved(end: i32) {
+        self.enqueue_demanded_unit(self.imported_file(source, self.parser.uses[0], unit), limit);
+        transition true { true -> advance(end, 0) }
+    }
+    machine punctuation(end: i32, depth: i32) {
+        transition self.parser.scan.punctuation {
+            OmegaPunctuationKind::LeftBrace -> advance(end, depth + 1)
+            OmegaPunctuationKind::RightBrace -> close(end, depth)
+            _ -> advance(end, depth)
+        }
+    }
+    machine close(end: i32, depth: i32) {
+        transition depth > 0 {
+            true -> advance(end, depth - 1)
+            _ -> advance(end, 0)
+        }
+    }
+    machine advance(end: i32, depth: i32) {
+        self.parser.cursor = self.parser.scan.next_cursor;
+        transition true { true -> next(end, depth) }
+    }
+}
+
+machine OmegaScalarCompiler::expand_demanded_units(@mutable self, source: @[u8], limit: i32) {
+    transition true { true -> step() }
+    machine step() {
+        transition self.construction.demand_head < self.construction.demand_tail {
+            true -> visit(self.construction.demand_queue[self.construction.demand_head])
+            _ -> return
+        }
+    }
+    machine visit(unit: i32) {
+        self.construction.demand_head = self.construction.demand_head + 1;
+        self.scan_unit_demands(source, unit, limit);
+        transition true { true -> step() }
+    }
+}
+
+// A Build activation demands only its own Build unit and the Product units
+// reached through its explicit `use` edges.
+machine OmegaScalarCompiler::discover_build_demand(@mutable self, source: @[u8], config: i32) {
+    self.reset_demand();
+    self.enqueue_demanded_unit(config, config + 1);
+    self.expand_demanded_units(source, config);
+    self.parser.reset_syntax();
+}
+
+// Product checking demands every unit of the subject package (including unused
+// declarations), Build-selected provider/entry/ceiling owners, and their
+// transitive `use` closure. Unreferenced files in dependency packages stay out.
+machine OmegaScalarCompiler::discover_product_demand(@mutable self, source: @[u8]) {
+    let count: i32 = self.parser.sources.unit_count;
+    let subject: i32 = self.parser.sources.units[self.entry_unit].package;
+    self.reset_demand();
+    transition true { true -> subject_unit(0, count, subject) }
+    machine subject_unit(index: i32, count: i32, subject: i32) {
+        transition index < count {
+            true -> check_subject(index, count, subject)
+            _ -> build_obligations(count)
+        }
+    }
+    machine check_subject(index: i32, count: i32, subject: i32) {
+        transition self.parser.sources.units[index].package == subject {
+            true -> add_subject(index, count, subject)
+            _ -> subject_unit(index + 1, count, subject)
+        }
+    }
+    machine add_subject(index: i32, count: i32, subject: i32) {
+        self.enqueue_demanded_unit(index, count);
+        transition true { true -> subject_unit(index + 1, count, subject) }
+    }
+    machine build_obligations(count: i32) {
+        self.enqueue_demanded_span(self.build.entry_definition, count);
+        self.enqueue_demanded_span(self.build.slot_definition, count);
+        self.enqueue_demanded_span(self.build.provider_definition, count);
+        self.enqueue_demanded_span(self.build.primitive_definition, count);
+        transition self.dependency_reach.active {
+            1 -> ceiling_site(0, count)
+            _ -> finish(count)
+        }
+    }
+    machine ceiling_site(index: i32, count: i32) {
+        transition index < self.dependency_reach.service_count {
+            true -> add_ceiling(index, count)
+            _ -> finish(count)
+        }
+    }
+    machine add_ceiling(index: i32, count: i32) {
+        self.enqueue_demanded_unit(self.parser.sources.unit_at(self.dependency_reach.sites[index]), count);
+        transition true { true -> ceiling_site(index + 1, count) }
+    }
+    machine finish(count: i32) {
+        self.expand_demanded_units(source, count);
+        self.parser.reset_syntax();
+    }
+}

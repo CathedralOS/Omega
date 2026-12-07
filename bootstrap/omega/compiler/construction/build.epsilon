@@ -344,6 +344,13 @@ machine OmegaScalarCompiler::empty_build(@mutable self, source: @[u8], start: i3
 // the ordinary Product visibility resolver in the Build's file scope.
 machine OmegaScalarCompiler::check_ground_application(@mutable self, source: @[u8], config: i32,
     entry_unit: i32, requested: OmegaRelativeSpan, application: i32) -> i32 {
+    let result: i32 = self.check_ground_application_demanded(source, config, entry_unit, requested, application);
+    self.parser.sources.demand_active = 0;
+    return result;
+}
+
+machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, source: @[u8], config: i32,
+    entry_unit: i32, requested: OmegaRelativeSpan, application: i32) -> i32 {
     self.construction.active = 0;
     self.build.is_application = application;
     self.build.product_parse_failed = 0;
@@ -363,6 +370,7 @@ machine OmegaScalarCompiler::check_ground_application(@mutable self, source: @[u
         _ -> return 0
     }
     machine products() {
+        self.discover_build_demand(source, config);
         self.parser.sources.unit_count = config;
         self.parser.parse_build_designators(source);
         self.parser.sources.unit_count = config + 1;

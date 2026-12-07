@@ -101,15 +101,30 @@ data OmegaConstructionDirectory {
     unit_end: i32;
     parameter_cells: i32;
     ineligible_coordinate: i32;
+    demand_queue: [i32; 512];
+    demand_head: i32;
+    demand_tail: i32;
 }
 
 machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], entry: @[u8]) {
     self.reset_construction_directory();
-    // Size selects a probe only. Use the per-file result only when its
-    // measured row counts prove that a pooled syntax tree cannot fit.
-    transition (self.parser.sources.unit_count > 1) && (source.len >= 262144) {
-        true -> validate_probe()
-        _ -> pooled()
+    self.parser.sources.demand_active = 0;
+    transition (self.parser.sources.unit_count > 1) && (self.entry_unit >= 0) &&
+        (self.entry_unit < self.parser.sources.unit_count) && (self.parser.sources.valid(source) == 1) {
+        true -> demand()
+        _ -> choose_mode()
+    }
+    machine demand() {
+        self.discover_product_demand(source);
+        transition true { true -> choose_mode() }
+    }
+    machine choose_mode() {
+        // Size selects a probe only. Use the per-file result only when its
+        // measured row counts prove that a pooled syntax tree cannot fit.
+        transition (self.parser.sources.unit_count > 1) && (source.len >= 262144) {
+            true -> validate_probe()
+            _ -> pooled()
+        }
     }
     machine validate_probe() {
         transition self.parser.sources.valid(source) {
@@ -178,8 +193,14 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
     machine units(unit: i32, eligible: i32) {
         self.construction.units[unit] = self.construction.total;
         transition unit < self.parser.sources.unit_count {
-            true -> parse(unit, eligible)
+            true -> unit_demanded(unit, eligible)
             _ -> finish(eligible)
+        }
+    }
+    machine unit_demanded(unit: i32, eligible: i32) {
+        transition self.parser.sources.unit_included(unit) {
+            1 -> parse(unit, eligible)
+            _ -> units(unit + 1, eligible)
         }
     }
     machine parse(unit: i32, eligible: i32) {
