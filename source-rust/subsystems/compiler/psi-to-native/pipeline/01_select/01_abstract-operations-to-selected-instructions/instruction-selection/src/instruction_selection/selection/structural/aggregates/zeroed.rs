@@ -46,7 +46,12 @@ pub(crate) fn establish(
         shape.alignment,
     );
     let pointer = local_storage::address(builder, row, slot, 0, shape.byte_size.max(1), true)?;
-    if shape.byte_size != 0 {
+    if shape.byte_size != 0
+        && !builder
+            .transport
+            .place_aliasing
+            .is_overwritten_before_read(row.operation, established.place)
+    {
         match leaf_stores {
             Some(stores) => store_each_leaf(builder, row, established.place, pointer, &stores)?,
             None => super::super::zero_fill::whole_home(

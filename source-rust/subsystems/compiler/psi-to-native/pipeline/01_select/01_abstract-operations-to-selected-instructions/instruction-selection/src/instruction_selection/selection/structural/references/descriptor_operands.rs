@@ -287,10 +287,17 @@ pub(in super::super) fn stored_address(
     geometry: &ReferenceSourceGeometry,
 ) -> Result<(VirtualRegisterId, usize), SelectedInstructionError> {
     let (pointer, pointer_slots) = if path.is_empty() {
-        (
-            Some(place_pointer(builder, row, place, 0)?),
-            geometry.pointer_slots.as_slice(),
-        )
+        let direct = builder
+            .transport
+            .pointers
+            .iter()
+            .find(|(source, _)| *source == place)
+            .map(|(_, pointer)| *pointer);
+        let pointer = match direct {
+            Some(pointer) => pointer,
+            None => place_pointer(builder, row, place, 0)?,
+        };
+        (Some(pointer), geometry.pointer_slots.as_slice())
     } else {
         projection_origin(
             function,

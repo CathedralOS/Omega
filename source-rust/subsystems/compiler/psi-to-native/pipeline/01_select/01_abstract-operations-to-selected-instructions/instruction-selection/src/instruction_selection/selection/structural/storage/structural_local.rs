@@ -21,7 +21,21 @@ pub(crate) fn establish(
             .extend(row.work.iter().cloned());
         return Ok(());
     }
-    let pointer = super::super::record::initialize_storage(row, builder, established.place, shape)?;
+    let pointer = if builder
+        .transport
+        .place_aliasing
+        .is_overwritten_before_read(row.operation, established.place)
+    {
+        super::super::record::initialize_storage_with_covered(
+            row,
+            builder,
+            established.place,
+            shape,
+            &[(0, shape.byte_size)],
+        )?
+    } else {
+        super::super::record::initialize_storage(row, builder, established.place, shape)?
+    };
     builder
         .transport
         .pointers
