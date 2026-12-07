@@ -144,7 +144,14 @@ pub(crate) struct CurrentCases {
 }
 
 impl CurrentCases {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.facts.is_empty() && self.copies.is_empty()
+    }
+
     pub(super) fn excludes_payload(&self, location: &DescriptorLocation) -> bool {
+        if self.facts.is_empty() {
+            return false;
+        }
         let mut prefix = DescriptorLocation::whole(location.root);
         for segment in &location.path {
             if let DescriptorPathSegment::Case(case) = segment
@@ -391,7 +398,7 @@ pub(crate) fn established_case(
     successor: Option<(usize, semantic_vocabulary::EdgeId)>,
     subject: &DescriptorLocation,
 ) -> Option<StructuralCaseId> {
-    let storage = replay.canonical_storage(machine, state, subject, None)?;
+    let storage = replay.canonical_storage_cow(machine, state, subject, None)?;
     fn unique(mut cases: impl Iterator<Item = StructuralCaseId>) -> Option<StructuralCaseId> {
         let first = cases.next()?;
         cases.next().is_none().then_some(first)
@@ -410,12 +417,12 @@ pub(crate) fn established_case(
             else {
                 return None;
             };
-            if subjects.contains(&storage) {
+            if subjects.contains(storage.as_ref()) {
                 return unique(possible.into_iter());
             }
         }
     }
-    state.cases.facts.get(&storage)?.unique()
+    state.cases.facts.get(storage.as_ref())?.unique()
 }
 
 pub(crate) fn membership(
@@ -430,10 +437,10 @@ pub(crate) fn membership(
     let Some(subject) = predicate.subject.exact_location() else {
         return FlowFeasibility::Unknown;
     };
-    let Some(storage) = replay.canonical_storage(machine, state, subject, None) else {
+    let Some(storage) = replay.canonical_storage_cow(machine, state, subject, None) else {
         return FlowFeasibility::Unknown;
     };
-    match state.cases.facts.get(&storage) {
+    match state.cases.facts.get(storage.as_ref()) {
         Some(cases) if !cases.contains(&predicate.case) => FlowFeasibility::ProvedImpossible,
         Some(_) => FlowFeasibility::Possible,
         None => FlowFeasibility::Unknown,
@@ -452,13 +459,13 @@ pub(crate) fn established(
     let Some(subject) = predicate.subject.exact_location() else {
         return false;
     };
-    let Some(storage) = replay.canonical_storage(machine, state, subject, None) else {
+    let Some(storage) = replay.canonical_storage_cow(machine, state, subject, None) else {
         return false;
     };
     state
         .cases
         .facts
-        .get(&storage)
+        .get(storage.as_ref())
         .is_some_and(|cases| cases.len() == 1 && cases.contains(&predicate.case))
 }
 
@@ -489,18 +496,23 @@ pub(crate) fn written_queries(
     Some(queries)
 }
 
-fn written_locations(
+fn written_locations<'a>(
     replay: &Replay<'_>,
     machine: &DescriptorMachine,
     before: &State,
-    definitions: &[DescriptorLocation],
+    definitions: &'a [DescriptorLocation],
     position: Option<DescriptorPosition>,
     reads: &DescriptorReadDepth<'_>,
-) -> Option<Vec<DescriptorLocation>> {
-    let mut writes = definitions.to_vec();
+) -> Option<std::borrow::Cow<'a, [DescriptorLocation]>> {
     let Some(position) = position else {
-        return Some(writes);
+        return Some(std::borrow::Cow::Borrowed(definitions));
     };
+    if !machine.payload_invalidations.contains_key(&position)
+        && !machine.contents_transfers.contains_key(&position)
+    {
+        return Some(std::borrow::Cow::Borrowed(definitions));
+    }
+    let mut writes = definitions.to_vec();
     for query in written_queries(machine, position)? {
         let targets = replay.contents_targets_with_depth(machine, before, query, reads)?;
         if targets.is_empty() {
@@ -517,7 +529,7 @@ fn written_locations(
             writes.push(location);
         }
     }
-    Some(writes)
+    Some(std::borrow::Cow::Owned(writes))
 }
 
 /// Which remembered case facts outlive one step's writes. Whether every write
@@ -576,125 +588,159 @@ pub(crate) fn transport<'locations>(
     storage: &Storage,
 ) -> Option<Arc<CurrentCases>> {
     let (before, base) = states;
+    let has_case_types = storage.has_case_types();
+    if before.cases.facts.is_empty() && base.cases.is_empty() && !has_case_types {
+        return Some(base.cases.clone());
+    }
     let reads = transfer.reads();
     let position = transfer.position();
     let writes = definitions
         .and_then(|known| written_locations(replay, machine, before, known, position, reads));
     let mut derivations = derivations.peekable();
-    if derivations.peek().is_none() && writes.as_ref().is_some_and(Vec::is_empty) {
+    if derivations.peek().is_none() && writes.as_ref().is_some_and(|writes| writes.is_empty()) {
         return Some(base.cases.clone());
     }
     let survival = Survival::new(storage, writes.as_deref());
     let keep_copy =
         |subject: &DescriptorLocation| survival.keeps(storage, subject, values::overlaps);
-    // Calls carry a conservative mutation ceiling for their arguments. It can
-    // leave a privately held tag intact even when their referents are unknown.
-    // The result and every consumed or replaced place still retire their facts,
-    // and the callee's checked effects are applied after this transfer.
-    let private_writes = position
-        .and_then(|at| machine.direct_call(at))
-        .filter(|call| storage.keeps_private_tags_through(call))
-        .filter(|_| writes.is_none() && !machine.private_storage.case_tags.is_empty())
-        .and(definitions);
-    let mut cases = if writes.is_none() && private_writes.is_none() {
+    let mut cases = if base.cases.is_empty() {
         CurrentCases::default()
     } else {
-        let mut cases = (*base.cases).clone();
-        cases.facts.retain(|subject, _| {
-            survival.keeps(storage, subject, values::overwrites_tag)
-                || private_writes.is_some_and(|writes| {
-                    storage.owns_location(subject)
-                        && machine
-                            .private_storage
-                            .case_tags
-                            .binary_search(subject)
-                            .is_ok()
-                        && writes
-                            .iter()
-                            .all(|write| !values::overwrites_tag(write, subject))
-                })
-        });
-        cases.copies.retain(keep_copy);
-        cases
-    };
-    let derivations = derivations.collect::<Vec<_>>();
-    let mut assigned = BTreeMap::<DescriptorLocation, Vec<StructuralCaseId>>::new();
-    let mut copies = Vec::new();
-    for (source, destination) in &derivations {
-        if !transfer.transports_value(machine, source, destination) {
-            continue;
+        // Calls carry a conservative mutation ceiling for their arguments. It can
+        // leave a privately held tag intact even when their referents are unknown.
+        // The result and every consumed or replaced place still retire their facts,
+        // and the callee's checked effects are applied after this transfer.
+        let private_writes = (!base.cases.facts.is_empty())
+            .then(|| {
+                position
+                    .and_then(|at| machine.direct_call(at))
+                    .filter(|call| storage.keeps_private_tags_through(call))
+                    .filter(|_| writes.is_none() && !machine.private_storage.case_tags.is_empty())
+                    .and(definitions)
+            })
+            .flatten();
+        if writes.is_none() && private_writes.is_none() {
+            CurrentCases::default()
+        } else {
+            let mut cases = (*base.cases).clone();
+            if !cases.facts.is_empty() {
+                cases.facts.retain(|subject, _| {
+                    survival.keeps(storage, subject, values::overwrites_tag)
+                        || private_writes.is_some_and(|writes| {
+                            storage.owns_location(subject)
+                                && machine
+                                    .private_storage
+                                    .case_tags
+                                    .binary_search(subject)
+                                    .is_ok()
+                                && writes
+                                    .iter()
+                                    .all(|write| !values::overwrites_tag(write, subject))
+                        })
+                });
+            }
+            if !cases.copies.is_empty() {
+                cases.copies.retain(keep_copy);
+            }
+            cases
         }
-        let Some(actual_source) = replay.canonical_storage(machine, before, source, None) else {
-            continue;
-        };
-        let actual_destination = match position {
-            Some(_) => replay.canonical_storage(machine, before, destination, None),
-            None => Some((*destination).clone()),
-        };
-        let Some(actual_destination) = actual_destination else {
-            continue;
-        };
-        for (subject, active) in &before.cases.facts {
-            if let Some(target) = values::transported_subject(
-                replay,
-                machine,
-                subject,
-                &actual_source,
-                &actual_destination,
-            ) {
-                active.extend_into(assigned.entry(target).or_default());
+    };
+    if derivations.peek().is_some() && (!before.cases.facts.is_empty() || has_case_types) {
+        let derivations = derivations.collect::<Vec<_>>();
+        let mut assigned = BTreeMap::<DescriptorLocation, Vec<StructuralCaseId>>::new();
+        let mut copies = Vec::new();
+        for (source, destination) in &derivations {
+            if !transfer.transports_value(machine, source, destination) {
+                continue;
+            }
+            let Some(actual_source) = replay.canonical_storage_cow(machine, before, source, None)
+            else {
+                continue;
+            };
+            let actual_destination = match position {
+                Some(_) => replay.canonical_storage_cow(machine, before, destination, None),
+                None => Some(std::borrow::Cow::Borrowed(*destination)),
+            };
+            let Some(actual_destination) = actual_destination else {
+                continue;
+            };
+            if !before.cases.facts.is_empty() {
+                for (subject, active) in before.cases.facts.descendants(actual_source.as_ref()) {
+                    if let Some(target) = values::transported_subject(
+                        replay,
+                        machine,
+                        subject,
+                        actual_source.as_ref(),
+                        actual_destination.as_ref(),
+                    ) {
+                        active.extend_into(assigned.entry(target).or_default());
+                    }
+                }
+            }
+            if has_case_types
+                && transfer.copies_transported_value(source, destination)
+                && (derivations.len() == 1
+                    || derivations.iter().all(|(other_source, other_destination)| {
+                        (*other_source == *source && *other_destination == *destination)
+                            || !values::overlaps(other_destination, destination)
+                    }))
+                && before
+                    .slots
+                    .get_whole(actual_source.root)
+                    .is_some_and(|value| {
+                        value.as_ref().is_some_and(|origins| {
+                            !origins.is_empty() && origins.iter().all(|origin| {
+                                matches!(
+                                    origin,
+                                    super::engine::Origin::Storage(home)
+                                        if home.root == actual_source.root && home.path.is_empty()
+                                )
+                            })
+                        })
+                    })
+                && storage.copy_type(
+                    replay,
+                    machine,
+                    actual_source.as_ref(),
+                    actual_destination.as_ref(),
+                )
+            {
+                copies.push((
+                    before
+                        .cases
+                        .copies
+                        .equivalents(actual_source.as_ref(), storage.limit)?,
+                    actual_destination.into_owned(),
+                ));
             }
         }
-        let distinct_assignment = derivations.iter().all(|(other_source, other_destination)| {
-            (*other_source == *source && *other_destination == *destination)
-                || !values::overlaps(other_destination, destination)
-        });
-        let source_home = DescriptorLocation::whole(actual_source.root);
-        let established_source = before.slots.get(&source_home).is_some_and(|value| {
-            value.as_ref().is_some_and(|origins| {
-                !origins.is_empty()
-                    && origins.iter().all(|origin| {
-                        matches!(origin,
-                    super::engine::Origin::Storage(home) if home == &source_home)
-                    })
-            })
-        });
-        if distinct_assignment
-            && established_source
-            && transfer.copies_value(machine, source, destination)
-            && storage.copy_type(replay, machine, &actual_source, &actual_destination)
-        {
-            copies.push((
-                before
-                    .cases
-                    .copies
-                    .equivalents(&actual_source, storage.limit)?,
-                actual_destination,
-            ));
+        if !assigned.is_empty() {
+            cases.facts.extend(
+                assigned
+                    .into_iter()
+                    .map(|(target, set)| (target, CaseSet::from_unsorted(set))),
+            );
         }
-    }
-    cases.facts.extend(
-        assigned
-            .into_iter()
-            .map(|(target, set)| (target, CaseSet::from_unsorted(set))),
-    );
-    let mut captured = BTreeMap::<
-        DescriptorLocation,
-        (BTreeSet<DescriptorLocation>, BTreeSet<DescriptorLocation>),
-    >::new();
-    for (sources, destination) in copies {
-        let representative = sources.first()?.clone();
-        let (old_members, receivers) = captured.entry(representative).or_default();
-        old_members.extend(sources);
-        receivers.insert(destination);
-    }
-    for (_, (old_members, receivers)) in captured {
-        let members = old_members
-            .into_iter()
-            .filter(|source| Arc::ptr_eq(&before.cases, &base.cases) && keep_copy(source))
-            .chain(receivers)
-            .collect();
-        cases.copies.insert_class(members, storage.limit)?;
+        if !copies.is_empty() {
+            let mut captured = BTreeMap::<
+                DescriptorLocation,
+                (BTreeSet<DescriptorLocation>, BTreeSet<DescriptorLocation>),
+            >::new();
+            for (sources, destination) in copies {
+                let representative = sources.first()?.clone();
+                let (old_members, receivers) = captured.entry(representative).or_default();
+                old_members.extend(sources);
+                receivers.insert(destination);
+            }
+            for (_, (old_members, receivers)) in captured {
+                let members = old_members
+                    .into_iter()
+                    .filter(|source| Arc::ptr_eq(&before.cases, &base.cases) && keep_copy(source))
+                    .chain(receivers)
+                    .collect();
+                cases.copies.insert_class(members, storage.limit)?;
+            }
+        }
     }
     Some(if cases == *base.cases {
         base.cases.clone()
@@ -704,9 +750,16 @@ pub(crate) fn transport<'locations>(
 }
 
 pub(crate) fn retire_location(state: &mut State, written: &DescriptorLocation) {
+    if state.cases.is_empty() {
+        return;
+    }
     let cases = Arc::make_mut(&mut state.cases);
-    cases.facts.retain(|subject, _| !written.contains(subject));
-    cases.copies.retain(|subject| !written.contains(subject));
+    if !cases.facts.is_empty() {
+        cases.facts.retain(|subject, _| !written.contains(subject));
+    }
+    if !cases.copies.is_empty() {
+        cases.copies.retain(|subject| !written.contains(subject));
+    }
 }
 
 pub(crate) fn retire_query(
@@ -718,6 +771,9 @@ pub(crate) fn retire_query(
     storage: &Storage,
     reads: &DescriptorReadDepth<'_>,
 ) {
+    if after.cases.is_empty() {
+        return;
+    }
     let writes = replay
         .contents_targets_with_depth(machine, before, query, reads)
         .and_then(|targets| {
@@ -740,15 +796,22 @@ pub(crate) fn retire_query(
         });
     let survival = Survival::new(storage, writes.as_deref());
     let cases = Arc::make_mut(&mut after.cases);
-    cases
-        .facts
-        .retain(|subject, _| survival.keeps(storage, subject, values::overwrites_tag));
-    cases
-        .copies
-        .retain(|subject| survival.keeps(storage, subject, values::overlaps));
+    if !cases.facts.is_empty() {
+        cases
+            .facts
+            .retain(|subject, _| survival.keeps(storage, subject, values::overwrites_tag));
+    }
+    if !cases.copies.is_empty() {
+        cases
+            .copies
+            .retain(|subject| survival.keeps(storage, subject, values::overlaps));
+    }
 }
 
 pub(crate) fn join(left: &CurrentCases, right: &CurrentCases) -> CurrentCases {
+    if left.is_empty() || right.is_empty() {
+        return CurrentCases::default();
+    }
     CurrentCases {
         facts: left
             .facts
