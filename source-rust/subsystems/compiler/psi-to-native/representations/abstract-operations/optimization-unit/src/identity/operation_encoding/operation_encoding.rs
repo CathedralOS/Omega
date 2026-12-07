@@ -297,6 +297,14 @@ field!(
     }
 );
 field!(
+    semantic_vocabulary::ScalarBitOperation,
+    |bytes, value| match value {
+        semantic_vocabulary::ScalarBitOperation::TrailingZeros => bytes.u8(0),
+        semantic_vocabulary::ScalarBitOperation::LeadingZeros => bytes.u8(1),
+        semantic_vocabulary::ScalarBitOperation::SwapBytes => bytes.u8(2),
+    }
+);
+field!(
     semantic_vocabulary::PackedFloatUnaryOperation,
     |bytes, value| match value {
         semantic_vocabulary::PackedFloatUnaryOperation::SplatF32x8 => bytes.u8(0),

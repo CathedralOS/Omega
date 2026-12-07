@@ -742,6 +742,7 @@ fn validate_machine_transfers(
                 | OperationKind::IeeeFloatCompare { .. }
                 | OperationKind::ScalarRepresentationView { .. }
                 | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+                | OperationKind::IntegerBitOp { .. }
                 | OperationKind::BooleanStructuralField { .. }
                 | OperationKind::ScalarStructuralField { .. }
                 | OperationKind::BooleanNot { .. }

@@ -1019,6 +1019,12 @@ fn scalar(
             Integer::BitwiseNot { operand, .. } => Kind::BitwiseNot {
                 operand: integer_operand(operand)?,
             },
+            Integer::BitOp {
+                operation, operand, ..
+            } => Kind::BitOp {
+                operation: *operation,
+                operand: integer_operand(operand)?,
+            },
             Integer::BitwiseAnd { left, right, .. } => Kind::BitwiseAnd {
                 left: integer_operand(left)?,
                 right: integer_operand(right)?,

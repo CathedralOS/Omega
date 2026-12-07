@@ -434,6 +434,7 @@ impl LegalizedScalarInstruction {
             LegalizedScalarInstructionKind::BooleanNot { operand }
             | LegalizedScalarInstructionKind::IntegerWiden { operand, .. }
             | LegalizedScalarInstructionKind::BitwiseNot { operand }
+            | LegalizedScalarInstructionKind::BitOp { operand, .. }
             | LegalizedScalarInstructionKind::IntegerExactCast { operand, .. }
             | LegalizedScalarInstructionKind::ScalarRepresentationView { operand, .. }
             | LegalizedScalarInstructionKind::TrappingConvert { operand, .. } => visit(*operand),
@@ -1154,6 +1155,10 @@ pub enum LegalizedScalarInstructionKind {
     BitwiseNot {
         operand: ValueId,
     },
+    BitOp {
+        operation: semantic_vocabulary::ScalarBitOperation,
+        operand: ValueId,
+    },
     Compare {
         predicate: LegalizedScalarComparison,
         operand_type: ClosedScalarType, // Boolean operands remain Boolean; only equality shares integer-register comparison.
@@ -1279,6 +1284,7 @@ impl LegalizedScalarInstructionKind {
             | Self::BitwiseOr { .. }
             | Self::BitwiseXor { .. }
             | Self::BitwiseNot { .. }
+            | Self::BitOp { .. }
             | Self::Compare { .. } => None,
         }
     }

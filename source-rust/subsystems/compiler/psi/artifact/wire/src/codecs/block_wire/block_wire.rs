@@ -357,6 +357,7 @@ operation_wire! {
         152 => ByteSequenceWrite { destination: Argument, index: Id, value: Id, length: Id, obligation: Id },
         153 => PackedFloatUnary { operation: PackedFloatUnary, source: Argument },
         154 => FxState { operation: FxState, source: Argument },
+        155 => IntegerBitOp { operation: wire_fields::ScalarBitOp, operand: Id },
     }
     paired {
         100 | 106 => StructuralByteViewFieldStore {

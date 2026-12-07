@@ -647,6 +647,7 @@ impl PlaceAliasingFacts {
                     | Kind::BitwiseOr { .. }
                     | Kind::BitwiseXor { .. }
                     | Kind::BitwiseNot { .. }
+                    | Kind::BitOp { .. }
                     | Kind::Compare { .. } => {}
                 }
             }
@@ -1561,6 +1562,7 @@ fn instruction_mentions_place(row: &LegalizedScalarInstruction, target: PlaceId)
         | Kind::BitwiseOr { .. }
         | Kind::BitwiseXor { .. }
         | Kind::BitwiseNot { .. }
+        | Kind::BitOp { .. }
         | Kind::Compare { .. }
         | Kind::IeeeFloatCompare { .. }
         | Kind::NearestIeeeFloatArithmetic { .. }

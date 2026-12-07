@@ -1009,6 +1009,56 @@ pub(crate) fn emit(
             };
             normalized_result(builder, normalization, raw)?
         }
+        LegalizedScalarInstructionKind::BitOp {
+            operation: bit_op,
+            operand,
+        } => {
+            let (_, input, _, operand_type) = builder.resolve(*operand).ok_or_else(invalid)?;
+            if operand_type != scalar_type {
+                return Err(invalid());
+            }
+            let semantic_vocabulary::ClosedScalarType::Integer(fixed) = scalar_type else {
+                return Err(invalid());
+            };
+            if fixed.sign() != IntegerSign::Unsigned {
+                return Err(invalid());
+            }
+            let (kind, constraint_key) = match (fixed.bits(), *bit_op) {
+                (64, semantic_vocabulary::ScalarBitOperation::TrailingZeros) => (
+                    SelectedInstructionKind::TrailingZerosU64,
+                    constraints.keys.extend_integer_word,
+                ),
+                (32, semantic_vocabulary::ScalarBitOperation::TrailingZeros) => (
+                    SelectedInstructionKind::TrailingZerosU32,
+                    constraints.keys.extend_integer_word,
+                ),
+                (64, semantic_vocabulary::ScalarBitOperation::LeadingZeros) => (
+                    SelectedInstructionKind::LeadingZerosU64,
+                    constraints.keys.extend_integer_word,
+                ),
+                (32, semantic_vocabulary::ScalarBitOperation::LeadingZeros) => (
+                    SelectedInstructionKind::LeadingZerosU32,
+                    constraints.keys.extend_integer_word,
+                ),
+                (64, semantic_vocabulary::ScalarBitOperation::SwapBytes) => (
+                    SelectedInstructionKind::SwapBytesU64,
+                    constraints.keys.copy_i64,
+                ),
+                (32, semantic_vocabulary::ScalarBitOperation::SwapBytes) => (
+                    SelectedInstructionKind::SwapBytesU32,
+                    constraints.keys.copy_i64,
+                ),
+                _ => return Err(invalid()),
+            };
+            let output = builder.register(result.value, result.definition_site, scalar_type)?;
+            builder.emit_integer(
+                kind,
+                constraint_key,
+                &[input, output],
+                operation_provenance(operation, vec![*operand, result.value]),
+            )?;
+            output
+        }
         LegalizedScalarInstructionKind::SaturatingBinary {
             operator,
             left,

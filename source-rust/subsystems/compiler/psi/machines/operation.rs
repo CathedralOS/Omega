@@ -566,6 +566,10 @@ pub enum OperationKind {
     IntegerBitwiseNot {
         operand: ValueId,
     },
+    IntegerBitOp {
+        operation: semantic_vocabulary::ScalarBitOperation,
+        operand: ValueId,
+    },
     IntegerWiden {
         operand: ValueId,
     },

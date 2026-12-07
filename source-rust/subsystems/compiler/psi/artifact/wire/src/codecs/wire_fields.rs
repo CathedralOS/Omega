@@ -193,6 +193,33 @@ wire_enum! {
     }
 }
 
+pub(crate) struct ScalarBitOp;
+impl Field<semantic_vocabulary::ScalarBitOperation> for ScalarBitOp {
+    fn write(
+        writer: &mut Writer,
+        value: &semantic_vocabulary::ScalarBitOperation,
+    ) -> Result<(), CodecError> {
+        use semantic_vocabulary::ScalarBitOperation::*;
+        match value {
+            TrailingZeros => writer.u8(0),
+            LeadingZeros => writer.u8(1),
+            SwapBytes => writer.u8(2),
+        }
+        Ok(())
+    }
+    fn read(
+        reader: &mut Reader<'_>,
+    ) -> Result<semantic_vocabulary::ScalarBitOperation, CodecError> {
+        use semantic_vocabulary::ScalarBitOperation::*;
+        Ok(match reader.u8()? {
+            0 => TrailingZeros,
+            1 => LeadingZeros,
+            2 => SwapBytes,
+            tag => return Err(CodecError::InvalidTag("ScalarBitOperation", tag)),
+        })
+    }
+}
+
 pub(crate) struct PackedIntegerBinary;
 impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerBinary {
     fn write(

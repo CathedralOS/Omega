@@ -125,6 +125,7 @@ impl OperationKind {
             | Self::StructuralScalarFieldStore { value, .. }
             | Self::BooleanNot { operand: value }
             | Self::IntegerBitwiseNot { operand: value }
+            | Self::IntegerBitOp { operand: value, .. }
             | Self::IntegerWiden { operand: value }
             | Self::IntegerExactCast { operand: value, .. }
             | Self::ScalarRepresentationView { operand: value, .. } => *value = map(*value),

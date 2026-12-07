@@ -16,7 +16,8 @@ use crate::source_state::type_identity::{LifetimeParameterIdentity, NormalizedTy
 use application_identity::type_identity::vocabulary::Spelled;
 use diagnostics::{Diagnostic, TypingRefusalKind};
 use language_core::sealed_intrinsics::{
-    CollectionPrimitive, CompilerPrimitive, NativeBorrow, PackedIntegerPrimitive, SealedIntrinsic,
+    CollectionPrimitive, CompilerPrimitive, NativeBorrow, PackedIntegerPrimitive,
+    ScalarBitPrimitive, SealedIntrinsic,
 };
 use std::cell::Cell;
 use symbols::SymbolHandle;
@@ -68,6 +69,14 @@ impl TypedTrees {
         {
             return Err(Diagnostic::error(
                 "sealed packed arithmetic differs from its array, immediate or effect contract",
+            )
+            .with_refusal_kind(TypingRefusalKind::SealedCompilerPrimitiveInvalid));
+        }
+        if let CompilerPrimitive::ScalarBit(primitive) = operation
+            && !scalar_bit_header(self, machine, primitive)
+        {
+            return Err(Diagnostic::error(
+                "sealed scalar bit operation differs from its unsigned integer or effect contract",
             )
             .with_refusal_kind(TypingRefusalKind::SealedCompilerPrimitiveInvalid));
         }
@@ -728,6 +737,44 @@ fn collection_primitive_header(
         }
     };
     contracts_ok && clauses.next().is_none()
+}
+
+fn scalar_bit_header(
+    program: &TypedTrees,
+    machine: &Machine,
+    primitive: ScalarBitPrimitive,
+) -> bool {
+    use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
+    let Some(entry) = pure_runtime_entry(program, machine, 0, 0) else {
+        return false;
+    };
+    let Some(formals) = schema_span(|span| program.state_parameters.span(span), entry.parameters)
+    else {
+        return false;
+    };
+    if formals.len() != 1 {
+        return false;
+    }
+    let expected_atom = match primitive {
+        ScalarBitPrimitive::TrailingZerosU64
+        | ScalarBitPrimitive::LeadingZerosU64
+        | ScalarBitPrimitive::SwapBytesU64 => symbols::BuiltinTypeAtom::U64,
+        ScalarBitPrimitive::TrailingZerosU32
+        | ScalarBitPrimitive::LeadingZerosU32
+        | ScalarBitPrimitive::SwapBytesU32 => {
+            symbols::BuiltinTypeAtom::Integer(numerics::integer_carrier::FixedInteger::unsigned(32))
+        }
+    };
+    let table = &program.type_reference_table;
+    let is_expected = |reference: TypeReferenceHandle| {
+        table.contains_type_reference(reference)
+            && matches!(
+                table.type_reference(reference),
+                TypeReferenceNode::Named { symbol, .. }
+                    if program.symbols.builtin_type_atom(*symbol) == Some(expected_atom)
+            )
+    };
+    is_expected(formals[0].type_reference) && is_expected(entry.return_type)
 }
 
 fn packed_integer_header(

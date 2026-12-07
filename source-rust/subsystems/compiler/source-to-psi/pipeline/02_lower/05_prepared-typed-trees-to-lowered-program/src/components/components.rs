@@ -1255,6 +1255,7 @@ fn expression<'body>(value: &'body Expression, terminal: bool, sites: &mut BodyW
         ExpressionKind::OwnedTemporary { value: operand, .. }
         | ExpressionKind::Not(operand)
         | ExpressionKind::BitwiseNot(operand)
+        | ExpressionKind::IntegerBitOp { operand, .. }
         | ExpressionKind::Cast(operand)
         | ExpressionKind::Requalify(operand)
         | ExpressionKind::NativeBorrow { operand, .. }

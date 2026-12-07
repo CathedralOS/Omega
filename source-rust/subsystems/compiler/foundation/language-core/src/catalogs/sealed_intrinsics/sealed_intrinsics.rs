@@ -116,6 +116,18 @@ pub enum CompilerPrimitive {
     RunSlice(RunSliceOperation),
     ByteRun(ByteRunOperation),
     NativeBorrow(NativeBorrow),
+    ScalarBit(ScalarBitPrimitive),
+}
+
+/// Hardware scalar bit-count and byte-order primitives in `core/numeric/integer.omg`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ScalarBitPrimitive {
+    TrailingZerosU64,
+    TrailingZerosU32,
+    LeadingZerosU64,
+    LeadingZerosU32,
+    SwapBytesU64,
+    SwapBytesU32,
 }
 
 /// Creates a typed reference at an explicit native trust boundary.
@@ -1037,6 +1049,54 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
             PackedIntegerPrimitive::WrappingMulI16x8,
+        )),
+    ),
+    row(
+        "numeric/integer.omg",
+        "trailing_zeros_u64",
+        BundledFile::CoreInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ScalarBit(
+            ScalarBitPrimitive::TrailingZerosU64,
+        )),
+    ),
+    row(
+        "numeric/integer.omg",
+        "trailing_zeros_u32",
+        BundledFile::CoreInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ScalarBit(
+            ScalarBitPrimitive::TrailingZerosU32,
+        )),
+    ),
+    row(
+        "numeric/integer.omg",
+        "leading_zeros_u64",
+        BundledFile::CoreInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ScalarBit(
+            ScalarBitPrimitive::LeadingZerosU64,
+        )),
+    ),
+    row(
+        "numeric/integer.omg",
+        "leading_zeros_u32",
+        BundledFile::CoreInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ScalarBit(
+            ScalarBitPrimitive::LeadingZerosU32,
+        )),
+    ),
+    row(
+        "numeric/integer.omg",
+        "swap_bytes_u64",
+        BundledFile::CoreInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ScalarBit(
+            ScalarBitPrimitive::SwapBytesU64,
+        )),
+    ),
+    row(
+        "numeric/integer.omg",
+        "swap_bytes_u32",
+        BundledFile::CoreInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ScalarBit(
+            ScalarBitPrimitive::SwapBytesU32,
         )),
     ),
     row(

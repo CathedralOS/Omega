@@ -561,6 +561,11 @@ pub enum TargetIntegerExpression {
         psi_operation: OperationId,
         operand: Box<TargetIntegerExpression>,
     },
+    BitOp {
+        psi_operation: OperationId,
+        operation: semantic_vocabulary::ScalarBitOperation,
+        operand: Box<TargetIntegerExpression>,
+    },
     IntegerWiden {
         psi_operation: OperationId,
         source_type: IntegerType,

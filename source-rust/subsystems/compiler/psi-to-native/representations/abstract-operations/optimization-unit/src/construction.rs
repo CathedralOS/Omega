@@ -597,6 +597,11 @@ pub fn operation_definition(operation: &AbstractOperation) -> Option<(ValueId, S
         | abstract_operations::integer_equal_less_pair_pattern!(result, ..)
         | O::IntegerLessOrEqual { result, .. } => Some((*result, ScalarType::Boolean)),
         abstract_operations::bitwise_not_and_pair_pattern!(result, scalar_type, ..)
+        | O::IntegerBitOp {
+            result,
+            scalar_type,
+            ..
+        }
         | abstract_operations::bitwise_or_xor_pair_pattern!(result, scalar_type, ..)
         | O::IntegerArithmetic {
             result,
@@ -798,6 +803,7 @@ fn direct_uses(operation: &AbstractOperation) -> Vec<ValueId> {
         }
         O::BooleanNot { operand, .. }
         | O::IntegerBitwiseNot { operand, .. }
+        | O::IntegerBitOp { operand, .. }
         | abstract_operations::integer_widen_or_exact_cast_pattern!(operand, ..)
         | O::ScalarRepresentationView { operand, .. } => vec![*operand],
         O::BooleanEqual { left, right, .. }
@@ -1247,6 +1253,7 @@ pub fn operation_ownership(operation: &AbstractOperation) -> Vec<OwnershipEvent>
         | O::IntegerLessThan { .. }
         | O::IntegerLessOrEqual { .. }
         | O::IntegerBitwiseNot { .. }
+        | O::IntegerBitOp { .. }
         | O::IntegerWiden { .. }
         | O::IntegerExactCast { .. }
         | O::ScalarRepresentationView { .. }

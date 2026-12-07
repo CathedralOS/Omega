@@ -498,6 +498,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                                     IntegerLessThan | IntegerLessOrEqual => flow execute_integer_less_than,
                                     IntegerEqual => flow execute_integer_equal,
                                     IntegerBitwiseNot => flow execute_integer_bitwise_not,
+                                    IntegerBitOp => flow execute_integer_bit_op,
                                     IntegerExactCast => flow execute_integer_exact_cast,
                                     IntegerWiden => flow execute_integer_widen,
                                     IntegerBitwiseAnd | IntegerBitwiseOr | IntegerBitwiseXor => flow execute_integer_bitwise_and,

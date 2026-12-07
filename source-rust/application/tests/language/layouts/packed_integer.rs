@@ -3299,3 +3299,96 @@ public machine main() crashes? Trap {
         }
     }
 }
+
+#[test]
+fn hardware_scalar_bitops_ctz_clz_bswap_match_psi_and_native() {
+    let source = r#"
+use {omega}/language/core/numeric/integer.omg as integer;
+
+machine check_u64(x: u64) -> u64 {
+    let tz: u64 = |integer|::trailing_zeros_u64(x);
+    let lz: u64 = |integer|::leading_zeros_u64(x);
+    let sw: u64 = |integer|::swap_bytes_u64(x);
+    let sw2: u64 = |integer|::swap_bytes_u64(sw);
+    (tz +% (lz *% 256u64)) ^ (sw2 ^ x)
+}
+
+machine check_u32(x: u32) -> u32 {
+    let tz: u32 = |integer|::trailing_zeros_u32(x);
+    let lz: u32 = |integer|::leading_zeros_u32(x);
+    let sw: u32 = |integer|::swap_bytes_u32(x);
+    let sw2: u32 = |integer|::swap_bytes_u32(sw);
+    (tz +% (lz *% 256u32)) ^ (sw2 ^ x)
+}
+
+public machine main() crashes? Trap {
+    // Constant-folded cases
+    let c_tz64_0: u64 = |integer|::trailing_zeros_u64(0u64);
+    let c_lz64_0: u64 = |integer|::leading_zeros_u64(0u64);
+    let c_tz32_0: u32 = |integer|::trailing_zeros_u32(0u32);
+    let c_lz32_0: u32 = |integer|::leading_zeros_u32(0u32);
+    let c_sw64: u64 = |integer|::swap_bytes_u64(0x0102030405060708u64);
+    let c_sw32: u32 = |integer|::swap_bytes_u32(0x11223344u32);
+
+    // Runtime cases (through non-constant function parameters)
+    let r64_0: u64 = check_u64(0u64);
+    let r64_1: u64 = check_u64(1u64);
+    let r64_mid: u64 = check_u64(0x0010_0000_0000_0080u64);
+    let r64_msb: u64 = check_u64(0x8000_0000_0000_0000u64);
+
+    let r32_0: u32 = check_u32(0u32);
+    let r32_1: u32 = check_u32(1u32);
+    let r32_mid: u32 = check_u32(0x0010_0080u32);
+    let r32_msb: u32 = check_u32(0x8000_0000u32);
+
+    let ok_const: bool =
+        c_tz64_0 == 64u64
+        && c_lz64_0 == 64u64
+        && c_tz32_0 == 32u32
+        && c_lz32_0 == 32u32
+        && c_sw64 == 0x0807060504030201u64
+        && c_sw32 == 0x44332211u32;
+
+    let ok_rt64: bool =
+        r64_0 == (64u64 +% (64u64 *% 256u64))
+        && r64_1 == (0u64 +% (63u64 *% 256u64))
+        && r64_mid == (7u64 +% (11u64 *% 256u64))
+        && r64_msb == (63u64 +% (0u64 *% 256u64));
+
+    let ok_rt32: bool =
+        r32_0 == (32u32 +% (32u32 *% 256u32))
+        && r32_1 == (0u32 +% (31u32 *% 256u32))
+        && r32_mid == (7u32 +% (11u32 *% 256u32))
+        && r32_msb == (31u32 +% (0u32 *% 256u32));
+
+    let ok: bool = ok_const && ok_rt64 && ok_rt32;
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}

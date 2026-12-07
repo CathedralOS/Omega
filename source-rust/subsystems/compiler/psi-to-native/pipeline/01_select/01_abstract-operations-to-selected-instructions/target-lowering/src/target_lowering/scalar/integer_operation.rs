@@ -3,6 +3,7 @@ use crate::target_lowering::LoweringError;
 use crate::target_lowering::control_flow::observations::ScalarValues;
 use crate::target_lowering::scalar::expressions::insert_value;
 use abstract_operations::AbstractOperation;
+use semantic_vocabulary::IntegerValue;
 use target_operations::TargetIntegerExpression;
 pub(crate) fn try_lower_integer_operation(
     operation: &AbstractOperation,
@@ -76,6 +77,70 @@ pub(crate) fn try_lower_integer_operation(
                 KnownInteger::Runtime(expression) => {
                     KnownInteger::Runtime(TargetIntegerExpression::BitwiseNot {
                         psi_operation: *psi_operation,
+                        operand: Box::new(expression),
+                    })
+                }
+            };
+            (*psi_operation, *result, *scalar_type, value)
+        }
+        AbstractOperation::IntegerBitOp {
+            psi_operation,
+            result,
+            scalar_type,
+            operation: bit_op,
+            operand,
+        } => {
+            let operand_value = match values.get(operand) {
+                Some(KnownScalar::Integer {
+                    scalar_type: operand_type,
+                    value,
+                }) if operand_type == *scalar_type => value,
+                Some(_) => {
+                    return Err(LoweringError::IntegerBitwiseOperandTypeMismatch(*result));
+                }
+                None => return Err(LoweringError::UnknownValue(*operand)),
+            };
+            let value = match operand_value {
+                KnownInteger::Immediate(IntegerValue::Unsigned(bits)) => {
+                    let bits = u64::try_from(bits)
+                        .map_err(|_| LoweringError::IntegerBitwiseOperandTypeMismatch(*result))?;
+                    if !scalar_type.is_computational()
+                        || scalar_type.sign() != semantic_vocabulary::IntegerSign::Unsigned
+                    {
+                        return Err(LoweringError::IntegerBitwiseOperandTypeMismatch(*result));
+                    }
+                    let folded = match (scalar_type.bits(), *bit_op) {
+                        (Some(64), semantic_vocabulary::ScalarBitOperation::TrailingZeros) => {
+                            u64::from(bits.trailing_zeros())
+                        }
+                        (Some(32), semantic_vocabulary::ScalarBitOperation::TrailingZeros) => {
+                            u64::from((bits as u32).trailing_zeros())
+                        }
+                        (Some(64), semantic_vocabulary::ScalarBitOperation::LeadingZeros) => {
+                            u64::from(bits.leading_zeros())
+                        }
+                        (Some(32), semantic_vocabulary::ScalarBitOperation::LeadingZeros) => {
+                            u64::from((bits as u32).leading_zeros())
+                        }
+                        (Some(64), semantic_vocabulary::ScalarBitOperation::SwapBytes) => {
+                            bits.swap_bytes()
+                        }
+                        (Some(32), semantic_vocabulary::ScalarBitOperation::SwapBytes) => {
+                            u64::from((bits as u32).swap_bytes())
+                        }
+                        _ => {
+                            return Err(LoweringError::IntegerBitwiseOperandTypeMismatch(*result));
+                        }
+                    };
+                    KnownInteger::Immediate(IntegerValue::Unsigned(u128::from(folded)))
+                }
+                KnownInteger::Immediate(_) => {
+                    return Err(LoweringError::IntegerBitwiseOperandTypeMismatch(*result));
+                }
+                KnownInteger::Runtime(expression) => {
+                    KnownInteger::Runtime(TargetIntegerExpression::BitOp {
+                        psi_operation: *psi_operation,
+                        operation: *bit_op,
                         operand: Box::new(expression),
                     })
                 }

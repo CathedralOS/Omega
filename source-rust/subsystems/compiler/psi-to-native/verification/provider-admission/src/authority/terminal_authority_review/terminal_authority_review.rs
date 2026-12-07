@@ -261,6 +261,7 @@ pub(crate) fn physical_authority_use(operation: &AbstractOperation) -> PhysicalA
         | abstract_operations::bitwise_and_or_view_pair_pattern!(..)
         | abstract_operations::bitwise_or_xor_pair_pattern!(..)
         | AbstractOperation::IntegerShift { .. }
+        | AbstractOperation::IntegerBitOp { .. }
         | AbstractOperation::IntegerArithmetic { .. }
         | AbstractOperation::TrappingInteger { .. }
         | AbstractOperation::FloatResultPolicy { .. }

@@ -982,6 +982,7 @@ pub(crate) fn select_function(
                     }
                     LegalizedScalarInstructionKind::BitwiseAnd { .. }
                     | LegalizedScalarInstructionKind::BitwiseNot { .. }
+                    | LegalizedScalarInstructionKind::BitOp { .. }
                     | LegalizedScalarInstructionKind::BitwiseOr { .. }
                     | LegalizedScalarInstructionKind::BitwiseXor { .. }
                     | LegalizedScalarInstructionKind::Constant(_)

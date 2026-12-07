@@ -429,6 +429,9 @@ impl FrameTypeMap {
                     self.rebind_expression(operand);
                 }
             }
+            ExpressionKind::IntegerBitOp { operand, .. } => {
+                self.rebind_expression(operand);
+            }
             ExpressionKind::ByteElement {
                 base,
                 index,

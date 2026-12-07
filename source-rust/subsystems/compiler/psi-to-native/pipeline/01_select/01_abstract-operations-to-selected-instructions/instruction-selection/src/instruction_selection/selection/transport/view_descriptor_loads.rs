@@ -1445,6 +1445,12 @@ fn is_non_writing_instruction(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::BitwiseOrI64
             | SelectedInstructionKind::BitwiseXorI64
             | SelectedInstructionKind::BitwiseNotI64
+            | SelectedInstructionKind::TrailingZerosU64
+            | SelectedInstructionKind::TrailingZerosU32
+            | SelectedInstructionKind::LeadingZerosU64
+            | SelectedInstructionKind::LeadingZerosU32
+            | SelectedInstructionKind::SwapBytesU64
+            | SelectedInstructionKind::SwapBytesU32
             | SelectedInstructionKind::BitwiseAndI64Mask { .. }
             | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
             | SelectedInstructionKind::ShiftRightU64Immediate { .. }

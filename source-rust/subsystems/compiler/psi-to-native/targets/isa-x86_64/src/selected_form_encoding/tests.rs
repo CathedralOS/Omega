@@ -432,6 +432,52 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
             &[0x49, 0xf7, 0xd4],
         ),
         (
+            Kind::TrailingZerosU64,
+            Family::TrailingZerosU64,
+            0,
+            &["rsi", "rax"],
+            &[0x48, 0x0f, 0xbc, 0xc6, 0x75, 0x05, 0xb8, 64, 0, 0, 0],
+        ),
+        (
+            Kind::TrailingZerosU32,
+            Family::TrailingZerosU32,
+            0,
+            &["rsi", "rax"],
+            &[0x0f, 0xbc, 0xc6, 0x75, 0x05, 0xb8, 32, 0, 0, 0],
+        ),
+        (
+            Kind::LeadingZerosU64,
+            Family::LeadingZerosU64,
+            0,
+            &["rsi", "rax"],
+            &[
+                0x48, 0x0f, 0xbd, 0xc6, 0x75, 0x05, 0xb8, 127, 0, 0, 0, 0x83, 0xf0, 63,
+            ],
+        ),
+        (
+            Kind::LeadingZerosU32,
+            Family::LeadingZerosU32,
+            0,
+            &["rsi", "rax"],
+            &[
+                0x0f, 0xbd, 0xc6, 0x75, 0x05, 0xb8, 63, 0, 0, 0, 0x83, 0xf0, 31,
+            ],
+        ),
+        (
+            Kind::SwapBytesU64,
+            Family::SwapBytesU64,
+            0,
+            &["rax", "rax"],
+            &[0x48, 0x0f, 0xc8],
+        ),
+        (
+            Kind::SwapBytesU32,
+            Family::SwapBytesU32,
+            0,
+            &["rax", "rax"],
+            &[0x0f, 0xc8],
+        ),
+        (
             Kind::ZeroBytes,
             Family::ZeroBytes,
             0,

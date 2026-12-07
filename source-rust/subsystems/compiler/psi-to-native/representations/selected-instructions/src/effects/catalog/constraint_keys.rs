@@ -661,7 +661,11 @@ impl SelectedConstraintKeys {
             | MachineSemanticKind::SignExtendI16
             | MachineSemanticKind::SignExtendI32
             | MachineSemanticKind::ZeroExtendU32 => self.rows.copy_i64,
-            MachineSemanticKind::ExtendIntegerWord => self.rows.extend_integer_word,
+            MachineSemanticKind::ExtendIntegerWord
+            | MachineSemanticKind::TrailingZerosU64
+            | MachineSemanticKind::TrailingZerosU32
+            | MachineSemanticKind::LeadingZerosU64
+            | MachineSemanticKind::LeadingZerosU32 => self.rows.extend_integer_word,
             MachineSemanticKind::ByteViewAddress
             | MachineSemanticKind::ExactAddI64
             | MachineSemanticKind::WrappingAddI64 => self.rows.add_i64,
@@ -669,6 +673,8 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::BitwiseOrI64 => self.rows.subtract_i64,
             MachineSemanticKind::BitwiseXorI64 => self.rows.subtract_i64,
             MachineSemanticKind::BitwiseNotI64
+            | MachineSemanticKind::SwapBytesU64
+            | MachineSemanticKind::SwapBytesU32
             | MachineSemanticKind::ShiftLeftI64Immediate
             | MachineSemanticKind::ShiftRightU64Immediate
             | MachineSemanticKind::ShiftRightI64Immediate

@@ -1584,6 +1584,90 @@ impl<'t> Program<'t> {
             )?;
             return Ok(CallBinding::Generic(expr));
         }
+        if !is_atomic_fence
+            && let Some((
+                language_core::sealed_intrinsics::CompilerPrimitive::ScalarBit(primitive),
+                _,
+            )) = self
+                .typed
+                .compiler_primitive_schema(packed_target)
+                .map_err(|_| {
+                    identity(
+                        id,
+                        "scalar bit operation has no complete authenticated schema",
+                    )
+                })?
+        {
+            use language_core::sealed_intrinsics::ScalarBitPrimitive;
+            use semantic_vocabulary::ScalarBitOperation;
+            if matches!(call, StaticArgumentCall::Statement(_))
+                || invocation.unsupported
+                || invocation.runtime_receiver
+            {
+                return Err(crate::reject(
+                    id,
+                    source,
+                    "scalar bit operation must be called as a pure expression",
+                ));
+            }
+            self.direct_selection(
+                id,
+                invocation.target,
+                invocation.selection,
+                invocation.binding,
+            )?;
+            let target = self.call_target_symbol(id, invocation.target)?;
+            self.visible_to(id, target)?;
+            self.applies_nothing(
+                id,
+                invocation.target,
+                invocation.application,
+                invocation.authored_arguments,
+            )?;
+            let [argument] = invocation.arguments else {
+                return Err(crate::reject(
+                    id,
+                    source,
+                    "scalar bit operation expects exactly one argument",
+                ));
+            };
+            let (operation, expected_bits) = match primitive {
+                ScalarBitPrimitive::TrailingZerosU64 => (ScalarBitOperation::TrailingZeros, 64),
+                ScalarBitPrimitive::TrailingZerosU32 => (ScalarBitOperation::TrailingZeros, 32),
+                ScalarBitPrimitive::LeadingZerosU64 => (ScalarBitOperation::LeadingZeros, 64),
+                ScalarBitPrimitive::LeadingZerosU32 => (ScalarBitOperation::LeadingZeros, 32),
+                ScalarBitPrimitive::SwapBytesU64 => (ScalarBitOperation::SwapBytes, 64),
+                ScalarBitPrimitive::SwapBytesU32 => (ScalarBitOperation::SwapBytes, 32),
+            };
+            let expected_type = ValueType::Scalar(
+                semantic_vocabulary::ScalarType::Integer(
+                    semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        expected_bits,
+                    )
+                    .expect("fixed unsigned integer"),
+                ),
+                crate::body::Qualification::NONE,
+            );
+            let operand = self.read_expression(id, slots, *argument, Some(expected_type), false)?;
+            if operand.result != Some(expected_type) {
+                return Err(crate::reject(
+                    id,
+                    source,
+                    format!("scalar bit operation expects unqualified u{expected_bits} operand"),
+                ));
+            }
+            let expr = Expression {
+                call_context: None,
+                source,
+                result: Some(expected_type),
+                kind: ExpressionKind::IntegerBitOp {
+                    operation,
+                    operand: Box::new(operand),
+                },
+            };
+            return Ok(CallBinding::Generic(expr));
+        }
         if let Some(primitive) =
             crate::source_state::AccessorPrimitive::from_declaration(self.typed, packed_target)
                 .map_err(|error| crate::reject(id, source, error.message))?
