@@ -12,6 +12,7 @@ pub(crate) const X86_64_SCALAR_CALL_TEMPLATE_BYTE_COUNT: usize = 5;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum X86_64ScalarCallFixupKind {
     Relative32FromNextInstructionToInternalMachineV1,
+    JumpRelative32FromNextInstructionToInternalMachineV1,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +86,52 @@ fn canonical_fixup(callee: MachineId) -> X86_64ScalarCallFixup {
         reference_byte_offset: 5,
         patch_byte_width: 4,
     }
+}
+
+fn canonical_tail_fixup(callee: MachineId) -> X86_64ScalarCallFixup {
+    X86_64ScalarCallFixup {
+        kind: X86_64ScalarCallFixupKind::JumpRelative32FromNextInstructionToInternalMachineV1,
+        state: X86_64ScalarCallFixupState::UnresolvedZeroFieldV1,
+        callee,
+        opcode_byte_offset: 0,
+        patch_byte_offset: 1,
+        reference_byte_offset: 5,
+        patch_byte_width: 4,
+    }
+}
+
+fn expected_tail_call_mechanics(
+    abi: X86_64SelectedAbi,
+    physical: &ValidatedPhysicalRegisterModel,
+    operand_views: &[RegisterViewId],
+) -> Result<(Vec<RegisterViewId>, MachineEncodedEffects), X86_64ScalarCallTemplateError> {
+    let ms = abi == X86_64SelectedAbi::Microsoft;
+    let keys: Vec<_> = if ms {
+        crate::x86_64_microsoft_register_unit_call_keys()
+            .into_iter()
+            .chain(crate::x86_64_microsoft_mixed_unit_call_keys())
+            .collect()
+    } else {
+        crate::x86_64_system_v_register_unit_call_keys()
+            .into_iter()
+            .chain(crate::x86_64_system_v_mixed_unit_call_keys())
+            .collect()
+    };
+    let catalog = x86_64_register_constraint_catalog_for(physical);
+    let row = catalog
+        .constraints
+        .iter()
+        .find(|r| {
+            keys.contains(&r.key)
+                && r.operands.len() == operand_views.len()
+                && r.operands
+                    .iter()
+                    .zip(operand_views)
+                    .all(|(o, v)| o.fixed_view == Some(*v))
+        })
+        .ok_or(X86_64ScalarCallTemplateError::OperandViewMismatch)?;
+    let expected = crate::machine_effects::user_direct_tail_call_effects(row);
+    Ok((operand_views.to_vec(), expected))
 }
 
 fn expected_operand_views(
@@ -282,6 +329,17 @@ pub fn encode_x86_64_selected_scalar_call_template(
     let callee = kind
         .machine_callee()
         .ok_or(X86_64ScalarCallTemplateError::InstructionKindMismatch)?;
+    let is_tail = matches!(kind, SelectedInstructionKind::TailCall { .. });
+    let template_bytes = if is_tail {
+        [0xe9, 0, 0, 0, 0]
+    } else {
+        crate::ORDINARY_DIRECT_CALL_BYTES
+    };
+    let fixup = if is_tail {
+        canonical_tail_fixup(callee)
+    } else {
+        canonical_fixup(callee)
+    };
     validate_x86_64_selected_scalar_call_template(
         target,
         physical,
@@ -289,8 +347,8 @@ pub fn encode_x86_64_selected_scalar_call_template(
         alternative,
         operand_views,
         effects,
-        &crate::ORDINARY_DIRECT_CALL_BYTES,
-        canonical_fixup(callee),
+        &template_bytes,
+        fixup,
     )
 }
 
@@ -322,7 +380,10 @@ pub fn validate_x86_64_selected_scalar_call_template(
         effects,
     )
     .ok_or(X86_64ScalarCallTemplateError::OperandViewMismatch)?;
-    let (_, expected) = if matches!(kind, SelectedInstructionKind::InvokeNoNormal { .. }) {
+    let is_tail = matches!(kind, SelectedInstructionKind::TailCall { .. });
+    let (_, expected) = if is_tail {
+        expected_tail_call_mechanics(abi, physical, &abi_views)?
+    } else if matches!(kind, SelectedInstructionKind::InvokeNoNormal { .. }) {
         expected_no_normal_mechanics(abi, physical, &abi_views, &abi_effects)?
     } else {
         expected_call_mechanics(abi, physical, kind, &abi_views)?
@@ -333,10 +394,20 @@ pub fn validate_x86_64_selected_scalar_call_template(
     let bytes: [u8; X86_64_SCALAR_CALL_TEMPLATE_BYTE_COUNT] = bytes
         .try_into()
         .map_err(|_| X86_64ScalarCallTemplateError::MalformedTemplate)?;
-    if bytes != [0xe8, 0, 0, 0, 0] {
+    let expected_bytes = if is_tail {
+        [0xe9, 0, 0, 0, 0]
+    } else {
+        [0xe8, 0, 0, 0, 0]
+    };
+    if bytes != expected_bytes {
         return Err(X86_64ScalarCallTemplateError::MalformedTemplate);
     }
-    if fixup != canonical_fixup(callee) {
+    let expected_fixup = if is_tail {
+        canonical_tail_fixup(callee)
+    } else {
+        canonical_fixup(callee)
+    };
+    if fixup != expected_fixup {
         return Err(X86_64ScalarCallTemplateError::FixupMismatch);
     }
     Ok(ValidatedX86_64SelectedScalarCallTemplate {

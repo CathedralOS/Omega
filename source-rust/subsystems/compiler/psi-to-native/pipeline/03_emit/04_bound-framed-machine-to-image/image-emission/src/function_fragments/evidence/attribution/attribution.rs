@@ -82,9 +82,10 @@ pub(super) fn produce_current(
             Control::HostedExitProcess { completion_edge } => {
                 push(SemanticCodeSite::Edge(*completion_edge), offset, length)?;
             }
-            Control::Return { psi_return_edge } => {
-                push(SemanticCodeSite::Edge(*psi_return_edge), offset, length)?
-            }
+            Control::Return { psi_return_edge }
+            | Control::TailCall {
+                psi_return_edge, ..
+            } => push(SemanticCodeSite::Edge(*psi_return_edge), offset, length)?,
             Control::Jump { successor } if successor.role == SelectedSuccessorRole::Semantic => {
                 push(
                     SemanticCodeSite::Edge(semantic_edge(successor)?),
@@ -261,7 +262,10 @@ pub(super) fn validate_current(
                 vec![*psi_edge]
             }
             Control::HostedExitProcess { completion_edge } => vec![*completion_edge],
-            Control::Return { psi_return_edge } => vec![*psi_return_edge],
+            Control::Return { psi_return_edge }
+            | Control::TailCall {
+                psi_return_edge, ..
+            } => vec![*psi_return_edge],
             Control::Jump { successor } => {
                 if successor.role == SelectedSuccessorRole::Semantic {
                     vec![semantic_edge(successor)?]
@@ -494,7 +498,10 @@ fn supports(
             | Control::Crash { psi_edge, .. }
             | Control::PrivilegeExit { psi_edge } => ordinary && edge == *psi_edge,
             Control::HostedExitProcess { completion_edge } => edge == *completion_edge && ordinary,
-            Control::Return { psi_return_edge } => ordinary && edge == *psi_return_edge,
+            Control::Return { psi_return_edge }
+            | Control::TailCall {
+                psi_return_edge, ..
+            } => ordinary && edge == *psi_return_edge,
             Control::Jump { successor } => {
                 successor.role == SelectedSuccessorRole::Semantic
                     && ordinary

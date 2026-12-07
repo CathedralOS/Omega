@@ -26,8 +26,11 @@ pub(super) fn constraint<'catalog>(
     )
     .ok_or_else(invalid)?;
     if let Some(target) = instruction.kind.call_target() {
-        use selected_instructions::calls::{dynamic, private_inputs};
-        let row = if target.indirect_code_offset().is_some() {
+        use selected_instructions::calls::{dynamic, private_inputs, tail_call};
+        let row = if matches!(instruction.kind, SelectedInstructionKind::TailCall { .. }) {
+            record.ok_or_else(invalid)?;
+            Cow::Owned(tail_call::instantiate_constraint(base, physical).ok_or_else(invalid)?)
+        } else if target.indirect_code_offset().is_some() {
             record.ok_or_else(invalid)?;
             Cow::Owned(dynamic::instantiate_constraint(base, physical).ok_or_else(invalid)?)
         } else {
@@ -91,15 +94,23 @@ pub(super) fn declaration<'catalog>(
         instruction: instruction.id,
     };
     if let Some(target) = instruction.kind.call_target() {
-        use selected_instructions::calls::{dynamic, private_inputs};
-        let mut declaration = if target.indirect_code_offset().is_some() {
-            record.ok_or_else(invalid)?;
-            Cow::Owned(
-                dynamic::instantiate_declaration(base, constraint, physical).ok_or_else(invalid)?,
-            )
-        } else {
-            Cow::Borrowed(base)
-        };
+        use selected_instructions::calls::{dynamic, private_inputs, tail_call};
+        let mut declaration =
+            if matches!(instruction.kind, SelectedInstructionKind::TailCall { .. }) {
+                record.ok_or_else(invalid)?;
+                Cow::Owned(
+                    tail_call::instantiate_declaration(base, constraint, physical)
+                        .ok_or_else(invalid)?,
+                )
+            } else if target.indirect_code_offset().is_some() {
+                record.ok_or_else(invalid)?;
+                Cow::Owned(
+                    dynamic::instantiate_declaration(base, constraint, physical)
+                        .ok_or_else(invalid)?,
+                )
+            } else {
+                Cow::Borrowed(base)
+            };
         if record.is_some_and(|record| record.call.suspension_crossing.is_some()) {
             declaration.to_mut().map_alternatives(|alternative| {
                 alternative.encoded =

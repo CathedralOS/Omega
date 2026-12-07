@@ -187,10 +187,12 @@ pub(super) fn check_ordinary_exit_roster(
         let exact_control_privileged_exit = function_frame
             .is_some_and(|frame| frame.frame_size_bytes == 0 && frame.callee_save_slots.is_empty())
             && !function.blocks.iter().any(|block| {
-                block
-                    .instructions
-                    .iter()
-                    .any(|origin| matches!(origin.control(), Ok(Control::Return { .. })))
+                block.instructions.iter().any(|origin| {
+                    matches!(
+                        origin.control(),
+                        Ok(Control::Return { .. } | Control::TailCall { .. })
+                    )
+                })
             })
             && machine_function.blocks.iter().any(|block| {
                 block.instructions.iter().any(|row| {

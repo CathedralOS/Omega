@@ -146,8 +146,10 @@ fn validate_function(
                     source.machine,
                 ));
             }
-            if let FunctionFragmentControlProvenance::Return { psi_return_edge } =
-                source_row.control
+            if let FunctionFragmentControlProvenance::Return { psi_return_edge }
+            | FunctionFragmentControlProvenance::TailCall {
+                psi_return_edge, ..
+            } = source_row.control
             {
                 if index + 1 != source_block.instructions.len() {
                     return Err(FunctionFragmentFrameApplicationError::MissingFinalReturn(
@@ -307,6 +309,7 @@ fn validate_widths(
                 if matches!(
                     row.control,
                     FunctionFragmentControlProvenance::Return { .. }
+                        | FunctionFragmentControlProvenance::TailCall { .. }
                 ) {
                     cursor = cursor
                         .checked_add(epilogue as u64)

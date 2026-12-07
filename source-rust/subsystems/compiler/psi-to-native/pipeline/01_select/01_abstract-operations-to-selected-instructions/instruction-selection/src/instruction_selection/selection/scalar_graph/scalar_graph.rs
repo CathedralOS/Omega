@@ -154,7 +154,9 @@ pub(crate) use arithmetic::{
     boolean_value, float_result_policy, ieee_comparison, ieee_float_arithmetic, integer_arithmetic,
     integer_conversion,
 };
-pub(crate) use calls::{call_arguments, cleanup_call, normalized_foreign, scalar_call, unit_call};
+pub(crate) use calls::{
+    call_arguments, cleanup_call, normalized_foreign, scalar_call, tail_call, unit_call,
+};
 pub(crate) use control_flow::{
     control, no_normal, operation_control, process_exit, structural_case,
 };
@@ -1158,6 +1160,7 @@ pub(crate) fn select_function(
         constraints,
         catalog,
     )?;
+    tail_call::promote(&mut selected, source, hardware_entry, environment)?;
     crate::instruction_selection::selection::view_descriptor_loads::cleanup(&mut selected);
     if !selected.ids_are_positions() {
         return Err(SelectedInstructionError::custody_because(
@@ -1697,6 +1700,14 @@ impl Builder<'_> {
                     )
                     .ok_or(SelectedInstructionError::custody())?,
                 )
+        } else if matches!(kind, SelectedInstructionKind::TailCall { .. }) {
+            std::borrow::Cow::Owned(
+                selected_instructions::calls::tail_call::instantiate_constraint(
+                    row(self.catalog, key)?,
+                    self.environment.physical(),
+                )
+                .ok_or(SelectedInstructionError::custody())?,
+            )
         } else if kind
             .call_target()
             .is_some_and(|target| target.indirect_code_offset().is_some())

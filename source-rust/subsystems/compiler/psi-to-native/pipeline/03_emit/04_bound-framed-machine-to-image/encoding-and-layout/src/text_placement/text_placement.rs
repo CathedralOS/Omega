@@ -25,10 +25,9 @@ use machine_code::{
     FunctionFragmentInternalMachineFixup, FunctionFragmentInternalMachineFixupKind,
     FunctionFragmentInternalMachineFixupState, FunctionFragmentNormalizedForeignCallFixup,
     FunctionFragmentNormalizedForeignCallFixupKind,
-    FunctionFragmentNormalizedForeignCallFixupState, InternalMachineCallResolutionKind,
-    InternalMachineCallResolutionState, NormalizedForeignCallResolutionKind,
-    NormalizedForeignCallResolutionState, PlacedBlockSpan, PlacedFunctionFragment,
-    PlacedInstructionSpan, PlacedInternalMachineCallResolution,
+    FunctionFragmentNormalizedForeignCallFixupState, InternalMachineCallResolutionState,
+    NormalizedForeignCallResolutionKind, NormalizedForeignCallResolutionState, PlacedBlockSpan,
+    PlacedFunctionFragment, PlacedInstructionSpan, PlacedInternalMachineCallResolution,
     PlacedNormalizedForeignCallResolution, RelocationFreeTextSectionPlacement,
     TextSectionPlacementPolicy, TextSectionRelocationRequirements,
 };

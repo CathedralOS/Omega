@@ -609,7 +609,9 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::ImageAddress => {
                 return self.rows.byte_literal_image_address;
             }
-            MachineSemanticKind::CallUnit | MachineSemanticKind::InvokeNoNormal => return None,
+            MachineSemanticKind::CallUnit
+            | MachineSemanticKind::InvokeNoNormal
+            | MachineSemanticKind::TailCall => return None,
             MachineSemanticKind::CompareI64Zero => self.rows.compare_i64_zero,
             MachineSemanticKind::MaterializeI64 => self.rows.materialize_i64,
             MachineSemanticKind::MaterializeBooleanEqual => self.rows.materialize_boolean,
@@ -720,6 +722,7 @@ impl SelectedConstraintKeys {
                     semantic,
                     MachineSemanticKind::CallScalar
                         | MachineSemanticKind::InvokeNoNormal
+                        | MachineSemanticKind::TailCall
                         | MachineSemanticKind::CallUnit
                         | MachineSemanticKind::CallAggregate
                         | MachineSemanticKind::ReturnAggregate
@@ -731,7 +734,10 @@ impl SelectedConstraintKeys {
                         &self.call_aggregate
                     } else if semantic == MachineSemanticKind::ReturnAggregate {
                         &self.return_aggregate
-                    } else if semantic == MachineSemanticKind::CallUnit {
+                    } else if matches!(
+                        semantic,
+                        MachineSemanticKind::CallUnit | MachineSemanticKind::TailCall
+                    ) {
                         &self.call_unit
                     } else if semantic == MachineSemanticKind::NormalizedForeignCall {
                         &self.call_normalized_foreign
@@ -739,11 +745,16 @@ impl SelectedConstraintKeys {
                         &self.call_scalar
                     })
                     .iter()
-                    .chain(if semantic == MachineSemanticKind::CallUnit {
-                        self.call_unit_mixed.iter()
-                    } else {
-                        [].iter()
-                    })
+                    .chain(
+                        if matches!(
+                            semantic,
+                            MachineSemanticKind::CallUnit | MachineSemanticKind::TailCall
+                        ) {
+                            self.call_unit_mixed.iter()
+                        } else {
+                            [].iter()
+                        },
+                    )
                     .copied()
                     .map(|key| (semantic, key))
                     .collect()

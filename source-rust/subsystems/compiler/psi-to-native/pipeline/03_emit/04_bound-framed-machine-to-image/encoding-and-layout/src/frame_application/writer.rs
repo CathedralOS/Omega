@@ -51,7 +51,10 @@ impl<'a> FrameWriter<'a> {
     ) -> Result<u64, FunctionFragmentFrameApplicationError> {
         use FunctionFragmentControlProvenance as Control;
         match control {
-            Control::Return { psi_return_edge } => {
+            Control::Return { psi_return_edge }
+            | Control::TailCall {
+                psi_return_edge, ..
+            } => {
                 if !last {
                     return Err(FunctionFragmentFrameApplicationError::MissingFinalReturn(
                         self.frame.machine,

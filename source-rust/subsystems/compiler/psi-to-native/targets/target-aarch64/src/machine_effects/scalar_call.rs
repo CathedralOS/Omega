@@ -31,7 +31,11 @@ pub(super) fn declaration(
             memory: MachineEncodedMemoryEffect::NoneV1,
             stack: MachineEncodedStackEffect::UnchangedV1,
             trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-            control: MachineEncodedControlEffect::DirectRelativeCallV1,
+            control: if semantic == MachineSemanticKind::TailCall {
+                MachineEncodedControlEffect::DirectRelativeTailCallV1
+            } else {
+                MachineEncodedControlEffect::DirectRelativeCallV1
+            },
         },
     )
 }

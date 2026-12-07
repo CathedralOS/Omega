@@ -318,6 +318,7 @@ fn exact_declaration<'a>(
 pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKind {
     match kind {
         SelectedInstructionKind::InvokeNoNormal { .. } => MachineSemanticKind::InvokeNoNormal,
+        SelectedInstructionKind::TailCall { .. } => MachineSemanticKind::TailCall,
         SelectedInstructionKind::InstalledInterruptCpuCheck { .. } => {
             MachineSemanticKind::InstalledInterruptCpuCheck
         }

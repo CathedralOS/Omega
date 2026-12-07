@@ -105,12 +105,21 @@ pub(crate) fn place_fixed_frame(
         for block in &function.blocks {
             for instruction in &block.instructions {
                 if let Some(fixup) = instruction.internal_machine_fixup() {
-                    let FunctionFragmentControlProvenance::InternalCall {
-                        target: selected_instructions::SelectedCallTarget::Machine(callee),
-                        owner,
-                    } = instruction.control
-                    else {
-                        return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+                    let (callee, owner) = match instruction.control {
+                        FunctionFragmentControlProvenance::InternalCall {
+                            target: selected_instructions::SelectedCallTarget::Machine(callee),
+                            owner,
+                        }
+                        | FunctionFragmentControlProvenance::TailCall {
+                            target: selected_instructions::SelectedCallTarget::Machine(callee),
+                            owner,
+                            ..
+                        } => (callee, owner),
+                        _ => {
+                            return Err(
+                                RelocationFreeTextSectionPlacementError::SourceShapeMismatch,
+                            );
+                        }
                     };
                     if callee != fixup.callee {
                         return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
@@ -373,9 +382,15 @@ fn resolve(
     let (kind, displacement, patch_bytes) = match (architecture, fixup.kind) {
         (
             Architecture::X86_64,
-            FunctionFragmentInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1,
+            kind @ (FunctionFragmentInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1
+            | FunctionFragmentInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1),
         ) => {
-            if instruction_bytes != [0xe8, 0, 0, 0, 0]
+            let expected_opcode = match kind {
+                FunctionFragmentInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1 => 0xe8,
+                FunctionFragmentInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1 => 0xe9,
+                _ => unreachable!(),
+            };
+            if instruction_bytes != [expected_opcode, 0, 0, 0, 0]
                 || fixup.patch_function_offset != instruction_offset + 1
                 || fixup.reference_function_offset != instruction_offset + 5
                 || fixup.patch_byte_width != 4
@@ -388,17 +403,19 @@ fn resolve(
             let displacement =
                 i32::try_from(i128::from(callee_section_offset) - i128::from(reference))
                     .map_err(|_| RelocationFreeTextSectionPlacementError::InternalCallOutOfRange)?;
-            (
-                InternalMachineCallResolutionKind::X86Relative32FromNextInstructionToInternalMachineV1,
-                displacement,
-                displacement.to_le_bytes(),
-            )
+            (kind, displacement, displacement.to_le_bytes())
         }
         (
             Architecture::Aarch64,
-            FunctionFragmentInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1,
+            kind @ (FunctionFragmentInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1
+            | FunctionFragmentInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1),
         ) => {
-            if instruction_bytes != 0x9400_0000_u32.to_le_bytes()
+            let opcode_word = match kind {
+                FunctionFragmentInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1 => 0x9400_0000_u32,
+                FunctionFragmentInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1 => 0x1400_0000_u32,
+                _ => unreachable!(),
+            };
+            if instruction_bytes != opcode_word.to_le_bytes()
                 || fixup.patch_function_offset != instruction_offset
                 || fixup.reference_function_offset != instruction_offset
                 || fixup.patch_byte_width != 4
@@ -416,9 +433,9 @@ fn resolve(
             }
             let immediate = u32::try_from(word_displacement.rem_euclid(1_i128 << 26))
                 .map_err(|_| RelocationFreeTextSectionPlacementError::InternalCallOutOfRange)?;
-            let encoded = 0x9400_0000_u32 | immediate;
+            let encoded = opcode_word | immediate;
             (
-                InternalMachineCallResolutionKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1,
+                kind,
                 i32::try_from(byte_displacement)
                     .map_err(|_| RelocationFreeTextSectionPlacementError::InternalCallOutOfRange)?,
                 encoded.to_le_bytes(),

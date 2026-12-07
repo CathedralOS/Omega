@@ -15,6 +15,7 @@ const TEMPLATE_LEN: usize = 4;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Aarch64ScalarCallFixupKind {
     SignedImmediate26WordsFromInstructionToInternalMachineV1,
+    BranchImmediate26WordsFromInstructionToInternalMachineV1,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +96,17 @@ pub fn encode_aarch64_selected_scalar_call_template(
     let callee = kind
         .machine_callee()
         .ok_or(Aarch64ScalarCallTemplateError::InstructionKindMismatch)?;
+    let is_tail = matches!(kind, Kind::TailCall { .. });
+    let template_bytes = if is_tail {
+        0x1400_0000_u32.to_le_bytes()
+    } else {
+        crate::ORDINARY_DIRECT_CALL_BYTES
+    };
+    let fixup = if is_tail {
+        canonical_tail_fixup(callee)
+    } else {
+        canonical_fixup(callee)
+    };
     validate_aarch64_selected_scalar_call_template(
         target,
         physical,
@@ -102,8 +114,8 @@ pub fn encode_aarch64_selected_scalar_call_template(
         alternative,
         operand_views,
         effects,
-        &crate::ORDINARY_DIRECT_CALL_BYTES,
-        canonical_fixup(callee),
+        &template_bytes,
+        fixup,
     )
 }
 
@@ -135,7 +147,10 @@ pub fn validate_aarch64_selected_scalar_call_template(
         effects,
     )
     .ok_or(Aarch64ScalarCallTemplateError::OperandViewMismatch)?;
-    let (_, expected) = if matches!(kind, Kind::InvokeNoNormal { .. }) {
+    let is_tail = matches!(kind, Kind::TailCall { .. });
+    let (_, expected) = if is_tail {
+        expected_tail_call_mechanics(abi, physical, &abi_views)?
+    } else if matches!(kind, Kind::InvokeNoNormal { .. }) {
         expected_no_normal_mechanics(abi, physical, &abi_views, &abi_effects)?
     } else {
         expected_call_mechanics(abi, physical, kind, &abi_views)?
@@ -146,10 +161,20 @@ pub fn validate_aarch64_selected_scalar_call_template(
     let bytes: [u8; TEMPLATE_LEN] = bytes
         .try_into()
         .map_err(|_| Aarch64ScalarCallTemplateError::MalformedTemplate)?;
-    if u32::from_le_bytes(bytes) != enc::BL_ZERO {
+    let expected_word = if is_tail {
+        0x1400_0000_u32
+    } else {
+        enc::BL_ZERO
+    };
+    if u32::from_le_bytes(bytes) != expected_word {
         return Err(Aarch64ScalarCallTemplateError::MalformedTemplate);
     }
-    if fixup != canonical_fixup(callee) {
+    let expected_fixup = if is_tail {
+        canonical_tail_fixup(callee)
+    } else {
+        canonical_fixup(callee)
+    };
+    if fixup != expected_fixup {
         return Err(Aarch64ScalarCallTemplateError::FixupMismatch);
     }
     Ok(ValidatedAarch64SelectedScalarCallTemplate {
@@ -174,6 +199,50 @@ pub(in crate::selected_form_encoding) fn canonical_fixup(
         reference_byte_offset: 0,
         patch_byte_width: 4,
     }
+}
+
+pub(in crate::selected_form_encoding) fn canonical_tail_fixup(
+    callee: MachineId,
+) -> Aarch64ScalarCallFixup {
+    Aarch64ScalarCallFixup {
+        kind: Aarch64ScalarCallFixupKind::BranchImmediate26WordsFromInstructionToInternalMachineV1,
+        state: Aarch64ScalarCallFixupState::UnresolvedZeroImmediateV1,
+        callee,
+        opcode_byte_offset: 0,
+        patch_byte_offset: 0,
+        reference_byte_offset: 0,
+        patch_byte_width: 4,
+    }
+}
+
+fn expected_tail_call_mechanics(
+    abi: Aarch64SelectedAbi,
+    physical: &ValidatedPhysicalRegisterModel,
+    views: &[RegisterViewId],
+) -> Result<(Vec<RegisterViewId>, MachineEncodedEffects), Aarch64ScalarCallTemplateError> {
+    let darwin = abi == Aarch64SelectedAbi::Darwin;
+    let keys: Vec<_> = if darwin {
+        crate::aarch64_darwin_register_unit_call_keys()
+            .into_iter()
+            .chain(crate::aarch64_darwin_mixed_unit_call_keys())
+            .collect()
+    } else {
+        crate::aarch64_aapcs64_register_unit_call_keys()
+            .into_iter()
+            .chain(crate::aarch64_aapcs64_mixed_unit_call_keys())
+            .collect()
+    };
+    let catalog = aarch64_register_constraint_catalog_for(physical);
+    let base = catalog
+        .constraints
+        .iter()
+        .find(|row| keys.contains(&row.key) && row_matches_views(row, views))
+        .ok_or(Aarch64ScalarCallTemplateError::OperandViewMismatch)?;
+    let stripped = selected_instructions::calls::tail_call::instantiate_constraint(base, physical)
+        .ok_or(Aarch64ScalarCallTemplateError::EffectMismatch)?;
+    let mut expected = effects_from_row(&stripped);
+    expected.control = MachineEncodedControlEffect::DirectRelativeTailCallV1;
+    Ok((views.to_vec(), expected))
 }
 
 fn effects_from_row(row: &register_model::RegisterInstructionConstraint) -> MachineEncodedEffects {

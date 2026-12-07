@@ -161,16 +161,26 @@ fn check_placed_functions(
                             source_row.bytes.len() as u64,
                         )? != source_row.bytes
                         || (fragments.target.architecture == Architecture::X86_64
-                            && source_row.bytes != [0xe8, 0, 0, 0, 0])
+                            && source_row.bytes != [0xe8, 0, 0, 0, 0]
+                            && source_row.bytes != [0xe9, 0, 0, 0, 0])
                     {
                         return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
                     }
-                    let FunctionFragmentControlProvenance::InternalCall {
-                        target: selected_instructions::SelectedCallTarget::Machine(callee),
-                        owner,
-                    } = source_row.control
-                    else {
-                        return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+                    let (callee, owner) = match source_row.control {
+                        FunctionFragmentControlProvenance::InternalCall {
+                            target: selected_instructions::SelectedCallTarget::Machine(callee),
+                            owner,
+                        }
+                        | FunctionFragmentControlProvenance::TailCall {
+                            target: selected_instructions::SelectedCallTarget::Machine(callee),
+                            owner,
+                            ..
+                        } => (callee, owner),
+                        _ => {
+                            return Err(
+                                RelocationFreeTextSectionPlacementError::SourceShapeMismatch,
+                            );
+                        }
                     };
                     match owner {
                         target_vocabulary::CallSiteOwner::Operation(operation)
@@ -379,43 +389,49 @@ fn check_internal_call(
     let (kind, displacement) = match (architecture, fixup.kind) {
         (
             Architecture::X86_64,
-            FunctionFragmentInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1,
+            kind @ (FunctionFragmentInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1
+            | FunctionFragmentInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1),
         ) => {
+            let expected_opcode = match kind {
+                FunctionFragmentInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1 => 0xe8,
+                FunctionFragmentInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1 => 0xe9,
+                _ => unreachable!(),
+            };
             if fixup.patch_function_offset != checked_add(fixup.opcode_function_offset, 1)?
                 || fixup.reference_function_offset != checked_add(fixup.opcode_function_offset, 5)?
-                || slice_bytes(call.bytes, opcode_relative, 1)? != [0xe8]
+                || slice_bytes(call.bytes, opcode_relative, 1)? != [expected_opcode]
                 || slice_bytes(call.bytes, patch_relative, 4)? != [0, 0, 0, 0]
             {
                 return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
             }
-            if slice_bytes(candidate_bytes, fixup.opcode_function_offset, 1)? != [0xe8] {
+            if slice_bytes(candidate_bytes, fixup.opcode_function_offset, 1)? != [expected_opcode] {
                 return Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch);
             }
-            (
-                InternalMachineCallResolutionKind::X86Relative32FromNextInstructionToInternalMachineV1,
-                i32::from_le_bytes(field),
-            )
+            (kind, i32::from_le_bytes(field))
         }
         (
             Architecture::Aarch64,
-            FunctionFragmentInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1,
+            kind @ (FunctionFragmentInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1
+            | FunctionFragmentInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1),
         ) => {
+            let opcode_word = match kind {
+                FunctionFragmentInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1 => 0x9400_0000_u32,
+                FunctionFragmentInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1 => 0x1400_0000_u32,
+                _ => unreachable!(),
+            };
             if fixup.opcode_function_offset != call.offset
                 || fixup.patch_function_offset != call.offset
                 || fixup.reference_function_offset != call.offset
-                || call.bytes != 0x9400_0000_u32.to_le_bytes()
+                || call.bytes != opcode_word.to_le_bytes()
             {
                 return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
             }
             let instruction = u32::from_le_bytes(field);
-            if instruction & 0xfc00_0000 != 0x9400_0000 {
+            if instruction & 0xfc00_0000 != opcode_word {
                 return Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch);
             }
             let signed_words = ((instruction & 0x03ff_ffff) << 6) as i32 >> 6;
-            (
-                InternalMachineCallResolutionKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1,
-                signed_words * 4,
-            )
+            (kind, signed_words * 4)
         }
         _ => return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch),
     };

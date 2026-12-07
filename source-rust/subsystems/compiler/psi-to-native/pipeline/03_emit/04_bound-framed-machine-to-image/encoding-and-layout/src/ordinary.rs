@@ -320,12 +320,17 @@ fn validate_internal_fixup(
     let placeholder = match (architecture, fixup.kind) {
         (
             Architecture::X86_64,
-            SelectedFormInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1,
+            SelectedFormInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1
+            | SelectedFormInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1,
         ) => [0, 0, 0, 0],
         (
             Architecture::Aarch64,
             SelectedFormInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1,
         ) => 0x9400_0000_u32.to_le_bytes(),
+        (
+            Architecture::Aarch64,
+            SelectedFormInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1,
+        ) => 0x1400_0000_u32.to_le_bytes(),
         _ => return unexpected(instruction.id),
     };
     if fixup.state != SelectedFormInternalMachineFixupState::UnresolvedZeroFieldV1

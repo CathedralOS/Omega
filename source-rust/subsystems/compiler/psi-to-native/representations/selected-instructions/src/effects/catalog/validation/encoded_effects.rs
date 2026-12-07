@@ -581,6 +581,17 @@ pub(super) fn validate_encoded_effects(
     {
         return Err(());
     }
+    if declaration.semantic == MachineSemanticKind::TailCall
+        && (constraint.operands.iter().any(|operand| {
+            operand.access != RegisterOperandAccess::Use || operand.fixed_view.is_none()
+        }) || !call_roster_matches(encoded, constraint, &constraint.operands, &[])
+            || encoded.memory != MachineEncodedMemoryEffect::NoneV1
+            || encoded.stack != MachineEncodedStackEffect::UnchangedV1
+            || encoded.trap != MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+            || encoded.control != MachineEncodedControlEffect::DirectRelativeTailCallV1)
+    {
+        return Err(());
+    }
     if declaration.semantic == MachineSemanticKind::InvokeNoNormal {
         let input_count = constraint
             .operands
@@ -714,6 +725,7 @@ pub(super) fn validate_encoded_effects(
         }
         MachineEncodedControlEffect::FallThroughV1 => MachineBarrier::None,
         MachineEncodedControlEffect::DirectRelativeCallV1
+        | MachineEncodedControlEffect::DirectRelativeTailCallV1
         | MachineEncodedControlEffect::IndirectTableCallOrTrapV1
         | MachineEncodedControlEffect::IndirectExternalCallV1 => MachineBarrier::Call,
         MachineEncodedControlEffect::SupervisorCallV1

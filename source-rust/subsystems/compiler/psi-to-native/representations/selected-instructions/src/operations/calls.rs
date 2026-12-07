@@ -21,3 +21,4 @@ pub mod ordinary;
 pub mod private_inputs;
 
 pub mod dynamic;
+pub mod tail_call;

@@ -337,6 +337,7 @@ pub fn encode_machine_encoded_effects_identity<Sink: MachineIdentityBytes + ?Siz
             bytes.identity_bytes(&target.0.to_le_bytes());
         }
         MachineEncodedControlEffect::DirectRelativeCallV1 => bytes.identity_bytes(&[4]),
+        MachineEncodedControlEffect::DirectRelativeTailCallV1 => bytes.identity_bytes(&[17]),
         MachineEncodedControlEffect::IndirectExternalCallV1 => bytes.identity_bytes(&[14]),
         MachineEncodedControlEffect::IndirectTableCallOrTrapV1 => bytes.identity_bytes(&[13]),
         MachineEncodedControlEffect::SupervisorCallV1 => bytes.identity_bytes(&[11]),
@@ -507,6 +508,7 @@ macro_rules! effect_tag_arms {
             $enum::MaterializeScalarFloatImmediate => 430,
             $enum::ScalarFloatCompareFlags => 431,
             $enum::CopyFloat64 => 432,
+            $enum::TailCall => 433,
             $enum::CopyBytes => 59,
             $enum::ScanByteSequence => 233,
             $enum::LoadEncodedScalar => 236,

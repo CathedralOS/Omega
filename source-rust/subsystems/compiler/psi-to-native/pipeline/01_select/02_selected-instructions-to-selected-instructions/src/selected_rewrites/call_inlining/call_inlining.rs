@@ -964,7 +964,8 @@ fn check_inline_eligibility(
             | SelectedTerminator::EliminateEmpty { .. }
             | SelectedTerminator::InvokeNoNormal { .. }
             | SelectedTerminator::OperationInvokeNoNormal { .. }
-            | SelectedTerminator::HostedExitProcess { .. } => return None,
+            | SelectedTerminator::HostedExitProcess { .. }
+            | SelectedTerminator::TailCall { .. } => return None,
         }
     }
     let mut seen_callee_call_insts = BTreeSet::new();

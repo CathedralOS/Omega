@@ -79,6 +79,9 @@ pub(super) fn encode_scalar_call(
                 X86_64ScalarCallFixupKind::Relative32FromNextInstructionToInternalMachineV1 => {
                     SelectedFormInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1
                 }
+                X86_64ScalarCallFixupKind::JumpRelative32FromNextInstructionToInternalMachineV1 => {
+                    SelectedFormInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1
+                }
             };
             let state = match target_fixup.state {
                 X86_64ScalarCallFixupState::UnresolvedZeroFieldV1 => {
@@ -114,6 +117,9 @@ pub(super) fn encode_scalar_call(
             let kind = match target_fixup.kind {
                 Aarch64ScalarCallFixupKind::SignedImmediate26WordsFromInstructionToInternalMachineV1 => {
                     SelectedFormInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1
+                }
+                Aarch64ScalarCallFixupKind::BranchImmediate26WordsFromInstructionToInternalMachineV1 => {
+                    SelectedFormInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1
                 }
             };
             let state = match target_fixup.state {

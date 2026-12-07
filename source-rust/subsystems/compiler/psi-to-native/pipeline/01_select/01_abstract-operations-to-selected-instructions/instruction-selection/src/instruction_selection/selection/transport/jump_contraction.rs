@@ -376,11 +376,21 @@ pub(crate) fn contract(
                 )?;
                 let a_prefix_len =
                     (function.blocks[a_pos].instructions.len() + copies.instructions.len()) as u32;
-                let b_instructions = std::mem::take(&mut function.blocks[b_pos].instructions);
+                let mut b_instructions = std::mem::take(&mut function.blocks[b_pos].instructions);
                 let mut b_terminator = function.blocks[b_pos].terminator.clone();
                 if let Some(leftover) = copies.leftover {
-                    let term_inst = terminator_instruction_mut(&mut b_terminator);
-                    merge_provenance(&mut term_inst.provenance, leftover);
+                    if let Some(first) = b_instructions.first_mut().filter(|inst| {
+                        inst.kind.call_target().is_none()
+                            && !matches!(
+                                inst.kind,
+                                SelectedInstructionKind::NormalizedForeignCall { .. }
+                            )
+                    }) {
+                        merge_provenance(&mut first.provenance, leftover);
+                    } else {
+                        let term_inst = terminator_instruction_mut(&mut b_terminator);
+                        merge_provenance(&mut term_inst.provenance, leftover);
+                    }
                 }
                 let a_block = &mut function.blocks[a_pos];
                 a_block.instructions.extend(copies.instructions);
@@ -440,11 +450,21 @@ pub(crate) fn contract(
                 let a_prefix_len = (function.blocks[a_pos].instructions.len()
                     + e_instructions.len()
                     + copies.instructions.len()) as u32;
-                let b_instructions = std::mem::take(&mut function.blocks[b_pos].instructions);
+                let mut b_instructions = std::mem::take(&mut function.blocks[b_pos].instructions);
                 let mut b_terminator = function.blocks[b_pos].terminator.clone();
                 if let Some(leftover) = copies.leftover {
-                    let term_inst = terminator_instruction_mut(&mut b_terminator);
-                    merge_provenance(&mut term_inst.provenance, leftover);
+                    if let Some(first) = b_instructions.first_mut().filter(|inst| {
+                        inst.kind.call_target().is_none()
+                            && !matches!(
+                                inst.kind,
+                                SelectedInstructionKind::NormalizedForeignCall { .. }
+                            )
+                    }) {
+                        merge_provenance(&mut first.provenance, leftover);
+                    } else {
+                        let term_inst = terminator_instruction_mut(&mut b_terminator);
+                        merge_provenance(&mut term_inst.provenance, leftover);
+                    }
                 }
                 let a_block = &mut function.blocks[a_pos];
                 a_block.instructions.extend(e_instructions);
@@ -508,6 +528,7 @@ fn terminator_accepts_merged_edges(terminator: &SelectedTerminator) -> bool {
         terminator,
         SelectedTerminator::Jump { .. }
             | SelectedTerminator::Return { .. }
+            | SelectedTerminator::TailCall { .. }
             | SelectedTerminator::ConditionalBranch { .. }
             | SelectedTerminator::ConditionalBranchZero { .. }
             | SelectedTerminator::ConditionalBranchU64LessThan { .. }
@@ -535,6 +556,12 @@ fn can_fold_target(
         SelectedTerminator::OperationTrap { .. }
             | SelectedTerminator::OperationInvokeNoNormal { .. }
     ) {
+        return false;
+    }
+    if matches!(b.terminator, SelectedTerminator::TailCall { .. })
+        && (!jump_to_b.provenance.operations.is_empty()
+            || via_edge.is_some_and(|(_, e_jump, _)| !e_jump.provenance.operations.is_empty()))
+    {
         return false;
     }
 

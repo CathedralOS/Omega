@@ -28,6 +28,11 @@ pub enum FunctionFragmentControlProvenance {
         target: selected_instructions::SelectedCallTarget,
         owner: target_vocabulary::CallSiteOwner,
     },
+    TailCall {
+        target: selected_instructions::SelectedCallTarget,
+        owner: target_vocabulary::CallSiteOwner,
+        psi_return_edge: EdgeId,
+    },
     NormalizedForeignCall {
         invocation_site: semantic_vocabulary::InvocationSite,
         boundary: BoundaryMachineId,

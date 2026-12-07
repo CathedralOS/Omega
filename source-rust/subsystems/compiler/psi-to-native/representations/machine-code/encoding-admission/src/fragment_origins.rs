@@ -133,6 +133,25 @@ fn control_provenance(
         {
             return Err(ResolvedFragmentEmissionError::ArtifactMismatch);
         }
+        if matches!(instruction.kind, SelectedInstructionKind::TailCall { .. }) {
+            let SelectedTerminator::TailCall {
+                instruction: terminal,
+                psi_return_edge,
+            } = &block.terminator
+            else {
+                return Err(ResolvedFragmentEmissionError::ArtifactMismatch);
+            };
+            if terminal.id != instruction.id
+                || !matches!(row.owner, target_vocabulary::CallSiteOwner::Operation(_))
+            {
+                return Err(ResolvedFragmentEmissionError::ArtifactMismatch);
+            }
+            return Ok(FunctionFragmentControlProvenance::TailCall {
+                target,
+                owner: row.owner,
+                psi_return_edge: *psi_return_edge,
+            });
+        }
         if matches!(
             instruction.kind,
             SelectedInstructionKind::InvokeNoNormal { .. }
@@ -312,6 +331,27 @@ fn check_control_provenance(
                 && selected_instructions::SelectedCallTarget::from_native(row.call.target)
                     == target,
         )?;
+        if matches!(instruction.kind, SelectedInstructionKind::TailCall { .. }) {
+            let SelectedTerminator::TailCall {
+                instruction: terminal,
+                psi_return_edge,
+            } = &block.terminator
+            else {
+                return Err(ResolvedFragmentEmissionError::ArtifactMismatch);
+            };
+            require(
+                terminal.id == instruction.id
+                    && matches!(row.owner, target_vocabulary::CallSiteOwner::Operation(_)),
+            )?;
+            return require(matches!(
+                actual,
+                Control::TailCall {
+                    target: actual_target,
+                    owner,
+                    psi_return_edge: actual_edge,
+                } if *actual_target == target && *owner == row.owner && actual_edge == psi_return_edge
+            ));
+        }
         if matches!(
             instruction.kind,
             SelectedInstructionKind::InvokeNoNormal { .. }
@@ -375,6 +415,10 @@ fn check_control_provenance(
             ..
         }
         | SelectedTerminator::OperationInvokeNoNormal {
+            instruction: terminal,
+            ..
+        }
+        | SelectedTerminator::TailCall {
             instruction: terminal,
             ..
         } => {
