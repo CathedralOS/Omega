@@ -459,6 +459,7 @@ pub(super) fn check_multiple_witness(
     context: &PropositionContext,
     semantic_axioms: &[Proposition],
     witness: &IntegerAffineWitness,
+    root_bound: Option<&Proposition>,
 ) -> Result<Option<CheckedIntegerAffineForm>, IntegerAffineWitnessError> {
     if witness.root != witness.target {
         return Ok(None);
@@ -608,9 +609,29 @@ pub(super) fn check_multiple_witness(
         return Ok(None);
     }
 
+    let mut math_definitions: Vec<(&Proposition, &IntegerMathTerm, &IntegerMathTerm)> = Vec::new();
+    if let Some(root_bound) = root_bound {
+        let conjuncts: &[Proposition] = match root_bound {
+            Proposition::Truth => &[],
+            Proposition::Conjunction(parts) => parts.as_slice(),
+            single => std::slice::from_ref(single),
+        };
+        for proposition in conjuncts {
+            if let Proposition::IntegerMathEqual(left, right) = proposition {
+                context
+                    .validate(proposition)
+                    .map_err(IntegerAffineWitnessError::MalformedProposition)?;
+                math_definitions.push((proposition, left, right));
+            }
+        }
+    }
+
     struct Walk<'a> {
         definitions: &'a [(usize, &'a ScalarTerm, &'a ScalarTerm)],
         used: &'a mut [bool],
+        math_definitions: &'a [(&'a Proposition, &'a IntegerMathTerm, &'a IntegerMathTerm)],
+        used_math: &'a mut [bool],
+        active_math: &'a mut [bool],
         required_bounds: Vec<Proposition>,
         nodes: usize,
     }
@@ -618,6 +639,102 @@ pub(super) fn check_multiple_witness(
     impl Walk<'_> {
         fn fixed_non_address(carrier: IntegerType) -> bool {
             carrier.is_computational()
+        }
+
+        fn expand_var(
+            &mut self,
+            ty: IntegerType,
+            id: semantic_vocabulary::ValueId,
+            upper_axiom: usize,
+            depth: usize,
+        ) -> Option<(IntegerMathTerm, Polynomial)> {
+            let scalar = ScalarTerm::value(id, ScalarType::Integer(ty));
+            if let Some((slot, &(index, _, rhs))) = self
+                .definitions
+                .iter()
+                .enumerate()
+                .find(|(_, (index, left, _))| *index < upper_axiom && *left == &scalar)
+            {
+                self.used[slot] = true;
+                return self.expand(rhs, true, index, depth + 1);
+            }
+            let math_value = IntegerMathTerm::MathValue {
+                source_type: ty,
+                value: id,
+            };
+            for (slot, &(_, left, right)) in self.math_definitions.iter().enumerate() {
+                if self.active_math[slot] {
+                    continue;
+                }
+                let other = if left == &math_value && right != &math_value {
+                    right
+                } else if right == &math_value && left != &math_value {
+                    left
+                } else {
+                    continue;
+                };
+                self.active_math[slot] = true;
+                self.used_math[slot] = true;
+                let expanded = self.expand_math(other, upper_axiom, depth + 1);
+                self.active_math[slot] = false;
+                return expanded;
+            }
+            let key = (ty, id);
+            Some((math_value, vec![(vec![key], BigInt::from_u64(1))]))
+        }
+
+        fn expand_math(
+            &mut self,
+            term: &IntegerMathTerm,
+            upper_axiom: usize,
+            depth: usize,
+        ) -> Option<(IntegerMathTerm, Polynomial)> {
+            self.nodes = self.nodes.checked_add(1)?;
+            if self.nodes > MAXIMUM_MULTIPLE_NODES || depth > MAXIMUM_MULTIPLE_DEPTH {
+                return None;
+            }
+            match term {
+                IntegerMathTerm::MathValue { source_type, value }
+                    if Self::fixed_non_address(*source_type) =>
+                {
+                    self.expand_var(*source_type, *value, upper_axiom, depth)
+                }
+                IntegerMathTerm::IntegerLiteral(literal) => {
+                    let constant = big_integer_literal(*literal);
+                    let poly = if constant.is_zero() {
+                        Vec::new()
+                    } else {
+                        vec![(Vec::new(), constant)]
+                    };
+                    Some((term.clone(), poly))
+                }
+                IntegerMathTerm::Embed(scalar) => {
+                    self.expand(scalar, false, upper_axiom, depth + 1)
+                }
+                IntegerMathTerm::Add(left, right)
+                | IntegerMathTerm::Subtract(left, right)
+                | IntegerMathTerm::Multiply(left, right) => {
+                    let (left_math, left_poly) = self.expand_math(left, upper_axiom, depth + 1)?;
+                    let (right_math, right_poly) =
+                        self.expand_math(right, upper_axiom, depth + 1)?;
+                    match term {
+                        IntegerMathTerm::Add(..) => Some((
+                            IntegerMathTerm::Add(Box::new(left_math), Box::new(right_math)),
+                            combine_polynomials(left_poly, right_poly, false)?,
+                        )),
+                        IntegerMathTerm::Subtract(..) => Some((
+                            IntegerMathTerm::Subtract(Box::new(left_math), Box::new(right_math)),
+                            combine_polynomials(left_poly, right_poly, true)?,
+                        )),
+                        IntegerMathTerm::Multiply(..) => Some((
+                            IntegerMathTerm::Multiply(Box::new(left_math), Box::new(right_math)),
+                            multiply_polynomials(&left_poly, &right_poly)?,
+                        )),
+                        _ => unreachable!(),
+                    }
+                }
+                _ => None,
+            }
         }
 
         fn expand(
@@ -635,25 +752,7 @@ pub(super) fn check_multiple_witness(
                 ScalarTerm::Value {
                     id,
                     scalar_type: ScalarType::Integer(ty),
-                } if Self::fixed_non_address(*ty) => {
-                    if let Some((slot, &(index, _, rhs))) = self
-                        .definitions
-                        .iter()
-                        .enumerate()
-                        .find(|(_, (index, left, _))| *index < upper_axiom && *left == term)
-                    {
-                        self.used[slot] = true;
-                        return self.expand(rhs, true, index, depth + 1);
-                    }
-                    let key = (*ty, *id);
-                    Some((
-                        IntegerMathTerm::MathValue {
-                            source_type: *ty,
-                            value: *id,
-                        },
-                        vec![(vec![key], BigInt::from_u64(1))],
-                    ))
-                }
+                } if Self::fixed_non_address(*ty) => self.expand_var(*ty, *id, upper_axiom, depth),
                 ScalarTerm::Integer {
                     scalar_type: ty,
                     value,
@@ -746,20 +845,36 @@ pub(super) fn check_multiple_witness(
         }
     }
 
+    let mut used_math = vec![false; math_definitions.len()];
+    let mut active_math = vec![false; math_definitions.len()];
     let mut walk = Walk {
         definitions: &definitions,
         used: &mut used,
+        math_definitions: &math_definitions,
+        used_math: &mut used_math,
+        active_math: &mut active_math,
         required_bounds: Vec::new(),
         nodes: 0,
     };
     let Some((_, poly)) = walk.expand(dividend, false, upper_axiom, 0) else {
         return Ok(None);
     };
-    let mut required_bounds = walk.required_bounds;
+    let mut required_bounds: Vec<Proposition> = math_definitions
+        .iter()
+        .map(|(prop, _, _)| (*prop).clone())
+        .collect();
+    for bound in walk.required_bounds {
+        if !required_bounds.contains(&bound) {
+            required_bounds.push(bound);
+        }
+    }
     if let Some(slot) = used.iter().position(|used| !*used) {
         return Err(IntegerAffineWitnessError::DefinitionShapeMismatch(
             witness.definition_axioms[slot],
         ));
+    }
+    if used_math.iter().any(|used| !*used) {
+        return Ok(None);
     }
     for (mut factors, coefficient) in poly {
         if coefficient

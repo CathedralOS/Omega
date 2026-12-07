@@ -719,6 +719,15 @@ fn an_exact_polynomial_multiple_has_zero_remainder_and_refuses_odd_twins() {
                 "../../../../../../../../../../samples/spec/language/integer_multiple_remainder/invalid_other_machine/main.omg"
             ),
         ),
+        (
+            "call_result",
+            include_str!(
+                "../../../../../../../../../../samples/spec/language/integer_multiple_remainder/call_result/main.omg"
+            ),
+            include_str!(
+                "../../../../../../../../../../samples/spec/language/integer_multiple_remainder/invalid_call_result/main.omg"
+            ),
+        ),
     ] {
         let accepted = judge_build(&format!(
             "{positive}\nmachine build_entry() crashes? Trap {{ main(); }}\n"
