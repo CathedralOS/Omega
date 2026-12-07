@@ -27,17 +27,15 @@ impl<'program, 'selection> Collector<'program, 'selection> {
             if let Some(work) = self.expressions.pop() {
                 self.lexical_owner = work.lexical_owner;
                 let expression = work.value;
-                let initializer = self.initializer_expressions.contains(&work);
-                if self.visited_expressions.contains(&work)
-                    && (!initializer || self.visited_initializer_expressions.contains(&work))
-                {
+                let initializer = !self.initializer_expressions.is_empty()
+                    && self.initializer_expressions.contains(&work);
+                let newly_visited = self.visited_expressions.insert(work);
+                let newly_visited_initializer =
+                    initializer && self.visited_initializer_expressions.insert(work);
+                if !newly_visited && !newly_visited_initializer {
                     continue;
                 }
-                self.visited_expressions.insert(work);
-                if initializer {
-                    self.visited_initializer_expressions.insert(work);
-                }
-                self.expression(expression)?;
+                self.expression(expression, initializer)?;
             } else if let Some(machine) = self.machines.pop() {
                 if !self.visited_machines.insert(machine) {
                     continue;
@@ -290,30 +288,36 @@ impl<'program, 'selection> Collector<'program, 'selection> {
         Ok(())
     }
 
-    pub(super) fn expression(&mut self, expression: ExpressionHandle) -> Result<(), String> {
-        let initializer = self
-            .initializer_expressions
-            .contains(&self.expression_work(expression));
+    pub(super) fn expression(
+        &mut self,
+        expression: ExpressionHandle,
+        initializer: bool,
+    ) -> Result<(), String> {
         let child_frontier = self.expressions.len();
-        self.expression_dependencies(expression)?;
-        if initializer {
+        self.expression_dependencies(expression, initializer)?;
+        if initializer && self.expressions.len() > child_frontier {
             let table = body_expressions(self.program);
-            let mut children = Vec::new();
-            table.visit_children(table.expression(expression), |child| children.push(child));
-            for child in children {
-                if self.expressions[child_frontier..]
-                    .iter()
-                    .any(|work| *work == self.expression_work(child))
-                {
-                    self.initializer_expressions
-                        .insert(self.expression_work(child));
+            let lexical_owner = self.lexical_owner;
+            let added = &self.expressions[child_frontier..];
+            let initializer_expressions = &mut self.initializer_expressions;
+            table.visit_children(table.expression(expression), |child| {
+                let work = super::DependencyWork {
+                    value: child,
+                    lexical_owner,
+                };
+                if added.contains(&work) {
+                    initializer_expressions.insert(work);
                 }
-            }
+            });
         }
         Ok(())
     }
 
-    fn expression_dependencies(&mut self, expression: ExpressionHandle) -> Result<(), String> {
+    fn expression_dependencies(
+        &mut self,
+        expression: ExpressionHandle,
+        initializer: bool,
+    ) -> Result<(), String> {
         let program = self.program;
         let table = &program.tables.bodies.expressions;
         if !table.expression_is_valid(expression) {
@@ -322,24 +326,19 @@ impl<'program, 'selection> Collector<'program, 'selection> {
         let authored = table.materialization_source(expression);
         if authored.is_valid() {
             self.queue_expression(authored);
-            if self
-                .initializer_expressions
-                .contains(&self.expression_work(expression))
-            {
+            if initializer {
                 self.initializer_expressions
                     .insert(self.expression_work(authored));
             }
         }
-        if matches!(
-            table.expression(expression),
-            ExpressionNode::Binary(_) | ExpressionNode::Unary(_)
-        ) {
+        if initializer
+            && matches!(
+                table.expression(expression),
+                ExpressionNode::Binary(_) | ExpressionNode::Unary(_)
+            )
+        {
             let reference = table.source_span(expression);
-            if self
-                .initializer_expressions
-                .contains(&self.expression_work(expression))
-                && !self.dependencies.initializer_operators.contains(&reference)
-            {
+            if !self.dependencies.initializer_operators.contains(&reference) {
                 self.dependencies.initializer_operators.push(reference);
             }
         }
