@@ -112,6 +112,8 @@ machine OmegaParser::reset_syntax(@mutable self) {
     self.data_case_count = 0;
     self.type_reference_count = 0;
     self.type_domain_count = 0;
+    self.deferred_expr_mark.active = 0;
+    self.deferred_impl_mark.active = 0;
 }
 
 machine OmegaParser::reset_stream_totals(@mutable self) {
@@ -1898,6 +1900,17 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.parsing_const = 0;
         self.parsing_math_let = 0;
         self.consts[self.const_count].value_expression = self.assignment_value_expression;
+        transition self.deferred_expr_mark.active {
+            1 -> discard_const_expression()
+            _ -> finish_const_item()
+        }
+    }
+    machine discard_const_expression() {
+        self.consts[self.const_count].value_expression = -1;
+        self.restore_deferred_expression_mark();
+        transition true { true -> finish_const_item() }
+    }
+    machine finish_const_item() {
         self.consts[self.const_count].end = self.scan.token_end;
         self.roots[self.root_count].kind = OmegaRootKind::Const;
         self.roots[self.root_count].item_index = self.const_count;
@@ -2942,6 +2955,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.expression_frame_operator_count = 0;
         self.expression_group_count = 0;
         self.expression_prefix_count = 0;
+        self.save_deferred_expression_mark();
         transition true { true -> first_machine_fact() }
     }
 
@@ -3732,11 +3746,27 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.expression_frame_operator_count = 0;
         self.expression_group_count = 0;
         self.expression_prefix_count = 0;
+        self.save_deferred_expression_mark();
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(19) }
     }
 
     machine publish_termination_subject() {
+        transition self.deferred_expr_mark.active {
+            1 -> discard_termination_subject()
+            _ -> retain_termination_subject()
+        }
+    }
+
+    machine discard_termination_subject() {
+        self.restore_deferred_expression_mark();
+        self.machine_clauses[self.machine_clause_count].subject_expression = -1;
+        self.machine_clause_first_member = self.member_count;
+        self.machine_clause_subject_member_count = 0;
+        transition true { true -> termination_subject_tail_token() }
+    }
+
+    machine retain_termination_subject() {
         self.machine_clauses[self.machine_clause_count].subject_expression =
             self.expression_result;
         self.machine_clause_first_member = self.member_count;
@@ -4226,8 +4256,18 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition (self.defer_free_bodies == 1) && (self.in_implementation == 0) &&
             (self.in_trait == 0) && (self.state_is_explicit == 0) && (self.machine_is_boundary == 0) {
             true -> defer_body()
+            _ -> enter_full_state_body()
+        }
+    }
+    machine enter_full_state_body() {
+        transition (self.defer_free_bodies == 1) && (self.in_implementation == 1) && (self.state_is_explicit == 0) {
+            true -> enter_deferred_impl_body()
             _ -> resume_state_body()
         }
+    }
+    machine enter_deferred_impl_body() {
+        self.save_deferred_impl_mark();
+        transition true { true -> resume_state_body() }
     }
     machine defer_body() {
         self.deferred_body.start = self.scan.token_start;
@@ -11570,6 +11610,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine retain_implementation_member() {
+        self.reclaim_deferred_impl_member();
         // Every inline member consumes at least one of the 4096 state rows.
         self.implementation_bindings[self.implementation_binding_count].slot = self.machine_items[self.machine_count].first_path_member;
         self.implementation_bindings[self.implementation_binding_count].realization = OmegaMemberRealization::Inline(self.owned_machine_count);
@@ -12906,6 +12947,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.expression_frame_operator_count = 0;
         self.expression_group_count = 0;
         self.expression_prefix_count = 0;
+        self.save_deferred_expression_mark();
         self.cursor = self.scan.next_cursor;
         transition self.requirement_owner { OmegaRequirementOwner::Machine -> scan_semantic(251) _ -> scan_semantic(19) }
     }
@@ -13017,15 +13059,56 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_requirement_bounded() {
-        self.requirements[self.requirement_count].label = self.requirement_label;
-        self.requirements[self.requirement_count].direction = self.predicate_direction;
-        self.requirements[self.requirement_count].expression =
+        let slot: i32 = self.requirement_count;
+        self.requirements[slot].label = self.requirement_label;
+        self.requirements[slot].direction = self.predicate_direction;
+        self.requirements[slot].expression =
             self.expression_result;
-        self.requirements[self.requirement_count].start =
+        self.requirements[slot].start =
             self.requirement_start;
-        self.requirements[self.requirement_count].end =
+        self.requirements[slot].end =
             self.expression_end;
-        self.requirement_count = self.requirement_count + 1;
+        self.requirement_count = slot + 1;
+        transition self.deferred_expr_mark.active {
+            1 -> maybe_reclaim_requirement(slot)
+            _ -> after_retain_requirement()
+        }
+    }
+
+    machine maybe_reclaim_requirement(slot: i32) {
+        transition self.requirement_owner {
+            OmegaRequirementOwner::Data -> maybe_keep_empty_record(slot, self.expressions[self.expression_result])
+            _ -> reclaim_requirement_expression(slot)
+        }
+    }
+
+    // Preserve `data Never requires false {}` for empty_record during Build checks.
+    machine maybe_keep_empty_record(slot: i32, node: OmegaExpressionSyntax) {
+        transition node.kind {
+            OmegaExpressionKind::Boolean -> check_empty_record_false(slot, node.payload0)
+            _ -> reclaim_requirement_expression(slot)
+        }
+    }
+
+    machine check_empty_record_false(slot: i32, value: i32) {
+        transition value {
+            0 -> keep_empty_record()
+            _ -> reclaim_requirement_expression(slot)
+        }
+    }
+
+    machine keep_empty_record() {
+        self.deferred_expr_mark.active = 0;
+        transition true { true -> after_retain_requirement() }
+    }
+
+    machine reclaim_requirement_expression(slot: i32) {
+        self.requirements[slot].expression = -1;
+        self.restore_deferred_expression_mark();
+        transition true { true -> after_retain_requirement() }
+    }
+
+    machine after_retain_requirement() {
         transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> requirement_end_punctuation()
             _ -> requirement_header_token()
@@ -13033,6 +13116,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine requirement_header_token() {
+        self.deferred_expr_mark.active = 0;
         transition self.requirement_owner {
             OmegaRequirementOwner::Data -> data_body_token()
             OmegaRequirementOwner::Machine -> current_machine_header_token()
@@ -13078,6 +13162,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.expression_frame_operator_count = 0;
         self.expression_group_count = 0;
         self.expression_prefix_count = 0;
+        self.save_deferred_expression_mark();
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(106) }
     }
@@ -15789,8 +15874,13 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.consts[self.const_count].type_reference = self.type_root;
         transition (self.parsing_math_let == 1) && (self.consts[self.const_count].is_boundary == 1) {
             true -> retain_boundary_math_let(next_cursor)
-            _ -> begin_local_data_initial_value(next_cursor)
+            _ -> begin_const_initial_value(next_cursor)
         }
+    }
+
+    machine begin_const_initial_value(next_cursor: i32) {
+        self.save_deferred_expression_mark();
+        transition true { true -> begin_local_data_initial_value(next_cursor) }
     }
 
     machine retain_domain_carrier(next_cursor: i32) {
@@ -16340,6 +16430,148 @@ machine omega_bindable_operator(token: OmegaPunctuationKind) -> i32 {
         OmegaPunctuationKind::Greater -> return 1
         OmegaPunctuationKind::GreaterEqual -> return 1
         _ -> return 0
+    }
+}
+
+machine OmegaParser::capture_deferred_expression_mark(@mutable self) -> OmegaDeferredExpressionMark {
+    let mark: OmegaDeferredExpressionMark = self.deferred_expr_mark;
+    mark.active = 1;
+    mark.member_count = self.member_count;
+    mark.type_reference_count = self.type_reference_count;
+    mark.type_domain_count = self.type_domain_count;
+    mark.static_machine_argument_count = self.static_machine_argument_count;
+    mark.expression_count = self.expression_count;
+    mark.binary_expression_count = self.binary_expression_count;
+    mark.unary_expression_count = self.unary_expression_count;
+    mark.call_expression_count = self.call_expression_count;
+    mark.call_argument_count = self.call_argument_count;
+    mark.indexed_expression_count = self.indexed_expression_count;
+    mark.range_expression_count = self.range_expression_count;
+    mark.cast_expression_count = self.cast_expression_count;
+    mark.struct_literal_count = self.struct_literal_count;
+    mark.struct_literal_field_count = self.struct_literal_field_count;
+    mark.match_arm_count = self.match_arm_count;
+    return mark;
+}
+
+machine OmegaParser::apply_deferred_expression_mark(@mutable self, mark: OmegaDeferredExpressionMark) {
+    self.member_count = mark.member_count;
+    self.type_reference_count = mark.type_reference_count;
+    self.type_domain_count = mark.type_domain_count;
+    self.static_machine_argument_count = mark.static_machine_argument_count;
+    self.expression_count = mark.expression_count;
+    self.binary_expression_count = mark.binary_expression_count;
+    self.unary_expression_count = mark.unary_expression_count;
+    self.call_expression_count = mark.call_expression_count;
+    self.call_argument_count = mark.call_argument_count;
+    self.indexed_expression_count = mark.indexed_expression_count;
+    self.range_expression_count = mark.range_expression_count;
+    self.cast_expression_count = mark.cast_expression_count;
+    self.struct_literal_count = mark.struct_literal_count;
+    self.struct_literal_field_count = mark.struct_literal_field_count;
+    self.match_arm_count = mark.match_arm_count;
+}
+
+machine OmegaParser::save_deferred_expression_mark(@mutable self) {
+    transition (self.defer_free_bodies == 1) && (self.in_trait == 0) && (self.deferred_impl_mark.active == 0) {
+        true -> save()
+        _ -> return
+    }
+    machine save() {
+        self.deferred_expr_mark = self.capture_deferred_expression_mark();
+    }
+}
+
+machine OmegaParser::restore_deferred_expression_mark(@mutable self) {
+    transition self.deferred_expr_mark.active {
+        1 -> restore()
+        _ -> return
+    }
+    machine restore() {
+        self.apply_deferred_expression_mark(self.deferred_expr_mark);
+        self.deferred_expr_mark.active = 0;
+    }
+}
+
+machine OmegaParser::save_deferred_impl_mark(@mutable self) {
+    self.deferred_impl_mark.active = 1;
+    self.deferred_impl_mark.expression_mark = self.capture_deferred_expression_mark();
+    self.deferred_impl_mark.statement_count = self.statement_count;
+    self.deferred_impl_mark.call_statement_count = self.call_statement_count;
+    self.deferred_impl_mark.assignment_statement_count = self.assignment_statement_count;
+    self.deferred_impl_mark.local_data_statement_count = self.local_data_statement_count;
+    self.deferred_impl_mark.transition_statement_count = self.transition_statement_count;
+    self.deferred_impl_mark.transition_pattern_field_count = self.transition_pattern_field_count;
+    self.deferred_impl_mark.machine_parameter_count = self.machine_parameter_count;
+    self.deferred_impl_mark.machine_clause_count = self.machine_clause_count;
+    self.deferred_impl_mark.reach_operand_count = self.reach_operand_count;
+    self.deferred_impl_mark.requirement_count = self.requirement_count;
+}
+
+// Non-forwarding inline implementation bodies are not inspected during Build
+// evaluation. Preserve single-call forwarding bodies and any nested generic
+// binder marker, then reclaim body arenas so large multi-package Builds fit.
+machine OmegaParser::reclaim_deferred_impl_member(@mutable self) {
+    transition self.deferred_impl_mark.active {
+        1 -> check()
+        _ -> return
+    }
+    machine check() {
+        self.deferred_impl_mark.active = 0;
+        let row: OmegaMachineSyntax = self.machine_items[self.machine_count];
+        let root: i32 = row.first_state;
+        let entry: OmegaMachineStateSyntax = self.machine_states[root];
+        transition (row.state_count == 1) && (entry.statement_count == 1) {
+            true -> single_statement(root, self.statements[entry.first_statement].kind)
+            _ -> preserve_binder(root, root + 1)
+        }
+    }
+    machine single_statement(root: i32, kind: OmegaStatementKind) {
+        transition kind {
+            OmegaStatementKind::Call -> return
+            OmegaStatementKind::Expression -> single_expression(root)
+            _ -> preserve_binder(root, root + 1)
+        }
+    }
+    machine single_expression(root: i32) {
+        transition self.expression_count == self.deferred_impl_mark.expression_mark.expression_count + 1 {
+            true -> return
+            _ -> preserve_binder(root, root + 1)
+        }
+    }
+    machine preserve_binder(root: i32, cursor: i32) {
+        transition cursor < self.machine_state_count {
+            true -> check_nested_binder(root, cursor, self.machine_states[cursor])
+            _ -> reclaim(root)
+        }
+    }
+    machine check_nested_binder(root: i32, cursor: i32, state_row: OmegaMachineStateSyntax) {
+        transition (self.machine_states[root].static_parameter_count == 0) && (state_row.static_parameter_count > 0) {
+            true -> hoist_binder(root, state_row.first_static_parameter)
+            _ -> preserve_binder(root, cursor + 1)
+        }
+    }
+    machine hoist_binder(root: i32, first_param: i32) {
+        self.machine_states[root].first_static_parameter = first_param;
+        self.machine_states[root].static_parameter_count = 1;
+        transition true { true -> reclaim(root) }
+    }
+    machine reclaim(root: i32) {
+        self.machine_state_count = root + 1;
+        self.machine_items[self.machine_count].state_count = 1;
+        self.machine_states[root].subtree_end = root + 1;
+        self.machine_states[root].statement_count = 0;
+        self.apply_deferred_expression_mark(self.deferred_impl_mark.expression_mark);
+        self.statement_count = self.deferred_impl_mark.statement_count;
+        self.call_statement_count = self.deferred_impl_mark.call_statement_count;
+        self.assignment_statement_count = self.deferred_impl_mark.assignment_statement_count;
+        self.local_data_statement_count = self.deferred_impl_mark.local_data_statement_count;
+        self.transition_statement_count = self.deferred_impl_mark.transition_statement_count;
+        self.transition_pattern_field_count = self.deferred_impl_mark.transition_pattern_field_count;
+        self.machine_parameter_count = self.deferred_impl_mark.machine_parameter_count;
+        self.machine_clause_count = self.deferred_impl_mark.machine_clause_count;
+        self.reach_operand_count = self.deferred_impl_mark.reach_operand_count;
+        self.requirement_count = self.deferred_impl_mark.requirement_count;
     }
 }
 
