@@ -319,47 +319,66 @@ fn join_import_coverage_rows<'input>(
         return Ok(demanded);
     }
 
+    let mut by_expected_requirement: BTreeMap<&'input str, Vec<(usize, Option<u64>)>> =
+        BTreeMap::new();
+    for (index, rows) in demanded.iter().enumerate() {
+        if let Some((expected_requirement, expected_plan_fingerprint)) =
+            selected_plans.selected_requirement_target(rows.requirement)
+        {
+            by_expected_requirement
+                .entry(expected_requirement)
+                .or_default()
+                .push((index, expected_plan_fingerprint));
+        }
+    }
+
+    let mut selected_external_fingerprints = vec![0u64; demanded.len()];
     let mut has_external_demand = false;
-    for provider_plan in selected_plans.plans() {
+    for (provider_plan, plan_fingerprint) in selected_plans.plans_with_report_fingerprints() {
         for row in &provider_plan.rows {
-            for rows in &mut demanded {
-                let requirement = rows.requirement;
-                if selected_plans.selected_row_matches_requirement(
-                    requirement,
-                    provider_plan.identities.text(row.requirement_identity),
-                    provider_plan.report_fingerprint(),
+            let Some(matches) = by_expected_requirement
+                .get(provider_plan.identities.text(row.requirement_identity))
+            else {
+                continue;
+            };
+            for &(index, expected_plan_fingerprint) in matches {
+                if expected_plan_fingerprint.is_some_and(|expected| expected != plan_fingerprint) {
+                    continue;
+                }
+                let rows = &mut demanded[index];
+                rows.selected_count += 1;
+                if matches!(
+                    row.binding,
+                    ProviderBinding::Import { .. }
+                        | ProviderBinding::Syscall { .. }
+                        | ProviderBinding::VtableField { .. }
+                        | ProviderBinding::TableFunction { .. }
+                        | ProviderBinding::VtableSlot { .. }
                 ) {
-                    rows.selected_count += 1;
-                    if matches!(
-                        row.binding,
-                        ProviderBinding::Import { .. }
-                            | ProviderBinding::Syscall { .. }
-                            | ProviderBinding::VtableField { .. }
-                            | ProviderBinding::TableFunction { .. }
-                            | ProviderBinding::VtableSlot { .. }
-                    ) {
-                        rows.selected_external = Some((provider_plan, row));
-                        has_external_demand = true;
-                    }
+                    rows.selected_external = Some((provider_plan, row));
+                    selected_external_fingerprints[index] = plan_fingerprint;
+                    has_external_demand = true;
                 }
             }
         }
     }
     if has_external_demand {
         for external in external_binding_rows {
-            for rows in &mut demanded {
-                let requirement = rows.requirement;
-                let Some((provider_plan, _)) = rows.selected_external else {
+            let Some(matches) = by_expected_requirement.get(external.requirement_identity.as_str())
+            else {
+                continue;
+            };
+            for &(index, expected_plan_fingerprint) in matches {
+                if demanded[index].selected_external.is_none() {
                     continue;
-                };
-                if selected_plans.selected_row_matches_requirement(
-                    requirement,
-                    &external.requirement_identity,
-                    provider_plan.report_fingerprint(),
-                ) {
-                    rows.external = Some(external);
-                    rows.external_count += 1;
                 }
+                let plan_fingerprint = selected_external_fingerprints[index];
+                if expected_plan_fingerprint.is_some_and(|expected| expected != plan_fingerprint) {
+                    continue;
+                }
+                let rows = &mut demanded[index];
+                rows.external = Some(external);
+                rows.external_count += 1;
             }
         }
     }

@@ -134,6 +134,7 @@ fn settle_boundary<'request>(
                 target_vocabulary::BoundarySettlementRealization::NormalizedForeignCall(
                     rejoin_system_call(
                         selected_plan,
+                        evidence.provider_plan_report_identity(),
                         request.external_binding_rows,
                         requirement,
                         request.target(),
@@ -453,6 +454,7 @@ fn rejoin_normalized_foreign_call(
 
 fn rejoin_system_call(
     selected_plan: &ProviderPlan,
+    provider_plan_report_identity: u64,
     external_rows: &[ExternalBindingRow],
     requirement: &str,
     target: NativeTarget,
@@ -545,7 +547,7 @@ fn rejoin_system_call(
             number,
             requirement_identity: requirement.to_owned(),
             execution: target_vocabulary::NormalizedForeignExecution::ProviderPlan {
-                report: selected_plan.report_fingerprint(),
+                report: provider_plan_report_identity,
                 commitment: *selected_plan.identity_digest().as_bytes(),
             },
         }),
