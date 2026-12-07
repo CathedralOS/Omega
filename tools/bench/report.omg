@@ -587,6 +587,12 @@ machine find_stage_us(profile: @|tsv|::TimingsProfile, hint: u64, scope: @[u8], 
     }
 }
 
+// A missing baseline has no ratio. Divide the larger measurement so the
+// comparison stays exact even when five times the baseline would overflow.
+public machine exceeds_fivefold(later: u64, earlier: u64) -> bool terminates? {
+    earlier > 0 && later > 0 && (later - 1) / 5 >= earlier
+}
+
 // Render the scaling-ratio summary table for a completed `1x / 4x / 16x` family,
 // flagging any stage with `t(4x)/t(1x) > 5.0x` or `t(16x)/t(4x) > 5.0x`.
 public machine render_scaling_summary(
@@ -656,8 +662,8 @@ public machine render_scaling_summary(
         |text|::buf_push_bytes(buf, " | ");
         // Flag > 5.0x superlinear jumps when baseline duration is >= 0.5 ms (500 us)
         // to avoid sub-millisecond timer quantization false positives.
-        let bad_1: bool = t1 >= 500 && r4_1 > 50;
-        let bad_2: bool = t4 >= 500 && r16_4 > 50;
+        let bad_1: bool = t1 >= 500 && exceeds_fivefold(t4, t1);
+        let bad_2: bool = t4 >= 500 && exceeds_fivefold(t16, t4);
         match bad_1 || bad_2 {
             true -> |text|::buf_push_bytes(buf, "SUPERLINEAR (>5.0x)"),
             false -> |text|::buf_push_bytes(buf, "ok")
