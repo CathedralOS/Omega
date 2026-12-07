@@ -10,8 +10,8 @@ use crate::instruction_selection::selection::edge_transfers::invalid;
 use register_model::PreparedRegisterConstraintCatalog;
 use selected_instructions::{
     SelectedBlock, SelectedBlockId, SelectedInstructionId, SelectedInstructionKind,
-    SelectedInstructionProvenance, SelectedSelectionConstraints, SelectedTerminator,
-    VirtualRegister, VirtualRegisterOrigin, terminator_successors_mut,
+    SelectedInstructionProvenance, SelectedSelectionConstraints, SelectedSuccessor,
+    SelectedTerminator, VirtualRegister, VirtualRegisterOrigin, terminator_successors_mut,
 };
 pub(crate) mod structural_case;
 
@@ -43,6 +43,13 @@ pub(crate) fn prepare(
     });
     let contracts = std::sync::Arc::make_mut(&mut function.contracts);
     for source in &mut function.blocks {
+        maybe_invert_zero_branch_for_fallthrough(
+            source,
+            entry_block,
+            &edge_work,
+            &unbridged_fallthroughs,
+            &fallthrough_next,
+        );
         let conditional = matches!(
             source.terminator,
             SelectedTerminator::ConditionalBranch { .. }
@@ -353,4 +360,250 @@ pub(crate) fn prepare(
     }
     function.blocks.extend(bridges);
     Ok(())
+}
+
+fn successor_needs_no_work(successor: &SelectedSuccessor, edge_work: &[super::EdgeWork]) -> bool {
+    let has_work = edge_work.iter().any(|work| {
+        successor.role == SelectedSuccessorRole::Semantic
+            && Some(work.edge) == successor.psi_edge
+            && (!work.preparation.is_empty() || !work.cleanup.is_empty())
+    });
+    let payload_work = successor.structural_case.as_ref().is_some_and(|case| {
+        case.payloads.iter().any(|payload| {
+            payload.transport != selected_instructions::SelectedCasePayloadTransport::Unused
+        })
+    });
+    let has_active_bindings = successor
+        .bindings
+        .iter()
+        .any(|binding| matches!(binding.transport, SelectedValueTransport::Registers { .. }));
+    let has_active_structural = successor.structural_bindings.iter().any(|binding| {
+        binding.transport != selected_instructions::SelectedStructuralTransport::Unused
+    });
+    !has_work && !payload_work && !has_active_bindings && !has_active_structural
+}
+
+fn can_fall_through_directly(
+    source_id: SelectedBlockId,
+    target: SelectedBlockId,
+    entry_block: SelectedBlockId,
+    unbridged_fallthroughs: &[SelectedBlockId],
+    fallthrough_next: &[(SelectedBlockId, SelectedBlockId)],
+) -> bool {
+    if target == entry_block || unbridged_fallthroughs.contains(&target) {
+        return false;
+    }
+    let mut current = target;
+    let mut closes_cycle = current == source_id;
+    while !closes_cycle {
+        let Some((_, next)) = fallthrough_next
+            .iter()
+            .find(|(origin, _)| *origin == current)
+        else {
+            break;
+        };
+        current = *next;
+        closes_cycle = current == source_id;
+    }
+    !closes_cycle
+}
+
+// When a `ConditionalBranch` (`b.ne` / `jne`) or `ConditionalBranchZero`
+// (`b.eq` / `je`) would otherwise have to insert a trampoline bridge on its
+// fallthrough edge, flip it to its exact inverse whenever the taken successor
+// can fall through directly with no edge-transfer work.
+fn maybe_invert_zero_branch_for_fallthrough(
+    source: &mut SelectedBlock,
+    entry_block: SelectedBlockId,
+    edge_work: &[super::EdgeWork],
+    unbridged_fallthroughs: &[SelectedBlockId],
+    fallthrough_next: &[(SelectedBlockId, SelectedBlockId)],
+) {
+    let should_flip = match &source.terminator {
+        SelectedTerminator::ConditionalBranch {
+            instruction,
+            when_nonzero: taken,
+            when_zero: fallthrough,
+        } if instruction.kind == SelectedInstructionKind::ConditionalBranchNonZero => {
+            let fallthrough_ok = successor_needs_no_work(fallthrough, edge_work)
+                && can_fall_through_directly(
+                    source.id,
+                    fallthrough.block,
+                    entry_block,
+                    unbridged_fallthroughs,
+                    fallthrough_next,
+                );
+            !fallthrough_ok
+                && successor_needs_no_work(taken, edge_work)
+                && can_fall_through_directly(
+                    source.id,
+                    taken.block,
+                    entry_block,
+                    unbridged_fallthroughs,
+                    fallthrough_next,
+                )
+        }
+        SelectedTerminator::ConditionalBranchZero {
+            instruction,
+            when_zero: taken,
+            when_nonzero: fallthrough,
+        } if instruction.kind == SelectedInstructionKind::ConditionalBranchZero => {
+            let fallthrough_ok = successor_needs_no_work(fallthrough, edge_work)
+                && can_fall_through_directly(
+                    source.id,
+                    fallthrough.block,
+                    entry_block,
+                    unbridged_fallthroughs,
+                    fallthrough_next,
+                );
+            !fallthrough_ok
+                && successor_needs_no_work(taken, edge_work)
+                && can_fall_through_directly(
+                    source.id,
+                    taken.block,
+                    entry_block,
+                    unbridged_fallthroughs,
+                    fallthrough_next,
+                )
+        }
+        _ => false,
+    };
+    if !should_flip {
+        return;
+    }
+
+    let placeholder = SelectedTerminator::Jump {
+        instruction: selected_instructions::terminator_instruction(&source.terminator).clone(),
+        successor: match &source.terminator {
+            SelectedTerminator::ConditionalBranch { when_zero, .. } => when_zero.clone(),
+            SelectedTerminator::ConditionalBranchZero { when_nonzero, .. } => when_nonzero.clone(),
+            _ => unreachable!(),
+        },
+    };
+    let old = std::mem::replace(&mut source.terminator, placeholder);
+    source.terminator = match old {
+        SelectedTerminator::ConditionalBranch {
+            mut instruction,
+            when_nonzero,
+            when_zero,
+        } => {
+            instruction.kind = SelectedInstructionKind::ConditionalBranchZero;
+            SelectedTerminator::ConditionalBranchZero {
+                instruction,
+                when_zero,
+                when_nonzero,
+            }
+        }
+        SelectedTerminator::ConditionalBranchZero {
+            mut instruction,
+            when_zero,
+            when_nonzero,
+        } => {
+            instruction.kind = SelectedInstructionKind::ConditionalBranchNonZero;
+            SelectedTerminator::ConditionalBranch {
+                instruction,
+                when_nonzero,
+                when_zero,
+            }
+        }
+        _ => unreachable!(),
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::maybe_invert_zero_branch_for_fallthrough;
+    use register_model::RegisterConstraintKey;
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedInstruction,
+        SelectedInstructionId, SelectedInstructionKind, SelectedInstructionProvenance,
+        SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator,
+    };
+    use semantic_vocabulary::BlockId;
+
+    fn branch_instruction(id: u32, kind: SelectedInstructionKind) -> SelectedInstruction {
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: RegisterConstraintKey::instruction(0),
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    }
+
+    fn plain_successor(block: u32) -> SelectedSuccessor {
+        SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: None,
+            block: SelectedBlockId(block),
+            source_target: BlockId::new(u64::from(block) + 1).expect("nonzero block"),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn flips_nonzero_branch_when_fallthrough_is_already_claimed() {
+        let mut block = SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: Vec::new(),
+            terminator: SelectedTerminator::ConditionalBranch {
+                instruction: branch_instruction(
+                    0,
+                    SelectedInstructionKind::ConditionalBranchNonZero,
+                ),
+                when_nonzero: plain_successor(2),
+                when_zero: plain_successor(3),
+            },
+        };
+        let entry = SelectedBlockId(0);
+        let claimed = vec![SelectedBlockId(3)];
+        let next = vec![(SelectedBlockId(0), SelectedBlockId(3))];
+
+        maybe_invert_zero_branch_for_fallthrough(&mut block, entry, &[], &claimed, &next);
+
+        match block.terminator {
+            SelectedTerminator::ConditionalBranchZero {
+                instruction,
+                when_zero,
+                when_nonzero,
+            } => {
+                assert_eq!(
+                    instruction.kind,
+                    SelectedInstructionKind::ConditionalBranchZero
+                );
+                assert_eq!(when_zero.block, SelectedBlockId(3));
+                assert_eq!(when_nonzero.block, SelectedBlockId(2));
+            }
+            other => panic!("expected flipped ConditionalBranchZero, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn keeps_original_direction_when_taken_target_would_close_fallthrough_cycle() {
+        let mut block = SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: Vec::new(),
+            terminator: SelectedTerminator::ConditionalBranchZero {
+                instruction: branch_instruction(0, SelectedInstructionKind::ConditionalBranchZero),
+                when_zero: plain_successor(1),
+                when_nonzero: plain_successor(0),
+            },
+        };
+        let entry = SelectedBlockId(0);
+
+        maybe_invert_zero_branch_for_fallthrough(&mut block, entry, &[], &[], &[]);
+
+        assert!(matches!(
+            block.terminator,
+            SelectedTerminator::ConditionalBranchZero { .. }
+        ));
+    }
 }
