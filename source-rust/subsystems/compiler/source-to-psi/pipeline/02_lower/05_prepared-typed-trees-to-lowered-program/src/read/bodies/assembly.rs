@@ -782,6 +782,26 @@ impl Program<'_> {
         let (operand, access, via_reference) = match self.node(id, raw)? {
             ExpressionNode::Borrow(borrow) => {
                 let operand = self.expression(id, slots, borrow.target, None)?;
+                if let ExpressionKind::Slot(slot) = &operand.kind
+                    && let Some(source_access) = slots[*slot].borrowed
+                {
+                    let permitted = match source_access {
+                        language_core::ReferenceAccess::Mutable => true,
+                        language_core::ReferenceAccess::Shared => {
+                            borrow.access == language_core::ReferenceAccess::Shared
+                        }
+                        language_core::ReferenceAccess::WriteOnly => {
+                            borrow.access == language_core::ReferenceAccess::WriteOnly
+                        }
+                    };
+                    if !permitted {
+                        return Err(reject(
+                            id,
+                            operand.source,
+                            format!("descriptor {role} borrow exceeds its source access"),
+                        ));
+                    }
+                }
                 (operand, borrow.access, false)
             }
             _ => {
