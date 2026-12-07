@@ -1,6 +1,0 @@
-use main.omg as app;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "omega_selfhost" };
-    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
-}
