@@ -135,7 +135,7 @@ pub(crate) fn lower_trait_definition(
             .source_trees
             .trait_machine_signatures(base_definition.machines)
             .to_vec();
-        let mut seen_named = std::collections::HashSet::new();
+        let mut seen_named = std::collections::HashSet::<_, arena::BuildIndexHasher>::default();
         for clause in &trait_definition.refinement_clauses {
             let signature = lowerer.with_source_owner(clause.signature.symbol, |lowerer| {
                 lower_state_signature(lowerer, &clause.signature)

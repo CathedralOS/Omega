@@ -151,7 +151,7 @@ pub(crate) fn prepare_in_cohort(
     // A refinement's self membership selects its parent on the declaration's
     // known carrier. A cast may already need that selection while typing its
     // operand. Memberships on expressions must wait for their operand types.
-    let mut subjects = std::collections::HashSet::new();
+    let mut subjects = std::collections::HashSet::<_, arena::BuildIndexHasher>::default();
     if has_memberships {
         for domain in program
             .domain_definitions()

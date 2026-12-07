@@ -14,9 +14,13 @@ pub(crate) fn lower_type_constraint_node_span_from_table(
     constraints: HandleSpan<resolved::types::TypeConstraintNode>,
     exposure: Option<AuthoredDeclarationSelectionExposure>,
 ) -> Result<HandleSpan<typed::types::TypeConstraintNode>, Diagnostic> {
-    let mut span = HandleSpan::empty();
+    if constraints.is_empty() {
+        return Ok(HandleSpan::empty());
+    }
+    let source_constraints = type_references(source_trees).constraints(constraints);
+    let mut lowered = Vec::with_capacity(source_constraints.len());
 
-    for constraint in type_references(source_trees).constraints(constraints) {
+    for constraint in source_constraints {
         let constraint = match constraint {
             resolved::types::TypeConstraintNode::Named(name) => {
                 typed::types::TypeConstraintNode::Named(crate::lowerer::name::lower_name(name))
@@ -42,12 +46,10 @@ pub(crate) fn lower_type_constraint_node_span_from_table(
                 typed::types::TypeConstraintNode::ArithmeticDomain(*domain)
             }
         };
-        typed_trees
-            .type_reference_table
-            .push_constraint(&mut span, constraint);
+        lowered.push(constraint);
     }
 
-    Ok(span)
+    Ok(typed_trees.type_reference_table.insert_constraints(lowered))
 }
 
 pub(super) fn lower_type_constraint_node_span_with_origins(
@@ -57,23 +59,24 @@ pub(super) fn lower_type_constraint_node_span_with_origins(
     constraints: HandleSpan<resolved::types::TypeConstraint>,
     exposure: impl Into<Option<AuthoredDeclarationSelectionExposure>>,
 ) -> Result<HandleSpan<typed::types::TypeConstraintNode>, Diagnostic> {
+    if constraints.is_empty() {
+        return Ok(HandleSpan::empty());
+    }
     let exposure = exposure.into();
-    let mut span = HandleSpan::empty();
+    let source_constraints = type_constraints(source_trees).span_or_empty(constraints);
+    let mut lowered = Vec::with_capacity(source_constraints.len());
 
-    for constraint in type_constraints(source_trees).span_or_empty(constraints) {
-        let constraint = lower_type_constraint_node_with_context(
+    for constraint in source_constraints {
+        lowered.push(lower_type_constraint_node_with_context(
             source_trees,
             origins,
             typed_trees,
             constraint,
             exposure,
-        )?;
-        typed_trees
-            .type_reference_table
-            .push_constraint(&mut span, constraint);
+        )?);
     }
 
-    Ok(span)
+    Ok(typed_trees.type_reference_table.insert_constraints(lowered))
 }
 
 fn lower_domain_constraint_node(

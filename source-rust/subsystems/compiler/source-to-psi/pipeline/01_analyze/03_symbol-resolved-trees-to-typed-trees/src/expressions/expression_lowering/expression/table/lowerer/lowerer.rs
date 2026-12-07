@@ -55,11 +55,7 @@ pub(crate) struct ExpressionTableLowerer<'program, 'target> {
     /// here instead of letting it be checked as the bare Exact
     /// operator.
     admits_policy_operators: bool,
-    lowered_expressions: Vec<(
-        resolved::expression::ExpressionHandle,
-        bool,
-        typed::expression::ExpressionHandle,
-    )>,
+    lowered_expressions: LoweredExpressionIndex,
     match_captures: Vec<(
         arena::Handle<resolved::expression::MatchSubjectCapture>,
         arena::Handle<typed::expression::CompletedValueCapture>,
@@ -68,6 +64,124 @@ pub(crate) struct ExpressionTableLowerer<'program, 'target> {
     /// value's statements are typed by that statement's lowering.
     /// Elsewhere a block is refused.
     pending_blocks: Option<&'target mut Vec<crate::lowerer::PendingBlock>>,
+}
+
+const INLINE_LOWERED_EXPRESSION_LIMIT: usize = 16;
+
+enum LoweredExpressionIndex {
+    Inline {
+        entries: [(
+            resolved::expression::ExpressionHandle,
+            bool,
+            typed::expression::ExpressionHandle,
+        ); INLINE_LOWERED_EXPRESSION_LIMIT],
+        len: usize,
+    },
+    Indexed {
+        by_source: arena::HandleKeyMap<
+            (resolved::expression::ExpressionHandle, bool),
+            typed::expression::ExpressionHandle,
+        >,
+        by_lowered: arena::HandleKeyMap<
+            typed::expression::ExpressionHandle,
+            resolved::expression::ExpressionHandle,
+        >,
+    },
+}
+
+impl LoweredExpressionIndex {
+    fn new() -> Self {
+        Self::Inline {
+            entries: [(
+                resolved::expression::ExpressionHandle::invalid(),
+                false,
+                typed::expression::ExpressionHandle::invalid(),
+            ); INLINE_LOWERED_EXPRESSION_LIMIT],
+            len: 0,
+        }
+    }
+
+    fn get(
+        &self,
+        source: resolved::expression::ExpressionHandle,
+        fact_position: bool,
+    ) -> Option<typed::expression::ExpressionHandle> {
+        match self {
+            Self::Inline { entries, len } => entries[..*len]
+                .iter()
+                .find(|(candidate, candidate_fp, _)| {
+                    *candidate == source && *candidate_fp == fact_position
+                })
+                .map(|(_, _, lowered)| *lowered),
+            Self::Indexed { by_source, .. } => by_source.get(&(source, fact_position)).copied(),
+        }
+    }
+
+    fn contains(
+        &self,
+        source: resolved::expression::ExpressionHandle,
+        fact_position: bool,
+    ) -> bool {
+        self.get(source, fact_position).is_some()
+    }
+
+    fn last_source_for_lowered(
+        &self,
+        lowered: typed::expression::ExpressionHandle,
+    ) -> Option<resolved::expression::ExpressionHandle> {
+        match self {
+            Self::Inline { entries, len } => entries[..*len]
+                .iter()
+                .rev()
+                .find(|(_, _, handle)| *handle == lowered)
+                .map(|(source, _, _)| *source),
+            Self::Indexed { by_lowered, .. } => by_lowered.get(&lowered).copied(),
+        }
+    }
+
+    fn insert(
+        &mut self,
+        source: resolved::expression::ExpressionHandle,
+        fact_position: bool,
+        lowered: typed::expression::ExpressionHandle,
+    ) {
+        match self {
+            Self::Inline { entries, len } => {
+                if *len < INLINE_LOWERED_EXPRESSION_LIMIT {
+                    entries[*len] = (source, fact_position, lowered);
+                    *len += 1;
+                    return;
+                }
+                let mut by_source = arena::HandleKeyMap::with_capacity_and_hasher(
+                    INLINE_LOWERED_EXPRESSION_LIMIT * 2,
+                    arena::BuildIndexHasher,
+                );
+                let mut by_lowered = arena::HandleKeyMap::with_capacity_and_hasher(
+                    INLINE_LOWERED_EXPRESSION_LIMIT * 2,
+                    arena::BuildIndexHasher,
+                );
+                for &(existing_source, existing_fp, existing_lowered) in entries.iter() {
+                    by_source
+                        .entry((existing_source, existing_fp))
+                        .or_insert(existing_lowered);
+                    by_lowered.insert(existing_lowered, existing_source);
+                }
+                by_source.entry((source, fact_position)).or_insert(lowered);
+                by_lowered.insert(lowered, source);
+                *self = Self::Indexed {
+                    by_source,
+                    by_lowered,
+                };
+            }
+            Self::Indexed {
+                by_source,
+                by_lowered,
+            } => {
+                by_source.entry((source, fact_position)).or_insert(lowered);
+                by_lowered.insert(lowered, source);
+            }
+        }
+    }
 }
 
 impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
@@ -103,7 +217,7 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
             fact_position: false,
             proof_context: false,
             admits_policy_operators: false,
-            lowered_expressions: Vec::new(),
+            lowered_expressions: LoweredExpressionIndex::new(),
             match_captures: Vec::new(),
             pending_blocks: None,
         }
@@ -517,12 +631,7 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
         let mut work = vec![(root, saved_fact_position, false)];
         let result = (|| {
             while let Some((expr, fp, expanded)) = work.pop() {
-                if !expr.is_valid()
-                    || self
-                        .lowered_expressions
-                        .iter()
-                        .any(|(source, fact_pos, _)| *source == expr && *fact_pos == fp)
-                {
+                if !expr.is_valid() || self.lowered_expressions.contains(expr, fp) {
                     continue;
                 }
                 if !expanded {
@@ -575,20 +684,12 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
         if !expression.is_valid() {
             return Ok(typed::expression::ExpressionHandle::invalid());
         }
-        if let Some((_, _, lowered)) =
-            self.lowered_expressions
-                .iter()
-                .find(|(source, fact_position, _)| {
-                    *source == expression && *fact_position == self.fact_position
-                })
-        {
-            return Ok(*lowered);
+        if let Some(lowered) = self.lowered_expressions.get(expression, self.fact_position) {
+            return Ok(lowered);
         }
         let source_span = self.source.source_span(expression);
-        let authored_selection_occurrences = self
-            .source
-            .authored_selection_occurrences(expression)
-            .collect::<Vec<_>>();
+        let has_selection_occurrences =
+            self.source.authored_selection_occurrences(expression).len() > 0;
         let lowered = self.lower_node(expression)?;
         // `self` in a domain predicate lowers to the subject the
         // membership supplied. That handle is the subject's own
@@ -601,39 +702,39 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
         {
             return Ok(lowered);
         }
-        if let resolved::expression::ExpressionNode::Call(source_call) =
-            self.source.expression(expression)
+        if has_selection_occurrences
+            && let resolved::expression::ExpressionNode::Call(source_call) =
+                self.source.expression(expression)
         {
             let mut own = None;
-            for &occurrence in &authored_selection_occurrences {
-                let Some(program) = self.program else {
-                    continue;
-                };
-                let selection = program
-                    .authored_declaration_selections()
-                    .get(occurrence)
-                    .ok_or_else(|| {
-                        Diagnostic::error("typing call lost its source selection occurrence")
-                            .with_refusal_kind(
-                                diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid,
-                            )
-                    })?;
-                if selection.kind()
-                    != crate::declaration_selection::AuthoredDeclarationSelectionKind::Call
-                    || selection.source_span() != source_call.target.source_span()
-                {
-                    continue;
+            if let Some(program) = self.program {
+                for occurrence in self.source.authored_selection_occurrences(expression) {
+                    let selection = program
+                        .authored_declaration_selections()
+                        .get(occurrence)
+                        .ok_or_else(|| {
+                            Diagnostic::error("typing call lost its source selection occurrence")
+                                .with_refusal_kind(
+                                    diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid,
+                                )
+                        })?;
+                    if selection.kind()
+                        != crate::declaration_selection::AuthoredDeclarationSelectionKind::Call
+                        || selection.source_span() != source_call.target.source_span()
+                    {
+                        continue;
+                    }
+                    if own.is_some_and(|previous| previous != occurrence) {
+                        return Err(Diagnostic::error(
+                            "typing call has conflicting source-owned Call occurrences",
+                        )
+                        .with_refusal_kind(
+                            diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid,
+                        )
+                        .with_source_span(source_call.target.source_span()));
+                    }
+                    own = Some(occurrence);
                 }
-                if own.is_some_and(|previous| previous != occurrence) {
-                    return Err(Diagnostic::error(
-                        "typing call has conflicting source-owned Call occurrences",
-                    )
-                    .with_refusal_kind(
-                        diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid,
-                    )
-                    .with_source_span(source_call.target.source_span()));
-                }
-                own = Some(occurrence);
             }
             if let Some(occurrence) = own
                 && let typed::expression::ExpressionNode::Call(call) =
@@ -659,39 +760,46 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
                     own = None;
                 }
             }
-            if let typed::expression::ExpressionNode::Call(call) =
-                self.target().expression_mut(lowered)
+            if let Some(occurrence) = own
+                && let typed::expression::ExpressionNode::Call(call) =
+                    self.target().expression_mut(lowered)
             {
-                call.authored_call_selection = own;
+                call.authored_call_selection = Some(occurrence);
             }
         }
-        if matches!(self.target().expression(lowered), typed::expression::ExpressionNode::Call(call) if call.layout_query.is_some())
-        {
-            let result = self.retain_builtin_type_reference(symbols::BuiltinTypeAtom::U64)?;
-            self.target()
-                .set_constructed_value_type_reference(lowered, result);
-        }
-        if matches!(self.target().expression(lowered), typed::expression::ExpressionNode::Call(call) if call.native_code_layout.is_some())
-        {
-            let result = crate::expressions::expression::native_code_layout::result_type(
-                self.program,
-                self.target_trees,
-            )?;
-            self.target()
-                .set_constructed_value_type_reference(lowered, result);
-        }
         let source_program = self.program;
-        if matches!(self.target().expression(lowered), typed::expression::ExpressionNode::Call(call)
-if source_program.and_then(|program| program.symbols.builtin_function_for_symbol(call.target_symbol))
-    == Some(symbols::BuiltinFunction::AddressOf) && !call.receiver.is_valid()
-    && ((call.machine_arguments.is_empty() && call.arguments.len() == 1)
-        || (call.machine_arguments.len() == 1
-            && call.arguments.is_empty()
-            && call.evidence_arguments.is_empty())))
-        {
-            let result = self.retain_builtin_type_reference(symbols::BuiltinTypeAtom::Address)?;
-            self.target()
-                .set_constructed_value_type_reference(lowered, result);
+        if let typed::expression::ExpressionNode::Call(call) = self.target().expression(lowered) {
+            let is_layout_query = call.layout_query.is_some();
+            let is_native_code_layout = call.native_code_layout.is_some();
+            let is_address_of = source_program.and_then(|program| {
+                program
+                    .symbols
+                    .builtin_function_for_symbol(call.target_symbol)
+            }) == Some(symbols::BuiltinFunction::AddressOf)
+                && !call.receiver.is_valid()
+                && ((call.machine_arguments.is_empty() && call.arguments.len() == 1)
+                    || (call.machine_arguments.len() == 1
+                        && call.arguments.is_empty()
+                        && call.evidence_arguments.is_empty()));
+            if is_layout_query {
+                let result = self.retain_builtin_type_reference(symbols::BuiltinTypeAtom::U64)?;
+                self.target()
+                    .set_constructed_value_type_reference(lowered, result);
+            }
+            if is_native_code_layout {
+                let result = crate::expressions::expression::native_code_layout::result_type(
+                    self.program,
+                    self.target_trees,
+                )?;
+                self.target()
+                    .set_constructed_value_type_reference(lowered, result);
+            }
+            if is_address_of {
+                let result =
+                    self.retain_builtin_type_reference(symbols::BuiltinTypeAtom::Address)?;
+                self.target()
+                    .set_constructed_value_type_reference(lowered, result);
+            }
         }
         // Constant evaluation can replace this use with an array literal.
         // Bind its contextual carrier while the source still names the declaration.
@@ -722,11 +830,17 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
         }
         let unresolved_name = self.source.unresolved_name(expression);
         self.target().set_unresolved_name(lowered, unresolved_name);
-        self.target()
-            .attach_authored_selection_occurrences(lowered, authored_selection_occurrences);
+        if has_selection_occurrences {
+            let occurrences = self
+                .source
+                .authored_selection_occurrences(expression)
+                .collect::<Vec<_>>();
+            self.target()
+                .attach_authored_selection_occurrences(lowered, occurrences);
+        }
         super::member_binding::finalize_authored_member_selection(self.target_trees, lowered)?;
         self.lowered_expressions
-            .push((expression, self.fact_position, lowered));
+            .insert(expression, self.fact_position, lowered);
         let authored = self.source.materialization_source(expression);
         if authored.is_valid() {
             let authored = self.lower_value(authored)?;
@@ -2148,11 +2262,9 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
             value,
             |typed, subject| {
                 let reference = lowered
-                    .iter()
-                    .rev()
-                    .find(|(_, _, handle)| *handle == subject)
-                    .and_then(|(original, _, _)| {
-                        super::member_binding::declared_type(program, source, *original, 0)
+                    .last_source_for_lowered(subject)
+                    .and_then(|original| {
+                        super::member_binding::declared_type(program, source, original, 0)
                     });
                 reference
                     .map(|ty| {
