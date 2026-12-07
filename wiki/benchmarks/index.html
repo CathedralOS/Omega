@@ -40,13 +40,20 @@
         <div class="profile-grid" id="profileGrid"></div>
       </section>
 
-      <!-- Row 2: 4 High-Level Stat Tiles -->
+      <!-- Row 2: 4 High-Level Stat Tiles (with delta vs previous commit) -->
       <section class="stat-grid" id="statGrid"></section>
 
       <!-- Row 3: Fused Pipeline Phases (Psi | Native Lowering, row-aligned) -->
       <section class="panel">
         <div class="panel-head">
           <span class="panel-title">Pipeline Phases · <span id="pipelineProfileLabel" class="accent"></span></span>
+          <div class="head-controls">
+            <div class="mode-switch" role="group" aria-label="Workload filter">
+              <button class="mode-btn active" data-pipe-group="core" type="button">Core 7</button>
+              <button class="mode-btn" data-pipe-group="scale" type="button">Scaling</button>
+              <button class="mode-btn" data-pipe-group="all" type="button">All</button>
+            </div>
+          </div>
         </div>
 
         <div class="fused-head">
@@ -102,64 +109,174 @@
         </div>
 
         <div class="fused-rows" id="fusedPipelineRows"></div>
+        <div class="scaling-strip" id="scalingStrip" hidden></div>
       </section>
 
-      <!-- Row 4: Stage Deep Dive (Per-Stage Native Throughput + Work Volume) -->
+      <!-- Row 4: Stage Deep Dive (Historical Line Chart + Snapshot Bars + Workload Filter) -->
       <section class="panel" id="stageDivePanel">
         <div class="panel-head">
           <span class="panel-title">Stage Deep Dive · <span id="stageDiveProfileLabel" class="accent"></span></span>
           <div class="head-controls">
             <select class="ctrl-select" id="stageDiveSelect" aria-label="Pipeline stage"></select>
+            <details class="stage-menu" id="diveWorkloadsMenu">
+              <summary class="ctrl-btn compact-btn" id="diveWorkloadsSummary">Workloads (7/13)</summary>
+              <div class="stage-popover wide-pop">
+                <div class="stage-pop-head">
+                  <span>Workloads</span>
+                  <div class="stage-bulk">
+                    <button class="text-btn" data-filter-preset="dive:core" type="button">Core</button>
+                    <span class="sep">/</span>
+                    <button class="text-btn" data-filter-preset="dive:scale" type="button">Scale</button>
+                    <span class="sep">/</span>
+                    <button class="text-btn" data-filter-preset="dive:all" type="button">All</button>
+                    <span class="sep">/</span>
+                    <button class="text-btn" data-filter-preset="dive:none" type="button">None</button>
+                  </div>
+                </div>
+                <div class="stage-grid-2col" id="diveWorkloadsGrid"></div>
+              </div>
+            </details>
+            <div class="mode-switch" role="group" aria-label="Stage deep dive metric">
+              <button class="mode-btn active" data-dive-metric="rate" type="button">Throughput</button>
+              <button class="mode-btn" data-dive-metric="ms" type="button">Time</button>
+              <button class="mode-btn" data-dive-metric="vol" type="button">Volume</button>
+            </div>
             <div class="mode-switch" role="group" aria-label="Stage deep dive scale">
               <button class="mode-btn active" data-dive-scale="linear" type="button">Linear</button>
               <button class="mode-btn" data-dive-scale="log" type="button">Log</button>
             </div>
+            <div class="mode-switch" role="group" aria-label="Stage deep dive view">
+              <button class="mode-btn active" data-dive-view="history" type="button">History</button>
+              <button class="mode-btn" data-dive-view="snapshot" type="button">Snapshot</button>
+            </div>
           </div>
         </div>
         <div id="stageDiveParity" hidden></div>
-        <div class="dive-head" id="stageDiveHead"></div>
-        <div class="fused-rows" id="stageDiveRows"></div>
+        <div id="stageDiveHistory"></div>
+        <div id="stageDiveSnapshot" hidden>
+          <div class="dive-head" id="stageDiveHead"></div>
+          <div class="fused-rows" id="stageDiveRows"></div>
+        </div>
       </section>
 
       <!-- Row 5: Runtime Benchmarks -->
       <section class="panel">
         <div class="panel-head">
-          <span class="panel-title">Runtime Benchmarks</span>
+          <span class="panel-title">Runtime Benchmarks · <span id="runtimeProfileLabel" class="accent"></span></span>
           <span class="panel-sub">native/Psi AGREE</span>
         </div>
         <div class="kernel-grid" id="kernelRows"></div>
       </section>
 
-      <!-- Row 5: Binary Sizes (All Benchmarks) -->
+      <!-- Row 6: Binary Sizes (History + Snapshot + Category/Item Filter) -->
       <section class="panel">
         <div class="panel-head">
           <span class="panel-title">Binary Sizes · <span id="binProfileLabel" class="accent"></span></span>
-          <div class="mode-switch" role="group" aria-label="Binary size scale">
-            <button class="mode-btn active" data-bin-scale="linear" type="button">Linear</button>
-            <button class="mode-btn" data-bin-scale="log" type="button">Log</button>
+          <div class="head-controls">
+            <details class="stage-menu" id="binFilterMenu">
+              <summary class="ctrl-btn compact-btn" id="binFilterSummary">Binaries</summary>
+              <div class="stage-popover wide-pop">
+                <div class="stage-pop-head">
+                  <span>Binaries</span>
+                  <div class="stage-bulk">
+                    <button class="text-btn" data-filter-preset="bin:app" type="button">App</button>
+                    <span class="sep">/</span>
+                    <button class="text-btn" data-filter-preset="bin:runtime" type="button">RT</button>
+                    <span class="sep">/</span>
+                    <button class="text-btn" data-filter-preset="bin:core" type="button">Core</button>
+                    <span class="sep">/</span>
+                    <button class="text-btn" data-filter-preset="bin:all" type="button">All</button>
+                    <span class="sep">/</span>
+                    <button class="text-btn" data-filter-preset="bin:none" type="button">None</button>
+                  </div>
+                </div>
+                <div class="stage-grid-2col" id="binFilterGrid"></div>
+              </div>
+            </details>
+            <div class="mode-switch" role="group" aria-label="Binary size scale">
+              <button class="mode-btn active" data-bin-scale="linear" type="button">Linear</button>
+              <button class="mode-btn" data-bin-scale="log" type="button">Log</button>
+            </div>
+            <div class="mode-switch" role="group" aria-label="Binary size view">
+              <button class="mode-btn active" data-bin-view="history" type="button">History</button>
+              <button class="mode-btn" data-bin-view="snapshot" type="button">Snapshot</button>
+            </div>
           </div>
         </div>
-        <div class="bin-grid" id="binSizeRows"></div>
+        <div id="binSizeHistory"></div>
+        <div class="bin-grid" id="binSizeRows" hidden></div>
       </section>
 
-      <!-- Row 6: App Carveouts (Specialized Head-to-Head App Sections) -->
+      <!-- Row 7: App Carveouts (Squalr, etc. — Snapshot + History + Kernel Filter) -->
       <section id="appSection" hidden>
         <div class="section-bar">
           <span class="section-label">App Benchmarks · <span id="appProfileLabel" class="accent"></span></span>
-          <div class="mode-switch" role="group" aria-label="App scale mode">
-            <button class="mode-btn active" data-app-scale="log" type="button">Log</button>
-            <button class="mode-btn" data-app-scale="linear" type="button">Linear</button>
+          <div class="head-controls">
+            <details class="stage-menu" id="appKernelMenu">
+              <summary class="ctrl-btn compact-btn" id="appKernelSummary">Kernels</summary>
+              <div class="stage-popover wide-pop">
+                <div class="stage-pop-head">
+                  <span>App Kernels</span>
+                  <div class="stage-bulk">
+                    <button class="text-btn" data-filter-preset="app:all" type="button">All</button>
+                    <span class="sep">/</span>
+                    <button class="text-btn" data-filter-preset="app:none" type="button">None</button>
+                  </div>
+                </div>
+                <div class="stage-grid-8x1" id="appKernelGrid"></div>
+              </div>
+            </details>
+            <div class="mode-switch" id="appHistMetricSwitch" role="group" aria-label="App history metric" hidden>
+              <button class="mode-btn active" data-app-metric="share" type="button">% of Rust</button>
+              <button class="mode-btn" data-app-metric="rate" type="button">MiB/s</button>
+            </div>
+            <div class="mode-switch" role="group" aria-label="App scale mode">
+              <button class="mode-btn active" data-app-scale="log" type="button">Log</button>
+              <button class="mode-btn" data-app-scale="linear" type="button">Linear</button>
+            </div>
+            <div class="mode-switch" role="group" aria-label="App view mode">
+              <button class="mode-btn active" data-app-view="snapshot" type="button">Snapshot</button>
+              <button class="mode-btn" data-app-view="history" type="button">History</button>
+            </div>
           </div>
         </div>
         <div class="app-grid" id="appGrid"></div>
       </section>
 
-      <!-- Row 7: History Time Series (dropdowns) -->
+      <!-- Row 8: Compile & Runtime History Time Series (multi-select filters + Peak RSS + Rust ref) -->
       <section class="split-even">
         <div class="panel">
           <div class="panel-head">
-            <span class="panel-title">Compile Time History</span>
-            <select class="ctrl-select" id="compileHistSelect" aria-label="Compile history series"></select>
+            <span class="panel-title">Compile History</span>
+            <div class="head-controls">
+              <details class="stage-menu" id="compileHistMenu">
+                <summary class="ctrl-btn compact-btn" id="compileHistSummary">Workloads</summary>
+                <div class="stage-popover wide-pop">
+                  <div class="stage-pop-head">
+                    <span>Workloads</span>
+                    <div class="stage-bulk">
+                      <button class="text-btn" data-filter-preset="chist:core" type="button">Core</button>
+                      <span class="sep">/</span>
+                      <button class="text-btn" data-filter-preset="chist:scale" type="button">Scale</button>
+                      <span class="sep">/</span>
+                      <button class="text-btn" data-filter-preset="chist:all" type="button">All</button>
+                      <span class="sep">/</span>
+                      <button class="text-btn" data-filter-preset="chist:none" type="button">None</button>
+                    </div>
+                  </div>
+                  <div class="stage-grid-2col" id="compileHistGrid"></div>
+                </div>
+              </details>
+              <div class="mode-switch" role="group" aria-label="Compile history metric">
+                <button class="mode-btn active" data-chist-metric="wall" type="button">Wall</button>
+                <button class="mode-btn" data-chist-metric="rss" type="button">RSS</button>
+                <button class="mode-btn" data-chist-metric="build" type="button">Build</button>
+              </div>
+              <div class="mode-switch" role="group" aria-label="Compile history scale">
+                <button class="mode-btn" data-chist-scale="linear" type="button">Lin</button>
+                <button class="mode-btn active" data-chist-scale="log" type="button">Log</button>
+              </div>
+            </div>
           </div>
           <div id="compileHistChart"></div>
         </div>
@@ -167,13 +284,34 @@
         <div class="panel">
           <div class="panel-head">
             <span class="panel-title">Runtime History</span>
-            <select class="ctrl-select" id="runtimeHistSelect" aria-label="Runtime history series"></select>
+            <div class="head-controls">
+              <details class="stage-menu" id="runtimeHistMenu">
+                <summary class="ctrl-btn compact-btn" id="runtimeHistSummary">Kernels</summary>
+                <div class="stage-popover psi-pop right-pop">
+                  <div class="stage-pop-head">
+                    <span>Kernels</span>
+                    <div class="stage-bulk">
+                      <button class="text-btn" data-filter-preset="rhist:lexer" type="button">Lexer</button>
+                      <span class="sep">/</span>
+                      <button class="text-btn" data-filter-preset="rhist:kernels" type="button">Kernels</button>
+                      <span class="sep">/</span>
+                      <button class="text-btn" data-filter-preset="rhist:all" type="button">All</button>
+                    </div>
+                  </div>
+                  <div class="stage-grid-8x1" id="runtimeHistGrid"></div>
+                </div>
+              </details>
+              <div class="mode-switch" role="group" aria-label="Runtime history scale">
+                <button class="mode-btn active" data-rhist-scale="linear" type="button">Lin</button>
+                <button class="mode-btn" data-rhist-scale="log" type="button">Log</button>
+              </div>
+            </div>
           </div>
           <div id="runtimeHistChart"></div>
         </div>
       </section>
 
-      <!-- Row 8: Collapsible Raw Tables -->
+      <!-- Row 9: Collapsible Raw Tables -->
       <details class="panel raw-details">
         <summary class="panel-head raw-summary">
           <span class="panel-title">Raw Tables</span>
@@ -183,6 +321,8 @@
       </details>
     </div>
   </main>
+
+  <div class="chart-tooltip" id="chartTooltip" hidden></div>
 
   <script src="benchmarks.js"></script>
 </body>

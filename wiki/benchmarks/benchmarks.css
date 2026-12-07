@@ -29,6 +29,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 
 html, body {
   margin: 0;
@@ -151,12 +152,45 @@ a:hover { text-decoration: underline; }
   gap: 4px;
 }
 .stage-popover.psi-pop {
-  width: 196px;
+  width: 210px;
+}
+.stage-popover.right-pop {
+  right: 0;
+  left: auto;
+}
+.stage-popover.wide-pop {
+  width: 344px;
+  right: 0;
+  left: auto;
 }
 .stage-popover.native-pop {
   width: 316px;
   right: 0;
   left: auto;
+}
+
+.stage-grid-2col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px 6px;
+  user-select: none;
+}
+
+.cmp-group-head {
+  padding: 5px 6px 3px;
+  margin-top: 4px;
+  border-top: 1px solid var(--rule-soft);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-muted);
+}
+.cmp-group-head:first-child {
+  margin-top: 0;
+  padding-top: 2px;
+  border-top: none;
 }
 
 .stage-pop-head {
@@ -448,6 +482,56 @@ a:hover { text-decoration: underline; }
   font-variant-numeric: tabular-nums;
 }
 .stat-val.sage { color: var(--sage); }
+.stat-val-row {
+  margin-top: 5px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.stat-val-row .stat-val { margin-top: 0; }
+.delta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.delta-pill.good { background: var(--sage-wash); color: var(--sage); }
+.delta-pill.bad { background: var(--clay-wash); color: var(--clay); }
+.delta-pill.flat { background: var(--neutral-wash); color: var(--ink-soft); }
+
+/* Scaling Check Strip inside Pipeline Phases */
+.scaling-strip {
+  margin-top: 10px;
+  padding: 8px 11px;
+  border-radius: 5px;
+  background: var(--paper);
+  border: 1px solid var(--rule-soft);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+.scaling-strip b { color: var(--ink); }
+.scale-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.scale-chip.ok { background: var(--sage-wash); color: var(--sage); }
+.scale-chip.warn { background: var(--clay-wash); color: var(--clay); }
+.scale-chip:hover { filter: brightness(0.95); }
 .stat-sub {
   margin-top: 5px;
   font-family: var(--mono);
@@ -748,8 +832,80 @@ a:hover { text-decoration: underline; }
   white-space: nowrap;
 }
 
-/* History SVG */
-.ts-svg { width: 100%; height: auto; display: block; }
+/* History SVG & Floating Tooltip */
+.ts-wrap {
+  position: relative;
+}
+.ts-svg { width: 100%; height: auto; display: block; overflow: visible; }
+.ts-note {
+  margin-top: 4px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}
+.ts-empty {
+  padding: 22px 12px;
+  text-align: center;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  background: var(--paper);
+  border: 1px dashed var(--rule);
+  border-radius: 5px;
+}
+.chart-tooltip {
+  position: fixed;
+  z-index: 60;
+  pointer-events: none;
+  min-width: 196px;
+  max-width: 310px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--rule-hi);
+  background: var(--card);
+  box-shadow: 0 10px 26px rgba(46, 42, 36, 0.18);
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink);
+}
+.chart-tooltip .tt-head {
+  padding-bottom: 5px;
+  margin-bottom: 5px;
+  border-bottom: 1px solid var(--rule-soft);
+  font-weight: 600;
+  color: var(--ink);
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+.chart-tooltip .tt-head span:last-child { color: var(--ink-muted); font-weight: 400; }
+.chart-tooltip .tt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 1.5px 0;
+}
+.chart-tooltip .tt-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chart-tooltip .tt-val {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.legend-chip.dashed .swatch {
+  background: transparent !important;
+  border-top: 2px dashed #6b7c8a;
+  height: 0;
+  width: 13px;
+  border-radius: 0;
+}
 
 /* Raw Collapsible Tables */
 .raw-summary { cursor: pointer; margin-bottom: 0; list-style: none; }

@@ -335,6 +335,131 @@ def build_lexer_app_card(rt: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def build_history_entry(
+    date: str,
+    revision: str,
+    profile_id: str,
+    build_wall_s: float | None,
+    compile_data: dict[str, Any] | None,
+    runtime_data: dict[str, Any] | None,
+    apps: list[dict[str, Any]] | None,
+) -> dict[str, Any]:
+    """Build a compact history[] snapshot including per-stage, RSS, binary size, and app data."""
+    workloads = (compile_data or {}).get("workloads") or []
+    passing = [w for w in workloads if w.get("status") == "PASS"]
+    w_map = {w["name"]: w["wall_ms"] for w in passing if w.get("wall_ms") is not None}
+    rss_map = {w["name"]: w["rss_mib"] for w in passing if w.get("rss_mib") is not None}
+    peak_rss = max(rss_map.values()) if rss_map else None
+
+    rt = runtime_data or {}
+    lex = rt.get("lexer") or {}
+    k_map = {k["name"]: k["rate"] for k in (rt.get("kernels") or []) if k.get("rate") is not None}
+
+    bin_map: dict[str, float] = {}
+    for app in apps or []:
+        if app.get("id") == "omega_lexer":
+            continue
+        b_kib = (app.get("build") or {}).get("omega_bin_kib")
+        if b_kib is not None:
+            bin_map[f"app:{app['id']}"] = b_kib
+    if lex.get("omega_bin_kib") is not None:
+        bin_map["rt:omega_lexer"] = lex["omega_bin_kib"]
+    for k in rt.get("kernels") or []:
+        if k.get("bin_kib") is not None:
+            bin_map[f"rt:{k['name']}"] = k["bin_kib"]
+    for w in passing:
+        if w.get("bin_kib") is not None:
+            bin_map[f"cmp:{w['name']}"] = w["bin_kib"]
+
+    stages_map: dict[str, dict[str, list[Any]]] = {}
+    all_stage_keys = PSI_STAGE_KEYS + NATIVE_STAGE_KEYS
+    for w in passing:
+        wname = w["name"]
+        sm = w.get("stage_metrics") or {}
+        psi_s = w.get("psi_stages") or {}
+        nat_s = w.get("native_stages") or {}
+        for sk in all_stage_keys:
+            m = sm.get(sk)
+            if m is not None:
+                ms = m.get("ms")
+                rate = m.get("rate")
+                in_u = m.get("in_units")
+                if ms is not None or rate is not None or in_u is not None:
+                    stages_map.setdefault(sk, {})[wname] = [ms, rate, in_u]
+            else:
+                ms = psi_s.get(sk) if sk.startswith("psi") else nat_s.get(sk)
+                if ms is not None and ms > 0:
+                    stages_map.setdefault(sk, {})[wname] = [ms, None, None]
+
+    apps_map: dict[str, Any] = {}
+    for app in apps or []:
+        aid = app.get("id")
+        if not aid or aid == "omega_lexer":
+            continue
+        b = app.get("build") or {}
+        aw: dict[str, list[Any]] = {}
+        for item in app.get("workloads") or []:
+            wn = item.get("name")
+            if wn:
+                aw[wn] = [
+                    item.get("omega_rate"),
+                    item.get("rust_rate"),
+                    item.get("omega_ms"),
+                    item.get("rust_ms"),
+                ]
+        apps_map[aid] = {
+            "build_wall_s": b.get("omega_wall_s"),
+            "rust_wall_s": b.get("rust_wall_s"),
+            "bin_kib": b.get("omega_bin_kib"),
+            "rust_bin_kib": b.get("rust_bin_kib"),
+            "rss_mib": b.get("omega_rss_mib"),
+            "rust_rss_mib": b.get("rust_rss_mib"),
+            "workloads": aw,
+        }
+
+    runtime_rates: dict[str, float] = {}
+    if lex.get("omega_mibs") is not None:
+        runtime_rates["omega_lexer"] = lex["omega_mibs"]
+    if lex.get("rust_mibs") is not None:
+        runtime_rates["rust_psi00_lexer"] = lex["rust_mibs"]
+    for kname, rate in k_map.items():
+        runtime_rates[kname] = rate
+
+    entry: dict[str, Any] = {
+        "date": date,
+        "revision": revision,
+        "profile": profile_id,
+        "build_wall_s": round(build_wall_s, 1) if build_wall_s is not None else None,
+        "floor_ms": w_map.get("floor"),
+        "compiler_snapshot_ms": w_map.get("compiler_snapshot"),
+        "generics_heavy_ms": w_map.get("generics_heavy"),
+        "proof_heavy_ms": w_map.get("proof_heavy"),
+        "codegen_heavy_ms": w_map.get("codegen_heavy"),
+        "numerical_ms": w_map.get("numerical"),
+        "filesystem_ms": w_map.get("filesystem"),
+        "lexer_mibs": lex.get("omega_mibs"),
+        "rust_lexer_mibs": lex.get("rust_mibs"),
+        "call_heavy_ms": k_map.get("call_heavy"),
+        "simd_ms": k_map.get("simd"),
+        "aggregate_memory_ms": k_map.get("aggregate_memory"),
+        "numerical_rt_ms": k_map.get("numerical"),
+    }
+    if w_map:
+        entry["wall_ms"] = w_map
+    if rss_map:
+        entry["rss_mib"] = rss_map
+        entry["peak_rss_mib"] = peak_rss
+    if bin_map:
+        entry["bin_kib"] = bin_map
+    if runtime_rates:
+        entry["runtime_rates"] = runtime_rates
+    if stages_map:
+        entry["stages"] = stages_map
+    if apps_map:
+        entry["apps"] = apps_map
+    return entry
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--data-file", type=Path, required=True, help="Target machine JSON file under wiki/benchmarks/data/")
@@ -346,16 +471,27 @@ def main() -> None:
     ap.add_argument("--omega-bin", type=Path, help="Optional omega binary to hash for omega_sha256")
     ap.add_argument("--compile-tsv", type=Path, required=True, help="suite/v1 results.tsv")
     ap.add_argument("--runtime-tsv", type=Path, required=True, help="runtime/v1 runtime.tsv")
-    ap.add_argument("--app-json", type=Path, action="append", default=[], help="Optional extra app carveout JSON file(s)")
+    ap.add_argument("--app-json", type=Path, action="append", default=[], help="Optional extra app carveout JSON file(s) (merged by id)")
+    ap.add_argument("--replace-apps", action="store_true", help="Replace existing profile apps instead of preserving/merging")
     args = ap.parse_args()
 
     doc = json.loads(args.data_file.read_text())
     compile_data = parse_compile_tsv(args.compile_tsv)
     runtime_data = parse_runtime_tsv(args.runtime_tsv)
 
-    apps: list[dict[str, Any]] = []
+    profiles = doc.setdefault("profiles", [])
+    idx = next((i for i, p in enumerate(profiles) if p["id"] == args.profile), None)
+    existing_apps = [] if (args.replace_apps or idx is None) else list(profiles[idx].get("apps") or [])
+    apps_by_id = {a["id"]: a for a in existing_apps if a.get("id")}
+    app_order = [a["id"] for a in existing_apps if a.get("id")]
     for app_path in args.app_json:
-        apps.append(json.loads(app_path.read_text()))
+        app_obj = json.loads(app_path.read_text())
+        aid = app_obj.get("id")
+        if aid:
+            if aid not in apps_by_id:
+                app_order.append(aid)
+            apps_by_id[aid] = app_obj
+    apps: list[dict[str, Any]] = [apps_by_id[aid] for aid in app_order]
 
     doc["revision"] = args.revision
     doc["date"] = args.date
@@ -371,35 +507,20 @@ def main() -> None:
         "apps": apps,
     }
 
-    profiles = doc.setdefault("profiles", [])
-    idx = next((i for i, p in enumerate(profiles) if p["id"] == args.profile), None)
     if idx is None:
         profiles.append(prof_obj)
     else:
         profiles[idx] = prof_obj
 
-    w_map = {w["name"]: w["wall_ms"] for w in compile_data["workloads"] if w["status"] == "PASS"}
-    k_map = {k["name"]: k["rate"] for k in runtime_data["kernels"]}
-    lex = runtime_data.get("lexer") or {}
-    hist_entry: dict[str, Any] = {
-        "date": args.date,
-        "revision": args.revision,
-        "profile": args.profile,
-        "build_wall_s": round(args.build_wall_s, 1),
-        "floor_ms": w_map.get("floor"),
-        "compiler_snapshot_ms": w_map.get("compiler_snapshot"),
-        "generics_heavy_ms": w_map.get("generics_heavy"),
-        "proof_heavy_ms": w_map.get("proof_heavy"),
-        "codegen_heavy_ms": w_map.get("codegen_heavy"),
-        "numerical_ms": w_map.get("numerical"),
-        "filesystem_ms": w_map.get("filesystem"),
-        "lexer_mibs": lex.get("omega_mibs"),
-        "rust_lexer_mibs": lex.get("rust_mibs"),
-        "call_heavy_ms": k_map.get("call_heavy"),
-        "simd_ms": k_map.get("simd"),
-        "aggregate_memory_ms": k_map.get("aggregate_memory"),
-        "numerical_rt_ms": k_map.get("numerical"),
-    }
+    hist_entry = build_history_entry(
+        args.date,
+        args.revision,
+        args.profile,
+        args.build_wall_s,
+        compile_data,
+        runtime_data,
+        apps,
+    )
 
     history = doc.setdefault("history", [])
     h_idx = next(
