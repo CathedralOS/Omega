@@ -43,7 +43,6 @@ pub(in crate::read) fn source_byte_view(
     lexical_owner: SymbolHandle,
     machine: MachineId,
 ) -> Checked<Option<SourceByteView>> {
-    let fail = |reason| refuse_at(machine, Unserved::Type(reason));
     let no_span = SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
     let Some(access) = view.access else {
         return Ok(None);
@@ -72,7 +71,9 @@ pub(in crate::read) fn source_byte_view(
     let access = match access {
         ReferenceAccess::Shared => StructuralAccess::SharedBorrow,
         ReferenceAccess::Mutable => StructuralAccess::MutableBorrow,
-        ReferenceAccess::WriteOnly => return Err(fail("write-only byte view")),
+        ReferenceAccess::WriteOnly => {
+            return Err(crate::reject(machine, no_span, "write-only byte view"));
+        }
     };
     // Reject domain-qualified mutable views (structural_access.md): writes would
     // need to preserve predicates on every lending place.
@@ -248,10 +249,15 @@ pub(in crate::read) fn byte_view_domains(
                     "this byte view constraint names no visible domain declaration",
                 ));
             }
-            if domain.subject != DomainConstraintSubject::Declared || !domain.arguments.is_empty() {
-                return Err(fail(
-                    "byte view constrained by other than a declared domain",
+            if domain.subject != DomainConstraintSubject::Declared {
+                return Err(crate::reject(
+                    machine,
+                    no_span,
+                    "a byte view can be constrained only by a declared domain",
                 ));
+            }
+            if !domain.arguments.is_empty() {
+                return Err(fail("byte view constrained by an indexed domain family"));
             }
             typed
                 .domain_definition_for_instance(domain.symbol, domain.semantic_id)
@@ -1681,6 +1687,143 @@ mod tests {
                 .expect_err("policy-qualified count must reject")
                 .reason,
             Violation
+        );
+    }
+
+    #[test]
+    fn byte_view_refusals_classify_write_only_non_declared_and_indexed_constraints() {
+        use crate::source_state::types::{
+            DomainConstraint, DomainConstraintSubject, OmegaLayoutGrammar, TypeConstraintNode,
+        };
+        use crate::source_state::{SourceSliceApplication, SourceTypeApplication};
+        use terminal_check_tables::RefusalReason::{Unsupported, Violation};
+
+        let mut symbols = SymbolTableBuilder::default();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = symbols.insert_children(
+            root,
+            crate::source_symbols::builtin_type_symbols()
+                .into_iter()
+                .chain([(SymbolKind::Domain, SymbolNameRef::Static("D"))]),
+        );
+        let u8_symbol = children
+            .handles()
+            .nth(
+                symbols::BuiltinTypeAtom::Integer(
+                    numerics::integer_carrier::FixedInteger::unsigned(8),
+                )
+                .ordinal(),
+            )
+            .expect("u8 builtin exists");
+        let domain_symbol = children.handles().last().expect("domain symbol exists");
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let u8_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u8_symbol,
+            name: Identifier::generated("u8"),
+        });
+        let slice_ref = typed.type_reference_table.insert(TypeReferenceNode::Slice {
+            element_type: u8_ref,
+        });
+        let write_only_ref = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Reference {
+                access: ReferenceAccess::WriteOnly,
+                lifetime: None,
+                referee: slice_ref,
+            });
+        let machine = MachineId::new(1).expect("1 is nonzero");
+
+        let write_only_view = SourceSliceApplication {
+            access: Some(ReferenceAccess::WriteOnly),
+            reference: SourceTypeApplication {
+                reference: write_only_ref,
+                ..Default::default()
+            },
+            referent: SourceTypeApplication {
+                reference: slice_ref,
+                ..Default::default()
+            },
+            slice: SourceTypeApplication {
+                reference: slice_ref,
+                ..Default::default()
+            },
+            element: SourceTypeApplication {
+                reference: u8_ref,
+                ..Default::default()
+            },
+        };
+        assert_eq!(
+            source_byte_view(&typed, &write_only_view, root, machine)
+                .err()
+                .expect("write-only byte view must reject as Violation")
+                .reason,
+            Violation
+        );
+
+        let non_declared_constraints =
+            typed
+                .type_reference_table
+                .insert_constraints([TypeConstraintNode::Domain(DomainConstraint {
+                    name: Identifier::generated("D"),
+                    subject: DomainConstraintSubject::OmegaLayout {
+                        grammar: OmegaLayoutGrammar::Derived,
+                    },
+                    symbol: domain_symbol,
+                    ..DomainConstraint::default()
+                })]);
+        let non_declared_constrained =
+            typed
+                .type_reference_table
+                .insert(TypeReferenceNode::Constrained {
+                    base_type: slice_ref,
+                    constraints: non_declared_constraints,
+                });
+        assert_eq!(
+            byte_view_domains(
+                &typed,
+                &SourceTypeApplication {
+                    reference: non_declared_constrained,
+                    ..Default::default()
+                },
+                machine,
+            )
+            .expect_err("non-declared domain subject on byte view must reject as Violation")
+            .reason,
+            Violation
+        );
+
+        let indexed_constraints =
+            typed
+                .type_reference_table
+                .insert_constraints([TypeConstraintNode::Domain(DomainConstraint {
+                    name: Identifier::generated("D"),
+                    arguments: vec![u8_ref],
+                    subject: DomainConstraintSubject::Declared,
+                    symbol: domain_symbol,
+                    ..DomainConstraint::default()
+                })]);
+        let indexed_constrained =
+            typed
+                .type_reference_table
+                .insert(TypeReferenceNode::Constrained {
+                    base_type: slice_ref,
+                    constraints: indexed_constraints,
+                });
+        assert_eq!(
+            byte_view_domains(
+                &typed,
+                &SourceTypeApplication {
+                    reference: indexed_constrained,
+                    ..Default::default()
+                },
+                machine,
+            )
+            .expect_err("indexed domain family on byte view must stay Unsupported")
+            .reason,
+            Unsupported
         );
     }
 }
