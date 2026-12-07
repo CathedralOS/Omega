@@ -222,6 +222,30 @@ fn check_half_layout(root: &Path, spec: &CompilerHalfSpec, violations: &mut Vec<
     }
 }
 
+fn is_under_subdir(resolved: &str, root: &str, subdir: &str) -> bool {
+    let prefix = format!("{root}/{subdir}");
+    resolved == prefix || resolved.starts_with(&format!("{prefix}/"))
+}
+
+fn check_use_targets(
+    target: &str,
+    parent_rel: &Path,
+    spec: &CompilerHalfSpec,
+    mut check: impl FnMut(&str),
+) {
+    if let Some(subpath) = target.strip_prefix(&format!("{{{}}}/", spec.package_name)) {
+        let resolved = normalize_lexical(&Path::new(spec.root).join(subpath));
+        check(&resolved);
+    } else if !target.starts_with('{') {
+        let file_resolved = normalize_lexical(&parent_rel.join(target));
+        check(&file_resolved);
+        let pkg_resolved = normalize_lexical(&Path::new(spec.root).join(target));
+        if pkg_resolved != file_resolved {
+            check(&pkg_resolved);
+        }
+    }
+}
+
 fn check_half_stage_edges(root: &Path, spec: &CompilerHalfSpec, violations: &mut Vec<String>) {
     let pipeline_dir = root.join(spec.root).join("pipeline");
     if !pipeline_dir.is_dir() {
@@ -256,31 +280,18 @@ fn check_half_stage_edges(root: &Path, spec: &CompilerHalfSpec, violations: &mut
                 ));
             }
             if let Some(target) = parse_use_target(line) {
-                if let Some(subpath) = target.strip_prefix(&format!("{{{}}}/", spec.package_name)) {
-                    let resolved = format!("{}/{subpath}", spec.root);
+                check_use_targets(target, parent_rel, spec, |resolved| {
                     check_stage_target(
                         &rel,
                         line_no,
                         owner_idx,
                         owner_phase,
                         owner_stage,
-                        &resolved,
+                        resolved,
                         spec,
                         violations,
                     );
-                } else if !target.starts_with('{') {
-                    let resolved = normalize_lexical(&parent_rel.join(target));
-                    check_stage_target(
-                        &rel,
-                        line_no,
-                        owner_idx,
-                        owner_phase,
-                        owner_stage,
-                        &resolved,
-                        spec,
-                        violations,
-                    );
-                }
+                });
             }
             if is_build_file && let Some(location) = parse_build_path_location(line) {
                 let resolved = normalize_lexical(&parent_rel.join(location));
@@ -306,6 +317,44 @@ fn check_half_stage_edges(root: &Path, spec: &CompilerHalfSpec, violations: &mut
     }
 }
 
+fn check_half_representation_edges(
+    root: &Path,
+    spec: &CompilerHalfSpec,
+    violations: &mut Vec<String>,
+) {
+    let reps_dir = root.join(spec.root).join("representations");
+    if !reps_dir.is_dir() {
+        return;
+    }
+    let mut files = Vec::new();
+    collect_files_with_ext(&reps_dir, "omg", &mut files, violations);
+    for path in files {
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let Some(text) = read_audited_source(&path, &rel, violations) else {
+            continue;
+        };
+        let is_build_file = path.file_name().is_some_and(|name| name == "build.omg");
+        let parent_rel = Path::new(&rel).parent().unwrap_or_else(|| Path::new(""));
+
+        for (index, line) in text.lines().enumerate() {
+            let line_no = index + 1;
+            if let Some(target) = parse_use_target(line) {
+                check_use_targets(target, parent_rel, spec, |resolved| {
+                    check_representation_target(&rel, line_no, resolved, spec, violations);
+                });
+            }
+            if is_build_file && let Some(location) = parse_build_path_location(line) {
+                let resolved = normalize_lexical(&parent_rel.join(location));
+                check_representation_target(&rel, line_no, &resolved, spec, violations);
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn check_stage_target(
     rel: &str,
@@ -326,12 +375,47 @@ fn check_stage_target(
         }
         return;
     }
+    if is_under_subdir(resolved, spec.root, "driver") {
+        violations.push(format!(
+            "{rel}:{line_no}: stage `{owner_phase}/{owner_stage}` must not depend on `driver/`; let driver orchestrate stages"
+        ));
+        return;
+    }
     if let Some(root_file) = resolved.strip_prefix(&format!("{}/", spec.root))
         && !root_file.contains('/')
         && LEGACY_MONOLITHS.contains(&root_file)
     {
         violations.push(format!(
             "{rel}:{line_no}: stage `{owner_phase}/{owner_stage}` must not reach back into legacy monolith `{root_file}`"
+        ));
+    }
+}
+
+fn check_representation_target(
+    rel: &str,
+    line_no: usize,
+    resolved: &str,
+    spec: &CompilerHalfSpec,
+    violations: &mut Vec<String>,
+) {
+    if is_under_subdir(resolved, spec.root, "pipeline") {
+        violations.push(format!(
+            "{rel}:{line_no}: representation must not depend on `pipeline/`; representations are stage-independent handoff contracts"
+        ));
+        return;
+    }
+    if is_under_subdir(resolved, spec.root, "driver") {
+        violations.push(format!(
+            "{rel}:{line_no}: representation must not depend on `driver/`"
+        ));
+        return;
+    }
+    if let Some(root_file) = resolved.strip_prefix(&format!("{}/", spec.root))
+        && !root_file.contains('/')
+        && LEGACY_MONOLITHS.contains(&root_file)
+    {
+        violations.push(format!(
+            "{rel}:{line_no}: representation must not reach back into legacy monolith `{root_file}`"
         ));
     }
 }
@@ -343,6 +427,7 @@ pub(super) fn violations(root: &Path) -> Vec<String> {
     for spec in COMPILER_HALVES {
         check_half_layout(root, spec, &mut violations);
         check_half_stage_edges(root, spec, &mut violations);
+        check_half_representation_edges(root, spec, &mut violations);
     }
     violations.sort();
     violations
@@ -466,6 +551,87 @@ mod tests {
             errs.iter()
                 .any(|e| e.contains("source-free phase `03_check`")),
             "expected source-free 03_check rejection: {errs:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_unbraced_package_root_relative_cross_stage_legacy_and_driver_edges() {
+        let ok_root = temp_root("unbraced-valid");
+        let ok_half = ok_root.join("source/subsystems/compiler/psi-to-native");
+        let ok_emit = ok_half.join("pipeline/03_emit/00_machine-program-to-verified-image");
+        fs::create_dir_all(ok_half.join("representations")).unwrap();
+        fs::create_dir_all(&ok_emit).unwrap();
+        fs::write(
+            ok_half.join("representations/verified_image.omg"),
+            "use representations/target_program.omg as tgt;\n",
+        )
+        .unwrap();
+        fs::write(
+            ok_emit.join("image_elf64.omg"),
+            "use representations/verified_image.omg as vimg;\n\
+             use pipeline/03_emit/00_machine-program-to-verified-image/unwind_debug.omg as ud;\n",
+        )
+        .unwrap();
+        let ok_errs = violations(&ok_root);
+        let _ = fs::remove_dir_all(&ok_root);
+        assert!(ok_errs.is_empty(), "unexpected violations: {ok_errs:?}");
+
+        let bad_root = temp_root("unbraced-bad");
+        let bad_half = bad_root.join("source/subsystems/compiler/psi-to-native");
+        let bad_emit = bad_half.join("pipeline/03_emit/00_machine-program-to-verified-image");
+        let bad_reps = bad_half.join("representations");
+        fs::create_dir_all(&bad_emit).unwrap();
+        fs::create_dir_all(&bad_reps).unwrap();
+        fs::write(
+            bad_emit.join("image_elf64.omg"),
+            "use pipeline/01_select/00_target-program-to-target-operations/select_x64.omg as sel;\n\
+             use emit.omg as old_emit;\n\
+             use driver/driver.omg as drv;\n",
+        )
+        .unwrap();
+        fs::write(
+            bad_reps.join("machine_program.omg"),
+            "use pipeline/00_admit/00_published-psi-to-target-program/admit_target.omg as admit;\n\
+             use driver/driver.omg as drv;\n",
+        )
+        .unwrap();
+
+        let errs = violations(&bad_root);
+        let _ = fs::remove_dir_all(&bad_root);
+        assert!(
+            errs.iter().any(|e| {
+                e.contains("image_elf64.omg:1:")
+                    && e.contains(
+                        "must not depend on stage `01_select/00_target-program-to-target-operations`",
+                    )
+            }),
+            "expected unbraced cross-stage rejection: {errs:?}"
+        );
+        assert!(
+            errs.iter().any(|e| {
+                e.contains("image_elf64.omg:2:") && e.contains("legacy monolith `emit.omg`")
+            }),
+            "expected unbraced legacy monolith rejection: {errs:?}"
+        );
+        assert!(
+            errs.iter().any(|e| {
+                e.contains("image_elf64.omg:3:") && e.contains("must not depend on `driver/`")
+            }),
+            "expected pipeline -> driver rejection: {errs:?}"
+        );
+        assert!(
+            errs.iter().any(|e| {
+                e.contains("machine_program.omg:1:")
+                    && e.contains("representation must not depend on `pipeline/`")
+            }),
+            "expected representation -> pipeline rejection: {errs:?}"
+        );
+        assert!(
+            errs.iter().any(|e| {
+                e.contains("machine_program.omg:2:")
+                    && e.contains("representation must not depend on `driver/`")
+            }),
+            "expected representation -> driver rejection: {errs:?}"
         );
     }
 }
