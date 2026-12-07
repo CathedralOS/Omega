@@ -670,11 +670,13 @@ impl Backing {
                         p_seg == c_seg
                             || matches!(
                                 (p_seg, c_seg),
-                                (Segment::RuntimeIndex { .. }, Segment::FixedIndex(_))
-                                    | (
-                                        Segment::AnyElement,
-                                        Segment::RuntimeIndex { .. } | Segment::FixedIndex(_)
-                                    )
+                                (
+                                    Segment::RuntimeIndex { .. },
+                                    Segment::FixedIndex(_) | Segment::AnyElement
+                                ) | (
+                                    Segment::AnyElement,
+                                    Segment::RuntimeIndex { .. } | Segment::FixedIndex(_)
+                                )
                             )
                     })
         })

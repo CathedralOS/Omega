@@ -406,3 +406,156 @@ machine entry() crashes? Trap {
         .expect_err("items is still exclusively borrowed by view across update_all");
     assert!(refusal.contains("ChangeWhileBorrowed"), "{refusal}");
 }
+
+#[test]
+fn a_view_returned_from_an_indexed_slice_element_keeps_its_incoming_origin() {
+    let program = r#"
+data Entry {
+    name: [u8; 4];
+    len: u64;
+}
+
+data NameCopy {
+    first: u8;
+}
+
+machine get_name(e: @Entry) -> @[u8] {
+    transition e.len <= 4u64 {
+        true -> slice_len(e),
+        false -> (@e.name[0..4])
+    }
+    machine slice_len(e: @Entry) -> @[u8] requires e.len <= 4u64 {
+        @e.name[0..e.len]
+    }
+}
+
+machine copy_name(bytes: @[u8]) -> NameCopy {
+    transition bytes.length > 0u64 {
+        true -> pick(bytes),
+        false -> NameCopy { first: 0u8 }
+    }
+    machine pick(bytes: @[u8]) -> NameCopy requires bytes.length > 0u64 {
+        NameCopy { first: bytes[0u64] }
+    }
+}
+
+machine fill_all(entries: @[Entry], out: @mutable [NameCopy]) {
+    let total: u64 = entries.length;
+    transition { _ -> fill(entries, out, 0u64, total) }
+    machine fill(entries: @[Entry], out: @mutable [NameCopy], i: u64, rem: u64)
+        terminates by rem
+    {
+        transition rem > 0u64 && i < entries.length && i < out.length {
+            true -> store(entries, out, i, rem),
+            false -> done()
+        }
+    }
+    machine store(entries: @[Entry], out: @mutable [NameCopy], i: u64, rem: u64)
+        requires rem > 0u64 && i < entries.length && i < out.length
+        terminates by rem
+    {
+        let name: @[u8] = get_name(@entries[i]);
+        out[i] = copy_name(name);
+        transition { _ -> fill(entries, out, i + 1u64, rem - 1u64) }
+    }
+    machine done() {}
+}
+
+machine entry() crashes? Trap {
+    mutable entries: [Entry; 2] = [
+        Entry { name: [65u8, 66u8, 0u8, 0u8], len: 2u64 },
+        Entry { name: [67u8, 68u8, 0u8, 0u8], len: 2u64 }
+    ];
+    mutable out: [NameCopy; 2] = [NameCopy { first: 0u8 }, NameCopy { first: 0u8 }];
+    let view: @[Entry] = @entries[0..2];
+    fill_all(view, @mutable out[0..2]);
+    MID_WRITE
+    fill_all(view, @mutable out[0..2]);
+    transition out[0].first == 65u8 && out[1].first == 67u8 {
+        true -> ok(),
+        _ -> bad()
+    }
+    machine ok() {}
+    machine bad() crashes? Trap { crash Trap; }
+}"#;
+    let positive = program.replace("MID_WRITE", "");
+    assert_eq!(
+        crate::tests::stored_references::run(&positive),
+        Ok(terminal_interpreter::TerminalExecutionStatus::Complete(
+            terminal_interpreter::TerminalExecutionResult::Unit
+        ))
+    );
+    let negative = program.replace("MID_WRITE", "entries[0].len = 1u64;");
+    let refusal = crate::tests::stored_references::run(&negative)
+        .expect_err("entries is still shared-borrowed by view across fill_all");
+    assert!(refusal.contains("ChangeWhileBorrowed"), "{refusal}");
+}
+
+#[test]
+fn a_mutable_view_inside_an_incoming_reference_field_passes_to_nested_states() {
+    let program = r#"
+data Level<'c> {
+    items: @'c mutable [u64];
+    count: u64;
+}
+
+data Collector<'l, 'c> {
+    level: @'l mutable Level<'c>;
+}
+
+machine push_item<'c>(level: @mutable Level<'c>, value: u64) {
+    let pos: u64 = level.count;
+    transition pos < level.items.length {
+        true -> write(level, pos, value),
+        false -> done()
+    }
+    machine write(level: @mutable Level<'c>, pos: u64, value: u64)
+        requires pos < level.items.length
+    {
+        level.items[pos] = value;
+        level.count = pos + 1u64;
+    }
+    machine done() {}
+}
+
+machine visit<'l, 'c>(collector: @mutable Collector<'l, 'c>, value: u64) {
+    push_item(collector.level, value);
+}
+
+machine scan_region<'l, 'c>(collector: @mutable Collector<'l, 'c>, value: u64) {
+    transition { _ -> run(collector, value) }
+    machine run(collector: @mutable Collector<'l, 'c>, value: u64) {
+        visit(collector, value);
+    }
+}
+
+machine entry() crashes? Trap {
+    mutable buf: [u64; 2] = [0u64, 0u64];
+    mutable level: Level = Level { items: @mutable buf[0..2], count: 0u64 };
+    mutable collector: Collector = Collector { level: @mutable level };
+    scan_region(@mutable collector, 42u64);
+    MID_WRITE
+    let count: u64 = level.count;
+    transition count == 1u64 && buf[0] == 42u64 {
+        true -> ok(),
+        _ -> bad()
+    }
+    machine ok() {}
+    machine bad() crashes? Trap { crash Trap; }
+}"#;
+    let positive = program.replace("MID_WRITE", "");
+    assert_eq!(
+        crate::tests::stored_references::run(&positive),
+        Ok(terminal_interpreter::TerminalExecutionStatus::Complete(
+            terminal_interpreter::TerminalExecutionResult::Unit
+        ))
+    );
+    let negative = program.replace(
+        "MID_WRITE",
+        "buf[0] = 7u64;\n    scan_region(@mutable collector, 99u64);",
+    );
+    let refusal = crate::tests::stored_references::run(&negative).expect_err(
+        "buf is still exclusively borrowed by collector.level.items across scan_region",
+    );
+    assert!(refusal.contains("ChangeWhileBorrowed"), "{refusal}");
+}

@@ -714,20 +714,35 @@ impl<'a> super::super::Storage<'a> {
             .segments
             .iter()
             .rposition(|step| *step == terminal_check_tables::bindings::Segment::Referent);
-        let mut candidates_places = Vec::with_capacity(2);
-        if let Some(crossing) = crossing {
-            candidates_places.push(super::super::Lineage {
-                root: place.root,
-                segments: place.segments[..crossing].to_vec(),
-            });
-        } else if let Some(crossing) =
+        let mut candidates_places = Vec::with_capacity(3);
+        let is_view_descriptor = matches!(
+            self.shape(place, Construct::Machine)?,
+            super::super::Shape::View
+        ) || matches!(self.shape(place, Construct::Machine)?, super::super::Shape::Typed(ty)
+            if self.type_index.is_descriptor(ty));
+        let view_crossing =
             terminal_semantics::descriptor_lifetimes::view_element_descriptor_prefix(
                 self.types,
                 self.root_type(place.root, Construct::Machine)?,
                 &place.segments,
             )
-            .map_err(|reason| self.foreign(Construct::Machine, reason))?
-        {
+            .map_err(|reason| self.foreign(Construct::Machine, reason))?;
+        if let Some(crossing) = crossing {
+            candidates_places.push(super::super::Lineage {
+                root: place.root,
+                segments: place.segments[..crossing].to_vec(),
+            });
+            if let Some(view_crossing) = view_crossing
+                && view_crossing > crossing
+            {
+                candidates_places.push(super::super::Lineage {
+                    root: place.root,
+                    segments: place.segments[..view_crossing].to_vec(),
+                });
+            } else if is_view_descriptor {
+                candidates_places.push(place.clone());
+            }
+        } else if let Some(crossing) = view_crossing {
             candidates_places.push(super::super::Lineage {
                 root: place.root,
                 segments: place.segments[..crossing].to_vec(),
@@ -750,11 +765,6 @@ impl<'a> super::super::Storage<'a> {
                 });
             }
         } else {
-            let is_view_descriptor = matches!(
-                self.shape(place, Construct::Machine)?,
-                super::super::Shape::View
-            ) || matches!(self.shape(place, Construct::Machine)?, super::super::Shape::Typed(ty)
-                if self.type_index.is_descriptor(ty));
             if is_view_descriptor {
                 candidates_places.push(place.clone());
             }

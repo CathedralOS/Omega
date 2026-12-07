@@ -128,12 +128,13 @@ impl Bindings {
 /// Control-flow and rank identities are fixed by lowering. A rank that
 /// observes a borrowed descriptor or scalar field also depends on the currently
 /// published callee write effects, so keep the exact interval that must preserve it.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 enum ObservedStorageKind {
     Extent,
     ScalarField,
 }
 
+#[derive(Debug, Clone)]
 struct DescriptorInterval {
     source: StructuralArgument,
     block: BlockId,
@@ -844,7 +845,7 @@ enum RankBinaryOp {
     BitwiseXor,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 enum RankValue {
     Scalar(ValueId),
     Integer(IntegerValue),
@@ -867,24 +868,201 @@ enum RankValue {
         left: Box<RankValue>,
         right: Box<RankValue>,
     },
-    Length(
-        semantic_vocabulary::PlaceId,
-        Vec<terminal_psi::StructuralPathSegment>,
-    ),
-    FieldLength(
-        semantic_vocabulary::PlaceId,
-        Vec<terminal_psi::StructuralPathSegment>,
-        semantic_vocabulary::StructuralFieldId,
-    ),
+    Length {
+        place: semantic_vocabulary::PlaceId,
+        path: Vec<terminal_psi::StructuralPathSegment>,
+        source_value: Option<ValueId>,
+        interval: Option<DescriptorInterval>,
+    },
+    FieldLength {
+        place: semantic_vocabulary::PlaceId,
+        path: Vec<terminal_psi::StructuralPathSegment>,
+        field: semantic_vocabulary::StructuralFieldId,
+        source_value: Option<ValueId>,
+        interval: Option<DescriptorInterval>,
+    },
     ScalarField {
         place: semantic_vocabulary::PlaceId,
         segments: Vec<terminal_psi::StructuralPathSegment>,
         indices: Vec<RankValue>,
+        source_value: Option<ValueId>,
+        interval: Option<DescriptorInterval>,
     },
     Call {
         callee: MachineId,
         arguments: Vec<RankValue>,
     },
+}
+
+fn push_matched_intervals(
+    expected: Option<&DescriptorInterval>,
+    actual: Option<&DescriptorInterval>,
+    required: &mut Vec<DescriptorInterval>,
+) -> Result<(), &'static str> {
+    if let Some(interval) = expected {
+        required.push(interval.clone());
+    }
+    let Some(interval) = actual else {
+        return Err("successor storage changed after its rank observation");
+    };
+    required.push(interval.clone());
+    Ok(())
+}
+
+fn match_rank_values(
+    expected: &RankValue,
+    actual: &RankValue,
+    required: &mut Vec<DescriptorInterval>,
+) -> Result<bool, &'static str> {
+    match (expected, actual) {
+        (RankValue::Scalar(a), RankValue::Scalar(b)) => Ok(a == b),
+        (RankValue::Integer(a), RankValue::Integer(b)) => Ok(a == b),
+        (RankValue::Application(a), RankValue::Application(b)) => Ok(a == b),
+        (
+            RankValue::Cast {
+                to: to_a,
+                operand: op_a,
+            },
+            RankValue::Cast {
+                to: to_b,
+                operand: op_b,
+            },
+        )
+        | (
+            RankValue::TrappingConvert {
+                to: to_a,
+                operand: op_a,
+            },
+            RankValue::TrappingConvert {
+                to: to_b,
+                operand: op_b,
+            },
+        )
+        | (
+            RankValue::View {
+                to: to_a,
+                operand: op_a,
+            },
+            RankValue::View {
+                to: to_b,
+                operand: op_b,
+            },
+        ) => Ok(to_a == to_b && match_rank_values(op_a, op_b, required)?),
+        (RankValue::BitwiseNot(a), RankValue::BitwiseNot(b)) => match_rank_values(a, b, required),
+        (
+            RankValue::Binary {
+                op: op_a,
+                left: l_a,
+                right: r_a,
+            },
+            RankValue::Binary {
+                op: op_b,
+                left: l_b,
+                right: r_b,
+            },
+        ) => Ok(op_a == op_b
+            && match_rank_values(l_a, l_b, required)?
+            && match_rank_values(r_a, r_b, required)?),
+        (
+            RankValue::Length {
+                place: p_a,
+                path: path_a,
+                source_value: src_a,
+                interval: iv_a,
+            },
+            RankValue::Length {
+                place: p_b,
+                path: path_b,
+                source_value: src_b,
+                interval: iv_b,
+            },
+        ) => {
+            if src_a.is_some() && src_a == src_b {
+                return Ok(true);
+            }
+            if p_a != p_b || path_a != path_b {
+                return Ok(false);
+            }
+            push_matched_intervals(iv_a.as_ref(), iv_b.as_ref(), required)?;
+            Ok(true)
+        }
+        (
+            RankValue::FieldLength {
+                place: p_a,
+                path: path_a,
+                field: f_a,
+                source_value: src_a,
+                interval: iv_a,
+            },
+            RankValue::FieldLength {
+                place: p_b,
+                path: path_b,
+                field: f_b,
+                source_value: src_b,
+                interval: iv_b,
+            },
+        ) => {
+            if src_a.is_some() && src_a == src_b {
+                return Ok(true);
+            }
+            if p_a != p_b || path_a != path_b || f_a != f_b {
+                return Ok(false);
+            }
+            push_matched_intervals(iv_a.as_ref(), iv_b.as_ref(), required)?;
+            Ok(true)
+        }
+        (
+            RankValue::ScalarField {
+                place: p_a,
+                segments: seg_a,
+                indices: idx_a,
+                source_value: src_a,
+                interval: iv_a,
+            },
+            RankValue::ScalarField {
+                place: p_b,
+                segments: seg_b,
+                indices: idx_b,
+                source_value: src_b,
+                interval: iv_b,
+            },
+        ) => {
+            if src_a.is_some() && src_a == src_b {
+                return Ok(true);
+            }
+            if p_a != p_b || seg_a != seg_b || idx_a.len() != idx_b.len() {
+                return Ok(false);
+            }
+            for (a, b) in idx_a.iter().zip(idx_b) {
+                if !match_rank_values(a, b, required)? {
+                    return Ok(false);
+                }
+            }
+            push_matched_intervals(iv_a.as_ref(), iv_b.as_ref(), required)?;
+            Ok(true)
+        }
+        (
+            RankValue::Call {
+                callee: c_a,
+                arguments: args_a,
+            },
+            RankValue::Call {
+                callee: c_b,
+                arguments: args_b,
+            },
+        ) => {
+            if c_a != c_b || args_a.len() != args_b.len() {
+                return Ok(false);
+            }
+            for (a, b) in args_a.iter().zip(args_b) {
+                if !match_rank_values(a, b, required)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
 }
 
 struct Normalize<'a> {
@@ -982,7 +1160,11 @@ impl Normalize<'_> {
                         ProgramPoint::Edge(edge),
                         &mut (self.tables.values.len() + 1),
                     )?;
-                    if expected == actual {
+                    let mut matched_intervals = Vec::new();
+                    if match_rank_values(&expected, &actual, &mut matched_intervals)
+                        .map_err(|detail| foreign(self.machine.id, detail))?
+                    {
+                        self.descriptors.extend(matched_intervals);
                         return Ok(());
                     }
                 }
@@ -1312,14 +1494,19 @@ impl Normalize<'_> {
                     }
                     OperationKind::ByteSequenceLength { source }
                     | OperationKind::ElementViewLength { source } => {
-                        let source = self.normalize_storage_observation(
+                        let (source, interval) = self.normalize_storage_observation(
                             source.clone(),
                             before,
                             substitution,
                             used,
                             ObservedStorageKind::Extent,
                         )?;
-                        Ok(RankValue::Length(source.place, source.path))
+                        Ok(RankValue::Length {
+                            place: source.place,
+                            path: source.path,
+                            source_value: substitution.is_none().then_some(value),
+                            interval,
+                        })
                     }
                     OperationKind::StructuralByteSequenceFieldLength {
                         source,
@@ -1345,7 +1532,7 @@ impl Normalize<'_> {
                             path: full_path,
                             access: terminal_psi::StructuralAccess::SharedBorrow,
                         };
-                        let mut resolved = self.normalize_storage_observation(
+                        let (mut resolved, interval) = self.normalize_storage_observation(
                             observed,
                             before,
                             substitution,
@@ -1358,11 +1545,13 @@ impl Normalize<'_> {
                                 "field length rank lost its final field segment",
                             ));
                         }
-                        Ok(RankValue::FieldLength(
-                            resolved.place,
-                            resolved.path,
-                            *field,
-                        ))
+                        Ok(RankValue::FieldLength {
+                            place: resolved.place,
+                            path: resolved.path,
+                            field: *field,
+                            source_value: substitution.is_none().then_some(value),
+                            interval,
+                        })
                     }
                     OperationKind::PrimitiveScalarRead { source, path } => {
                         let observed = StructuralArgument {
@@ -1370,7 +1559,7 @@ impl Normalize<'_> {
                             path: path.clone(),
                             access: terminal_psi::StructuralAccess::SharedBorrow,
                         };
-                        let resolved = self.normalize_storage_observation(
+                        let (resolved, interval) = self.normalize_storage_observation(
                             observed,
                             before,
                             substitution,
@@ -1399,6 +1588,8 @@ impl Normalize<'_> {
                             place: resolved.place,
                             segments,
                             indices,
+                            source_value: substitution.is_none().then_some(value),
+                            interval,
                         })
                     }
                     OperationKind::IntegerWiden { operand }
@@ -1533,7 +1724,7 @@ impl Normalize<'_> {
         substitution: Option<(BlockId, EdgeId, &[ValueId])>,
         used: ProgramPoint,
         kind: ObservedStorageKind,
-    ) -> Checked<StructuralArgument> {
+    ) -> Checked<(StructuralArgument, Option<DescriptorInterval>)> {
         if let Some((target, edge, _)) = substitution {
             if before.0 != target {
                 return Err(foreign(
@@ -1541,14 +1732,14 @@ impl Normalize<'_> {
                     "target rank storage changes before its observation",
                 ));
             }
-            self.descriptors.push(DescriptorInterval {
+            let interval = DescriptorInterval {
                 source: source.clone(),
                 block: target,
                 from: 0,
                 until: before.1 - 1,
                 kind,
                 refusal: "target rank storage changes before its observation",
-            });
+            };
             if let semantic_vocabulary::StructuralPlaceKind::BlockParameter { block, position } =
                 self.machine
                     .structural_places
@@ -1570,6 +1761,7 @@ impl Normalize<'_> {
                 source.path = actual.path.iter().cloned().chain(source.path).collect();
                 source.place = actual.place;
             }
+            Ok((source, Some(interval)))
         } else {
             let (block, last) = self.graph.locate(used)?;
             let end = self
@@ -1581,13 +1773,7 @@ impl Normalize<'_> {
                 .operations
                 .len()
                 .min(last);
-            if before.0 != block {
-                return Err(foreign(
-                    self.machine.id,
-                    "successor storage changed after its rank observation",
-                ));
-            }
-            self.descriptors.push(DescriptorInterval {
+            let interval = (before.0 == block).then(|| DescriptorInterval {
                 source: source.clone(),
                 block,
                 from: before.1,
@@ -1595,8 +1781,8 @@ impl Normalize<'_> {
                 kind,
                 refusal: "successor storage changed after its rank observation",
             });
+            Ok((source, interval))
         }
-        Ok(source)
     }
 }
 
@@ -1875,5 +2061,46 @@ machine entry(k: u64) -> u64 requires k <= 100u64 terminates by k + 1u64 {
         .expect("mismatched rank arithmetic policy must be refused");
         assert_eq!(err.reason, RefusalReason::ForeignIdentity, "{err:?}");
         assert!(err.detail.contains("successor rank"), "{err:?}");
+    }
+
+    #[test]
+    fn scalar_field_read_across_branch_and_mutation_in_successor_rank_argument_accepts() {
+        let source = r#"
+data State {
+    step: u64;
+    acc: u64;
+}
+
+machine entry(s: @mutable State, n: u64) -> u64 {
+    transition { _ -> pump(s, 0u64, n) }
+
+    machine pump(s: @mutable State, pos: u64, limit: u64) -> u64
+        terminates by (pos, limit) -> |nat|::Nat::BoundedDistance
+    {
+        transition pos < limit {
+            true -> hit(s, pos, limit),
+            false -> pos
+        }
+    }
+
+    machine hit(s: @mutable State, pos: u64, limit: u64) -> u64
+        requires pos < limit
+        terminates by (pos, limit) -> |nat|::Nat::BoundedDistance
+    {
+        let step: u64 = s.step;
+        s.acc = pos;
+        transition step > 0u64 && step <= limit - pos {
+            true -> pump(s, pos + step, limit),
+            false -> pos
+        }
+    }
+}
+"#;
+        let lowered = lower_entry(source);
+        let verdict = crate::judge(Ok(lowered)).unwrap();
+        assert!(
+            matches!(verdict, RouteVerdict::Accepted(_)),
+            "scalar field read used in successor rank argument must accept: {verdict:?}"
+        );
     }
 }

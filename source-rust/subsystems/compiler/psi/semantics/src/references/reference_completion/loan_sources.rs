@@ -143,15 +143,17 @@ pub fn incoming_view_query(
                 DescriptorContentsQuery::from_location(location)
             }
             DescriptorSourceOrigin::IncomingContents { query, projection }
-                if !projection.indirect
-                    && projection
-                        .original_descriptor_path()
-                        .is_some_and(|path| path.is_empty()) =>
+                if !projection.upgraded_mutability && !projection.is_native_enclosing_storage() =>
             {
                 query.clone()
             }
             _ => return Err("the view's original borrow cannot be identified"),
         };
+        let allows_reference_steps = matches!(
+            origin,
+            DescriptorSourceOrigin::IncomingSlot(_)
+                | DescriptorSourceOrigin::IncomingContents { .. }
+        );
         let parameter =
             crate::exactly_one::exactly_one(machine.structural_parameters.iter(), |parameter| {
                 parameter.place == query.root
@@ -164,11 +166,33 @@ pub fn incoming_view_query(
                 &location.path,
             )
             .ok_or("the view's original borrowed field cannot be identified")?;
-            if !crate::projection_stays_in_inline_storage(
-                module.types.structural_types.iter(),
-                parameter.structural_type,
-                &path,
-            ) {
+            let path_valid = if allows_reference_steps {
+                query
+                    .inline_steps(&module.types.structural_types, parameter.structural_type)
+                    .is_some_and(|inline| {
+                        query
+                            .steps
+                            .iter()
+                            .zip(inline)
+                            .all(|(step, is_inline)| match step {
+                                DescriptorContentsStep::Address(segment) => {
+                                    is_inline
+                                        || matches!(
+                                            segment,
+                                            terminal_psi::ResolvedStructuralPathSegment::Referent
+                                        )
+                                }
+                                DescriptorContentsStep::Element { .. } => true,
+                            })
+                    })
+            } else {
+                crate::projection_stays_in_inline_storage(
+                    module.types.structural_types.iter(),
+                    parameter.structural_type,
+                    &path,
+                )
+            };
+            if !path_valid {
                 return Err("the view's original borrowed field cannot be identified");
             }
             // Only a checked step can release the slice held inside this owner.
@@ -199,12 +223,35 @@ pub fn incoming_view_query(
                     .iter()
                     .zip(inline)
                     .all(|(step, is_inline)| match step {
-                        DescriptorContentsStep::Address(_) => is_inline,
+                        DescriptorContentsStep::Address(segment) => {
+                            is_inline
+                                || (allows_reference_steps
+                                    && matches!(
+                                        segment,
+                                        terminal_psi::ResolvedStructuralPathSegment::Referent
+                                    ))
+                        }
                         DescriptorContentsStep::Element { .. } => true,
                     });
-            address_steps_inline
-                && borrowed_query_descriptor_shape(module, parameter.structural_type, &query)
+            let prefix_before_element: Vec<_> = query
+                .steps
+                .iter()
+                .map_while(|step| match step {
+                    DescriptorContentsStep::Address(segment) => Some(*segment),
+                    DescriptorContentsStep::Element { .. } => None,
+                })
+                .collect();
+            let valid_shape =
+                borrowed_query_descriptor_shape(module, parameter.structural_type, &query)
                     .is_some()
+                    || (allows_reference_steps
+                        && borrowed_descriptor_shape(
+                            module,
+                            parameter.structural_type,
+                            &prefix_before_element,
+                        )
+                        .is_some());
+            address_steps_inline && valid_shape
         };
         if !valid {
             return Err("the view's original borrowed field cannot be identified");
