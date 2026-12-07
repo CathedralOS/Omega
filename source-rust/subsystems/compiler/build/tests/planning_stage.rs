@@ -13,6 +13,38 @@ use semantic_vocabulary::NativeBindingLocator;
 use std::sync::OnceLock;
 use target::TargetProfile;
 
+/// Serves declaration queries for builds that inspect their own Product declarations
+/// (such as `source/library/system/build.omg` via `|reflect|::parameter`).
+struct ProductQueries<'a> {
+    root: &'a package_manager::resolution::source::AcquiredBuildSource,
+}
+
+impl project_build::PlanningServices for ProductQueries<'_> {
+    fn query_dependencies(
+        &mut self,
+        _activation: &build_execution::TerminalBuildActivation,
+        _query: &build_execution::host::bindings::BuildProductQuery,
+    ) -> Result<
+        Vec<package_compilation::source_imports::ProductQueryDependency>,
+        build_execution::CompileFailure,
+    > {
+        Ok(Vec::new())
+    }
+
+    fn declared_source(
+        &mut self,
+        activation: &build_execution::TerminalBuildActivation,
+    ) -> Result<
+        Option<package_compilation::PackageCompilationInputs>,
+        build_execution::CompileFailure,
+    > {
+        self.root
+            .declared_source_inputs(activation)
+            .map(Some)
+            .map_err(|reason| vec![diagnostics::Diagnostic::error(reason)].into())
+    }
+}
+
 #[test]
 fn alpha_service_defaults_are_returned_by_the_standard_library_build() {
     use semantic_vocabulary::source_selections::ProductTarget;
@@ -77,7 +109,7 @@ fn alpha_service_defaults_are_returned_by_the_standard_library_build() {
             Default::default(),
         )
         .unwrap();
-        let evaluated = interpret(prepared, &mut ())
+        let evaluated = interpret(prepared, &mut ProductQueries { root: &acquired })
             .unwrap()
             .complete(None)
             .unwrap();
@@ -228,10 +260,71 @@ fn authored_build_returns_its_application_and_target_bindings() {
             .declare_source_result(&stage.source_result().unwrap())
             .is_err()
     );
+    let mut acquisitions = project.source_acquisitions().unwrap();
+    let acquired = acquisitions.retain_root(acquired).unwrap();
     let declaration = acquired.declare_build(stage.returned()).unwrap();
     let subject = declaration.identity();
-    let ExecutedSourceResolution::Complete(graph) = declaration.resolve().unwrap() else {
-        panic!("the fixture declares no dependencies")
+    let mut next = declaration.resolve().unwrap();
+    let mut dependency_ordinal = 0;
+    let graph = loop {
+        match next {
+            ExecutedSourceResolution::Complete(graph) => break graph,
+            ExecutedSourceResolution::Request(pending) => {
+                let package_manager::resolution::source::AcquiredSourceSelection::Source(source) =
+                    acquisitions
+                        .acquire_issued(
+                            &acquired,
+                            stage.returned().requests(),
+                            build_declarations::DependencyPurpose::Product,
+                            dependency_ordinal,
+                        )
+                        .unwrap()
+                else {
+                    panic!("unexpected workspace dependency");
+                };
+                dependency_ordinal += 1;
+                match pending.select(source).unwrap() {
+                    package_manager::resolution::source::BuildSourceAcquisition::Reused(
+                        _,
+                        resolved,
+                    ) => {
+                        next = resolved;
+                    }
+                    package_manager::resolution::source::BuildSourceAcquisition::Execute(
+                        dependency,
+                    ) => {
+                        let dep_entry = dependency.entry_path();
+                        let dep_prepared = prepare(
+                            PlanningRequest {
+                                root: &dep_entry,
+                                sources: PlanningSources::Captured(dependency.source_capture()),
+                                execution: BuildExecutionInputs::default(),
+                                artifact_only: false,
+                            },
+                            Default::default(),
+                            Default::default(),
+                        )
+                        .unwrap();
+                        let dep_stage = interpret(
+                            dep_prepared,
+                            &mut ProductQueries {
+                                root: dependency.acquired_source(),
+                            },
+                        )
+                        .unwrap();
+                        let dep_declaration = dependency
+                            .acquired_source()
+                            .declare_build(dep_stage.returned())
+                            .unwrap();
+                        let (_, resolved) = dependency.complete_declared(&dep_declaration).unwrap();
+                        next = resolved;
+                    }
+                    package_manager::resolution::source::BuildSourceAcquisition::Workspace {
+                        ..
+                    } => panic!("unexpected workspace dependency"),
+                }
+            }
+        }
     };
     let inputs = graph
         .join_source_result(subject, &mut stage.source_result().unwrap())
@@ -335,16 +428,29 @@ fn authored_build_returns_its_application_and_target_bindings() {
         panic!("the selected Linux entry must be the only published physical entry");
     };
     assert_eq!(entry.target, "linux_x86_64");
-    let [boundary] = module.interfaces.boundary_machines.as_slice() else {
-        panic!("getpid must be the only reached native requirement");
-    };
-    assert!(
-        module
-            .calling_abi_identity(boundary.id)
-            .unwrap()
-            .requirement_identity
-            .contains("HostProcessId::get")
-    );
+    let mut boundary_requirements: Vec<_> = module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .map(|boundary| {
+            module
+                .calling_abi_identity(boundary.id)
+                .unwrap()
+                .requirement_identity
+        })
+        .collect();
+    boundary_requirements.sort_unstable();
+    assert_eq!(boundary_requirements.len(), 3, "{boundary_requirements:?}");
+    for expected in [
+        "main.omg::HostProcessId::get",
+        "main.omg::LinuxArm64HostProcessId::get",
+        "main.omg::LinuxX86HostProcessId::get",
+    ] {
+        assert!(
+            boundary_requirements.iter().any(|id| id.contains(expected)),
+            "missing `{expected}` in {boundary_requirements:?}"
+        );
+    }
     // A saved program enters with the receiving host's installation. The
     // source Build's syscall choice cannot authorize an otherwise empty host.
     let reopened = std::sync::Arc::new(
