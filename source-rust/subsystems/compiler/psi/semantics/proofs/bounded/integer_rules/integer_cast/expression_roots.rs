@@ -100,7 +100,7 @@ fn expression_root_transports_only_independently_proved_endpoints() {
         let proof = ProofNode {
             conclusion: conclusion.clone(),
             rule: ProofRule::IntegerCastBound {
-                root_bound: Box::new(assumption_proof(root_bound.clone(), 0)),
+                root_bound: std::sync::Arc::new(assumption_proof(root_bound.clone(), 0)),
                 witness: fixture.witness(),
             },
         };

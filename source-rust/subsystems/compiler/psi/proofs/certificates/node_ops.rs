@@ -1,8 +1,4 @@
 use super::nodes::{ProofNode, ProofRule};
-use super::witnesses::{
-    IntegerAffineWitness, IntegerCastChainWitness, IntegerCorrelatedForbiddenRootWitness,
-};
-use semantic_vocabulary::{IntegerMathTerm, Proposition};
 use std::sync::Arc;
 
 impl Eq for ProofNode {}
@@ -17,18 +13,6 @@ impl PartialEq for ProofNode {
 impl PartialEq for ProofRule {
     fn eq(&self, other: &Self) -> bool {
         proof_rules_equal(self, other)
-    }
-}
-
-impl Clone for ProofNode {
-    fn clone(&self) -> Self {
-        clone_proof_node(self)
-    }
-}
-
-impl Clone for ProofRule {
-    fn clone(&self) -> Self {
-        clone_proof_rule(self)
     }
 }
 
@@ -49,28 +33,52 @@ impl Drop for ProofRule {
         if is_leaf_rule(self) {
             return;
         }
+        let sentinel = drop_leaf_sentinel();
         let mut stack = Vec::new();
-        drain_rule_children(self, &mut stack);
+        drain_rule_children(self, &mut stack, sentinel);
         while let Some(mut rule) = stack.pop() {
-            drain_rule_children(&mut rule, &mut stack);
+            drain_rule_children(&mut rule, &mut stack, sentinel);
         }
     }
 }
 
-fn push_node_rule(node: &mut ProofNode, stack: &mut Vec<ProofRule>) {
-    if !is_leaf_rule(&node.rule) {
+fn drop_leaf_sentinel() -> &'static Arc<ProofNode> {
+    static SENTINEL: std::sync::OnceLock<Arc<ProofNode>> = std::sync::OnceLock::new();
+    SENTINEL.get_or_init(|| {
+        Arc::new(ProofNode {
+            conclusion: semantic_vocabulary::Proposition::Truth,
+            rule: ProofRule::IntegerFloatExact,
+        })
+    })
+}
+
+fn push_owned_arc_node_rule(arc: Arc<ProofNode>, stack: &mut Vec<ProofRule>) {
+    // Take each child `Arc` by value so non-unique references decrement
+    // immediately before later siblings are inspected. That ensures the final
+    // sibling observes refcount 1 and hands its inner rule to the iterative
+    // stack rather than dropping recursively on the host stack.
+    if let Ok(mut node) = Arc::try_unwrap(arc)
+        && !is_leaf_rule(&node.rule)
+    {
         let extracted = std::mem::replace(&mut node.rule, ProofRule::IntegerFloatExact);
         stack.push(extracted);
     }
 }
 
-fn push_arc_node_rule(arc: &mut Arc<ProofNode>, stack: &mut Vec<ProofRule>) {
-    if let Some(node) = Arc::get_mut(arc) {
-        push_node_rule(node, stack);
-    }
+fn push_arc_node_rule(
+    arc: &mut Arc<ProofNode>,
+    stack: &mut Vec<ProofRule>,
+    sentinel: &Arc<ProofNode>,
+) {
+    let taken = std::mem::replace(arc, Arc::clone(sentinel));
+    push_owned_arc_node_rule(taken, stack);
 }
 
-fn drain_rule_children(rule: &mut ProofRule, stack: &mut Vec<ProofRule>) {
+fn drain_rule_children(
+    rule: &mut ProofRule,
+    stack: &mut Vec<ProofRule>,
+    sentinel: &Arc<ProofNode>,
+) {
     match rule {
         ProofRule::IntegerFloatExact
         | ProofRule::StructuralCaseExhaustion
@@ -79,21 +87,25 @@ fn drain_rule_children(rule: &mut ProofRule, stack: &mut Vec<ProofRule>) {
         | ProofRule::Assumption { .. }
         | ProofRule::IntegerCorrelatedForbiddenRoots { .. } => {}
         ProofRule::FloatIntegerConversion { premise, computed } => {
-            push_node_rule(premise, stack);
-            if let Some(computed) = computed {
-                push_node_rule(computed, stack);
+            push_arc_node_rule(premise, stack, sentinel);
+            if let Some(computed) = computed.take() {
+                push_owned_arc_node_rule(computed, stack);
             }
         }
         ProofRule::ValueEqualityTransport {
             premise,
             equalities,
         } => {
-            push_arc_node_rule(premise, stack);
-            for equality in equalities {
-                push_arc_node_rule(equality, stack);
+            push_arc_node_rule(premise, stack, sentinel);
+            for equality in equalities.drain(..) {
+                push_owned_arc_node_rule(equality, stack);
             }
         }
         ProofRule::PredicateDenotation { premise }
+        | ProofRule::ConjunctionElimination {
+            conjunction: premise,
+            ..
+        }
         | ProofRule::DisjunctionIntroduction {
             disjunct: premise, ..
         }
@@ -113,25 +125,22 @@ fn drain_rule_children(rule: &mut ProofRule, stack: &mut Vec<ProofRule>) {
             ..
         }
         | ProofRule::IntegerPowerOfTwoOrder { order: premise } => {
-            push_node_rule(premise, stack);
-        }
-        ProofRule::ConjunctionElimination { conjunction, .. } => {
-            push_arc_node_rule(conjunction, stack);
+            push_arc_node_rule(premise, stack, sentinel);
         }
         ProofRule::ConjunctionIntroduction(nodes)
         | ProofRule::IeeeFloatOrderChain(nodes)
         | ProofRule::FloatMeaningNormalization(nodes) => {
-            for node in nodes {
-                push_node_rule(node, stack);
+            for node in nodes.drain(..) {
+                push_owned_arc_node_rule(node, stack);
             }
         }
         ProofRule::DisjunctionElimination {
             disjunction,
             branches,
         } => {
-            push_node_rule(disjunction, stack);
-            for branch in branches {
-                push_node_rule(branch, stack);
+            push_arc_node_rule(disjunction, stack, sentinel);
+            for branch in branches.drain(..) {
+                push_owned_arc_node_rule(branch, stack);
             }
         }
         ProofRule::ImplicationElimination {
@@ -181,17 +190,17 @@ fn drain_rule_children(rule: &mut ProofRule, stack: &mut Vec<ProofRule>) {
             right_bound: second,
             ..
         } => {
-            push_node_rule(first, stack);
-            push_node_rule(second, stack);
+            push_arc_node_rule(first, stack, sentinel);
+            push_arc_node_rule(second, stack, sentinel);
         }
         ProofRule::IntegerSubtractAntitone {
             smaller,
             larger,
             order,
         } => {
-            push_node_rule(smaller, stack);
-            push_node_rule(larger, stack);
-            push_node_rule(order, stack);
+            push_arc_node_rule(smaller, stack, sentinel);
+            push_arc_node_rule(larger, stack, sentinel);
+            push_arc_node_rule(order, stack, sentinel);
         }
     }
 }
@@ -621,497 +630,6 @@ fn compare_rules_step<'a>(
     }
 }
 
-enum CloneFrame {
-    WrapNode(Proposition),
-    FloatIntegerConversion { has_computed: bool },
-    PredicateDenotation,
-    ConjunctionIntroduction { count: usize },
-    DisjunctionIntroduction { index: usize },
-    DisjunctionElimination { branch_count: usize },
-    ImplicationIntroduction,
-    ImplicationElimination,
-    EqualityTransitivity,
-    EqualitySymmetry,
-    IntegerOrderWeakening,
-    IntegerOrderDiscreteness,
-    IntegerMathOrderTranslation { addend: IntegerMathTerm },
-    IntegerMultiplyOrder,
-    IntegerOrderAntisymmetry,
-    IntegerSubtractOrder,
-    IntegerAddOrder,
-    IntegerSubtractAntitone,
-    IntegerLessOrEqualTransitivity,
-    IntegerStrictOrderTransitivity,
-    IntegerOrderSubstitution { endpoint: usize },
-    IntegerAffineBound { witness: IntegerAffineWitness },
-    IntegerExactAddDefinitionBound { definition_axiom: usize },
-    IntegerExactSubtractDefinitionBound { definition_axiom: usize },
-    IntegerCastBound { witness: IntegerCastChainWitness },
-    IntegerPowerOfTwoOrder,
-    IeeeFloatOrderChain { count: usize },
-    FloatMeaningNormalization { count: usize },
-}
-
-enum CloneWork<'a> {
-    VisitNode(&'a ProofNode),
-    VisitRule(&'a ProofRule),
-    Build(CloneFrame),
-}
-
-fn clone_proof_node(root: &ProofNode) -> ProofNode {
-    let mut work = vec![CloneWork::VisitNode(root)];
-    let mut built_nodes: Vec<ProofNode> = Vec::new();
-    let mut built_rules: Vec<ProofRule> = Vec::new();
-    run_clone(&mut work, &mut built_nodes, &mut built_rules);
-    built_nodes.pop().expect("root proof node must be cloned")
-}
-
-fn clone_proof_rule(root: &ProofRule) -> ProofRule {
-    let mut work = vec![CloneWork::VisitRule(root)];
-    let mut built_nodes: Vec<ProofNode> = Vec::new();
-    let mut built_rules: Vec<ProofRule> = Vec::new();
-    run_clone(&mut work, &mut built_nodes, &mut built_rules);
-    built_rules.pop().expect("root proof rule must be cloned")
-}
-
-fn run_clone<'a>(
-    work: &mut Vec<CloneWork<'a>>,
-    built_nodes: &mut Vec<ProofNode>,
-    built_rules: &mut Vec<ProofRule>,
-) {
-    while let Some(task) = work.pop() {
-        match task {
-            CloneWork::VisitNode(node) => {
-                work.push(CloneWork::Build(CloneFrame::WrapNode(
-                    node.conclusion.clone(),
-                )));
-                work.push(CloneWork::VisitRule(&node.rule));
-            }
-            CloneWork::VisitRule(rule) => match rule {
-                ProofRule::IntegerFloatExact => built_rules.push(ProofRule::IntegerFloatExact),
-                ProofRule::StructuralCaseExhaustion => {
-                    built_rules.push(ProofRule::StructuralCaseExhaustion);
-                }
-                ProofRule::Primitive(judgment) => built_rules.push(ProofRule::Primitive(*judgment)),
-                ProofRule::SemanticAxiom { index } => {
-                    built_rules.push(ProofRule::SemanticAxiom { index: *index });
-                }
-                ProofRule::Assumption { index } => {
-                    built_rules.push(ProofRule::Assumption { index: *index });
-                }
-                ProofRule::ValueEqualityTransport {
-                    premise,
-                    equalities,
-                } => {
-                    built_rules.push(ProofRule::ValueEqualityTransport {
-                        premise: Arc::clone(premise),
-                        equalities: equalities.iter().map(Arc::clone).collect(),
-                    });
-                }
-                ProofRule::ConjunctionElimination {
-                    conjunction,
-                    conjunct,
-                } => {
-                    built_rules.push(ProofRule::ConjunctionElimination {
-                        conjunction: Arc::clone(conjunction),
-                        conjunct: *conjunct,
-                    });
-                }
-                ProofRule::IntegerCorrelatedForbiddenRoots { witness } => {
-                    let witness: IntegerCorrelatedForbiddenRootWitness = witness.clone();
-                    built_rules.push(ProofRule::IntegerCorrelatedForbiddenRoots { witness });
-                }
-                ProofRule::FloatIntegerConversion { premise, computed } => {
-                    work.push(CloneWork::Build(CloneFrame::FloatIntegerConversion {
-                        has_computed: computed.is_some(),
-                    }));
-                    if let Some(computed) = computed {
-                        work.push(CloneWork::VisitNode(computed));
-                    }
-                    work.push(CloneWork::VisitNode(premise));
-                }
-                ProofRule::PredicateDenotation { premise } => {
-                    work.push(CloneWork::Build(CloneFrame::PredicateDenotation));
-                    work.push(CloneWork::VisitNode(premise));
-                }
-                ProofRule::ConjunctionIntroduction(nodes) => {
-                    work.push(CloneWork::Build(CloneFrame::ConjunctionIntroduction {
-                        count: nodes.len(),
-                    }));
-                    for node in nodes.iter().rev() {
-                        work.push(CloneWork::VisitNode(node));
-                    }
-                }
-                ProofRule::DisjunctionIntroduction { disjunct, index } => {
-                    work.push(CloneWork::Build(CloneFrame::DisjunctionIntroduction {
-                        index: *index,
-                    }));
-                    work.push(CloneWork::VisitNode(disjunct));
-                }
-                ProofRule::DisjunctionElimination {
-                    disjunction,
-                    branches,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::DisjunctionElimination {
-                        branch_count: branches.len(),
-                    }));
-                    for branch in branches.iter().rev() {
-                        work.push(CloneWork::VisitNode(branch));
-                    }
-                    work.push(CloneWork::VisitNode(disjunction));
-                }
-                ProofRule::ImplicationIntroduction { body } => {
-                    work.push(CloneWork::Build(CloneFrame::ImplicationIntroduction));
-                    work.push(CloneWork::VisitNode(body));
-                }
-                ProofRule::ImplicationElimination {
-                    implication,
-                    premise,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::ImplicationElimination));
-                    work.push(CloneWork::VisitNode(premise));
-                    work.push(CloneWork::VisitNode(implication));
-                }
-                ProofRule::EqualityTransitivity {
-                    left_equals_middle,
-                    middle_equals_right,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::EqualityTransitivity));
-                    work.push(CloneWork::VisitNode(middle_equals_right));
-                    work.push(CloneWork::VisitNode(left_equals_middle));
-                }
-                ProofRule::EqualitySymmetry { equality } => {
-                    work.push(CloneWork::Build(CloneFrame::EqualitySymmetry));
-                    work.push(CloneWork::VisitNode(equality));
-                }
-                ProofRule::IntegerOrderWeakening { relation } => {
-                    work.push(CloneWork::Build(CloneFrame::IntegerOrderWeakening));
-                    work.push(CloneWork::VisitNode(relation));
-                }
-                ProofRule::IntegerOrderDiscreteness { relation } => {
-                    work.push(CloneWork::Build(CloneFrame::IntegerOrderDiscreteness));
-                    work.push(CloneWork::VisitNode(relation));
-                }
-                ProofRule::IntegerMathOrderTranslation { relation, addend } => {
-                    work.push(CloneWork::Build(CloneFrame::IntegerMathOrderTranslation {
-                        addend: addend.clone(),
-                    }));
-                    work.push(CloneWork::VisitNode(relation));
-                }
-                ProofRule::IntegerMultiplyOrder {
-                    nonnegative,
-                    relation,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::IntegerMultiplyOrder));
-                    work.push(CloneWork::VisitNode(relation));
-                    work.push(CloneWork::VisitNode(nonnegative));
-                }
-                ProofRule::IntegerOrderAntisymmetry { forward, backward } => {
-                    work.push(CloneWork::Build(CloneFrame::IntegerOrderAntisymmetry));
-                    work.push(CloneWork::VisitNode(backward));
-                    work.push(CloneWork::VisitNode(forward));
-                }
-                ProofRule::IntegerSubtractOrder {
-                    difference,
-                    positive,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::IntegerSubtractOrder));
-                    work.push(CloneWork::VisitNode(positive));
-                    work.push(CloneWork::VisitNode(difference));
-                }
-                ProofRule::IntegerAddOrder { sum, positive } => {
-                    work.push(CloneWork::Build(CloneFrame::IntegerAddOrder));
-                    work.push(CloneWork::VisitNode(positive));
-                    work.push(CloneWork::VisitNode(sum));
-                }
-                ProofRule::IntegerSubtractAntitone {
-                    smaller,
-                    larger,
-                    order,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::IntegerSubtractAntitone));
-                    work.push(CloneWork::VisitNode(order));
-                    work.push(CloneWork::VisitNode(larger));
-                    work.push(CloneWork::VisitNode(smaller));
-                }
-                ProofRule::IntegerLessOrEqualTransitivity {
-                    left_less_or_equal_middle,
-                    middle_less_or_equal_right,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::IntegerLessOrEqualTransitivity));
-                    work.push(CloneWork::VisitNode(middle_less_or_equal_right));
-                    work.push(CloneWork::VisitNode(left_less_or_equal_middle));
-                }
-                ProofRule::IntegerStrictOrderTransitivity {
-                    left_to_middle,
-                    middle_to_right,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::IntegerStrictOrderTransitivity));
-                    work.push(CloneWork::VisitNode(middle_to_right));
-                    work.push(CloneWork::VisitNode(left_to_middle));
-                }
-                ProofRule::IntegerOrderSubstitution {
-                    relation,
-                    equality,
-                    endpoint,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::IntegerOrderSubstitution {
-                        endpoint: *endpoint,
-                    }));
-                    work.push(CloneWork::VisitNode(equality));
-                    work.push(CloneWork::VisitNode(relation));
-                }
-                ProofRule::IntegerAffineBound {
-                    root_bound,
-                    witness,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::IntegerAffineBound {
-                        witness: witness.clone(),
-                    }));
-                    work.push(CloneWork::VisitNode(root_bound));
-                }
-                ProofRule::IntegerExactAddDefinitionBound {
-                    left_bound,
-                    right_bound,
-                    definition_axiom,
-                } => {
-                    work.push(CloneWork::Build(
-                        CloneFrame::IntegerExactAddDefinitionBound {
-                            definition_axiom: *definition_axiom,
-                        },
-                    ));
-                    work.push(CloneWork::VisitNode(right_bound));
-                    work.push(CloneWork::VisitNode(left_bound));
-                }
-                ProofRule::IntegerExactSubtractDefinitionBound {
-                    left_bound,
-                    right_bound,
-                    definition_axiom,
-                } => {
-                    work.push(CloneWork::Build(
-                        CloneFrame::IntegerExactSubtractDefinitionBound {
-                            definition_axiom: *definition_axiom,
-                        },
-                    ));
-                    work.push(CloneWork::VisitNode(right_bound));
-                    work.push(CloneWork::VisitNode(left_bound));
-                }
-                ProofRule::IntegerCastBound {
-                    root_bound,
-                    witness,
-                } => {
-                    work.push(CloneWork::Build(CloneFrame::IntegerCastBound {
-                        witness: witness.clone(),
-                    }));
-                    work.push(CloneWork::VisitNode(root_bound));
-                }
-                ProofRule::IntegerPowerOfTwoOrder { order } => {
-                    work.push(CloneWork::Build(CloneFrame::IntegerPowerOfTwoOrder));
-                    work.push(CloneWork::VisitNode(order));
-                }
-                ProofRule::IeeeFloatOrderChain(nodes) => {
-                    work.push(CloneWork::Build(CloneFrame::IeeeFloatOrderChain {
-                        count: nodes.len(),
-                    }));
-                    for node in nodes.iter().rev() {
-                        work.push(CloneWork::VisitNode(node));
-                    }
-                }
-                ProofRule::FloatMeaningNormalization(nodes) => {
-                    work.push(CloneWork::Build(CloneFrame::FloatMeaningNormalization {
-                        count: nodes.len(),
-                    }));
-                    for node in nodes.iter().rev() {
-                        work.push(CloneWork::VisitNode(node));
-                    }
-                }
-            },
-            CloneWork::Build(frame) => match frame {
-                CloneFrame::WrapNode(conclusion) => {
-                    let rule = built_rules.pop().expect("cloned rule for proof node");
-                    built_nodes.push(ProofNode { conclusion, rule });
-                }
-                CloneFrame::FloatIntegerConversion { has_computed } => {
-                    let computed = has_computed
-                        .then(|| Box::new(built_nodes.pop().expect("cloned computed premise")));
-                    let premise = Box::new(built_nodes.pop().expect("cloned conversion premise"));
-                    built_rules.push(ProofRule::FloatIntegerConversion { premise, computed });
-                }
-                CloneFrame::PredicateDenotation => {
-                    let premise = Box::new(built_nodes.pop().expect("cloned premise"));
-                    built_rules.push(ProofRule::PredicateDenotation { premise });
-                }
-                CloneFrame::ConjunctionIntroduction { count } => {
-                    let start = built_nodes.len() - count;
-                    built_rules.push(ProofRule::ConjunctionIntroduction(
-                        built_nodes.drain(start..).collect(),
-                    ));
-                }
-                CloneFrame::DisjunctionIntroduction { index } => {
-                    let disjunct = Box::new(built_nodes.pop().expect("cloned disjunct"));
-                    built_rules.push(ProofRule::DisjunctionIntroduction { disjunct, index });
-                }
-                CloneFrame::DisjunctionElimination { branch_count } => {
-                    let start = built_nodes.len() - branch_count;
-                    let branches = built_nodes.drain(start..).collect();
-                    let disjunction = Box::new(built_nodes.pop().expect("cloned disjunction"));
-                    built_rules.push(ProofRule::DisjunctionElimination {
-                        disjunction,
-                        branches,
-                    });
-                }
-                CloneFrame::ImplicationIntroduction => {
-                    let body = Box::new(built_nodes.pop().expect("cloned implication body"));
-                    built_rules.push(ProofRule::ImplicationIntroduction { body });
-                }
-                CloneFrame::ImplicationElimination => {
-                    let premise = Box::new(built_nodes.pop().expect("cloned premise"));
-                    let implication = Box::new(built_nodes.pop().expect("cloned implication"));
-                    built_rules.push(ProofRule::ImplicationElimination {
-                        implication,
-                        premise,
-                    });
-                }
-                CloneFrame::EqualityTransitivity => {
-                    let middle_equals_right = Box::new(built_nodes.pop().expect("cloned right"));
-                    let left_equals_middle = Box::new(built_nodes.pop().expect("cloned left"));
-                    built_rules.push(ProofRule::EqualityTransitivity {
-                        left_equals_middle,
-                        middle_equals_right,
-                    });
-                }
-                CloneFrame::EqualitySymmetry => {
-                    let equality = Box::new(built_nodes.pop().expect("cloned equality"));
-                    built_rules.push(ProofRule::EqualitySymmetry { equality });
-                }
-                CloneFrame::IntegerOrderWeakening => {
-                    let relation = Box::new(built_nodes.pop().expect("cloned relation"));
-                    built_rules.push(ProofRule::IntegerOrderWeakening { relation });
-                }
-                CloneFrame::IntegerOrderDiscreteness => {
-                    let relation = Box::new(built_nodes.pop().expect("cloned relation"));
-                    built_rules.push(ProofRule::IntegerOrderDiscreteness { relation });
-                }
-                CloneFrame::IntegerMathOrderTranslation { addend } => {
-                    let relation = Box::new(built_nodes.pop().expect("cloned relation"));
-                    built_rules.push(ProofRule::IntegerMathOrderTranslation { relation, addend });
-                }
-                CloneFrame::IntegerMultiplyOrder => {
-                    let relation = Box::new(built_nodes.pop().expect("cloned relation"));
-                    let nonnegative = Box::new(built_nodes.pop().expect("cloned nonnegative"));
-                    built_rules.push(ProofRule::IntegerMultiplyOrder {
-                        nonnegative,
-                        relation,
-                    });
-                }
-                CloneFrame::IntegerOrderAntisymmetry => {
-                    let backward = Box::new(built_nodes.pop().expect("cloned backward"));
-                    let forward = Box::new(built_nodes.pop().expect("cloned forward"));
-                    built_rules.push(ProofRule::IntegerOrderAntisymmetry { forward, backward });
-                }
-                CloneFrame::IntegerSubtractOrder => {
-                    let positive = Box::new(built_nodes.pop().expect("cloned positive"));
-                    let difference = Box::new(built_nodes.pop().expect("cloned difference"));
-                    built_rules.push(ProofRule::IntegerSubtractOrder {
-                        difference,
-                        positive,
-                    });
-                }
-                CloneFrame::IntegerAddOrder => {
-                    let positive = Box::new(built_nodes.pop().expect("cloned positive"));
-                    let sum = Box::new(built_nodes.pop().expect("cloned sum"));
-                    built_rules.push(ProofRule::IntegerAddOrder { sum, positive });
-                }
-                CloneFrame::IntegerSubtractAntitone => {
-                    let order = Box::new(built_nodes.pop().expect("cloned order"));
-                    let larger = Box::new(built_nodes.pop().expect("cloned larger"));
-                    let smaller = Box::new(built_nodes.pop().expect("cloned smaller"));
-                    built_rules.push(ProofRule::IntegerSubtractAntitone {
-                        smaller,
-                        larger,
-                        order,
-                    });
-                }
-                CloneFrame::IntegerLessOrEqualTransitivity => {
-                    let middle_less_or_equal_right =
-                        Box::new(built_nodes.pop().expect("cloned right"));
-                    let left_less_or_equal_middle =
-                        Box::new(built_nodes.pop().expect("cloned left"));
-                    built_rules.push(ProofRule::IntegerLessOrEqualTransitivity {
-                        left_less_or_equal_middle,
-                        middle_less_or_equal_right,
-                    });
-                }
-                CloneFrame::IntegerStrictOrderTransitivity => {
-                    let middle_to_right = Box::new(built_nodes.pop().expect("cloned right"));
-                    let left_to_middle = Box::new(built_nodes.pop().expect("cloned left"));
-                    built_rules.push(ProofRule::IntegerStrictOrderTransitivity {
-                        left_to_middle,
-                        middle_to_right,
-                    });
-                }
-                CloneFrame::IntegerOrderSubstitution { endpoint } => {
-                    let equality = Box::new(built_nodes.pop().expect("cloned equality"));
-                    let relation = Box::new(built_nodes.pop().expect("cloned relation"));
-                    built_rules.push(ProofRule::IntegerOrderSubstitution {
-                        relation,
-                        equality,
-                        endpoint,
-                    });
-                }
-                CloneFrame::IntegerAffineBound { witness } => {
-                    let root_bound = Box::new(built_nodes.pop().expect("cloned root bound"));
-                    built_rules.push(ProofRule::IntegerAffineBound {
-                        root_bound,
-                        witness,
-                    });
-                }
-                CloneFrame::IntegerExactAddDefinitionBound { definition_axiom } => {
-                    let right_bound = Box::new(built_nodes.pop().expect("cloned right bound"));
-                    let left_bound = Box::new(built_nodes.pop().expect("cloned left bound"));
-                    built_rules.push(ProofRule::IntegerExactAddDefinitionBound {
-                        left_bound,
-                        right_bound,
-                        definition_axiom,
-                    });
-                }
-                CloneFrame::IntegerExactSubtractDefinitionBound { definition_axiom } => {
-                    let right_bound = Box::new(built_nodes.pop().expect("cloned right bound"));
-                    let left_bound = Box::new(built_nodes.pop().expect("cloned left bound"));
-                    built_rules.push(ProofRule::IntegerExactSubtractDefinitionBound {
-                        left_bound,
-                        right_bound,
-                        definition_axiom,
-                    });
-                }
-                CloneFrame::IntegerCastBound { witness } => {
-                    let root_bound = Box::new(built_nodes.pop().expect("cloned root bound"));
-                    built_rules.push(ProofRule::IntegerCastBound {
-                        root_bound,
-                        witness,
-                    });
-                }
-                CloneFrame::IntegerPowerOfTwoOrder => {
-                    let order = Box::new(built_nodes.pop().expect("cloned order"));
-                    built_rules.push(ProofRule::IntegerPowerOfTwoOrder { order });
-                }
-                CloneFrame::IeeeFloatOrderChain { count } => {
-                    let start = built_nodes.len() - count;
-                    built_rules.push(ProofRule::IeeeFloatOrderChain(
-                        built_nodes.drain(start..).collect(),
-                    ));
-                }
-                CloneFrame::FloatMeaningNormalization { count } => {
-                    let start = built_nodes.len() - count;
-                    built_rules.push(ProofRule::FloatMeaningNormalization(
-                        built_nodes.drain(start..).collect(),
-                    ));
-                }
-            },
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::nodes::{PrimitiveJudgment, ProofNode, ProofRule};
@@ -1131,7 +649,7 @@ mod tests {
     }
 
     #[test]
-    fn deep_boxed_proof_node_clones_compares_and_drops_on_one_mib_stack() {
+    fn deep_shared_proof_node_clones_compares_and_drops_on_one_mib_stack() {
         run_on_small_stack(|| {
             let mut left = ProofNode {
                 conclusion: Proposition::Truth,
@@ -1145,13 +663,13 @@ mod tests {
                 left = ProofNode {
                     conclusion: Proposition::Truth,
                     rule: ProofRule::IntegerOrderWeakening {
-                        relation: Box::new(left),
+                        relation: Arc::new(left),
                     },
                 };
                 right = ProofNode {
                     conclusion: Proposition::Truth,
                     rule: ProofRule::IntegerOrderWeakening {
-                        relation: Box::new(right),
+                        relation: Arc::new(right),
                     },
                 };
             }
@@ -1194,6 +712,29 @@ mod tests {
             assert_eq!(left, right);
             drop(left);
             drop(right);
+        });
+    }
+
+    #[test]
+    fn deep_diamond_dag_proof_node_drops_on_one_mib_stack() {
+        run_on_small_stack(|| {
+            let mut node = Arc::new(ProofNode {
+                conclusion: Proposition::Truth,
+                rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
+            });
+            for _ in 0..DEEP_CHAIN {
+                node = Arc::new(ProofNode {
+                    conclusion: Proposition::Truth,
+                    rule: ProofRule::EqualityTransitivity {
+                        left_equals_middle: Arc::clone(&node),
+                        middle_equals_right: node,
+                    },
+                });
+            }
+            let cloned = Arc::clone(&node);
+            assert_eq!(node, cloned);
+            drop(cloned);
+            drop(node);
         });
     }
 }

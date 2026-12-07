@@ -37,7 +37,7 @@ fn rule(premise: Proposition, conclusion: Proposition) -> ProofNode {
     ProofNode {
         conclusion,
         rule: ProofRule::IntegerPowerOfTwoOrder {
-            order: Box::new(assumption_proof(premise, 0)),
+            order: std::sync::Arc::new(assumption_proof(premise, 0)),
         },
     }
 }
@@ -161,7 +161,7 @@ fn every_small_exponent_pair_agrees_with_computed_powers() {
             let proof = ProofNode {
                 conclusion: goal.clone(),
                 rule: ProofRule::IntegerPowerOfTwoOrder {
-                    order: Box::new(premise),
+                    order: std::sync::Arc::new(premise),
                 },
             };
             let accepted = accept_certificate(&context, &goal, &[], &[], &proof).is_ok();
@@ -234,7 +234,7 @@ fn a_strict_order_of_open_terms_gains_one() {
         ProofNode {
             conclusion,
             rule: ProofRule::IntegerOrderDiscreteness {
-                relation: Box::new(assumption_proof(premise.clone(), 0)),
+                relation: std::sync::Arc::new(assumption_proof(premise.clone(), 0)),
             },
         }
     };

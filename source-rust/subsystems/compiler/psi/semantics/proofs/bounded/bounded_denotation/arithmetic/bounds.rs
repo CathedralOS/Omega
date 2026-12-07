@@ -9061,7 +9061,7 @@ mod tests {
         let proof_le = ProofNode {
             conclusion: g_le.clone(),
             rule: ProofRule::IntegerAffineBound {
-                root_bound: Box::new(ProofNode {
+                root_bound: std::sync::Arc::new(ProofNode {
                     conclusion: p_le.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 }),
@@ -9095,7 +9095,7 @@ mod tests {
         let proof_lt = ProofNode {
             conclusion: g_lt.clone(),
             rule: ProofRule::IntegerAffineBound {
-                root_bound: Box::new(ProofNode {
+                root_bound: std::sync::Arc::new(ProofNode {
                     conclusion: p_lt.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 }),
@@ -9119,7 +9119,7 @@ mod tests {
         let bad_lt = ProofNode {
             conclusion: g_lt.clone(),
             rule: ProofRule::IntegerAffineBound {
-                root_bound: Box::new(ProofNode {
+                root_bound: std::sync::Arc::new(ProofNode {
                     conclusion: p_le.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 }),
@@ -9167,7 +9167,7 @@ mod tests {
             let proof_rem = ProofNode {
                 conclusion: goal.clone(),
                 rule: ProofRule::IntegerAffineBound {
-                    root_bound: Box::new(ProofNode {
+                    root_bound: std::sync::Arc::new(ProofNode {
                         conclusion: p_rem.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
@@ -9255,7 +9255,7 @@ mod tests {
             &ProofNode {
                 conclusion: goal_8184.clone(),
                 rule: ProofRule::IntegerAffineBound {
-                    root_bound: Box::new(ProofNode {
+                    root_bound: std::sync::Arc::new(ProofNode {
                         conclusion: prem_upper.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
@@ -9298,7 +9298,7 @@ mod tests {
             &ProofNode {
                 conclusion: goal_cap.clone(),
                 rule: ProofRule::IntegerAffineBound {
-                    root_bound: Box::new(ProofNode {
+                    root_bound: std::sync::Arc::new(ProofNode {
                         conclusion: prem_upper.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
@@ -9326,7 +9326,7 @@ mod tests {
             &ProofNode {
                 conclusion: goal_8184.clone(),
                 rule: ProofRule::IntegerAffineBound {
-                    root_bound: Box::new(ProofNode {
+                    root_bound: std::sync::Arc::new(ProofNode {
                         conclusion: prem_upper.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
@@ -9356,7 +9356,7 @@ mod tests {
                 &ProofNode {
                     conclusion: bad_goal.clone(),
                     rule: ProofRule::IntegerAffineBound {
-                        root_bound: Box::new(ProofNode {
+                        root_bound: std::sync::Arc::new(ProofNode {
                             conclusion: prem_upper.clone(),
                             rule: ProofRule::Assumption { index: 0 },
                         }),
@@ -9411,7 +9411,7 @@ mod tests {
             &ProofNode {
                 conclusion: g_direct.clone(),
                 rule: ProofRule::IntegerAffineBound {
-                    root_bound: Box::new(ProofNode {
+                    root_bound: std::sync::Arc::new(ProofNode {
                         conclusion: p_pos.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
@@ -9447,7 +9447,7 @@ mod tests {
             &ProofNode {
                 conclusion: g_def.clone(),
                 rule: ProofRule::IntegerAffineBound {
-                    root_bound: Box::new(ProofNode {
+                    root_bound: std::sync::Arc::new(ProofNode {
                         conclusion: p_ge1.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
@@ -9497,7 +9497,7 @@ mod tests {
             &ProofNode {
                 conclusion: g_signed.clone(),
                 rule: ProofRule::IntegerAffineBound {
-                    root_bound: Box::new(ProofNode {
+                    root_bound: std::sync::Arc::new(ProofNode {
                         conclusion: p_signed.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
@@ -9552,7 +9552,7 @@ mod tests {
                 &ProofNode {
                     conclusion: goal.clone(),
                     rule: ProofRule::IntegerAffineBound {
-                        root_bound: Box::new(ProofNode {
+                        root_bound: std::sync::Arc::new(ProofNode {
                             conclusion: prem.clone(),
                             rule: ProofRule::Assumption { index: 0 },
                         }),
@@ -9593,7 +9593,7 @@ mod tests {
                 &ProofNode {
                     conclusion: bad_goal.clone(),
                     rule: ProofRule::IntegerAffineBound {
-                        root_bound: Box::new(ProofNode {
+                        root_bound: std::sync::Arc::new(ProofNode {
                             conclusion: bad_prem.clone(),
                             rule: ProofRule::Assumption { index: 0 },
                         }),
@@ -9688,7 +9688,7 @@ mod tests {
                 &ProofNode {
                     conclusion: goal.clone(),
                     rule: ProofRule::IntegerAffineBound {
-                        root_bound: Box::new(ProofNode {
+                        root_bound: std::sync::Arc::new(ProofNode {
                             conclusion: prem.clone(),
                             rule: ProofRule::Assumption { index: 0 },
                         }),
@@ -9770,7 +9770,7 @@ mod tests {
                 &ProofNode {
                     conclusion: goal.clone(),
                     rule: ProofRule::IntegerAffineBound {
-                        root_bound: Box::new(ProofNode {
+                        root_bound: std::sync::Arc::new(ProofNode {
                             conclusion: prem.clone(),
                             rule: ProofRule::Assumption { index: 0 },
                         }),
@@ -9813,7 +9813,7 @@ mod tests {
                 &ProofNode {
                     conclusion: bad_goal.clone(),
                     rule: ProofRule::IntegerAffineBound {
-                        root_bound: Box::new(ProofNode {
+                        root_bound: std::sync::Arc::new(ProofNode {
                             conclusion: bad_prem.clone(),
                             rule: ProofRule::Assumption { index: 0 },
                         }),
@@ -9907,7 +9907,7 @@ mod tests {
             &ProofNode {
                 conclusion: goal_chain.clone(),
                 rule: ProofRule::IntegerAffineBound {
-                    root_bound: Box::new(ProofNode {
+                    root_bound: std::sync::Arc::new(ProofNode {
                         conclusion: prem_chain.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
@@ -9947,7 +9947,7 @@ mod tests {
             &ProofNode {
                 conclusion: goal_lt.clone(),
                 rule: ProofRule::IntegerAffineBound {
-                    root_bound: Box::new(ProofNode {
+                    root_bound: std::sync::Arc::new(ProofNode {
                         conclusion: prem_lt.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
@@ -9997,7 +9997,7 @@ mod tests {
             &ProofNode {
                 conclusion: goal_rel_pos.clone(),
                 rule: ProofRule::IntegerAffineBound {
-                    root_bound: Box::new(ProofNode {
+                    root_bound: std::sync::Arc::new(ProofNode {
                         conclusion: prem_refl.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
@@ -10038,7 +10038,7 @@ mod tests {
                 &ProofNode {
                     conclusion: goal.clone(),
                     rule: ProofRule::IntegerAffineBound {
-                        root_bound: Box::new(ProofNode {
+                        root_bound: std::sync::Arc::new(ProofNode {
                             conclusion: Proposition::Truth,
                             rule: ProofRule::Primitive(terminal_psi::PrimitiveJudgment::Truth),
                         }),
@@ -10089,7 +10089,7 @@ mod tests {
                 &ProofNode {
                     conclusion: goal.clone(),
                     rule: ProofRule::IntegerAffineBound {
-                        root_bound: Box::new(ProofNode {
+                        root_bound: std::sync::Arc::new(ProofNode {
                             conclusion: prem.clone(),
                             rule: ProofRule::Assumption { index: 0 },
                         }),
@@ -10130,7 +10130,7 @@ mod tests {
                 &ProofNode {
                     conclusion: goal_u.clone(),
                     rule: ProofRule::IntegerAffineBound {
-                        root_bound: Box::new(ProofNode {
+                        root_bound: std::sync::Arc::new(ProofNode {
                             conclusion: prem_u.clone(),
                             rule: ProofRule::Assumption { index: 0 },
                         }),
@@ -10162,7 +10162,7 @@ mod tests {
                 &ProofNode {
                     conclusion: bad_goal.clone(),
                     rule: ProofRule::IntegerAffineBound {
-                        root_bound: Box::new(ProofNode {
+                        root_bound: std::sync::Arc::new(ProofNode {
                             conclusion: Proposition::Truth,
                             rule: ProofRule::Primitive(terminal_psi::PrimitiveJudgment::Truth),
                         }),
@@ -10215,7 +10215,7 @@ mod tests {
                 &ProofNode {
                     conclusion: goal.clone(),
                     rule: ProofRule::IntegerAffineBound {
-                        root_bound: Box::new(ProofNode {
+                        root_bound: std::sync::Arc::new(ProofNode {
                             conclusion: prem.clone(),
                             rule: ProofRule::Assumption { index: 0 },
                         }),
@@ -10375,7 +10375,7 @@ mod tests {
                 &ProofNode {
                     conclusion: bad_goal.clone(),
                     rule: ProofRule::IntegerAffineBound {
-                        root_bound: Box::new(ProofNode {
+                        root_bound: std::sync::Arc::new(ProofNode {
                             conclusion: bad_prem.clone(),
                             rule: ProofRule::Assumption { index: 0 },
                         }),
@@ -10428,7 +10428,7 @@ mod tests {
                 &ProofNode {
                     conclusion: goal.clone(),
                     rule: ProofRule::IntegerAffineBound {
-                        root_bound: Box::new(ProofNode {
+                        root_bound: std::sync::Arc::new(ProofNode {
                             conclusion: prem.clone(),
                             rule: ProofRule::Assumption { index: 0 },
                         }),
@@ -10560,7 +10560,7 @@ mod tests {
                 &ProofNode {
                     conclusion: bad_goal.clone(),
                     rule: ProofRule::IntegerAffineBound {
-                        root_bound: Box::new(ProofNode {
+                        root_bound: std::sync::Arc::new(ProofNode {
                             conclusion: bad_prem.clone(),
                             rule: ProofRule::Assumption { index: 0 },
                         }),
@@ -10613,7 +10613,7 @@ mod tests {
             let proof = ProofNode {
                 conclusion: goal.clone(),
                 rule: ProofRule::IntegerAffineBound {
-                    root_bound: Box::new(ProofNode {
+                    root_bound: std::sync::Arc::new(ProofNode {
                         conclusion: prem,
                         rule: ProofRule::Assumption { index: 0 },
                     }),
@@ -10895,7 +10895,7 @@ mod tests {
                 &ProofNode {
                     conclusion: goal.clone(),
                     rule: ProofRule::IntegerAffineBound {
-                        root_bound: Box::new(ProofNode {
+                        root_bound: std::sync::Arc::new(ProofNode {
                             conclusion: prem.clone(),
                             rule: ProofRule::Assumption { index: 0 },
                         }),
@@ -11076,7 +11076,7 @@ mod tests {
                 &ProofNode {
                     conclusion: bad_goal.clone(),
                     rule: ProofRule::IntegerAffineBound {
-                        root_bound: Box::new(ProofNode {
+                        root_bound: std::sync::Arc::new(ProofNode {
                             conclusion: bad_prem.clone(),
                             rule: ProofRule::Assumption { index: 0 },
                         }),
@@ -11135,7 +11135,7 @@ mod tests {
                 &ProofNode {
                     conclusion: goal.clone(),
                     rule: ProofRule::IntegerAffineBound {
-                        root_bound: Box::new(ProofNode {
+                        root_bound: std::sync::Arc::new(ProofNode {
                             conclusion: prem.clone(),
                             rule: ProofRule::Assumption { index: 0 },
                         }),
@@ -11311,7 +11311,7 @@ mod tests {
             &ProofNode {
                 conclusion: truth_goal.clone(),
                 rule: ProofRule::IntegerAffineBound {
-                    root_bound: Box::new(ProofNode {
+                    root_bound: std::sync::Arc::new(ProofNode {
                         conclusion: Proposition::Truth,
                         rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
                     }),
@@ -11351,7 +11351,7 @@ mod tests {
                 &ProofNode {
                     conclusion: bad_goal.clone(),
                     rule: ProofRule::IntegerAffineBound {
-                        root_bound: Box::new(ProofNode {
+                        root_bound: std::sync::Arc::new(ProofNode {
                             conclusion: bad_prem.clone(),
                             rule: ProofRule::Assumption { index: 0 },
                         }),
@@ -11384,7 +11384,7 @@ mod tests {
                 &ProofNode {
                     conclusion: overflow_goal.clone(),
                     rule: ProofRule::IntegerAffineBound {
-                        root_bound: Box::new(ProofNode {
+                        root_bound: std::sync::Arc::new(ProofNode {
                             conclusion: overflow_prem.clone(),
                             rule: ProofRule::Assumption { index: 0 },
                         }),
@@ -11439,7 +11439,7 @@ mod tests {
                 &ProofNode {
                     conclusion: goal.clone(),
                     rule: ProofRule::IntegerAffineBound {
-                        root_bound: Box::new(ProofNode {
+                        root_bound: std::sync::Arc::new(ProofNode {
                             conclusion: prem.clone(),
                             rule: ProofRule::Assumption { index: 0 },
                         }),
@@ -11465,7 +11465,7 @@ mod tests {
                     &ProofNode {
                         conclusion: bad_goal.clone(),
                         rule: ProofRule::IntegerAffineBound {
-                            root_bound: Box::new(ProofNode {
+                            root_bound: std::sync::Arc::new(ProofNode {
                                 conclusion: prem.clone(),
                                 rule: ProofRule::Assumption { index: 0 },
                             }),
@@ -11505,7 +11505,7 @@ mod tests {
                 &ProofNode {
                     conclusion: goal.clone(),
                     rule: ProofRule::IntegerAffineBound {
-                        root_bound: Box::new(ProofNode {
+                        root_bound: std::sync::Arc::new(ProofNode {
                             conclusion: prem.clone(),
                             rule: ProofRule::Assumption { index: 0 },
                         }),

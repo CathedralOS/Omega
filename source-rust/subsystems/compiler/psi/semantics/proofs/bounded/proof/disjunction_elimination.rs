@@ -24,18 +24,23 @@ fn fixture() -> (Vec<Proposition>, ProofNode) {
     let branches = [left, right]
         .into_iter()
         .enumerate()
-        .map(|(index, premise)| ProofNode {
-            conclusion: goal.clone(),
-            rule: ProofRule::ImplicationElimination {
-                implication: Box::new(assumption_proof(implications[index].clone(), index + 1)),
-                premise: Box::new(assumption_proof(premise, 3)),
-            },
+        .map(|(index, premise)| {
+            std::sync::Arc::new(ProofNode {
+                conclusion: goal.clone(),
+                rule: ProofRule::ImplicationElimination {
+                    implication: std::sync::Arc::new(assumption_proof(
+                        implications[index].clone(),
+                        index + 1,
+                    )),
+                    premise: std::sync::Arc::new(assumption_proof(premise, 3)),
+                },
+            })
         })
         .collect();
     let proof = ProofNode {
         conclusion: goal,
         rule: ProofRule::DisjunctionElimination {
-            disjunction: Box::new(assumption_proof(disjunction.clone(), 0)),
+            disjunction: std::sync::Arc::new(assumption_proof(disjunction.clone(), 0)),
             branches,
         },
     };
@@ -80,7 +85,7 @@ fn elimination_requires_every_branch_and_the_common_conclusion() {
     let ProofRule::DisjunctionElimination { branches, .. } = &mut wrong_conclusion.rule else {
         unreachable!()
     };
-    branches[0] = assumption_proof(atom(1), 3);
+    branches[0] = std::sync::Arc::new(assumption_proof(atom(1), 3));
     assert_eq!(
         check(&assumptions, &wrong_conclusion),
         Err(ProofError::DisjunctionBranchConclusionMismatch)
@@ -90,7 +95,7 @@ fn elimination_requires_every_branch_and_the_common_conclusion() {
     let ProofRule::DisjunctionElimination { disjunction, .. } = &mut wrong_premise.rule else {
         unreachable!()
     };
-    **disjunction = assumption_proof(assumptions[1].clone(), 1);
+    *disjunction = std::sync::Arc::new(assumption_proof(assumptions[1].clone(), 1));
     assert_eq!(
         check(&assumptions, &wrong_premise),
         Err(ProofError::RulePremiseMismatch("disjunction elimination"))
@@ -114,10 +119,12 @@ fn branches_cannot_reuse_another_case_or_an_unproved_disjunction() {
     let ProofRule::DisjunctionElimination { branches, .. } = &mut leaked.rule else {
         unreachable!()
     };
-    let ProofRule::ImplicationElimination { premise, .. } = &mut branches[1].rule else {
+    let ProofRule::ImplicationElimination { premise, .. } =
+        &mut std::sync::Arc::make_mut(&mut branches[1]).rule
+    else {
         unreachable!()
     };
-    premise.rule = ProofRule::Assumption { index: 4 };
+    std::sync::Arc::make_mut(premise).rule = ProofRule::Assumption { index: 4 };
     assert_eq!(
         check(&assumptions, &leaked),
         Err(ProofError::UnknownAssumption(4))
@@ -127,7 +134,7 @@ fn branches_cannot_reuse_another_case_or_an_unproved_disjunction() {
     let ProofRule::DisjunctionElimination { disjunction, .. } = &mut unproved.rule else {
         unreachable!()
     };
-    disjunction.rule = ProofRule::Assumption { index: 3 };
+    std::sync::Arc::make_mut(disjunction).rule = ProofRule::Assumption { index: 3 };
     assert_eq!(
         check(&assumptions, &unproved),
         Err(ProofError::UnknownAssumption(3))

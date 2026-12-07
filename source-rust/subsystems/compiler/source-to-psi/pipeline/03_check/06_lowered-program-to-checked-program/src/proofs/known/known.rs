@@ -348,10 +348,10 @@ impl Fact<'_> {
                     .expect("checked integer identity");
                 work.record_node();
                 ProofRule::PredicateDenotation {
-                    premise: Box::new(ProofNode {
+                    premise: Arc::new(ProofNode {
                         conclusion: comparison,
                         rule: ProofRule::PredicateDenotation {
-                            premise: Box::new(identity.proof_with_work(facts, work)),
+                            premise: identity.proof_arc_with_work(facts, work),
                         },
                     }),
                 }
@@ -362,15 +362,15 @@ impl Fact<'_> {
                 };
                 work.record_node();
                 ProofRule::EqualityTransitivity {
-                    left_equals_middle: Box::new(facts[*premise].proof_with_work(facts, work)),
-                    middle_equals_right: Box::new(ProofNode {
+                    left_equals_middle: facts[*premise].proof_arc_with_work(facts, work),
+                    middle_equals_right: Arc::new(ProofNode {
                         conclusion: Proposition::Equal(right.clone(), right.clone()),
                         rule: ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality),
                     }),
                 }
             }
             Origin::EqualitySymmetry { premise } => ProofRule::EqualitySymmetry {
-                equality: Box::new(facts[*premise].proof_with_work(facts, work)),
+                equality: facts[*premise].proof_arc_with_work(facts, work),
             },
             Origin::Reflexivity => {
                 let reflexive = ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality);
@@ -380,10 +380,10 @@ impl Fact<'_> {
                             .iter()
                             .map(|part| {
                                 work.record_node();
-                                ProofNode {
+                                Arc::new(ProofNode {
                                     conclusion: part.clone(),
                                     rule: reflexive.clone(),
-                                }
+                                })
                             })
                             .collect(),
                     ),
@@ -398,8 +398,8 @@ impl Fact<'_> {
                 implication,
                 premise,
             } => ProofRule::ImplicationElimination {
-                implication: Box::new(facts[*implication].proof_with_work(facts, work)),
-                premise: Box::new(facts[*premise].proof_with_work(facts, work)),
+                implication: facts[*implication].proof_arc_with_work(facts, work),
+                premise: facts[*premise].proof_arc_with_work(facts, work),
             },
             Origin::Transport {
                 premise,
@@ -558,7 +558,7 @@ fn prove_closed_premise(
         Proposition::Conjunction(parts) => {
             let mut proofs = Vec::with_capacity(parts.len());
             for part in parts {
-                proofs.push(prove_closed_premise(context, part)?);
+                proofs.push(Arc::new(prove_closed_premise(context, part)?));
             }
             Some(ProofNode {
                 conclusion: proposition.clone(),
@@ -571,7 +571,7 @@ fn prove_closed_premise(
                     return Some(ProofNode {
                         conclusion: proposition.clone(),
                         rule: ProofRule::DisjunctionIntroduction {
-                            disjunct: Box::new(proof),
+                            disjunct: Arc::new(proof),
                             index,
                         },
                     });

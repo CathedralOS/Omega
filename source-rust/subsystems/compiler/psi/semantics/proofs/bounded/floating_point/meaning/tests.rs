@@ -34,9 +34,11 @@ fn certificate(goal: &Proposition, equations: &[Proposition]) -> ProofNode {
             equations
                 .iter()
                 .enumerate()
-                .map(|(index, equation)| ProofNode {
-                    conclusion: equation.clone(),
-                    rule: ProofRule::SemanticAxiom { index },
+                .map(|(index, equation)| {
+                    std::sync::Arc::new(ProofNode {
+                        conclusion: equation.clone(),
+                        rule: ProofRule::SemanticAxiom { index },
+                    })
                 })
                 .collect(),
         ),
@@ -360,7 +362,7 @@ fn roundtrip_certificate_cites_only_the_live_equation_and_refuses_forged_childre
     let ProofRule::FloatMeaningNormalization(children) = &mut forged.rule else {
         unreachable!()
     };
-    children[0].rule = ProofRule::SemanticAxiom { index: 1 };
+    std::sync::Arc::make_mut(&mut children[0]).rule = ProofRule::SemanticAxiom { index: 1 };
     assert!(accept_certificate(&context(), &desired, &[], &axioms, &forged).is_err());
     let mut unrelated = proof.clone();
     unrelated.conclusion = goal(

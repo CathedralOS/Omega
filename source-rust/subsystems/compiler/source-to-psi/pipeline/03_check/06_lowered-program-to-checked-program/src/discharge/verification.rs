@@ -111,7 +111,24 @@ fn collect_referenced_indices(
     seen: &mut HandleKeyMap<usize, bool>,
 ) -> bool {
     use terminal_psi::ProofRule;
-    match &node.rule {
+    let ptr = node as *const terminal_psi::ProofNode as usize;
+    if let Some(&ok) = seen.get(&ptr) {
+        return ok;
+    }
+    let visit = |child: &terminal_psi::ProofNode,
+                 assumptions: &mut Vec<usize>,
+                 axioms: &mut Vec<usize>,
+                 seen: &mut HandleKeyMap<usize, bool>| {
+        collect_referenced_indices(
+            child,
+            ambient_count,
+            graph_axiom_count,
+            assumptions,
+            axioms,
+            seen,
+        )
+    };
+    let ok = match &node.rule {
         ProofRule::IntegerFloatExact
         | ProofRule::StructuralCaseExhaustion
         | ProofRule::Primitive(_) => true,
@@ -128,47 +145,25 @@ fn collect_referenced_indices(
             true
         }
         ProofRule::FloatIntegerConversion { premise, computed } => {
-            collect_referenced_indices(
-                premise,
-                ambient_count,
-                graph_axiom_count,
-                assumptions,
-                axioms,
-                seen,
-            ) && computed.as_deref().is_none_or(|c| {
-                collect_referenced_indices(
-                    c,
-                    ambient_count,
-                    graph_axiom_count,
-                    assumptions,
-                    axioms,
-                    seen,
-                )
-            })
+            visit(premise, assumptions, axioms, seen)
+                && computed
+                    .as_deref()
+                    .is_none_or(|c| visit(c, assumptions, axioms, seen))
         }
         ProofRule::ValueEqualityTransport {
             premise,
             equalities,
         } => {
-            let mut visit_shared = |child: &std::sync::Arc<terminal_psi::ProofNode>| {
-                let ptr = std::sync::Arc::as_ptr(child) as usize;
-                if let Some(&ok) = seen.get(&ptr) {
-                    return ok;
-                }
-                let ok = collect_referenced_indices(
-                    child,
-                    ambient_count,
-                    graph_axiom_count,
-                    assumptions,
-                    axioms,
-                    seen,
-                );
-                seen.insert(ptr, ok);
-                ok
-            };
-            visit_shared(premise) && equalities.iter().all(visit_shared)
+            visit(premise, assumptions, axioms, seen)
+                && equalities
+                    .iter()
+                    .all(|e| visit(e, assumptions, axioms, seen))
         }
         ProofRule::PredicateDenotation { premise }
+        | ProofRule::ConjunctionElimination {
+            conjunction: premise,
+            ..
+        }
         | ProofRule::DisjunctionIntroduction {
             disjunct: premise, ..
         }
@@ -179,63 +174,20 @@ fn collect_referenced_indices(
         | ProofRule::IntegerMathOrderTranslation {
             relation: premise, ..
         }
-        | ProofRule::IntegerPowerOfTwoOrder { order: premise } => collect_referenced_indices(
-            premise,
-            ambient_count,
-            graph_axiom_count,
-            assumptions,
-            axioms,
-            seen,
-        ),
-        ProofRule::ConjunctionElimination { conjunction, .. } => {
-            let ptr = std::sync::Arc::as_ptr(conjunction) as usize;
-            if let Some(&ok) = seen.get(&ptr) {
-                return ok;
-            }
-            let ok = collect_referenced_indices(
-                conjunction,
-                ambient_count,
-                graph_axiom_count,
-                assumptions,
-                axioms,
-                seen,
-            );
-            seen.insert(ptr, ok);
-            ok
+        | ProofRule::IntegerPowerOfTwoOrder { order: premise } => {
+            visit(premise, assumptions, axioms, seen)
         }
         ProofRule::ConjunctionIntroduction(nodes)
         | ProofRule::IeeeFloatOrderChain(nodes)
-        | ProofRule::FloatMeaningNormalization(nodes) => nodes.iter().all(|n| {
-            collect_referenced_indices(
-                n,
-                ambient_count,
-                graph_axiom_count,
-                assumptions,
-                axioms,
-                seen,
-            )
-        }),
+        | ProofRule::FloatMeaningNormalization(nodes) => {
+            nodes.iter().all(|n| visit(n, assumptions, axioms, seen))
+        }
         ProofRule::DisjunctionElimination {
             disjunction,
             branches,
         } => {
-            collect_referenced_indices(
-                disjunction,
-                ambient_count,
-                graph_axiom_count,
-                assumptions,
-                axioms,
-                seen,
-            ) && branches.iter().all(|b| {
-                collect_referenced_indices(
-                    b,
-                    ambient_count,
-                    graph_axiom_count,
-                    assumptions,
-                    axioms,
-                    seen,
-                )
-            })
+            visit(disjunction, assumptions, axioms, seen)
+                && branches.iter().all(|b| visit(b, assumptions, axioms, seen))
         }
         ProofRule::ImplicationElimination {
             implication: a,
@@ -273,50 +225,15 @@ fn collect_referenced_indices(
             relation: a,
             equality: b,
             ..
-        } => {
-            collect_referenced_indices(
-                a,
-                ambient_count,
-                graph_axiom_count,
-                assumptions,
-                axioms,
-                seen,
-            ) && collect_referenced_indices(
-                b,
-                ambient_count,
-                graph_axiom_count,
-                assumptions,
-                axioms,
-                seen,
-            )
-        }
+        } => visit(a, assumptions, axioms, seen) && visit(b, assumptions, axioms, seen),
         ProofRule::IntegerSubtractAntitone {
             smaller,
             larger,
             order,
         } => {
-            collect_referenced_indices(
-                smaller,
-                ambient_count,
-                graph_axiom_count,
-                assumptions,
-                axioms,
-                seen,
-            ) && collect_referenced_indices(
-                larger,
-                ambient_count,
-                graph_axiom_count,
-                assumptions,
-                axioms,
-                seen,
-            ) && collect_referenced_indices(
-                order,
-                ambient_count,
-                graph_axiom_count,
-                assumptions,
-                axioms,
-                seen,
-            )
+            visit(smaller, assumptions, axioms, seen)
+                && visit(larger, assumptions, axioms, seen)
+                && visit(order, assumptions, axioms, seen)
         }
         ProofRule::IntegerAffineBound {
             root_bound,
@@ -332,14 +249,7 @@ fn collect_referenced_indices(
                     axioms.push(idx);
                 }
             }
-            collect_referenced_indices(
-                root_bound,
-                ambient_count,
-                graph_axiom_count,
-                assumptions,
-                axioms,
-                seen,
-            )
+            visit(root_bound, assumptions, axioms, seen)
         }
         ProofRule::IntegerExactAddDefinitionBound {
             left_bound,
@@ -354,21 +264,8 @@ fn collect_referenced_indices(
             if *definition_axiom < graph_axiom_count {
                 axioms.push(*definition_axiom);
             }
-            collect_referenced_indices(
-                left_bound,
-                ambient_count,
-                graph_axiom_count,
-                assumptions,
-                axioms,
-                seen,
-            ) && collect_referenced_indices(
-                right_bound,
-                ambient_count,
-                graph_axiom_count,
-                assumptions,
-                axioms,
-                seen,
-            )
+            visit(left_bound, assumptions, axioms, seen)
+                && visit(right_bound, assumptions, axioms, seen)
         }
         ProofRule::IntegerCastBound {
             root_bound,
@@ -379,20 +276,15 @@ fn collect_referenced_indices(
                     axioms.push(idx);
                 }
             }
-            collect_referenced_indices(
-                root_bound,
-                ambient_count,
-                graph_axiom_count,
-                assumptions,
-                axioms,
-                seen,
-            )
+            visit(root_bound, assumptions, axioms, seen)
         }
         ProofRule::IntegerCorrelatedForbiddenRoots { .. } => false,
-    }
+    };
+    seen.insert(ptr, ok);
+    ok
 }
 
-type RemappedConjunctions = HandleKeyMap<
+type RemappedProofNodes = HandleKeyMap<
     usize,
     (
         std::sync::Arc<terminal_psi::ProofNode>,
@@ -400,13 +292,45 @@ type RemappedConjunctions = HandleKeyMap<
     ),
 >;
 
+fn remap_shared_proof_node(
+    child: &mut std::sync::Arc<terminal_psi::ProofNode>,
+    old_ambient: usize,
+    old_graph_axioms: usize,
+    kept_assumptions: &[usize],
+    kept_axioms: &[usize],
+    remapped: &mut RemappedProofNodes,
+) {
+    // Preserve shared `Arc<ProofNode>` DAGs across every reference to one
+    // subproof rather than cloning each reference independently. Keep the
+    // original `Arc` alive in `remapped` until traversal ends so freed
+    // addresses cannot collide with later allocations.
+    let ptr = std::sync::Arc::as_ptr(child) as usize;
+    if let Some((_, existing)) = remapped.get(&ptr) {
+        *child = existing.clone();
+    } else {
+        let original = std::sync::Arc::clone(child);
+        let mut inner = (**child).clone();
+        remap_proof_indices(
+            &mut inner,
+            old_ambient,
+            old_graph_axioms,
+            kept_assumptions,
+            kept_axioms,
+            remapped,
+        );
+        let replacement = std::sync::Arc::new(inner);
+        remapped.insert(ptr, (original, replacement.clone()));
+        *child = replacement;
+    }
+}
+
 fn remap_proof_indices(
     node: &mut terminal_psi::ProofNode,
     old_ambient: usize,
     old_graph_axioms: usize,
     kept_assumptions: &[usize],
     kept_axioms: &[usize],
-    remapped: &mut RemappedConjunctions,
+    remapped: &mut RemappedProofNodes,
 ) {
     use terminal_psi::ProofRule;
     let map_assumption = |index: &mut usize| {
@@ -427,6 +351,16 @@ fn remap_proof_indices(
             *index = kept_axioms.len() + (*index - old_graph_axioms);
         }
     };
+    let mut remap = |child: &mut std::sync::Arc<terminal_psi::ProofNode>| {
+        remap_shared_proof_node(
+            child,
+            old_ambient,
+            old_graph_axioms,
+            kept_assumptions,
+            kept_axioms,
+            remapped,
+        );
+    };
     match &mut node.rule {
         ProofRule::IntegerFloatExact
         | ProofRule::StructuralCaseExhaustion
@@ -435,55 +369,25 @@ fn remap_proof_indices(
         ProofRule::Assumption { index } => map_assumption(index),
         ProofRule::SemanticAxiom { index } => map_axiom(index),
         ProofRule::FloatIntegerConversion { premise, computed } => {
-            remap_proof_indices(
-                premise,
-                old_ambient,
-                old_graph_axioms,
-                kept_assumptions,
-                kept_axioms,
-                remapped,
-            );
+            remap(premise);
             if let Some(c) = computed {
-                remap_proof_indices(
-                    c,
-                    old_ambient,
-                    old_graph_axioms,
-                    kept_assumptions,
-                    kept_axioms,
-                    remapped,
-                );
+                remap(c);
             }
         }
         ProofRule::ValueEqualityTransport {
             premise,
             equalities,
         } => {
-            let mut remap_shared = |child: &mut std::sync::Arc<terminal_psi::ProofNode>| {
-                let ptr = std::sync::Arc::as_ptr(child) as usize;
-                if let Some((_, existing)) = remapped.get(&ptr) {
-                    *child = existing.clone();
-                } else {
-                    let original = std::sync::Arc::clone(child);
-                    let mut inner = (**child).clone();
-                    remap_proof_indices(
-                        &mut inner,
-                        old_ambient,
-                        old_graph_axioms,
-                        kept_assumptions,
-                        kept_axioms,
-                        remapped,
-                    );
-                    let replacement = std::sync::Arc::new(inner);
-                    remapped.insert(ptr, (original, replacement.clone()));
-                    *child = replacement;
-                }
-            };
-            remap_shared(premise);
+            remap(premise);
             for e in equalities {
-                remap_shared(e);
+                remap(e);
             }
         }
         ProofRule::PredicateDenotation { premise }
+        | ProofRule::ConjunctionElimination {
+            conjunction: premise,
+            ..
+        }
         | ProofRule::DisjunctionIntroduction {
             disjunct: premise, ..
         }
@@ -494,75 +398,21 @@ fn remap_proof_indices(
         | ProofRule::IntegerMathOrderTranslation {
             relation: premise, ..
         }
-        | ProofRule::IntegerPowerOfTwoOrder { order: premise } => {
-            remap_proof_indices(
-                premise,
-                old_ambient,
-                old_graph_axioms,
-                kept_assumptions,
-                kept_axioms,
-                remapped,
-            );
-        }
-        ProofRule::ConjunctionElimination { conjunction, .. } => {
-            // Preserve shared `Arc<ProofNode>` DAGs across every projection of
-            // one conjunction rather than cloning each reference via `make_mut`.
-            // Keep the original `Arc` alive in `remapped` until traversal ends
-            // so freed addresses cannot collide with later allocations.
-            let ptr = std::sync::Arc::as_ptr(conjunction) as usize;
-            if let Some((_, existing)) = remapped.get(&ptr) {
-                *conjunction = existing.clone();
-            } else {
-                let original = std::sync::Arc::clone(conjunction);
-                let mut inner = (**conjunction).clone();
-                remap_proof_indices(
-                    &mut inner,
-                    old_ambient,
-                    old_graph_axioms,
-                    kept_assumptions,
-                    kept_axioms,
-                    remapped,
-                );
-                let replacement = std::sync::Arc::new(inner);
-                remapped.insert(ptr, (original, replacement.clone()));
-                *conjunction = replacement;
-            }
-        }
+        | ProofRule::IntegerPowerOfTwoOrder { order: premise } => remap(premise),
         ProofRule::ConjunctionIntroduction(nodes)
         | ProofRule::IeeeFloatOrderChain(nodes)
         | ProofRule::FloatMeaningNormalization(nodes) => {
             for n in nodes {
-                remap_proof_indices(
-                    n,
-                    old_ambient,
-                    old_graph_axioms,
-                    kept_assumptions,
-                    kept_axioms,
-                    remapped,
-                );
+                remap(n);
             }
         }
         ProofRule::DisjunctionElimination {
             disjunction,
             branches,
         } => {
-            remap_proof_indices(
-                disjunction,
-                old_ambient,
-                old_graph_axioms,
-                kept_assumptions,
-                kept_axioms,
-                remapped,
-            );
+            remap(disjunction);
             for b in branches {
-                remap_proof_indices(
-                    b,
-                    old_ambient,
-                    old_graph_axioms,
-                    kept_assumptions,
-                    kept_axioms,
-                    remapped,
-                );
+                remap(b);
             }
         }
         ProofRule::ImplicationElimination {
@@ -602,52 +452,17 @@ fn remap_proof_indices(
             equality: b,
             ..
         } => {
-            remap_proof_indices(
-                a,
-                old_ambient,
-                old_graph_axioms,
-                kept_assumptions,
-                kept_axioms,
-                remapped,
-            );
-            remap_proof_indices(
-                b,
-                old_ambient,
-                old_graph_axioms,
-                kept_assumptions,
-                kept_axioms,
-                remapped,
-            );
+            remap(a);
+            remap(b);
         }
         ProofRule::IntegerSubtractAntitone {
             smaller,
             larger,
             order,
         } => {
-            remap_proof_indices(
-                smaller,
-                old_ambient,
-                old_graph_axioms,
-                kept_assumptions,
-                kept_axioms,
-                remapped,
-            );
-            remap_proof_indices(
-                larger,
-                old_ambient,
-                old_graph_axioms,
-                kept_assumptions,
-                kept_axioms,
-                remapped,
-            );
-            remap_proof_indices(
-                order,
-                old_ambient,
-                old_graph_axioms,
-                kept_assumptions,
-                kept_axioms,
-                remapped,
-            );
+            remap(smaller);
+            remap(larger);
+            remap(order);
         }
         ProofRule::IntegerAffineBound {
             root_bound,
@@ -659,14 +474,7 @@ fn remap_proof_indices(
             for idx in witness.literal_axioms.iter_mut().flatten() {
                 map_axiom(idx);
             }
-            remap_proof_indices(
-                root_bound,
-                old_ambient,
-                old_graph_axioms,
-                kept_assumptions,
-                kept_axioms,
-                remapped,
-            );
+            remap(root_bound);
         }
         ProofRule::IntegerExactAddDefinitionBound {
             left_bound,
@@ -679,22 +487,8 @@ fn remap_proof_indices(
             definition_axiom,
         } => {
             map_axiom(definition_axiom);
-            remap_proof_indices(
-                left_bound,
-                old_ambient,
-                old_graph_axioms,
-                kept_assumptions,
-                kept_axioms,
-                remapped,
-            );
-            remap_proof_indices(
-                right_bound,
-                old_ambient,
-                old_graph_axioms,
-                kept_assumptions,
-                kept_axioms,
-                remapped,
-            );
+            remap(left_bound);
+            remap(right_bound);
         }
         ProofRule::IntegerCastBound {
             root_bound,
@@ -703,14 +497,7 @@ fn remap_proof_indices(
             for idx in &mut witness.definition_axioms {
                 map_axiom(idx);
             }
-            remap_proof_indices(
-                root_bound,
-                old_ambient,
-                old_graph_axioms,
-                kept_assumptions,
-                kept_axioms,
-                remapped,
-            );
+            remap(root_bound);
         }
     }
 }
@@ -769,7 +556,7 @@ fn compact_for_verification(hypotheses: &mut Hypotheses, certificate: &mut Certi
     else {
         return;
     };
-    let mut remapped = RemappedConjunctions::default();
+    let mut remapped = RemappedProofNodes::default();
     remap_proof_indices(
         &mut certificate.proof,
         old_ambient,
@@ -804,7 +591,7 @@ pub(crate) fn verify(
         referenced_compaction(old_ambient, old_graph_axioms, &certificate.proof)
     {
         let mut compacted_certificate = certificate.clone();
-        let mut remapped = RemappedConjunctions::default();
+        let mut remapped = RemappedProofNodes::default();
         remap_proof_indices(
             &mut compacted_certificate.proof,
             old_ambient,
@@ -1093,7 +880,7 @@ mod tests {
             proof_system_marker: ProofSystemMarker::CURRENT,
             proof: ProofNode {
                 conclusion: conj.clone(),
-                rule: ProofRule::ConjunctionIntroduction(vec![first, second]),
+                rule: ProofRule::ConjunctionIntroduction(vec![Arc::new(first), Arc::new(second)]),
             },
         };
         let mut hypotheses = Hypotheses {

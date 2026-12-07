@@ -44,11 +44,11 @@ fn certificate(
     ProofNode {
         conclusion: goal.clone(),
         rule: ProofRule::FloatIntegerConversion {
-            premise: Box::new(ProofNode {
+            premise: std::sync::Arc::new(ProofNode {
                 conclusion: equation.clone(),
                 rule: ProofRule::SemanticAxiom { index: 0 },
             }),
-            computed: Some(Box::new(primitive(
+            computed: Some(std::sync::Arc::new(primitive(
                 float_integer_conversion_substitution(context, goal, equation).unwrap(),
             ))),
         },
@@ -88,9 +88,10 @@ fn conversion_rule_checks_both_children_and_keeps_only_the_cited_equation() {
             unreachable!()
         };
         if child == 0 {
-            premise.rule = ProofRule::SemanticAxiom { index: 1 };
+            std::sync::Arc::make_mut(premise).rule = ProofRule::SemanticAxiom { index: 1 };
         } else {
-            computed.as_mut().unwrap().rule = ProofRule::Primitive(PrimitiveJudgment::Truth);
+            std::sync::Arc::make_mut(computed.as_mut().unwrap()).rule =
+                ProofRule::Primitive(PrimitiveJudgment::Truth);
         }
         assert!(accept_certificate(&context, &goal, &[], &axioms, &forged).is_err());
     }
@@ -118,7 +119,7 @@ fn conversion_rule_checks_both_children_and_keeps_only_the_cited_equation() {
     let ProofRule::FloatIntegerConversion { computed, .. } = &mut changed.rule else {
         unreachable!()
     };
-    computed.as_mut().unwrap().conclusion = exact(
+    std::sync::Arc::make_mut(computed.as_mut().unwrap()).conclusion = exact(
         ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(0x4045_0000_0000_0000)),
         integer(IntegerSign::Signed, 16),
     );
@@ -349,7 +350,7 @@ fn conversion_certificates_match_all_independent_miniature_encodings() {
                     let proof = ProofNode {
                         conclusion: goal.clone(),
                         rule: ProofRule::FloatIntegerConversion {
-                            premise: Box::new(primitive(closed.clone())),
+                            premise: std::sync::Arc::new(primitive(closed.clone())),
                             computed: None,
                         },
                     };
@@ -395,7 +396,7 @@ fn converter_preconditions_need_the_checked_exact_source_and_destination() {
     let make = |premise: &Proposition| ProofNode {
         conclusion: goal.clone(),
         rule: ProofRule::FloatIntegerConversion {
-            premise: Box::new(ProofNode {
+            premise: std::sync::Arc::new(ProofNode {
                 conclusion: premise.clone(),
                 rule: ProofRule::Assumption { index: 0 },
             }),

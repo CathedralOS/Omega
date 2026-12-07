@@ -6,6 +6,7 @@
 use super::super::{Fact, ProofNode, ProofRule, Proposition, Prover, ScalarTerm, node};
 use proof_admission::{float_integer_conversion_substitution, float_integer_equality_subject};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 pub(in crate::proofs::prove) struct Equalities {
     subjects: BTreeMap<ScalarTerm, usize>,
@@ -48,7 +49,7 @@ impl Prover<'_> {
             return Some(node(
                 goal.clone(),
                 ProofRule::FloatIntegerConversion {
-                    premise: Box::new(self.facts[index].proof(&self.facts)),
+                    premise: Arc::new(self.facts[index].proof(&self.facts)),
                     computed: None,
                 },
             ));
@@ -77,8 +78,8 @@ impl Prover<'_> {
             return Some(node(
                 goal.clone(),
                 ProofRule::FloatIntegerConversion {
-                    premise: Box::new(self.facts[index].proof(&self.facts)),
-                    computed: Some(Box::new(proof)),
+                    premise: Arc::new(self.facts[index].proof(&self.facts)),
+                    computed: Some(Arc::new(proof)),
                 },
             ));
         }

@@ -174,7 +174,10 @@ fn prove_with_budget(
     if let Proposition::Conjunction(children) = goal {
         let proofs = children
             .iter()
-            .map(|child| prove_with_budget(context, child, requirements, depth + 1, remaining))
+            .map(|child| {
+                prove_with_budget(context, child, requirements, depth + 1, remaining)
+                    .map(std::sync::Arc::new)
+            })
             .collect::<Option<Vec<_>>>()?;
         return Some(ProofNode {
             conclusion: goal.clone(),
@@ -189,7 +192,7 @@ fn prove_with_budget(
                 return Some(ProofNode {
                     conclusion: goal.clone(),
                     rule: ProofRule::DisjunctionIntroduction {
-                        disjunct: Box::new(disjunct),
+                        disjunct: std::sync::Arc::new(disjunct),
                         index,
                     },
                 });
@@ -258,13 +261,14 @@ fn select(
                     depth + 1,
                     remaining,
                 )
+                .map(std::sync::Arc::new)
             })
             .collect::<Option<Vec<_>>>();
         if let Some(branches) = branches {
             return Some(ProofNode {
                 conclusion: goal.clone(),
                 rule: ProofRule::DisjunctionElimination {
-                    disjunction: Box::new(proof),
+                    disjunction: std::sync::Arc::new(proof),
                     branches,
                 },
             });
@@ -283,7 +287,7 @@ fn select(
                 return Some(ProofNode {
                     conclusion: goal.clone(),
                     rule: ProofRule::DisjunctionIntroduction {
-                        disjunct: Box::new(disjunct),
+                        disjunct: std::sync::Arc::new(disjunct),
                         index,
                     },
                 });

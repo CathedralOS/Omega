@@ -52,8 +52,8 @@ fn fixture(
         proof = ProofNode {
             conclusion,
             rule: ProofRule::IntegerOrderSubstitution {
-                relation: Box::new(proof),
-                equality: Box::new(semantic_axiom_proof(equality, endpoint)),
+                relation: std::sync::Arc::new(proof),
+                equality: std::sync::Arc::new(semantic_axiom_proof(equality, endpoint)),
                 endpoint,
             },
         };
@@ -103,7 +103,7 @@ fn substitution_rejects_endpoint_equality_and_carrier_drift() {
         match mutation {
             0 => *endpoint = 2,
             1 => *endpoint = 0,
-            2 => equality.rule = ProofRule::SemanticAxiom { index: 0 },
+            2 => std::sync::Arc::make_mut(equality).rule = ProofRule::SemanticAxiom { index: 0 },
             _ => {
                 let Proposition::LessThan(left, right) = &mut proof.conclusion else {
                     unreachable!()

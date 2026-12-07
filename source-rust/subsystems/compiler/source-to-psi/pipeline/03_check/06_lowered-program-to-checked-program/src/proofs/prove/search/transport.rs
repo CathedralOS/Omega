@@ -175,8 +175,8 @@ impl<'a> Prover<'a> {
         Some(node(
             Proposition::Equal(subject, literal),
             ProofRule::IntegerOrderAntisymmetry {
-                forward: Box::new(upper.proof),
-                backward: Box::new(lower.proof),
+                forward: Arc::new(upper.proof),
+                backward: Arc::new(lower.proof),
             },
         ))
     }
@@ -426,8 +426,8 @@ impl<'a> Prover<'a> {
         Ok(node(
             goal.clone(),
             ProofRule::IntegerOrderAntisymmetry {
-                forward: Box::new(forward),
-                backward: Box::new(backward),
+                forward: Arc::new(forward),
+                backward: Arc::new(backward),
             },
         ))
     }

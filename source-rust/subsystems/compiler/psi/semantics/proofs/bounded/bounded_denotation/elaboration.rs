@@ -49,49 +49,21 @@ impl ChildEvidence<'_> {
     }
 }
 
-pub(super) enum RemainingChildren<'p> {
-    Owned(&'p [ProofNode]),
-    Shared(&'p [std::sync::Arc<ProofNode>]),
-}
-
-impl<'p> RemainingChildren<'p> {
-    fn len(&self) -> usize {
-        match self {
-            Self::Owned(nodes) => nodes.len(),
-            Self::Shared(nodes) => nodes.len(),
-        }
-    }
-    fn next(&mut self) -> Option<&'p ProofNode> {
-        match self {
-            Self::Owned(nodes) => {
-                let (h, t) = nodes.split_first()?;
-                *nodes = t;
-                Some(h)
-            }
-            Self::Shared(nodes) => {
-                let (h, t) = nodes.split_first()?;
-                *nodes = t;
-                Some(h)
-            }
-        }
-    }
-}
-
 pub(super) struct Children<'p> {
     pub(super) fixed: [Option<&'p ProofNode>; 3],
-    pub(super) remaining: RemainingChildren<'p>,
+    pub(super) remaining: &'p [std::sync::Arc<ProofNode>],
 }
 impl<'p> Children<'p> {
     fn fixed(nodes: [Option<&'p ProofNode>; 3]) -> Self {
         Self {
             fixed: nodes,
-            remaining: RemainingChildren::Owned(&[]),
+            remaining: &[],
         }
     }
-    fn slice(nodes: &'p [ProofNode]) -> Self {
+    fn slice(nodes: &'p [std::sync::Arc<ProofNode>]) -> Self {
         Self {
             fixed: [None; 3],
-            remaining: RemainingChildren::Owned(nodes),
+            remaining: nodes,
         }
     }
     fn len(&self) -> usize {
@@ -103,7 +75,9 @@ impl<'p> Children<'p> {
                 return Some(n);
             }
         }
-        self.remaining.next()
+        let (head, tail) = self.remaining.split_first()?;
+        self.remaining = tail;
+        Some(head)
     }
 }
 
@@ -217,7 +191,7 @@ impl<'p> PartialNode<'p> {
                 equalities,
             } => Children {
                 fixed: [Some(premise), None, None],
-                remaining: RemainingChildren::Shared(equalities),
+                remaining: equalities,
             },
             ImplicationIntroduction { .. } | DisjunctionElimination { .. } => unreachable!(),
         };
@@ -299,7 +273,7 @@ impl Scope {
 #[derive(Clone, Copy)]
 pub(super) struct Case<'p> {
     pub(super) disjuncts: &'p [Proposition],
-    pub(super) branches: &'p [ProofNode],
+    pub(super) branches: &'p [std::sync::Arc<ProofNode>],
     pub(super) scrutinee: TermHandle,
     pub(super) conclusion: TermHandle,
 }
@@ -439,8 +413,12 @@ impl<'a> Elaboration<'a> {
         enum P<'p> {
             Children(PartialNode<'p>),
             Imp(&'p ProofNode, &'p ProofNode, TermHandle, Scope),
-            Disj(&'p ProofNode, &'p ProofNode, &'p [ProofNode]),
-            DisjDone(&'p ProofNode, &'p [ProofNode]),
+            Disj(
+                &'p ProofNode,
+                &'p ProofNode,
+                &'p [std::sync::Arc<ProofNode>],
+            ),
+            DisjDone(&'p ProofNode, &'p [std::sync::Arc<ProofNode>]),
             CaseZero(Case<'p>, TermHandle, Scope),
             CaseOne(CaseParts<'p>, Scope, bool),
         }

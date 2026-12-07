@@ -95,11 +95,13 @@ fn bounded(
     ProofNode {
         conclusion,
         rule: ProofRule::IntegerAffineBound {
-            root_bound: Box::new(ProofNode {
+            root_bound: std::sync::Arc::new(ProofNode {
                 conclusion: Proposition::Conjunction(
                     parts.iter().map(|part| part.conclusion.clone()).collect(),
                 ),
-                rule: ProofRule::ConjunctionIntroduction(parts),
+                rule: ProofRule::ConjunctionIntroduction(
+                    parts.into_iter().map(std::sync::Arc::new).collect(),
+                ),
             }),
             witness: witness(integer),
         },
@@ -135,16 +137,16 @@ fn divisor_premise(
         ProofNode {
             conclusion: Proposition::LessThan(literal(integer, 0), value(DIVISOR, integer)),
             rule: ProofRule::IntegerStrictOrderTransitivity {
-                left_to_middle: Box::new(closed(0, d)),
-                middle_to_right: Box::new(assumption(facts[2].clone(), 2)),
+                left_to_middle: std::sync::Arc::new(closed(0, d)),
+                middle_to_right: std::sync::Arc::new(assumption(facts[2].clone(), 2)),
             },
         }
     } else {
         ProofNode {
             conclusion: Proposition::LessThan(value(DIVISOR, integer), literal(integer, -1)),
             rule: ProofRule::IntegerStrictOrderTransitivity {
-                left_to_middle: Box::new(assumption(facts[3].clone(), 3)),
-                middle_to_right: Box::new(closed(d, -1)),
+                left_to_middle: std::sync::Arc::new(assumption(facts[3].clone(), 3)),
+                middle_to_right: std::sync::Arc::new(closed(d, -1)),
             },
         }
     }
@@ -393,7 +395,7 @@ fn a_missing_weaker_or_misdirected_divisor_premise_is_refused() {
         let proof = ProofNode {
             conclusion: upper(integer, 7),
             rule: ProofRule::IntegerAffineBound {
-                root_bound: Box::new(root_bound),
+                root_bound: std::sync::Arc::new(root_bound),
                 witness: witness(integer),
             },
         };

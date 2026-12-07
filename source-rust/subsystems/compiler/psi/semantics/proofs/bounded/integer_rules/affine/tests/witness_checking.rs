@@ -37,7 +37,7 @@ fn direct_literal_remainder_maps_and_certifies_without_invented_definitions() {
     let proof = ProofNode {
         conclusion: goal.clone(),
         rule: ProofRule::IntegerAffineBound {
-            root_bound: Box::new(assumption_proof(premise.clone(), 0)),
+            root_bound: std::sync::Arc::new(assumption_proof(premise.clone(), 0)),
             witness,
         },
     };
@@ -152,7 +152,7 @@ fn wrapping_remainder_retains_landed_divisor_and_carrier_specific_bounds() {
         let proof = ProofNode {
             conclusion: goal.clone(),
             rule: ProofRule::IntegerAffineBound {
-                root_bound: Box::new(assumption_proof(premise.clone(), 0)),
+                root_bound: std::sync::Arc::new(assumption_proof(premise.clone(), 0)),
                 witness: witness.clone(),
             },
         };
@@ -209,7 +209,7 @@ fn wrapping_remainder_retains_landed_divisor_and_carrier_specific_bounds() {
     let mut proof = ProofNode {
         conclusion: goal.clone(),
         rule: ProofRule::IntegerAffineBound {
-            root_bound: Box::new(assumption_proof(premise.clone(), 0)),
+            root_bound: std::sync::Arc::new(assumption_proof(premise.clone(), 0)),
             witness: signed_witness,
         },
     };

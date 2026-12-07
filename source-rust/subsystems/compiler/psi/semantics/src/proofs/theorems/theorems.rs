@@ -797,7 +797,7 @@ fn joined_premises_proof(
             rule: ProofRule::ConjunctionIntroduction(
                 parts
                     .iter()
-                    .map(premise_proof)
+                    .map(|part| premise_proof(part).map(std::sync::Arc::new))
                     .collect::<Result<Vec<_>, _>>()?,
             ),
             conclusion,
@@ -824,7 +824,9 @@ fn weaken_closed_proof(
             }
             R::ConjunctionIntroduction(parts)
             | R::IeeeFloatOrderChain(parts)
-            | R::FloatMeaningNormalization(parts) => pending.extend(parts),
+            | R::FloatMeaningNormalization(parts) => {
+                pending.extend(parts.iter_mut().map(std::sync::Arc::make_mut));
+            }
             R::ConjunctionElimination { conjunction, .. } => {
                 pending.push(std::sync::Arc::make_mut(conjunction))
             }
@@ -832,15 +834,15 @@ fn weaken_closed_proof(
                 disjunction,
                 branches,
             } => {
-                pending.push(disjunction);
-                pending.extend(branches);
+                pending.push(std::sync::Arc::make_mut(disjunction));
+                pending.extend(branches.iter_mut().map(std::sync::Arc::make_mut));
             }
             R::ImplicationElimination {
                 implication,
                 premise,
             } => {
-                pending.push(implication);
-                pending.push(premise);
+                pending.push(std::sync::Arc::make_mut(implication));
+                pending.push(std::sync::Arc::make_mut(premise));
             }
             R::DisjunctionIntroduction {
                 disjunct: premise, ..
@@ -861,10 +863,12 @@ fn weaken_closed_proof(
                 root_bound: premise,
                 ..
             }
-            | R::IntegerPowerOfTwoOrder { order: premise } => pending.push(premise),
+            | R::IntegerPowerOfTwoOrder { order: premise } => {
+                pending.push(std::sync::Arc::make_mut(premise))
+            }
             R::FloatIntegerConversion { premise, computed } => {
-                pending.push(premise);
-                pending.extend(computed.iter_mut().map(|proof| proof.as_mut()));
+                pending.push(std::sync::Arc::make_mut(premise));
+                pending.extend(computed.iter_mut().map(std::sync::Arc::make_mut));
             }
             R::ValueEqualityTransport {
                 premise,
@@ -916,17 +920,17 @@ fn weaken_closed_proof(
                 right_bound: second,
                 ..
             } => {
-                pending.push(first);
-                pending.push(second);
+                pending.push(std::sync::Arc::make_mut(first));
+                pending.push(std::sync::Arc::make_mut(second));
             }
             R::IntegerSubtractAntitone {
                 smaller,
                 larger,
                 order,
             } => {
-                pending.push(smaller);
-                pending.push(larger);
-                pending.push(order);
+                pending.push(std::sync::Arc::make_mut(smaller));
+                pending.push(std::sync::Arc::make_mut(larger));
+                pending.push(std::sync::Arc::make_mut(order));
             }
             R::IntegerFloatExact
             | R::StructuralCaseExhaustion
@@ -992,8 +996,8 @@ pub fn denote_citation(
         Ok(ProofNode {
             conclusion: (**conclusion).clone(),
             rule: ProofRule::ImplicationElimination {
-                implication: Box::new(function),
-                premise: Box::new(argument),
+                implication: std::sync::Arc::new(function),
+                premise: std::sync::Arc::new(argument),
             },
         })
     };
@@ -1157,7 +1161,7 @@ mod premise_tests {
         let terminal_psi::ProofRule::ConjunctionIntroduction(children) = &mut proof.rule else {
             panic!("the two header clauses form a conjunction");
         };
-        children[0].rule = terminal_psi::ProofRule::Assumption {
+        std::sync::Arc::make_mut(&mut children[0]).rule = terminal_psi::ProofRule::Assumption {
             index: premises.len(),
         };
         let context = PropositionContext::from_value_types([]).unwrap();

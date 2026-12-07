@@ -6,6 +6,7 @@ use super::offset::{Edge, Relation, Subject, constant};
 use super::{IntegerMathTerm as Term, Premise, ProofNode, Proposition, Prover, Step, math_order};
 use bignum::BigInt;
 use semantic_vocabulary::IntegerValue;
+use std::sync::Arc;
 
 fn weak(left: Term, right: Term) -> Proposition {
     Proposition::IntegerMathLessOrEqual(left, right)
@@ -59,7 +60,7 @@ impl Prover<'_> {
                 proof = node(
                     weak(l.clone(), r.clone()),
                     ProofRule::IntegerOrderWeakening {
-                        relation: Box::new(proof),
+                        relation: Arc::new(proof),
                     },
                 );
             }
@@ -106,8 +107,8 @@ impl Prover<'_> {
         Some(node(
             Proposition::Falsehood,
             ProofRule::ImplicationElimination {
-                implication: Box::new(negation),
-                premise: Box::new(span.proof),
+                implication: Arc::new(negation),
+                premise: Arc::new(span.proof),
             },
         ))
     }
@@ -172,8 +173,8 @@ impl Prover<'_> {
         Some(node(
             weak(from, to),
             ProofRule::IntegerOrderSubstitution {
-                relation: Box::new(reflexive),
-                equality: Box::new(equality),
+                relation: Arc::new(reflexive),
+                equality: Arc::new(equality),
                 endpoint: 1,
             },
         ))
@@ -191,7 +192,7 @@ impl Prover<'_> {
             proof = node(
                 weak(successor, r.clone()),
                 ProofRule::IntegerOrderDiscreteness {
-                    relation: Box::new(proof),
+                    relation: Arc::new(proof),
                 },
             );
         }

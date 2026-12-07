@@ -60,7 +60,7 @@ impl Prover<'_> {
                 ProofRule::FloatMeaningNormalization(
                     equations
                         .into_iter()
-                        .map(|index| self.facts[index].proof(&self.facts))
+                        .map(|index| self.facts[index].proof_arc(&self.facts))
                         .collect(),
                 ),
             )),
@@ -181,7 +181,7 @@ impl Prover<'_> {
                     ProofRule::FloatMeaningNormalization(
                         indices
                             .iter()
-                            .map(|&i| self.facts[i].proof(&self.facts))
+                            .map(|&i| self.facts[i].proof_arc(&self.facts))
                             .collect(),
                     ),
                 ))

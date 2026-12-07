@@ -261,8 +261,8 @@ fn order_substitution_applies_a_checked_theorem_on_the_selected_endpoint() {
                 let proof = node(
                     goal.clone(),
                     ProofRule::IntegerOrderSubstitution {
-                        relation: Box::new(assume(0, relation.clone())),
-                        equality: Box::new(assume(1, equality.clone())),
+                        relation: std::sync::Arc::new(assume(0, relation.clone())),
+                        equality: std::sync::Arc::new(assume(1, equality.clone())),
                         endpoint,
                     },
                 );
@@ -288,8 +288,8 @@ fn address_order_substitution_restates_the_bound_on_its_numeric_embedding() {
     let proof = node(
         goal.clone(),
         ProofRule::IntegerOrderSubstitution {
-            relation: Box::new(assume(0, relation)),
-            equality: Box::new(assume(1, equality)),
+            relation: std::sync::Arc::new(assume(0, relation)),
+            equality: std::sync::Arc::new(assume(1, equality)),
             endpoint: 0,
         },
     );
@@ -388,8 +388,8 @@ fn exact_source_order_projection_uses_checked_correspondence() {
         let proof = node(
             goal.clone(),
             ProofRule::IntegerOrderSubstitution {
-                relation: Box::new(assume(0, order)),
-                equality: Box::new(assume(1, equality)),
+                relation: std::sync::Arc::new(assume(0, order)),
+                equality: std::sync::Arc::new(assume(1, equality)),
                 endpoint: 0,
             },
         );
@@ -426,8 +426,8 @@ fn exact_source_order_projection_uses_checked_correspondence() {
         &node(
             signed_goal.clone(),
             ProofRule::IntegerOrderSubstitution {
-                relation: Box::new(assume(0, signed_order)),
-                equality: Box::new(assume(1, signed_eq)),
+                relation: std::sync::Arc::new(assume(0, signed_order)),
+                equality: std::sync::Arc::new(assume(1, signed_eq)),
                 endpoint: 0,
             },
         ),
@@ -451,11 +451,11 @@ fn product_substitution_changes_only_the_factor_with_evidence() {
         node(
             goal,
             ProofRule::IntegerOrderSubstitution {
-                relation: Box::new(prim(
+                relation: std::sync::Arc::new(prim(
                     PrimitiveJudgment::ClosedIntegerRelation,
                     relation.clone(),
                 )),
-                equality: Box::new(assume(0, equality.clone())),
+                equality: std::sync::Arc::new(assume(0, equality.clone())),
                 endpoint: 1,
             },
         )
@@ -494,7 +494,7 @@ fn exact_closures_contracts_equality_order_and_primitive_decisions() {
     let imp_proof = node(
         imp_goal.clone(),
         ProofRule::ImplicationIntroduction {
-            body: Box::new(assume(0, p.clone())),
+            body: std::sync::Arc::new(assume(0, p.clone())),
         },
     );
     let d_imp = verify_and_forge(&ctx, &imp_goal, &[], &[], &imp_proof);
@@ -506,7 +506,7 @@ fn exact_closures_contracts_equality_order_and_primitive_decisions() {
     let wk = node(
         p.clone(),
         ProofRule::IntegerOrderWeakening {
-            relation: Box::new(assume(0, lt_xy.clone())),
+            relation: std::sync::Arc::new(assume(0, lt_xy.clone())),
         },
     );
     let d_wk = verify_and_forge(&ctx, &p, std::slice::from_ref(&lt_xy), &[], &wk);
@@ -628,7 +628,7 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
     let sym = node(
         eyx.clone(),
         ProofRule::EqualitySymmetry {
-            equality: Box::new(assume(0, exy.clone())),
+            equality: std::sync::Arc::new(assume(0, exy.clone())),
         },
     );
     let d_sym = verify_and_forge(&ctx, &eyx, std::slice::from_ref(&exy), &[], &sym);
@@ -645,7 +645,7 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
     let bsym = node(
         eb10.clone(),
         ProofRule::EqualitySymmetry {
-            equality: Box::new(assume(0, eb01.clone())),
+            equality: std::sync::Arc::new(assume(0, eb01.clone())),
         },
     );
     let d_bsym = verify_and_forge(&bctx, &eb10, std::slice::from_ref(&eb01), &[], &bsym);
@@ -657,8 +657,8 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
     let tr = node(
         exz.clone(),
         ProofRule::EqualityTransitivity {
-            left_equals_middle: Box::new(assume(0, exy.clone())),
-            middle_equals_right: Box::new(assume(1, eyz.clone())),
+            left_equals_middle: std::sync::Arc::new(assume(0, exy.clone())),
+            middle_equals_right: std::sync::Arc::new(assume(1, eyz.clone())),
         },
     );
     let d_tr = verify_and_forge(&ctx, &exz, &[exy.clone(), eyz.clone()], &[], &tr);
@@ -676,8 +676,8 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
     let mtr = node(
         mxz.clone(),
         ProofRule::EqualityTransitivity {
-            left_equals_middle: Box::new(assume(0, mxy.clone())),
-            middle_equals_right: Box::new(assume(1, myz.clone())),
+            left_equals_middle: std::sync::Arc::new(assume(0, mxy.clone())),
+            middle_equals_right: std::sync::Arc::new(assume(1, myz.clone())),
         },
     );
     let d_mtr = verify_and_forge(&ctx, &mxz, &[mxy.clone(), myz.clone()], &[], &mtr);
@@ -709,8 +709,8 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
     let subst = node(
         lyz.clone(),
         ProofRule::IntegerOrderSubstitution {
-            relation: Box::new(assume(0, lxz.clone())),
-            equality: Box::new(assume(1, exy.clone())),
+            relation: std::sync::Arc::new(assume(0, lxz.clone())),
+            equality: std::sync::Arc::new(assume(1, exy.clone())),
             endpoint: 0,
         },
     );
@@ -719,8 +719,8 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
     let bad_subst = node(
         lyz.clone(),
         ProofRule::IntegerOrderSubstitution {
-            relation: Box::new(assume(0, lxz.clone())),
-            equality: Box::new(assume(1, exy.clone())),
+            relation: std::sync::Arc::new(assume(0, lxz.clone())),
+            equality: std::sync::Arc::new(assume(1, exy.clone())),
             endpoint: 1,
         },
     );
@@ -763,8 +763,8 @@ fn equality_composition_keeps_both_directions_free_of_rule_assumptions() {
         let second = eq(middle.clone(), start.clone());
         let assumptions = [first.clone(), second.clone()];
         let rule = ProofRule::EqualityTransitivity {
-            left_equals_middle: Box::new(assume(0, first)),
-            middle_equals_right: Box::new(assume(1, second)),
+            left_equals_middle: std::sync::Arc::new(assume(0, first)),
+            middle_equals_right: std::sync::Arc::new(assume(1, second)),
         };
         let goal = eq(start.clone(), start.clone());
         let checked = verify_and_forge(
@@ -810,7 +810,7 @@ fn binary_carry_signed_zero_closures_and_large_opaque_values() {
             let proof = node(
                 goal.clone(),
                 ProofRule::IntegerOrderDiscreteness {
-                    relation: Box::new(assume(0, prem.clone())),
+                    relation: std::sync::Arc::new(assume(0, prem.clone())),
                 },
             );
             let d = verify_and_forge(&ctx, &goal, std::slice::from_ref(&prem), &[], &proof);
@@ -905,7 +905,10 @@ fn boolean_truth_tables_case_analysis_transport_and_linear_growth() {
             &node(
                 not_a.clone(),
                 ProofRule::PredicateDenotation {
-                    premise: Box::new(prim(PrimitiveJudgment::Truth, Proposition::Truth)),
+                    premise: std::sync::Arc::new(prim(
+                        PrimitiveJudgment::Truth,
+                        Proposition::Truth,
+                    )),
                 },
             ),
         );
@@ -919,7 +922,10 @@ fn boolean_truth_tables_case_analysis_transport_and_linear_growth() {
             &node(
                 wrong.clone(),
                 ProofRule::PredicateDenotation {
-                    premise: Box::new(prim(PrimitiveJudgment::Truth, Proposition::Truth)),
+                    premise: std::sync::Arc::new(prim(
+                        PrimitiveJudgment::Truth,
+                        Proposition::Truth,
+                    )),
                 },
             ),
         );
@@ -936,7 +942,10 @@ fn boolean_truth_tables_case_analysis_transport_and_linear_growth() {
                 &node(
                     eq_ab.clone(),
                     ProofRule::PredicateDenotation {
-                        premise: Box::new(prim(PrimitiveJudgment::Truth, Proposition::Truth)),
+                        premise: std::sync::Arc::new(prim(
+                            PrimitiveJudgment::Truth,
+                            Proposition::Truth,
+                        )),
                     },
                 ),
             );
@@ -1004,7 +1013,7 @@ fn boolean_truth_tables_case_analysis_transport_and_linear_growth() {
         let proof = node(
             goal.clone(),
             ProofRule::PredicateDenotation {
-                premise: Box::new(assume(0, prem.clone())),
+                premise: std::sync::Arc::new(assume(0, prem.clone())),
             },
         );
         let d = verify_and_forge(&ctx, &goal, std::slice::from_ref(&prem), &[], &proof);
@@ -1086,7 +1095,7 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
     let proof = node(
         goal.clone(),
         ProofRule::IntegerCastBound {
-            root_bound: Box::new(assume(0, prem.clone())),
+            root_bound: std::sync::Arc::new(assume(0, prem.clone())),
             witness: wit,
         },
     );
@@ -1137,7 +1146,7 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
         &node(
             g_hi.clone(),
             ProofRule::IntegerCastBound {
-                root_bound: Box::new(assume(0, p_hi.clone())),
+                root_bound: std::sync::Arc::new(assume(0, p_hi.clone())),
                 witness: wit_m,
             },
         ),
@@ -1162,7 +1171,7 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
         let pr = node(
             g.clone(),
             ProofRule::IntegerCastBound {
-                root_bound: Box::new(prim(PrimitiveJudgment::Truth, Proposition::Truth)),
+                root_bound: std::sync::Arc::new(prim(PrimitiveJudgment::Truth, Proposition::Truth)),
                 witness: wit_w,
             },
         );
@@ -1231,7 +1240,7 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
     let tr_p = node(
         goal_t.clone(),
         ProofRule::IntegerMathOrderTranslation {
-            relation: Box::new(assume(0, prem_t.clone())),
+            relation: std::sync::Arc::new(assume(0, prem_t.clone())),
             addend: mc.clone(),
         },
     );
@@ -1252,7 +1261,7 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
         &node(
             closed_g.clone(),
             ProofRule::IntegerMathOrderTranslation {
-                relation: Box::new(assume(0, closed_p.clone())),
+                relation: std::sync::Arc::new(assume(0, closed_p.clone())),
                 addend: mlit_s(-3),
             },
         ),
@@ -1269,7 +1278,7 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
         &node(
             bad_strict.clone(),
             ProofRule::IntegerMathOrderTranslation {
-                relation: Box::new(assume(0, closed_p.clone())),
+                relation: std::sync::Arc::new(assume(0, closed_p.clone())),
                 addend: mlit_s(-3),
             },
         ),
@@ -1286,7 +1295,7 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
         &node(
             goal_t.clone(),
             ProofRule::IntegerMathOrderTranslation {
-                relation: Box::new(assume(0, prem_t.clone())),
+                relation: std::sync::Arc::new(assume(0, prem_t.clone())),
                 addend: deep_add,
             },
         ),
@@ -1307,8 +1316,8 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
     let mul_left_p = node(
         mul_left_goal.clone(),
         ProofRule::IntegerMultiplyOrder {
-            nonnegative: Box::new(assume(0, nonneg_a.clone())),
-            relation: Box::new(assume(1, rel_bc.clone())),
+            nonnegative: std::sync::Arc::new(assume(0, nonneg_a.clone())),
+            relation: std::sync::Arc::new(assume(1, rel_bc.clone())),
         },
     );
     let d_mul_left = verify_and_forge(
@@ -1322,8 +1331,8 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
     let mul_right_p = node(
         mul_right_goal.clone(),
         ProofRule::IntegerMultiplyOrder {
-            nonnegative: Box::new(assume(0, nonneg_a.clone())),
-            relation: Box::new(assume(1, rel_bc.clone())),
+            nonnegative: std::sync::Arc::new(assume(0, nonneg_a.clone())),
+            relation: std::sync::Arc::new(assume(1, rel_bc.clone())),
         },
     );
     let d_mul_right = verify_and_forge(
@@ -1343,8 +1352,8 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
         &node(
             mul_left_goal.clone(),
             ProofRule::IntegerMultiplyOrder {
-                nonnegative: Box::new(assume(0, nonneg_a.clone())),
-                relation: Box::new(assume(0, rel_bc.clone())),
+                nonnegative: std::sync::Arc::new(assume(0, nonneg_a.clone())),
+                relation: std::sync::Arc::new(assume(0, rel_bc.clone())),
             },
         ),
     );
@@ -1358,8 +1367,8 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
         &node(
             mul_left_goal.clone(),
             ProofRule::IntegerMultiplyOrder {
-                nonnegative: Box::new(assume(0, strict_a)),
-                relation: Box::new(assume(1, rel_bc.clone())),
+                nonnegative: std::sync::Arc::new(assume(0, strict_a)),
+                relation: std::sync::Arc::new(assume(1, rel_bc.clone())),
             },
         ),
     );
@@ -1373,8 +1382,8 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
         &node(
             mul_left_goal.clone(),
             ProofRule::IntegerMultiplyOrder {
-                nonnegative: Box::new(assume(0, nonneg_a.clone())),
-                relation: Box::new(assume(1, strict_bc)),
+                nonnegative: std::sync::Arc::new(assume(0, nonneg_a.clone())),
+                relation: std::sync::Arc::new(assume(1, strict_bc)),
             },
         ),
     );
@@ -1388,8 +1397,8 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
         &node(
             mul_left_goal.clone(),
             ProofRule::IntegerMultiplyOrder {
-                nonnegative: Box::new(assume(0, rev_a)),
-                relation: Box::new(assume(1, rel_bc.clone())),
+                nonnegative: std::sync::Arc::new(assume(0, rev_a)),
+                relation: std::sync::Arc::new(assume(1, rel_bc.clone())),
             },
         ),
     );
@@ -1403,8 +1412,8 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
         &node(
             mul_left_goal.clone(),
             ProofRule::IntegerMultiplyOrder {
-                nonnegative: Box::new(assume(0, nonneg_a.clone())),
-                relation: Box::new(assume(1, rev_bc)),
+                nonnegative: std::sync::Arc::new(assume(0, nonneg_a.clone())),
+                relation: std::sync::Arc::new(assume(1, rev_bc)),
             },
         ),
     );
@@ -1421,8 +1430,8 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
         &node(
             mixed_goal.clone(),
             ProofRule::IntegerMultiplyOrder {
-                nonnegative: Box::new(assume(0, nonneg_a.clone())),
-                relation: Box::new(assume(1, rel_bc.clone())),
+                nonnegative: std::sync::Arc::new(assume(0, nonneg_a.clone())),
+                relation: std::sync::Arc::new(assume(1, rel_bc.clone())),
             },
         ),
     );
@@ -1435,8 +1444,8 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
         &node(
             mul_left_goal.clone(),
             ProofRule::IntegerMultiplyOrder {
-                nonnegative: Box::new(assume(0, nonneg_a.clone())),
-                relation: Box::new(assume(1, rel_bc)),
+                nonnegative: std::sync::Arc::new(assume(0, nonneg_a.clone())),
+                relation: std::sync::Arc::new(assume(1, rel_bc)),
             },
         ),
     );
@@ -1459,8 +1468,8 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
             &node(
                 eq_g.clone(),
                 ProofRule::IntegerOrderAntisymmetry {
-                    forward: Box::new(assume(0, fwd.clone())),
-                    backward: Box::new(assume(1, bwd.clone())),
+                    forward: std::sync::Arc::new(assume(0, fwd.clone())),
+                    backward: std::sync::Arc::new(assume(1, bwd.clone())),
                 },
             ),
         );
@@ -1472,8 +1481,8 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
             &node(
                 eq_rev.clone(),
                 ProofRule::IntegerOrderAntisymmetry {
-                    forward: Box::new(assume(1, bwd.clone())),
-                    backward: Box::new(assume(0, fwd.clone())),
+                    forward: std::sync::Arc::new(assume(1, bwd.clone())),
+                    backward: std::sync::Arc::new(assume(0, fwd.clone())),
                 },
             ),
         );
@@ -1485,8 +1494,8 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
             &node(
                 eq_rev.clone(),
                 ProofRule::IntegerOrderAntisymmetry {
-                    forward: Box::new(assume(0, fwd.clone())),
-                    backward: Box::new(assume(1, bwd.clone())),
+                    forward: std::sync::Arc::new(assume(0, fwd.clone())),
+                    backward: std::sync::Arc::new(assume(1, bwd.clone())),
                 },
             ),
         );
@@ -1498,8 +1507,8 @@ fn casts_policy_distinctions_order_translation_and_antisymmetry() {
             &node(
                 eq_g.clone(),
                 ProofRule::IntegerOrderAntisymmetry {
-                    forward: Box::new(assume(0, lt(p0.clone(), p1.clone()))),
-                    backward: Box::new(assume(1, bwd.clone())),
+                    forward: std::sync::Arc::new(assume(0, lt(p0.clone(), p1.clone()))),
+                    backward: std::sync::Arc::new(assume(1, bwd.clone())),
                 },
             ),
         );
@@ -1521,8 +1530,8 @@ fn two_mathematical_orders_certify_equality_of_their_exact_endpoints() {
     let proof = node(
         goal.clone(),
         ProofRule::IntegerOrderAntisymmetry {
-            forward: Box::new(assume(0, premises[0].clone())),
-            backward: Box::new(assume(1, premises[1].clone())),
+            forward: std::sync::Arc::new(assume(0, premises[0].clone())),
+            backward: std::sync::Arc::new(assume(1, premises[1].clone())),
         },
     );
     let context = ctx_int(&[0, 1, 2], carrier);
@@ -1578,8 +1587,8 @@ fn addition_subtraction_and_multiplication_bounds() {
                 &node(
                     gl.clone(),
                     ProofRule::IntegerExactAddDefinitionBound {
-                        left_bound: Box::new(assume(0, pl)),
-                        right_bound: Box::new(assume(1, pr)),
+                        left_bound: std::sync::Arc::new(assume(0, pl)),
+                        right_bound: std::sync::Arc::new(assume(1, pr)),
                         definition_axiom: 0,
                     },
                 ),
@@ -1597,8 +1606,8 @@ fn addition_subtraction_and_multiplication_bounds() {
                 &node(
                     gu.clone(),
                     ProofRule::IntegerExactAddDefinitionBound {
-                        left_bound: Box::new(assume(0, pu)),
-                        right_bound: Box::new(assume(1, qv)),
+                        left_bound: std::sync::Arc::new(assume(0, pu)),
+                        right_bound: std::sync::Arc::new(assume(1, qv)),
                         definition_axiom: 0,
                     },
                 ),
@@ -1623,8 +1632,8 @@ fn addition_subtraction_and_multiplication_bounds() {
                     &node(
                         g1.clone(),
                         ProofRule::IntegerExactSubtractDefinitionBound {
-                            left_bound: Box::new(assume(0, p1)),
-                            right_bound: Box::new(assume(1, p2)),
+                            left_bound: std::sync::Arc::new(assume(0, p1)),
+                            right_bound: std::sync::Arc::new(assume(1, p2)),
                             definition_axiom: 0,
                         },
                     ),
@@ -1642,8 +1651,8 @@ fn addition_subtraction_and_multiplication_bounds() {
                     &node(
                         g2.clone(),
                         ProofRule::IntegerExactSubtractDefinitionBound {
-                            left_bound: Box::new(assume(0, p3)),
-                            right_bound: Box::new(assume(1, p4)),
+                            left_bound: std::sync::Arc::new(assume(0, p3)),
+                            right_bound: std::sync::Arc::new(assume(1, p4)),
                             definition_axiom: 0,
                         },
                     ),
@@ -1664,8 +1673,8 @@ fn addition_subtraction_and_multiplication_bounds() {
             &node(
                 bad_g.clone(),
                 ProofRule::IntegerExactAddDefinitionBound {
-                    left_bound: Box::new(assume(0, pl)),
-                    right_bound: Box::new(assume(1, pr)),
+                    left_bound: std::sync::Arc::new(assume(0, pl)),
+                    right_bound: std::sync::Arc::new(assume(1, pr)),
                     definition_axiom: 0,
                 },
             ),
@@ -1694,7 +1703,7 @@ fn addition_subtraction_and_multiplication_bounds() {
         &node(
             goal.clone(),
             ProofRule::IntegerAffineBound {
-                root_bound: Box::new(assume(0, prem.clone())),
+                root_bound: std::sync::Arc::new(assume(0, prem.clone())),
                 witness: wit.clone(),
             },
         ),
@@ -1707,7 +1716,7 @@ fn addition_subtraction_and_multiplication_bounds() {
         &node(
             goal.clone(),
             ProofRule::IntegerAffineBound {
-                root_bound: Box::new(assume(0, le(x.clone(), y.clone()))),
+                root_bound: std::sync::Arc::new(assume(0, le(x.clone(), y.clone()))),
                 witness: wit,
             },
         ),
@@ -1739,7 +1748,7 @@ fn addition_subtraction_and_multiplication_bounds() {
         &node(
             g_add.clone(),
             ProofRule::IntegerAffineBound {
-                root_bound: Box::new(assume(0, p_add.clone())),
+                root_bound: std::sync::Arc::new(assume(0, p_add.clone())),
                 witness: w_add,
             },
         ),
@@ -1768,7 +1777,7 @@ fn addition_subtraction_and_multiplication_bounds() {
         &node(
             g_sub.clone(),
             ProofRule::IntegerAffineBound {
-                root_bound: Box::new(assume(0, p_sub.clone())),
+                root_bound: std::sync::Arc::new(assume(0, p_sub.clone())),
                 witness: w_sub,
             },
         ),
@@ -1799,7 +1808,7 @@ fn addition_subtraction_and_multiplication_bounds() {
         &node(
             g_mul.clone(),
             ProofRule::IntegerAffineBound {
-                root_bound: Box::new(assume(0, p_mul.clone())),
+                root_bound: std::sync::Arc::new(assume(0, p_mul.clone())),
                 witness: w_mul.clone(),
             },
         ),
@@ -1816,7 +1825,7 @@ fn addition_subtraction_and_multiplication_bounds() {
         &node(
             bad_g_mul.clone(),
             ProofRule::IntegerAffineBound {
-                root_bound: Box::new(assume(0, p_mul.clone())),
+                root_bound: std::sync::Arc::new(assume(0, p_mul.clone())),
                 witness: w_mul,
             },
         ),
@@ -1867,7 +1876,7 @@ fn addition_subtraction_and_multiplication_bounds() {
         &node(
             g_i2.clone(),
             ProofRule::IntegerAffineBound {
-                root_bound: Box::new(assume(0, p_i2.clone())),
+                root_bound: std::sync::Arc::new(assume(0, p_i2.clone())),
                 witness: w_i2,
             },
         ),
@@ -1895,8 +1904,8 @@ fn addition_subtraction_and_multiplication_bounds() {
         &node(
             lt_sub.clone(),
             ProofRule::IntegerSubtractOrder {
-                difference: Box::new(assume(0, sub_eq.clone())),
-                positive: Box::new(assume(1, pos_v1.clone())),
+                difference: std::sync::Arc::new(assume(0, sub_eq.clone())),
+                positive: std::sync::Arc::new(assume(1, pos_v1.clone())),
             },
         ),
     );
@@ -1908,11 +1917,11 @@ fn addition_subtraction_and_multiplication_bounds() {
         &node(
             lt(v0.clone(), v2.clone()),
             ProofRule::IntegerSubtractOrder {
-                difference: Box::new(assume(
+                difference: std::sync::Arc::new(assume(
                     0,
                     eq(v2.clone(), sub_s(i32, v0.clone(), v1.clone())),
                 )),
-                positive: Box::new(assume(1, pos_v1.clone())),
+                positive: std::sync::Arc::new(assume(1, pos_v1.clone())),
             },
         ),
     );
@@ -1929,8 +1938,8 @@ fn addition_subtraction_and_multiplication_bounds() {
         &node(
             lt_add.clone(),
             ProofRule::IntegerAddOrder {
-                sum: Box::new(assume(0, add_eq.clone())),
-                positive: Box::new(assume(1, pos_v1.clone())),
+                sum: std::sync::Arc::new(assume(0, add_eq.clone())),
+                positive: std::sync::Arc::new(assume(1, pos_v1.clone())),
             },
         ),
     );
@@ -1942,11 +1951,11 @@ fn addition_subtraction_and_multiplication_bounds() {
         &node(
             lt(v2.clone(), v0.clone()),
             ProofRule::IntegerAddOrder {
-                sum: Box::new(assume(
+                sum: std::sync::Arc::new(assume(
                     0,
                     eq(v2.clone(), add_s(i32, v0.clone(), v1.clone())),
                 )),
-                positive: Box::new(assume(1, lt(s(i32, 0), v1.clone()))),
+                positive: std::sync::Arc::new(assume(1, lt(s(i32, 0), v1.clone()))),
             },
         ),
     );
@@ -1965,9 +1974,9 @@ fn addition_subtraction_and_multiplication_bounds() {
         &node(
             anti_g.clone(),
             ProofRule::IntegerSubtractAntitone {
-                smaller: Box::new(assume(0, sm_eq)),
-                larger: Box::new(assume(1, lg_eq)),
-                order: Box::new(assume(2, ord_v)),
+                smaller: std::sync::Arc::new(assume(0, sm_eq)),
+                larger: std::sync::Arc::new(assume(1, lg_eq)),
+                order: std::sync::Arc::new(assume(2, ord_v)),
             },
         ),
     );
@@ -2528,7 +2537,7 @@ fn connectives_disjunctions_content_conservation_and_equality_transport() {
         let pr = node(
             goal.clone(),
             ProofRule::PredicateDenotation {
-                premise: Box::new(assume(0, prem.clone())),
+                premise: std::sync::Arc::new(assume(0, prem.clone())),
             },
         );
         if goal == Proposition::Falsehood {
@@ -2550,7 +2559,7 @@ fn connectives_disjunctions_content_conservation_and_equality_transport() {
         &node(
             bad_g.clone(),
             ProofRule::PredicateDenotation {
-                premise: Box::new(assume(0, bad_p.clone())),
+                premise: std::sync::Arc::new(assume(0, bad_p.clone())),
             },
         ),
     );
@@ -2560,7 +2569,7 @@ fn connectives_disjunctions_content_conservation_and_equality_transport() {
     let intro = node(
         disj.clone(),
         ProofRule::DisjunctionIntroduction {
-            disjunct: Box::new(assume(0, q.clone())),
+            disjunct: std::sync::Arc::new(assume(0, q.clone())),
             index: 1,
         },
     );
@@ -2568,29 +2577,29 @@ fn connectives_disjunctions_content_conservation_and_equality_transport() {
     let elim = node(
         disj.clone(),
         ProofRule::DisjunctionElimination {
-            disjunction: Box::new(assume(0, disj.clone())),
+            disjunction: std::sync::Arc::new(assume(0, disj.clone())),
             branches: vec![
-                node(
+                std::sync::Arc::new(node(
                     disj.clone(),
                     ProofRule::DisjunctionIntroduction {
-                        disjunct: Box::new(assume(1, p.clone())),
+                        disjunct: std::sync::Arc::new(assume(1, p.clone())),
                         index: 0,
                     },
-                ),
-                node(
+                )),
+                std::sync::Arc::new(node(
                     disj.clone(),
                     ProofRule::DisjunctionIntroduction {
-                        disjunct: Box::new(assume(1, q.clone())),
+                        disjunct: std::sync::Arc::new(assume(1, q.clone())),
                         index: 1,
                     },
-                ),
-                node(
+                )),
+                std::sync::Arc::new(node(
                     disj.clone(),
                     ProofRule::DisjunctionIntroduction {
-                        disjunct: Box::new(assume(1, r.clone())),
+                        disjunct: std::sync::Arc::new(assume(1, r.clone())),
                         index: 2,
                     },
-                ),
+                )),
             ],
         },
     );
@@ -2602,7 +2611,7 @@ fn connectives_disjunctions_content_conservation_and_equality_transport() {
         let pr = node(
             wide_disj.clone(),
             ProofRule::DisjunctionIntroduction {
-                disjunct: Box::new(assume(0, many[idx].clone())),
+                disjunct: std::sync::Arc::new(assume(0, many[idx].clone())),
                 index: idx,
             },
         );
@@ -2645,8 +2654,8 @@ fn connectives_disjunctions_content_conservation_and_equality_transport() {
         let pr = node(
             g.clone(),
             ProofRule::EqualityTransitivity {
-                left_equals_middle: Box::new(sax(0, p1.clone())),
-                middle_equals_right: Box::new(sax(1, p2.clone())),
+                left_equals_middle: std::sync::Arc::new(sax(0, p1.clone())),
+                middle_equals_right: std::sync::Arc::new(sax(1, p2.clone())),
             },
         );
         let d = verify_and_forge(&c_ctx, &g, &[], &[p1, p2], &pr);
@@ -2677,8 +2686,8 @@ fn connectives_disjunctions_content_conservation_and_equality_transport() {
         &node(
             g_ac.clone(),
             ProofRule::EqualityTransitivity {
-                left_equals_middle: Box::new(sax(0, p_ab)),
-                middle_equals_right: Box::new(sax(1, cc00)),
+                left_equals_middle: std::sync::Arc::new(sax(0, p_ab)),
+                middle_equals_right: std::sync::Arc::new(sax(1, cc00)),
             },
         ),
     );
@@ -2744,7 +2753,7 @@ fn default_stack_depth_width_scope_restoration_and_logical_table_invariants() {
                 pnode = node(
                     Proposition::Truth,
                     ProofRule::PredicateDenotation {
-                        premise: Box::new(pnode),
+                        premise: std::sync::Arc::new(pnode),
                     },
                 );
             }
@@ -2799,7 +2808,7 @@ fn default_stack_depth_width_scope_restoration_and_logical_table_invariants() {
     let bad_imp = node(
         imp(q.clone(), q.clone()),
         ProofRule::ImplicationIntroduction {
-            body: Box::new(assume(99, q.clone())),
+            body: std::sync::Arc::new(assume(99, q.clone())),
         },
     );
     assert!(elab.node(&bad_imp).is_err());
@@ -2875,8 +2884,8 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         &node(
             mul_right_goal.clone(),
             ProofRule::IntegerMultiplyOrder {
-                nonnegative: Box::new(assume(0, nonneg_c.clone())),
-                relation: Box::new(assume(1, a_le_b.clone())),
+                nonnegative: std::sync::Arc::new(assume(0, nonneg_c.clone())),
+                relation: std::sync::Arc::new(assume(1, a_le_b.clone())),
             },
         ),
     );
@@ -2899,8 +2908,8 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         &node(
             mul_left_goal.clone(),
             ProofRule::IntegerMultiplyOrder {
-                nonnegative: Box::new(assume(0, nonneg_c.clone())),
-                relation: Box::new(assume(1, a_le_b.clone())),
+                nonnegative: std::sync::Arc::new(assume(0, nonneg_c.clone())),
+                relation: std::sync::Arc::new(assume(1, a_le_b.clone())),
             },
         ),
     );
@@ -2922,8 +2931,8 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         &node(
             bad_mul.clone(),
             ProofRule::IntegerMultiplyOrder {
-                nonnegative: Box::new(assume(0, mle(mlit(0), mc.clone()))),
-                relation: Box::new(assume(1, mle(ma.clone(), mb.clone()))),
+                nonnegative: std::sync::Arc::new(assume(0, mle(mlit(0), mc.clone()))),
+                relation: std::sync::Arc::new(assume(1, mle(ma.clone(), mb.clone()))),
             },
         ),
     );
@@ -2943,7 +2952,7 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         &node(
             pow_goal.clone(),
             ProofRule::IntegerPowerOfTwoOrder {
-                order: Box::new(assume(0, exp_prem.clone())),
+                order: std::sync::Arc::new(assume(0, exp_prem.clone())),
             },
         ),
     );
@@ -2964,7 +2973,7 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         &node(
             closed_pow_goal.clone(),
             ProofRule::IntegerPowerOfTwoOrder {
-                order: Box::new(assume(0, closed_exp_prem.clone())),
+                order: std::sync::Arc::new(assume(0, closed_exp_prem.clone())),
             },
         ),
     );
@@ -2983,7 +2992,7 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         &node(
             neg_pow_goal.clone(),
             ProofRule::IntegerPowerOfTwoOrder {
-                order: Box::new(assume(0, neg_exp.clone())),
+                order: std::sync::Arc::new(assume(0, neg_exp.clone())),
             },
         ),
     );
@@ -3002,7 +3011,7 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         &node(
             disc_goal.clone(),
             ProofRule::IntegerOrderDiscreteness {
-                relation: Box::new(assume(0, a_lt_b.clone())),
+                relation: std::sync::Arc::new(assume(0, a_lt_b.clone())),
             },
         ),
     );
@@ -3024,7 +3033,7 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         &node(
             bad_disc.clone(),
             ProofRule::IntegerOrderDiscreteness {
-                relation: Box::new(assume(0, a_lt_b.clone())),
+                relation: std::sync::Arc::new(assume(0, a_lt_b.clone())),
             },
         ),
     );
@@ -3044,8 +3053,8 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         &node(
             add_ord_goal.clone(),
             ProofRule::IntegerAddOrder {
-                sum: Box::new(assume(0, add_def)),
-                positive: Box::new(assume(1, pos_b)),
+                sum: std::sync::Arc::new(assume(0, add_def)),
+                positive: std::sync::Arc::new(assume(1, pos_b)),
             },
         ),
     );
@@ -3070,8 +3079,8 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         &node(
             closed_add_goal.clone(),
             ProofRule::IntegerAddOrder {
-                sum: Box::new(assume(0, closed_add_def)),
-                positive: Box::new(assume(1, closed_pos)),
+                sum: std::sync::Arc::new(assume(0, closed_add_def)),
+                positive: std::sync::Arc::new(assume(1, closed_pos)),
             },
         ),
     );
@@ -3094,8 +3103,8 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         &node(
             le_ac.clone(),
             ProofRule::IntegerLessOrEqualTransitivity {
-                left_less_or_equal_middle: Box::new(assume(0, le_ab.clone())),
-                middle_less_or_equal_right: Box::new(assume(1, le_bc)),
+                left_less_or_equal_middle: std::sync::Arc::new(assume(0, le_ab.clone())),
+                middle_less_or_equal_right: std::sync::Arc::new(assume(1, le_bc)),
             },
         ),
     );
@@ -3115,8 +3124,8 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         &node(
             lt_ac.clone(),
             ProofRule::IntegerStrictOrderTransitivity {
-                left_to_middle: Box::new(assume(0, lt_ab)),
-                middle_to_right: Box::new(assume(1, lt_bc)),
+                left_to_middle: std::sync::Arc::new(assume(0, lt_ab)),
+                middle_to_right: std::sync::Arc::new(assume(1, lt_bc)),
             },
         ),
     );
@@ -3135,8 +3144,8 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         &node(
             eq_ab.clone(),
             ProofRule::IntegerOrderAntisymmetry {
-                forward: Box::new(assume(0, le_ab)),
-                backward: Box::new(assume(1, le_ba)),
+                forward: std::sync::Arc::new(assume(0, le_ab)),
+                backward: std::sync::Arc::new(assume(1, le_ba)),
             },
         ),
     );
@@ -3154,8 +3163,8 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         &node(
             le_ac.clone(),
             ProofRule::IntegerOrderSubstitution {
-                relation: Box::new(assume(0, le(a, b))),
-                equality: Box::new(assume(1, eq_bc)),
+                relation: std::sync::Arc::new(assume(0, le(a, b))),
+                equality: std::sync::Arc::new(assume(1, eq_bc)),
                 endpoint: 1,
             },
         ),
@@ -3201,9 +3210,9 @@ fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
         &node(
             le(s.clone(), l.clone()),
             ProofRule::IntegerSubtractAntitone {
-                smaller: Box::new(assume(0, sat_after.clone())),
-                larger: Box::new(assume(1, sat_before.clone())),
-                order: Box::new(assume(2, ord_le.clone())),
+                smaller: std::sync::Arc::new(assume(0, sat_after.clone())),
+                larger: std::sync::Arc::new(assume(1, sat_before.clone())),
+                order: std::sync::Arc::new(assume(2, ord_le.clone())),
             },
         ),
     );
@@ -3227,9 +3236,9 @@ fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
         &node(
             lt(s.clone(), l.clone()),
             ProofRule::IntegerSubtractAntitone {
-                smaller: Box::new(assume(0, sat_after.clone())),
-                larger: Box::new(assume(1, sat_before.clone())),
-                order: Box::new(assume(2, ord_lt_m)),
+                smaller: std::sync::Arc::new(assume(0, sat_after.clone())),
+                larger: std::sync::Arc::new(assume(1, sat_before.clone())),
+                order: std::sync::Arc::new(assume(2, ord_lt_m)),
             },
         ),
     );
@@ -3252,9 +3261,9 @@ fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
         &node(
             lt(s.clone(), l.clone()),
             ProofRule::IntegerSubtractAntitone {
-                smaller: Box::new(assume(0, sat_after.clone())),
-                larger: Box::new(assume(1, sat_before.clone())),
-                order: Box::new(assume(2, ord_lt_b)),
+                smaller: std::sync::Arc::new(assume(0, sat_after.clone())),
+                larger: std::sync::Arc::new(assume(1, sat_before.clone())),
+                order: std::sync::Arc::new(assume(2, ord_lt_b)),
             },
         ),
     );
@@ -3272,9 +3281,9 @@ fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
         &node(
             le(s.clone(), l.clone()),
             ProofRule::IntegerSubtractAntitone {
-                smaller: Box::new(assume(0, sat_after.clone())),
-                larger: Box::new(assume(1, exact_before)),
-                order: Box::new(assume(2, ord_le.clone())),
+                smaller: std::sync::Arc::new(assume(0, sat_after.clone())),
+                larger: std::sync::Arc::new(assume(1, exact_before)),
+                order: std::sync::Arc::new(assume(2, ord_le.clone())),
             },
         ),
     );
@@ -3286,9 +3295,9 @@ fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
         &node(
             le(s.clone(), l.clone()),
             ProofRule::IntegerSubtractAntitone {
-                smaller: Box::new(assume(0, exact_after)),
-                larger: Box::new(assume(1, sat_before.clone())),
-                order: Box::new(assume(2, ord_le.clone())),
+                smaller: std::sync::Arc::new(assume(0, exact_after)),
+                larger: std::sync::Arc::new(assume(1, sat_before.clone())),
+                order: std::sync::Arc::new(assume(2, ord_le.clone())),
             },
         ),
     );
@@ -3306,9 +3315,9 @@ fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
         &node(
             le(s.clone(), m2.clone()),
             ProofRule::IntegerSubtractAntitone {
-                smaller: Box::new(assume(0, sat_after.clone())),
-                larger: Box::new(assume(1, refl_m2)),
-                order: Box::new(assume(2, ord_refl)),
+                smaller: std::sync::Arc::new(assume(0, sat_after.clone())),
+                larger: std::sync::Arc::new(assume(1, refl_m2)),
+                order: std::sync::Arc::new(assume(2, ord_refl)),
             },
         ),
     );
@@ -3323,9 +3332,9 @@ fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
         &node(
             lt(s.clone(), l.clone()),
             ProofRule::IntegerSubtractAntitone {
-                smaller: Box::new(assume(0, sat_after.clone())),
-                larger: Box::new(assume(1, sat_before.clone())),
-                order: Box::new(assume(2, ord_no_pos)),
+                smaller: std::sync::Arc::new(assume(0, sat_after.clone())),
+                larger: std::sync::Arc::new(assume(1, sat_before.clone())),
+                order: std::sync::Arc::new(assume(2, ord_no_pos)),
             },
         ),
     );
@@ -3339,9 +3348,9 @@ fn unsigned_saturating_subtraction_antitone_derives_without_rule_axioms() {
         &node(
             le(l, s),
             ProofRule::IntegerSubtractAntitone {
-                smaller: Box::new(assume(0, sat_after)),
-                larger: Box::new(assume(1, sat_before)),
-                order: Box::new(assume(2, ord_le)),
+                smaller: std::sync::Arc::new(assume(0, sat_after)),
+                larger: std::sync::Arc::new(assume(1, sat_before)),
+                order: std::sync::Arc::new(assume(2, ord_le)),
             },
         ),
     );
@@ -3382,8 +3391,8 @@ fn closed_exact_shift_left_large_counts_pass_kernel_budget() {
         let proof = node(
             goal.clone(),
             ProofRule::IntegerOrderSubstitution {
-                relation: Box::new(closed_lifted),
-                equality: Box::new(node(
+                relation: std::sync::Arc::new(closed_lifted),
+                equality: std::sync::Arc::new(node(
                     meq(mlit_u(max_val), mlit_u(max_val)),
                     ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality),
                 )),

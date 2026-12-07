@@ -15,7 +15,7 @@ fn converted(conclusion: Proposition, premise: ProofNode) -> ProofNode {
     ProofNode {
         conclusion,
         rule: ProofRule::PredicateDenotation {
-            premise: Box::new(premise),
+            premise: std::sync::Arc::new(premise),
         },
     }
 }

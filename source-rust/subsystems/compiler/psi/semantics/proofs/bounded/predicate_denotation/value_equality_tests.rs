@@ -748,7 +748,7 @@ fn literal_ieee_comparison_keeps_its_predicate_without_deciding_truth() {
         let proof = ProofNode {
             conclusion: negation.clone(),
             rule: ProofRule::PredicateDenotation {
-                premise: Box::new(assumption_proof(complement.clone(), 0)),
+                premise: std::sync::Arc::new(assumption_proof(complement.clone(), 0)),
             },
         };
         crate::accept_certificate(&context, &negation, &[complement], &[], &proof).unwrap();

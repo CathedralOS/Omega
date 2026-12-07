@@ -128,22 +128,22 @@ fn saved_operation_evidence_reopens_float_and_width_certificate_rules() {
         };
         let assumption = || leaf(ProofRule::Assumption { index: 0 });
         seal.certificate.proof = leaf(ProofRule::FloatMeaningNormalization(vec![
-            leaf(ProofRule::IeeeFloatOrderChain(vec![
-                assumption(),
-                leaf(ProofRule::Primitive(
+            std::sync::Arc::new(leaf(ProofRule::IeeeFloatOrderChain(vec![
+                std::sync::Arc::new(assumption()),
+                std::sync::Arc::new(leaf(ProofRule::Primitive(
                     PrimitiveJudgment::ClosedIeeeFloatRelation,
-                )),
-            ])),
-            leaf(ProofRule::FloatIntegerConversion {
-                premise: Box::new(leaf(ProofRule::IntegerPowerOfTwoOrder {
-                    order: Box::new(assumption()),
+                ))),
+            ]))),
+            std::sync::Arc::new(leaf(ProofRule::FloatIntegerConversion {
+                premise: std::sync::Arc::new(leaf(ProofRule::IntegerPowerOfTwoOrder {
+                    order: std::sync::Arc::new(assumption()),
                 })),
-                computed: Some(Box::new(leaf(ProofRule::Primitive(
+                computed: Some(std::sync::Arc::new(leaf(ProofRule::Primitive(
                     PrimitiveJudgment::ClosedFloatIntegerRelation,
                 )))),
-            }),
-            leaf(ProofRule::IntegerFloatExact),
-            leaf(ProofRule::StructuralCaseExhaustion),
+            })),
+            std::sync::Arc::new(leaf(ProofRule::IntegerFloatExact)),
+            std::sync::Arc::new(leaf(ProofRule::StructuralCaseExhaustion)),
         ]));
         seal.fingerprint = seal.recompute().unwrap();
     }
@@ -220,7 +220,7 @@ fn saved_operation_evidence_refuses_noncanonical_certificate_children() {
     let (_, mut evidence) = module_and_seals();
     evidence.seals.truncate(1);
     let seal = &mut evidence.seals[0];
-    let child = seal.certificate.proof.clone();
+    let child = std::sync::Arc::new(seal.certificate.proof.clone());
     seal.certificate.proof = ProofNode {
         conclusion: seal.goal.clone(),
         rule: ProofRule::ConjunctionIntroduction(vec![child.clone(), child]),

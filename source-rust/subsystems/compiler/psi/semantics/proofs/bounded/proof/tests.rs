@@ -189,15 +189,15 @@ fn shared_ambient_dag_reused_across_disjunction_branches_and_isolates_local_assu
             ))],
         },
     };
-    let mut split_proof = wrap_ambient();
+    let mut split_proof = std::sync::Arc::new(wrap_ambient());
     for (disj, idx) in disj_indices.iter().rev() {
-        split_proof = ProofNode {
+        split_proof = std::sync::Arc::new(ProofNode {
             conclusion: goal.clone(),
             rule: ProofRule::DisjunctionElimination {
-                disjunction: Box::new(assumption_proof(disj.clone(), *idx)),
+                disjunction: std::sync::Arc::new(assumption_proof(disj.clone(), *idx)),
                 branches: vec![split_proof.clone(), split_proof],
             },
-        };
+        });
     }
     let split_denoted_slots =
         crate::denote_bounded_certificate(&context, &goal, &assumptions, &[], &split_proof)
@@ -217,8 +217,12 @@ fn shared_ambient_dag_reused_across_disjunction_branches_and_isolates_local_assu
     let tri_proof = ProofNode {
         conclusion: goal.clone(),
         rule: ProofRule::DisjunctionElimination {
-            disjunction: Box::new(assumption_proof(tri_disj, tri_idx)),
-            branches: vec![wrap_ambient(), wrap_ambient(), wrap_ambient()],
+            disjunction: std::sync::Arc::new(assumption_proof(tri_disj, tri_idx)),
+            branches: vec![
+                std::sync::Arc::new(wrap_ambient()),
+                std::sync::Arc::new(wrap_ambient()),
+                std::sync::Arc::new(wrap_ambient()),
+            ],
         },
     };
     accept_certificate(&context, &goal, &assumptions, &[], &tri_proof).unwrap();
@@ -240,20 +244,22 @@ fn shared_ambient_dag_reused_across_disjunction_branches_and_isolates_local_assu
     let neg_disj_idx = neg_assumptions.len();
     neg_assumptions.push(neg_disj.clone());
     let shared_local = std::sync::Arc::new(assumption_proof(local_p0.clone(), local_idx + 1));
-    let forged_branch = || ProofNode {
-        conclusion: local_p0.clone(),
-        rule: ProofRule::ValueEqualityTransport {
-            premise: shared_local.clone(),
-            equalities: vec![std::sync::Arc::new(assumption_proof(
-                neg_assumptions[0].clone(),
-                0,
-            ))],
-        },
+    let forged_branch = || {
+        std::sync::Arc::new(ProofNode {
+            conclusion: local_p0.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: shared_local.clone(),
+                equalities: vec![std::sync::Arc::new(assumption_proof(
+                    neg_assumptions[0].clone(),
+                    0,
+                ))],
+            },
+        })
     };
     let forged = ProofNode {
         conclusion: local_p0.clone(),
         rule: ProofRule::DisjunctionElimination {
-            disjunction: Box::new(assumption_proof(neg_disj, neg_disj_idx)),
+            disjunction: std::sync::Arc::new(assumption_proof(neg_disj, neg_disj_idx)),
             branches: vec![forged_branch(), forged_branch()],
         },
     };
@@ -277,7 +283,7 @@ fn exact_citations_use_the_current_local_premise() {
             conclusion: Box::new(premise.clone()),
         },
         rule: ProofRule::ImplicationIntroduction {
-            body: Box::new(assumption_proof(premise, 0)),
+            body: std::sync::Arc::new(assumption_proof(premise, 0)),
         },
     };
     let first = implication(Proposition::Atom(PropositionId::new(1).unwrap()));
@@ -285,7 +291,10 @@ fn exact_citations_use_the_current_local_premise() {
     let goal = Proposition::Conjunction(vec![first.conclusion.clone(), second.conclusion.clone()]);
     let mut proof = ProofNode {
         conclusion: goal.clone(),
-        rule: ProofRule::ConjunctionIntroduction(vec![first, second]),
+        rule: ProofRule::ConjunctionIntroduction(vec![
+            std::sync::Arc::new(first),
+            std::sync::Arc::new(second),
+        ]),
     };
     let context = PropositionContext::default();
     let accepted = accept_certificate(&context, &goal, &[], &[], &proof).unwrap();
@@ -299,10 +308,12 @@ fn exact_citations_use_the_current_local_premise() {
     let ProofRule::ConjunctionIntroduction(children) = &mut proof.rule else {
         unreachable!()
     };
-    let ProofRule::ImplicationIntroduction { body } = &mut children[1].rule else {
+    let ProofRule::ImplicationIntroduction { body } =
+        &mut std::sync::Arc::make_mut(&mut children[1]).rule
+    else {
         unreachable!()
     };
-    body.conclusion = Proposition::Atom(PropositionId::new(1).unwrap());
+    std::sync::Arc::make_mut(body).conclusion = Proposition::Atom(PropositionId::new(1).unwrap());
     assert!(matches!(
         accept_certificate(&context, &goal, &[], &[], &proof),
         Err(ProofError::AssumptionConclusionMismatch(0, _))
@@ -521,7 +532,7 @@ fn disjunction_introduction_checks_one_exact_selected_child() {
     let branch = |proposition: Proposition, assumption: usize, index: usize| ProofNode {
         conclusion: goal.clone(),
         rule: ProofRule::DisjunctionIntroduction {
-            disjunct: Box::new(assumption_proof(proposition, assumption)),
+            disjunct: std::sync::Arc::new(assumption_proof(proposition, assumption)),
             index,
         },
     };
@@ -585,7 +596,7 @@ fn disjunction_introduction_checks_one_exact_selected_child() {
             &ProofNode {
                 conclusion: non_disjunction.clone(),
                 rule: ProofRule::DisjunctionIntroduction {
-                    disjunct: Box::new(assumption_proof(left, 0)),
+                    disjunct: std::sync::Arc::new(assumption_proof(left, 0)),
                     index: 0,
                 },
             },
@@ -608,11 +619,11 @@ fn integer_order_transitivity_weakens_a_negative_bound_for_nonzero() {
     let weakened = ProofNode {
         conclusion: negative_one_bound,
         rule: ProofRule::IntegerLessOrEqualTransitivity {
-            left_less_or_equal_middle: Box::new(semantic_axiom_proof(
+            left_less_or_equal_middle: std::sync::Arc::new(semantic_axiom_proof(
                 negative_two_bound.clone(),
                 0,
             )),
-            middle_less_or_equal_right: Box::new(
+            middle_less_or_equal_right: std::sync::Arc::new(
                 proof_node!(Proposition::LessOrEqual(literal(-2), literal(-1)) => ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation)),
             ),
         },
@@ -620,7 +631,7 @@ fn integer_order_transitivity_weakens_a_negative_bound_for_nonzero() {
     let proof = ProofNode {
         conclusion: goal.clone(),
         rule: ProofRule::DisjunctionIntroduction {
-            disjunct: Box::new(weakened),
+            disjunct: std::sync::Arc::new(weakened),
             index: 0,
         },
     };
@@ -653,8 +664,8 @@ fn integer_order_transitivity_requires_exact_middle_endpoints_and_relations() {
     let proof = |second: Proposition, conclusion: Proposition| ProofNode {
         conclusion,
         rule: ProofRule::IntegerLessOrEqualTransitivity {
-            left_less_or_equal_middle: Box::new(assumption_proof(first.clone(), 0)),
-            middle_less_or_equal_right: Box::new(
+            left_less_or_equal_middle: std::sync::Arc::new(assumption_proof(first.clone(), 0)),
+            middle_less_or_equal_right: std::sync::Arc::new(
                 proof_node!(second => ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation)),
             ),
         },
@@ -735,10 +746,10 @@ fn integer_order_substitution_transports_either_endpoint_in_either_equality_orie
     let positive_proof = ProofNode {
         conclusion: positive.clone(),
         rule: ProofRule::IntegerOrderSubstitution {
-            relation: Box::new(
+            relation: std::sync::Arc::new(
                 proof_node!(positive_literal => ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation)),
             ),
-            equality: Box::new(semantic_axiom_proof(positive_equality.clone(), 0)),
+            equality: std::sync::Arc::new(semantic_axiom_proof(positive_equality.clone(), 0)),
             endpoint: 1,
         },
     };
@@ -769,10 +780,10 @@ fn integer_order_substitution_transports_either_endpoint_in_either_equality_orie
     let negative_proof = ProofNode {
         conclusion: negative.clone(),
         rule: ProofRule::IntegerOrderSubstitution {
-            relation: Box::new(
+            relation: std::sync::Arc::new(
                 proof_node!(negative_literal => ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation)),
             ),
-            equality: Box::new(assumption_proof(reverse_negative_equality.clone(), 0)),
+            equality: std::sync::Arc::new(assumption_proof(reverse_negative_equality.clone(), 0)),
             endpoint: 0,
         },
     };
@@ -810,8 +821,8 @@ fn integer_order_substitution_rejects_every_shape_and_endpoint_mismatch() {
                  conclusion: Proposition| ProofNode {
         conclusion,
         rule: ProofRule::IntegerOrderSubstitution {
-            relation: Box::new(relation),
-            equality: Box::new(equality),
+            relation: std::sync::Arc::new(relation),
+            equality: std::sync::Arc::new(equality),
             endpoint,
         },
     };
@@ -934,7 +945,7 @@ fn integer_affine_bound_checks_root_proof_normalization_and_exact_custody() {
         |definition_axioms: Vec<usize>, literal_axioms, conclusion: Proposition| ProofNode {
             conclusion,
             rule: ProofRule::IntegerAffineBound {
-                root_bound: Box::new(assumption_proof(root_bound.clone(), 0)),
+                root_bound: std::sync::Arc::new(assumption_proof(root_bound.clone(), 0)),
                 witness: IntegerAffineWitness {
                     root: root.clone(),
                     target: target.clone(),
@@ -994,7 +1005,7 @@ fn integer_affine_bound_checks_root_proof_normalization_and_exact_custody() {
     let non_order_proof = ProofNode {
         conclusion: conclusion.clone(),
         rule: ProofRule::IntegerAffineBound {
-            root_bound: Box::new(
+            root_bound: std::sync::Arc::new(
                 proof_node!(Proposition::Truth => ProofRule::Primitive(PrimitiveJudgment::Truth)),
             ),
             witness: IntegerAffineWitness {
@@ -1047,7 +1058,7 @@ fn integer_cast_bound_checks_complete_definition_word_and_exact_custody() {
     let proof = |definition_axioms, conclusion: Proposition| ProofNode {
         conclusion,
         rule: ProofRule::IntegerCastBound {
-            root_bound: Box::new(assumption_proof(root_bound.clone(), 0)),
+            root_bound: std::sync::Arc::new(assumption_proof(root_bound.clone(), 0)),
             witness: IntegerCastChainWitness {
                 root: root.clone(),
                 target: target.clone(),
@@ -1140,7 +1151,7 @@ fn implication_certificate_is_checked_structurally() {
     let proof = ProofNode {
         conclusion: goal.clone(),
         rule: ProofRule::ImplicationIntroduction {
-            body: Box::new(assumption_proof(proposition, 0)),
+            body: std::sync::Arc::new(assumption_proof(proposition, 0)),
         },
     };
     let accepted = accept_certificate(&PropositionContext::default(), &goal, &[], &[], &proof)
@@ -1221,11 +1232,11 @@ fn nested_scopes_do_not_export_discharged_same_index_premises() {
     let branch = |proposition: &Proposition| ProofNode {
         conclusion: implication(proposition),
         rule: ProofRule::ImplicationIntroduction {
-            body: Box::new(assumption_proof(proposition.clone(), 0)),
+            body: std::sync::Arc::new(assumption_proof(proposition.clone(), 0)),
         },
     };
     let goal = Proposition::Conjunction(vec![implication(&first), implication(&second)]);
-    let proof = proof_node!(goal.clone() => ProofRule::ConjunctionIntroduction(vec![branch(&first), branch(&second)]));
+    let proof = proof_node!(goal.clone() => ProofRule::ConjunctionIntroduction(vec![std::sync::Arc::new(branch(&first)), std::sync::Arc::new(branch(&second))]));
     let accepted = accept_certificate(&PropositionContext::default(), &goal, &[], &[], &proof)
         .expect("both nested implication premises");
     assert!(accepted.assumptions.is_empty());
@@ -1245,8 +1256,8 @@ fn semantic_equalities_compose_only_through_the_same_middle_term() {
     let proof = ProofNode {
         conclusion: goal.clone(),
         rule: ProofRule::EqualityTransitivity {
-            left_equals_middle: Box::new(semantic_axiom_proof(axioms[0].clone(), 0)),
-            middle_equals_right: Box::new(semantic_axiom_proof(axioms[1].clone(), 1)),
+            left_equals_middle: std::sync::Arc::new(semantic_axiom_proof(axioms[0].clone(), 0)),
+            middle_equals_right: std::sync::Arc::new(semantic_axiom_proof(axioms[1].clone(), 1)),
         },
     };
     let context = integer_context(integer, &[1, 2]);
@@ -1301,8 +1312,8 @@ fn canonical_content_equalities_compose_through_either_orientation() {
     let proof = ProofNode {
         conclusion: goal.clone(),
         rule: ProofRule::EqualityTransitivity {
-            left_equals_middle: Box::new(semantic_axiom_proof(axioms[0].clone(), 0)),
-            middle_equals_right: Box::new(semantic_axiom_proof(axioms[1].clone(), 1)),
+            left_equals_middle: std::sync::Arc::new(semantic_axiom_proof(axioms[0].clone(), 0)),
+            middle_equals_right: std::sync::Arc::new(semantic_axiom_proof(axioms[1].clone(), 1)),
         },
     };
     let context = PropositionContext::from_value_types_and_places(

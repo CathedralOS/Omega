@@ -235,8 +235,8 @@ impl<'a> Prover<'a> {
         let math_le = node(
             embedded_le,
             ProofRule::IntegerOrderSubstitution {
-                relation: Box::new(le_proof),
-                equality: Box::new(m_refl),
+                relation: Arc::new(le_proof),
+                equality: Arc::new(m_refl),
                 endpoint,
             },
         );
@@ -283,7 +283,7 @@ impl<'a> Prover<'a> {
             proof: node(
                 conclusion,
                 ProofRule::IntegerOrderDiscreteness {
-                    relation: Box::new(chained),
+                    relation: Arc::new(chained),
                 },
             ),
         })
@@ -369,7 +369,7 @@ impl<'a> Prover<'a> {
                 proof: node(
                     conclusion,
                     ProofRule::IntegerOrderDiscreteness {
-                        relation: Box::new(proof),
+                        relation: Arc::new(proof),
                     },
                 ),
             });
@@ -465,14 +465,14 @@ impl<'a> Prover<'a> {
         let conclusion = Self::oriented(subject, scalar, direction);
         let rule = if add {
             ProofRule::IntegerExactAddDefinitionBound {
-                left_bound: Box::new(left_proof),
-                right_bound: Box::new(right_proof),
+                left_bound: Arc::new(left_proof),
+                right_bound: Arc::new(right_proof),
                 definition_axiom: axiom,
             }
         } else {
             ProofRule::IntegerExactSubtractDefinitionBound {
-                left_bound: Box::new(left_proof),
-                right_bound: Box::new(right_proof),
+                left_bound: Arc::new(left_proof),
+                right_bound: Arc::new(right_proof),
                 definition_axiom: axiom,
             }
         };
@@ -729,8 +729,8 @@ impl<'a> Prover<'a> {
             proof: node(
                 goal,
                 ProofRule::IntegerOrderSubstitution {
-                    relation: Box::new(image),
-                    equality: Box::new(equality),
+                    relation: Arc::new(image),
+                    equality: Arc::new(equality),
                     endpoint,
                 },
             ),
@@ -845,7 +845,10 @@ impl<'a> Prover<'a> {
         Ok(node(
             image,
             ProofRule::IntegerAffineBound {
-                root_bound: Box::new(node(root, ProofRule::ConjunctionIntroduction(parts))),
+                root_bound: Arc::new(node(
+                    root,
+                    ProofRule::ConjunctionIntroduction(parts.into_iter().map(Arc::new).collect()),
+                )),
                 witness,
             },
         ))
@@ -1043,8 +1046,8 @@ impl<'a> Prover<'a> {
                     node(
                         conclusion,
                         ProofRule::IntegerOrderSubstitution {
-                            relation: Box::new(relation),
-                            equality: Box::new(equality),
+                            relation: Arc::new(relation),
+                            equality: Arc::new(equality),
                             endpoint,
                         },
                     )
@@ -1080,8 +1083,8 @@ impl<'a> Prover<'a> {
                 return Some(node(
                     goal.clone(),
                     ProofRule::IntegerOrderAntisymmetry {
-                        forward: Box::new(restated(walk(1), goal_left, goal_right)),
-                        backward: Box::new(restated(walk(0), goal_right, goal_left)),
+                        forward: Arc::new(restated(walk(1), goal_left, goal_right)),
+                        backward: Arc::new(restated(walk(0), goal_right, goal_left)),
                     },
                 ));
             }
@@ -1101,7 +1104,7 @@ impl<'a> Prover<'a> {
         let order = node(
             Proposition::LessOrEqual(operand.clone(), operand.clone()),
             ProofRule::IntegerOrderWeakening {
-                relation: Box::new(equal),
+                relation: Arc::new(equal),
             },
         );
         Some(proof_admission::restate_integer_relation(
@@ -1156,8 +1159,8 @@ impl<'a> Prover<'a> {
             return Some(node(
                 Proposition::IntegerMathLessOrEqual(left.clone(), right.clone()),
                 ProofRule::IntegerOrderSubstitution {
-                    relation: Box::new(relation),
-                    equality: Box::new(equality),
+                    relation: Arc::new(relation),
+                    equality: Arc::new(equality),
                     endpoint: if upper { 0 } else { 1 },
                 },
             ));

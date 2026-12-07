@@ -144,11 +144,13 @@ fn product_term_bound(
     ProofNode {
         conclusion: math_order(product, side, endpoint),
         rule: ProofRule::IntegerAffineBound {
-            root_bound: Box::new(ProofNode {
+            root_bound: std::sync::Arc::new(ProofNode {
                 conclusion: Proposition::Conjunction(
                     parts.iter().map(|part| part.conclusion.clone()).collect(),
                 ),
-                rule: ProofRule::ConjunctionIntroduction(parts),
+                rule: ProofRule::ConjunctionIntroduction(
+                    parts.into_iter().map(std::sync::Arc::new).collect(),
+                ),
             }),
             witness: IntegerAffineWitness {
                 root: value(integer, LEFT),
@@ -184,8 +186,8 @@ fn onto_value(
     ProofNode {
         conclusion: bound(integer, subject, side, endpoint),
         rule: ProofRule::IntegerOrderSubstitution {
-            relation: Box::new(transported),
-            equality: Box::new(ProofNode {
+            relation: std::sync::Arc::new(transported),
+            equality: std::sync::Arc::new(ProofNode {
                 conclusion: Proposition::IntegerMathEqual(subject_term.clone(), subject_term),
                 rule: ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality),
             }),
@@ -647,8 +649,8 @@ fn a_bound_beyond_the_carrier_leaves_the_overflow_obligation_unproved() {
     let weakened = ProofNode {
         conclusion: Proposition::IntegerMathLessOrEqual(product.clone(), carrier_maximum.clone()),
         rule: ProofRule::IntegerLessOrEqualTransitivity {
-            left_less_or_equal_middle: Box::new(unbounded_fact.clone()),
-            middle_less_or_equal_right: Box::new(ProofNode {
+            left_less_or_equal_middle: std::sync::Arc::new(unbounded_fact.clone()),
+            middle_less_or_equal_right: std::sync::Arc::new(ProofNode {
                 conclusion: Proposition::IntegerMathLessOrEqual(
                     four_hundred.clone(),
                     carrier_maximum,

@@ -105,8 +105,8 @@ pub(in crate::proofs::prove) fn lift_endpoint_order(relation: ProofNode) -> Opti
     Some(node(
         conclusion,
         ProofRule::IntegerOrderSubstitution {
-            relation: Box::new(relation),
-            equality: Box::new(unchanged),
+            relation: Arc::new(relation),
+            equality: Arc::new(unchanged),
             endpoint: 0,
         },
     ))
@@ -141,7 +141,12 @@ impl Prover<'_> {
                 let image = map_integer_affine_bound(form, &premises).ok()?;
                 Some((
                     image,
-                    node(premises, ProofRule::ConjunctionIntroduction(proofs)),
+                    node(
+                        premises,
+                        ProofRule::ConjunctionIntroduction(
+                            proofs.into_iter().map(Arc::new).collect(),
+                        ),
+                    ),
                 ))
             }
             Err(_) => None,
@@ -221,20 +226,20 @@ impl Prover<'_> {
         })?;
         let mut proofs = indices
             .into_iter()
-            .map(|i| self.facts[i].proof(&self.facts));
+            .map(|i| self.facts[i].proof_arc(&self.facts));
         let premise = if matches!(premise, Proposition::Conjunction(_)) {
-            node(
+            Arc::new(node(
                 premise,
                 ProofRule::ConjunctionIntroduction(proofs.collect()),
-            )
+            ))
         } else {
             proofs.next()?
         };
         Some(node(
             goal.clone(),
             ProofRule::ImplicationElimination {
-                implication: Box::new(implication),
-                premise: Box::new(premise),
+                implication: Arc::new(implication),
+                premise,
             },
         ))
     }
@@ -273,14 +278,14 @@ impl Prover<'_> {
         let base = node(
             Proposition::LessOrEqual(root.clone(), root.clone()),
             ProofRule::IntegerOrderWeakening {
-                relation: Box::new(equal),
+                relation: Arc::new(equal),
             },
         );
         let (image, root_bound) = self.affine_image_with_guards(&form, base)?;
         let proof = node(
             image.clone(),
             ProofRule::IntegerAffineBound {
-                root_bound: Box::new(root_bound),
+                root_bound: Arc::new(root_bound),
                 witness,
             },
         );
@@ -388,7 +393,7 @@ impl Prover<'_> {
                         proof: node(
                             image,
                             ProofRule::IntegerAffineBound {
-                                root_bound: Box::new(root_bound),
+                                root_bound: Arc::new(root_bound),
                                 witness: witness.clone(),
                             },
                         ),
@@ -446,7 +451,7 @@ impl Prover<'_> {
                 ]);
                 node(
                     premise,
-                    ProofRule::ConjunctionIntroduction(vec![nonneg, positive]),
+                    ProofRule::ConjunctionIntroduction(vec![Arc::new(nonneg), Arc::new(positive)]),
                 )
             }
         };
@@ -458,7 +463,7 @@ impl Prover<'_> {
                     node(
                         image,
                         ProofRule::IntegerAffineBound {
-                            root_bound: Box::new(root_bound),
+                            root_bound: Arc::new(root_bound),
                             witness,
                         },
                     ),
@@ -502,7 +507,12 @@ impl Prover<'_> {
             proof: node(
                 image,
                 ProofRule::IntegerAffineBound {
-                    root_bound: Box::new(node(premises, ProofRule::ConjunctionIntroduction(parts))),
+                    root_bound: Arc::new(node(
+                        premises,
+                        ProofRule::ConjunctionIntroduction(
+                            parts.into_iter().map(Arc::new).collect(),
+                        ),
+                    )),
                     witness: witness.clone(),
                 },
             ),
@@ -676,7 +686,12 @@ impl Prover<'_> {
             proof: node(
                 image,
                 ProofRule::IntegerAffineBound {
-                    root_bound: Box::new(node(root, ProofRule::ConjunctionIntroduction(parts))),
+                    root_bound: Arc::new(node(
+                        root,
+                        ProofRule::ConjunctionIntroduction(
+                            parts.into_iter().map(Arc::new).collect(),
+                        ),
+                    )),
                     witness,
                 },
             ),
@@ -739,7 +754,7 @@ impl Prover<'_> {
                 IntegerMathTerm::embed(upper.as_ref().clone())?,
             ),
             ProofRule::IntegerOrderDiscreteness {
-                relation: Box::new(strict),
+                relation: Arc::new(strict),
             },
         );
         let at_least_one = self.translate_mathematical_order(
@@ -752,8 +767,8 @@ impl Prover<'_> {
         let positive = node(
             Proposition::IntegerMathLessThan(zero_math, difference_math.clone()),
             ProofRule::IntegerStrictOrderTransitivity {
-                left_to_middle: Box::new(zero_below_one),
-                middle_to_right: Box::new(at_least_one),
+                left_to_middle: Arc::new(zero_below_one),
+                middle_to_right: Arc::new(at_least_one),
             },
         );
         let same = primitive(
@@ -763,8 +778,8 @@ impl Prover<'_> {
         let finite = node(
             finite_order,
             ProofRule::IntegerOrderSubstitution {
-                relation: Box::new(positive),
-                equality: Box::new(same),
+                relation: Arc::new(positive),
+                equality: Arc::new(same),
                 endpoint: 1,
             },
         );
@@ -937,7 +952,12 @@ impl Prover<'_> {
         let proof = node(
             image,
             ProofRule::IntegerAffineBound {
-                root_bound: Box::new(node(root, ProofRule::ConjunctionIntroduction(premises))),
+                root_bound: Arc::new(node(
+                    root,
+                    ProofRule::ConjunctionIntroduction(
+                        premises.into_iter().map(Arc::new).collect(),
+                    ),
+                )),
                 witness,
             },
         );
@@ -1006,14 +1026,17 @@ impl Prover<'_> {
             let root = Proposition::Conjunction(
                 parts.iter().map(|part| part.conclusion.clone()).collect(),
             );
-            node(root, ProofRule::ConjunctionIntroduction(parts))
+            node(
+                root,
+                ProofRule::ConjunctionIntroduction(parts.into_iter().map(Arc::new).collect()),
+            )
         };
         let image = map_integer_affine_bound(&form, &root_bound.conclusion)
             .map_err(|_| "the kernel maps no bound through the shift")?;
         Ok(node(
             image,
             ProofRule::IntegerAffineBound {
-                root_bound: Box::new(root_bound),
+                root_bound: Arc::new(root_bound),
                 witness,
             },
         ))
@@ -1064,7 +1087,7 @@ impl Prover<'_> {
             proof: node(
                 conclusion,
                 ProofRule::IntegerCastBound {
-                    root_bound: Box::new(root.proof),
+                    root_bound: Arc::new(root.proof),
                     witness,
                 },
             ),
@@ -1125,8 +1148,8 @@ impl Prover<'_> {
         Ok(node(
             restated,
             ProofRule::IntegerOrderSubstitution {
-                relation: Box::new(bound.proof),
-                equality: Box::new(unchanged),
+                relation: Arc::new(bound.proof),
+                equality: Arc::new(unchanged),
                 endpoint,
             },
         ))
@@ -1167,8 +1190,8 @@ impl Prover<'_> {
         let fixed = Arc::new(node(
             Proposition::Equal(divisor.clone(), literal.clone()),
             ProofRule::IntegerOrderAntisymmetry {
-                forward: Box::new(upper.proof),
-                backward: Box::new(lower.proof),
+                forward: Arc::new(upper.proof),
+                backward: Arc::new(lower.proof),
             },
         ));
         let target =
@@ -1235,7 +1258,7 @@ impl Prover<'_> {
                             premise: Arc::new(node(
                                 image,
                                 ProofRule::IntegerAffineBound {
-                                    root_bound: Box::new(root_bound),
+                                    root_bound: Arc::new(root_bound),
                                     witness: witness.clone(),
                                 },
                             )),
@@ -1509,7 +1532,7 @@ impl Prover<'_> {
                     .ok()?;
                 node(
                     Proposition::Conjunction(many.to_vec()),
-                    ProofRule::ConjunctionIntroduction(parts),
+                    ProofRule::ConjunctionIntroduction(parts.into_iter().map(Arc::new).collect()),
                 )
             }
         };
@@ -1525,7 +1548,7 @@ impl Prover<'_> {
             proof: node(
                 conclusion,
                 ProofRule::IntegerAffineBound {
-                    root_bound: Box::new(root_bound),
+                    root_bound: Arc::new(root_bound),
                     witness,
                 },
             ),

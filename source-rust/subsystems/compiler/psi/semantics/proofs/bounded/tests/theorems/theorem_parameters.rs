@@ -255,7 +255,10 @@ fn disjunction_under_an_applied_implication(index: usize) -> (Proposition, Propo
     let introduced = node(
         goal.clone(),
         ProofRule::DisjunctionIntroduction {
-            disjunct: Box::new(node(premise.clone(), ProofRule::Assumption { index: 1 })),
+            disjunct: std::sync::Arc::new(node(
+                premise.clone(),
+                ProofRule::Assumption { index: 1 },
+            )),
             index,
         },
     );
@@ -265,14 +268,14 @@ fn disjunction_under_an_applied_implication(index: usize) -> (Proposition, Propo
             conclusion: Box::new(goal.clone()),
         },
         ProofRule::ImplicationIntroduction {
-            body: Box::new(introduced),
+            body: std::sync::Arc::new(introduced),
         },
     );
     let proof = node(
         goal.clone(),
         ProofRule::ImplicationElimination {
-            implication: Box::new(implication),
-            premise: Box::new(node(premise.clone(), ProofRule::Assumption { index: 0 })),
+            implication: std::sync::Arc::new(implication),
+            premise: std::sync::Arc::new(node(premise.clone(), ProofRule::Assumption { index: 0 })),
         },
     );
     (premise, goal, proof)
@@ -360,17 +363,17 @@ fn an_address_theorem_is_proved_from_its_premise() {
     let proof = node(
         goal.clone(),
         ProofRule::IntegerStrictOrderTransitivity {
-            left_to_middle: Box::new(node(
+            left_to_middle: std::sync::Arc::new(node(
                 Proposition::LessThan(zero, one.clone()),
                 ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
             )),
-            middle_to_right: Box::new(node(
+            middle_to_right: std::sync::Arc::new(node(
                 Proposition::LessOrEqual(one.clone(), subject.clone()),
                 ProofRule::IntegerOrderWeakening {
-                    relation: Box::new(node(
+                    relation: std::sync::Arc::new(node(
                         Proposition::Equal(one, subject),
                         ProofRule::EqualitySymmetry {
-                            equality: Box::new(node(
+                            equality: std::sync::Arc::new(node(
                                 premise.clone(),
                                 ProofRule::Assumption { index: 0 },
                             )),
@@ -461,14 +464,14 @@ fn an_ieee_float_order_chain_theorem_checks_within_default_budget() {
     let proof = ProofNode {
         conclusion: goal.clone(),
         rule: ProofRule::IeeeFloatOrderChain(vec![
-            ProofNode {
+            std::sync::Arc::new(ProofNode {
                 conclusion: zero_lt_one,
                 rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIeeeFloatRelation),
-            },
-            ProofNode {
+            }),
+            std::sync::Arc::new(ProofNode {
                 conclusion: premise.clone(),
                 rule: ProofRule::Assumption { index: 0 },
-            },
+            }),
         ]),
     };
     let mut budget = Budget::default();
@@ -499,17 +502,17 @@ fn an_ieee_float_order_chain_theorem_checks_within_default_budget() {
     let forged = ProofNode {
         conclusion: stronger_goal.clone(),
         rule: ProofRule::IeeeFloatOrderChain(vec![
-            ProofNode {
+            std::sync::Arc::new(ProofNode {
                 conclusion: lt(
                     two,
                     ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(1.0f64.to_bits())),
                 ),
                 rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIeeeFloatRelation),
-            },
-            ProofNode {
+            }),
+            std::sync::Arc::new(ProofNode {
                 conclusion: premise.clone(),
                 rule: ProofRule::Assumption { index: 0 },
-            },
+            }),
         ]),
     };
     assert!(

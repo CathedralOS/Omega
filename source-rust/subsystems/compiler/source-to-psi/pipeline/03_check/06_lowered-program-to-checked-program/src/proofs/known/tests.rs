@@ -148,11 +148,14 @@ fn conjuncts_share_only_their_own_whole_premise() {
                 conclusion: Box::new(Proposition::Truth),
             },
             ProofRule::ImplicationIntroduction {
-                body: Box::new(known.facts[0].proof(&known.facts)),
+                body: std::sync::Arc::new(known.facts[0].proof(&known.facts)),
             },
         )
     };
-    let branches = vec![branch(root), branch(changed)];
+    let branches = vec![
+        std::sync::Arc::new(branch(root)),
+        std::sync::Arc::new(branch(changed)),
+    ];
     let goal = Proposition::Conjunction(branches.iter().map(|p| p.conclusion.clone()).collect());
     let proof = node(goal.clone(), ProofRule::ConjunctionIntroduction(branches));
     assert!(matches!(
@@ -268,11 +271,11 @@ fn integer_equality_lifts_keep_the_original_right_reflexive_child_in_both_orient
         let expected = node(
             lifted.clone(),
             ProofRule::EqualityTransitivity {
-                left_equals_middle: Box::new(node(
+                left_equals_middle: std::sync::Arc::new(node(
                     equation.clone(),
                     ProofRule::Assumption { index: 0 },
                 )),
-                middle_equals_right: Box::new(node(
+                middle_equals_right: std::sync::Arc::new(node(
                     Proposition::Equal(right.clone(), right),
                     ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality),
                 )),

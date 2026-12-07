@@ -247,8 +247,8 @@ impl<'a> Prover<'a> {
             let absurd = node(
                 Proposition::Falsehood,
                 ProofRule::ImplicationElimination {
-                    implication: Box::new(negation),
-                    premise: Box::new(self.facts[index].proof(&self.facts)),
+                    implication: Arc::new(negation),
+                    premise: Arc::new(self.facts[index].proof(&self.facts)),
                 },
             );
             return Some(ex_falso(absurd, goal));
@@ -335,8 +335,8 @@ impl<'a> Prover<'a> {
         let absurd = node(
             absurd,
             ProofRule::EqualityTransitivity {
-                left_equals_middle: Box::new(flip(taken).ok()?),
-                middle_equals_right: Box::new(untaken),
+                left_equals_middle: Arc::new(flip(taken).ok()?),
+                middle_equals_right: Arc::new(untaken),
             },
         );
         Some(ex_falso(absurd, goal))
@@ -391,7 +391,7 @@ impl<'a> Prover<'a> {
         // Failed cuts need no owned derivation of the disjunction. Facts
         // stay fixed while branches are checked, so expand this exact
         // selected source only after every alternative has proved the goal.
-        let proof = self.facts[index].proof(&self.facts);
+        let disjunction = self.facts[index].proof_arc(&self.facts);
         #[cfg(test)]
         {
             self.activity.disjunction_materializations += 1;
@@ -399,7 +399,7 @@ impl<'a> Prover<'a> {
         Some(node(
             goal.clone(),
             ProofRule::DisjunctionElimination {
-                disjunction: Box::new(proof),
+                disjunction,
                 branches,
             },
         ))
@@ -410,13 +410,13 @@ impl<'a> Prover<'a> {
         parts: &[Proposition],
         goal: &Proposition,
         before: usize,
-    ) -> Option<Vec<ProofNode>> {
+    ) -> Option<Vec<Arc<ProofNode>>> {
         let mut branches = Vec::with_capacity(parts.len());
         for part in parts {
             let Some(branch) = self.branch(part, goal) else {
                 break;
             };
-            branches.push(branch);
+            branches.push(Arc::new(branch));
         }
         if branches.len() != parts.len() {
             self.remaining_case_combinations = before;
@@ -550,7 +550,7 @@ impl<'a> Prover<'a> {
         Some(node(
             goal.clone(),
             ProofRule::DisjunctionElimination {
-                disjunction: Box::new(cases),
+                disjunction: Arc::new(cases),
                 branches,
             },
         ))
@@ -940,8 +940,8 @@ impl<'a> Prover<'a> {
         let absurd = node(
             Proposition::Falsehood,
             ProofRule::ImplicationElimination {
-                implication: Box::new(negation),
-                premise: Box::new(false_relation),
+                implication: Arc::new(negation),
+                premise: Arc::new(false_relation),
             },
         );
         Some(ex_falso(absurd, goal))
@@ -1005,7 +1005,7 @@ impl<'a> Prover<'a> {
         Ok(node(
             goal.clone(),
             ProofRule::ImplicationIntroduction {
-                body: Box::new(body),
+                body: Arc::new(body),
             },
         ))
     }
@@ -1066,8 +1066,8 @@ impl<'a> Prover<'a> {
                 let absurd = node(
                     Proposition::Falsehood,
                     ProofRule::ImplicationElimination {
-                        implication: Box::new(negation),
-                        premise: Box::new(assumption.clone()),
+                        implication: Arc::new(negation),
+                        premise: Arc::new(assumption.clone()),
                     },
                 );
                 return Some(ex_falso(absurd, goal));
@@ -1093,8 +1093,8 @@ impl<'a> Prover<'a> {
             let false_relation = node(
                 Proposition::LessThan(literal.clone(), literal.clone()),
                 ProofRule::IntegerOrderSubstitution {
-                    relation: Box::new(strict),
-                    equality: Box::new(eq_proof),
+                    relation: Arc::new(strict),
+                    equality: Arc::new(eq_proof),
                     endpoint,
                 },
             );

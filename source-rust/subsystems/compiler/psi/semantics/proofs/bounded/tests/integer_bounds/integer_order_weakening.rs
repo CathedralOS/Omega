@@ -27,7 +27,7 @@ fn proof(premise: Proposition) -> ProofNode {
     ProofNode {
         conclusion: Proposition::LessOrEqual(left.clone(), right.clone()),
         rule: ProofRule::IntegerOrderWeakening {
-            relation: Box::new(ProofNode {
+            relation: std::sync::Arc::new(ProofNode {
                 conclusion: premise,
                 rule: ProofRule::Assumption { index: 0 },
             }),
@@ -90,7 +90,7 @@ fn mathematical_strict_order_weakens_across_carriers_only_at_its_own_endpoints()
         let proof = ProofNode {
             conclusion: expected.clone(),
             rule: ProofRule::IntegerOrderWeakening {
-                relation: Box::new(ProofNode {
+                relation: std::sync::Arc::new(ProofNode {
                     conclusion: premise.clone(),
                     rule: ProofRule::Assumption { index: 0 },
                 }),
@@ -137,7 +137,7 @@ fn cast_bound_with_exact_cast_uses_checked_theorem() {
     let valid_proof = ProofNode {
         conclusion: valid_goal.clone(),
         rule: ProofRule::IntegerCastBound {
-            root_bound: Box::new(ProofNode {
+            root_bound: std::sync::Arc::new(ProofNode {
                 conclusion: Proposition::Truth,
                 rule: ProofRule::Primitive(proof_admission::PrimitiveJudgment::Truth),
             }),
@@ -172,7 +172,7 @@ fn cast_bound_with_exact_cast_uses_checked_theorem() {
     let invalid_proof = ProofNode {
         conclusion: invalid_goal.clone(),
         rule: ProofRule::IntegerCastBound {
-            root_bound: Box::new(ProofNode {
+            root_bound: std::sync::Arc::new(ProofNode {
                 conclusion: Proposition::Truth,
                 rule: ProofRule::Primitive(proof_admission::PrimitiveJudgment::Truth),
             }),

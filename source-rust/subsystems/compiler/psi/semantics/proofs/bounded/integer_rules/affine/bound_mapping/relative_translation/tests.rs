@@ -66,7 +66,7 @@ fn reflexive(root: &ScalarTerm) -> ProofNode {
     ProofNode {
         conclusion: Proposition::LessOrEqual(root.clone(), root.clone()),
         rule: ProofRule::IntegerOrderWeakening {
-            relation: Box::new(
+            relation: std::sync::Arc::new(
                 proof_node!(Proposition::Equal(root.clone(), root.clone()) => ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality)),
             ),
         },
@@ -93,13 +93,15 @@ fn certificate(
                         .map(|child| child.conclusion.clone())
                         .collect(),
                 ),
-                rule: ProofRule::ConjunctionIntroduction(children),
+                rule: ProofRule::ConjunctionIntroduction(
+                    children.into_iter().map(std::sync::Arc::new).collect(),
+                ),
             }
         };
     ProofNode {
         conclusion: goal,
         rule: ProofRule::IntegerAffineBound {
-            root_bound: Box::new(root_bound),
+            root_bound: std::sync::Arc::new(root_bound),
             witness,
         },
     }

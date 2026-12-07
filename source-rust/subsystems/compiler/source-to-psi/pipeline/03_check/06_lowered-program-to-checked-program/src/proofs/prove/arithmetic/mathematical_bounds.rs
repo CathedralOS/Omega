@@ -189,8 +189,8 @@ impl Prover<'_> {
         let image = node(
             Proposition::IntegerMathLessOrEqual(left, right),
             ProofRule::IntegerLessOrEqualTransitivity {
-                left_less_or_equal_middle: Box::new(first),
-                middle_less_or_equal_right: Box::new(second),
+                left_less_or_equal_middle: Arc::new(first),
+                middle_less_or_equal_right: Arc::new(second),
             },
         );
         let image = self.normalize_image_endpoint(image, direction);
@@ -238,8 +238,8 @@ impl Prover<'_> {
         let image = node(
             Proposition::IntegerMathLessOrEqual(left, right),
             ProofRule::IntegerLessOrEqualTransitivity {
-                left_less_or_equal_middle: Box::new(first),
-                middle_less_or_equal_right: Box::new(second),
+                left_less_or_equal_middle: Arc::new(first),
+                middle_less_or_equal_right: Arc::new(second),
             },
         );
         let image = self.normalize_image_endpoint(image, direction);
@@ -387,7 +387,7 @@ impl Prover<'_> {
                     right.clone(),
                 ),
                 ProofRule::IntegerOrderDiscreteness {
-                    relation: Box::new(relation),
+                    relation: Arc::new(relation),
                 },
             );
         }
@@ -490,8 +490,8 @@ impl Prover<'_> {
             let mut image = node(
                 goal,
                 ProofRule::IntegerLessOrEqualTransitivity {
-                    left_less_or_equal_middle: Box::new(first_proof),
-                    middle_less_or_equal_right: Box::new(second_proof),
+                    left_less_or_equal_middle: Arc::new(first_proof),
+                    middle_less_or_equal_right: Arc::new(second_proof),
                 },
             );
             if strict {
@@ -575,8 +575,8 @@ impl Prover<'_> {
                     node(
                         order,
                         ProofRule::IntegerOrderSubstitution {
-                            relation: Box::new(reflexive),
-                            equality: Box::new(equality),
+                            relation: Arc::new(reflexive),
+                            equality: Arc::new(equality),
                             endpoint: 1,
                         },
                     )
@@ -618,7 +618,7 @@ impl Prover<'_> {
                                 (**larger).clone(),
                             ),
                             ProofRule::IntegerOrderDiscreteness {
-                                relation: Box::new(proof),
+                                relation: Arc::new(proof),
                             },
                         );
                         let goal = Proposition::IntegerMathLessOrEqual(
@@ -690,8 +690,8 @@ impl Prover<'_> {
         node(
             goal,
             ProofRule::IntegerOrderSubstitution {
-                relation: Box::new(image),
-                equality: Box::new(equality),
+                relation: Arc::new(image),
+                equality: Arc::new(equality),
                 endpoint,
             },
         )
