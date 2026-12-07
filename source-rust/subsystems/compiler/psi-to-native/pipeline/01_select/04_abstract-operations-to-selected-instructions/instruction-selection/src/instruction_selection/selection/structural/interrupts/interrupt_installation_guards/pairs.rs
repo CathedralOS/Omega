@@ -1,7 +1,7 @@
 use super::*;
 
-pub(crate) const PAIR_BASE: u32 = 112;
-pub(crate) const PAIR_END: u32 = 120;
+pub(crate) const PAIR_BASE: u32 = 128;
+pub(crate) const PAIR_END: u32 = 136;
 
 fn counterpart<'a, 'b>(
     entries: &'a [GuardEntry<'b>],

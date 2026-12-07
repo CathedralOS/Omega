@@ -22,7 +22,7 @@ use checks::Checks;
 use stacks::{validate_arrivals, validate_stacks};
 use table::{validate_code_selector, validate_table};
 
-pub(crate) const CONTROL_BYTES: u32 = 128;
+pub(crate) const CONTROL_BYTES: u32 = 144;
 pub(crate) const CONTROL_ALIGNMENT: u16 = 16;
 pub(crate) const DESCRIPTOR_OFFSET: u32 = 64;
 const GATE_INDEX: u32 = 80;
@@ -34,7 +34,9 @@ const STACK_TOP: u32 = 120;
 
 const _: () = assert!(runtime_abi::static_interrupts::root::BYTES <= DESCRIPTOR_OFFSET);
 const _: () = assert!(DESCRIPTOR_OFFSET + 10 <= GATE_INDEX);
-const _: () = assert!(STACK_TOP + 8 <= CONTROL_BYTES);
+const _: () = assert!(STACK_TOP + 8 <= pairs::PAIR_BASE);
+const _: () = assert!(pairs::PAIR_BASE + 8 <= pairs::PAIR_END);
+const _: () = assert!(pairs::PAIR_END + 8 <= CONTROL_BYTES);
 
 pub(crate) struct GuardEntry<'a> {
     pub entry: &'a bound_installations::BoundInterruptEntry,
