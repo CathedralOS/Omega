@@ -689,6 +689,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 // The owner only determines which syntax row receives the completed handle.
 data OmegaApplicationOwner {
     case Reach(index: i32);
+    case Invokes;
     case DomainConstraint;
     case DomainDeclaration;
     case CastDomain;
@@ -932,6 +933,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             219 -> data_property_after_comma()
             220 -> local_pattern_equal()
             221 -> nested_match_arm_delimiter()
+            222 -> stack_demand_count()
+            223 -> stack_demand_unit()
             193 -> assembly_operand_tail()
             207 -> next_type_argument()
             208 -> value_argument_end()
@@ -1469,6 +1472,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             194 -> assembly_eof()
             165 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedInvokesBinding, source.len, source.len)
             166 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedMachineBody, source.len, source.len)
+            222 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStackDemand, source.len, source.len)
+            223 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStackDemand, source.len, source.len)
             173 -> restore_ordinary_callee()
             174 -> invalid_acknowledgement()
             175 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedConstName, source.len, source.len)
@@ -2913,6 +2918,39 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition self.scan.punctuation {
             OmegaPunctuationKind::Semicolon -> requirement_effect_end(kind)
             OmegaPunctuationKind::LeftBrace -> retain_effect_clause(kind)
+            OmegaPunctuationKind::Less -> invokes_application(kind)
+            _ -> incomplete_root()
+        }
+    }
+
+    machine invokes_application(kind: OmegaMachineClauseKind) {
+        transition kind {
+            OmegaMachineClauseKind::Invokes -> parse_named_application(
+                self.members[self.machine_clause_first_member].start,
+                OmegaApplicationOwner::Invokes)
+            _ -> incomplete_root()
+        }
+    }
+
+    machine invokes_after_application() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Identifier -> current_machine_header_token()
+            OmegaTokenKind::Punctuation -> invokes_after_punctuation()
+            _ -> incomplete_root()
+        }
+    }
+
+    machine invokes_after_punctuation() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::LeftBrace -> current_machine_header_token()
+            OmegaPunctuationKind::Semicolon -> invokes_after_semicolon()
+            _ -> incomplete_root()
+        }
+    }
+
+    machine invokes_after_semicolon() {
+        transition (self.callable_alias_start >= 0) || (self.in_trait == 1) || (self.machine_is_boundary == 1) {
+            true -> current_machine_header_token()
             _ -> incomplete_root()
         }
     }
@@ -3005,8 +3043,146 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             "terminates"
         ) {
             1 -> begin_termination_clause()
+            _ -> machine_header_stack_identifier()
+        }
+    }
+
+    machine machine_header_stack_identifier() {
+        transition self.scan.span_equals(
+            source,
+            self.scan.token_start,
+            self.scan.token_end,
+            "stack"
+        ) {
+            1 -> check_duplicate_stack_clause()
             _ -> incomplete_root()
         }
+    }
+
+    machine check_duplicate_stack_clause() {
+        transition self.state_is_explicit {
+            1 -> scan_duplicate_stack(self.state_first_header_clause)
+            _ -> scan_duplicate_stack(self.machine_first_clause)
+        }
+    }
+
+    machine scan_duplicate_stack(index: i32) {
+        transition index < self.machine_clause_count {
+            true -> check_stack_clause_slot(index, self.machine_clauses[index].kind)
+            _ -> begin_stack_clause()
+        }
+    }
+
+    machine check_stack_clause_slot(index: i32, kind: OmegaMachineClauseKind) {
+        transition kind {
+            OmegaMachineClauseKind::StackDemand -> syntax_failure(
+                OmegaParseDiagnosticCode::ExpectedStackDemand,
+                self.scan.token_start,
+                self.scan.token_end
+            )
+            _ -> scan_duplicate_stack(index + 1)
+        }
+    }
+
+    machine begin_stack_clause() {
+        transition self.machine_clause_count < 16384 {
+            true -> begin_stack_clause_member()
+            _ -> resource_failure(OmegaParserResource::PathMembers, 16384, self.machine_clause_count + 1)
+        }
+    }
+
+    machine begin_stack_clause_member() {
+        transition self.member_count < 16384 {
+            true -> start_stack_clause()
+            _ -> resource_failure(OmegaParserResource::PathMembers, 16384, self.member_count + 1)
+        }
+    }
+
+    machine start_stack_clause() {
+        self.machine_clause_start = self.scan.token_start;
+        self.machine_clause_first_member = self.member_count;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(222) }
+    }
+
+    machine stack_demand_count() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Integer -> stack_demand_magnitude(
+                omega_natural_magnitude(source, self.scan.token_start, self.scan.token_end)
+            )
+            _ -> syntax_failure(
+                OmegaParseDiagnosticCode::ExpectedStackDemand,
+                self.scan.token_start,
+                self.scan.token_end
+            )
+        }
+    }
+
+    machine stack_demand_magnitude(value: OmegaNaturalMagnitude) {
+        transition value {
+            OmegaNaturalMagnitude::Value{low, high} -> stack_demand_positive(low, high)
+            _ -> syntax_failure(
+                OmegaParseDiagnosticCode::ExpectedStackDemand,
+                self.scan.token_start,
+                self.scan.token_end
+            )
+        }
+    }
+
+    machine stack_demand_positive(low: i32, high: i32) {
+        transition (low > 0) || (high > 0) {
+            true -> retain_stack_demand_count()
+            _ -> syntax_failure(
+                OmegaParseDiagnosticCode::ExpectedStackDemand,
+                self.scan.token_start,
+                self.scan.token_end
+            )
+        }
+    }
+
+    machine retain_stack_demand_count() {
+        self.members[self.member_count].start = self.scan.token_start;
+        self.members[self.member_count].end = self.scan.token_end;
+        self.member_count = self.member_count + 1;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(223) }
+    }
+
+    machine stack_demand_unit() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Identifier -> stack_demand_unit_name()
+            _ -> syntax_failure(
+                OmegaParseDiagnosticCode::ExpectedStackDemand,
+                self.scan.token_start,
+                self.scan.token_end
+            )
+        }
+    }
+
+    machine stack_demand_unit_name() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "bytes") {
+            1 -> retain_stack_clause()
+            _ -> syntax_failure(
+                OmegaParseDiagnosticCode::ExpectedStackDemand,
+                self.scan.token_start,
+                self.scan.token_end
+            )
+        }
+    }
+
+    machine retain_stack_clause() {
+        let index: i32 = self.machine_clause_count;
+        self.clear_effect_detail(index);
+        self.machine_clauses[index].kind = OmegaMachineClauseKind::StackDemand;
+        self.machine_clauses[index].first_member = self.machine_clause_first_member;
+        self.machine_clauses[index].member_count = 1;
+        self.machine_clauses[index].first_reach_operand = 0;
+        self.machine_clauses[index].reach_operand_count = 0;
+        self.machine_clauses[index].start = self.machine_clause_start;
+        self.machine_clauses[index].end = self.scan.token_end;
+        self.machine_clause_count = index + 1;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> resume_machine_header() }
     }
 
     machine machine_header_keyword() {
@@ -14427,10 +14603,25 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition owner {
             OmegaApplicationOwner::DomainConstraint -> constraint_application(trial.type_root, trial.type_end)
             OmegaApplicationOwner::Reach{index} -> reach_application(index, trial.type_root, trial.type_end)
+            OmegaApplicationOwner::Invokes -> invokes_application_done(trial.type_root, trial.type_end)
             OmegaApplicationOwner::DomainDeclaration -> declared_application(trial.type_root)
             OmegaApplicationOwner::CastDomain -> cast_domain_application_done(trial.type_root, trial.type_end)
             OmegaApplicationOwner::MembershipDomain -> membership_domain_application_done(trial.type_root, trial.type_end)
         }
+    }
+    machine invokes_application_done(root: i32, end: i32) {
+        let index: i32 = self.machine_clause_count;
+        self.clear_effect_detail(index);
+        self.machine_clauses[index].kind = OmegaMachineClauseKind::Invokes;
+        self.machine_clauses[index].first_member = self.machine_clause_first_member;
+        self.machine_clauses[index].member_count = self.member_count - self.machine_clause_first_member;
+        self.machine_clauses[index].trait_type = root;
+        self.machine_clauses[index].first_reach_operand = 0;
+        self.machine_clauses[index].reach_operand_count = 0;
+        self.machine_clauses[index].start = self.machine_clause_start;
+        self.machine_clauses[index].end = end;
+        self.machine_clause_count = index + 1;
+        transition true { true -> invokes_after_application() }
     }
     machine membership_domain_application_done(root: i32, end: i32) {
         self.membership_domain_application = root;

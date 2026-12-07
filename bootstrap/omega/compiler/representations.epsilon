@@ -738,6 +738,7 @@ data OmegaMachineClauseKind {
     case Terminates;
     case EventualTermination;
     case Invokes;
+    case StackDemand;
 }
 
 data OmegaExternalBindingKind {
@@ -1403,6 +1404,7 @@ data OmegaParseDiagnosticCode {
     case DuplicateStaticParameter;
     case RetiredTraitEvidenceBinder;
     case ExpectedInvokesBinding;
+    case ExpectedStackDemand;
     case ClauseNotAdmitted;
     case ExpectedConstName;
     case ExpectedConstColon;
