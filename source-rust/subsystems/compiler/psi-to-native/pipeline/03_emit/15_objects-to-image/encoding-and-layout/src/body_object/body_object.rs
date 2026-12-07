@@ -183,7 +183,7 @@ fn check_windows_internet_companion<'a>(
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/fixtures/windows-internet-provider/import_rosters.rs"]
+#[path = "../../../../../../tests/fixtures/windows-internet-provider/import_rosters.rs"]
 mod windows_import_rosters;
 
 #[test]
