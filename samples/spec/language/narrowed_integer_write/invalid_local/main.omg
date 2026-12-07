@@ -17,7 +17,7 @@ SignedByte satisfies |layout|::FixedLayout<PortableByte> {
 data PortableByte [copy] { value: i8; }
 data Pair { packed: |layout|::LayoutStorage<PortableByte, SignedByte>; adjacent: u8; }
 data Memory { bytes: [u8; 2]; }
-machine store(destination: @mutable i8, value: i64) { $destination = value as i8; }
+machine store(destination: @mutable i8, value: i64) requires value >= -128 && value <= 127 { $destination = value as i8; }
 machine main(memory: @mutable Memory) crashes? Trap {
     memory.bytes[1] = 85;
     let pair: @mutable Pair = @mutable memory.bytes as @mutable Pair;

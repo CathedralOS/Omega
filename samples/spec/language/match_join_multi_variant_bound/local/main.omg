@@ -9,7 +9,7 @@ data Mode [copy]
     case High(val: u64);
 }
 
-machine evaluate(mode: Mode) -> u64 {
+machine evaluate(mode: Mode) -> u64 ensures result >= 20u64 && result <= 60u64 {
     transition mode {
         Mode::Low { val } -> val,
         Mode::Mid { val } -> val,

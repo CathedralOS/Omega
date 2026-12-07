@@ -7,7 +7,7 @@ machine probe(value: i32, select: bool) -> Note {
         true -> apply(saved, select),
         false -> Note { value: 0, tag: 0 }
     }
-    machine apply(value: i32, select: bool) -> Note {
+    machine apply(value: i32, select: bool) -> Note requires value >= 0 && value <= 255 {
         let result: u8 = value as u8;
         let tag: u64 = match select { true -> 11, false -> 13 };
         Note { value: result, tag: tag }
