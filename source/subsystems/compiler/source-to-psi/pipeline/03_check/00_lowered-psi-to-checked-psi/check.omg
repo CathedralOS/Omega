@@ -15466,6 +15466,176 @@ requires idx < |fir|::MAX_INSTS terminates? {
     ok
 }
 
+data ContractGroupRound [copy] {
+    done_mask: u64;
+    progress: bool;
+    fail_kind: u8;
+    fail_inst: u64;
+    fail_pos: u64;
+    has_assert_fail: bool;
+}
+
+machine find_contract_group_at(ir: @|fir|::FlatIR, idx: u64, end_idx: u64, k: u64) -> u64 terminates? {
+    let cnt: u64 = ir.contract_group_count as u64;
+    transition k < cnt && k < 32 {
+        true -> step(ir, idx, end_idx, k),
+        _ -> 0
+    }
+    machine step(ir: @|fir|::FlatIR, idx: u64, end_idx: u64, k: u64) -> u64
+    requires k < 32 terminates? {
+        let g: |fir|::ContractGroup = ir.contract_groups[k];
+        transition (g.start_inst as u64) == idx && (g.end_inst as u64) <= end_idx && (g.end_inst as u64) > idx {
+            true -> (k + 1),
+            _ -> find_contract_group_at(ir, idx, end_idx, k + 1)
+        }
+    }
+}
+
+// Form conjunctive contract clauses via fixed-point iteration over sibling conjuncts.
+// Each conjunct commits its facts only after all of its instructions check cleanly;
+// failed speculative attempts roll back via scratch slot 0 so circular or missing
+// evidence makes no progress and fails closed.
+machine check_contract_group(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, g: |fir|::ContractGroup, cs: @mutable |cst|::CheckState) -> bool terminates? {
+    let first_conj: u64 = g.first_conj as u64;
+    let cnt: u64 = g.conj_count as u64;
+    let is_assert: bool = g.is_assert != 0;
+    transition cnt >= 2 && cnt <= 32 && first_conj < 128 && first_conj + cnt <= 128 {
+        true -> {
+            let hi_bit: u64 = |arena|::bit_u64((cnt + 1) as u8);
+            let all_mask: u64 = match hi_bit > 0 { true -> hi_bit - 1, _ -> 0 };
+            transition all_mask > 0 {
+                true -> round_loop(prog, ir, first_conj, cnt, all_mask, is_assert, 0, 0, cs),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+
+    machine is_direct_assert_err(kind: u8) -> bool {
+        kind == |cst|::CHK_CALL_PRECOND
+            || kind == |cst|::CHK_POSTCOND
+            || kind == |cst|::CHK_DOMAIN_PREDICATE
+            || kind == |cst|::CHK_THEOREM_UNPROVED
+    }
+
+    machine check_range(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, i: u64, lim: u64, cs: @mutable |cst|::CheckState) -> bool terminates? {
+        transition {
+            i >= lim -> true,
+            i < |fir|::MAX_INSTS -> step_i(prog, ir, i, lim, cs),
+            _ -> reject(cs, |cst|::CHK_BAD_IR, 0, 0)
+        }
+        machine step_i(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, i: u64, lim: u64, cs: @mutable |cst|::CheckState) -> bool
+        requires i < |fir|::MAX_INSTS terminates? {
+            let ins: |fir|::Inst = ir.insts[i];
+            transition {
+                ins.op == 0 -> check_range(prog, ir, i + 1, lim, cs),
+                check_and_prop_inst(prog, ir, ins, i, cs) -> check_range(prog, ir, i + 1, lim, cs),
+                _ -> false
+            }
+        }
+    }
+
+    machine try_one_conjunct(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, first_conj: u64, k: u64, is_assert: bool, st: ContractGroupRound, cs: @mutable |cst|::CheckState) -> ContractGroupRound
+    requires first_conj < 128, k < 32, first_conj + k < 128 terminates? {
+        let bit: u64 = |arena|::bit_u64((k + 1) as u8);
+        transition (st.done_mask & bit) != 0 || (!is_assert && cs.blk_dead != 0) {
+            true -> ContractGroupRound {
+                done_mask: st.done_mask | bit,
+                progress: st.progress || ((st.done_mask & bit) == 0),
+                fail_kind: st.fail_kind,
+                fail_inst: st.fail_inst,
+                fail_pos: st.fail_pos,
+                has_assert_fail: st.has_assert_fail
+            },
+            _ -> run_speculative(prog, ir, ir.contract_conjuncts[first_conj + k], bit, is_assert, st, cs)
+        }
+    }
+
+    machine run_speculative(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, c: |fir|::ContractConjunct, bit: u64, is_assert: bool, st: ContractGroupRound, cs: @mutable |cst|::CheckState) -> ContractGroupRound terminates? {
+        let saved_le_pin: u8 = cs.rel_le_pin;
+        let saved_lt_pin: u8 = cs.rel_lt_pin;
+        let saved_any_er: u8 = cs.any_erased;
+        let saved_sub: u8 = cs.has_subterm;
+        let saved_bobs_cnt: u8 = cs.bobs_count;
+        let saved_ma_cnt: u8 = cs.math_app_count;
+        let saved_dead: u8 = cs.blk_dead;
+        store_cfg_state(ir, 0, cs);
+        let ok: bool = check_range(prog, ir, c.start_inst as u64, c.end_inst as u64, cs);
+        transition ok {
+            true -> ContractGroupRound {
+                done_mask: st.done_mask | bit,
+                progress: true,
+                fail_kind: st.fail_kind,
+                fail_inst: st.fail_inst,
+                fail_pos: st.fail_pos,
+                has_assert_fail: st.has_assert_fail
+            },
+            _ -> {
+                let fk: u8 = cs.err_kind;
+                let fi: u64 = cs.err_inst;
+                let fp: u64 = cs.err_pos;
+                load_cfg_state(ir, 0, cs);
+                cs.rel_le_pin = saved_le_pin;
+                cs.rel_lt_pin = saved_lt_pin;
+                cs.any_erased = saved_any_er;
+                cs.has_subterm = saved_sub;
+                cs.bobs_count = saved_bobs_cnt;
+                cs.math_app_count = saved_ma_cnt;
+                cs.blk_dead = saved_dead;
+                cs.ok = true;
+                cs.err_kind = 0;
+                cs.err_inst = 0;
+                cs.err_pos = 0;
+                let direct: bool = is_assert && is_direct_assert_err(fk);
+                let take: bool = st.fail_kind == 0 || (direct && !st.has_assert_fail);
+                ContractGroupRound {
+                    done_mask: st.done_mask,
+                    progress: st.progress,
+                    fail_kind: match take { true -> fk, _ -> st.fail_kind },
+                    fail_inst: match take { true -> fi, _ -> st.fail_inst },
+                    fail_pos: match take { true -> fp, _ -> st.fail_pos },
+                    has_assert_fail: st.has_assert_fail || direct
+                }
+            }
+        }
+    }
+
+    machine walk_conjuncts(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, first_conj: u64, cnt: u64, is_assert: bool, k: u64, st: ContractGroupRound, cs: @mutable |cst|::CheckState) -> ContractGroupRound
+    requires first_conj < 128, cnt <= 32, first_conj + cnt <= 128 terminates? {
+        transition k < cnt && k < 32 {
+            true -> {
+                let nxt: ContractGroupRound = try_one_conjunct(prog, ir, first_conj, k, is_assert, st, cs);
+                walk_conjuncts(prog, ir, first_conj, cnt, is_assert, k + 1, nxt, cs)
+            },
+            _ -> st
+        }
+    }
+
+    machine round_loop(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, first_conj: u64, cnt: u64, all_mask: u64, is_assert: bool, round: u64, done_mask: u64, cs: @mutable |cst|::CheckState) -> bool
+    requires first_conj < 128, cnt <= 32, first_conj + cnt <= 128 terminates? {
+        transition {
+            done_mask == all_mask -> true,
+            round >= cnt -> reject(cs, |cst|::CHK_BAD_IR, 0, 0),
+            _ -> {
+                let init: ContractGroupRound = ContractGroupRound {
+                    done_mask: done_mask,
+                    progress: false,
+                    fail_kind: 0,
+                    fail_inst: 0,
+                    fail_pos: 0,
+                    has_assert_fail: false
+                };
+                let res: ContractGroupRound = walk_conjuncts(prog, ir, first_conj, cnt, is_assert, 0, init, cs);
+                transition {
+                    res.done_mask == all_mask -> true,
+                    !res.progress -> reject(cs, match res.fail_kind != 0 { true -> res.fail_kind, _ -> |cst|::CHK_BAD_IR }, res.fail_inst, res.fail_pos),
+                    _ -> round_loop(prog, ir, first_conj, cnt, all_mask, is_assert, round + 1, res.done_mask, cs)
+                }
+            }
+        }
+    }
+}
+
 // Check one straight-line basic block; stops at OP_BRANCH, OP_JUMP, OP_UNREACHABLE, dead path, or end-of-block (strict 2-state loop).
 machine check_linear_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk_id: u64, cs: @mutable |cst|::CheckState) -> BlockOutcome terminates? {
     transition blk_id > 0 && blk_id <= ir.block_count && blk_id < |fir|::MAX_BLOCKS {
@@ -15497,13 +15667,27 @@ machine check_linear_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk
 
     machine step(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, idx: u64, end_idx: u64, cs: @mutable |cst|::CheckState) -> BlockOutcome
     requires idx < |fir|::MAX_INSTS terminates? {
+        let gid: u64 = match ir.contract_group_count > 0 {
+            true -> find_contract_group_at(ir, idx, end_idx, 0),
+            _ -> 0
+        };
         let ins: |fir|::Inst = ir.insts[idx];
         transition {
+            gid > 0 && gid <= 32 -> run_group(prog, ir, gid - 1, end_idx, cs),
             ins.op == 0 -> walk(prog, ir, idx + 1, end_idx, cs),
             ins.op == |fir|::OP_UNREACHABLE -> err_out(cs, |cst|::CHK_NON_EXHAUSTIVE, idx, ins.src_tok),
             ins.op == |fir|::OP_BRANCH -> check_br(ir, ins, idx, cs),
             ins.op == |fir|::OP_JUMP   -> BlockOutcome { ok: true, term_kind: TERM_JUMP, cond_val: 0, true_blk: ins.arg0, false_blk: 0 },
             check_and_prop_inst(prog, ir, ins, idx, cs) -> walk(prog, ir, idx + 1, end_idx, cs),
+            _ -> BlockOutcome { ok: false, term_kind: TERM_FALLTHROUGH, cond_val: 0, true_blk: 0, false_blk: 0 }
+        }
+    }
+
+    machine run_group(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, gidx: u64, end_idx: u64, cs: @mutable |cst|::CheckState) -> BlockOutcome
+    requires gidx < 32 terminates? {
+        let g: |fir|::ContractGroup = ir.contract_groups[gidx];
+        transition check_contract_group(prog, ir, g, cs) {
+            true -> walk(prog, ir, g.end_inst as u64, end_idx, cs),
             _ -> BlockOutcome { ok: false, term_kind: TERM_FALLTHROUGH, cond_val: 0, true_blk: 0, false_blk: 0 }
         }
     }

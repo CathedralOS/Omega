@@ -1368,6 +1368,19 @@ public data FieldBorrow [copy] {
     restored_at: u16; // Last proof at a direct writable call handback.
 }
 
+public data ContractConjunct [copy] {
+    start_inst: u16; // Inclusive first InstId of this conjunct.
+    end_inst: u16;   // Exclusive end InstId of this conjunct.
+}
+
+public data ContractGroup [copy] {
+    start_inst: u16; // First InstId of this group (== conjuncts[first_conj].start_inst).
+    end_inst: u16;   // Exclusive end InstId of this group.
+    first_conj: u16; // 0-based start index into FlatIR.contract_conjuncts[].
+    conj_count: u8;  // Number of conjuncts in this group (2..=32).
+    is_assert: u8;   // 1 if assertion group (OP_ASSERT_* / OP_DOMAIN_ASSERT), 0 if assume group.
+}
+
 public data FlatIR {
     // Lowered IR for one machine (reset between machines):
     borrowed_array_params: [bool; 128]; // For these places, elem_type and field_count describe the referent array.
@@ -1412,6 +1425,11 @@ public data FlatIR {
     // Compact 16-entry suspension crossing table (~320 B, O(1) reset):
     crossings: [SuspensionCrossing; 16];
     crossing_count: u8;
+    // Compact conjunctive contract groups for order-independent fixed-point formation in Pass 3 (O(1) reset):
+    contract_groups: [ContractGroup; 32];
+    contract_group_count: u8;
+    contract_conjuncts: [ContractConjunct; 128];
+    contract_conjunct_count: u16;
     blocks: [Block; 512]; // :IrSentinelZero — live entries 1..=block_count.
     block_count: u64;     // Always <= 511.
     cur_blk: u64;         // Active BlockId being appended to (0 if closed).
@@ -1701,6 +1719,8 @@ public machine reset_flat_ir(ir: @mutable FlatIR) terminates? {
     ir.has_proof_elide_op = 0;
     ir.has_atomic_receiver = false;
     ir.crossing_count = 0;
+    ir.contract_group_count = 0;
+    ir.contract_conjunct_count = 0;
     ir.block_count = 0;
     ir.cur_blk = 0;
     ir.cur_blk_start = 0;
@@ -1754,6 +1774,46 @@ public machine fail_ir_kind(ir: @mutable FlatIR, kind: u8, pos: u64) -> bool ter
     ir.err_kind = kind;
     ir.err_pos = pos;
     false
+}
+
+public machine push_contract_conjunct(ir: @mutable FlatIR, start_inst: u64, end_inst: u64) -> bool terminates? {
+    let idx: u64 = ir.contract_conjunct_count as u64;
+    transition idx < 128 && start_inst > 0 && start_inst < end_inst && end_inst <= MAX_INSTS {
+        true -> {
+            ir.contract_conjuncts[idx] = ContractConjunct { start_inst: start_inst as u16, end_inst: end_inst as u16 };
+            ir.contract_conjunct_count = (idx + 1) as u16;
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine finalize_contract_group(ir: @mutable FlatIR, first_conj: u64, start_inst: u64, is_assert: bool) terminates? {
+    let total: u64 = ir.contract_conjunct_count as u64;
+    let ic: u64 = ir.inst_count;
+    let end_inst: u64 = match ic < MAX_INSTS { true -> ic + 1, _ -> 0 };
+    let gidx: u64 = ir.contract_group_count as u64;
+    let cnt: u64 = match total >= first_conj { true -> total - first_conj, _ -> 0 };
+    let fit: bool = cnt >= 2 && cnt <= 32 && gidx < 32 && first_conj < 128 && total <= 128
+        && start_inst > 0 && start_inst < end_inst && end_inst <= MAX_INSTS;
+    match fit {
+        true -> {
+            ir.contract_groups[gidx] = ContractGroup {
+                start_inst: start_inst as u16,
+                end_inst: end_inst as u16,
+                first_conj: first_conj as u16,
+                conj_count: cnt as u8,
+                is_assert: match is_assert { true -> 1, _ -> 0 }
+            };
+            ir.contract_group_count = (gidx + 1) as u8;
+        },
+        _ -> {
+            match first_conj <= 128 {
+                true -> { ir.contract_conjunct_count = first_conj as u16; },
+                _ -> {}
+            };
+        }
+    };
 }
 
 public machine is_reference_descriptor(ty: u16) -> bool terminates? {

@@ -12,7 +12,4 @@ Use the [sample loop](AGENTS.md#the-sample-loop) for a repair. Find Rust owners 
   - Realize exact-control hardware-entry `asm machine` lowering (zero uncontracted prologue/epilogue, modeled hardware arrival frame on entry, linear `InterruptAcknowledgement in Pending` discharge across modeled exit instructions).
   - Model the remaining x86/x86-64 machine-control instructions with reach, state, and linear obligations: `mov reg, cr2`, `swapgs`, full-context non-returning `iretq`/`sysretq` exits, and `wrmsr` accepting a compiler-sealed entry-stub identity for `IA32_LSTAR`.
 
-- **SELFHOST-SAMPLE-VERDICTS.** Close the remaining source-checking disagreements between the Omega-written compiler and the Rust sample gate (baseline [audit #8468](https://github.com/CathedralOS/Omega/pull/8468)), verifying each valid partner and its negative rejection reason:
-  - Form contract arithmetic from independent guards in either written order (`10u16 / v > 0 && v != 0` alongside `v != 0 && 10u16 / v > 0`), keeping a rejection control for circular or missing evidence.
-
 - **PACKAGES-UPDATE-TIMEOUT.** Fix why `packages update` exceeds the 1,800-second timeout on [pump_network_operating_point](samples/programs/scientific/pump_network_operating_point), then pass its full Linux x86-64 gate against its frozen cases.
