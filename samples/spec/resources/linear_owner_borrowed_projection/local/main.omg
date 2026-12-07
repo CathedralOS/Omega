@@ -1,9 +1,9 @@
 // Fact: A readable stored-reference projection beneath an owned linear Buffer preserves the exact Issued Cell memberships and original array, and normal cleanup writes the caller cleanup slot exactly once.
 // Place: local.
 // Expected exit: 0. Both cleanup branches and both match branches execute.
-use {omega}/language/core/access/access.omg as access;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 CellIssuance satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {

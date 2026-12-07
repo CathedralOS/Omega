@@ -40,7 +40,7 @@ Build source selects them by declared package name. See
 [selecting a bundled package](../../wiki/spec/packages/toolchain.md#selecting-a-bundled-package).
 
 Import the mathematical foundation with
-`use {omega}/language/core/foundation.omg as proof;`.
+`use {omega}/language/core/proof/foundation.omg as proof;`.
 [Mathematical declarations](../../wiki/spec/proofs/mathematical_bindings.md#importing-the-mathematical-foundation)
 
 The specification gives core one `Real` type. A regular rational sequence may
@@ -48,12 +48,32 @@ store a state whose type belongs to `Type<0>`. A proof that samples data from
 a higher universe can store its function from natural numbers to rationals.
 [Cauchy sequences and the Real quotient](../../wiki/spec/proofs/quotients.md#cauchy-sequences-and-the-real-quotient)
 
+## Core organization
+
+`core/` groups its files into `snake_case` domain folders (one level deep, no single-file `foo/foo.omg` wrappers):
+
+- `authority/` — host capability tokens (`filesystem_authority`, `native_execution_authority`, `network_authority`, `presentation_authority`, `process_authority`, `time_authority`)
+- `collections/` — contiguous views, indexing, iteration, vectors, and byte observations
+- `concurrency/` — atomics, fences, wait/wake, tasks, scheduler, activations, replies, and generators
+- `crypto/` — `blake3`, `sha256`
+- `defaults/build.omg` — fixed fallback Build entry; `main.omg` — validation-subject root
+- `float/` — binary float carrier, formats, semantics, operations, total order, and accuracy tolerances
+- `hardware/` — inline assembly, segments, code layout, devices, and interrupts
+- `math/` — mathematical numbers (`nat`, `int`, `rat`, `cauchy`, `real`), sequences, scalar math, complex, linear algebra, and units
+- `memory/` — pointers, extents, typed runs, allocator contracts, access plans, layout/ABI geometry, representations, and unsafe borrows
+- `numeric/` — machine integer queries, numeric policies, and checked conversions
+- `process/` — program image, launch, exit, UEFI handoff, and external bindings
+- `proof/` — mathematical foundation, algebra, equality, and relations
+- `sandbox/` — Build-companion sandbox streams and datagrams
+- `types/` — `never`, `option`, `conversion`, `drop`, `provider`, and type-schema `reflect`
+- `wire/` — wire schemas, format migrations, and `compact_binary`
+
 ## Core integer and float APIs
 
 Import the files that declare the carrier queries and bit conversions.
 
 ```omega
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 use {omega}/language/core/float/float.omg;
 
 machine word_max() -> u32 { |integer|::max::<u32>() }
@@ -121,7 +141,7 @@ for the concrete `u32` vector. Both require an extent carrying the core
 returns its backing through `|vec|::close(vector)`.
 Reconcile the core placeholder and library implementation rather than creating
 two meanings of `Vec`. The selected `Allocator` service and qualified
-`Allocation` carrier live in `{omega}/language/core/allocator.omg` (replacing
+`Allocation` carrier live in `{omega}/language/core/memory/allocator.omg` (replacing
 the removed provisional `Arena` file); `EXTENT-LIBRARY-TRANSFORMS` in
 [TASKS.md](../../TASKS.md) owns container growth and generic `Vec` reconciliation.
 
@@ -133,12 +153,12 @@ lifecycle. A scalar push demonstration is not generic acceptance.
 ## Core indexing
 
 [Core indexing](../../wiki/spec/language/expressions.md#contract-gated-core-operations)
-uses sealed primitives declared in `core/indexing/indexing.omg` with ordinary
+uses sealed primitives declared in `core/collections/indexing.omg` with ordinary
 invocation contracts checked by the lowered-form checker (independent bounds-only
 admission is retired). Both bracket syntax and direct named calls authenticate
 against those catalog declarations and lower directly to Terminal Psi primitives.
 
-The checked `core/slice.omg` helpers (`slice_index` and `slice_range`) are
+The checked `core/collections/slice.omg` helpers (`slice_index` and `slice_range`) are
 ordinary library functions that call the same checked bracket operations and
 preserve backing loans and consumer contracts.
 
@@ -148,7 +168,7 @@ Import the traversal from the core iteration file and supply a callback for the
 element type.
 
 ```omega
-use {omega}/language/core/iteration.omg;
+use {omega}/language/core/collections/iteration.omg;
 
 machine clear_one(command: @mutable Command)
 satisfies |iteration|::ElementStep<Command>::apply {
@@ -209,7 +229,7 @@ distinct.
 ## C record storage
 
 `CLayout<T> = LayoutStorage<T, CAbiPolicy<T>>` is an ordinary transparent alias
-in [the core C layout file](core/c_layout.omg). The policy computes offsets, alignment and
+in [the core C layout file](core/memory/c_layout.omg). The policy computes offsets, alignment and
 trailing padding. Geometry grants no storage, foreign, atomic or access authority.
 
 The scoped consumers are the

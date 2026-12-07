@@ -1,8 +1,8 @@
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Fixed-limb unsigned bignum arithmetic (8 x u32 little-endian limbs in a record).
 //
 // Exercises per-node arithmetic-policy semantics (Wrapping limb arithmetic,

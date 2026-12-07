@@ -194,7 +194,7 @@ fn the_invoker_cannot_supply_two_backing_packages_under_one_alias() {
     let client = temp.path().join("client");
     write_package(
         &client,
-        r#"use {omega}/language/core/program_image.omg as image;
+        r#"use {omega}/language/core/process/program_image.omg as image;
 use {backing}/main.omg as backing;
 machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "client" };
@@ -206,7 +206,7 @@ machine build(builder: @mutable BuildPlan) suspends? {
         write_package(
             &client.join(directory),
             &format!("machine build(builder: @mutable BuildPlan) {{ builder.product = BuildProduct::Package {{ name: \"{directory}\" }}; }}"),
-            r#"use {omega}/language/core/program_image.omg as image;
+            r#"use {omega}/language/core/process/program_image.omg as image;
 public TestImage satisfies |image|::ProgramImage {
     machine retained_suffix_start() -> address { 64 }
 }"#,

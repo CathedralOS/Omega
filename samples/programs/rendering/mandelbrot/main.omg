@@ -1,8 +1,8 @@
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Mandelbrot set, software-rendered to the console as ASCII. A real per-pixel
 // renderer: for each cell map (x,y) to a complex c, run the escape-time iteration
 // z = z*z + c until |z|^2 > 4 or a cap, and pick a palette glyph by escape speed.

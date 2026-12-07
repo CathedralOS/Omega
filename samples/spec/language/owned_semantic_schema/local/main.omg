@@ -1,7 +1,7 @@
 // Fact: Owned semantic schemas retain complete numbered mixed-data descriptions and graph-local relationships under the query author's authority.
 // Expected exit: 0
 use {foreign}/main.omg as foreign_types;
-use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/types/reflect.omg;
 
 domain u64::PayloadValue requires self <= 50;
 data ReadingHeader [copy] {

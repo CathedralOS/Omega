@@ -1,8 +1,8 @@
 use domain/exact/exact.omg;
 use domain/sets/sets.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 public machine number(value: u64 in |numeric_policy|::Wrapping) terminates? reaches |process_authority|::StandardOutput
 invokes |console|::Console

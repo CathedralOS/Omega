@@ -66,7 +66,7 @@ machine test_index_neg_malformed(ts: @mutable |lex|::TokenStream, prog: @mutable
 
 machine test_index_exact_file_imports_and_refusals(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
     // Positive: exact-file imports (explicit alias, default stem alias, package-rooted `{omega}`) + `module satisfies` conformance.
-    let pos: [u8; 138] = "use m/value-cell.omg as cell; use m/b.omg; use {omega}/language/core/numeric_conversion.omg as numeric; trait Ev {} module satisfies Ev {}";
+    let pos: [u8; 138] = "use m/value-cell.omg as cell; use m/b.omg; use {omega}/language/core/numeric/numeric_conversion.omg as numeric; trait Ev {} module satisfies Ev {}";
     let ok_p: bool = |index|::scan_file(@pos[..], ts, prog)
         && prog.ok
         && prog.import_count == 3

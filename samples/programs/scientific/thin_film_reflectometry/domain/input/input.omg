@@ -1,8 +1,8 @@
 // Bounded plain decimal scanner: optional minus, 1–12 digits, optional dot
 // with digits on both sides. No exponent, NaN or infinity spelling is accepted.
 // The total budget includes separators. EOF after a complete token is valid.
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
 public data Reader { consumed: i32; }
 public data Number [copy] { valid: bool; value: f64; }

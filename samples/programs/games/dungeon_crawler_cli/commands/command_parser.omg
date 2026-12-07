@@ -2,7 +2,7 @@ use rooms/map.omg;
 use rooms/room_lookup.omg;
 use rooms/rooms.omg;
 use {system}/calling.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 data CommandParser {
     lookup: |room_lookup|::RoomLookup;

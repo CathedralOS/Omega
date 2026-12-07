@@ -154,7 +154,7 @@ fn a_mixed_build_keeps_a_firmware_provider_selection_scoped_to_uefi() {
     let root = temporary.path().join("main.omg");
     std::fs::write(
         &root,
-        r"use {omega}/language/core/extent.omg;
+        r"use {omega}/language/core/memory/extent.omg;
 boundary trait Sensor { machine read() -> u32 reaches none; }
 FirmwareSensor satisfies Sensor { machine read() -> u32 { 17u32 } }
 boundary trait Counter { machine value() -> u64 reaches none; }
@@ -884,9 +884,9 @@ machine build(builder: @mutable BuildPlan) {
         std::fs::write(
             &source,
             format!(
-                r"use {{omega}}/language/core/never.omg;
-use {{omega}}/language/core/process_exit.omg;
-use {{omega}}/language/core/process_exit_native.omg;
+                r"use {{omega}}/language/core/types/never.omg;
+use {{omega}}/language/core/process/process_exit.omg;
+use {{omega}}/language/core/process/process_exit_native.omg;
 machine exit_helper(code: i32) reaches |process_exit|::ProcessExit {{ |process_exit_native|::ProcessExitPrimitive(code); }}
 machine passthrough(value: i32) -> i32 {{ value }}
 machine main() reaches |process_exit|::ProcessExit {{ exit_helper(passthrough({literal})); }}"
@@ -1141,7 +1141,7 @@ machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::App
 fn public_service_ceilings_are_reviewed_without_an_installed_provider_or_grant() {
     let target = TargetProfile::LinuxX64;
     // Imported names resolve only through their file alias.
-    let imported = r"use {omega}/language/core/process_authority.omg as authority;";
+    let imported = r"use {omega}/language/core/authority/process_authority.omg as authority;";
     for (name, service, reach, critical) in [
         (
             "StandardInput",
@@ -1293,7 +1293,7 @@ fn reviewing_a_selected_hosted_exit_uses_its_product_declaration() {
     std::fs::write(
         root.join("build.omg"),
         r#"use main.omg as app;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
         machine build(builder: @mutable BuildPlan) {
             builder.product = BuildProduct::Package { name: "exit_provider" };
             Build::select_provider::<|process_exit|::ProcessExit, |app|::LeafExit>(builder, linux_x86_64);
@@ -1302,9 +1302,9 @@ use {omega}/language/core/process_exit.omg;
     .unwrap();
     std::fs::write(
         root.join("main.omg"),
-        r#"use {omega}/language/core/never.omg;
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/process_exit_native.omg;
+        r#"use {omega}/language/core/types/never.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/process_exit_native.omg;
         public LeafExit satisfies |process_exit|::ProcessExit {
             machine exit_process(code: i32) -> |never|::Never reaches |process_exit|::ProcessExit {
                 |process_exit_native|::ProcessExitPrimitive(code);
@@ -1662,7 +1662,7 @@ fn package_review_keeps_the_meaning_of_a_public_mathematical_definition() {
         r#"machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "public_predicate" }; }"#).unwrap();
     let review = |parameter: &str, limit: u8| {
         std::fs::write(root.join("main.omg"), format!(
-            "use {{omega}}/language/core/foundation.omg as proof;\npublic let small({parameter}: u64): |proof|::Strict<0> = embed({parameter}) <= {limit};\npublic let passes(x: u64): |proof|::Strict<0> = small(x);"
+            "use {{omega}}/language/core/proof/foundation.omg as proof;\npublic let small({parameter}: u64): |proof|::Strict<0> = embed({parameter}) <= {limit};\npublic let passes(x: u64): |proof|::Strict<0> = small(x);"
         )).unwrap();
         let target = TargetProfile::LinuxX64;
         let (returned, inputs) = run_project_build_with_sources(
@@ -1899,7 +1899,7 @@ machine build(builder: @mutable BuildPlan) {
     std::fs::write(
         root.join("main.omg"),
         r#"
-use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
 public domain [u8]::Path requires |bytes|::no_nul(@self[..]);
 public boundary trait Reading {
     machine read(path: @[u8] in Path) -> i32 reaches none;
@@ -2253,8 +2253,8 @@ fn a_supplier_exports_one_record_without_selecting_it_for_local_calls() {
     std::fs::write(
         tmp.path().join("main.omg"),
         r#"
-        use {omega}/language/core/layout.omg as layout;
-        use {omega}/language/core/reflect/reflect.omg as reflect;
+        use {omega}/language/core/memory/layout.omg as layout;
+        use {omega}/language/core/types/reflect.omg as reflect;
         public data Ticket { number: u64; }
         public domain Ticket::Issued access |layout|::IssuedBy<|reflect|::callable(issue)>;
         public machine issue(ticket: Ticket) -> Ticket in Issued { ticket as +Issued }

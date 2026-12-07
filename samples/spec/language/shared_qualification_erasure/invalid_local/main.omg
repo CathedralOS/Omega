@@ -1,7 +1,7 @@
 // Explicit shared qualification erasure retains Issued and the same Ticket referent.
 // Expected exit: 0
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Ticket [copy] { number: u64; }
 domain Ticket::Issued access |layout|::IssuedBy<|reflect|::callable(issue)>;
 domain Ticket::Label;

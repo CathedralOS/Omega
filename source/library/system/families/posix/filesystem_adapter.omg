@@ -2,8 +2,8 @@ use filesystem.omg as filesystem;
 use filesystem_host.omg as paths;
 use families/posix/filesystem_host.omg as raw;
 use families/posix/directory_records.omg as records;
-use {omega}/language/core/filesystem_authority.omg as authority;
-use {omega}/language/core/numeric_conversion.omg as numeric;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 // Shared POSIX implementation of the portable `Filesystem` service.
 // Per-operation scratch lives in local `PosixFilesystem` values; raw OS calls

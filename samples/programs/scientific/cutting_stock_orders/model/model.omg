@@ -1,6 +1,6 @@
 // Integer millimetres; a cut always consumes one kerf, even an exact-end cut.
 // Zero remnant means absent; leftover >= 5 is reusable, smaller leftover is scrap.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Orders {
     values: [i32 in |numeric_policy|::Wrapping; 7];
 }

@@ -406,8 +406,8 @@ machine unused_exclusion(builder: @mutable BuildPlan) {{
 /// while a selected callback invoking the same socket rejects.
 #[test]
 fn physical_exclusions_distinguish_dormant_bodies_from_selected_callbacks() {
-    let build = r#"use {omega}/language/core/external_binding.omg as native;
-use {omega}/language/core/unsafe.omg as trust;
+    let build = r#"use {omega}/language/core/process/external_binding.omg as native;
+use {omega}/language/core/memory/unsafe.omg as trust;
 use main.omg as app;
 machine build(b: @mutable BuildPlan) {
     b.product = BuildProduct::Application { name: "physical_callbacks" };
@@ -423,7 +423,7 @@ machine build(b: @mutable BuildPlan) {
     Build::exclude_physical_authority(b, PhysicalAuthorityClass::HostNetworkStack);
 }
 "#;
-    let template = r#"use {omega}/language/core/unsafe.omg as trust;
+    let template = r#"use {omega}/language/core/memory/unsafe.omg as trust;
 boundary trait Transport {
     machine open(family: i32, kind: i32, protocol: i32) -> i32 reaches |trust|::ForeignCodeExecution;
 }

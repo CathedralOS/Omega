@@ -254,7 +254,7 @@ fn ranked_structural_case_walks_distinguish_terminating_loops_from_atomic_spins(
     // Positive: a proved-terminating multi-block `StructuralCase` loop calling a
     // boundary helper must not be rejected as an unmodeled atomic spin.
     let ranked_walk = r#"
-use {omega}/language/core/nat.omg;
+use {omega}/language/core/math/nat.omg;
 data Inventory { count: u64; }
 data Snapshot {
     case Ready(word: u64);

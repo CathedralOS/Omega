@@ -336,7 +336,7 @@ fn only_the_declaring_domain_owns_a_core_content_projection() {
             &[("app/main.omg", "core/content.omg", "algebra")],
         )
     };
-    let declaration = r#"use {omega}/language/core/content.omg as algebra;
+    let declaration = r#"use {omega}/language/core/memory/content.omg as algebra;
         data Unit {}
         data Region { length: u64; }
         domain Region::Owned;

@@ -21,7 +21,7 @@ fn source_result(
     let main_syntax =
         crate::frontend_fixture::parse_syntax_trees_with_id(main_id, &tokens).unwrap();
     let mut units = vec![(false, "cast_contexts/main.omg", main_id, main_syntax)];
-    if text.contains("use {omega}/language/core/numeric_policy/") {
+    if text.contains("use {omega}/language/core/numeric/numeric_policy.omg") {
         for (path, core_text) in crate::qualified_operator_home_tests::numeric_policy_core_sources()
         {
             let root = std::path::PathBuf::from("package-0");
@@ -113,7 +113,7 @@ fn machine(typed: &TypedTrees, name: &str) -> SymbolHandle {
 fn a_domain_cast_reads_a_named_requirements_declared_result() {
     let (_, typed) = source(
         r#"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 boundary trait Offset {
     machine value() -> u64 reaches none;
 }
@@ -142,7 +142,7 @@ machine read() -> u64 in |numeric_policy|::Wrapping {
 fn a_carrier_cast_cannot_drop_a_named_requirements_result_domain() {
     let (_, result) = source_result(
         r#"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 domain u64::Tagged;
 boundary trait Offset {
     machine value() -> u64 in Tagged reaches none;
@@ -266,7 +266,7 @@ machine update(packet: @mutable Packet) {
 
 #[test]
 fn policy_entries_keep_the_written_domain_and_independent_result_type() {
-    let mut text = String::from("use {omega}/language/core/numeric_policy/numeric_policy.omg;\n");
+    let mut text = String::from("use {omega}/language/core/numeric/numeric_policy.omg;\n");
     let mut expected = Vec::new();
     for policy in ["Wrapping", "Saturating", "Trapping"] {
         for (verb, kind) in [
@@ -677,7 +677,7 @@ machine second(value: i64 in Marked) -> i64 { value as -Marked }
 fn a_captured_cast_index_retains_its_declared_result_type() {
     let (_, typed) = source(
         r#"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 domain [u8; 8]::Terminated requires self[7] == 0;
 data Packet { bytes: [u8; 8] in Terminated; index: i32 in |numeric_policy|::Wrapping; }
 machine update(packet: @mutable Packet) {
@@ -1066,7 +1066,7 @@ fn casts_and_refinements_share_their_familys_typed_index() {
 fn an_indexed_assignment_uses_the_element_type_after_its_reference_cast_settles() {
     let (_, typed) = source(
         r#"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 domain [u8; 2]::Pair requires true;
 data Buffer { values: [u8; 2] in Pair; }
 machine put(buffer: @mutable Buffer, byte: u8 in |numeric_policy|::Wrapping) {

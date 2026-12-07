@@ -4,7 +4,7 @@
 // Determinant expansion terms sum in magnitude to <= 1296000000000;
 // cofactor and prediction numerators also fit i64 and 18 decimal digits.
 // Wrapping specifies integer operations; the validated inputs never wrap.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Design {
     settings: [i64 in |numeric_policy|::Wrapping; 12];
     precisions: [i64 in |numeric_policy|::Wrapping; 12];

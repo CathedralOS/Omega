@@ -1,4 +1,4 @@
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 public let strict(value: f64): |proof|::Strict<0> = value < 0.25;
 trait Fraction { machine get() -> f64 ensures strict(result); }

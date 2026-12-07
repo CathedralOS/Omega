@@ -1,6 +1,6 @@
 // The selected Wrapping payload is zero. Widening that result cannot
 // establish the callee's requirement that its input equals 256.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine restricted(value: u16) -> u16
 requires value == 256u16
 ensures result == value { value }

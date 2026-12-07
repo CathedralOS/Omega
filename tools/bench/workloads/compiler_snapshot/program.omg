@@ -1,4 +1,4 @@
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 /*
 Mechanism (Notes Last Updated: 2026-11-28)
 
@@ -1084,9 +1084,9 @@ public data ProgramArena {
     qual_types: [QualTypeEntry; 128]; // :ProgramSentinelZero — live entries 1..=qual_type_count.
     qual_type_count: u64;      // Always <= 127.
     has_data_cleanup: u8;      // 1 if any DECL_DATA declared `dropped by`.
-    proof_import_id: u64;      // Import index of `{omega}/language/core/foundation.omg as <alias>` (0 if none).
-    unsafe_import_id: u64;     // Import index of `{omega}/language/core/unsafe.omg as <alias>` (0 if none).
-    access_import_id: u64;     // Import index of `{omega}/language/core/access/access.omg as <alias>` (0 if none).
+    proof_import_id: u64;      // Import index of `{omega}/language/core/proof/foundation.omg as <alias>` (0 if none).
+    unsafe_import_id: u64;     // Import index of `{omega}/language/core/memory/unsafe.omg as <alias>` (0 if none).
+    access_import_id: u64;     // Import index of `{omega}/language/core/memory/access.omg as <alias>` (0 if none).
     atomic_import_id: u64;     // Import index of `{omega}/language/core/atomic.omg as <alias>` (0 if none).
     extent_granted_bit: u8;    // Cached domain_bit for `Extent::Granted` (0 if not declared).
     finite_domain_bit: u8;     // Built-in float `Finite` domain bit (DOM_BIT_FINITE = 63, M15).

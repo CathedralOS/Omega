@@ -4,8 +4,8 @@ use families/windows/filesystem/raw/metadata_native.omg as metadata_io;
 use families/windows/filesystem/raw/native.omg as win_io;
 use families/windows/filesystem/raw/path_query_native.omg as path_io;
 use families/windows/filesystem/raw/paths.omg as windows_filesystem_paths;
-use {omega}/language/core/filesystem_authority.omg as authority;
-use {omega}/language/core/numeric_conversion.omg as numeric;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 // Canonicalize by opening the path once with read-attributes access (following
 // the final reparse point), querying the final path on that temporary handle,

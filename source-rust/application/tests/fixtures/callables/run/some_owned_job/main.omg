@@ -1,4 +1,4 @@
-use {omega}/language/core/extent.omg as extent;
+use {omega}/language/core/memory/extent.omg as extent;
 
 data Placement {}
 data Owner<T> [linear] {

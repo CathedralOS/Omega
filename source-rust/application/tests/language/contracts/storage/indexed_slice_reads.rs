@@ -137,12 +137,12 @@ machine main() crashes? Trap {
 fn std_send_string_checks_trailing_nul_and_refuses_zero_length() {
     let build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/filesystem_authority.omg as fs;
-use {omega}/language/core/presentation_authority.omg as presentation;
-use {omega}/language/core/process_authority.omg as streams;
-use {omega}/language/core/process_exit.omg as process;
-use {omega}/language/core/time_authority.omg as time;
-use {omega}/language/core/unsafe.omg as trust;
+use {omega}/language/core/authority/filesystem_authority.omg as fs;
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
+use {omega}/language/core/authority/process_authority.omg as streams;
+use {omega}/language/core/process/process_exit.omg as process;
+use {omega}/language/core/authority/time_authority.omg as time;
+use {omega}/language/core/memory/unsafe.omg as trust;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "send_string_check" };
     Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder);
@@ -173,12 +173,12 @@ machine build(builder: @mutable BuildPlan) {
     let template = |body: &str| {
         format!(
             r#"use {{system}}/families/darwin/gui.omg as gui;
-use {{omega}}/language/core/filesystem_authority.omg as authority;
-use {{omega}}/language/core/presentation_authority.omg as presentation;
-use {{omega}}/language/core/process_authority.omg as process;
-use {{omega}}/language/core/process_exit.omg;
-use {{omega}}/language/core/time_authority.omg as time;
-use {{omega}}/language/core/unsafe.omg as trust;
+use {{omega}}/language/core/authority/filesystem_authority.omg as authority;
+use {{omega}}/language/core/authority/presentation_authority.omg as presentation;
+use {{omega}}/language/core/authority/process_authority.omg as process;
+use {{omega}}/language/core/process/process_exit.omg;
+use {{omega}}/language/core/authority/time_authority.omg as time;
+use {{omega}}/language/core/memory/unsafe.omg as trust;
 public machine main()
 reaches
     |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +

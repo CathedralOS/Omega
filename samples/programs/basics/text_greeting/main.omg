@@ -1,6 +1,6 @@
-use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // Build and verify a greeting in an explicit fixed-capacity owner.
 // Qualification preserves the storage array's exact 32-byte extent; used names the live prefix.

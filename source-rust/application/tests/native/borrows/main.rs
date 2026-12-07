@@ -16,7 +16,7 @@ use platform_custody::temporary_directory::TemporaryDirectory;
 use std::fs;
 use std::process::{Command, Output, Stdio};
 
-const UNSAFE: &str = "use {omega}/language/core/unsafe.omg as native;";
+const UNSAFE: &str = "use {omega}/language/core/memory/unsafe.omg as native;";
 const READ: &str = "RawMemoryRead";
 const WRITE: &str = "RawMemoryWrite";
 const UPGRADE: &str = "BorrowMutabilityUpgrade";

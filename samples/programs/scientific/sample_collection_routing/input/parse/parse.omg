@@ -1,5 +1,5 @@
 use routing/model/model.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Eleven ASCII digits: C A B RA RB LA(2) LB(2) H(2).
 // Only complete eleven-digit records are admitted by the entrypoint.

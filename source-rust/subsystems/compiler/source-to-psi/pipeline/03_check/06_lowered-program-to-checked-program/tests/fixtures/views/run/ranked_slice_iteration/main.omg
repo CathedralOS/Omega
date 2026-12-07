@@ -1,4 +1,4 @@
-use {omega}/language/core/nat.omg;
+use {omega}/language/core/math/nat.omg;
 // Expected exit: 0
 // Measured loops pass both scalar values and the remaining borrowed bytes.
 machine checksum(bytes: @[u8], accumulated: u8) -> u8

@@ -3,9 +3,9 @@
 
 use super::program;
 
-const SOURCE: &str = r#"use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/access/access.omg as access;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+const SOURCE: &str = r#"use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 data Pair { visible: u32; hidden: u32; }
 domain Pair::Restricted access Limit;
@@ -111,7 +111,7 @@ fn a_positive_observation_reports_the_missing_backing_decision() {
 #[test]
 fn a_recast_array_lends_the_reordered_record_bytes_to_a_slice() {
     program::assert_silent_return(
-        r#"use {omega}/language/core/layout.omg;
+        r#"use {omega}/language/core/memory/layout.omg;
 data Pair { first: u32; second: u32; }
 data PairStorage = |layout|::LayoutStorage<Pair, Reversed>;
 Reversed satisfies |layout|::FixedLayout<Pair> {
@@ -185,9 +185,9 @@ machine main() crashes? Trap {
     );
 }
 
-const PLACED_VIEW_SOURCE: &str = r#"use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg;
-use {omega}/language/core/access/access.omg;
+const PLACED_VIEW_SOURCE: &str = r#"use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+use {omega}/language/core/memory/access.omg;
 
 public data Frame {
     status: u32;
@@ -306,10 +306,10 @@ fn placed_access_view_refuses_disallowed_operations() {
 }
 
 const RESIDENT_LIFECYCLE_BUILD: &str = r#"use main.omg as app;
-use {omega}/language/core/external_binding.omg as binding;
-use {omega}/language/core/extent.omg as extent;
-use {omega}/language/core/process_exit.omg as process;
-use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/process/external_binding.omg as binding;
+use {omega}/language/core/memory/extent.omg as extent;
+use {omega}/language/core/process/process_exit.omg as process;
+use {omega}/language/core/memory/layout.omg as layout;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "resident_lifecycle" };
@@ -360,14 +360,14 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
 
-const RESIDENT_LIFECYCLE_MAIN: &str = r#"use {omega}/language/core/process_exit.omg as process;
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/extent.omg as extent;
-use {omega}/language/core/content.omg as content;
-use {omega}/language/core/nat.omg as nat;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/access/access.omg as access;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+const RESIDENT_LIFECYCLE_MAIN: &str = r#"use {omega}/language/core/process/process_exit.omg as process;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/memory/extent.omg as extent;
+use {omega}/language/core/memory/content.omg as content;
+use {omega}/language/core/math/nat.omg as nat;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 data TestMemory {}
 public data Word { prefix: u64; value: u64; suffix: u64; }

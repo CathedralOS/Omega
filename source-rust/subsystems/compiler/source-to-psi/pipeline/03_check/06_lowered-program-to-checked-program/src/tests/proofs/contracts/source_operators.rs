@@ -366,7 +366,7 @@ fn qualified_index_requires_a_matching_declaration() {
     let read = |declaration: &str| {
         let source = format!(
             r#"
-use {{omega}}/language/core/numeric_policy/numeric_policy.omg;
+use {{omega}}/language/core/numeric/numeric_policy.omg;
 data Cell [copy] {{ value: u32; }}
 {declaration}
 machine entry() -> bool {{
@@ -961,7 +961,7 @@ fn core_policy_selection_cannot_remove_an_additional_domain() {
 fn core_policy_selection_cannot_combine_different_operand_policies() {
     let refused = enum_operator(
         r#"
-        use {omega}/language/core/numeric_policy/numeric_policy.omg;
+        use {omega}/language/core/numeric/numeric_policy.omg;
         machine entry(left: i64 in |numeric_policy|::Wrapping, right: i64 in |numeric_policy|::Saturating) -> bool { left >= right }
     "#,
     )
@@ -1231,7 +1231,7 @@ fn a_sibling_requirement_can_compare_its_closed_qualified_results() {
     use crate::tests::build_purpose::roster;
 
     let source = r#"
-        use {omega}/language/core/numeric_policy/numeric_policy.omg;
+        use {omega}/language/core/numeric/numeric_policy.omg;
         trait Reader {
             machine read(offset: u32) -> u8 in |numeric_policy|::Saturating reaches none;
             machine stable(offset: u32)
@@ -1263,7 +1263,7 @@ fn a_sibling_requirement_can_compare_its_closed_qualified_results() {
     };
     lower(source).expect("compare u8 in Saturating using its concrete domain application");
     let unrelated_membership = r#"
-        use {omega}/language/core/numeric_policy/numeric_policy.omg;
+        use {omega}/language/core/numeric/numeric_policy.omg;
         domain u8::Small requires self < 16u8;
         machine small(byte: u8 in |numeric_policy|::Saturating) -> bool
             reaches none requires byte in Small { true }
@@ -1284,7 +1284,7 @@ fn a_sibling_requirement_can_compare_its_closed_qualified_results() {
 #[test]
 fn policy_contract_diagnostics_keep_the_operator_and_substitute_the_actual() {
     let source = r#"
-        use {omega}/language/core/numeric_policy/numeric_policy.omg;
+        use {omega}/language/core/numeric/numeric_policy.omg;
         data Room [copy] { count: u32 in |numeric_policy|::Wrapping; }
         machine need(room: Room) -> bool requires room.count == 10u32 { true }
         machine entry(actual: Room) -> bool { need(actual) }
@@ -1335,7 +1335,7 @@ fn policy_contract_diagnostics_keep_the_operator_and_substitute_the_actual() {
 #[test]
 fn nominal_cleanup_contract_diagnostics_keep_the_operator() {
     let source = r#"
-        use {omega}/language/core/numeric_policy/numeric_policy.omg;
+        use {omega}/language/core/numeric/numeric_policy.omg;
         data Room dropped by drop_room { count: u32 in |numeric_policy|::Wrapping; }
         machine drop_room(room: Room) requires room.count == 10u32 {
             let Room { count } = move room;

@@ -1,5 +1,5 @@
 use domain/model/model.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Exhaust each of 8 deployments and 256 demand assignments. No greedy coverage
 // shortcut: capacities couple demand choices. Assignment digit 0 means unserved.
 machine evaluate(problem: @|model|::Problem, work: @mutable |model|::Evaluation,

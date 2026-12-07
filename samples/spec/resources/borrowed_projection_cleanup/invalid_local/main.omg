@@ -1,5 +1,5 @@
 // Seed.code == 7 survives each place into borrowed anonymous storage and its exact normal cleanup, including scalar copies through returned descriptors.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data CapturedReceipt<'view> dropped by drop_captured_receipt { code: u64; counter: @'view mutable [u64; 1]; }
 machine drop_captured_receipt(receipt: CapturedReceipt) requires receipt.code == 7 {
     let CapturedReceipt { code as _, counter } = move receipt;

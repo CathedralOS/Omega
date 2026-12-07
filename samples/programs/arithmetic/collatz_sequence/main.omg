@@ -1,7 +1,7 @@
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Collatz ("hailstone") sequence length. Starting at N = 27, count the steps to
 // reach 1, where each step is `n/2` when n is even and `3n+1` when n is odd. 27
 // is the famous small seed: it takes 111 steps and peaks at 9232 before falling

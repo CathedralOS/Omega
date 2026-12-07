@@ -170,7 +170,7 @@ def check_proof_expansion_terms(program: Path) -> None:
         expected_code=90,
     )
 
-    two_obligations = b"""use {omega}/language/core/nat.omg;
+    two_obligations = b"""use {omega}/language/core/math/nat.omg;
 use {omega}/language/core/proof.omg;
 machine first(a: |nat|::Nat, b: |nat|::Nat, c: |nat|::Nat)
     ensures |proof|::Identity::<|nat|::Nat>(

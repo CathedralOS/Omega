@@ -22,7 +22,7 @@ pin dependency sources and review state. See
 ```omega
 use math/vector.omg;
 use {geometry}/math/vector.omg as geom;
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/authority/process_authority.omg as process;
 ```
 
 Local imports resolve from your package root; `{name}/...` imports from a

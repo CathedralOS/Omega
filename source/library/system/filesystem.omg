@@ -1,8 +1,8 @@
 use filesystem_host.omg as paths;
-use {omega}/language/core/access/access.omg;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
-use {omega}/language/core/filesystem_authority.omg as authority;
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 // Portable filesystem values and one routed service slot. Target adapters own
 // raw descriptors, flags, foreign record layouts and operation scratch.

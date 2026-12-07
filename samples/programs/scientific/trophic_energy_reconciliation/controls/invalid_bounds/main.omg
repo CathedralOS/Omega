@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 // Complete source control: source=3 is outside the three-node array.
 data Main { outgoing: [i32; 3]; }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit {

@@ -5,8 +5,8 @@
 // the same four addends in another order and grouping. The body cites neither
 // law that allows that: `plus_comm` and `plus_assoc` satisfy the trait's
 // `add_comm` and `add_assoc`, and that conformance is the license.
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

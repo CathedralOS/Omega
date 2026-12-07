@@ -1,5 +1,5 @@
 use landcover/geometry/geometry.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Configuration [copy] { grid: |geometry|::Grid; a: i32 in |numeric_policy|::Wrapping; b: i32 in |numeric_policy|::Wrapping; c: i32 in |numeric_policy|::Wrapping; d: i32 in |numeric_policy|::Wrapping; }
 public machine configure(config: @mutable Configuration, mode: u8) {
     config.grid.x = (0 as + |numeric_policy|::Wrapping); config.grid.y = (0 as + |numeric_policy|::Wrapping);

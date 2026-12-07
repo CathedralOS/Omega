@@ -1,6 +1,6 @@
 // The ordinary integer query preserves the exact u32 maximum through transport, permitting subtraction of that endpoint.
 // Expected exit: 0
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 
 machine main() crashes? Trap {
     let endpoint: u32 = |integer|::max::<u32>();

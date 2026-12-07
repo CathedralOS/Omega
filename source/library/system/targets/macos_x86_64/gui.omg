@@ -1,12 +1,12 @@
 use calling.omg as abi;
 use families/darwin/gui.omg as gui;
 use targets/macos_x86_64/calling.omg as macos_x86_abi;
-use {omega}/language/core/filesystem_authority.omg as authority;
-use {omega}/language/core/presentation_authority.omg as presentation;
-use {omega}/language/core/process_authority.omg as process;
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/time_authority.omg as time;
-use {omega}/language/core/unsafe.omg as trust;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/authority/time_authority.omg as time;
+use {omega}/language/core/memory/unsafe.omg as trust;
 
 // Objective-C runtime adapter for `macos_x86_64`.
 // On ARM64, `CGRect` (four `f64`s) is an HFA passed in `d0..d3`, matching

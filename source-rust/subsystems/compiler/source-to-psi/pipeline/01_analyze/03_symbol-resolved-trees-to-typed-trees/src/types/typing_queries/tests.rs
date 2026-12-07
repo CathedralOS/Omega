@@ -631,7 +631,7 @@ fn primitive_byte_domain_calls_keep_their_exact_builtin_meaning() {
         if core {
             let text = include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../../../../../source/library/core/byte_observation/byte_observation.omg"
+                "/../../../../../../../source/library/core/collections/byte_observation.omg"
             ));
             let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../../../../../../source/library/core");
@@ -674,7 +674,7 @@ fn primitive_byte_domain_calls_keep_their_exact_builtin_meaning() {
     }
 
     let program = typed(
-        "use {omega}/language/core/byte_observation/byte_observation.omg;\npublic domain [u8]::Path requires |byte_observation|::no_nul(@self[..]);\ndomain [u8]::Ascii requires |byte_observation|::ascii_only(@self[..]);",
+        "use {omega}/language/core/collections/byte_observation.omg;\npublic domain [u8]::Path requires |byte_observation|::no_nul(@self[..]);\ndomain [u8]::Ascii requires |byte_observation|::ascii_only(@self[..]);",
         true,
     );
     let domain = &program.domain_definitions()[0];

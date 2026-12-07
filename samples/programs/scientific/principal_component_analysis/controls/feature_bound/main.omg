@@ -1,5 +1,5 @@
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // Intended invalid: a fifth feature exceeds the four-feature storage contract.
 data Invalid { features: [f64; 4]; }

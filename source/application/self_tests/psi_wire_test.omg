@@ -1,4 +1,4 @@
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 /*
 Mechanism (Notes Last Updated: 2026-11-30)
 
@@ -451,21 +451,21 @@ machine test_group9_enable_unsafe_part1(
     prov: @mutable |arena|::ProviderTable
 ) -> bool terminates? {
     // 1. Positive: all 4 core UnsafeAtom boundary traits admitted (bits 3,4,5,7 -> mask 4+8+16+64 = 92)
-    let b_all4: @[u8] = "use {omega}/language/core/unsafe.omg as unsafe; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|unsafe|::RawMemoryRead>(builder); Build::enable_unsafe::<|unsafe|::RawMemoryWrite>(builder); Build::enable_unsafe::<|unsafe|::BorrowMutabilityUpgrade>(builder); Build::enable_unsafe::<|unsafe|::ForeignCodeExecution>(builder); }";
+    let b_all4: @[u8] = "use {omega}/language/core/memory/unsafe.omg as unsafe; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|unsafe|::RawMemoryRead>(builder); Build::enable_unsafe::<|unsafe|::RawMemoryWrite>(builder); Build::enable_unsafe::<|unsafe|::BorrowMutabilityUpgrade>(builder); Build::enable_unsafe::<|unsafe|::ForeignCodeExecution>(builder); }";
     let ok_all4: bool = |cli|::parse_build_file(b_all4, ts, cfg, prov)
         && cfg.ok && prov.ok && !cfg.unsafe_parent_rejected
         && prov.admitted_unsafe_mask == 92 && cfg.admitted_unsafe_mask == 92;
 
     // 2. Positive: core alias `trust` and default `|<stem>|` alias (`|unsafe|`) for unaliased core import
-    let b_alias: @[u8] = "use {omega}/language/core/unsafe.omg as trust; use {omega}/language/core/unsafe.omg; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder); Build::enable_unsafe::<|unsafe|::BorrowMutabilityUpgrade>(builder); }";
+    let b_alias: @[u8] = "use {omega}/language/core/memory/unsafe.omg as trust; use {omega}/language/core/memory/unsafe.omg; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder); Build::enable_unsafe::<|unsafe|::BorrowMutabilityUpgrade>(builder); }";
     let ok_alias: bool = |cli|::parse_build_file(b_alias, ts, cfg, prov)
         && cfg.ok && prov.ok && prov.admitted_unsafe_mask == 80;
 
     // 2b. Negative twins for unqualified / missing core import / lookalike bypass (B2 / R2-B5):
-    let b_unqual_alias_only: @[u8] = "use {omega}/language/core/unsafe.omg as trust; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<BorrowMutabilityUpgrade>(builder); }";
+    let b_unqual_alias_only: @[u8] = "use {omega}/language/core/memory/unsafe.omg as trust; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<BorrowMutabilityUpgrade>(builder); }";
     let b_unqual_nocore: @[u8] = "machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<BorrowMutabilityUpgrade>(builder); }";
     let b_qual_nocore: @[u8] = "machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|unsafe|::BorrowMutabilityUpgrade>(builder); }";
-    let b_look_unq: @[u8] = "use {omega}/language/core/unsafe.omg; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<BorrowMutabilityUpgrade>(builder); }";
+    let b_look_unq: @[u8] = "use {omega}/language/core/memory/unsafe.omg; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<BorrowMutabilityUpgrade>(builder); }";
     let p_look_bmu: @[u8] = "public boundary trait BorrowMutabilityUpgrade {} machine main() {}";
     let neg_b2: bool = !|cli|::parse_build_file(b_unqual_alias_only, ts, cfg, prov) && cfg.err_code == |arena|::CHK_UNSAFE_NOT_ADMITTED
         && !|cli|::parse_build_file(b_unqual_nocore, ts, cfg, prov) && cfg.err_code == |arena|::CHK_UNSAFE_NOT_ADMITTED
@@ -475,7 +475,7 @@ machine test_group9_enable_unsafe_part1(
         && !|cli|::cli_check_loaded_prog_prov(p_look_bmu, ts, prog, prov, ir, cs);
 
     // 3. Negative twin A: parent `Unsafe` MUST be rejected with CHK_UNSAFE_NOT_ADMITTED + unsafe_parent_rejected
-    let b_par: @[u8] = "use {omega}/language/core/unsafe.omg as unsafe; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|unsafe|::Unsafe>(builder); }";
+    let b_par: @[u8] = "use {omega}/language/core/memory/unsafe.omg as unsafe; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|unsafe|::Unsafe>(builder); }";
     let neg_par: bool = !|cli|::parse_build_file(b_par, ts, cfg, prov)
         && !cfg.ok && !prov.ok && cfg.unsafe_parent_rejected
         && cfg.err_code == |arena|::CHK_UNSAFE_NOT_ADMITTED
@@ -516,8 +516,8 @@ machine test_group9_enable_unsafe_part2(
     prov: @mutable |arena|::ProviderTable
 ) -> bool terminates? {
     // 7. End-to-end `cli_check_loaded_prog_prov` & `cli_build_loaded_prog_emit_mask_prov` with `upgrade_mutability`
-    let prog_up: @[u8] = "use {omega}/language/core/unsafe.omg as unsafe; machine main(r:@u64)->u64 reaches BorrowMutabilityUpgrade{let m:@mutable u64=|unsafe|::upgrade_mutability::<u64>(r);$m=7;$r}";
-    let b_up_ok: @[u8] = "use {omega}/language/core/unsafe.omg as unsafe; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|unsafe|::BorrowMutabilityUpgrade>(builder); }";
+    let prog_up: @[u8] = "use {omega}/language/core/memory/unsafe.omg as unsafe; machine main(r:@u64)->u64 reaches BorrowMutabilityUpgrade{let m:@mutable u64=|unsafe|::upgrade_mutability::<u64>(r);$m=7;$r}";
+    let b_up_ok: @[u8] = "use {omega}/language/core/memory/unsafe.omg as unsafe; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|unsafe|::BorrowMutabilityUpgrade>(builder); }";
     let e2e_pos: bool = |cli|::parse_build_file(b_up_ok, ts, cfg, prov)
         && |index|::scan_file(prog_up, ts, prog)
         && |cli|::cli_check_loaded_prog_prov(prog_up, ts, prog, prov, ir, cs)
@@ -525,14 +525,14 @@ machine test_group9_enable_unsafe_part2(
         && |cli|::cli_build_loaded_prog_emit_mask_prov(prog_up, 0, 0, 0, |cli|::TGT_WINDOWS_X86_64, 0, ts, prog, prov, ir, cs, out) == 1;
 
     // Negative end-to-end: wrong atom (`RawMemoryRead` instead of `BorrowMutabilityUpgrade`) -> CHK_UNSAFE_NOT_ADMITTED
-    let b_up_bad: @[u8] = "use {omega}/language/core/unsafe.omg as unsafe; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|unsafe|::RawMemoryRead>(builder); }";
+    let b_up_bad: @[u8] = "use {omega}/language/core/memory/unsafe.omg as unsafe; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|unsafe|::RawMemoryRead>(builder); }";
     let e2e_neg_atom: bool = |cli|::parse_build_file(b_up_bad, ts, cfg, prov)
         && |index|::scan_file(prog_up, ts, prog)
         && !|cli|::cli_check_loaded_prog_prov(prog_up, ts, prog, prov, ir, cs)
         && cs.err_kind == |arena|::CHK_UNSAFE_NOT_ADMITTED;
 
     // Negative end-to-end: failed parent `Unsafe` ProviderTable passed into pipeline -> CHK_UNSAFE_NOT_ADMITTED
-    let b_par: @[u8] = "use {omega}/language/core/unsafe.omg as unsafe; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|unsafe|::Unsafe>(builder); }";
+    let b_par: @[u8] = "use {omega}/language/core/memory/unsafe.omg as unsafe; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|unsafe|::Unsafe>(builder); }";
     let e2e_neg_par: bool = !|cli|::parse_build_file(b_par, ts, cfg, prov)
         && |index|::scan_file(prog_up, ts, prog)
         && !|cli|::cli_check_loaded_prog_prov(prog_up, ts, prog, prov, ir, cs)

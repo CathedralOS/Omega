@@ -18,7 +18,7 @@ fn fixed_image_supplies_only_its_authenticated_member_on_uefi() {
     let path = temporary.path().join("build.omg");
     std::fs::write(
         &path,
-        r#"use {omega}/language/core/program_image.omg;
+        r#"use {omega}/language/core/process/program_image.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "firmware_provider" };
     Build::select_provider::<|program_image|::ProgramImage, |program_image|::ProgramImageNativeProvider>(builder, uefi_x86_64);
@@ -27,7 +27,7 @@ machine build(builder: @mutable BuildPlan) {
     .unwrap();
     std::fs::write(
         temporary.path().join("main.omg"),
-        r"use {omega}/language/core/program_image.omg;
+        r"use {omega}/language/core/process/program_image.omg;
 public machine image_tail() -> address reaches |program_image|::ProgramImage {
     |program_image|::ProgramImage::retained_suffix_start()
 }",
@@ -141,7 +141,7 @@ fn a_source_provider_can_call_the_selected_external_image_member() {
     std::fs::write(
         &path,
         r#"use main.omg as app;
-use {omega}/language/core/program_image.omg;
+use {omega}/language/core/process/program_image.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "mixed_image" };
     Build::select_provider::<|app|::ImageTail, |app|::FirmwareTail>(builder, uefi_x86_64);
@@ -151,7 +151,7 @@ machine build(builder: @mutable BuildPlan) {
     .unwrap();
     std::fs::write(
         temporary.path().join("main.omg"),
-        r"use {omega}/language/core/program_image.omg;
+        r"use {omega}/language/core/process/program_image.omg;
 public boundary trait ImageTail {
     machine start() -> address reaches |program_image|::ProgramImage;
 }
@@ -217,7 +217,7 @@ fn published_firmware_application() -> CanonicalTerminalArtifact {
     std::fs::write(
         &path,
         r#"use main.omg as app;
-use {omega}/language/core/program_image.omg;
+use {omega}/language/core/process/program_image.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "firmware" };
     Build::select_provider::<|program_image|::ProgramImage, |program_image|::ProgramImageNativeProvider>(builder, uefi_x86_64);
@@ -225,8 +225,8 @@ machine build(builder: @mutable BuildPlan) {
 }"#,
     )
     .unwrap();
-    std::fs::write(temporary.path().join("main.omg"), r"use {omega}/language/core/extent.omg;
-use {omega}/language/core/program_image.omg;
+    std::fs::write(temporary.path().join("main.omg"), r"use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/process/program_image.omg;
 machine entry(image: |extent|::Extent in |extent|::Extent::Granted, storage: |extent|::Extent in |extent|::Extent::Granted) reaches |program_image|::ProgramImage terminates? {
     let suffix: address = |program_image|::ProgramImage::retained_suffix_start();
     transition { _ -> retain(image, storage) }
@@ -351,7 +351,7 @@ machine build(b: @mutable BuildPlan) {
         }"#,
         )
         .unwrap();
-        let source = r"use {omega}/language/core/extent.omg;
+        let source = r"use {omega}/language/core/memory/extent.omg;
 public boundary trait ExternalState { machine step() reaches none; }
 public boundary trait Probe { machine sense() -> address reaches FOOTPRINT; }
 machine entry(image: |extent|::Extent in |extent|::Extent::Granted, storage: |extent|::Extent in |extent|::Extent::Granted)
@@ -398,14 +398,14 @@ fn storage_transport_requires_a_grant_on_each_owned_argument() {
     )
     .unwrap();
     let path = temporary.path().join("build.omg");
-    std::fs::write(&path, r#"use {omega}/language/core/extent.omg;
+    std::fs::write(&path, r#"use {omega}/language/core/memory/extent.omg;
 machine build(b: @mutable BuildPlan) {
     b.product = BuildProduct::Package { name: "transport" };
     Build::select_provider::<|extent|::ProgramStorageEntry, |extent|::ProgramStorageEntryNativeProvider>(b, uefi_x86_64);
 }"#).unwrap();
     std::fs::write(
         temporary.path().join("main.omg"),
-        r"use {omega}/language/core/extent.omg;
+        r"use {omega}/language/core/memory/extent.omg;
 public machine forward(first: |extent|::Extent in |extent|::Extent::Granted, second: |extent|::Extent in |extent|::Extent::Granted)
 reaches |extent|::ProgramStorageEntry invokes |extent|::ProgramStorageEntry crashes? Trap crashes? Abort {
     |extent|::ProgramStorageEntry::enter(first, second);
@@ -497,7 +497,7 @@ reaches |extent|::ProgramStorageEntry invokes |extent|::ProgramStorageEntry cras
 
 #[test]
 fn package_review_accepts_unselected_fixed_image_demand_and_refuses_selected_intrinsic() {
-    let source = r"use {omega}/language/core/program_image.omg;
+    let source = r"use {omega}/language/core/process/program_image.omg;
 public machine image_tail() -> address reaches |program_image|::ProgramImage {
     |program_image|::ProgramImage::retained_suffix_start()
 }";
@@ -555,7 +555,7 @@ public machine image_tail() -> address reaches |program_image|::ProgramImage {
     let selected_build = selected_dir.path().join("build.omg");
     std::fs::write(
         &selected_build,
-        r#"use {omega}/language/core/program_image.omg;
+        r#"use {omega}/language/core/process/program_image.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "firmware_provider" };
     Build::select_provider::<|program_image|::ProgramImage, |program_image|::ProgramImageNativeProvider>(builder, uefi_x86_64);

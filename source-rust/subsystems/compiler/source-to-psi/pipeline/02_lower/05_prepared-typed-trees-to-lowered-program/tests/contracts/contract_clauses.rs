@@ -573,7 +573,7 @@ machine caller(v: u8) -> u8 {{ guarded(v) }}"
 #[test]
 fn generic_let_predicate_with_type_and_const_binders_in_contracts() {
     const FOUNDATION: &str =
-        include_str!("../../../../../../../../../source/library/core/foundation.omg");
+        include_str!("../../../../../../../../../source/library/core/proof/foundation.omg");
     let run = |source: &str| {
         Program::try_of(&[
             ("core/foundation.omg", FOUNDATION),
@@ -581,7 +581,7 @@ fn generic_let_predicate_with_type_and_const_binders_in_contracts() {
         ])
         .unwrap_or_else(|refusal| panic!("{refusal:?}"))
     };
-    let declarations = "use {omega}/language/core/foundation.omg as proof;
+    let declarations = "use {omega}/language/core/proof/foundation.omg as proof;
 let terminal_relation<T, const Limit: u32>(value: T): |proof|::Strict<0> =
     Limit == 7;
 let terminal_relation_alias<T, const Limit: u32>(value: T): |proof|::Strict<0> =
@@ -640,7 +640,7 @@ machine call_bounded() -> u32 {{ bounded(8u32) }}"
     assert!(!rejection.unproved.is_empty(), "{rejection:?}");
 
     // Negative twin 3: unguarded division by const binder is still refused at formation.
-    let bad_formation = "use {omega}/language/core/foundation.omg as proof;
+    let bad_formation = "use {omega}/language/core/proof/foundation.omg as proof;
 let unsafe_div<T, const Limit: u32>(value: T): |proof|::Strict<0> =
     10u32 / Limit > 0u32;
 machine check() -> i32

@@ -1,5 +1,5 @@
-use {omega}/language/core/byte_observation/byte_observation.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/collections/byte_observation.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Explicit buffer construction preserves Room A1 and live length 7.
 // Expected exit: 0. The entry checks the selected success result.
 domain [u8; 16]::Ascii requires |byte_observation|::ascii_only(@self[..]);

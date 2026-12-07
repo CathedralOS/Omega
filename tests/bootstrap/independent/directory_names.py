@@ -69,9 +69,9 @@ def cases():
                            0, b"main", paths=["main.omg", "first/x.omg", "second/x.omg"])
     yield "dependency-directory", data, 42
 
-    ordering = (ROOT / "source/library/core/fence_ordering.omg").read_bytes()
+    ordering = (ROOT / "source/library/core/concurrency/fence_ordering.omg").read_bytes()
     order_reader = (
-        b"use {omega}/language/core/fence_ordering.omg as fence; machine main() -> u8 { "
+        b"use {omega}/language/core/concurrency/fence_ordering.omg as fence; machine main() -> u8 { "
         b"let order: |fence|::FenceOrdering = |fence|::FenceOrdering::ReceivePublish; "
         b"transition order { |fence|::FenceOrdering::ReceivePublish -> pass(), _ -> fail() } "
         b"machine pass() -> u8 { 42 } machine fail() -> u8 { 7 } }"

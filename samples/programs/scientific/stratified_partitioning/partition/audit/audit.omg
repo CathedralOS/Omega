@@ -2,7 +2,7 @@
 // pair. Reporting consumes these audited assignments rather than recomputing.
 use data/dataset/dataset.omg;
 use partition/allocation/allocation.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Audit {
     assignments: [i32 in |numeric_policy|::Saturating; 16];
     counts: [i32 in |numeric_policy|::Saturating; 3];

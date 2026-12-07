@@ -390,7 +390,7 @@ impl ImmutableSourceParseCheckpoint {
         }
         if sources_mention_floats(&source_storage, source_provenance::DependencyScope::Build) {
             imports.seed(
-                core_root.join("float_operations.omg"),
+                core_root.join("float/float_operations.omg"),
                 source_provenance::DependencyScope::Build,
             );
         }
@@ -402,7 +402,7 @@ impl ImmutableSourceParseCheckpoint {
                 ))
         {
             imports.seed(
-                core_root.join("float_operations.omg"),
+                core_root.join("float/float_operations.omg"),
                 source_provenance::DependencyScope::Product,
             );
         }
@@ -423,7 +423,7 @@ impl ImmutableSourceParseCheckpoint {
             if sources_mention_floats(&source_storage, source_provenance::DependencyScope::Product)
             {
                 imports.seed(
-                    core_root.join("float_operations.omg"),
+                    core_root.join("float/float_operations.omg"),
                     source_provenance::DependencyScope::Product,
                 );
                 load_phase!(PackageImportPhase::FrozenView)?;

@@ -3,7 +3,7 @@
 // Invalid control: lhs upper bound widened to 125i64, allowing diff up to 105i64 and failing exact headroom check.
 // Expected rejection: not provably representable
 
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine subtract_local(lhs: i64, rhs: i64) -> i32
     requires lhs >= 80i64 && lhs <= 125i64
     requires rhs >= 20i64 && rhs <= 40i64

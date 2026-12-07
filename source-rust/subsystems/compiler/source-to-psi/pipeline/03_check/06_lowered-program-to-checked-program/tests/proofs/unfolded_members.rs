@@ -14,14 +14,14 @@ mod program;
 
 use program::Program;
 
-const CONVERSION: &str = include_str!("../../../../../../../../../source/library/core/conversion.omg");
-const FOUNDATION: &str = include_str!("../../../../../../../../../source/library/core/foundation.omg");
+const CONVERSION: &str = include_str!("../../../../../../../../../source/library/core/types/conversion.omg");
+const FOUNDATION: &str = include_str!("../../../../../../../../../source/library/core/proof/foundation.omg");
 
 /// An encoder that stores both fields after a tag, a decoder that checks
 /// the tag, and the five agreement laws stated through the two calls.
 const AGREEMENT: &str = r#"
-use {omega}/language/core/conversion.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/types/conversion.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Pair [copy] { first: u8; last: u8; }
 data FirstFrame [copy] { tag: u8; first: u8; last: u8; }

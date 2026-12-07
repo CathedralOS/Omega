@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 
 public boundary trait Reader { machine read() -> i32 reaches none; }

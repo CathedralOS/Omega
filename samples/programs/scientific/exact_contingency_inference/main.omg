@@ -2,10 +2,10 @@ use controls/runtime_oracle/runtime_oracle.omg;
 use domain/inference/inference.omg;
 use domain/tables/tables.omg;
 use io/report/report.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 data Main { input: [u8; 19]; digits: [u64 in |numeric_policy|::Wrapping; 17]; }
 // One bounded record: 17 ASCII digits followed by LF, or exact-length EOF.

@@ -14,14 +14,14 @@ mod program;
 
 use program::Program;
 
-const CONVERSION: &str = include_str!("../../../../../../../../../source/library/core/conversion.omg");
-const FOUNDATION: &str = include_str!("../../../../../../../../../source/library/core/foundation.omg");
+const CONVERSION: &str = include_str!("../../../../../../../../../source/library/core/types/conversion.omg");
+const FOUNDATION: &str = include_str!("../../../../../../../../../source/library/core/proof/foundation.omg");
 const REPRESENTATION: &str =
-    include_str!("../../../../../../../../../source/library/core/representation.omg");
+    include_str!("../../../../../../../../../source/library/core/memory/representation.omg");
 
 const WRITER: &str = r#"
-use {omega}/language/core/conversion.omg;
-use {omega}/language/core/representation.omg;
+use {omega}/language/core/types/conversion.omg;
+use {omega}/language/core/memory/representation.omg;
 
 data Pair [copy] { first: u8; last: u8; }
 data NoResources [copy] { }

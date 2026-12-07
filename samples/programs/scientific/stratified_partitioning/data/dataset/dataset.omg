@@ -1,5 +1,5 @@
 use input/parser/parser.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Record [copy] {
     id: i32 in |numeric_policy|::Saturating;
     group: i32 in |numeric_policy|::Saturating;

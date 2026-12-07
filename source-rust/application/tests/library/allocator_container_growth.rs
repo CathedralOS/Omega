@@ -47,7 +47,7 @@ fn inspect(name: &str, machine: &str, source: &str) -> (bool, String, String) {
 #[test]
 fn within_capacity_uses_held_backing_and_growth_requires_matching_allocator_authority() {
     let source = r#"use {allocation}/container.omg as container;
-use {omega}/language/core/allocator.omg as alloc;
+use {omega}/language/core/memory/allocator.omg as alloc;
 
 data RamBacking {}
 data DeviceBacking {}
@@ -149,7 +149,7 @@ machine main() {}
 
     // Negative 1: lost allocator authority (`reaches none` cannot acquire replacement backing).
     let lost_authority = r#"use {allocation}/container.omg as container;
-use {omega}/language/core/allocator.omg as alloc;
+use {omega}/language/core/memory/allocator.omg as alloc;
 data RamBacking {}
 machine grow_without_authority<'a>(
     c: |container|::AllocatedContainer<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
@@ -251,7 +251,7 @@ fn explicit_instance_bump_growth_accounts_for_cursor_exhaustion_and_retired_back
     let source = r#"use {allocation}/bump/bump.omg as bump;
 use {allocation}/container.omg as container;
 use {allocation}/main.omg as backing;
-use {omega}/language/core/extent.omg as range;
+use {omega}/language/core/memory/extent.omg as range;
 
 machine grow_and_reset_bump(whole: |backing|::VacantStorage) -> |bump|::Bump
 reaches none
@@ -412,7 +412,7 @@ machine main() {}
 #[test]
 fn incompatible_reclamation_is_rejected_on_growth_and_release() {
     let source = r#"use {allocation}/container.omg as container;
-use {omega}/language/core/allocator.omg as alloc;
+use {omega}/language/core/memory/allocator.omg as alloc;
 
 data RamBacking {}
 
@@ -526,7 +526,7 @@ machine main() {}
 
     // Negative 2: applying an `ImplicitReclaim` allocation outcome to an `ExplicitRelease` container.
     let mismatched_outcome = r#"use {allocation}/container.omg as container;
-use {omega}/language/core/allocator.omg as alloc;
+use {omega}/language/core/memory/allocator.omg as alloc;
 data RamBacking {}
 machine bad_growth_outcome<'a>(
     c: |container|::AllocatedContainer<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
@@ -553,7 +553,7 @@ machine main() {}
 
     // Negative 3: closing an `ExplicitRelease` container and deallocating through `ImplicitReclaim`.
     let mismatched_deallocate = r#"use {allocation}/container.omg as container;
-use {omega}/language/core/allocator.omg as alloc;
+use {omega}/language/core/memory/allocator.omg as alloc;
 data RamBacking {}
 machine bad_dealloc<'a>(
     c: |container|::AllocatedContainer<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>

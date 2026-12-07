@@ -1,6 +1,6 @@
 // Exhaustive squared-difference score. Bounded PCM values are 0..9;
 // at most 30 pairs contribute, so sums and comparison products never wrap.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public machine lag_sum(samples: @[i32 in |numeric_policy|::Wrapping; 32], length: i32 in |numeric_policy|::Wrapping, lag: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping
 terminates? crashes? Trap {
     transition { _ -> scan(samples, length, lag, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }

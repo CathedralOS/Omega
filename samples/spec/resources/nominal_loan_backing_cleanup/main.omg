@@ -1,5 +1,5 @@
 // Expected exit: 0
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Room dropped by drop_room { count: u32 in |numeric_policy|::Wrapping; }
 machine drop_room(room: Room) {
  mutable updated_room: Room = room;

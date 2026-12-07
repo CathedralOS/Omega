@@ -1065,7 +1065,7 @@ fn is_interrupt_control_service_identity(name: &str, canonical: &str) -> bool {
     name == canonical
         || name == r"nominal\(toolchain-owner\,path\(InterruptControl\)\)"
         || name == "toolchain::InterruptControl"
-        || name == "{omega}/language/core/assembly.omg::InterruptControl"
+        || name == "{omega}/language/core/hardware/assembly.omg::InterruptControl"
         || name.ends_with("/core/assembly.omg::InterruptControl")
         || name == "omega::assembly::InterruptControl"
         || name == "core::assembly::InterruptControl"

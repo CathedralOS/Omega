@@ -1,6 +1,6 @@
 use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "darwin_stat_abi_target_body_invalid" };
     let system_registration: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "system" }));

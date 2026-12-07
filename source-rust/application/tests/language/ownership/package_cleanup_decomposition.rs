@@ -76,7 +76,7 @@ machine main() crashes? Trap {
 #[test]
 fn owned_cleanup_lifecycle_direct_calls_into_parts_nested_construction_and_ignored_components() {
     let source = r#"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Counter { value: u64 in |numeric_policy|::Wrapping; }
 
 data Inner<'v> dropped by drop_inner {
@@ -190,7 +190,7 @@ machine main() crashes? Trap {
 #[test]
 fn address_stable_subject_and_backing_stay_in_place_through_cleanup_in_native_and_psi() {
     let source = r#"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Flag dropped by clear_flag {
     held: AtomicU32;
 }
@@ -348,9 +348,9 @@ machine main() {
     );
 
     let vanishing_capacity_claim = r#"
-use {omega}/language/core/content.omg;
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/nat.omg;
+use {omega}/language/core/memory/content.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
 data Region [linear] dropped by drop_region { base: address; length: u64; }
 machine drop_region(region: Region) {
     let Region { base as _, length as _ } = move region;

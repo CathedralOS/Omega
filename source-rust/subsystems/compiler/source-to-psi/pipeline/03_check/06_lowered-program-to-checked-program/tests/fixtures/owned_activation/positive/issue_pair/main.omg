@@ -1,5 +1,5 @@
-use {omega}/language/core/reply.omg;
-use {omega}/language/core/activation.omg;
+use {omega}/language/core/concurrency/reply.omg;
+use {omega}/language/core/concurrency/activation.omg;
 
 machine main<'p>(slot: @'p mutable |reply|::ReplySlot) -> |reply|::ReplyPair<'p, u8>
 reaches none {

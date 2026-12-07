@@ -1,10 +1,10 @@
 use domain/input/input.omg;
 use domain/model/model.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // The measured extent is supplied by a checked contract, independently of the
 // array's capacity. This reusable view accessor also accepts empty slices.

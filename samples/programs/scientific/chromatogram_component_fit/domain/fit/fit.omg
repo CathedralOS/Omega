@@ -1,5 +1,5 @@
 use domain/model/model.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Private normal equations. Exact KKT signs select the admissible active set;
 // its error is scored against actual reconstructed samples.

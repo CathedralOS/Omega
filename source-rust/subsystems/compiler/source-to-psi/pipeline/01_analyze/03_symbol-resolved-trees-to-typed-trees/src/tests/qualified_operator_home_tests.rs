@@ -48,7 +48,7 @@ fn compound_assignment_retains_the_written_integer_operator() {
         AuthoredDeclarationSelectionIntrinsic as Intrinsic,
         AuthoredDeclarationSelectionTarget as Target,
     };
-    let source = "use {omega}/language/core/numeric_policy/numeric_policy.omg;\n\
+    let source = "use {omega}/language/core/numeric/numeric_policy.omg;\n\
                   machine increment() { mutable value: i32 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping; value += 1; }\n\
                   machine plain() { mutable value: i32 = 0; value += 1; }";
     let program = typed(&[("app.omg", source)]);
@@ -137,7 +137,7 @@ pub(crate) fn packages_with_equality_diagnostic(
             "equality.omg",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../../../../../source/library/core/equality.omg"
+                "/../../../../../../../source/library/core/proof/equality.omg"
             )),
         ),
         (
@@ -145,7 +145,7 @@ pub(crate) fn packages_with_equality_diagnostic(
             "foundation.omg",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../../../../../source/library/core/foundation.omg"
+                "/../../../../../../../source/library/core/proof/foundation.omg"
             )),
         ),
     ];
@@ -182,7 +182,7 @@ pub(crate) fn packages_diagnostic(
     let mut seeded = units.to_vec();
     if seeded
         .iter()
-        .any(|(_, _, text)| text.contains("use {omega}/language/core/numeric_policy/"))
+        .any(|(_, _, text)| text.contains("use {omega}/language/core/numeric/numeric_policy.omg"))
     {
         for (path, text) in numeric_policy_core_sources() {
             if !seeded
@@ -354,7 +354,7 @@ fn bundled_core_fixtures_resolve_their_authored_imports() {
         "unimported.omg",
         "machine unimported(value: f32) { classify_f32(value); }",
     ));
-    units.push((31, "imported.omg", "use {omega}/language/core/float_accuracy/float_accuracy.omg; machine imported(value: f32) { |float_accuracy|::classify_f32(value); }"));
+    units.push((31, "imported.omg", "use {omega}/language/core/float/float_accuracy.omg; machine imported(value: f32) { |float_accuracy|::classify_f32(value); }"));
     let program = packages(&units, &[])
         .expect("bundled Core imports resolve against the admitted Core package");
     let supply = program
@@ -417,8 +417,8 @@ fn core_policy_casts_of_imported_call_results_retain_the_subtraction_signature()
         31,
         "difference.omg",
         r#"
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Time [copy] { seconds: i64; }
 machine difference(time: @Time, earlier: Time) -> u64 in |numeric_policy|::Wrapping {
     let seconds: u64 in |numeric_policy|::Wrapping =
@@ -488,7 +488,7 @@ fn core_policy_comparisons_read_selected_collection_lengths() {
         31,
         "lengths.omg",
         r#"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine equal_length(items: @[u8], count: u64 in |numeric_policy|::Trapping) -> bool {
     count == items.length
 }
@@ -563,7 +563,7 @@ fn local_initializers_retain_one_read_per_written_expression() {
     let program = typed(&[(
         "members.omg",
         r#"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Row [copy] { length: u16 in |numeric_policy|::Wrapping; }
 machine position() -> u64 { 0 }
 machine field(row: @Row) -> u16 in |numeric_policy|::Wrapping { let value: u16 in |numeric_policy|::Wrapping = row.length; value }
@@ -628,7 +628,7 @@ fn collection_length_type_queries_use_the_retained_selection() {
     let mut program = typed(&[(
         "members.omg",
         r#"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Row [copy] { length: u16 in |numeric_policy|::Wrapping; }
 machine selected(items: @[u8]) -> u64 { items.length }
 machine field(row: @Row) -> u16 in |numeric_policy|::Wrapping { row.length }
@@ -1511,7 +1511,7 @@ fn the_typed_generic_bound_decides_if_a_local_name_conflicts() {
     .unwrap();
     for bound in ["|proof|::Type<0>", "Sort"] {
         let positive = format!(
-            "use {{omega}}/language/core/foundation.omg as proof; data Sort = |proof|::Type<0>; machine pick<const current: {bound}>(sample: u32) -> u32 {{ let current: u32 = sample; current }}"
+            "use {{omega}}/language/core/proof/foundation.omg as proof; data Sort = |proof|::Type<0>; machine pick<const current: {bound}>(sample: u32) -> u32 {{ let current: u32 = sample; current }}"
         );
         packages(
             &[
@@ -1520,7 +1520,7 @@ fn the_typed_generic_bound_decides_if_a_local_name_conflicts() {
                     "foundation.omg",
                     include_str!(concat!(
                         env!("CARGO_MANIFEST_DIR"),
-                        "/../../../../../../../source/library/core/foundation.omg"
+                        "/../../../../../../../source/library/core/proof/foundation.omg"
                     )),
                 ),
                 (31, "main.omg", &positive),

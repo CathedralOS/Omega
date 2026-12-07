@@ -1,8 +1,8 @@
-use {omega}/language/core/external_binding.omg as native;
-use {omega}/language/core/process_exit.omg as process;
-use {omega}/language/core/unsafe.omg as trust;
-use {omega}/language/core/extent.omg as extent;
-use {omega}/language/core/wait_wake.omg as core_wait;
+use {omega}/language/core/process/external_binding.omg as native;
+use {omega}/language/core/process/process_exit.omg as process;
+use {omega}/language/core/memory/unsafe.omg as trust;
+use {omega}/language/core/memory/extent.omg as extent;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use arguments.omg;
 use families/windows/arguments_native.omg as windows_argv;
 use clock.omg;

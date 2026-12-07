@@ -288,7 +288,7 @@ fn macos_host_consumes_saved_psi_with_foreign_imports_and_agrees_natively() {
 
     fs::write(
         producer.join("main.omg"),
-        r#"use {omega}/language/core/process_authority.omg;
+        r#"use {omega}/language/core/authority/process_authority.omg;
 
 public data Transform [copy] { a: f64; b: f64; c: f64; d: f64; tx: f64; ty: f64; }
 
@@ -335,7 +335,7 @@ machine main() reaches AffineTransforms + |process_authority|::StandardOutput cr
         producer.join("build.omg"),
         format!(
             r#"use main.omg as app;
-use {{omega}}/language/core/external_binding.omg as native;
+use {{omega}}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "macos_saved_psi_foreign" }};

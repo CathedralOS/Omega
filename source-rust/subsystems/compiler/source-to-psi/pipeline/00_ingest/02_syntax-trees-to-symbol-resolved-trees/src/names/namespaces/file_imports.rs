@@ -75,6 +75,12 @@ impl NamespaceDeclarations {
         if let Some(sources) = symbols.source_map() {
             let mut registrations = Vec::new();
             for file in sources.selected_files() {
+                if file.origin == source_admission::SourceOrigin::Toolchain
+                    && file.package_identity.is_none()
+                    && !source_admission::source_identity::is_build_prelude_path(&file.path)
+                {
+                    continue;
+                }
                 let path = file.directory_namespace().map_err(|reason| {
                     vec![
                         Diagnostic::error(reason)

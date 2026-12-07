@@ -4,8 +4,8 @@ use families/posix/byte_view_calling.omg as byte_views;
 use targets/alpha_bootstrap/console.omg as alpha;
 use targets/windows_x86_64/console.omg as windows;
 use families/windows/console_host.omg as windows_console_host;
-use {omega}/language/core/numeric_conversion.omg as numeric;
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
+use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/sandbox/streams.omg as sandbox;
 
 // Portable console I/O trait and shared line/byte helpers.

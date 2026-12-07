@@ -1,6 +1,6 @@
 // A parameter membership is not a membership of the returned value.
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Token [copy] { value: u64; }
 domain Token::Ready access |layout|::IssuedBy<|reflect|::callable(Transfer::transfer)>;
 

@@ -688,7 +688,7 @@ requires file > 0, file < 64 terminates? {
             let rel_s: u64 = match prog.mods.imp_rel_len[imp] > 0 { true -> prog.mods.imp_rel_start[imp], _ -> prog.imports[imp].path_start };
             let rel_l: u64 = match prog.mods.imp_rel_len[imp] > 0 { true -> prog.mods.imp_rel_len[imp], _ -> prog.imports[imp].path_len };
             let want_root: [u8; 5] = "omega";
-            let want_rel: [u8; 47] = "language/core/numeric_policy/numeric_policy.omg";
+            let want_rel: [u8; 47] = "language/core/numeric/numeric_policy.omg";
             span_eq_lit_ir(src, rs, rl, @want_root[..]) && span_eq_lit_ir(src, rel_s, rel_l, @want_rel[..])
         }
     }

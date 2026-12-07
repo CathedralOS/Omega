@@ -2,7 +2,7 @@
 // The positive twin of fail/proofs/unused_partial_mathematical_predicate:
 // `value +% 1u32` wraps at `u32::MAX`, so the unused predicate is total under
 // its own formal and the program compiles.
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 let is_zero(value: u32): |proof|::Strict<0> = value == 0u32;
 

@@ -1,7 +1,7 @@
 // A completed query guarantees a nonnegative result; routed domain introduction preserves that fact.
 // Expected exit: 0.
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 const FLOOR: i64 = -1;
 domain i64::Nonnegative requires self >= 0 access |layout|::IssuedBy<|reflect|::callable(issue)>;
 boundary trait Query { machine read(input: i64) -> i64 reaches none ensures result >= FLOOR; }

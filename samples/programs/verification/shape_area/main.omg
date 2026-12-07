@@ -1,5 +1,5 @@
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // Area of a shape via a SUM TYPE (enum) with payloads -- the classic case for
 // tagged unions. `Shape` has two payload-carrying variants, `Circle(radius)` and

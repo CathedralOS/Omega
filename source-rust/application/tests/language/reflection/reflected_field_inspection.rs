@@ -88,8 +88,8 @@ fn enumerating_fields_requires_a_type_operand() {
 #[test]
 fn schema_accepts_a_policy_qualified_primitive_application() {
     let source = r"
-use {omega}/language/core/reflect/reflect.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/types/reflect.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine describe() -> |reflect|::TypeSchema {
     |reflect|::schema::<u13 in |numeric_policy|::Wrapping>()
 }";
@@ -147,7 +147,7 @@ fn generic_reflection_queries_require_visible_subjects_and_selected_members() {
         ),
     ] {
         let main = format!(
-            "use {{omega}}/language/core/vec.omg;\nuse {{omega}}/language/core/extent.omg;\n{}",
+            "use {{omega}}/language/core/collections/vec.omg;\nuse {{omega}}/language/core/memory/extent.omg;\n{}",
             fixture.replace(original, replacement),
         );
         let project = project::stage(

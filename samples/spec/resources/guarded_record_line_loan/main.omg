@@ -1,7 +1,7 @@
 // A selected Complete or End edge retains the mutable Application record and shared 64-byte line loans, so storing count in application.ledger.count and reading line[0] observes 37 + 5 = 42.
 // Place: root.
 // Expected exit: 0.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Sequence { bases: [u64 in |numeric_policy|::Wrapping; 12]; length: u64 in |numeric_policy|::Wrapping; }
 data Variant { first: Sequence; second: Sequence; position: u64 in |numeric_policy|::Wrapping; }
 data Ledger { variants: [Variant; 32]; count: u64 in |numeric_policy|::Wrapping; }

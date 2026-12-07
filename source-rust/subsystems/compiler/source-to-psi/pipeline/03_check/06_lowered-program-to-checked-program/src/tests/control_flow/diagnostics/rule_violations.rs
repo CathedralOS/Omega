@@ -256,7 +256,7 @@ fn invalid_contract_arithmetic_is_not_an_implementation_gap() {
             "policy operator on a wholly anonymous tree",
         ),
         (
-            "use {omega}/language/core/numeric_policy/numeric_policy.omg; \
+            "use {omega}/language/core/numeric/numeric_policy.omg; \
              machine sum(left: u32 in |numeric_policy|::Wrapping, right: u32) \
              requires left +% right == right { }",
             "not an unqualified integer",
@@ -278,7 +278,7 @@ fn invalid_contract_arithmetic_is_not_an_implementation_gap() {
             "policy operator on a wholly anonymous tree",
         ),
         (
-            "use {omega}/language/core/numeric_policy/numeric_policy.omg; \
+            "use {omega}/language/core/numeric/numeric_policy.omg; \
              machine sum(left: u32 in |numeric_policy|::Wrapping, right: u32) -> u32 { left +% right }",
             "not an unqualified integer",
         ),

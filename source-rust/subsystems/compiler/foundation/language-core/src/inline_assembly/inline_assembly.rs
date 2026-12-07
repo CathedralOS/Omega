@@ -998,8 +998,8 @@ naming the alias or writing the import itself.
 */
 pub const PACKED_INTEGER_CONTRACTS_ALIAS: &str = "asm#packed_integer";
 pub const PACKED_INTEGER_CONTRACTS_ROOT: &str = "omega";
-pub const PACKED_INTEGER_CONTRACTS_COMPONENTS: [&str; 3] =
-    ["language", "core", "assembly_packed_integer"];
+pub const PACKED_INTEGER_CONTRACTS_COMPONENTS: [&str; 4] =
+    ["language", "core", "hardware", "assembly_packed_integer"];
 
 pub fn asm_intrinsic_mnemonic(intrinsic_name: &str) -> Option<&'static str> {
     if let Some(register) = AsmControlRegister::from_read_intrinsic_name(intrinsic_name) {

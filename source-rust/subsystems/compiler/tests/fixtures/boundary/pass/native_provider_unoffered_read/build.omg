@@ -1,5 +1,5 @@
 use main.omg as app;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "native_provider_unoffered_read" };
     Build::bind_native::<|app|::Probe::read>(builder, linux_x86_64,

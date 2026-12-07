@@ -2,7 +2,7 @@
 // Place: local. The wrapping difference is copied into a local before discharging subtraction bounds.
 // Expected exit: 0
 
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine compute_local(lhs: u64, rhs: u64) -> i32
 requires lhs >= 80u64 && lhs <= 120u64 && rhs >= 20u64 && rhs <= 40u64
 {

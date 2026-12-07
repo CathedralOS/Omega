@@ -1,5 +1,5 @@
 use domain/sequence/sequence.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 public data Variant [copy] {
     contig: u64 in |numeric_policy|::Wrapping;

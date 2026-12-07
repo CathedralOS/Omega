@@ -1,6 +1,6 @@
 use generation/maze_builder.omg;
 use rooms/rooms.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 data DungeonGenerator {
     maze: |maze_builder|::MazeBuilder;

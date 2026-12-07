@@ -2,8 +2,8 @@ use calling.omg as abi;
 use filesystem_host.omg as paths;
 use families/posix/byte_view_calling.omg as byte_views;
 use families/posix/filesystem_host.omg as raw_fs;
-use {omega}/language/core/filesystem_authority.omg as authority;
-use {omega}/language/core/math.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/math/math.omg;
 
 // Linux POSIX filesystem service over direct system calls. The kernel
 // already returns the negated `errno` on failure, which is the trait's own

@@ -2,7 +2,7 @@
 // Place: local. The 64-bit operands are copied into locals before wrapping multiplication and interval discharge.
 // Expected exit: 0
 
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine verify_prod(value: i64) -> i64 requires value >= 50i64 && value <= 200i64 {
     let headroom: i64 = 200i64 - value;
     let margin: i64 = value - 50i64;

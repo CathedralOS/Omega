@@ -1,6 +1,6 @@
 // The exact selected executable application supplies a nonzero native entry and finite attributed code regions at runtime.
 // Expected exit: 0
-use {omega}/language/core/code_layout.omg;
+use {omega}/language/core/hardware/code_layout.omg;
 machine selected<T, const Salt: u64>(value: T) -> T { value }
 machine inspect(layout: @|code_layout|::CodeLayout) -> bool
 {

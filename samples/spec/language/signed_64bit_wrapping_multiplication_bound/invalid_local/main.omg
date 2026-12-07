@@ -2,7 +2,7 @@
 // Place: local (invalid twin). The lhs upper bound is widened to 21i64 so prod reaches 210i64 > 200i64, failing contract for verify_prod.
 // Expected diagnostic: cannot prove requires contract for call
 
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine verify_prod(value: i64) -> i64 requires value >= 50i64 && value <= 200i64 {
     let headroom: i64 = 200i64 - value;
     let margin: i64 = value - 50i64;

@@ -1,5 +1,5 @@
 use domain/model/model.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Serial schedule generation enumerates all 4^n priority words, discarding
 // repetitions and orders that place a successor before its predecessors.

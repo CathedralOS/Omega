@@ -14,7 +14,7 @@ use crate::tests::build_purpose::judge_build;
 use crate::tests::*;
 
 const DATA: &str = r#"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Kind { case First; case Second; }
 data Table { reports: u8 in |numeric_policy|::Saturating; selected: [u8 in |numeric_policy|::Saturating; 4]; }
 machine keep(table: Table) { }
@@ -323,7 +323,7 @@ fn indexed_recoverable_replacement_window_restores_exact_slot_and_refuses_wrong_
     let program = |restore_slot: &str| {
         format!(
             r#"
-use {{omega}}/language/core/drop.omg;
+use {{omega}}/language/core/types/drop.omg;
 data Token [linear] dropped by drop_token {{ value: u64; }}
 machine drop_token(token: Token) {{ let Token {{ value as _ }} = move token; }}
 data Holder {{ tokens: [Token; 2]; sibling: u64; }}

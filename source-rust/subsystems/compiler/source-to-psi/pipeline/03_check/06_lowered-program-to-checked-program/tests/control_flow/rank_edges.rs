@@ -497,7 +497,7 @@ fn range_predicate(
 fn a_wrapping_countdown_requires_a_guard_against_underflow() {
     let countdown = |test: &str| {
         format!(
-            "use {{omega}}/language/core/numeric_policy/numeric_policy.omg;
+            "use {{omega}}/language/core/numeric/numeric_policy.omg;
     machine count(n: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping terminates by n {{
         transition (n as - |numeric_policy|::Wrapping) {test} 0u64 {{
             true -> count(n - 1u64),

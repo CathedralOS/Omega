@@ -1,5 +1,5 @@
 use main.omg as app;
-use {omega}/language/core/external_binding.omg as binding;
+use {omega}/language/core/process/external_binding.omg as binding;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "root_grants" };

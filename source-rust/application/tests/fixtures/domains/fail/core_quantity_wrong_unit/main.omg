@@ -1,4 +1,4 @@
-use {omega}/language/core/units.omg;
+use {omega}/language/core/math/units.omg;
 
 machine main() crashes? Trap {
     let start: i64 in |units|::Quantity<|units|::Units::KILOMETER> = |units|::kilometers_i64(2);

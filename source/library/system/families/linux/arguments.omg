@@ -6,7 +6,7 @@
 // `ProcessArguments::count` returns `args.count`, and `ProcessArguments::argument`
 // requires `index < args.count` and returns a shared NUL-free byte slice tied
 // to the borrow of `args`.
-use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
 
 public boundary data ArgumentTable;
 

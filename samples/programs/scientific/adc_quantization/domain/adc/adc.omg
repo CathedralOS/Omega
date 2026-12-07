@@ -2,7 +2,7 @@
 // Bounded inputs keep every i64 Wrapping intermediate below 10^12: the policy
 // makes arithmetic defined, while the application envelope prevents wrapping.
 use domain/settings/settings.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Conversion {
     code: i64 in |numeric_policy|::Wrapping;
     reconstruction_numerator: i64 in |numeric_policy|::Wrapping;

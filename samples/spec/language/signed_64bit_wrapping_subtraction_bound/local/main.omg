@@ -1,7 +1,7 @@
 // Fact: 64-bit signed wrapping subtraction lhs -% rhs with bounded interval 40i64 <= diff <= 100i64 establishes 40i64 <= diff <= 100i64 across all nine places so exact subtractions 100i64 - diff and diff - 40i64 are safe.
 // Expected exit: 0
 
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine compute_wrap(lhs: i64 in |numeric_policy|::Wrapping, rhs: i64 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping
     requires (lhs as - |numeric_policy|::Wrapping) >= 80 && (lhs as - |numeric_policy|::Wrapping) <= 120 && (rhs as - |numeric_policy|::Wrapping) >= 20 && (rhs as - |numeric_policy|::Wrapping) <= 40
     ensures (result as - |numeric_policy|::Wrapping) >= 40 && (result as - |numeric_policy|::Wrapping) <= 100

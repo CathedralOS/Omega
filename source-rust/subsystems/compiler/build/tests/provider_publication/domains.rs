@@ -29,9 +29,9 @@ fn review_domains(
 #[test]
 fn public_domain_review_expands_aliases_to_applied_domains_with_independent_issuers() {
     let domains = review_domains(r#"
-        use {omega}/language/core/access/access.omg as access;
-        use {omega}/language/core/layout.omg as layout;
-        use {omega}/language/core/reflect/reflect.omg as reflect;
+        use {omega}/language/core/memory/access.omg as access;
+        use {omega}/language/core/memory/layout.omg as layout;
+        use {omega}/language/core/types/reflect.omg as reflect;
         public data Ticket [copy] { number: u64; }
         public domain<T> T::Marked;
         public domain u8::MarkedByte = u8::Marked;
@@ -126,8 +126,8 @@ fn public_domain_review_expands_aliases_to_applied_domains_with_independent_issu
 #[test]
 fn public_domain_review_and_source_agree_on_nested_alias_carrier_qualifications() {
     const DEFINITIONS: &str = r#"
-        use {omega}/language/core/layout.omg as layout;
-        use {omega}/language/core/reflect/reflect.omg as reflect;
+        use {omega}/language/core/memory/layout.omg as layout;
+        use {omega}/language/core/types/reflect.omg as reflect;
         public data Ticket [copy] { number: u64; }
         public domain Ticket::Issued access |layout|::IssuedBy<|reflect|::callable(issue)>;
         public data IssuedTicket = Ticket in Ticket::Issued;
@@ -160,8 +160,8 @@ fn public_domain_review_and_source_agree_on_nested_alias_carrier_qualifications(
 fn public_domain_review_retains_boundary_issuance_through_a_progress_profile_alias() {
     let domains = review_domains(
         r#"
-        use {omega}/language/core/layout.omg as layout;
-        use {omega}/language/core/reflect/reflect.omg as reflect;
+        use {omega}/language/core/memory/layout.omg as layout;
+        use {omega}/language/core/types/reflect.omg as reflect;
         public data Token [copy] { identity: u64; }
         public domain Token::Fair satisfies ProgressProfile access |layout|::IssuedBy<|reflect|::callable(Grants::grant)>;
         public domain Token::Available = Token::Fair;
@@ -545,9 +545,9 @@ machine build(builder: @mutable BuildPlan) {
             project.path().join("main.omg"),
             format!(
                 r#"
-                use {{omega}}/language/core/access/access.omg;
-                use {{omega}}/language/core/layout.omg;
-                use {{omega}}/language/core/reflect/reflect.omg;
+                use {{omega}}/language/core/memory/access.omg;
+                use {{omega}}/language/core/memory/layout.omg;
+                use {{omega}}/language/core/types/reflect.omg;
 
                 public data Value {{ number: u64; hidden: u64; }}
                 public domain Value::Placed access ValueAccess;

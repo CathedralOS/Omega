@@ -1,6 +1,6 @@
 // Expected exit: 0
 // Few values are live at once, so allocation needs no spill.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine mix(seed: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
     let kept: u64 in |numeric_policy|::Wrapping = seed + 0;
     let more: u64 in |numeric_policy|::Wrapping = kept + 5;

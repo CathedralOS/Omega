@@ -1,7 +1,7 @@
 // A ranked terminal cycle of nested machines whose every edge acknowledges `suspend` adds each parked step's answer and forwards the total to its ordinary caller.
 // Control: the completing arm is itself a suspending boundary call inside a guarded arm block.
 // Expected exit: 0
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public boundary trait Scheduler {
     machine advance(value: u64) -> u64 reaches none suspends?;
 }

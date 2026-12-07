@@ -1,6 +1,6 @@
 use time_host.omg as time_host;
 use families/darwin/time_host_native.omg as raw_time;
-use {omega}/language/core/numeric_conversion.omg as numeric;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 public DarwinTimeHost satisfies |time_host|::TimeHost {
     machine monotonic_ticks() -> u64

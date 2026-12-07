@@ -215,8 +215,8 @@ fn reachable_value_body_falloff_is_a_language_violation() {
 #[test]
 fn canonical_process_exit_publishes_never_without_a_receiving_value() {
     let typed = crate::tests::build_purpose::frontier_with_core(
-        "use {omega}/language/core/never.omg;
-use {omega}/language/core/process_exit.omg;
+        "use {omega}/language/core/types/never.omg;
+use {omega}/language/core/process/process_exit.omg;
 \
 \
          public machine finish(status: i32) -> |never|::Never \
@@ -234,7 +234,7 @@ use {omega}/language/core/process_exit.omg;
                 "Never",
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../../../../../../source/library/core/never.omg"
+                    "/../../../../../../../source/library/core/types/never.omg"
                 )),
             ),
             (
@@ -242,7 +242,7 @@ use {omega}/language/core/process_exit.omg;
                 "ProcessExit",
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../../../../../../source/library/core/process_exit.omg"
+                    "/../../../../../../../source/library/core/process/process_exit.omg"
                 )),
             ),
         ],
@@ -1248,8 +1248,8 @@ fn uefi_os_handoff_termination_publishes_never_and_checks_without_unreachable_lo
         };
     }
     let main_source = r#"
-use {omega}/language/core/never.omg;
-use {omega}/language/core/uefi_handoff_termination.omg as handoff_termination;
+use {omega}/language/core/types/never.omg;
+use {omega}/language/core/process/uefi_handoff_termination.omg as handoff_termination;
 machine main(terminal: @mutable |handoff|::UefiOsHandoffTerminal, ready: bool) -> u32
     reaches |handoff_termination|::UefiOsHandoffTermination
     invokes |handoff_termination|::UefiOsHandoffTermination
@@ -1486,9 +1486,9 @@ fn static_interrupt_work_requires_never_and_rejects_returning_implementations() 
         core!("static_interrupt.omg"),
     ];
     let valid = r#"
-use {omega}/language/core/assembly.omg;
-use {omega}/language/core/never.omg;
-use {omega}/language/core/static_interrupt.omg;
+use {omega}/language/core/hardware/assembly.omg;
+use {omega}/language/core/types/never.omg;
+use {omega}/language/core/hardware/static_interrupt.omg;
 data Ctx { word: u64; }
 MyWork satisfies |static_interrupt|::StaticInterruptWork<Ctx> {
     machine run(context: @Ctx) -> |never|::Never

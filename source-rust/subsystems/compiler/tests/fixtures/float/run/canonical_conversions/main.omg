@@ -1,5 +1,5 @@
 // Expected exit: 0
-use {omega}/language/core/float_operations.omg;
+use {omega}/language/core/float/float_operations.omg;
 
 machine signed(value: i32) -> f64 { |float_operations|::F64::from_i32(value) }
 machine unsigned(value: u32) -> f64 { |float_operations|::F64::from_u32(value) }

@@ -5,7 +5,7 @@
 // required end height. The objective minimizes total vertical travel.
 // Saturating arithmetic is explicit; admitted inputs bound all totals below
 // 256, so no reachable operation saturates. No external numerical package.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Plan {
     start: i32 in |numeric_policy|::Saturating;
     end: i32 in |numeric_policy|::Saturating;

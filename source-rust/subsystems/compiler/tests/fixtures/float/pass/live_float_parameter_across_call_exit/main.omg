@@ -1,5 +1,5 @@
 
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Checksum { count: i32 in |numeric_policy|::Saturating; }
 
 machine touch(sink: @mutable Checksum) { sink.count = sink.count + 1; }

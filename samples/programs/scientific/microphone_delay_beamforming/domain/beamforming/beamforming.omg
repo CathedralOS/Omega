@@ -2,7 +2,7 @@
 // vectors yield exact signed sample delays. Alignment reads sample t + r dot u
 // at t=2..5. Finite observations are never padded or extrapolated.
 use domain/records/records.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 public machine analyze(records: @mutable |records|::Beamforming) -> u64 ensures result <= 4 terminates? {
     records.active = 0 as + |numeric_policy|::Wrapping;

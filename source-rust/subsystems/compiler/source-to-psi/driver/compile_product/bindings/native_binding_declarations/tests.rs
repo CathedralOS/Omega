@@ -61,7 +61,7 @@ fn typed_requirement_at(
     if dependency {
         sources.retain_product_dependency_scope([(package(7), "dep", package(8))]);
     }
-    let external = include_str!("../../../../../../../../source/library/core/external_binding.omg");
+    let external = include_str!("../../../../../../../../source/library/core/process/external_binding.omg");
     let inputs = [
         (
             "root/build.omg",
@@ -91,7 +91,7 @@ fn typed_requirement_at(
             DependencyScope::Build,
         ),
         (
-            "source/library/core/external_binding.omg",
+            "source/library/core/process/external_binding.omg",
             external,
             "source/library/core",
             None,

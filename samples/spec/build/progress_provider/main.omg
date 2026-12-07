@@ -1,9 +1,9 @@
 // Scheduler::grant issues WeakFair scheduler handles. The source check also
 // verifies that run_main declares the reach required by Scheduler::notify.
 
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data SchedulerHandle [copy] { identity: u64; }
 
 public domain SchedulerHandle::WeakFair

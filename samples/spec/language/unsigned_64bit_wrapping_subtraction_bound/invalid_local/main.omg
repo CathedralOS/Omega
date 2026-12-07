@@ -2,7 +2,7 @@
 // Invalid: lhs upper bound 121 allows diff 101, causing 100u64 - d to underflow. Place: local.
 // Expected diagnostic: may overflow `u64`
 
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine compute_local(lhs: u64, rhs: u64) -> i32
 requires lhs >= 80u64 && lhs <= 121u64 && rhs >= 20u64 && rhs <= 40u64
 {

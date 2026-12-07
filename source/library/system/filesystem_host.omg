@@ -1,4 +1,4 @@
-use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
 
 // Shared filesystem path domain for portable and raw OS-family services.
 // POSIX preserves these NUL-free bytes; Windows encodes them as UTF-16.

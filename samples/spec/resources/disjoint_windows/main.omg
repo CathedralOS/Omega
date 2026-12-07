@@ -5,7 +5,7 @@
 //     @mutable items[2..4]` coexist; writes through both windows.
 //   * `hits` records the reached arm.
 
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Main {
     entries: [i32; 4];
     hits: i32 in |numeric_policy|::Wrapping;

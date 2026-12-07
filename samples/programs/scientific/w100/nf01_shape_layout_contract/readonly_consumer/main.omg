@@ -1,5 +1,5 @@
 use {matrix_layout}/main.omg as matrix_layout;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 // Expected exit: 41
 data Main { }
 machine equals(backing: @[i32], layout: @|matrix_layout|::Layout2, row: u64, column: u64, expected: i32) -> bool {

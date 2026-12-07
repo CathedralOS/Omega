@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 // Complete intended-invalid control: index 2 is outside a two-element array.
 data InvalidControl { }
 machine main(control: @mutable InvalidControl) reaches |process_exit|::ProcessExit {

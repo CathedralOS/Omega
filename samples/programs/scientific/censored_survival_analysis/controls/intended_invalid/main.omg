@@ -1,6 +1,6 @@
 // Each access independently violates the bounds of the 32-entry survival table.
 use domain/table/table.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 machine main() {}
 

@@ -8,8 +8,8 @@ use provider_admission::{
 use semantic_vocabulary::{TerminalAuthorityClass, TerminalAuthorityDisposition};
 use target::TargetProfile;
 
-const PROTOCOL_STACK_MAIN: &str = r#"use {omega}/language/core/assembly.omg as assembly;
-use {omega}/language/core/network_authority.omg as net;
+const PROTOCOL_STACK_MAIN: &str = r#"use {omega}/language/core/hardware/assembly.omg as assembly;
+use {omega}/language/core/authority/network_authority.omg as net;
 
 public boundary trait PacketLink {
     machine send_frame(byte: u8) reaches |net|::NetworkSend + |assembly|::PortIo;

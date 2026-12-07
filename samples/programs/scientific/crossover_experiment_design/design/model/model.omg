@@ -1,6 +1,6 @@
 // ADD17 owns all search storage. Subjects are exchangeable: sorting sequence
 // identifiers removes only subject relabelings, preserving every count constraint.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Request {
     treatments: i32 in |numeric_policy|::Wrapping;
     subjects: i32 in |numeric_policy|::Wrapping;

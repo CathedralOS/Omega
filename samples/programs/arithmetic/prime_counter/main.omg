@@ -1,5 +1,5 @@
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // Count the primes up to 20 by trial division -- a real nested-loop computation:
 // the OUTER loop walks n = 2..20; for each n the INNER loop tries divisors

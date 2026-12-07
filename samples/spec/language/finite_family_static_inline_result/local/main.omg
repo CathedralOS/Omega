@@ -1,7 +1,7 @@
 // A literal finite-family call preserves its selected inline result shape and the first and last bytes of its input while evaluating each nested input producer once.
 // Expected exit: 0
 // Place: local.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Prepared<const Width: u64> { bytes: [u8; Width]; }
 data InlineInput { case Narrow(value: Prepared<16>); case Wide(value: Prepared<32>); }
 data Escaped { case Narrow(value: Prepared<16>); case Wide(value: Prepared<32>); }

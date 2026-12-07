@@ -1,9 +1,9 @@
 // The program prints the status from its placed view and checks the write in the original registers.
-use {omega}/language/core/access/access.omg;
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 use {system}/console.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 
 public data Registers {
     status: u32;

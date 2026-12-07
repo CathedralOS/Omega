@@ -2,7 +2,7 @@
 // A rolling packet checksum reads borrowed fragments without flattening them.
 // Missing segments and empty windows contribute no bytes. Original offsets and
 // order survive a case payload, fixed-array storage and nested state loops.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Segment<'input> {
     case Missing;
     case Bytes(values: @'input [u8]);

@@ -2,7 +2,7 @@ use filesystem.omg;
 use families/darwin/filesystem_abi.omg as darwin;
 use families/posix/filesystem_adapter.omg as adapter;
 use families/posix/filesystem_host.omg as raw_fs;
-use {omega}/language/core/numeric_conversion.omg as numeric;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 // Darwin `PosixFilesystemTarget` layouts and constants from `sys/stat.h`,
 // `sys/fcntl.h`, and `sys/dirent.h`. Raw calls return negated `errno` directly

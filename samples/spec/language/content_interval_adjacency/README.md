@@ -256,7 +256,7 @@ opt-level-1 producer at base `9ff26a870215`).
 - **Historical parent outcome:** `conservation contract / terminal content claims`
   (`TASKS.md`), under
   [content conservation](../../../../../wiki/spec/resources/content_custody.md)
-  with canonical `source/library/core/content.omg` identities. This row
+  with canonical `source/library/core/memory/content.omg` identities. This row
   establishes the numeric adjacency prerequisite: a callable's postcondition
   conserves the separated interval content of two adjacent owned claims, and
   that fact survives all nine transport places.

@@ -1,7 +1,7 @@
 // Closed literal argument 3i32 in Quotient::lift satisfies representative precondition amount == 3i32 and produces 3i32.
 
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/relation.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/proof/relation.omg;
 
 data Representative [copy] { value: i32; }
 

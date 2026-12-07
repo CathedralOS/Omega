@@ -5,7 +5,7 @@ use families/windows/filesystem/removal/completion.omg as removal_completion;
 use families/windows/filesystem/removal/traversal.omg as removal_traversal;
 use families/windows/filesystem/raw/native.omg as win_io;
 use families/windows/filesystem/raw/private_handles.omg as private_handle;
-use {omega}/language/core/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 // Recursive removal entrance: acquire one no-follow root, inspect that exact
 // object, then walk retained parent handles. A reparse root is refused; child

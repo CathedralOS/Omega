@@ -7,9 +7,9 @@
 //
 //   omega --check samples/cli/proofs/structural_proofs/main.omg
 //
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/nat.omg;
-use {omega}/language/core/seq.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/math/seq.omg;
 
 // --- The equality kernel over proof data --------------------------------
 

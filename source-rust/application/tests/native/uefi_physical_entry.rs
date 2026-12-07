@@ -116,8 +116,8 @@ fn shared_handoff_configure(app_name: &str, with_console_provider: bool) -> Stri
     format!(
         r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/extent.omg as extent;
-use {{omega}}/language/core/layout.omg as layout;
+use {{omega}}/language/core/memory/extent.omg as extent;
+use {{omega}}/language/core/memory/layout.omg as layout;
 use {{system}}/targets/uefi_x86_64/handoff_session.omg as handoff;
 use {{system}}/targets/uefi_x86_64/table_views.omg as table_views;
 use {{system}}/targets/uefi_x86_64/handoff.omg as boot;
@@ -142,8 +142,8 @@ machine build(builder: @mutable BuildPlan) {{
     )
 }
 
-const SHARED_PROVIDERS: &str = r#"use {omega}/language/core/extent.omg as extent;
-use {omega}/language/core/layout.omg as layout;
+const SHARED_PROVIDERS: &str = r#"use {omega}/language/core/memory/extent.omg as extent;
+use {omega}/language/core/memory/layout.omg as layout;
 use {system}/targets/uefi_x86_64/handoff_session.omg as handoff;
 use {system}/targets/uefi_x86_64/session.omg as session;
 use {system}/targets/uefi_x86_64/tables.omg as tables;
@@ -384,7 +384,7 @@ fn uefi_physical_entry_emits_pe32_plus_allows_ordinary_reaches_and_replays_from_
 
     let build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/program_image.omg as program_image;
+use {omega}/language/core/process/program_image.omg as program_image;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "uefi_direct_loader" };
@@ -396,7 +396,7 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
 
-    let main = r#"use {omega}/language/core/program_image.omg as program_image;
+    let main = r#"use {omega}/language/core/process/program_image.omg as program_image;
 use {system}/targets/uefi_x86_64/session.omg as session;
 use {system}/targets/uefi_x86_64/entry.omg as firmware;
 use {system}/targets/uefi_x86_64/handoff.omg as boot;
@@ -976,7 +976,7 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
 
-    let main = r#"use {omega}/language/core/extent.omg as storage;
+    let main = r#"use {omega}/language/core/memory/extent.omg as storage;
 use {system}/targets/uefi_x86_64/session.omg as session;
 use {system}/targets/uefi_x86_64/entry.omg as firmware;
 
@@ -1194,7 +1194,7 @@ public machine efi_main(
             true,
             "EfiBootServicesTableProvenance",
             format!(
-                r#"use {{omega}}/language/core/access/access.omg as access;
+                r#"use {{omega}}/language/core/memory/access.omg as access;
 {SHARED_PROVIDERS}
 public machine efi_main(
     session: |firmware|::EfiBootSession in |session|::EfiBootSession::Active,
@@ -1250,7 +1250,7 @@ crashes? Trap crashes? Abort
             true,
             "EfiBootServicesTableProvenance",
             format!(
-                r#"use {{omega}}/language/core/access/access.omg as access;
+                r#"use {{omega}}/language/core/memory/access.omg as access;
 {SHARED_PROVIDERS}
 public machine efi_main(
     session: |firmware|::EfiBootSession in |session|::EfiBootSession::Active,
@@ -1715,7 +1715,7 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
 
-    let main = r#"use {omega}/language/core/layout.omg;
+    let main = r#"use {omega}/language/core/memory/layout.omg;
 use {system}/targets/uefi_x86_64/session.omg as session;
 use {system}/targets/uefi_x86_64/entry.omg as firmware;
 
@@ -1801,8 +1801,8 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
 
-    let main = r#"use {omega}/language/core/assembly.omg;
-use {omega}/language/core/never.omg;
+    let main = r#"use {omega}/language/core/hardware/assembly.omg;
+use {omega}/language/core/types/never.omg;
 use {system}/targets/uefi_x86_64/session.omg as session;
 use {system}/targets/uefi_x86_64/entry.omg as firmware;
 

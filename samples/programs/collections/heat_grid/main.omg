@@ -1,6 +1,6 @@
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // HEAT GRID -- dependent-typed row-major indexing (chapter 12, rungs
 // R0+R1a): a flat `cells: [u8; 12]` viewed as a 3x4 grid, walked with the
 // DIRECT `cells[y * 4 + x]` spelling. The walkers' coordinates are

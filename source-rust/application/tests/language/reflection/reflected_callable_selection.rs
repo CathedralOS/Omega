@@ -4,7 +4,7 @@ mod program;
 #[test]
 fn a_reflected_requirement_selects_one_inherited_declaration() {
     let source = r#"
-        use {omega}/language/core/reflect/reflect.omg;
+        use {omega}/language/core/types/reflect.omg;
         boundary trait Base { machine tick() reaches none; }
         boundary trait Left: Base {}
         boundary trait Right: Base {}

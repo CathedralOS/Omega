@@ -1,5 +1,5 @@
 use terrain/model/model.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Consume segments exactly once. Degree-one starts precede cycles; all scans
 // use increasing canonical edge identity. A closed path repeats its first
 // vertex. Eight segments require at most sixteen stored vertices.

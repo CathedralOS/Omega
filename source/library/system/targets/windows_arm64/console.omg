@@ -3,7 +3,7 @@ use filesystem.omg;
 use targets/windows_arm64/calling.omg as windows_arm64_abi;
 use families/windows/filesystem/adapter/errors.omg as win_errors;
 use families/windows/console_host.omg as windows_console_host;
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/authority/process_authority.omg as process;
 
 // The same MSVCRT calls as Windows x86-64, placed by the AAPCS64 rules Windows
 // ARM64 uses. `system/build.omg` binds each requirement to its DLL export.

@@ -1,4 +1,4 @@
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 use families/posix/filesystem_adapter.omg as posix_filesystem_adapter;
 use targets/linux_arm64/posix_filesystem_native.omg as linux_arm64_posix_filesystem_impl;
 use targets/linux_x86_64/posix_filesystem_native.omg as linux_x86_64_posix_filesystem_impl;

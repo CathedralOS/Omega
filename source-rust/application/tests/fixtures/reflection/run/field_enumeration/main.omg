@@ -1,5 +1,5 @@
-use {omega}/language/core/reflect/reflect.omg;
-use {omega}/language/core/option.omg;
+use {omega}/language/core/types/reflect.omg;
+use {omega}/language/core/types/option.omg;
 
 data Account { #8 active: bool; #3 balance: u32; }
 data Ledger<Balance> { #8 active: bool; #3 balance: Balance; }

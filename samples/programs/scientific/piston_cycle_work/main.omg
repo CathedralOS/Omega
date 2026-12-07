@@ -1,10 +1,10 @@
 use data/fixtures/fixtures.omg;
 use domain/model/model.omg;
 use domain/report/report.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Select exactly one declared scenario with an ASCII digit then LF (or EOF).
 // The application consumes at most three bytes and never silently truncates.

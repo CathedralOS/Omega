@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 // RUN CANARY (exit 70): the native twin of proofs/proof_inductive_gauss_sum.
 // The same inductive `ensures` (2 * gauss_sum(n, acc) == 2*acc + n*(n+1),
 // judged per transition arm with the recursive arm assuming the machine's

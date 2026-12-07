@@ -1,7 +1,7 @@
 // Fact: 64-bit signed saturating subtraction lhs -| rhs with bounded interval 40i64 <= diff <= 100i64 establishes 40i64 <= diff <= 100i64 across all nine places so exact subtractions 100i64 - diff and diff - 40i64 are safe.
 // Expected exit: 0
 
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine subtract_bounded(lhs: i64, rhs: i64) -> i32
     requires lhs >= 80i64 && lhs <= 120i64
     requires rhs >= 20i64 && rhs <= 40i64

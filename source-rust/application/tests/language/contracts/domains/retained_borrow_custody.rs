@@ -1,9 +1,9 @@
 //! An owned result cannot retain content that only a borrowed parameter carries.
 use super::program;
 
-const PRELUDE: &str = r#"use {omega}/language/core/content.omg;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+const PRELUDE: &str = r#"use {omega}/language/core/memory/content.omg;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 data ByteUnit {}
 data Buffer { value: u64; }
 domain Buffer::Owned access |layout|::IssuedBy<|reflect|::callable(Roots::grant)>;

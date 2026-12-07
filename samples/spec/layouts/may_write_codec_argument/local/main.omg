@@ -2,8 +2,8 @@
 // Expected exit: 0
 // Place: local.
 
-use {omega}/language/core/CompactBinary/compact_binary.omg;
-use {omega}/language/core/wire.omg;
+use {omega}/language/core/wire/compact_binary.omg;
+use {omega}/language/core/wire/wire.omg;
 
 data Blob<'view> {
     #0 bytes: @'view [u8];

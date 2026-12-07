@@ -1,9 +1,9 @@
 // Replay uneven frame times with 10 ms simulation ticks and interpolated output.
 // Expected exit: 0.
 
-use {omega}/language/core/process_authority.omg as streams;
+use {omega}/language/core/authority/process_authority.omg as streams;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 const TICK_MS: i32 = 10;
 const MAX_FRAME_MS: i32 = 40;

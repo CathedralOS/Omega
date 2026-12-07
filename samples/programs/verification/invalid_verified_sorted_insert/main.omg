@@ -1,5 +1,5 @@
-use {omega}/language/core/nat.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/process/process_exit.omg;
 // Intended-invalid control for verified_sorted_insert: `search`'s
 // `requires sorted(values) == true` contract must reject a caller that never
 // established sortedness.

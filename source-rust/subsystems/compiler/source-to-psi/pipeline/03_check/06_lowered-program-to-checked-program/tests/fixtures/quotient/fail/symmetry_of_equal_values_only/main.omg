@@ -3,9 +3,9 @@
 // the symmetry an equivalence owes: it says nothing about two different
 // numbers of one sign. The conformance is refused, and with it the
 // quotient that selects it.
-use {omega}/language/core/relation.omg;
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/relation.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Representative {
     case Zero;

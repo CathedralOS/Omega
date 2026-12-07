@@ -1,6 +1,6 @@
 // Private bounded scheduling data. All arithmetic is integral; the admitted
 // bounds keep it far inside i32 even though the carrier uses Wrapping.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Problem {
     count: i32 in |numeric_policy|::Wrapping;
     capacity_a: i32 in |numeric_policy|::Wrapping;

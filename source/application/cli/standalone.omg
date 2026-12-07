@@ -41,7 +41,7 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use {compiler_psi_to_native}/driver/driver.omg as native;
 use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as fshost;
-use {omega}/language/core/filesystem_authority.omg as fsauth;
+use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use cli/diagnostics.omg as diag;
 
 // --- Hosted Targets & Build Error Codes ---
@@ -1203,7 +1203,7 @@ machine parse_build_file_ex(
             let p_l: u64 = match p_end >= p_s { true -> p_end - p_s, _ -> 0 };
             let eff_as_s: u64 = match as_l > 0 { true -> as_s, _ -> derive_default_alias_start(src, p_s, p_end) };
             let eff_as_l: u64 = match as_l > 0 { true -> as_l, _ -> derive_default_alias_len(src, eff_as_s, p_end) };
-            let s_core_un: [u8; 32] = "{omega}/language/core/unsafe.omg";
+            let s_core_un: [u8; 39] = "{omega}/language/core/memory/unsafe.omg";
             let is_cu: bool = span_eq(src, p_s, p_l, @s_core_un[..]);
             let is_ca: bool = (p_l >= 7 && span_eq(src, p_s, 7, "{omega}")) || (p_l >= 8 && span_eq(src, p_s, 8, "{system}"));
             match is_cu {
@@ -4381,10 +4381,10 @@ machine file_uses_core_unsafe(psrc: @[u8], prog: @|arena|::ProgramArena, fid: u6
         let imp: |arena|::Import = prog.imports[k];
         let fid_match: bool = (fid == 0 && prog.file_count == 0) || imp.file_id == fid;
         let is_uns: bool = fid_match && (
-            span_eq(psrc, imp.path_start, imp.path_len, "{omega}/language/core/unsafe.omg")
+            span_eq(psrc, imp.path_start, imp.path_len, "{omega}/language/core/memory/unsafe.omg")
             || (prog.mods.imp_root_len[k] == 5
                 && span_eq(psrc, prog.mods.imp_root_start[k], 5, "omega")
-                && pol_norm_paths_eq(psrc, prog.mods.imp_rel_start[k], prog.mods.imp_rel_len[k], "language/core/unsafe.omg", 0, 24))
+                && pol_norm_paths_eq(psrc, prog.mods.imp_rel_start[k], prog.mods.imp_rel_len[k], "language/core/memory/unsafe.omg", 0, 31))
         );
         transition is_uns {
             true -> true,

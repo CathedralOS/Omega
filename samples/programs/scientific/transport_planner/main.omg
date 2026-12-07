@@ -1,10 +1,10 @@
 use planner/input/input.omg;
 use planner/output/output.omg;
 use planner/solver/solver.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Closed stdin is invalid runtime input for the ordinary sample harness.
 // Expected exit: 2.
 // Expected output contains: INVALID: expected 15 integers

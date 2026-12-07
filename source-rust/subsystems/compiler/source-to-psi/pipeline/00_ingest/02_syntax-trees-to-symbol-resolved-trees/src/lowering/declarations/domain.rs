@@ -37,6 +37,11 @@ pub(crate) fn lower_domain_definition(
         .sources
         .as_deref()
         .and_then(|sources| sources.get(domain.name.source_span().source_id))
+        .filter(|file| {
+            !(file.origin == source_admission::SourceOrigin::Toolchain
+                && file.package_identity.is_none()
+                && !source_admission::source_identity::is_build_prelude_path(&file.path))
+        })
         .map(|file| file.directory_namespace())
         .transpose()
         .map_err(|reason| {

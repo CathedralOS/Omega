@@ -1,6 +1,6 @@
 // Expected exit: 0
 // Build must prepare its explicitly named provider before reaching this product.
-use {omega}/language/core/extent.omg;
+use {omega}/language/core/memory/extent.omg;
 
 machine main() {}
 

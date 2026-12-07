@@ -485,10 +485,10 @@ fn runtime_resident_backing_establishes_packs_mutates_and_retires_with_native_ps
     let build = format!(
         r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/external_binding.omg as binding;
-use {{omega}}/language/core/extent.omg as extent;
-use {{omega}}/language/core/process_exit.omg as process;
-use {{omega}}/language/core/layout.omg as layout;
+use {{omega}}/language/core/process/external_binding.omg as binding;
+use {{omega}}/language/core/memory/extent.omg as extent;
+use {{omega}}/language/core/process/process_exit.omg as process;
+use {{omega}}/language/core/memory/layout.omg as layout;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "owned_some_resident_runtime" }};
     let allocation: DependencyRegistration = Build::dependency(builder,
@@ -510,14 +510,14 @@ machine build(builder: @mutable BuildPlan) {{
     );
 
     const SOURCE: &str = r#"use {allocation}/owned.omg as owned;
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/extent.omg as extent;
-use {omega}/language/core/content.omg as content;
-use {omega}/language/core/nat.omg as nat;
-use {omega}/language/core/process_exit.omg as process;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/access/access.omg as access;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/memory/extent.omg as extent;
+use {omega}/language/core/memory/content.omg as content;
+use {omega}/language/core/math/nat.omg as nat;
+use {omega}/language/core/process/process_exit.omg as process;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 data TestMemory {}
 data PoolA {}

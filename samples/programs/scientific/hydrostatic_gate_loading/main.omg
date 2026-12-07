@@ -2,11 +2,11 @@ use geometry/profile/profile.omg;
 use input/tokens/tokens.omg;
 use loading/pressure/pressure.omg;
 use output/numbers/numbers.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // ADD02: Complete offline hydrostatic loading of a vertical gate silhouette.
 // Expected exit: 0. The rectangle fixture is valid. Invalid input exits 64.
 // Expected output contains: HYDROSTATIC_GATE_V1 micro_units

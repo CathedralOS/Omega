@@ -4,10 +4,10 @@ use families/darwin/filesystem_abi.omg as darwin;
 use families/posix/byte_view_calling.omg as byte_views;
 use families/posix/filesystem_adapter.omg as adapter;
 use families/posix/filesystem_host.omg as raw_fs;
-use {omega}/language/core/filesystem_authority.omg as authority;
-use {omega}/language/core/math.omg;
-use {omega}/language/core/numeric_conversion.omg as numeric;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/math/math.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Complete macos_arm64 `PosixFilesystemHost` provider over libSystem.
 // Each operation is an ordinary checked adapter: it terminates paths into

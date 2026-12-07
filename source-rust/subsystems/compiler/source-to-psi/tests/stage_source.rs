@@ -85,7 +85,7 @@ fn product<'a>(
         .any(|file| file.path.ends_with("indexing/indexing.omg"))
     {
         const INDEXING: &str =
-            include_str!("../../../../../source/library/core/indexing/indexing.omg");
+            include_str!("../../../../../source/library/core/collections/indexing.omg");
         let id = files
             .add_checked_instance(
                 Path::new("core/indexing/indexing.omg").to_path_buf(),
@@ -432,7 +432,7 @@ fn loop_specializations_publish_the_reach_of_their_emitted_calls() {
 fn the_core_iterator_instantiates_its_callback_borrow_for_each_element() {
     let package = PackageKeyIdentity::from_digest([0x7a; 32]).unwrap();
     let source = concat!(
-        include_str!("../../../../../source/library/core/iteration.omg"),
+        include_str!("../../../../../source/library/core/collections/iteration.omg"),
         "\ndata Cell requires value >= 0 { value: i32; }
         machine clear(item: @mutable Cell) satisfies ElementStep<Cell>::apply { item.value = 0; }
         machine main() {
@@ -2689,7 +2689,7 @@ fn proof_product(source: &str) -> StageSource<'static> {
     let foundation = files
         .add_with_metadata(
             core.join("foundation.omg"),
-            include_str!("../../../../../source/library/core/foundation.omg").into(),
+            include_str!("../../../../../source/library/core/proof/foundation.omg").into(),
             core.to_owned(),
             None,
             SourceOrigin::Toolchain,
@@ -2711,7 +2711,7 @@ fn unbounded_integer_identity_publishes_and_reopens_with_its_original_values() {
     use semantic_vocabulary::{IntegerSign, IntegerType, Proposition, ScalarTerm};
 
     for (carrier, sign) in [("i", IntegerSign::Signed), ("u", IntegerSign::Unsigned)] {
-        let source = format!("use {{omega}}/language/core/foundation.omg as proof;
+        let source = format!("use {{omega}}/language/core/proof/foundation.omg as proof;
             let same(x: {carrier}, y: {carrier}): |proof|::Type<0> = |proof|::Identity::<{carrier}>(x, y);
             public machine forward(x: {carrier}, y: {carrier}) requires x == y ensures same(x, y) {{}}
             public machine backward(x: {carrier}, y: {carrier}) requires same(x, y) ensures x == y {{}}
@@ -2739,7 +2739,7 @@ fn unbounded_integer_identity_publishes_and_reopens_with_its_original_values() {
 fn identity_checks_the_complete_applied_data_type_of_both_subjects() {
     let check =
         |source: &str| source_compiler::check(proof_product(source), &mut Default::default());
-    let source = r#"use {omega}/language/core/foundation.omg as proof;
+    let source = r#"use {omega}/language/core/proof/foundation.omg as proof;
 data Holder<T> { field: T; }
 machine carry(left: Holder<Holder<u32>>, right: Holder<Holder<u32>>)
 requires |proof|::Identity::<Holder<Holder<u32>>>(left, right)
@@ -2878,8 +2878,8 @@ fn routed_membership_tests_require_evidence_for_the_completed_operand() {
     let package = PackageKeyIdentity::from_digest([0x76; 32]).unwrap();
     for (declaration, carrier) in [("", "u32"), ("data Word { bits: u32; }", "Word")] {
         let definitions = format!(
-            "use {{omega}}/language/core/layout.omg as layout;
-             use {{omega}}/language/core/reflect/reflect.omg as reflect;
+            "use {{omega}}/language/core/memory/layout.omg as layout;
+             use {{omega}}/language/core/types/reflect.omg as reflect;
              {declaration}
              domain {carrier}::Stamp access |layout|::IssuedBy<|reflect|::callable(issue)>;
              machine issue(x: {carrier}) -> {carrier} ensures result in Stamp {{
@@ -2932,8 +2932,8 @@ fn routed_membership_tests_preserve_the_domain_index() {
     for (declaration, carrier) in [("", "u64"), ("data Word { bits: u64; }", "Word")] {
         for index in [7, 8] {
             let source = format!(
-                "use {{omega}}/language/core/layout.omg as layout;
-                 use {{omega}}/language/core/reflect/reflect.omg as reflect;
+                "use {{omega}}/language/core/memory/layout.omg as layout;
+                 use {{omega}}/language/core/types/reflect.omg as reflect;
                  {declaration}
                  domain<const N: u64> {carrier}::Stamp<N> access |layout|::IssuedBy<|reflect|::callable(issue)>;
                  machine issue(x: {carrier}) -> {carrier} in Stamp<8> {{ x as +Stamp<8> }}
@@ -2958,8 +2958,8 @@ fn routed_membership_tests_preserve_the_domain_index() {
 #[test]
 fn removing_a_domain_from_an_owned_argument_preserves_its_callers_other_field() {
     let package = PackageKeyIdentity::from_digest([0x65; 32]).unwrap();
-    let source = "use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+    let source = "use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Cell [linear] { n: u64; }
 domain Cell::Granted access |layout|::IssuedBy<|reflect|::callable(issue)>;
 domain Cell::Vacant access |layout|::IssuedBy<|reflect|::callable(issue)>;
@@ -3057,8 +3057,8 @@ fn issued_by_supports_boundary_crossing_direct_conformer_and_lifetime_callable_i
 
     // 1. Boundary provider crossing under IssuedByAny (positive + negative twin).
     let boundary_source = r#"
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 public data Folder {}
 public domain Folder::Writable
 access |layout|::IssuedByAny<2, [|reflect|::callable(Desktop::choose_folder), |reflect|::callable(provider_choose)]>;
@@ -3091,8 +3091,8 @@ machine main() {}
 
     // 2. Direct machine conformer (`satisfies Trait::req`) under IssuedBy (positive + negative twin).
     let conformer_source = r#"
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Token { value: u64; }
 domain Token::Issued
 access |layout|::IssuedBy<|reflect|::callable(TokenIssuer::issue)>;
@@ -3124,8 +3124,8 @@ machine main() -> u64 {
 
     // 3. Bare lifetime-parameterized callable in IssuedBy (positive + negative twin).
     let lifetime_source = r#"
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Handle { value: u64; }
 data HandleView<'owner> { value: @'owner u64; }
 domain HandleView::OpenView
@@ -3203,7 +3203,7 @@ fn migrated_issued_by_probes_compile_cleanly() {
 fn core_for_each_publishes_selected_application_service_and_enforces_closed_ceilings() {
     let package = PackageKeyIdentity::from_digest([0x7c; 32]).unwrap();
     let source = concat!(
-        include_str!("../../../../../source/library/core/iteration.omg"),
+        include_str!("../../../../../source/library/core/collections/iteration.omg"),
         r#"
         data Cell { value: u32; }
         boundary trait MotorControl { machine set_speed(speed: u32) reaches MotorControl; }

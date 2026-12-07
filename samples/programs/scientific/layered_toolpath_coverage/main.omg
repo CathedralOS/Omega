@@ -2,8 +2,8 @@ use domain/input/input.omg;
 use domain/model/model.omg;
 use domain/paths/paths.omg;
 use domain/report/report.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // EOF oracle for the generic sample harness. Supplied valid fixtures exit 0.
 // Expected exit: 64.

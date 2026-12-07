@@ -1,5 +1,5 @@
 // Binary range reduction and atanh series for the positive likelihood arguments.
-use {omega}/language/core/float_operations.omg;
+use {omega}/language/core/float/float_operations.omg;
 public machine logarithm(value: f64) -> f64 {
     transition {
         value < 0.0 -> |float_operations|::F64::square_root(value),

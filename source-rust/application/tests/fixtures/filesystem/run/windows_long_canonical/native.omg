@@ -1,5 +1,5 @@
-use {omega}/language/core/filesystem_authority.omg as authority;
-use {omega}/language/core/numeric_conversion.omg as numeric;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 trait FinalPath {
     machine final_path(handle: i64, output: @mutable [u16; 32768], capacity: u32, flags: u32) -> u32

@@ -1,6 +1,6 @@
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Signed fixed-width decimal in hundredths of an energy unit.
 public machine number(value: i32 in |numeric_policy|::Saturating) reaches |process_authority|::StandardOutput
 invokes |console|::Console

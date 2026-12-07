@@ -1,9 +1,9 @@
-use {omega}/language/core/byte_observation/byte_observation.omg;
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/collections/byte_observation.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Run-length encode -- scans the fixed 20-byte record "AAAABBBCCDDDDDEEEEEE"
 // and prints one "run: <value> x<count>" line per run boundary, then exits
 // with the number of runs (4 A, 3 B, 2 C, 5 D, 6 E = 5). Output streams

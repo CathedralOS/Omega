@@ -150,7 +150,7 @@ fn represented_result_fields_keep_the_domain_of_their_semantic_record() {
         }"#,
     )
     .unwrap();
-    let source = r#"use {omega}/language/core/c_layout.omg;
+    let source = r#"use {omega}/language/core/memory/c_layout.omg;
         public data Fields { bits: u64; }
         public data Other { bits: u64; }
         public domain Fields::Initialized;

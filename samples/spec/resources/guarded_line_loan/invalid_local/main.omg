@@ -1,7 +1,7 @@
 // A byte owner written through a mutable loan and read through a shared loan after a selected case edge observes the written byte.
 // Place: local.
 // Invalid: the first exclusive loan is still live when the owner is loaned again.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data ReadOutcome {
     case Complete(count: u64);
     case End(count: u64);

@@ -1,7 +1,7 @@
 // Expected exit: 0
 // These crashes-none helpers must exclude their conversion's Trap guard.
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine signed32(value: f32) -> i32
 requires !(value != value || value < -2147483648.0f32 || value >= 2147483648.0f32)
  {

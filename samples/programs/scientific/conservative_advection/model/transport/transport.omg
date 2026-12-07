@@ -4,8 +4,8 @@
 use io/input/input.omg;
 use model/courant/courant.omg;
 use model/scale/scale.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Field {
  count:u32 in |numeric_policy|::Saturating; steps:u32 in |numeric_policy|::Saturating; local_weight:f64; spacing_mantissa:f64; spacing_power:i32 in |numeric_policy|::Wrapping; cfl:f64; exact:bool;
  current:[f64;64]; powers:[i32 in |numeric_policy|::Wrapping;64]; next:[f64;64]; next_powers:[i32 in |numeric_policy|::Wrapping;64];

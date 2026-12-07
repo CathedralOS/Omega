@@ -1,9 +1,9 @@
 use domain/inference/inference.omg;
 use domain/tables/tables.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Numeric execution control frozen from the independent Cartesian oracle before execution.
 // The real application remains stdin-driven; this opcode checks Terminal's calculations
 // independently of the observed termination.

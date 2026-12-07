@@ -189,10 +189,10 @@ fn specialized_generic_installer_prepares_substituted_registrar_and_slot() {
         core!("run.omg"),
         core!("static_interrupt.omg"),
     ];
-    let source = r#"use {omega}/language/core/static_interrupt.omg;
-use {omega}/language/core/interrupt.omg;
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+    let source = r#"use {omega}/language/core/hardware/static_interrupt.omg;
+use {omega}/language/core/hardware/interrupt.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 data First { lock: AtomicU32; }
 data Second { lock: AtomicU32; }
@@ -394,9 +394,9 @@ fn static_interrupt_work_allows_masked_and_post_publication_interrupt_control_re
         core!("static_interrupt.omg"),
     ];
     let source = r#"
-use {omega}/language/core/assembly.omg;
-use {omega}/language/core/never.omg;
-use {omega}/language/core/static_interrupt.omg;
+use {omega}/language/core/hardware/assembly.omg;
+use {omega}/language/core/types/never.omg;
+use {omega}/language/core/hardware/static_interrupt.omg;
 
 data Ctx {}
 machine spin() -> |never|::Never { spin() }
@@ -479,12 +479,12 @@ fn installed_interrupt_scope_and_helpers_lower_check_and_validate() {
         core!("run.omg"),
         core!("static_interrupt.omg"),
     ];
-    let source = r#"use {omega}/language/core/assembly.omg;
-use {omega}/language/core/static_interrupt.omg;
-use {omega}/language/core/interrupt.omg;
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/never.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+    let source = r#"use {omega}/language/core/hardware/assembly.omg;
+use {omega}/language/core/hardware/static_interrupt.omg;
+use {omega}/language/core/hardware/interrupt.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/never.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 data InterruptContext { ticks: AtomicU32; }
 
@@ -746,10 +746,10 @@ fn assembly_port_write_completes_interrupt_acknowledgement_and_rejects_counterex
         core!("static_interrupt.omg"),
     ];
 
-    let positive = r#"use {omega}/language/core/assembly.omg;
-use {omega}/language/core/assembly_model.omg;
-use {omega}/language/core/interrupt.omg;
-use {omega}/language/core/static_interrupt.omg;
+    let positive = r#"use {omega}/language/core/hardware/assembly.omg;
+use {omega}/language/core/hardware/assembly_model.omg;
+use {omega}/language/core/hardware/interrupt.omg;
+use {omega}/language/core/hardware/static_interrupt.omg;
 
 public PicTimerAcknowledgement satisfies |interrupt|::InterruptAcknowledgementCompletion {
     machine complete(
@@ -894,9 +894,9 @@ crashes? Trap
 
     // Negative twin 3: `nop` without a port or MSR write leaves linear
     // `acknowledgement` unconsumed.
-    let nop_only = r#"use {omega}/language/core/assembly.omg;
-use {omega}/language/core/interrupt.omg;
-use {omega}/language/core/static_interrupt.omg;
+    let nop_only = r#"use {omega}/language/core/hardware/assembly.omg;
+use {omega}/language/core/hardware/interrupt.omg;
+use {omega}/language/core/hardware/static_interrupt.omg;
 
 public NopAck satisfies |interrupt|::InterruptAcknowledgementCompletion {
     machine complete(
@@ -928,9 +928,9 @@ crashes? Trap
 
     // Negative twin 4: conditional bypass branch that skips the port write
     // leaves linear `acknowledgement` unconsumed along that path.
-    let bypass_branch = r#"use {omega}/language/core/assembly.omg;
-use {omega}/language/core/interrupt.omg;
-use {omega}/language/core/static_interrupt.omg;
+    let bypass_branch = r#"use {omega}/language/core/hardware/assembly.omg;
+use {omega}/language/core/hardware/interrupt.omg;
+use {omega}/language/core/hardware/static_interrupt.omg;
 
 public BypassAck satisfies |interrupt|::InterruptAcknowledgementCompletion {
     machine complete(
@@ -981,8 +981,8 @@ crashes? Trap
     // Negative twin 5: an ordinary machine (not implementing
     // `InterruptAcknowledgementCompletion::complete`) cannot dispose linear
     // `InterruptAcknowledgement` by emitting `out 0x20, 0x20`.
-    let non_provider = r#"use {omega}/language/core/assembly.omg;
-use {omega}/language/core/interrupt.omg;
+    let non_provider = r#"use {omega}/language/core/hardware/assembly.omg;
+use {omega}/language/core/hardware/interrupt.omg;
 
 machine main(
     acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
@@ -1004,9 +1004,9 @@ reaches |assembly|::PortIo
     // Negative twin 6: an InterruptAcknowledgementCompletion conformer that
     // declares `crashes? Trap` exceeds the crash-free trait contract and must
     // be rejected before native provider admission.
-    let crashing_ack = r#"use {omega}/language/core/assembly.omg;
-use {omega}/language/core/interrupt.omg;
-use {omega}/language/core/static_interrupt.omg;
+    let crashing_ack = r#"use {omega}/language/core/hardware/assembly.omg;
+use {omega}/language/core/hardware/interrupt.omg;
+use {omega}/language/core/hardware/static_interrupt.omg;
 
 public CrashingAck satisfies |interrupt|::InterruptAcknowledgementCompletion {
     machine complete(
@@ -1083,12 +1083,12 @@ fn generic_registrar_provider_defers_open_registration_and_checks_nominal_callba
     ];
     let fixture = |impl_fatal_trait: &str| {
         format!(
-            r#"use {{omega}}/language/core/assembly.omg;
-use {{omega}}/language/core/interrupt.omg;
-use {{omega}}/language/core/layout.omg;
-use {{omega}}/language/core/never.omg;
-use {{omega}}/language/core/static_interrupt.omg;
-use {{omega}}/language/core/reflect/reflect.omg as reflect;
+            r#"use {{omega}}/language/core/hardware/assembly.omg;
+use {{omega}}/language/core/hardware/interrupt.omg;
+use {{omega}}/language/core/memory/layout.omg;
+use {{omega}}/language/core/types/never.omg;
+use {{omega}}/language/core/hardware/static_interrupt.omg;
+use {{omega}}/language/core/types/reflect.omg as reflect;
 
 public data InterruptContext {{ value: u64; }}
 
@@ -1386,8 +1386,8 @@ fn installation_bound_boundary_callback_contract_is_accepted_on_provider_methods
     ];
     let fixture = |impl_timer_trait: &str| {
         format!(
-            r#"use {{omega}}/language/core/assembly.omg;
-use {{omega}}/language/core/interrupt.omg;
+            r#"use {{omega}}/language/core/hardware/assembly.omg;
+use {{omega}}/language/core/hardware/interrupt.omg;
 
 public boundary trait TimerRoot: |interrupt|::InterruptEntry {{}}
 public trait OrdinaryTimer {{
@@ -1551,12 +1551,12 @@ fn x86_static_interrupt_scope_propagates_work_interrupt_control_reach() {
 
     let make_source = |work_reach: &str, work_body: &str, caller_reach: &str| {
         format!(
-            r#"use {{omega}}/language/core/assembly.omg;
-use {{omega}}/language/core/interrupt.omg;
-use {{omega}}/language/core/layout.omg;
-use {{omega}}/language/core/never.omg;
-use {{omega}}/language/core/static_interrupt.omg;
-use {{omega}}/language/core/reflect/reflect.omg as reflect;
+            r#"use {{omega}}/language/core/hardware/assembly.omg;
+use {{omega}}/language/core/hardware/interrupt.omg;
+use {{omega}}/language/core/memory/layout.omg;
+use {{omega}}/language/core/types/never.omg;
+use {{omega}}/language/core/hardware/static_interrupt.omg;
+use {{omega}}/language/core/types/reflect.omg as reflect;
 
 public data InterruptContext {{ value: u64; }}
 public boundary trait FatalVector {{
@@ -1875,9 +1875,9 @@ fn arrival_frame_view_and_checked_iretq_require_linear_acknowledgement_discharge
     ];
     let make_source = |discharge_line: &str| {
         format!(
-            r#"use {{omega}}/language/core/assembly.omg;
-use {{omega}}/language/core/interrupt.omg;
-use {{omega}}/language/core/static_interrupt.omg;
+            r#"use {{omega}}/language/core/hardware/assembly.omg;
+use {{omega}}/language/core/hardware/interrupt.omg;
+use {{omega}}/language/core/hardware/static_interrupt.omg;
 
 public PicTimerAcknowledgement satisfies |interrupt|::InterruptAcknowledgementCompletion {{
     machine complete(

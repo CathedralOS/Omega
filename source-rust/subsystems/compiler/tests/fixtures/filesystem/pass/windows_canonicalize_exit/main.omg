@@ -1,6 +1,6 @@
 use {system}/filesystem_host.omg;
-use {omega}/language/core/filesystem_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/filesystem.omg;
 // Canonicalize a file and a directory, then require NotFound for a missing
 // path. Windows opens either kind with CreateFileW(FILE_FLAG_BACKUP_SEMANTICS)

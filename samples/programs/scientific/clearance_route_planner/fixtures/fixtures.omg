@@ -1,6 +1,6 @@
 // The route catalogue is a bounded roadmap, not a completeness claim for all
 // curves in the plane. Start=0, goal=1; node order resolves equal-cost ties.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Scene {
     x: [i64 in |numeric_policy|::Wrapping; 6]; y: [i64 in |numeric_policy|::Wrapping; 6];
     obstacle_x: [i64 in |numeric_policy|::Wrapping; 2]; obstacle_y: [i64 in |numeric_policy|::Wrapping; 2];

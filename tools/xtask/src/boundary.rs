@@ -2977,7 +2977,7 @@ mod tests {
         // Clean imports are accepted.
         fs::write(
             psi_to_native.join("clean.omg"),
-            "use {omega}/language/core/numeric_policy/numeric_policy.omg;\n\
+            "use {omega}/language/core/numeric/numeric_policy.omg;\n\
              use {compiler_foundation}/check_state.omg as chk;\n",
         )
         .unwrap();

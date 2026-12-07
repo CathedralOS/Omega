@@ -1,7 +1,7 @@
 // An exact issuer establishes Token::Issued, and forwarding preserves it for consumption.
 // Expected exit: 0.
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Token { value: u64; }
 domain Token::Issued access |layout|::IssuedBy<|reflect|::callable(Issuer::issue)>;
 trait OtherIssuer { machine issue(value: u64) -> Token in Issued; }

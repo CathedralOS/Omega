@@ -1,5 +1,5 @@
 use main.omg as app;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "foreign_borrowed_array_view" };
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);

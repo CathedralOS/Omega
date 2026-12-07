@@ -121,7 +121,7 @@ fn a_machine_parameter_uses_the_type_bound_at_an_explicit_universe() {
         sources,
         &[(
             "main.omg",
-            r#"use {omega}/language/core/foundation.omg as logic;
+            r#"use {omega}/language/core/proof/foundation.omg as logic;
            data A {}
            public machine pick<u: |logic|::Level, A: |logic|::Type<u>>(x [erased]: A) {}"#,
         )],
@@ -409,7 +409,7 @@ fn machine_identity_arguments_require_callable_declarations() {
         std::str::from_utf8(bundled_declarations::bytes(BundledFile::CoreReflect)).unwrap();
     let option = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../../source/library/core/option.omg"
+        "/../../../../../../../source/library/core/types/option.omg"
     ));
     let numeric_policy =
         std::str::from_utf8(bundled_declarations::bytes(BundledFile::CoreNumericPolicy)).unwrap();
@@ -470,7 +470,7 @@ fn machine_identity_arguments_require_callable_declarations() {
     };
     let source = |argument: &str| {
         format!(
-            "use {{omega}}/language/core/reflect/reflect.omg as reflect;
+            "use {{omega}}/language/core/types/reflect.omg as reflect;
          trait Callback {{ machine read() -> u32; }}
          trait Holds<const Requirement: |reflect|::CallableInfo> {{}}
          data Wrapper<T> {{ item: T; }}

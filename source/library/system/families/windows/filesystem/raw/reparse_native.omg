@@ -1,5 +1,5 @@
 use families/windows/filesystem/raw/private_handles.omg as private_handle;
-use {omega}/language/core/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 // One metadata query, not an arbitrary DeviceIoControl escape. A fresh private
 // synchronous no-follow object owns the output loan through terminal completion.

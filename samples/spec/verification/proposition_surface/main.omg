@@ -14,8 +14,8 @@
 // Compile-checked only: no standard-library dependency, no ProcessExit
 // provider.
 
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/numeric/numeric_policy.omg;
 let terminal_relation<T, const Limit: u32>(value: T): |proof|::Strict<0> =
     Limit == 7;
 

@@ -110,7 +110,7 @@ pub(in crate::tests) fn frontier_with_product_files(
     if !loaded.contains(&"indexing/indexing.omg") {
         let indexing_text = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../../../../../source/library/core/indexing/indexing.omg"
+            "/../../../../../../../source/library/core/collections/indexing.omg"
         ));
         let indexing_tokens = crate::frontend_fixture::Lexer::new(indexing_text)
             .tokenize()
@@ -144,14 +144,14 @@ pub(in crate::tests) fn frontier_with_product_files(
                 "integer/integer.omg",
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../../../../../../source/library/core/integer/integer.omg"
+                    "/../../../../../../../source/library/core/numeric/integer.omg"
                 )),
             ),
             (
                 "numeric_policy/numeric_policy.omg",
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../../../../../../source/library/core/numeric_policy/numeric_policy.omg"
+                    "/../../../../../../../source/library/core/numeric/numeric_policy.omg"
                 )),
             ),
         ] {
@@ -182,7 +182,7 @@ pub(in crate::tests) fn frontier_with_product_files(
             root.join("foundation.omg"),
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../../../../../source/library/core/foundation.omg"
+                "/../../../../../../../source/library/core/proof/foundation.omg"
             )),
             root.clone(),
             None,
@@ -207,11 +207,11 @@ fn bundled_core_imports_keep_the_callers_checked_purpose() {
         "byte_observation",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../../../../../source/library/core/byte_observation/byte_observation.omg"
+            "/../../../../../../../source/library/core/collections/byte_observation.omg"
         )),
     )];
     let imports =
-        "use {omega}/language/core/byte_observation/byte_observation.omg; machine importer() {}";
+        "use {omega}/language/core/collections/byte_observation.omg; machine importer() {}";
     let empty = "machine other() {}";
     for scope in [DependencyScope::Product, DependencyScope::Build] {
         let (product, build) = match scope {

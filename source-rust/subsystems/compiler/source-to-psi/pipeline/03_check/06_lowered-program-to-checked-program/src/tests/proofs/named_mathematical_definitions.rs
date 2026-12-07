@@ -78,7 +78,7 @@ fn mapping_a_finite_sum_checks_the_result_at_the_output_element_type() {
     );
 }
 
-const LEVELS: &str = "use {omega}/language/core/foundation.omg as proof;
+const LEVELS: &str = "use {omega}/language/core/proof/foundation.omg as proof;
     let keep<u: |proof|::Level, v: |proof|::Level, T: |proof|::Type<max(u, succ(v))>>(x: T): T = x;
     let use_keep<u: |proof|::Level, v: |proof|::Level, T: |proof|::Type<max(succ(v), u)>>(x: T): T =
         keep::<u, v, T>(x);

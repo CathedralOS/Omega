@@ -1,6 +1,6 @@
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Input [copy] { value: i32 in |numeric_policy|::Saturating; valid: bool; }
 // One signed decimal token terminated by LF or EOF, at most five digits.
 // Whitespace, CR, empty lines, embedded signs and overflow-shaped tokens reject.

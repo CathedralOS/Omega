@@ -1,8 +1,8 @@
 use domain/model/model.omg;
 use domain/solver/solver.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 public machine number(value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput
 invokes |console|::Console terminates?

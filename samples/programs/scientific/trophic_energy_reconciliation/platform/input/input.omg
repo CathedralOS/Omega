@@ -1,6 +1,6 @@
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Finite decimal tokens, 0..1000. -1 means malformed, missing, or oversized.
 // Separators are ASCII space and LF. EOF terminates a token, never invents one.
 public machine read_number() -> i32 in |numeric_policy|::Saturating

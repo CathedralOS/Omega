@@ -2,9 +2,9 @@
 use super::{Program, READ, UPGRADE, WRITE, report};
 
 const ISSUED_TOKEN: &str = r#"
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
-use {omega}/language/core/access/access.omg as access;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
+use {omega}/language/core/memory/access.omg as access;
 
 data Token [copy] { value: u32; }
 domain Token::Issued access TokenAccess;

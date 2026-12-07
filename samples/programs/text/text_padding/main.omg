@@ -1,9 +1,9 @@
-use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Compute the right-padding needed to align a message to a fixed column width,
 // from the message's carrier length (10 for "ALERT temp").
 //

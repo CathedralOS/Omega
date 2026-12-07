@@ -50,7 +50,7 @@ fn check(name: &str, bindings: &str) -> Result<(), String> {
 fn check_product(name: &str, product: &str, bindings: &str) -> Result<(), String> {
     let build = format!(
         "use main.omg as app;
-use {{omega}}/language/core/external_binding.omg as native;
+use {{omega}}/language/core/process/external_binding.omg as native;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: \"bound\" }};
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
@@ -163,7 +163,7 @@ const DEFAULT_BODY_REFUSAL: &str = "machine default or native-callback requireme
 fn check_with_bound_library(name: &str, body: &str) -> String {
     let library_build = format!(
         "use main.omg as app;
-use {{omega}}/language/core/external_binding.omg as native;
+use {{omega}}/language/core/process/external_binding.omg as native;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Package {{ name: \"bound_library\" }};
     Build::bind_native::<|app|::Raw::read>(builder, macos_arm64, {SLEEP});

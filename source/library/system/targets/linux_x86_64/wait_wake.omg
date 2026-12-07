@@ -1,7 +1,7 @@
 use calling.omg as abi;
 use families/posix/byte_view_calling.omg as byte_views;
 use wait_wake.omg as sys_wait;
-use {omega}/language/core/wait_wake.omg as core_wait;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 
 // Linux x86-64 WaitWake and AtomicWaitWake providers over direct SYS_futex (202).
 // On little-endian x86-64, the low 32 bits of a 64-bit word share its address,

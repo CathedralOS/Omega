@@ -1,4 +1,4 @@
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Zero requires value == 0 { value: u8 in |numeric_policy|::Saturating; }
 machine invalid(value: u8 in |numeric_policy|::Saturating) -> Zero { Zero { value: (value * 2) % 2 } }
 machine main() {}

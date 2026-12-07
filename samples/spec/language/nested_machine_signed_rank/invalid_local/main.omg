@@ -1,6 +1,6 @@
 // A private helper preserves a signed invocation rank, and every complete cycle strictly descends through zero while advancing the explicit counter once.
 // Expected exit: 0
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Remaining { canary: u64; values: [u64; 2]; }
 machine rank(value: u64) -> i8
 requires value <= 7

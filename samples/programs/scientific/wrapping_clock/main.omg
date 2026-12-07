@@ -3,8 +3,8 @@ use clock/model/model.omg;
 use clock/reconstruct/reconstruct.omg;
 use input/reader/reader.omg;
 use report/output/output.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // IND17: independent acquisition counter reconstruction and clock fitting.
 

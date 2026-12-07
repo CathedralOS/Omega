@@ -1,7 +1,7 @@
-use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // Format a number as text -- the reverse of parse_number, and the core of printing
 // numbers. The tens and ones digits are extracted with `/ 10` and `% 10`, turned

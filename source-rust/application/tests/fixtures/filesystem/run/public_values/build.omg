@@ -1,6 +1,6 @@
 use main.omg as program;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "portable_filesystem_values" };

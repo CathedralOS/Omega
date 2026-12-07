@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 
 // Closed source-set packet storage. All byte intervals are half-open within
 // `bytes[0..buffer_length]`. Capacity is 64 KiB so the hosted application runs

@@ -1,7 +1,7 @@
 // Private finite scientific model. Coordinates are synthetic integer grid units.
 // Radius is closed Euclidean distance; a served demand consumes one capacity unit.
 // Arithmetic carriers are wrapping, but fixtures keep every intermediate below 1000.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Site { x: i32 in |numeric_policy|::Wrapping; y: i32 in |numeric_policy|::Wrapping; cost: u64 in |numeric_policy|::Wrapping;
     capacity: u64 in |numeric_policy|::Wrapping; radius: i32 in |numeric_policy|::Wrapping; }
 public data Demand { x: i32 in |numeric_policy|::Wrapping; y: i32 in |numeric_policy|::Wrapping; weight: u64 in |numeric_policy|::Wrapping; }

@@ -1,0 +1,34 @@
+use proof/foundation.omg as proof;
+
+// Algebraic traits pairing total operations with machine-checked laws.
+//
+// Implementing `CommutativeSemiring<T>` supplies `zero`, `one`, `add`, and
+// `mul` together with checked proofs of commutativity, associativity,
+// identity, and distributivity. Once proven, the proof checker can reorder
+// sums and products and normalize natural-coefficient polynomials over `T`.
+//
+// Identity laws refer to `zero()` and `one()` directly (implementations can
+// relate them to constructors by unfolding or lemmas). Law methods return no
+// value so proofs do not need to construct a dummy `T`.
+public trait CommutativeSemiring<T> {
+    // Contract clauses can call these operations because each declares
+    // `reaches none` and cannot crash; implementations must prove that.
+    machine zero() -> T reaches none;
+    machine one() -> T reaches none;
+    machine add(a: T, b: T) -> T reaches none;
+    machine mul(a: T, b: T) -> T reaches none;
+    machine add_comm(a: T, b: T)
+    ensures |proof|::Identity::<T>(add(a, b), add(b, a));
+    machine add_assoc(a: T, b: T, c: T)
+    ensures |proof|::Identity::<T>(add(add(a, b), c), add(a, add(b, c)));
+    machine add_identity(a: T)
+    ensures |proof|::Identity::<T>(add(a, zero()), a);
+    machine mul_comm(a: T, b: T)
+    ensures |proof|::Identity::<T>(mul(a, b), mul(b, a));
+    machine mul_assoc(a: T, b: T, c: T)
+    ensures |proof|::Identity::<T>(mul(mul(a, b), c), mul(a, mul(b, c)));
+    machine mul_identity(a: T)
+    ensures |proof|::Identity::<T>(mul(a, one()), a);
+    machine mul_distributes(a: T, b: T, c: T)
+    ensures |proof|::Identity::<T>(mul(a, add(b, c)), add(mul(a, b), mul(a, c)));
+}

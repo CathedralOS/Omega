@@ -4,7 +4,7 @@
 // The word code orders routes lexicographically; retain the first tied optimum.
 use routing/model/model.omg;
 use routing/visit/visit.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 public machine solve(plan: @|model|::Plan, certificate: @mutable |model|::Certificate) terminates? {
     certificate.feasible = 0 as + |numeric_policy|::Saturating;

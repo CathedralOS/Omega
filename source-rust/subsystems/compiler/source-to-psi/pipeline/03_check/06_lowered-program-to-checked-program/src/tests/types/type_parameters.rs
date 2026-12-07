@@ -3823,8 +3823,8 @@ fn typed_static_parameters_behavior_changes_and_authority_boundaries() {
 
     // 3. A declared conformer named as an exact-machine authority route must reject.
     let conformer_as_exact_route = r#"
-        use {omega}/language/core/layout.omg;
-        use {omega}/language/core/reflect/reflect.omg as reflect;
+        use {omega}/language/core/memory/layout.omg;
+        use {omega}/language/core/types/reflect.omg as reflect;
         trait Issuer { machine make(x: u64) -> u64 in u64::Tagged reaches none; }
         domain u64::Tagged
             access |layout|::IssuedByAny<2, [|reflect|::callable(Issuer::make), |reflect|::callable(mint)]>;
@@ -3843,8 +3843,8 @@ fn typed_static_parameters_behavior_changes_and_authority_boundaries() {
     // 4. A row or binding expression applied to a plain machine whose body needs the
     //    requirement's authority must reject at the machine.
     let plain_machine_needs_authority_expr = r#"
-        use {omega}/language/core/layout.omg;
-        use {omega}/language/core/reflect/reflect.omg as reflect;
+        use {omega}/language/core/memory/layout.omg;
+        use {omega}/language/core/types/reflect.omg as reflect;
         trait Issuer { machine make(x: u64) -> u64 in u64::Tagged reaches none; }
         domain u64::Tagged
             access |layout|::IssuedBy<|reflect|::callable(Issuer::make)>;
@@ -3881,8 +3881,8 @@ fn typed_static_parameters_behavior_changes_and_authority_boundaries() {
     );
 
     let plain_machine_needs_authority_row = r#"
-        use {omega}/language/core/layout.omg;
-        use {omega}/language/core/reflect/reflect.omg as reflect;
+        use {omega}/language/core/memory/layout.omg;
+        use {omega}/language/core/types/reflect.omg as reflect;
         trait Issuer { machine make(x: u64) -> u64 in u64::Tagged reaches none; }
         domain u64::Tagged
             access |layout|::IssuedBy<|reflect|::callable(Issuer::make)>;

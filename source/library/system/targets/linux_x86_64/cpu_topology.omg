@@ -1,6 +1,6 @@
 use cpu_topology.omg as cpu_topology;
-use {omega}/language/core/wait_wake.omg as core_wait;
-use {omega}/language/core/filesystem_authority.omg as filesystem;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem;
 
 // Linux host CPU and cache topology provider over sysfs and `libc.so.6`,
 // shared by `linux_x86_64` and `linux_arm64`.

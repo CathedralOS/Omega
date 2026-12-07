@@ -1,5 +1,5 @@
-use {omega}/language/core/never.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/types/never.omg;
+use {omega}/language/core/process/process_exit.omg;
 
 // The public result carries non-return through an ordinary wrapper. Receiving
 // it at u32 must create no value, while the terminal keeps the exact status.

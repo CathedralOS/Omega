@@ -6,7 +6,7 @@ use diagnostics::{RefusalKind, TypingRefusalKind};
 #[test]
 fn only_the_bundled_installer_requires_interrupt_registration_operands() {
     let edited = "public machine X86StaticInterruptScope::run() -> bool { true }";
-    let call = "use {omega}/language/core/static_interrupt.omg; machine main() -> bool { |static_interrupt|::X86StaticInterruptScope::run() }";
+    let call = "use {omega}/language/core/hardware/static_interrupt.omg; machine main() -> bool { |static_interrupt|::X86StaticInterruptScope::run() }";
     let ordinary = packages(
         &[(0, "static_interrupt.omg", edited), (31, "main.omg", call)],
         &[],
@@ -46,7 +46,7 @@ fn a_requirement_keeps_its_declaration_in_a_machine_slot_and_its_contract_in_a_t
 
     let files = bundled_core_sources();
     let source = "
-        use {omega}/language/core/reflect/reflect.omg as reflect;
+        use {omega}/language/core/types/reflect.omg as reflect;
         boundary trait Timer { machine tick() reaches none; }
         trait Slot<const Requirement: |reflect|::CallableInfo> {}
         TimerSlot satisfies Slot<|reflect|::callable(Timer::tick)> {}
@@ -120,7 +120,7 @@ fn a_record_and_a_bound_read_the_requirement_declared_by_their_trait() {
 
     let files = bundled_core_sources();
     let source = "
-        use {omega}/language/core/reflect/reflect.omg as reflect;
+        use {omega}/language/core/types/reflect.omg as reflect;
         boundary trait Timer { machine tick() reaches none; }
         trait Slot<const Requirement: |reflect|::CallableInfo> {}
         TimerSlot satisfies Slot<|reflect|::callable(Timer::tick)> {}

@@ -16,7 +16,7 @@ fn uefi_package_can_partition_backing_with_the_bundled_bump_strategy() {
             (
                 "allocator.omg",
                 r#"use {allocation_bump}/bump/bump.omg as bump;
-                use {omega}/language/core/extent.omg as range;
+                use {omega}/language/core/memory/extent.omg as range;
                 public data Partition {
                     issued: |range|::Extent in |range|::Extent::Granted & |range|::Extent::Vacant;
                     strategy: |bump|::Bump;

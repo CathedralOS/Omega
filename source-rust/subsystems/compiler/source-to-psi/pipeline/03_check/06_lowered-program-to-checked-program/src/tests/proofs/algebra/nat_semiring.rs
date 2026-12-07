@@ -19,11 +19,11 @@ const UNLICENSED: &str = include_str!(
 );
 const NAT: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../../../../../source/library/core/nat.omg"
+    "/../../../../../../../source/library/core/math/nat.omg"
 ));
 const ALGEBRA: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../../../../../source/library/core/algebra.omg"
+    "/../../../../../../../source/library/core/proof/algebra.omg"
 ));
 
 /// The laws `nat.omg` binds to the trait's seven law requirements.
@@ -189,7 +189,7 @@ fn an_operation_outside_the_conformance_gets_no_license_from_it() {
 pub(in crate::tests) fn library_declarations() -> String {
     let start = NAT.find("public data Nat {").expect("the data declaration");
     let mut program = String::from(
-        "use {omega}/language/core/algebra.omg;\nuse {omega}/language/core/foundation.omg as proof;\n",
+        "use {omega}/language/core/proof/algebra.omg;\nuse {omega}/language/core/proof/foundation.omg as proof;\n",
     );
     let mut skipping = false;
     for line in NAT[start..].lines() {

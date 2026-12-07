@@ -1,4 +1,4 @@
-use {omega}/language/core/extent.omg as extent;
+use {omega}/language/core/memory/extent.omg as extent;
 
 // Authority representing operating-system anonymous virtual-memory page mapping
 // (`mmap`/`munmap` on POSIX, `VirtualAlloc`/`VirtualFree` on Windows).

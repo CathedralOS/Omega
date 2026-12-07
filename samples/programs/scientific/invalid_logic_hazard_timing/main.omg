@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 // Complete intended-invalid source: a declared positive-delay obligation fails.
 data Main { }
 machine positive_delay(delay: u64) requires delay > 0 { }

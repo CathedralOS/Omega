@@ -1,5 +1,5 @@
 use domain/model/model.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public machine qualify(a: @mutable |model|::Analysis) terminates? {
  a.residual = 0.0; a.orthogonality = 0.0; a.error = 0.0;
  transition { _ -> matrix(a, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0.0, 0.0) }

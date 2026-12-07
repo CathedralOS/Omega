@@ -1,7 +1,7 @@
 // Expected exit: 0
 // Twenty-two values are live at once, more than allocation has registers,
 // so allocation must spill some of them.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine main() crashes? Trap {
     let seed: u64 in |numeric_policy|::Wrapping = 0u64 as u64 + |numeric_policy|::Wrapping;
     let v1: u64 in |numeric_policy|::Wrapping = seed + 1;

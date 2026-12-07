@@ -4,8 +4,8 @@
 // slots from the same entry; `reaches StandardOutput +
 // ProcessExit` grants output authority and the terminal outcome
 // through the exact canonical requirement with its i32 status.
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 machine dbl(x: i32) -> i32
 requires

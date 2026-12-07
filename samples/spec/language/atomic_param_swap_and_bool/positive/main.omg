@@ -1,5 +1,5 @@
 // Expected exit: 0
-use {omega}/language/core/layout.omg;
+use {omega}/language/core/memory/layout.omg;
 
 domain<const Bound: u32> u32::AtMost<Bound> requires self <= Bound;
 domain bool::FalseOnly requires self == false;

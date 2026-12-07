@@ -3,7 +3,7 @@
 // Every visit consumes one minute. Each drop returns its vial to depot zero.
 // Saturating arithmetic is explicit; admitted inputs bound all totals below 256,
 // so no reachable operation saturates. No external numerical package is used.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Plan {
     capacity: i32 in |numeric_policy|::Saturating;
     site_a: i32 in |numeric_policy|::Saturating;

@@ -28,7 +28,7 @@ fn a_const_argument_still_owes_its_declared_requirement() {
 #[test]
 fn a_static_record_is_indexed_by_the_exact_selected_requirement() {
     let source = r#"
-        use {omega}/language/core/reflect/reflect.omg;
+        use {omega}/language/core/types/reflect.omg;
         boundary trait Timer {
             machine tick() reaches none;
             machine tock() reaches none;
@@ -94,7 +94,7 @@ fn a_matching_signature_does_not_bind_a_callback_to_the_requirement() {
 #[test]
 fn enum_static_arguments_retain_their_value_across_a_forwarding_call() {
     let source = r#"
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/task.omg;
 const split_plan: |task|::ActivationStorage = |task|::ActivationStorage::Split;
 
 machine choose<const Plan: |task|::ActivationStorage>() -> u32 {
@@ -119,7 +119,7 @@ machine main() crashes? Trap {
 #[test]
 fn an_ordinary_caller_runs_the_core_worker_with_distinct_job_and_outcome_types() {
     let source = r#"
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 machine call<Arguments, T, const Target: |task|::TaskWorker<Arguments, T>>(job: Arguments) -> T
 suspends? blocks? crashes? Trap crashes? Abort {
@@ -206,7 +206,7 @@ machine main() crashes? Trap {
 #[test]
 fn a_selected_worker_and_an_independent_call_each_keep_their_own_waits() {
     let source = r#"
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/task.omg;
 machine fixed(arguments: u32) -> u32 suspends? { arguments }
 machine work(arguments: u32) -> bool blocks? { arguments == 1u32 }
 machine call<const Target: |task|::TaskWorker<u32, bool>>(job: u32) -> bool suspends? blocks? crashes? Trap crashes? Abort terminates? {
@@ -232,7 +232,7 @@ fn choosing_activation_storage_alone_does_not_establish_custody() {
     ] {
         let missing_authority = format!(
             r#"
-use {{omega}}/language/core/task.omg;
+use {{omega}}/language/core/concurrency/task.omg;
 machine schedule<const Worker: |task|::TaskWorker<u32, u32>, const Plan: |task|::ActivationStorage>(job: u32) -> |task|::{outcome}
 reaches |task|::TaskRuntime invokes |task|::TaskRuntime blocks? crashes? Trap crashes? Abort {{
     blocks? |task|::TaskRuntime::{entry}::<u32, u32, Worker, Plan>(job)
@@ -248,7 +248,7 @@ machine main() {{}}
 
         let unqualified_authority = format!(
             r#"
-use {{omega}}/language/core/task.omg;
+use {{omega}}/language/core/concurrency/task.omg;
 machine schedule<const Worker: |task|::TaskWorker<u32, u32>, const Plan: |task|::ActivationStorage>(
     authority: |task|::TaskRuntimeAuthority,
     job: u32
@@ -560,9 +560,9 @@ machine main() {}
 #[test]
 fn a_library_forwards_activation_storage_to_prepare_and_machines_reject_storage_clauses() {
     let forwarded = r#"
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/never.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/types/never.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 machine worker(input: u32) -> u32 reaches none { input +% 11u32 }
 
@@ -605,7 +605,7 @@ machine main() blocks? crashes? Trap crashes? Abort terminates? {
 
     // Negative twin: forwarding an unrelated enum carrier into ReadyActivation/prepare rejects.
     let wrong_carrier = r#"
-use {omega}/language/core/activation.omg;
+use {omega}/language/core/concurrency/activation.omg;
 data OtherStorage [copy] { case Fixed; case Split; }
 machine worker(input: u32) -> u32 reaches none { input }
 machine prepare_wrong<'storage, const Plan: OtherStorage>(
@@ -624,10 +624,10 @@ machine main() {}
 
     // Negative twins: neither a machine declaration nor a `suspends` clause may name a storage plan.
     for invalid in [
-        "use {omega}/language/core/task.omg;\nmachine work() suspends Fixed {}\nmachine main() {}\n",
-        "use {omega}/language/core/task.omg;\nmachine work() suspends Split {}\nmachine main() {}\n",
-        "use {omega}/language/core/task.omg;\nmachine work() suspends(Split) {}\nmachine main() {}\n",
-        "use {omega}/language/core/task.omg;\nmachine work() storage Split suspends? {}\nmachine main() {}\n",
+        "use {omega}/language/core/concurrency/task.omg;\nmachine work() suspends Fixed {}\nmachine main() {}\n",
+        "use {omega}/language/core/concurrency/task.omg;\nmachine work() suspends Split {}\nmachine main() {}\n",
+        "use {omega}/language/core/concurrency/task.omg;\nmachine work() suspends(Split) {}\nmachine main() {}\n",
+        "use {omega}/language/core/concurrency/task.omg;\nmachine work() storage Split suspends? {}\nmachine main() {}\n",
     ] {
         let (output, report) = program::invoke(invalid, &["--check"]);
         assert!(!output.status.success(), "{invalid}\n{report}");
@@ -638,7 +638,7 @@ machine main() {}
 fn selecting_split_activation_storage_rejects_explicitly_without_fallback_to_fixed() {
     // TaskRuntime Split has no realization yet and must reject explicitly without falling back to Fixed.
     let source = r#"
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 machine worker(input: u32) -> u32 reaches none { input +% 1u32 }
 
@@ -661,8 +661,8 @@ blocks? suspends? crashes? Trap crashes? Abort {
 "#;
     let build = r#"
 use main.omg as app;
-use {omega}/language/core/task.omg;
-use {omega}/language/core/task_scheduler.omg as task_scheduler;
+use {omega}/language/core/concurrency/task.omg;
+use {omega}/language/core/concurrency/task_scheduler.omg as task_scheduler;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "split_task_rejected" };
     Build::select_provider::<|task|::TaskRuntimeAuthorityIssuer, |task_scheduler|::CheckedTaskRuntimeAuthorityIssuer>(plan, linux_x86_64);
@@ -699,9 +699,9 @@ machine build(plan: @mutable BuildPlan) {
 fn split_activation_runs_under_both_plans_separates_retained_from_execution_and_nests_fixed_child()
 {
     let source = r#"
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/never.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/types/never.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 machine failed() -> |never|::Never reaches none crashes Trap { crash Trap; }
 
@@ -835,9 +835,9 @@ machine main() blocks? crashes? Trap crashes? Abort terminates? {
 
     // Negative twin: step_fixed cannot consume a Split ReadyActivation.
     let wrong_step = r#"
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/never.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/types/never.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 machine worker(input: u32) -> u32 reaches none { input }
 machine failed() -> |never|::Never reaches none crashes Trap { crash Trap; }
@@ -861,11 +861,11 @@ machine main() {}
 #[test]
 fn split_activation_parks_with_lent_local_and_reuses_execution_backing() {
     let source = r#"
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/generator.omg;
-use {omega}/language/core/never.omg;
-use {omega}/language/core/reply.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/generator.omg;
+use {omega}/language/core/types/never.omg;
+use {omega}/language/core/concurrency/reply.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 data Packet { a: u32; b: u32; }
 data SharedReq<'slot> =
@@ -1164,11 +1164,11 @@ machine main() crashes? Trap {
 #[test]
 fn split_activation_builds_for_all_five_hosted_targets_and_matches_psi_natively() {
     let source = r#"
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/generator.omg;
-use {omega}/language/core/never.omg;
-use {omega}/language/core/reply.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/generator.omg;
+use {omega}/language/core/types/never.omg;
+use {omega}/language/core/concurrency/reply.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 data Packet { a: u32; b: u32; }
 data SharedReq<'slot> =

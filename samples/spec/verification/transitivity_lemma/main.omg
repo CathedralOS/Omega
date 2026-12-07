@@ -7,7 +7,7 @@
 // Compile-checked only: declaration surface, no standard-library
 // dependency, no ProcessExit provider.
 
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine less_than_transitive(a: u64, b: u64, c: u64)
 requires
     a < b,

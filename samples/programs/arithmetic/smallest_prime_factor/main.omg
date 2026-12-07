@@ -1,5 +1,5 @@
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // Smallest prime factor by trial division. Walk d = 2, 3, 4, ... and return the
 // first d that divides n; if d * d ever exceeds n with no divisor found, n is

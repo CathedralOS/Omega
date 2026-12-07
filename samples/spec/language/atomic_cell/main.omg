@@ -1,7 +1,7 @@
 // A successful exchange installs 99. On mismatch its result carries the
 // value observed by the instruction.
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 data Main {
     counter: AtomicU32;

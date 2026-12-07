@@ -1,4 +1,4 @@
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 use families/windows/filesystem/removal/native.omg as windows_filesystem_removal;
 use families/windows/filesystem/raw/directory_native.omg as windows_filesystem_directory;
 use families/windows/filesystem/raw/file_control_native.omg as windows_filesystem_file_control;

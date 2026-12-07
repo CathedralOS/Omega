@@ -1,6 +1,6 @@
 use helper/helper.omg;
 use model/model.omg;
-use {omega}/language/core/math.omg;
+use {omega}/language/core/math/math.omg;
 
 machine observe(lab:@mutable |model|::Measurements) {lab.events=1;lab.first=0;lab.second=1;lab.time=2.0;lab.impulse=1.5;lab.px=1.0;lab.energy=0.5;lab.initial_x=1.0;lab.initial_energy=0.5;}
 machine main(probe:@mutable |model|::Probe) {

@@ -3,8 +3,8 @@ use configuration/configuration.omg;
 use control/pursuit/pursuit.omg;
 use control/state/state.omg as control_state;
 use simulation/clock/clock.omg;
-use {omega}/language/core/iteration.omg;
-use {omega}/language/core/nat.omg;
+use {omega}/language/core/collections/iteration.omg;
+use {omega}/language/core/math/nat.omg;
 
 public machine clear_intents<const Actors: u64>(intents: @mutable |control_state|::IntentSet<Actors>)
 requires Actors >= 1 {

@@ -1,7 +1,7 @@
 // A byte store in a record containing a reference descriptor
 // does not require the referenced LayoutStorage policy's unknown geometry.
 // Expected exit: 0
-use {omega}/language/core/layout.omg;
+use {omega}/language/core/memory/layout.omg;
 data Payload [copy] { value: u64; }
 PayloadLayout<const Marker: u64> satisfies |layout|::FixedLayout<Payload> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {

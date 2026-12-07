@@ -37,8 +37,8 @@ export const chapters: Chapter[] = [
         title: "The smallest whole program",
         figure: {
           kind: "code",
-          code: `use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/process_authority.omg;
+          code: `use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
 
 machine start() reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit {
@@ -374,8 +374,8 @@ ensures
         title: "Reach is declared, then checked",
         figure: {
           kind: "code",
-          code: `use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/process_authority.omg;
+          code: `use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
 
 machine start() reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit {
@@ -464,8 +464,8 @@ machine build(builder: @mutable Build) {
     );
 }`,
           filename: "build.omg",
-          companion: `use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/process_authority.omg;
+          companion: `use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
 
 machine start() reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit {
@@ -496,8 +496,8 @@ machine start() reaches |process_authority|::StandardOutput + |process_exit|::Pr
         title: "Pad it yourself",
         figure: {
           kind: "code",
-          code: `use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/process_authority.omg;
+          code: `use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
 
 machine clear(line: @mutable [u8; 28]) {
@@ -567,8 +567,8 @@ machine main() reaches |process_authority|::StandardOutput + |process_exit|::Pro
         title: "The exit code is an answer",
         figure: {
           kind: "code",
-          code: `use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/process_authority.omg;
+          code: `use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
 
 // Expected exit: 70.
@@ -636,8 +636,8 @@ machine start() reaches |process_authority|::StandardOutput + |process_exit|::Pr
         title: "The program, whole",
         figure: {
           kind: "code",
-          code: `use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/process_authority.omg;
+          code: `use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
 
 // Expected exit: 4.

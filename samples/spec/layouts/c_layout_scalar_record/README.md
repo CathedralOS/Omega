@@ -7,7 +7,7 @@ Parent: `library representation families` in [TASKS.md](../../../../../TASKS.md)
 All nine transport places pass native Windows x86_64/Terminal execution with
 exit 0, and all nine authored twins reject in
 [pilot 41317050719](https://github.com/CathedralOS/Omega/actions/runs/41317050719).
-The ordinary [core policy](../../../../../source/library/core/c_layout.omg)
+The ordinary [core policy](../../../../../source/library/core/memory/c_layout.omg)
 computes scalar placement from the target-resolved schema. It selects no compiler
 format registration and grants no foreign or storage authority.
 

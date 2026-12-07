@@ -1,4 +1,4 @@
-use {omega}/language/core/nat.omg;
+use {omega}/language/core/math/nat.omg;
 use io/input/input.omg;
 // Status: 0 liquid, 1 vapor, 2 two_phase, 3 non_identifiable,
 // 4 bubble_boundary, 5 dew_boundary. Only positive-abundance K values

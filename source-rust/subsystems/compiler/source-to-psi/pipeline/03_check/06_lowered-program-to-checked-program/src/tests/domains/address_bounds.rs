@@ -226,7 +226,7 @@ machine build_entry() {}",
     ]
     .map(|(name, source)| (name, violation(source)));
     let qualified_count = crate::tests::boundary_calls::try_typed(
-        "use {omega}/language/core/numeric_policy/numeric_policy.omg;
+        "use {omega}/language/core/numeric/numeric_policy.omg;
 machine probe(base: address, count: u64 in |numeric_policy|::Trapping) -> address { base + count }
 machine build_entry() {}",
     )
@@ -288,7 +288,7 @@ machine build_entry() {}",
     );
     assert!(wrapping.contains("arithmetic on an address"), "{wrapping}");
     let qualified_count = crate::tests::boundary_calls::try_typed(
-        "use {omega}/language/core/numeric_policy/numeric_policy.omg;
+        "use {omega}/language/core/numeric/numeric_policy.omg;
 machine probe(base: address, count: u64 in |numeric_policy|::Trapping) -> address { base - count }
 machine build_entry() {}",
     )
@@ -309,7 +309,7 @@ machine build_entry() {}",
 fn a_transparent_predicate_keeps_ordinary_address_geometry() {
     let source = |input_contract: &str| {
         format!(
-            "use {{omega}}/language/core/foundation.omg as proof;
+            "use {{omega}}/language/core/proof/foundation.omg as proof;
 
 public let no_wrap(base: address, length: u64): |proof|::Strict<0> =
     embed(base) + embed(length) <= address::Bound;
@@ -406,7 +406,7 @@ fn a_transparent_definition_takes_a_value_binder_from_its_static_argument() {
     // A machine's own binder stands for its input in the definition's.
     assert_eq!(
         verdict(
-            "use {omega}/language/core/foundation.omg as proof;
+            "use {omega}/language/core/proof/foundation.omg as proof;
 
 let below<Limit: u64>(value: u64): |proof|::Strict<0> = value < Limit;
 machine check<Bound: u64>(value: u64) -> u64 requires below::<Bound>(value) && Bound <= 10
@@ -419,7 +419,7 @@ machine build_entry() { let checked: u64 = check::<10>(3); }"
     // parameter and unfolds at its static type argument.
     assert_eq!(
         verdict(
-            "use {omega}/language/core/foundation.omg as proof;
+            "use {omega}/language/core/proof/foundation.omg as proof;
 
 let holds<T: |proof|::Type<0>>(value: u64): |proof|::Strict<0> = value < 10;
 machine check(value: u64) -> u64 requires holds::<u64>(value) ensures result < 10 { value }
@@ -429,7 +429,7 @@ machine build_entry() { let checked: u64 = check(3); }"
     );
     assert_eq!(
         verdict(
-            "use {omega}/language/core/foundation.omg as proof;
+            "use {omega}/language/core/proof/foundation.omg as proof;
 
 let holds<T>(value: u64): |proof|::Strict<0> = value < 10;
 machine check(value: u64) -> u64 requires holds::<u64>(value) ensures result < 10 { value }
@@ -438,7 +438,7 @@ machine build_entry() { let checked: u64 = check(3); }"
         "accepted"
     );
     let tight = judge_build(
-        "use {omega}/language/core/foundation.omg as proof;
+        "use {omega}/language/core/proof/foundation.omg as proof;
 
 let holds<T>(value: u64): |proof|::Strict<0> = value < 10;
 machine check(value: u64) -> u64 requires holds::<u64>(value) ensures result < 9 { value }
@@ -464,7 +464,7 @@ machine build_entry() { let checked: u64 = check(3); }",
 fn a_named_proposition_over_numbers_unfolds_at_its_arguments() {
     let program = |argument: &str| {
         format!(
-            "use {{omega}}/language/core/foundation.omg as proof;
+            "use {{omega}}/language/core/proof/foundation.omg as proof;
 let bounded(value: i32): |proof|::Strict<0> = value >= 0 && value <= 10;
 let bounded_alias(value: i32): |proof|::Strict<0> = bounded(value + 0);
 machine check(input: i32) -> i32 requires bounded_alias(input) ensures bounded(result) {{ input }}

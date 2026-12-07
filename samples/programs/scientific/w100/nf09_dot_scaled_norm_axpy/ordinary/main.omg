@@ -1,5 +1,5 @@
 // Expected exit: 0.
-use {omega}/language/core/linear_algebra/linear_algebra.omg;
+use {omega}/language/core/math/linear_algebra.omg;
 
 // Ordinary geometry and disjoint/self axpy. Frozen oracle: dot=11,
 // norm=5, axpy=(7,10), self axpy=(21,30). Empty dot/norm are zero.

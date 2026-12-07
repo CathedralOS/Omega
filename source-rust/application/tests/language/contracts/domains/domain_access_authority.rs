@@ -195,7 +195,7 @@ machine main() {}
 #[test]
 fn fixed_byte_array_domain_qualification_and_removal_agree_on_psi_and_native() {
     let positive = r#"
-use {omega}/language/core/byte_observation/byte_observation.omg as byte_observation;
+use {omega}/language/core/collections/byte_observation.omg as byte_observation;
 
 domain [u8; 4]::Ascii requires |byte_observation|::ascii_only(@self[..]);
 
@@ -229,8 +229,8 @@ machine main() crashes? Trap {
 #[test]
 fn selected_requirement_issuance_and_record_case_casts_agree_on_psi_and_native() {
     let positive = r#"
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 data Ticket [copy] { number: u32; }
 domain Ticket::Req access |layout|::IssuedBy<|reflect|::callable(Grants::grant)>;

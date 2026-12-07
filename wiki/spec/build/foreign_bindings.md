@@ -71,7 +71,7 @@ never waives verification of the compiler distribution or its sealed primitives.
 ## Locator values
 
 `ForeignBinding<ObjectLength, SymbolLength, VersionLength>`
-(`source/library/core/external_binding.omg`) carries compile-time native
+(`source/library/core/process/external_binding.omg`) carries compile-time native
 locators as closed data, not runtime provider slots; a validated locator neither
 selects a call nor grants runtime authority.
 

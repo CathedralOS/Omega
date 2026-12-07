@@ -1,5 +1,5 @@
 use input.omg as input_packet;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 
 // Product and Build source table validation.
 // All checks run on the buffered closed source set before any compilation or

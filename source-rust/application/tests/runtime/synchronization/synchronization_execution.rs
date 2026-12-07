@@ -94,8 +94,8 @@ machine build(builder: @mutable BuildPlan) {
     //    lock-protected counter passes and executes identically on Psi and native.
     let app_valid = r#"
 use {sync_kit}/main.omg as sync;
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 data Shared {
     lock: |sync|::Lock;
@@ -249,8 +249,8 @@ public machine main() terminates? blocks? crashes? Abort crashes? Trap {
     // 4. Negative: cross-package AB-BA lock inversion must reject.
     let app_abba = r#"
 use {sync_kit}/main.omg as sync;
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/task.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 data Pair { first: |sync|::Lock; second: |sync|::Lock; }
 data PairRef<'s> { pair: @'s Pair; }

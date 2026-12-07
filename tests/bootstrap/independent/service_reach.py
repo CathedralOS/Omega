@@ -44,8 +44,8 @@ def terminal_cases():
             outcome = b'\0' + struct.pack('<II', code, source_coordinate)
         return name, packet, outcome
 
-    import_exit = b'use {omega}/language/core/process_exit.omg;\n'
-    import_never = b'use {omega}/language/core/never.omg;\n'
+    import_exit = b'use {omega}/language/core/process/process_exit.omg;\n'
+    import_never = b'use {omega}/language/core/types/never.omg;\n'
     marker = b'machine main()->u8 reaches |process_exit|::ProcessExit {42}'
     # Empty-brace arms complete a Unit result. Calling both choices makes
     # an accidental write on the early-return path observable.
@@ -111,7 +111,7 @@ def provider_cases():
     provider = (ROOT / 'source/library/system/process_exit.omg').read_bytes()
     packages = [('app', 0), ('omega_language_core', 1), ('system', 2)]
     paths = ['main.omg', 'process_exit.omg', 'never.omg', 'process_exit_native.omg', 'process_exit.omg']
-    marker = b'use {omega}/language/core/process_exit.omg; machine main()->u8 reaches |process_exit|::ProcessExit {42}'
+    marker = b'use {omega}/language/core/process/process_exit.omg; machine main()->u8 reaches |process_exit|::ProcessExit {42}'
 
     def trial(name, app=marker, outcome=None, *, boundary=primitive, wrapper=provider, result=bottom):
         units = [(0, app), (1, service), (1, result), (1, boundary), (2, wrapper)]
@@ -174,7 +174,7 @@ def provider_cases():
     yield trial('forwarded-name', wrapper=provider.replace(b'return_code', b'status'))
     body = b'{|process_exit|::ProcessExit::exit_process(253);}'
     yield trial('provider-does-not-install', marker.replace(b'{42}', body), (2, 1, b'boundary trait ProcessExit'))
-    direct = b'use {omega}/language/core/process_exit_native.omg; machine main()->u8 {|process_exit_native|::ProcessExitPrimitive(253);}'
+    direct = b'use {omega}/language/core/process/process_exit_native.omg; machine main()->u8 {|process_exit_native|::ProcessExitPrimitive(253);}'
     yield trial('primitive-does-not-install', direct, (2, 3, b'public boundary machine'))
     selected = b'use {stdlib}/process_exit.omg; machine main()->u8 {|process_exit|::NativeProcessExit::exit_process(253);}'
     yield trial('implementation-does-not-install', selected, (2, 4, b'NativeProcessExit satisfies'))
@@ -230,7 +230,7 @@ def provider_cases():
 
 def byte_output_cases():
     encode = runpy.run_path(str(ROOT / 'tests/bootstrap/independent/construct.py'))['encode']
-    core = (ROOT / 'source/library/core/numeric_conversion.omg').read_bytes()
+    core = (ROOT / 'source/library/core/numeric/numeric_conversion.omg').read_bytes()
     signature = b'public machine narrow_i32_to_u8_wrapping('
     start = core.index(signature)
     function = core[start:core.index(b'\n}', start) + 2]
@@ -322,7 +322,7 @@ def rooted_application_cases():
     paths = ['main.omg', 'process_exit.omg', 'never.omg', 'process_exit_native.omg']
     bind = b'Build::bind(builder, alpha_bootstrap::ProgramEntry, |main_file|::entry_start);'
     selection = b'Build::select_provider::<|process_exit|::ProcessExit,|main_file|::NativeProcessExit>(builder,alpha_bootstrap);'
-    config = (b'use main.omg as main_file;use {omega}/language/core/process_exit.omg; machine build(builder:@mutable BuildPlan){'
+    config = (b'use main.omg as main_file;use {omega}/language/core/process/process_exit.omg; machine build(builder:@mutable BuildPlan){'
               b'builder.product=BuildProduct::Application{name:"app"};' + bind + selection + b'}')
     pure = b'public machine entry_start()->u8 {42}'
     effect = b'public machine entry_start() reaches |process_exit|::ProcessExit {|process_exit|::ProcessExit::exit_process(-257i32);}'
@@ -370,7 +370,7 @@ def rooted_application_cases():
     yield trial('build-wrong-role-name', config.replace(b'"app"', b'"other"'))
     yield trial('build-other-target', config.replace(b'alpha_bootstrap::ProgramEntry', b'other::ProgramEntry'))
     yield trial('build-unresolved-entry', config.replace(b'|main_file|::entry_start)', b'|main_file|::absent)'))
-    yield trial('build-unresolved-import', config.replace(b'use {omega}/language/core/process_exit.omg;', b''))
+    yield trial('build-unresolved-import', config.replace(b'use {omega}/language/core/process/process_exit.omg;', b''))
     yield trial('build-unfinished', config[:-1] + b'Build::unknown(builder);}')
     # The same local helper and declaration can appear in three deployments.
     # Only execution of its Alpha selection supplies this target's provider.

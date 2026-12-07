@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 // Complete current-main witness: static bounded-byte loans on conditional edges.
 // Expected exit: 70.
 data Main { }

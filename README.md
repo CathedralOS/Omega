@@ -334,7 +334,7 @@ for `system_time_as_file_time` from `build.omg`.
 
 ```omega
 use families/windows/time_host_native.omg as clock;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Package { name: "system" };

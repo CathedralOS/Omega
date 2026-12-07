@@ -1,5 +1,5 @@
 use model/model.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // All 4^4 choices are exhausted: 0/1 fresh bars, 2 remnant, 3 unfulfilled.
 // Objective: maximum count, maximum useful length, minimum fresh bars,
 // minimum opened material. Ascending code is the deterministic tie break.

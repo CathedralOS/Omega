@@ -1,8 +1,8 @@
 // The twin of `pass/cited_at_its_own_machine` that cites the law at
 // `Other` instead of `Step`. The cited premise is then that `Other` leaves
 // `a` as it is, which nothing shows, so the law is refused.
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

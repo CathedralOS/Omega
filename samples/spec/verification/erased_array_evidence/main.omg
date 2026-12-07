@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 // Expected exit: 70
 // The retained runtime argument determines this oracle; erased evidence cannot.
 

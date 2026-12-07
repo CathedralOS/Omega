@@ -14,10 +14,10 @@
 // dependency.
 
 
-use {omega}/language/core/byte_observation/byte_observation.omg;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/collections/byte_observation.omg;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public domain [u8]::Utf8
 requires
     |byte_observation|::valid_utf8(@self[..]);

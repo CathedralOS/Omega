@@ -154,7 +154,7 @@ machine build(builder: @mutable BuildPlan) {
 }"#,
     )
     .unwrap();
-    let source = r#"use {omega}/language/core/numeric_policy/numeric_policy.omg;
+    let source = r#"use {omega}/language/core/numeric/numeric_policy.omg;
 public domain u64::Km;
 public boundary trait Reader {
     machine take(first: u64 in |numeric_policy|::Wrapping, second: u64 in Km & |numeric_policy|::Saturating, third: u64 in |numeric_policy|::Trapping) -> u64
@@ -168,7 +168,7 @@ public LocalReader satisfies Reader {
     assert!(report.contains("fresh-analysis complete"), "{report}");
 
     // This declaration shadows core Wrapping; its nominal membership must survive review.
-    let shadow = r#"use {omega}/language/core/numeric_policy/numeric_policy.omg;
+    let shadow = r#"use {omega}/language/core/numeric/numeric_policy.omg;
 public domain u64::Wrapping;
 public domain u64::Km;
 public boundary trait Reader {

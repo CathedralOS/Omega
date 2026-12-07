@@ -10,7 +10,7 @@ Psi retains the numeric execution identity, operand and result carriers, and ari
 operands into exact rational or special-value meanings and implements rounding,
 arithmetic, comparisons, classification, square root, conversion, directed
 operations, fused/unfused arithmetic, and policy adapters. Its format records
-match the [core records](../../../../../source/library/core/float_format.omg).
+match the [core records](../../../../../source/library/core/float/float_format.omg).
 [bignum](../../../../foundation/bignum/bignum.rs) supplies exact arithmetic and rounding; host `f64`
 does not define the meaning of a landed `f32` operation.
 

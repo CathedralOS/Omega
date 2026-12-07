@@ -6,8 +6,8 @@
 // `next = saturating_sub(a, b)`. Its negative twin keeps that citation and
 // recurses at `a` itself. Outside core, `pred` is private, so the done arm
 // names the case's field `w` where core wrote `pred(saturating_sub(b, a))`.
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/nat.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
 
 machine mod(a: |nat|::Nat, b: |nat|::Nat) -> |nat|::Nat
 terminates by a

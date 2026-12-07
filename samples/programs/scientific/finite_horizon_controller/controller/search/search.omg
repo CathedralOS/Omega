@@ -1,5 +1,5 @@
 use controller/model/model.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Enumerate all base-three words in numeric order, most significant digit
 // first. This is lexicographic order for -1,0,1. Strict improvement retains
 // the first equal-cost word. No pruning or heuristic can hide an optimum.

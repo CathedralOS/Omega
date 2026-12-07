@@ -7,8 +7,8 @@ use families/windows/filesystem/raw/paths.omg as windows_filesystem_paths;
 use families/windows/filesystem/raw/private_handles.omg as private_handle;
 use families/windows/filesystem/raw/reparse_data.omg as reparse_data;
 use families/windows/filesystem/raw/reparse_native.omg as reparse_io;
-use {omega}/language/core/filesystem_authority.omg as authority;
-use {omega}/language/core/numeric_conversion.omg as numeric;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 // Read a symlink's stored target without following the link. The temporary
 // handle stays private and is closed before returning, so nothing else can

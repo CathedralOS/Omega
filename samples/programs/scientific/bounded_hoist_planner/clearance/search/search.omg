@@ -3,7 +3,7 @@
 // each hoist step to four units, and ends at the required height. The word code
 // orders profiles lexicographically; retain the first tied optimum.
 use clearance/model/model.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Each extracted digit is below ten; the guard before the Exact narrowing to
 // i32 authorizes the conversion, matching the route-event convention.

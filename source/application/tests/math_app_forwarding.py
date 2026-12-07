@@ -99,8 +99,8 @@ def make_build_plan(target):
     )
 
 
-EXTENT_POSITIVE = """use {omega}/language/core/extent.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+EXTENT_POSITIVE = """use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 machine geometry(base: address, length: u64)
 requires |extent|::no_wrap(base, length)
@@ -184,7 +184,7 @@ def main():
         cases = [
             (
                 "local forwarding through copy bindings",
-                "use {omega}/language/core/foundation.omg as proof;\n"
+                "use {omega}/language/core/proof/foundation.omg as proof;\n"
                 "let ordered(a: u64, b: u64): |proof|::Strict<0> = embed(a) <= embed(b);\n"
                 "machine callee(a: u64, b: u64) requires ordered(a, b) {}\n"
                 "machine caller(a: u64, b: u64) requires ordered(a, b) {\n"
@@ -198,7 +198,7 @@ def main():
             ),
             (
                 "swapped arguments rejected",
-                "use {omega}/language/core/foundation.omg as proof;\n"
+                "use {omega}/language/core/proof/foundation.omg as proof;\n"
                 "let ordered(a: u64, b: u64): |proof|::Strict<0> = embed(a) <= embed(b);\n"
                 "machine callee(a: u64, b: u64) requires ordered(a, b) {}\n"
                 "machine caller(a: u64, b: u64) requires ordered(a, b) {\n"
@@ -210,7 +210,7 @@ def main():
             ),
             (
                 "local overwrite invalidates forwarded premise",
-                "use {omega}/language/core/foundation.omg as proof;\n"
+                "use {omega}/language/core/proof/foundation.omg as proof;\n"
                 "let ordered(a: u64, b: u64): |proof|::Strict<0> = embed(a) <= embed(b);\n"
                 "machine callee(a: u64, b: u64) requires ordered(a, b) {}\n"
                 "machine caller(a: u64, b: u64) requires ordered(a, b) && a < 100 {\n"
@@ -224,7 +224,7 @@ def main():
             ),
             (
                 "mutable borrow mutation invalidates forwarded premise",
-                "use {omega}/language/core/foundation.omg as proof;\n"
+                "use {omega}/language/core/proof/foundation.omg as proof;\n"
                 "let ordered(a: u64, b: u64): |proof|::Strict<0> = embed(a) <= embed(b);\n"
                 "machine bump(p: @mutable u64) { $p = 999; }\n"
                 "machine callee(a: u64, b: u64) requires ordered(a, b) {}\n"
@@ -239,7 +239,7 @@ def main():
             ),
             (
                 "branch-only mutation invalidates premise after join",
-                "use {omega}/language/core/foundation.omg as proof;\n"
+                "use {omega}/language/core/proof/foundation.omg as proof;\n"
                 "let ordered(a: u64, b: u64): |proof|::Strict<0> = embed(a) <= embed(b);\n"
                 "machine callee(a: u64, b: u64) requires ordered(a, b) {}\n"
                 "machine caller(a: u64, b: u64, flag: bool) requires ordered(a, b) {\n"
@@ -253,7 +253,7 @@ def main():
             ),
             (
                 "mismatched local declaration rejected",
-                "use {omega}/language/core/foundation.omg as proof;\n"
+                "use {omega}/language/core/proof/foundation.omg as proof;\n"
                 "let p(a: u64, b: u64): |proof|::Strict<0> = embed(a) <= embed(b);\n"
                 "let q(a: u64, b: u64): |proof|::Strict<0> = embed(a) <= embed(b) + 1;\n"
                 "machine callee(a: u64, b: u64) requires p(a, b) {}\n"
@@ -266,7 +266,7 @@ def main():
             ),
             (
                 "unrelated record field mutation preserves premise",
-                "use {omega}/language/core/foundation.omg as proof;\n"
+                "use {omega}/language/core/proof/foundation.omg as proof;\n"
                 "data Span [copy] { base: address; length: u64; tag: u64; }\n"
                 "let ok(b: address, l: u64): |proof|::Strict<0> = embed(b) + embed(l) <= address::Bound;\n"
                 "machine callee(b: address, l: u64) requires ok(b, l) {}\n"
@@ -281,7 +281,7 @@ def main():
             ),
             (
                 "argument record field mutation invalidates premise",
-                "use {omega}/language/core/foundation.omg as proof;\n"
+                "use {omega}/language/core/proof/foundation.omg as proof;\n"
                 "data Span [copy] { base: address; length: u64; tag: u64; }\n"
                 "let ok(b: address, l: u64): |proof|::Strict<0> = embed(b) + embed(l) <= address::Bound;\n"
                 "machine callee(b: address, l: u64) requires ok(b, l) {}\n"
@@ -303,12 +303,12 @@ def main():
         # 3. Cross-file imported mathematical declarations with identical names
         #    in distinct modules must NOT alias each other.
         (directory / "left.omg").write_text(
-            "use {omega}/language/core/foundation.omg as proof;\n"
+            "use {omega}/language/core/proof/foundation.omg as proof;\n"
             "public let ok(a: u64, b: u64): |proof|::Strict<0> = embed(a) <= embed(b);\n",
             encoding="utf-8",
         )
         (directory / "right.omg").write_text(
-            "use {omega}/language/core/foundation.omg as proof;\n"
+            "use {omega}/language/core/proof/foundation.omg as proof;\n"
             "public let ok(a: u64, b: u64): |proof|::Strict<0> = embed(a) <= embed(b) + 1;\n",
             encoding="utf-8",
         )

@@ -1,6 +1,6 @@
 // Private Win32/NT filesystem foreign-call declarations. Native DLL bindings
 // live in `system/build.omg`.
-use {omega}/language/core/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 // NUL-terminated UTF-16 path buffer for Win32 `W` APIs (up to 32,767 code
 // units plus the required trailing NUL at index 32,767).

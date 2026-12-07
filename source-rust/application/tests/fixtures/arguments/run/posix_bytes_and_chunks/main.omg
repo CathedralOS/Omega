@@ -1,5 +1,5 @@
 use {system}/arguments.omg;
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/authority/process_authority.omg as process;
 
 machine require(condition: bool) crashes? Trap {
     transition condition { true -> {}, false -> { crash Trap; } }

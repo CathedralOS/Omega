@@ -104,8 +104,8 @@ fn main() {
     exe
 }
 
-const MAIN_SOURCE: &str = r#"use {omega}/language/core/program_launch.omg as authority;
-use {omega}/language/core/process_authority.omg as proc_auth;
+const MAIN_SOURCE: &str = r#"use {omega}/language/core/process/program_launch.omg as authority;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {system}/console.omg as console;
 use {system}/program_launch.omg as plaunch;
 
@@ -263,8 +263,8 @@ terminates? {
 
 const LAUNCH_BUILD: &str = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/program_launch.omg as authority;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/program_launch.omg as authority;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "launch_test" };
@@ -370,7 +370,7 @@ fn runtime_program_launch_source_and_saved_psi_with_metrics_and_negatives() {
     // Positive: saved `.psi` (contained route without `--trusted-artifact`) works with `--run-allow ProgramLaunch`.
     let psi_dir = root.join("psi_pkg");
     fs::create_dir(&psi_dir).unwrap();
-    let simple_src = r#"use {omega}/language/core/program_launch.omg as authority;
+    let simple_src = r#"use {omega}/language/core/process/program_launch.omg as authority;
 use {system}/program_launch.omg as plaunch;
 
 machine main()
@@ -454,7 +454,7 @@ fn build_cannot_use_runtime_program_launch_grants() {
     fs::write(
         root.join("build.omg"),
         r#"use {omega}/build/program.omg as program;
-use {omega}/language/core/program_launch.omg as authority;
+use {omega}/language/core/process/program_launch.omg as authority;
 use main.omg as app;
 
 machine build(builder: @mutable BuildPlan)
@@ -563,7 +563,7 @@ fn omega_run_passes_guest_arguments_after_double_dash() {
     let root = dir.path();
     fs::write(
         root.join("args.omg"),
-        r#"use {omega}/language/core/process_authority.omg as proc_auth;
+        r#"use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {system}/arguments.omg as args_svc;
 use {system}/console.omg as console;
 
@@ -580,7 +580,7 @@ reaches |proc_auth|::ProcessArguments, |proc_auth|::StandardOutput {
         root.join("build.omg"),
         r#"use args.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "args_test" };

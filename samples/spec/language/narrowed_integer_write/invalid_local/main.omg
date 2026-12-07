@@ -1,7 +1,7 @@
 // A completed write of 70 through a signed eight-bit field retains its i64 meaning and leaves the adjacent byte unchanged.
 // Place: local.
 // Expected exit: 0
-use {omega}/language/core/layout.omg;
+use {omega}/language/core/memory/layout.omg;
 
 
 SignedByte satisfies |layout|::FixedLayout<PortableByte> {

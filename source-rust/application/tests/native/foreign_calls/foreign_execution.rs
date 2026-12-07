@@ -16,15 +16,15 @@ machine main() crashes? Trap {
     machine fail() crashes Trap { crash Trap; }
 }"#;
 
-const PROVIDER: &str = r#"use {omega}/language/core/unsafe.omg as trust;
+const PROVIDER: &str = r#"use {omega}/language/core/memory/unsafe.omg as trust;
 public boundary trait ProcessIdentity {
     machine read() -> i32 reaches |trust|::ForeignCodeExecution;
 }
 public machine current() -> i32 { ProcessIdentity::read() }
 "#;
 
-const PROVIDER_BUILD: &str = r#"use {omega}/language/core/unsafe.omg as trust;
-use {omega}/language/core/external_binding.omg as native;
+const PROVIDER_BUILD: &str = r#"use {omega}/language/core/memory/unsafe.omg as trust;
+use {omega}/language/core/process/external_binding.omg as native;
 use main.omg as app;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Package { name: "identity" };
@@ -60,7 +60,7 @@ fn consumer(name: &str, child: &str, grant: bool, delegate: bool) -> String {
         ("Package", "", "")
     };
     format!(
-        r#"use {{omega}}/language/core/unsafe.omg as trust;
+        r#"use {{omega}}/language/core/memory/unsafe.omg as trust;
 use {{omega}}/build/dependency.omg as dependency;
 {import}
 machine build(plan: @mutable BuildPlan) {{

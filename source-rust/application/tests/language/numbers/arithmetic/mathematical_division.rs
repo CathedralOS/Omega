@@ -27,8 +27,8 @@ fn check_single_file(name: &str, source: &str) -> std::process::Output {
 #[test]
 fn migrated_proof_integer_quotient_remainder_passes_in_psi() {
     let source = r#"
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/numeric/integer.omg;
 
 machine signs()
 ensures
@@ -185,8 +185,8 @@ requires (match embed(divisor) {
 #[test]
 fn exact_rational_division_computational_bridges_and_generic_consumers_pass_in_psi() {
     let source = r#"
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/numeric/integer.omg;
 
 machine exact_rationals(x: i)
 requires x != 0i
@@ -350,8 +350,8 @@ ensures embed(7i32) / (1 / 2 * 4) == 3
         (
             "implicit_rat_to_quotient_arg",
             r#"
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/numeric/integer.omg;
 machine bad()
 ensures |integer|::quotient(embed(6i) / 2, 2) == 1
 {}
@@ -400,8 +400,8 @@ requires embed(7i) / embed(d) == embed(7i) / embed(d)
         (
             "zero_divisor_quotient_literal",
             r#"
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/numeric/integer.omg;
 machine bad(x: i32)
 ensures |integer|::quotient(embed(x), 0) == 0
 {}
@@ -418,8 +418,8 @@ ensures embed(x) % 0 == 0
         (
             "unguarded_ordered_pattern",
             r#"
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/numeric/integer.omg;
 machine bad(divisor: i32)
 requires (match embed(divisor) {
     embed(1i32) -> embed(0i32),
@@ -452,8 +452,8 @@ ensures embed(result) == embed(a) / embed(b)
         (
             "signed_wrapping_div_not_quotient_at_min",
             r#"
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/numeric/integer.omg;
 machine bad(a: i8, b: i8) -> i8
 requires b != 0i8
 ensures embed(result) == |integer|::quotient(embed(a), embed(b))
@@ -465,8 +465,8 @@ ensures embed(result) == |integer|::quotient(embed(a), embed(b))
         (
             "signed_saturating_div_not_quotient_at_min",
             r#"
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/numeric/integer.omg;
 machine bad(a: i8, b: i8) -> i8
 requires b != 0i8
 ensures embed(result) == |integer|::quotient(embed(a), embed(b))
@@ -478,7 +478,7 @@ ensures embed(result) == |integer|::quotient(embed(a), embed(b))
         (
             "quotient_bounds_off_by_one",
             r#"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 machine bad(value: i32)
 requires value >= 0, value <= 10
 ensures |integer|::quotient(embed(value), 2) <= 4
@@ -506,8 +506,8 @@ ensures embed(value) % 8 >= 5
         (
             "quotient_called_at_runtime_rejected",
             r#"
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/numeric/integer.omg;
 machine bad() {
     let _x: Int = |integer|::quotient(embed(7i32), 2);
 }

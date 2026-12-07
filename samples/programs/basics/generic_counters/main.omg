@@ -1,5 +1,5 @@
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Two invocation-local instances of Counter<T>: Counter<i32> records a score
 // and Counter<bool> latches a flag. Static machines take explicit borrowed
 // counters; each instance retains its own value and write count. Only the

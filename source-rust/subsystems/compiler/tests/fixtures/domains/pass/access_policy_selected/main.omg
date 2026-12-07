@@ -1,9 +1,9 @@
 // A domain selects the policy that governs it by name. `Controlled` names
 // the implementation `CellAccess`, whose plan permits no issuer.
 
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg;
-use {omega}/language/core/access/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+use {omega}/language/core/memory/access.omg;
 
 data Cell {
     value: u64;

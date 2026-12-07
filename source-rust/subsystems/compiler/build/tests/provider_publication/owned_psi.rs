@@ -161,7 +161,7 @@ fn trapping_supplier(
         &path,
         format!(
             r#"use main.omg as app;
-use {{omega}}/language/core/static_interrupt.omg as interrupt;
+use {{omega}}/language/core/hardware/static_interrupt.omg as interrupt;
 machine build(b: @mutable BuildPlan) {{
     b.product = BuildProduct::Package {{ name: "{label}" }};
     Build::export_provider::<|interrupt|::X86StaticInterruptArrival, |app|::Impl>(b);
@@ -178,7 +178,7 @@ machine build(b: @mutable BuildPlan) {{
     std::fs::write(
         tmp.path().join("main.omg"),
         format!(
-            r#"use {{omega}}/language/core/static_interrupt.omg as interrupt;
+            r#"use {{omega}}/language/core/hardware/static_interrupt.omg as interrupt;
 {dormant}
 public Impl satisfies |interrupt|::X86StaticInterruptArrival {{
     machine enter() reaches none crashes? Trap {{ {body} }}

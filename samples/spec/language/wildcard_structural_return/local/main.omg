@@ -1,7 +1,7 @@
 // One authored wildcard structural return carries payload <= 7 into exact subtraction 7 - payload, evaluating its selected call once.
 // Expected exit: 0
 
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Choice [copy] { case Stop; case First; case Second; }
 data Packet [copy] 
     requires ((self in Packet::Value) && (self.payload <= 7u64))

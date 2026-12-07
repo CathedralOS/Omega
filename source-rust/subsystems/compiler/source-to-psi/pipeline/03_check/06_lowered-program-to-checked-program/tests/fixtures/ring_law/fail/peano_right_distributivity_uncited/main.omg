@@ -2,8 +2,8 @@
 // still licensed, but the successor case now needs
 //     times(plus(pred, b), c) = plus(times(pred, c), times(b, c)),
 // which is the law being proved, and a law is not evidence for itself.
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

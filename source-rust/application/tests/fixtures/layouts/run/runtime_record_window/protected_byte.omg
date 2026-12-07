@@ -1,4 +1,4 @@
-use {omega}/language/core/layout.omg;
+use {omega}/language/core/memory/layout.omg;
 
 data Bytes requires self.buf[8] == 0 { buf: [u8; 48]; }
 data Map = |layout|::LayoutStorage<Bytes, MapLayout>;

@@ -1,7 +1,7 @@
 // Integer coefficients count labeled samples, not equiprobable species sets.
 // Each species contributes 1 + y*sum_{k=1..a} choose(a,k)*x^k.
 // Bounded convolution retains all depths and richness bins, including zeros.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Community {
     counts: [u64 in |numeric_policy|::Wrapping; 12];
     depths: [u64 in |numeric_policy|::Wrapping; 16];

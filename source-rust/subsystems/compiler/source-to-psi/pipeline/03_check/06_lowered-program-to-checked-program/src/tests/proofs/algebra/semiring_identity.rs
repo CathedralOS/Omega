@@ -87,7 +87,7 @@ fn generic_with_tables_result(
                 "CommutativeSemiring",
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../../../../../../source/library/core/algebra.omg"
+                    "/../../../../../../../source/library/core/proof/algebra.omg"
                 )),
             ),
             (
@@ -370,8 +370,8 @@ fn unproved_statement_at_ensures(source: &str, verdict: RouteVerdict) -> String 
 }
 
 const ERASED: &str = r#"
-use {omega}/language/core/algebra.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/algebra.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 machine entry<const Ring: |algebra|::CommutativeSemiring<bool>>(a: bool, b: bool) {
     Ring::add_comm(a, b);
@@ -464,7 +464,7 @@ fn a_domain_cast_proves_its_typed_identity_in_the_kernel() {
     let verdict = generic(
         r#"
 use {omega}/language/core/proof_clause_operation.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 domain u64::Reflexive requires |proof|::Identity::<u64>(|proof_clause_operation|::f(self), |proof_clause_operation|::f(self));
 machine entry<T [copy]>(x: u64, _fallback: T) {
     let held: u64 in Reflexive = x as +Reflexive;
@@ -496,7 +496,7 @@ machine entry<T [copy]>(x: u64, _fallback: T) {
 fn a_definition_body_retains_a_bodyless_application() {
     let source = r#"
 use {omega}/language/core/proof_clause_operation.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 let same(x: u64, y: u64): |proof|::Strict<0> = |proof_clause_operation|::f(x) == |proof_clause_operation|::f(x);
 machine entry<T [copy]>(x: u64, y: u64, _fallback: T) ensures same(x, y) {}
 "#;
@@ -552,7 +552,7 @@ fn a_type_definition_body_forms_identity_through_the_clause_reader() {
     let verdict = generic(
         r#"
 use {omega}/language/core/proof_clause_operation.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 let same(x: u64): |proof|::Type<0> = |proof|::Identity::<u64>(|proof_clause_operation|::f(x), |proof_clause_operation|::f(x));
 machine entry<T [copy]>(x: u64, _fallback: T) ensures same(x) {}
 "#,
@@ -621,7 +621,7 @@ fn an_erased_type_argument_retains_the_callers_identity() {
 fn an_unused_erased_type_argument_does_not_require_an_identity_witness() {
     let verdict = generic(
         r#"
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 let ignore(p [erased]: |proof|::Type<0>): |proof|::Strict<0> = 0u64 == 0;
 machine probe<T [copy]>(x: u64, y: u64, _unused: T)

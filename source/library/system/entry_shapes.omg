@@ -19,7 +19,7 @@ use calling.omg as abi;
 // A target exposing arguments would need an admitted contract for that
 // storage. Its adapter could then copy the bytes it can read into owned
 // data, or lend them for as long as the backing stays live and readable.
-// ProgramStorageEntry in source/library/core/extent.omg currently receives
+// ProgramStorageEntry in source/library/core/memory/extent.omg currently receives
 // grants for the image and initial storage. Neither grant identifies the
 // argv table or its strings. Putting an address and a length in a record
 // describes a range and leaves the same access obligations to prove.

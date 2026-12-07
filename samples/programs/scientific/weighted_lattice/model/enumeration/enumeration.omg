@@ -1,6 +1,6 @@
 // Private IND12 model. Trapping arithmetic remains observable if its documented
 // bound is ever violated; no silent wrap or floating-point accumulation.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Lattice {
     sites: u64;
     activity: u64 in |numeric_policy|::Trapping;

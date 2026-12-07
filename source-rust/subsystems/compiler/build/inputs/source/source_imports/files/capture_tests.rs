@@ -54,7 +54,7 @@ fn local_and_dependency_file_roots_select_only_their_exact_admitted_source() {
 use {kit}/math/v.omg as dep;
 use {kit}/other/v.omg as absent;
 use {lib}/math/v.omg as indirect;
-use {omega}/language/core/layout.omg;
+use {omega}/language/core/memory/layout.omg;
 machine inspect(layout: |layout|::Layout) {
     |local|::f(); |dep|::f(); |absent|::f(); |indirect|::f();
 }"#;
@@ -74,7 +74,7 @@ machine inspect(layout: |layout|::Layout) {
     let unit = &parsed.sources.span_or_empty(parsed.batch)[0];
     let core = crate::source_imports::bundled_core_root().unwrap();
     let capture = CapturedSourceTree::new([(
-        PathBuf::from("layout.omg"),
+        PathBuf::from("memory/layout.omg"),
         CapturedSourceNode::File {
             bytes: Arc::from(b"public data Layout {}".as_slice()),
             executable: false,
@@ -88,7 +88,7 @@ machine inspect(layout: |layout|::Layout) {
     let import = |index: usize| FileImport::from(unit, &unit.imports[index]);
     assert!(matches!(
         import(4).standalone(None, None, &filesystem).unwrap(),
-        FileSelection::Selected(file) if file.path == core.join("layout.omg")
+        FileSelection::Selected(file) if file.path == core.join("memory/layout.omg")
     ));
     for index in [0, 1] {
         let errors = import(index)

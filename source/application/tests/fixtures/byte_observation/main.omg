@@ -1,4 +1,4 @@
-use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
 
 machine main() crashes? Trap {
     let ascii: [u8; 1] = [65];

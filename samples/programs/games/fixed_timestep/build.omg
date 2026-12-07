@@ -1,6 +1,6 @@
 use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/process_authority.omg as streams;
+use {omega}/language/core/authority/process_authority.omg as streams;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "fixed_timestep" };

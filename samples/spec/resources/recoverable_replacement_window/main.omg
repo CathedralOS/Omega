@@ -1,7 +1,7 @@
 // Expected exit: 0
 // A consuming recoverable result restores its exact borrowed place and preserves disjoint storage.
-use {omega}/language/core/drop.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/types/drop.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Token [linear] dropped by drop_token { value: u64; }
 machine drop_token(token: Token) { let Token { value as _ } = move token; }
 data Outcome { case Success(token: Token); case Failure(token: Token); }

@@ -181,8 +181,8 @@ machine build(builder: @mutable BuildPlan) {
         ),
     ] {
         let source = format!(
-            r#"use {{omega}}/language/core/c_layout.omg;
-use {{omega}}/language/core/layout.omg;
+            r#"use {{omega}}/language/core/memory/c_layout.omg;
+use {{omega}}/language/core/memory/layout.omg;
             public data Packet [copy] {{ a: i64; b: i64; }}
             public data OtherPacket [copy] {{ a: i64; b: i64; }}
             public data PacketPair = [{representation}; 2];
@@ -282,7 +282,7 @@ fn an_unreached_layout_constant_keeps_its_initializer_without_target_geometry() 
             ),
             (
                 "main.omg",
-                r#"use {omega}/language/core/c_layout.omg;
+                r#"use {omega}/language/core/memory/c_layout.omg;
         public data Packet [copy] { first: u8; second: u64; last: u16; }
         public const BYTES: u64 = size_of::<|c_layout|::CLayout<Packet>>();
         public machine packet_bytes() -> u64 reaches none { BYTES }

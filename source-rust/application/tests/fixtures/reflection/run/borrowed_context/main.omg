@@ -1,5 +1,5 @@
 // Expected exit: 0. Reflection preserves the explicit context and its borrowed storage.
-use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/types/reflect.omg;
 data Packet [copy] { first: u32; second: u32; third: u32; }
 data Context<'bytes> { bytes: @'bytes [u8]; calls: u64; }
 machine observe<Kind [copy]>(context: @mutable Context, field: @|reflect|::FieldInfo, value: @Kind)

@@ -1,9 +1,9 @@
 use domain/precision/precision.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Every emitted quantity is below 10^12 in magnitude by the input envelope.
 public machine integer(value: i64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput
 invokes |console|::Console

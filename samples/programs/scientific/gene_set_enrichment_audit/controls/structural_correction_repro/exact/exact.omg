@@ -1,6 +1,6 @@
 // Exact combinatorics: admitted N <= 10 bounds every binomial to 252.
 // Wrapping arithmetic is deliberate; application admission gives the stronger range.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Fraction [copy] { numerator: u64 in |numeric_policy|::Wrapping; denominator: u64 in |numeric_policy|::Wrapping; }
 
 public machine choose(total: u64 in |numeric_policy|::Wrapping, selected: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping terminates? {

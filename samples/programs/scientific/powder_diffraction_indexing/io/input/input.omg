@@ -1,5 +1,5 @@
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
 public data Raw { values: [f64; 9]; count: u64; }
 // Finite decimal syntax; no NaN/infinity spellings or exponents. The byte and

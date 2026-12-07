@@ -1,6 +1,6 @@
 // A reference loaded from fixed-layout storage retains its selected representation policy and live referent while the adjacent integer field keeps its value.
 // Expected exit: 0
-use {omega}/language/core/layout.omg;
+use {omega}/language/core/memory/layout.omg;
 data Payload [copy] { value: u64; }
 PayloadLayout<const Marker: u64> satisfies |layout|::FixedLayout<Payload> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {

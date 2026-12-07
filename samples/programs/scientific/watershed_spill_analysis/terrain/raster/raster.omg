@@ -1,6 +1,6 @@
 // Private storage: minimax path costs, settled flags and a drainage forest.
 // 99 exceeds every allowed height. Boundary cells drain to themselves.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Raster {
     heights: [i32 in |numeric_policy|::Wrapping; 25];
     filled: [i32 in |numeric_policy|::Wrapping; 25];

@@ -58,7 +58,7 @@ fn ordered_two_lock_acquire_release_and_reentry_agree_in_psi_and_native() {
 #[test]
 fn atomic_wait_registration_wakeup_and_reacquisition_agree_in_psi_and_native() {
     let source = r#"
-        use {omega}/language/core/layout.omg;
+        use {omega}/language/core/memory/layout.omg;
 
         data WaitCell { state: AtomicU32; }
 
@@ -123,7 +123,7 @@ fn atomic_wait_registration_wakeup_and_reacquisition_agree_in_psi_and_native() {
 fn helper_mapped_compare_exchange_outcome_catches_missing_release_and_passes_with_release() {
     // Helper maps AtomicCompareExchangeOutcome<u32> -> u32 (0 on Exchanged, observed on Mismatched).
     let scalar_helper = r#"
-        use {omega}/language/core/layout.omg;
+        use {omega}/language/core/memory/layout.omg;
 
         data WaitCell { state: AtomicU32; }
 
@@ -167,7 +167,7 @@ fn helper_mapped_compare_exchange_outcome_catches_missing_release_and_passes_wit
 
     // Helper maps AtomicCompareExchangeOutcome<u32> -> bool (true on Exchanged, false on Mismatched).
     let bool_helper = r#"
-        use {omega}/language/core/layout.omg;
+        use {omega}/language/core/memory/layout.omg;
 
         data WaitCell { state: AtomicU32; }
 

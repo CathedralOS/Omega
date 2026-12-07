@@ -3,8 +3,8 @@ use input/parser/parser.omg;
 use partition/allocation/allocation.omg;
 use partition/audit/audit.omg;
 use report/output/output.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 
 data Main {

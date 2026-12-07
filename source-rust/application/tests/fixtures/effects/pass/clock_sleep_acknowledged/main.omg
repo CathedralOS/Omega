@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/clock.omg;
 
 // `Clock::sleep` holds the caller's worker for the whole wait, so system declares

@@ -36,9 +36,9 @@ machine build(builder: @mutable BuildPlan) {{
 "#
     );
 
-    let positive = r#"use {omega}/language/core/c_layout.omg;
-use {omega}/language/core/conversion.omg;
-use {omega}/language/core/layout.omg;
+    let positive = r#"use {omega}/language/core/memory/c_layout.omg;
+use {omega}/language/core/types/conversion.omg;
+use {omega}/language/core/memory/layout.omg;
 
 data Pair [copy] {
     first: u8;

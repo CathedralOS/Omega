@@ -1,5 +1,5 @@
 use main.omg as app;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "foreign_package_service_reach_local" };
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::start);

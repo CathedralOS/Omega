@@ -102,7 +102,7 @@ def make_build_plan(name, target, entry_name="entry_start"):
     )
 
 
-UTF8_ARRIVAL = """use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+UTF8_ARRIVAL = """use {omega}/language/core/collections/byte_observation.omg as bytes;
 
 data Main {
     buffer: [u8; 8];
@@ -140,8 +140,8 @@ public machine entry_start() crashes? Trap {
 """
 
 
-UTF8_LITERAL_VIEWS = """use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+UTF8_LITERAL_VIEWS = """use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 domain [u8]::Utf8
 requires
@@ -196,7 +196,7 @@ DOMAIN_PHRASES = (
     "ensures postcondition not proved",
 )
 
-BOBS = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes;\n"
+BOBS = "use {omega}/language/core/collections/byte_observation.omg as bytes;\n"
 
 
 def check_cases(compilers, directory):

@@ -1,6 +1,6 @@
 use design/certificate/certificate.omg;
 use design/model/model.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Lexicographic multiset successor. Each complete candidate is materialized;
 // admission comes from count-based verification of the actual treatment cells.

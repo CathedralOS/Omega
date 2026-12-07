@@ -4,7 +4,7 @@ from file_local_constants import constants
 
 
 def block_words():
-    source = (ROOT / "source/library/core/blake3/blake3.omg").read_text()
+    source = (ROOT / "source/library/core/crypto/blake3.omg").read_text()
     start = source.index("machine read_le_u32(")
     end = source.index("\n}", source.index("machine load_block_words(", start)) + 2
     data = bytes(range(64))

@@ -1,7 +1,7 @@
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // A tile-map / dungeon renderer -- the tile-based rendering shape a real game or map viewer uses.
 // A flat array of `Cell` enums (Wall / Floor / Door / Water) is scanned row by row and each cell is
 // classified by matching it DIRECTLY at a runtime index -- `transition main.grid[main.k] { Cell::Wall

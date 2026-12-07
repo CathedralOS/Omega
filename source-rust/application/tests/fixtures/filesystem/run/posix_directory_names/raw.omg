@@ -1,6 +1,6 @@
 use filesystem_host.omg as paths;
 use posix_filesystem_adapter.omg as adapter;
-use {omega}/language/core/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 // Fixture descriptors select a stream by the length of its path. The cursor
 // records the batch number, so each read exposes only the returned prefix.
 public boundary trait PosixFilesystemHost {

@@ -33,7 +33,7 @@ power to pick who receives that reply. A **flow** is a path for exchanging data
 with a peer—such as a connected socket. These network reach rules cover both
 hosted sockets and in-application protocol stacks.
 
-Import `{omega}/language/core/network_authority.omg` for the memberless core
+Import `{omega}/language/core/authority/network_authority.omg` for the memberless core
 boundary trait `Network` and its five memberless children. Each child names one
 operation; reaching any child also reaches `Network` under the
 [boundary-parent rules](../language/effects.md#boundary-services-with-parameters):

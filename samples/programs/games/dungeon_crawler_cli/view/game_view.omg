@@ -3,7 +3,7 @@ use rooms/map.omg;
 use rooms/room_formatter.omg;
 use rooms/rooms.omg;
 use text/buffer.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
 
 data GameView {

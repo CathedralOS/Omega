@@ -1,5 +1,5 @@
 use cpu_topology.omg as cpu_topology;
-use {omega}/language/core/wait_wake.omg as core_wait;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 
 // Windows host CPU and cache topology provider over `kernel32.dll`, shared by
 // `windows_x86_64` and `windows_arm64`.

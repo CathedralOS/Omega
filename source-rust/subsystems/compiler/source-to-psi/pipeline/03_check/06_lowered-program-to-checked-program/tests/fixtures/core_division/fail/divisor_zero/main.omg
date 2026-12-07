@@ -1,8 +1,8 @@
 // The program of `core_division/pass` with one change: `quotient_by`
 // divides by `Zero`. `div` requires a positive divisor, nothing proves
 // `1 <= Zero`, and the compiler refuses the call for that premise.
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/nat.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
 
 // zero dividend: div(0, 3) = 0.
 machine div_0_by_3() -> |nat|::Nat

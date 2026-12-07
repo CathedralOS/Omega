@@ -1,4 +1,4 @@
-use {omega}/language/core/nat.omg;
+use {omega}/language/core/math/nat.omg;
 // Each header hands its unread slice to a payload at cursor zero.
 // Only taking the suffix after that cursor consumes a byte.
 machine header(unread: @[u8], checksum: u8) -> u8

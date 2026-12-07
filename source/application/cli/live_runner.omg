@@ -1,4 +1,4 @@
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 /*
 Mechanism (Notes Last Updated: 2026-12-01)
 
@@ -50,10 +50,10 @@ use cli/stream_code.omg as stream_code;
 use cli/command_spec.omg as cli_spec;
 use cli/diagnostics.omg as diag;
 use cli/project_loader.omg as loader;
-use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
-use {omega}/language/core/filesystem_authority.omg as fsauth;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/arguments.omg as args_svc;
 use {system}/console.omg;
 use {system}/filesystem.omg as fs;
@@ -1260,8 +1260,8 @@ machine pool_has_core_unsafe(pool: @|loader|::ProjectPool) -> bool terminates? {
         let ps: u64 = pool.file_path_start[f];
         let pl: u64 = pool.file_path_len[f];
         let hit: bool = pool.file_pkg[f] == |arena|::PKG_OMEGA
-            && pl == 24 && ps <= 262144 && 24 <= 262144 - ps
-            && slice_eq(@pool.buf[ps .. ps + 24], "language/core/unsafe.omg");
+            && pl == 31 && ps <= 262144 && 31 <= 262144 - ps
+            && slice_eq(@pool.buf[ps .. ps + 31], "language/core/memory/unsafe.omg");
         transition hit {
             true -> true,
             _ -> walk_f(pool, f + 1)

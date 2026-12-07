@@ -6,7 +6,7 @@
 // also needs the order's fuel bound, core's `succ_of_sub_between`, which this
 // copy leaves out. The compiler refuses `drain` for that lemma. Over core
 // `Nat` the same kind of recursion compiles (`computed_descent/pass`).
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

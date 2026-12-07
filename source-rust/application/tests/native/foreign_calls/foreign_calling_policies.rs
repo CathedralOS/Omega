@@ -1308,7 +1308,7 @@ fn end_to_end_compiler_admits_all_six_target_c_policies_and_refuses_syscall_mism
         let build = format!(
             r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/external_binding.omg as native;
+use {{omega}}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "abi_check_{target_name}" }};
@@ -1362,7 +1362,7 @@ public machine entry_start() {{}}
     // Negative twin: binding a Syscall locator to a CallReturn C calling policy must reject.
     let bad_build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "abi_bad_syscall" };

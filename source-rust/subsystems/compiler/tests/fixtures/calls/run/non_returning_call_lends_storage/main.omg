@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 
 // Expected exit: 0. `finish` never returns: its only path ends the process.
 // The two loans `entry_start` forms for it are carried into that call, each

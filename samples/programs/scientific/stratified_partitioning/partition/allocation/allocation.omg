@@ -2,7 +2,7 @@
 // smallest mask on ties; unused bits therefore stay zero. Group membership
 // depends only on the numeric ID, never on input position.
 use data/dataset/dataset.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Allocation {
     mask: i32 in |numeric_policy|::Saturating;
     score: i32 in |numeric_policy|::Saturating;

@@ -1,8 +1,8 @@
 // The negative twin of `mod_steps_down_by_its_divisor`: without `b <= a`
 // the dispatch of `mod(a, b)` is undecided, and below the divisor `mod(a,
 // b)` is `a` while `mod(saturating_sub(a, b), b)` is zero.
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/nat.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
 
 machine mod(a: |nat|::Nat, b: |nat|::Nat) -> |nat|::Nat
 terminates by a

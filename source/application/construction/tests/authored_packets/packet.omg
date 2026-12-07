@@ -1,7 +1,7 @@
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg as policy;
-use {omega}/language/core/process_authority.omg as process;
-use {omega}/language/core/process_exit.omg as exit;
+use {omega}/language/core/numeric/numeric_policy.omg as policy;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/process/process_exit.omg as exit;
 
 // The header precedes the rows, which precede the shared string buffer.
 // Walking the same fixture declaration for each section avoids patching a

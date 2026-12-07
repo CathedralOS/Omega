@@ -677,31 +677,31 @@ const fn lifecycle(operation: PlacementOperation, content: PlacementContent) -> 
 
 const ROWS: &[SealedIntrinsicRow] = &[
     row(
-        "equality.omg",
+        "proof/equality.omg",
         "Equatable",
         BundledFile::CoreEquality,
         SealedIntrinsic::EqualityProtocol,
     ),
     row(
-        "equality.omg",
+        "proof/equality.omg",
         "EqualImpliesIdentity",
         BundledFile::CoreEquality,
         SealedIntrinsic::EqualityEvidence,
     ),
     row(
-        "equality.omg",
+        "proof/equality.omg",
         "IdentityImpliesEqual",
         BundledFile::CoreEquality,
         SealedIntrinsic::EqualityEvidence,
     ),
     row(
-        "unsafe.omg",
+        "memory/unsafe.omg",
         "borrow_at",
         BundledFile::CoreUnsafe,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::NativeBorrow(NativeBorrow::SharedAt)),
     ),
     row(
-        "unsafe.omg",
+        "memory/unsafe.omg",
         "borrow_mutable_at",
         BundledFile::CoreUnsafe,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::NativeBorrow(
@@ -709,13 +709,13 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "unsafe.omg",
+        "memory/unsafe.omg",
         "upgrade_mutability",
         BundledFile::CoreUnsafe,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::NativeBorrow(NativeBorrow::Upgrade)),
     ),
     row(
-        "indexing/indexing.omg",
+        "collections/indexing.omg",
         "read",
         BundledFile::CoreIndexing,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
@@ -723,7 +723,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "indexing/indexing.omg",
+        "collections/indexing.omg",
         "borrow",
         BundledFile::CoreIndexing,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
@@ -731,7 +731,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "indexing/indexing.omg",
+        "collections/indexing.omg",
         "borrow_mut",
         BundledFile::CoreIndexing,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
@@ -739,7 +739,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "indexing/indexing.omg",
+        "collections/indexing.omg",
         "write",
         BundledFile::CoreIndexing,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
@@ -747,7 +747,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "indexing/indexing.omg",
+        "collections/indexing.omg",
         "range",
         BundledFile::CoreIndexing,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
@@ -755,7 +755,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "indexing/indexing.omg",
+        "collections/indexing.omg",
         "range_mut",
         BundledFile::CoreIndexing,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
@@ -763,7 +763,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "indexing/indexing.omg",
+        "collections/indexing.omg",
         "view",
         BundledFile::CoreIndexing,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
@@ -771,7 +771,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "indexing/indexing.omg",
+        "collections/indexing.omg",
         "view_mut",
         BundledFile::CoreIndexing,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
@@ -779,7 +779,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "indexing/indexing.omg",
+        "collections/indexing.omg",
         "read_array",
         BundledFile::CoreIndexing,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
@@ -787,7 +787,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "indexing/indexing.omg",
+        "collections/indexing.omg",
         "borrow_array",
         BundledFile::CoreIndexing,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
@@ -795,7 +795,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "indexing/indexing.omg",
+        "collections/indexing.omg",
         "borrow_array_mut",
         BundledFile::CoreIndexing,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
@@ -803,7 +803,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "indexing/indexing.omg",
+        "collections/indexing.omg",
         "write_array",
         BundledFile::CoreIndexing,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
@@ -811,13 +811,13 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "Atomic/atomic.omg",
+        "concurrency/atomic.omg",
         "fence",
         BundledFile::CoreAtomic,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::AtomicFence),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpaddw",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -825,7 +825,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpsubw",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -833,7 +833,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpunpcklwd",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -841,7 +841,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpunpckhwd",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -849,7 +849,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpunpckldq",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -857,7 +857,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpunpckhdq",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -865,7 +865,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpunpcklqdq",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -873,7 +873,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpunpckhqdq",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -881,7 +881,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpsraw",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -889,7 +889,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpmovzxbw",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -897,7 +897,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpackuswb",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -905,7 +905,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpmovzxbw_low4",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -913,7 +913,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpackuswb_low4",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -921,7 +921,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vmovq",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -929,7 +929,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpaddb",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -937,7 +937,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpminsw",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -945,7 +945,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpcmpgtw",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -953,7 +953,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpand",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -961,7 +961,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpandn",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -969,7 +969,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpabsw",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -977,7 +977,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpabsdiffw",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -985,7 +985,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpmullw",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -993,7 +993,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpshufb",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1001,7 +1001,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpor",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1009,7 +1009,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpaddd_i32",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1017,7 +1017,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpmulld",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1025,7 +1025,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpsrad",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1033,7 +1033,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpmovsxwd_low4",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1041,7 +1041,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpackssdw_low4",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1049,7 +1049,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpsubd_i32",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1057,7 +1057,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpackssdw_i16x8",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1065,7 +1065,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vdeinterleave3_u8x16",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1073,7 +1073,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vinterleave3_u8x16",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1081,7 +1081,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vconcat_u8x8",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1089,7 +1089,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vdeinterleave4_u8x16",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1097,7 +1097,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vinterleave4_u8x16",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1105,7 +1105,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vinterleave4_u8x8",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1113,7 +1113,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpackuswb_u8x16",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1121,7 +1121,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vwiden_dup_u8x4_i16x8",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1129,7 +1129,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vsrshrd",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1137,7 +1137,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vwiden_low_i16x8",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1145,7 +1145,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vwiden_high_i16x8",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1153,7 +1153,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpaddd",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1161,7 +1161,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vudot",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1169,7 +1169,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpxor",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1177,7 +1177,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vclmul_step",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1185,7 +1185,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vaddps",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1193,7 +1193,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vsubps",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1201,7 +1201,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vmulps",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1209,7 +1209,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vfmaddps",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1217,7 +1217,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpcmpeqb",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1225,7 +1225,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpcmpgtb",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1233,7 +1233,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpand_u8x16",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1241,7 +1241,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpmovmskb",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1249,7 +1249,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpslld",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1257,7 +1257,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpsrld",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1265,7 +1265,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpand_u32x4",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1273,7 +1273,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpandn_u32x4",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1281,7 +1281,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpxor_u32x4",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1289,7 +1289,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpor_u32x4",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1297,7 +1297,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vload_le_u32x4",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1305,7 +1305,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpunpckldq_u32x4",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1313,7 +1313,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpunpckhdq_u32x4",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1321,7 +1321,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpunpcklqdq_u32x4",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1329,7 +1329,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vpunpckhqdq_u32x4",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1337,7 +1337,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vdot1_f32x8",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1345,7 +1345,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vdot1_f32x64",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1353,7 +1353,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vdot4_f32_1024_2048",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1361,7 +1361,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "add_f32x8",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1369,7 +1369,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "sub_f32x8",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1377,7 +1377,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "mul_f32x8",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1385,7 +1385,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "fma_f32x8",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1393,7 +1393,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "splat_f32x8",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1401,7 +1401,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "hsum_f32x8",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1409,7 +1409,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vstepup_f32x64",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1417,7 +1417,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "assembly_packed_integer.omg",
+        "hardware/assembly_packed_integer.omg",
         "vsincdot2_f32x8",
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
@@ -1425,7 +1425,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "byte_observation/byte_observation.omg",
+        "collections/byte_observation.omg",
         "valid_utf8",
         BundledFile::CoreByteObservation,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteObservation(
@@ -1433,7 +1433,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "byte_observation/byte_observation.omg",
+        "collections/byte_observation.omg",
         "no_nul",
         BundledFile::CoreByteObservation,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteObservation(
@@ -1441,7 +1441,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "byte_observation/byte_observation.omg",
+        "collections/byte_observation.omg",
         "ascii_only",
         BundledFile::CoreByteObservation,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteObservation(
@@ -1449,7 +1449,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "byte_observation/byte_observation.omg",
+        "collections/byte_observation.omg",
         "non_empty",
         BundledFile::CoreByteObservation,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteObservation(
@@ -1457,211 +1457,211 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "float_operations.omg",
+        "float/float_operations.omg",
         "Float::meaning32",
         BundledFile::CoreFloatOperations,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::FloatProjection),
     ),
     row(
-        "float_operations.omg",
+        "float/float_operations.omg",
         "Float::meaning64",
         BundledFile::CoreFloatOperations,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::FloatProjection),
     ),
     member_row(
-        "float_operations.omg",
+        "float/float_operations.omg",
         "FloatSemantics",
         BundledFile::CoreFloatOperations,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::FloatSemantics),
     ),
     row(
-        "nat.omg",
+        "math/nat.omg",
         "Nat::Descending",
         BundledFile::CoreNat,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::NaturalRanking),
     ),
     row(
-        "nat.omg",
+        "math/nat.omg",
         "Nat::BoundedDistance",
         BundledFile::CoreNat,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::NaturalRanking),
     ),
     row(
-        "nat.omg",
+        "math/nat.omg",
         "Nat::IncreasingTo",
         BundledFile::CoreNat,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::NaturalRanking),
     ),
     member_row(
-        "float_operations.omg",
+        "float/float_operations.omg",
         "Float",
         BundledFile::CoreFloatOperations,
         SealedIntrinsic::FloatOperationRequirement,
     ),
     member_row(
-        "float_operations.omg",
+        "float/float_operations.omg",
         "F32",
         BundledFile::CoreFloatOperations,
         SealedIntrinsic::FloatOperationRequirement,
     ),
     member_row(
-        "float_operations.omg",
+        "float/float_operations.omg",
         "F64",
         BundledFile::CoreFloatOperations,
         SealedIntrinsic::FloatOperationRequirement,
     ),
     member_row(
-        "float_operations.omg",
+        "float/float_operations.omg",
         "I8",
         BundledFile::CoreFloatOperations,
         SealedIntrinsic::FloatOperationRequirement,
     ),
     member_row(
-        "float_operations.omg",
+        "float/float_operations.omg",
         "I16",
         BundledFile::CoreFloatOperations,
         SealedIntrinsic::FloatOperationRequirement,
     ),
     member_row(
-        "float_operations.omg",
+        "float/float_operations.omg",
         "I32",
         BundledFile::CoreFloatOperations,
         SealedIntrinsic::FloatOperationRequirement,
     ),
     member_row(
-        "float_operations.omg",
+        "float/float_operations.omg",
         "I64",
         BundledFile::CoreFloatOperations,
         SealedIntrinsic::FloatOperationRequirement,
     ),
     member_row(
-        "float_operations.omg",
+        "float/float_operations.omg",
         "U8",
         BundledFile::CoreFloatOperations,
         SealedIntrinsic::FloatOperationRequirement,
     ),
     member_row(
-        "float_operations.omg",
+        "float/float_operations.omg",
         "U16",
         BundledFile::CoreFloatOperations,
         SealedIntrinsic::FloatOperationRequirement,
     ),
     member_row(
-        "float_operations.omg",
+        "float/float_operations.omg",
         "U32",
         BundledFile::CoreFloatOperations,
         SealedIntrinsic::FloatOperationRequirement,
     ),
     member_row(
-        "float_operations.omg",
+        "float/float_operations.omg",
         "U64",
         BundledFile::CoreFloatOperations,
         SealedIntrinsic::FloatOperationRequirement,
     ),
     row(
-        "layout.omg",
+        "memory/layout.omg",
         "LayoutTarget",
         BundledFile::CoreLayout,
         SealedIntrinsic::LayoutTargetData,
     ),
     row(
-        "layout.omg",
+        "memory/layout.omg",
         "LayoutStorage",
         BundledFile::CoreLayout,
         SealedIntrinsic::LayoutStorageData,
     ),
     row(
-        "layout.omg",
+        "memory/layout.omg",
         "layout_target_facts",
         BundledFile::CoreLayout,
         SealedIntrinsic::LayoutTargetFacts,
     ),
     row(
-        "layout.omg",
+        "memory/layout.omg",
         "layout_plan_place_private",
         BundledFile::CoreLayout,
         SealedIntrinsic::PrivateLayoutPlacement,
     ),
     row(
-        "layout.omg",
+        "memory/layout.omg",
         "layout_plan_place_private_field",
         BundledFile::CoreLayout,
         SealedIntrinsic::PrivateLayoutPlacement,
     ),
     row(
-        "layout.omg",
+        "memory/layout.omg",
         "read",
         BundledFile::CoreLayout,
         SealedIntrinsic::PlacedPrimitive(PlacedPrimitiveOperation::Read),
     ),
     row(
-        "layout.omg",
+        "memory/layout.omg",
         "write",
         BundledFile::CoreLayout,
         SealedIntrinsic::PlacedPrimitive(PlacedPrimitiveOperation::Write),
     ),
     row(
-        "layout.omg",
+        "memory/layout.omg",
         "take",
         BundledFile::CoreLayout,
         SealedIntrinsic::PlacedPrimitive(PlacedPrimitiveOperation::Take),
     ),
     row(
-        "layout.omg",
+        "memory/layout.omg",
         "swap",
         BundledFile::CoreLayout,
         SealedIntrinsic::PlacedPrimitive(PlacedPrimitiveOperation::Swap),
     ),
     row(
-        "access/access.omg",
-        "access::view",
+        "memory/access.omg",
+        "view",
         BundledFile::CoreAccess,
         lifecycle(PlacementOperation::View, PlacementContent::Resident),
     ),
     row(
-        "access/access.omg",
-        "access::view_mut",
+        "memory/access.omg",
+        "view_mut",
         BundledFile::CoreAccess,
         lifecycle(PlacementOperation::View, PlacementContent::Resident),
     ),
     row(
-        "access/access.omg",
-        "access::view_resident_mut",
+        "memory/access.omg",
+        "view_resident_mut",
         BundledFile::CoreAccess,
         lifecycle(PlacementOperation::View, PlacementContent::Resident),
     ),
     row(
-        "access/access.omg",
-        "access::initialize_from_profile",
+        "memory/access.omg",
+        "initialize_from_profile",
         BundledFile::CoreAccess,
         lifecycle(PlacementOperation::Initialize, PlacementContent::Resident),
     ),
     row(
-        "access/access.omg",
-        "access::extract_resident",
+        "memory/access.omg",
+        "extract_resident",
         BundledFile::CoreAccess,
         lifecycle(PlacementOperation::MoveOut, PlacementContent::Resident),
     ),
     row(
-        "access/access.omg",
-        "access::view_from_profile",
+        "memory/access.omg",
+        "view_from_profile",
         BundledFile::CoreAccess,
         lifecycle(PlacementOperation::View, PlacementContent::Resident),
     ),
     row(
-        "access/access.omg",
-        "access::view_mut_from_profile",
+        "memory/access.omg",
+        "view_mut_from_profile",
         BundledFile::CoreAccess,
         lifecycle(PlacementOperation::View, PlacementContent::Resident),
     ),
     row(
-        "run.omg",
+        "memory/run.omg",
         "retire_empty",
         BundledFile::CoreRun,
         SealedIntrinsic::EmptyRunRelease,
     ),
     row(
-        "run.omg",
+        "memory/run.omg",
         "split",
         BundledFile::CoreRun,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::RunPartition(
@@ -1669,7 +1669,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "run.omg",
+        "memory/run.omg",
         "merge",
         BundledFile::CoreRun,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::RunPartition(
@@ -1677,19 +1677,19 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "run.omg",
+        "memory/run.omg",
         "Run::as_slice",
         BundledFile::CoreRun,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::RunSlice(RunSliceOperation::Shared)),
     ),
     row(
-        "run.omg",
+        "memory/run.omg",
         "Run::as_mut_slice",
         BundledFile::CoreRun,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::RunSlice(RunSliceOperation::Mutable)),
     ),
     row(
-        "run.omg",
+        "memory/run.omg",
         "Run::initialize_zeroed_bytes",
         BundledFile::CoreRun,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteRun(
@@ -1697,7 +1697,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "run.omg",
+        "memory/run.omg",
         "Run::retire_byte_run",
         BundledFile::CoreRun,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteRun(
@@ -1705,55 +1705,55 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
-        "run.omg",
+        "memory/run.omg",
         "Run::initialize_from_profile",
         BundledFile::CoreRun,
         lifecycle(PlacementOperation::Initialize, PlacementContent::Run),
     ),
     row(
-        "run.omg",
+        "memory/run.omg",
         "Run::extract_from_profile",
         BundledFile::CoreRun,
         lifecycle(PlacementOperation::MoveOut, PlacementContent::Run),
     ),
     row(
-        "run.omg",
+        "memory/run.omg",
         "Run::relocate_from_profiles",
         BundledFile::CoreRun,
         lifecycle(PlacementOperation::Relocate, PlacementContent::Run),
     ),
     row(
-        "layout.omg",
+        "memory/layout.omg",
         "Accessor",
         BundledFile::CoreLayout,
         SealedIntrinsic::PlacedAccessorTemplate,
     ),
     row(
-        "process_exit_native.omg",
+        "process/process_exit_native.omg",
         "ProcessExitPrimitive",
         BundledFile::CoreProcessExitNative,
         SealedIntrinsic::HostedPrimitive(HostedOperation::ProcessExit),
     ),
     row(
-        "process_exit.omg",
+        "process/process_exit.omg",
         "ProcessExit::exit_process",
         BundledFile::CoreProcessExit,
         SealedIntrinsic::HostedRequirement(HostedOperation::ProcessExit),
     ),
     row(
-        "extent.omg",
+        "memory/extent.omg",
         "ProgramStorageEntry::enter",
         BundledFile::CoreExtent,
         SealedIntrinsic::FixedImageRequirement(FixedImageOperation::ProgramStorageEntry),
     ),
     row(
-        "extent.omg",
+        "memory/extent.omg",
         "ProgramStorageEntryNativeProvider::ProgramStorageEntry::enter",
         BundledFile::CoreExtent,
         SealedIntrinsic::FixedImageRealization(FixedImageOperation::ProgramStorageEntry),
     ),
     row(
-        "program_image.omg",
+        "process/program_image.omg",
         "ProgramImage::retained_suffix_start",
         BundledFile::CoreProgramImage,
         SealedIntrinsic::FixedImageRequirement(
@@ -1761,7 +1761,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
         ),
     ),
     row(
-        "program_image.omg",
+        "process/program_image.omg",
         "ProgramImageNativeProvider::ProgramImage::retained_suffix_start",
         BundledFile::CoreProgramImage,
         SealedIntrinsic::FixedImageRealization(
@@ -1769,163 +1769,163 @@ const ROWS: &[SealedIntrinsicRow] = &[
         ),
     ),
     SealedIntrinsicRow {
-        file: "static_interrupt.omg",
+        file: "hardware/static_interrupt.omg",
         declaration: SealedDeclaration::Exact("X86StaticInterruptScope::run"),
         source: BundledFile::CoreStaticInterrupt,
         intrinsic: SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::Install),
     },
     SealedIntrinsicRow {
-        file: "static_interrupt.omg",
+        file: "hardware/static_interrupt.omg",
         declaration: SealedDeclaration::Exact("view_static_interrupt_context"),
         source: BundledFile::CoreStaticInterrupt,
         intrinsic: SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::Context),
     },
     SealedIntrinsicRow {
-        file: "static_interrupt.omg",
+        file: "hardware/static_interrupt.omg",
         declaration: SealedDeclaration::Exact("begin_static_interrupt_completion"),
         source: BundledFile::CoreStaticInterrupt,
         intrinsic: SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::BeginCompletion),
     },
     SealedIntrinsicRow {
-        file: "static_interrupt.omg",
+        file: "hardware/static_interrupt.omg",
         declaration: SealedDeclaration::Exact("finish_static_interrupt_completion"),
         source: BundledFile::CoreStaticInterrupt,
         intrinsic: SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::FinishCompletion),
     },
     SealedIntrinsicRow {
-        file: "static_interrupt.omg",
+        file: "hardware/static_interrupt.omg",
         declaration: SealedDeclaration::Exact("view_static_interrupt_arrival_frame"),
         source: BundledFile::CoreStaticInterrupt,
         intrinsic: SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::ArrivalFrame),
     },
     row(
-        "activation.omg",
+        "concurrency/activation.omg",
         "Activation::try_claim",
         BundledFile::CoreActivation,
         SealedIntrinsic::ActivationClaim(ActivationClaimOperation::TryClaim),
     ),
     row(
-        "activation.omg",
+        "concurrency/activation.omg",
         "ActivationClaim::bytes",
         BundledFile::CoreActivation,
         SealedIntrinsic::ActivationClaim(ActivationClaimOperation::Bytes),
     ),
     row(
-        "activation.omg",
+        "concurrency/activation.omg",
         "ActivationClaim::release",
         BundledFile::CoreActivation,
         SealedIntrinsic::ActivationClaim(ActivationClaimOperation::Release),
     ),
     row(
-        "activation.omg",
+        "concurrency/activation.omg",
         "ActivationClaim",
         BundledFile::CoreActivation,
         SealedIntrinsic::ActivationClaimData,
     ),
     row(
-        "activation.omg",
+        "concurrency/activation.omg",
         "park",
         BundledFile::CoreActivation,
         SealedIntrinsic::OwnedActivation(ActivationOperation::Park),
     ),
     row(
-        "activation.omg",
+        "concurrency/activation.omg",
         "prepare",
         BundledFile::CoreActivation,
         SealedIntrinsic::OwnedActivation(ActivationOperation::Prepare),
     ),
     row(
-        "activation.omg",
+        "concurrency/activation.omg",
         "step_fixed",
         BundledFile::CoreActivation,
         SealedIntrinsic::OwnedActivation(ActivationOperation::StepFixed),
     ),
     row(
-        "activation.omg",
+        "concurrency/activation.omg",
         "step_fixed_progress",
         BundledFile::CoreActivation,
         SealedIntrinsic::OwnedActivation(ActivationOperation::StepFixedProgress),
     ),
     row(
-        "activation.omg",
+        "concurrency/activation.omg",
         "step_split",
         BundledFile::CoreActivation,
         SealedIntrinsic::OwnedActivation(ActivationOperation::StepSplit),
     ),
     row(
-        "activation.omg",
+        "concurrency/activation.omg",
         "step_split_progress",
         BundledFile::CoreActivation,
         SealedIntrinsic::OwnedActivation(ActivationOperation::StepSplitProgress),
     ),
     row(
-        "activation.omg",
+        "concurrency/activation.omg",
         "resume",
         BundledFile::CoreActivation,
         SealedIntrinsic::OwnedActivation(ActivationOperation::Resume),
     ),
     row(
-        "activation.omg",
+        "concurrency/activation.omg",
         "park_shared",
         BundledFile::CoreActivation,
         SealedIntrinsic::OwnedActivation(ActivationOperation::ParkShared),
     ),
     row(
-        "activation.omg",
+        "concurrency/activation.omg",
         "park_mutable",
         BundledFile::CoreActivation,
         SealedIntrinsic::OwnedActivation(ActivationOperation::ParkMutable),
     ),
     row(
-        "activation.omg",
+        "concurrency/activation.omg",
         "open_lease",
         BundledFile::CoreActivation,
         SealedIntrinsic::OwnedActivation(ActivationOperation::OpenLease),
     ),
     row(
-        "activation.omg",
+        "concurrency/activation.omg",
         "lease_get",
         BundledFile::CoreActivation,
         SealedIntrinsic::OwnedActivation(ActivationOperation::LeaseGet),
     ),
     row(
-        "activation.omg",
+        "concurrency/activation.omg",
         "lease_get_mutable",
         BundledFile::CoreActivation,
         SealedIntrinsic::OwnedActivation(ActivationOperation::LeaseGetMutable),
     ),
     row(
-        "activation.omg",
+        "concurrency/activation.omg",
         "resume_lease",
         BundledFile::CoreActivation,
         SealedIntrinsic::OwnedActivation(ActivationOperation::ResumeLease),
     ),
     row(
-        "provider.omg",
+        "types/provider.omg",
         "Provider",
         BundledFile::CoreProvider,
         SealedIntrinsic::OwnedProviderData,
     ),
     SealedIntrinsicRow {
-        file: "task.omg",
+        file: "concurrency/task.omg",
         declaration: SealedDeclaration::Exact("TaskRuntime::start"),
         source: BundledFile::CoreTask,
         intrinsic: SealedIntrinsic::TaskRuntimeStart,
     },
     SealedIntrinsicRow {
-        file: "task.omg",
+        file: "concurrency/task.omg",
         declaration: SealedDeclaration::Exact("TaskRuntime::try_start"),
         source: BundledFile::CoreTask,
         intrinsic: SealedIntrinsic::TaskRuntimeTryStart,
     },
     row(
-        "uefi_handoff_termination.omg",
+        "process/uefi_handoff_termination.omg",
         "UefiOsHandoffTermination::transfer",
         BundledFile::CoreUefiHandoffTermination,
         SealedIntrinsic::UefiHandoffTermination(UefiHandoffOperation::Transfer),
     ),
     row(
-        "uefi_handoff_termination.omg",
+        "process/uefi_handoff_termination.omg",
         "UefiOsHandoffTermination::firmware_return",
         BundledFile::CoreUefiHandoffTermination,
         SealedIntrinsic::UefiHandoffTermination(UefiHandoffOperation::FirmwareReturn),

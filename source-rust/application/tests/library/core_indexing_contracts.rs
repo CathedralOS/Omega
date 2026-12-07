@@ -1,5 +1,5 @@
 //! End-to-end native and Psi tests for contract-gated core indexing
-//! (`source/library/core/indexing/indexing.omg` and `source/library/core/slice.omg`).
+//! (`source/library/core/collections/indexing.omg` and `source/library/core/collections/slice.omg`).
 //!
 //! Bracket syntax and direct named calls to all 12 core indexing primitives, as
 //! well as the `core/slice.omg` helpers (`slice_index`, `slice_range`), prove
@@ -32,8 +32,8 @@ fn stage(name: &str, main: &str) -> TemporaryDirectory {
 /// Slice indexing, ranging, and `core/slice.omg` helpers agree on Psi and native.
 #[test]
 fn core_slice_indexing_primitives_and_helpers_agree_on_psi_and_native() {
-    let main = r#"use {omega}/language/core/indexing/indexing.omg as indexing;
-use {omega}/language/core/slice.omg as slice;
+    let main = r#"use {omega}/language/core/collections/indexing.omg as indexing;
+use {omega}/language/core/collections/slice.omg as slice;
 
 machine exercise_slice_ops(items: @mutable [u64], idx: u64) -> u64
 requires items.length == 4, idx < 2
@@ -66,7 +66,7 @@ public machine main() crashes? Trap {
 /// Slice borrow / borrow_mut primitives agree on Psi and native.
 #[test]
 fn core_slice_borrow_primitives_agree_on_psi_and_native() {
-    let main = r#"use {omega}/language/core/indexing/indexing.omg as indexing;
+    let main = r#"use {omega}/language/core/collections/indexing.omg as indexing;
 
 machine take_ref(r: @u64) -> u64 { $r }
 machine set_ref(r: @mutable u64, v: u64) { $r = v; }
@@ -99,7 +99,7 @@ public machine main() crashes? Trap {
 /// Array indexing, views, and borrows agree on Psi and native.
 #[test]
 fn core_array_indexing_primitives_agree_on_psi_and_native() {
-    let main = r#"use {omega}/language/core/indexing/indexing.omg as indexing;
+    let main = r#"use {omega}/language/core/collections/indexing.omg as indexing;
 
 machine exercise_array_ops(arr: @mutable [u64; 4], idx: u64) -> u64
 requires idx < 2
@@ -150,7 +150,7 @@ public machine main() {
         ),
         (
             "oob-named-read",
-            r#"use {omega}/language/core/indexing/indexing.omg as indexing;
+            r#"use {omega}/language/core/collections/indexing.omg as indexing;
 machine pick(items: @[u64], idx: u64) -> u64 requires items.length == 4, idx <= 4 {
     |indexing|::read::<u64>(items, idx)
 }
@@ -162,7 +162,7 @@ public machine main() {
         ),
         (
             "oob-named-read-array",
-            r#"use {omega}/language/core/indexing/indexing.omg as indexing;
+            r#"use {omega}/language/core/collections/indexing.omg as indexing;
 machine pick(arr: @[u64; 4], idx: u64) -> u64 requires idx <= 4 {
     |indexing|::read_array::<u64, 4, u64>(arr, idx)
 }
@@ -174,7 +174,7 @@ public machine main() {
         ),
         (
             "invalid-named-range",
-            r#"use {omega}/language/core/indexing/indexing.omg as indexing;
+            r#"use {omega}/language/core/collections/indexing.omg as indexing;
 machine window(items: @[u64], start: u64, end: u64) -> u64 requires items.length == 4, end <= 4 {
     let sub: @[u64] = |indexing|::range::<u64>(items, start, end);
     sub.length

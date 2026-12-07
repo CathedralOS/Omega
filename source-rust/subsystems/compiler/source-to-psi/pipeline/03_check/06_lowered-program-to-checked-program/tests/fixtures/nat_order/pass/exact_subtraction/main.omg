@@ -5,8 +5,8 @@
 // that `<=`; the other drops the `requires`. The two operator machines are
 // imported: a use selects a public operator from another file only through
 // an import.
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/nat.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/math/nat.omg;
 
 machine difference(a: |nat|::Nat, b: |nat|::Nat) -> |nat|::Nat
 requires b <= a

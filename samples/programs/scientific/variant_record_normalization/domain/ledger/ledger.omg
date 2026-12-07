@@ -1,6 +1,6 @@
 use domain/normalization/normalization.omg;
 use domain/sequence/sequence.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // First-seen canonical ordering is stable. Equal rows merge provenance masks.
 // Different rows conflict when their closed reference intervals intersect.
 // This deliberately conservative synthetic conflict model includes insertions

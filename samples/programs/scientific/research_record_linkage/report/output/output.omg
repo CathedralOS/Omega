@@ -1,5 +1,5 @@
 use linkage/model/model.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
 
 public machine number(value: u64) reaches |process_authority|::StandardOutput

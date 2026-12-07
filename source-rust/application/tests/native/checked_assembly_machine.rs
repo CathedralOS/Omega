@@ -82,7 +82,7 @@ fn inline_moves_can_only_read_registers_initialized_in_the_same_region() {
 #[test]
 fn a_generic_machine_keeps_its_assembly_block_at_each_application() {
     const SPECIALIZED: &str = r#"
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 let bounded(value: i32): |proof|::Strict<0> = value >= 0 && value <= 10;
 machine specialized<const Instance: u64>() -> i32 {
     mutable value: i32 = 7;
@@ -271,7 +271,7 @@ fn a_register_overwritten_after_a_local_edge_retains_both_versions() {
 }
 
 const PORT_WRITES: &str = r#"
-use {omega}/language/core/assembly.omg;
+use {omega}/language/core/hardware/assembly.omg;
 machine send(port: u16, byte: u8) reaches |assembly|::PortIo {
     asm {
         out 0x0040u16, byte;
@@ -445,8 +445,8 @@ fn an_inline_port_write_infers_its_service_when_the_ceiling_is_omitted() {
 fn an_unrelated_service_cannot_authorize_a_port_write() {
     let source = PORT_WRITES
         .replace(
-            "use {omega}/language/core/assembly.omg;",
-            "use {omega}/language/core/assembly.omg;\npublic boundary trait Other {}",
+            "use {omega}/language/core/hardware/assembly.omg;",
+            "use {omega}/language/core/hardware/assembly.omg;\npublic boundary trait Other {}",
         )
         .replace("reaches |assembly|::PortIo", "reaches Other");
     let (_, output, report) = inspect_port_writes(&source, "uefi_x86_64");
@@ -462,7 +462,7 @@ fn an_unrelated_service_cannot_authorize_a_port_write() {
 #[test]
 fn a_port_operand_cannot_read_an_uninitialized_register() {
     let source = r#"
-use {omega}/language/core/assembly.omg;
+use {omega}/language/core/hardware/assembly.omg;
 public machine acknowledge() reaches |assembly|::PortIo {
     asm { out 0x20u16, (eax as u8) }
 }
@@ -477,7 +477,7 @@ public machine acknowledge() reaches |assembly|::PortIo {
 #[test]
 fn only_clobbered_register_values_expire_after_the_port_write() {
     let source = r#"
-use {omega}/language/core/assembly.omg;
+use {omega}/language/core/hardware/assembly.omg;
 public machine acknowledge() reaches |assembly|::PortIo {
     asm { mov ebx, 7; out 0x20u16, 0x20u8; mov ecx, ebx }
 }
@@ -1021,8 +1021,8 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
 
-    let main = r#"use {omega}/language/core/assembly.omg;
-use {omega}/language/core/assembly_model.omg;
+    let main = r#"use {omega}/language/core/hardware/assembly.omg;
+use {omega}/language/core/hardware/assembly_model.omg;
 use {system}/targets/uefi_x86_64/session.omg as session;
 use {system}/targets/uefi_x86_64/entry.omg as firmware;
 use {system}/targets/uefi_x86_64/handoff.omg as boot;
@@ -1145,7 +1145,7 @@ fn software_interrupt_requires_constant_u8_vector_and_dual_authority() {
     use terminal_psi::{OperationKind, RegisterAccessEvent};
 
     let positive = r#"
-use {omega}/language/core/assembly.omg as assembly;
+use {omega}/language/core/hardware/assembly.omg as assembly;
 
 machine raise_vector(v: u8)
 reaches |assembly|::MachineControl + |assembly|::InterruptControl {

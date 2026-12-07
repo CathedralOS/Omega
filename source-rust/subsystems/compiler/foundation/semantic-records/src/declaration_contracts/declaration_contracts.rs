@@ -147,7 +147,7 @@ pub struct BlockingSummary {
     pub transitive_may_block: bool,
 }
 
-pub const RANKING_VIEW_CORE_SOURCE: &str = "nat.omg";
+pub const RANKING_VIEW_CORE_SOURCE: &str = "math/nat.omg";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RankingViewDeclaration {

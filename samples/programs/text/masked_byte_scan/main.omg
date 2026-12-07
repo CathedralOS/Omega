@@ -1,6 +1,6 @@
 // Expected exit: 0.
 // Parse hex byte pairs with per-nibble wildcards, then scan overlapping starts.
-use {omega}/language/core/option.omg;
+use {omega}/language/core/types/option.omg;
 
 data Nibble [copy] requires value < 16, mask < 16 { value: u8; mask: u8; }
 data PatternByte [copy] { value: u8; mask: u8; }

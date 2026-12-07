@@ -35,8 +35,8 @@ its parameters.
 
 `proposition` declarations in the bundled core library:
 
-- `source/library/core/assembly_model.omg` (3)
-- `source/library/core/int.omg` (1)
+- `source/library/core/hardware/assembly_model.omg` (3)
+- `source/library/core/math/int.omg` (1)
 
 ## 3. Spec surface
 

@@ -1,5 +1,5 @@
 use {system}/console.omg;
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/authority/process_authority.omg as process;
 
 // EOF and a failed read retain distinct values while scanning the transcript.
 public machine next() -> i32 reaches |process|::StandardInput blocks? terminates? {

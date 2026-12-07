@@ -1,7 +1,7 @@
 // Report the active case, visit its payload in order, and restore the enclosing record.
 // Expected exit: 0
-use {omega}/language/core/reflect/reflect.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/types/reflect.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 data Choice [copy] {
     #90 case Left;

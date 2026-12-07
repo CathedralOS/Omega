@@ -5,7 +5,7 @@
 // result storage records no attempt. Every normal return from `ProgramLauncher`
 // guarantees `!(result in RunResult::NotRun)`.
 
-use {omega}/language/core/program_launch.omg as authority;
+use {omega}/language/core/process/program_launch.omg as authority;
 
 public const LAUNCH_MAX_GRANTS: u64          = 16;
 public const LAUNCH_MAX_PATH: u64            = 128;

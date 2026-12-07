@@ -15,9 +15,9 @@ fn online_threads_on_the_same_core_are_counted_once() {
                 "build.omg",
                 r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/wait_wake.omg as wait;
-use {omega}/language/core/filesystem_authority.omg as filesystem;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/concurrency/wait_wake.omg as wait;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem;
+use {omega}/language/core/process/process_exit.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "topology" };
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
@@ -33,9 +33,9 @@ machine build(builder: @mutable BuildPlan) {
             (
                 "main.omg",
                 r#"use {system}/cpu_topology.omg;
-use {omega}/language/core/wait_wake.omg as wait;
-use {omega}/language/core/filesystem_authority.omg as filesystem;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/concurrency/wait_wake.omg as wait;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem;
+use {omega}/language/core/process/process_exit.omg;
 public machine main() reaches |wait|::WaitWake + |filesystem|::FilesystemContentRead + |process_exit|::ProcessExit crashes? Trap crashes? Abort {
     let topology: |cpu_topology|::CpuTopology = |cpu_topology|::query();
     transition topology.logical_cores == 4u64 && topology.physical_cores <= 4u64 {
@@ -130,7 +130,7 @@ fn linux_topology_requires_filesystem_content_read_in_the_package_ceiling() {
                 "build.omg",
                 r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/wait_wake.omg as wait;
+use {omega}/language/core/concurrency/wait_wake.omg as wait;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "topology_reach" };
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
@@ -142,8 +142,8 @@ machine build(builder: @mutable BuildPlan) {
             (
                 "main.omg",
                 r#"use {system}/worker_pool.omg;
-use {omega}/language/core/wait_wake.omg as wait;
-use {omega}/language/core/filesystem_authority.omg as filesystem;
+use {omega}/language/core/concurrency/wait_wake.omg as wait;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem;
 public machine main() reaches |wait|::WaitWake + |filesystem|::FilesystemContentRead crashes? Trap crashes? Abort {
     _ = |worker_pool|::physical_concurrency();
 }"#,

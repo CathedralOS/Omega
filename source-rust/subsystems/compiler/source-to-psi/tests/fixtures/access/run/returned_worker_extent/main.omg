@@ -1,6 +1,6 @@
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/task.omg;
-use {omega}/language/core/never.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/task.omg;
+use {omega}/language/core/types/never.omg;
 
 machine worker(value: u8) -> u8 reaches none { value }
 data Ready<'back> = |activation|::ReadyActivation<'back, u8, u8, worker, |task|::ActivationStorage::Fixed>;

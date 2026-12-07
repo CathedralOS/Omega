@@ -1,4 +1,4 @@
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 // Expected exit: 0.
 // Selecting Success from pick(Gate{threshold:5}) transports exact above(5, gate.threshold) and preserves threshold 5.
 data Outcome [copy] { case Success; case Failure; }

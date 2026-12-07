@@ -161,7 +161,7 @@ mod process_exit_signature_tests {
 
     const NEVER_SOURCE: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../source/library/core/never.omg"
+        "/../../../../../../source/library/core/types/never.omg"
     ));
 
     fn fixture(
@@ -171,7 +171,7 @@ mod process_exit_signature_tests {
         let mut sources = SourceMap::default();
         let source = sources
             .add_with_metadata(
-                PathBuf::from("core/never.omg"),
+                PathBuf::from("core/types/never.omg"),
                 text.into(),
                 PathBuf::from("core"),
                 None,
@@ -228,7 +228,7 @@ mod process_exit_signature_tests {
 
     const PROCESS_EXIT_SOURCE: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../source/library/core/process_exit.omg"
+        "/../../../../../../source/library/core/process/process_exit.omg"
     ));
 
     fn completion_fixture(
@@ -238,7 +238,7 @@ mod process_exit_signature_tests {
         let mut sources = SourceMap::default();
         let never_source = sources
             .add_with_metadata(
-                PathBuf::from("core/never.omg"),
+                PathBuf::from("core/types/never.omg"),
                 NEVER_SOURCE.into(),
                 PathBuf::from("core"),
                 None,
@@ -247,7 +247,7 @@ mod process_exit_signature_tests {
             .source_id;
         let source = sources
             .add_with_metadata(
-                PathBuf::from("core/process_exit.omg"),
+                PathBuf::from("core/process/process_exit.omg"),
                 exit_source.into(),
                 PathBuf::from("core"),
                 None,

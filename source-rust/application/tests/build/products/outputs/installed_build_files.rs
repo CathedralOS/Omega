@@ -308,7 +308,7 @@ machine build(plan: @mutable BuildPlan) {
                 r#"use {relocated_probe}/value.omg as probe;
 use {allocation}/bump/bump.omg as full_bump;
 use {allocation_bump}/bump/bump.omg as standalone_bump;
-use {omega}/language/core/extent.omg as range;
+use {omega}/language/core/memory/extent.omg as range;
 
 public machine probe_answer() -> u32 { |probe|::answer() }
 public machine open_full(whole: |range|::Extent in |range|::Extent::Granted & |range|::Extent::Vacant) -> |full_bump|::Bump {

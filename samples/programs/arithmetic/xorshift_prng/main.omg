@@ -1,7 +1,7 @@
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Xorshift32 -- George Marsaglia's classic pseudo-random number generator, the
 // canonical "real algorithm" built purely from bitwise XOR and bit shifts. The
 // state transform is three xor-shift rounds:

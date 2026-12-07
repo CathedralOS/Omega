@@ -1,7 +1,7 @@
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Dot product of two vectors: sum over i of a[i] * b[i]. This reads cleanly now
 // that a runtime-indexed read works as a sub-expression operand -- two indexed
 // reads inside a multiplication inside the running sum, written directly:

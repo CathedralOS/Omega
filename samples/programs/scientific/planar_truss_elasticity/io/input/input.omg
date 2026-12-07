@@ -1,5 +1,5 @@
 // EOF-terminated signed integers, |token| <= 1000000; at most 4095 bytes.
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
 
 

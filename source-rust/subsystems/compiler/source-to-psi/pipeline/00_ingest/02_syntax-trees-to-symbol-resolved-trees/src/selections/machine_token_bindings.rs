@@ -251,6 +251,12 @@ impl TokenBinding<'_> {
                         .symbols
                         .same_source_package(self.name_span, other.name_span)
             }
+            (BindingOwner::Module(left), BindingOwner::Module(right)) => {
+                left == right
+                    && program
+                        .symbols
+                        .same_source_package(self.name_span, other.name_span)
+            }
             _ => self.owner == other.owner,
         }
     }

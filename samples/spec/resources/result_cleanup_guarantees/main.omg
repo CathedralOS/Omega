@@ -1,6 +1,6 @@
 // A completed result's readiness guarantee satisfies its normal cleanup prerequisite.
 // Expected exit: 0
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Token dropped by drop_token { ready: bool; value: u64; }
 
 machine drop_token(token: Token)

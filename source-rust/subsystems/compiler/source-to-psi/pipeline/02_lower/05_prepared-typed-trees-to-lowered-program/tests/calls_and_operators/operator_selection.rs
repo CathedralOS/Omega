@@ -191,7 +191,7 @@ fn a_policy_operand_on_either_side_selects_that_policys_operation() {
                 ""
             };
             let mut source =
-                String::from("use {omega}/language/core/numeric_policy/numeric_policy.omg;\n");
+                String::from("use {omega}/language/core/numeric/numeric_policy.omg;\n");
             for (index, (token, _)) in tokens.iter().enumerate() {
                 for (shape, left, right) in [
                     ("left", qualified.as_str(), carrier),
@@ -225,7 +225,7 @@ fn a_policy_operand_on_either_side_selects_that_policys_operation() {
     }
 
     let program = Program::of(
-        "use {omega}/language/core/numeric_policy/numeric_policy.omg;
+        "use {omega}/language/core/numeric/numeric_policy.omg;
 machine eq(x: i13 in |numeric_policy|::Wrapping, y: i13) -> bool { x == y }
 machine lt(x: i13 in |numeric_policy|::Trapping, y: i13 in |numeric_policy|::Trapping) -> bool { x < y }
 machine ge(x: u8 in |numeric_policy|::Saturating, y: u8) -> bool { x >= y }",
@@ -245,7 +245,7 @@ machine ge(x: u8 in |numeric_policy|::Saturating, y: u8) -> bool { x >= y }",
     program.judged(|_| {}).accepted();
 
     let uncovered = Program::of(
-        "use {omega}/language/core/numeric_policy/numeric_policy.omg;
+        "use {omega}/language/core/numeric/numeric_policy.omg;
 machine trap(x: u8 in |numeric_policy|::Trapping, y: u8) -> u8 in |numeric_policy|::Trapping { x - y }",
     );
     assert_eq!(
@@ -260,7 +260,7 @@ machine trap(x: u8 in |numeric_policy|::Trapping, y: u8) -> u8 in |numeric_polic
 #[test]
 fn a_machine_named_add_is_called_beside_a_policy_add() {
     let program = Program::of(
-        "use {omega}/language/core/numeric_policy/numeric_policy.omg;
+        "use {omega}/language/core/numeric/numeric_policy.omg;
 machine add(x: u8) -> u8 { x }
 machine both(x: u8 in |numeric_policy|::Wrapping) -> u8 in |numeric_policy|::Wrapping { x + add(1u8) }",
     );
@@ -317,7 +317,7 @@ machine start() -> u8 in Wrapping { 250u8 as +Wrapping }",
     own.judged(|_| {}).accepted();
 
     let core = Program::of(
-        "use {omega}/language/core/numeric_policy/numeric_policy.omg;
+        "use {omega}/language/core/numeric/numeric_policy.omg;
 machine shifted(x: u8 in |numeric_policy|::Wrapping) -> u8 in |numeric_policy|::Wrapping { x + 10u8 }
 machine start() -> u8 in |numeric_policy|::Wrapping { 250u8 as + |numeric_policy|::Wrapping }",
     );
@@ -341,7 +341,7 @@ machine start() -> u8 in |numeric_policy|::Wrapping { 250u8 as + |numeric_policy
 #[test]
 fn a_policy_cast_keeps_its_carrier_or_widens_first() {
     let program = Program::of(
-        "use {omega}/language/core/numeric_policy/numeric_policy.omg;
+        "use {omega}/language/core/numeric/numeric_policy.omg;
 machine left(x: u13) -> u13 in |numeric_policy|::Wrapping { x as + |numeric_policy|::Wrapping }
 machine erase(x: i17 in |numeric_policy|::Wrapping) -> i17 { x as - |numeric_policy|::Wrapping }
 machine widen(x: u8) -> u13 in |numeric_policy|::Wrapping { x as u13 + |numeric_policy|::Wrapping }",
@@ -508,7 +508,7 @@ machine [] pick(v: u8 in Km, i: u8) -> u8 { i }";
     }
 
     let program = Program::of(
-        "use {omega}/language/core/numeric_policy/numeric_policy.omg;\n\
+        "use {omega}/language/core/numeric/numeric_policy.omg;\n\
          machine negate(w: i8 in |numeric_policy|::Wrapping) -> i8 in |numeric_policy|::Wrapping { -w }",
     );
     let lowered = program.lower();

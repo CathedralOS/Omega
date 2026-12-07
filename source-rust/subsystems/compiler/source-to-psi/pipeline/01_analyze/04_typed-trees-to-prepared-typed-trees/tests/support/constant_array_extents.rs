@@ -118,7 +118,7 @@ pub fn prepare(east: u64, west: u64, initializer: Initializer, entries: &[&str])
     let eastern = initializer.module(east);
     let western = initializer.module(west);
     const INDEXING: &str =
-        include_str!("../../../../../../../../../source/library/core/indexing/indexing.omg");
+        include_str!("../../../../../../../../../source/library/core/collections/indexing.omg");
     let mut sources = SourceMap::default();
     let mut syntax = None;
     for (path, text) in [

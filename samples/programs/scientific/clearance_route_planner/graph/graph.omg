@@ -1,6 +1,6 @@
 use fixtures/fixtures.omg;
 use geometry/geometry.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Planner {
     weights: [i64 in |numeric_policy|::Wrapping; 36];
     clearances: [i64 in |numeric_policy|::Wrapping; 36];

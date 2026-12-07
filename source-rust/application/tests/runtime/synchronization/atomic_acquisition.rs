@@ -76,7 +76,7 @@ fn a_failed_exchange_cannot_write_the_value_that_would_release_its_wait() {
 #[test]
 fn a_decisive_exchange_must_receive_the_observing_outcome() {
     let template = r#"
-        use {omega}/language/core/layout.omg;
+        use {omega}/language/core/memory/layout.omg;
         data Flag { held: AtomicU32; }
         data Impostor [copy] { case Mismatched(observed: u32); case Exchanged; }
         machine main() {
@@ -103,7 +103,7 @@ fn a_decisive_exchange_must_receive_the_observing_outcome() {
 #[test]
 fn a_mismatch_returns_the_observed_word_and_leaves_the_cell_unchanged() {
     let source = r#"
-        use {omega}/language/core/layout.omg;
+        use {omega}/language/core/memory/layout.omg;
         data Flag { held: AtomicU32; }
 
         machine main() crashes? Trap {
@@ -259,7 +259,7 @@ fn only_a_mismatch_forever_blocks_a_single_attempt_lock() {
     ] {
         let source = format!(
             r#"
-            use {{omega}}/language/core/layout.omg;
+            use {{omega}}/language/core/memory/layout.omg;
             data Flag {{ held: AtomicU32; }}
             machine acquire(flag: @Flag, vacant: u32, held: u32) terminates? {{
                 let result: |layout|::{outcome}<u32> = flag.held.{member}(vacant, held, ReceivePublish, Receive);

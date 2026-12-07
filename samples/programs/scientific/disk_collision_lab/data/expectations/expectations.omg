@@ -1,5 +1,5 @@
 use physics/model/model.omg;
-use {omega}/language/core/math.omg;
+use {omega}/language/core/math/math.omg;
 
 // Runtime checks of the independently frozen oracle make Terminal exit
 // comparison meaningful despite the CLI exposing only native stdout.

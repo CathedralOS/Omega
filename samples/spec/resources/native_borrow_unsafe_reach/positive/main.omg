@@ -1,6 +1,6 @@
 // Expected exit: 0
 // Fact: |unsafe|::upgrade_mutability requires BorrowMutabilityUpgrade (a child of Unsafe) in its reach ceiling.
-use {omega}/language/core/unsafe.omg as unsafe;
+use {omega}/language/core/memory/unsafe.omg as unsafe;
 machine bump(shared: @u32) reaches |unsafe|::BorrowMutabilityUpgrade {
     let exclusive: @mutable u32 = |unsafe|::upgrade_mutability::<u32>(shared);
     $exclusive = 42;

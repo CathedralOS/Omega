@@ -2,8 +2,8 @@ use input/parse/parse.omg;
 use reporting/certificate/certificate.omg;
 use routing/model/model.omg;
 use routing/search/search.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // With closed stdin the application rejects the missing record.
 // Expected exit: 64.

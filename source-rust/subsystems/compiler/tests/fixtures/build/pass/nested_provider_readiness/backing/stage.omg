@@ -1,5 +1,5 @@
 use {leaf}/main.omg as leaf;
-use {omega}/language/core/program_image.omg as image;
+use {omega}/language/core/process/program_image.omg as image;
 
 machine build(builder: @mutable BuildPlan) suspends?
 requires address::Bound == 18446744073709551616 {

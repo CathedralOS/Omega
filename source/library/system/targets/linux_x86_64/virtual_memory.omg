@@ -1,7 +1,7 @@
 use calling.omg as abi;
 use families/posix/byte_view_calling.omg as byte_views;
 use virtual_memory.omg as vm;
-use {omega}/language/core/extent.omg as extent;
+use {omega}/language/core/memory/extent.omg as extent;
 
 // Linux x86-64 raw `mmap` (SYS 9) and `munmap` (SYS 11).
 // PROT_READ | PROT_WRITE = 3; MAP_PRIVATE | MAP_ANONYMOUS = 0x22 = 34; fd = -1.

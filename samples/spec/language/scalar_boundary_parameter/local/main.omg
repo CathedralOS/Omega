@@ -1,7 +1,7 @@
 // An issued scalar is at least 100; a boundary parameter preserves membership and justifies exact subtraction.
 // Expected exit: 0.
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 const START: u64 = 100;
 domain u64::AtLeast100 requires self >= 100 access |layout|::IssuedBy<|reflect|::callable(issue)>;
 boundary trait Consume { machine subtract(value: u64 in AtLeast100) -> u64 reaches none; }

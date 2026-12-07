@@ -263,7 +263,7 @@ machine main() {}";
 }
 
 const FOUNDATION: &str =
-    include_str!("../../../../../../../../../source/library/core/foundation.omg");
+    include_str!("../../../../../../../../../source/library/core/proof/foundation.omg");
 
 #[test]
 fn record_identity_and_mixed_signed_unsigned_order_pass_under_floor_only() {
@@ -276,7 +276,7 @@ fn record_identity_and_mixed_signed_unsigned_order_pass_under_floor_only() {
     };
     // Record identity from field identities (`contracts.md#record-identity-from-field-identities`).
     let record_pass = "\
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 data Pair { first: u64; second: u64; }
 machine same_pair(left: Pair, right: Pair)
 requires left.first == right.first && left.second == right.second
@@ -287,7 +287,7 @@ machine main() {}";
 
     // Missing one field identity reports the missing field.
     let record_fail = "\
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 data Pair { first: u64; second: u64; }
 machine same_pair(left: Pair, right: Pair)
 requires left.first == right.first

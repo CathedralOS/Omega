@@ -1,7 +1,7 @@
 // Fact: A completed buffered round trip preserves every semantic field and returns the caller's output storage.
 // Expected exit: 0
-use {omega}/language/core/conversion.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/types/conversion.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Pair [copy] { first: u8; last: u8; }
 data Request<'buffer> { value: Pair; output: @'buffer mutable [u8]; }

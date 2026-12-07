@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 
 // Expected exit: 0, with one warning. `ProcessExit::exit_process` never
 // returns, so the `let` after it is unreachable: the program is accepted, the

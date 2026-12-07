@@ -142,7 +142,7 @@ being strictly the same, so one can substitute for the other—import
 `foundation.omg` and use `|proof|::Identity`:
 
 ```omega
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 machine add_comm(a: T, b: T)
 ensures |proof|::Identity::<T>(add(a, b), add(b, a));

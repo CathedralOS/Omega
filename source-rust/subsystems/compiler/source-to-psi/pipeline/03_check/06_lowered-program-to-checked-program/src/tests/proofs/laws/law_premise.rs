@@ -17,7 +17,7 @@ const UNESTABLISHED: &str = include_str!(
 
 fn proofs(source: &str) -> String {
     let end = source.find("data Main").expect("the fixture's entry state");
-    source[..end].replace("use {omega}/language/core/process_exit.omg;\n", "")
+    source[..end].replace("use {omega}/language/core/process/process_exit.omg;\n", "")
 }
 
 fn judged(source: &str) -> Vec<RouteVerdict> {

@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 // Complete intended-invalid control: caller exceeds a declared horizon contract.
 data Main { }
 machine accepted_horizon(horizon: i32) -> i32

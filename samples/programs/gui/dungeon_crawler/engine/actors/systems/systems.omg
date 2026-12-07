@@ -4,7 +4,7 @@ use actors/travel/travel.omg;
 use configuration/configuration.omg;
 use control/state/state.omg as state_state;
 use world/rooms/rooms.omg;
-use {omega}/language/core/nat.omg;
+use {omega}/language/core/math/nat.omg;
 
 public machine advance_actors(actors: @mutable |actor_state|::ActorSet<|configuration|::ACTOR_CAPACITY, |configuration|::ROOM_COUNT>, intents: @|state_state|::IntentSet<|configuration|::ACTOR_CAPACITY>, dungeon: @|rooms|::Dungeon<|configuration|::ROOM_COUNT>, key: bool)
  {

@@ -1,8 +1,8 @@
 // The shared Darwin stat representation preserves all SDK fields, signed carriers and its complete 144-byte extent through C exchange and transport.
 // Expected exit: 0
-use {omega}/language/core/c_layout.omg;
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/numeric_conversion.omg;
+use {omega}/language/core/memory/c_layout.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
 use {system}/families/darwin/filesystem_abi.omg as macos_arm64_filesystem_abi;
 
 public boundary trait StatExchange {

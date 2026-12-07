@@ -1,7 +1,7 @@
 use time_host.omg as time_host;
 use targets/linux_x86_64/time_host_native.omg as raw_time;
-use {omega}/language/core/numeric_conversion.omg as numeric;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // The kernel's 64-bit timespec, in declaration order. Both fields are SIGNED;
 // a CLOCK_MONOTONIC read or a post-1970 CLOCK_REALTIME read is nonnegative,

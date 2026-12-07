@@ -5,8 +5,8 @@
 // computation. `quotient_by` divides by `Succ(k)` and cites
 // `le_one_succ(k)`, so `div`'s premise holds at that call. The negative twin divides by zero
 // there instead.
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/nat.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
 
 // zero dividend: div(0, 3) = 0.
 machine div_0_by_3() -> |nat|::Nat

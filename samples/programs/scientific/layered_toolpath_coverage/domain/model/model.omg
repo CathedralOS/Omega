@@ -1,5 +1,5 @@
 // Integer unit-cell fabrication model; private storage, no numeric library.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Job {
     mask: [i32; 256];
     covered: [i32; 256];

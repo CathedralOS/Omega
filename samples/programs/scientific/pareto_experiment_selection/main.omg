@@ -2,8 +2,8 @@ use domain/model/model.omg;
 use domain/selection/selection.omg;
 use input/numbers/numbers.omg;
 use report/render/render.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // IND11: complete runtime research-experiment admission, Pareto selection and report.
 

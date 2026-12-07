@@ -59,7 +59,7 @@ fn reference_only_opaque_data_has_declarations_without_a_physical_representation
     assert!(!public_api.contains("tables.omg::PrivateTable"));
 
     let (status, report) = audit(
-        r#"use {omega}/language/core/representation.omg;
+        r#"use {omega}/language/core/memory/representation.omg;
 public boundary data EfiSystemTable;
 public data TableBytes { word: u64; }
 public TableRepresentation satisfies |representation|::OpaqueRepresentation<EfiSystemTable, TableBytes> { }"#,
@@ -83,7 +83,7 @@ fn default_audit_reports_opaque_availability_selection_and_native_calling_demand
     let project = TemporaryDirectory::create("review-opaque-demands", false).unwrap();
     fs::write(
         project.path().join("token.omg"),
-        r#"use {omega}/language/core/representation.omg;
+        r#"use {omega}/language/core/memory/representation.omg;
 public boundary data Token [copy];
 public data TokenBytes [copy] { value: u64; }
 public TokenRepresentation satisfies |representation|::OpaqueRepresentation<Token, TokenBytes> { }
@@ -106,7 +106,7 @@ public machine check_token(token: |token|::Token) -> u64 {
         project.path().join("build.omg"),
         r#"use main.omg as app;
 use token.omg;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "token_pkg" };
     Build::select_representation::<|token|::Token, |token|::TokenRepresentation>(builder);
@@ -178,7 +178,7 @@ machine build(builder: @mutable BuildPlan) {
     fs::write(
         project.path().join("build.omg"),
         r#"use main.omg as app;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "token_pkg" };
     Build::bind_native::<|app|::TokenBridge::inspect>(

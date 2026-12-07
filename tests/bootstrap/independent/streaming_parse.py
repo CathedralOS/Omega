@@ -27,14 +27,14 @@ PARSER_FILES = [
 ]
 
 PRODUCT_UNITS = [
-    ("never.omg", "source/library/core/never.omg"),
+    ("never.omg", "source/library/core/types/never.omg"),
     ("codec.omg", "source/foundation/wire/codec.omg"),
 ]
 
 EXTRA_PRODUCT_UNITS = [
-    ("process_authority.omg", "source/library/core/process_authority.omg"),
-    ("process_exit_native.omg", "source/library/core/process_exit_native.omg"),
-    ("process_exit.omg", "source/library/core/process_exit.omg"),
+    ("process_authority.omg", "source/library/core/authority/process_authority.omg"),
+    ("process_exit_native.omg", "source/library/core/process/process_exit_native.omg"),
+    ("process_exit.omg", "source/library/core/process/process_exit.omg"),
     ("targets/alpha_bootstrap/console.omg", "source/library/system/targets/alpha_bootstrap/console.omg"),
 ]
 

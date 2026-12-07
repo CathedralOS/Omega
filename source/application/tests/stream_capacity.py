@@ -74,7 +74,7 @@ def check_large_project(root, selfhost):
         imports = "".join(f"use unit{i}.omg as unit_{i};\n" for i in range(units))
         calls = "".join(f"    _ = |unit_{i}|::value_{i}_0();\n" for i in range(units))
         (project / "main.omg").write_text(
-            "use {omega}/language/core/process_exit.omg;\n" + imports
+            "use {omega}/language/core/process/process_exit.omg;\n" + imports
             + "machine entry_start() reaches |process_exit|::ProcessExit {\n" + calls
             + "    |process_exit|::ProcessExit::exit_process(23);\n}\n"
         )

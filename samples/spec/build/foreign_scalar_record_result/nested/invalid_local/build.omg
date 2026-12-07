@@ -1,5 +1,5 @@
 use main.omg as app;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 machine build(builder: @mutable BuildPlan) {
  builder.product = BuildProduct::Application { name: "foreign_nested_scalar_record_result" };
  Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);

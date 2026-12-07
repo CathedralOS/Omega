@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 // Complete independent control: an unguarded index into the private observation
 // table must reject. This does not depend on the application's parser.
 // `requires true` states that the helper accepts every index: without it, a

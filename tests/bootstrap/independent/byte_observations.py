@@ -4,7 +4,7 @@ from compiler_cases import ROOT, encode, run_cases
 
 CATALOG_PATH = "byte_observation/byte_observation.omg"
 CATALOG = (ROOT / "source/library/core" / CATALOG_PATH).read_bytes()
-IMPORT = "use {omega}/language/core/byte_observation/byte_observation.omg as obs;"
+IMPORT = "use {omega}/language/core/collections/byte_observation.omg as obs;"
 
 
 def packet(driver, source=CATALOG, path=CATALOG_PATH, role=1):

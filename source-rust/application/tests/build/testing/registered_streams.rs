@@ -18,7 +18,7 @@ const BUILD: &str = include_str!("../../fixtures/build/run/registered_streams/bu
 const PROGRAM: &str = include_str!("../../fixtures/build/run/registered_streams/main.omg");
 
 #[cfg(windows)]
-const BUILD: &str = r#"use {omega}/language/core/external_binding.omg as native;
+const BUILD: &str = r#"use {omega}/language/core/process/external_binding.omg as native;
 use main.omg as app;
 
 machine build(builder: @mutable BuildPlan) {
@@ -49,7 +49,7 @@ machine build(builder: @mutable BuildPlan) {
 "#;
 
 #[cfg(windows)]
-const PROGRAM: &str = r#"use {omega}/language/core/process_authority.omg;
+const PROGRAM: &str = r#"use {omega}/language/core/authority/process_authority.omg;
 
 boundary trait Streams {
     machine read(fd: i32, byte: @mutable u8, count: u32) -> i32 reaches |process_authority|::StandardInput;

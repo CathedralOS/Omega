@@ -1,5 +1,5 @@
 use calculation/calculation.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 // Complete reproduction: conversions are owned by an ordinary domain module.
 data Main { }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit {

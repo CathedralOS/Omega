@@ -1,6 +1,6 @@
 // Expected exit: 0
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/numeric_conversion.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
 data Payload [copy] { first: u64; value: u64; }
 Policy satisfies |layout|::FixedLayout<Payload> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {

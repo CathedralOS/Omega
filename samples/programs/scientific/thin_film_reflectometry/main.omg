@@ -1,13 +1,13 @@
 use domain/complex/complex.omg as complex_complex;
 use domain/input/input.omg;
 use domain/report/report.omg;
-use {omega}/language/core/complex/complex.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/math.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/math/complex.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/math/math.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Expected exit: 0 with input.txt; malformed or out-of-domain stdin exits 10.
 // Numerical output oracle: fixtures.json (both engines).
 

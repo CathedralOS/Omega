@@ -1,4 +1,4 @@
-use {omega}/language/core/program_launch.omg as authority;
+use {omega}/language/core/process/program_launch.omg as authority;
 use {system}/program_launch.omg as launch;
 
 machine main() reaches |authority|::ProgramLaunch blocks? crashes? Trap {

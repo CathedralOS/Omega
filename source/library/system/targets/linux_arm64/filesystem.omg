@@ -1,8 +1,8 @@
 use filesystem.omg;
 use families/posix/filesystem_adapter.omg as adapter;
 use families/posix/filesystem_host.omg as raw_fs;
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/numeric_conversion.omg as numeric;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 // Linux AArch64 ABI facts for the shared POSIX portable service. The kernel's
 // asm-generic/stat.h record is 128 bytes, aligned to 8: nlink and blksize are

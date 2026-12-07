@@ -1,6 +1,6 @@
-use {omega}/language/core/filesystem_authority.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 use {system}/filesystem_host.omg;
 use {system}/families/darwin/gui.omg as macos_gui;

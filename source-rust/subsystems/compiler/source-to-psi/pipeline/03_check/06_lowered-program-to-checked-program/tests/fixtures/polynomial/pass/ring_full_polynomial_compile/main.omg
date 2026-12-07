@@ -2,9 +2,9 @@
 // laws, so the structural judge may distribute multiplication through
 // addition and canonically reorder both sums and products. No theorem citation
 // appears here; the license comes solely from explicit conformance.
-use {omega}/language/core/nat.omg;
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Main { }
 machine exit_with_status(main: @mutable Main) reaches |process_exit|::ProcessExit {

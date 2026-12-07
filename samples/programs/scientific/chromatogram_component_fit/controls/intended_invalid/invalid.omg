@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 // Complete source control: an unconditional read at the array's exclusive end.
 // Ordinary documented bounds rule requires index < length, hence index 5 for
 // five detector bins must be rejected. Not a syntax or dependency failure.

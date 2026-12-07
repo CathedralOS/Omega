@@ -1,4 +1,4 @@
-use {omega}/language/core/network_authority.omg as authority;
+use authority/network_authority.omg as authority;
 
 // The invocation supplies the peer. A true result means the local transport
 // accepted the entire datagram. It does not acknowledge receipt by the peer.

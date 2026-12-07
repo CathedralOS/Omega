@@ -1,6 +1,6 @@
-use {omega}/language/core/never.omg;
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/process_exit_native.omg;
+use {omega}/language/core/types/never.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/process_exit_native.omg;
 
 public LocalExit satisfies |process_exit|::ProcessExit {
     machine exit_process(return_code: i32) -> |never|::Never

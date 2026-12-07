@@ -7,9 +7,9 @@
 // Expected exit: 64.
 
 use {system}/console.omg;
-use {omega}/language/core/process_authority.omg as streams;
-use {omega}/language/core/process_exit.omg as process;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/authority/process_authority.omg as streams;
+use {omega}/language/core/process/process_exit.omg as process;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Only the console binding and the input buffer are program state. The shift
 // operands are computed and consumed in one body, and the recovered count is

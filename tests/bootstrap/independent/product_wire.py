@@ -51,7 +51,7 @@ def signed_mask_checker_input(encode):
 
 
 def core_low_bytes_input(encode):
-    core = ROOT / "source/library/core/numeric_conversion.omg"
+    core = ROOT / "source/library/core/numeric/numeric_conversion.omg"
     functions = [f"public machine narrow_u64_to_u{bits}_wrapping(" for bits in (8, 16, 32)]
     cases = ROOT / "tests/bootstrap/independent/fixtures/interval/low_bytes.omg"
     source = b"\n".join([*declarations(core, functions), cases.read_bytes()])

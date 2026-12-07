@@ -39,8 +39,8 @@ fn interpreted_and_built_programs_replay_eof_for_the_darwin_console_descriptor()
     let build = format!(
         r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/process_authority.omg;
-use {{omega}}/language/core/process_exit.omg;
+use {{omega}}/language/core/authority/process_authority.omg;
+use {{omega}}/language/core/process/process_exit.omg;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "console_descriptor_eof" }};
     let allowed: [BoundaryServiceReference; 2] = [
@@ -61,8 +61,8 @@ machine build(builder: @mutable BuildPlan) {{
             (
                 "main.omg",
                 r#"
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
 machine main() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput blocks? terminates? {
     let read: |console|::ByteRead = blocks? |console|::Console::read_byte();
@@ -101,8 +101,8 @@ fn failed_standard_input_returns_the_written_prefix() {
     let build = format!(
         r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/process_authority.omg as streams;
-use {{omega}}/language/core/process_exit.omg as process;
+use {{omega}}/language/core/authority/process_authority.omg as streams;
+use {{omega}}/language/core/process/process_exit.omg as process;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "partial_read_error" }};
     let allowed: [BoundaryServiceReference; 2] = [
@@ -121,8 +121,8 @@ machine build(builder: @mutable BuildPlan) {{
             (
                 "main.omg",
                 r#"
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
 machine main() reaches |process_authority|::StandardInput + |process_exit|::ProcessExit blocks? terminates? {
     mutable bytes: [u8; 3];
@@ -203,8 +203,8 @@ machine consume(tickets: [Ticket]) {}
 fn psi_runs_the_bundled_atomic_fence_in_its_module() {
     assert_psi_runs(
         "atomic-fence",
-        r#"use {omega}/language/core/Atomic/atomic.omg;
-use {omega}/language/core/fence_ordering.omg;
+        r#"use {omega}/language/core/concurrency/atomic.omg;
+use {omega}/language/core/concurrency/fence_ordering.omg;
 machine main() {
     let ordering: |fence_ordering|::FenceOrdering = |fence_ordering|::FenceOrdering::Receive;
     let alias: |fence_ordering|::FenceOrdering = ordering;

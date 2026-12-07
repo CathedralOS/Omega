@@ -582,7 +582,7 @@ impl<'t> Program<'t> {
     }
 
     /// Locate and authenticate the unique toolchain-custody declaration for one
-    /// core collection primitive in `source/library/core/indexing/indexing.omg`.
+    /// core collection primitive in `source/library/core/collections/indexing.omg`.
     /// There is no declaration-free fallback: if the catalog is missing,
     /// altered, or forged, indexing and ranging refuse.
     pub(in crate::read) fn sealed_collection_declaration(

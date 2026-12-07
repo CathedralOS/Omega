@@ -260,7 +260,7 @@ pub(crate) fn typed_with_ranking_catalog(text: &str) -> crate::source_state::Typ
         .join("../../../../../../../source/library/core");
     let nat = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../../source/library/core/nat.omg"
+        "/../../../../../../../source/library/core/math/nat.omg"
     ));
     let prefix = nat
         .split_once("// `Nat` implements `|algebra|::CommutativeSemiring<Nat>`")
@@ -268,8 +268,8 @@ pub(crate) fn typed_with_ranking_catalog(text: &str) -> crate::source_state::Typ
         .0;
     let mut sources = crate::source_inputs::SourceMap::default();
     let imported;
-    let text = if text.contains("|nat|::") && !text.contains("use {omega}/language/core/nat.omg;") {
-        imported = format!("use {{omega}}/language/core/nat.omg;\n{text}");
+    let text = if text.contains("|nat|::") && !text.contains("use {omega}/language/core/math/nat.omg;") {
+        imported = format!("use {{omega}}/language/core/math/nat.omg;\n{text}");
         imported.as_str()
     } else {
         text
@@ -296,7 +296,7 @@ pub(crate) fn typed_with_ranking_catalog(text: &str) -> crate::source_state::Typ
         .source_id;
     let indexing_text = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../../source/library/core/indexing/indexing.omg"
+        "/../../../../../../../source/library/core/collections/indexing.omg"
     ));
     let indexing = sources
         .add_checked_instance(
@@ -327,14 +327,14 @@ pub(crate) fn typed_with_ranking_catalog(text: &str) -> crate::source_state::Typ
                 "integer/integer.omg",
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../../../../../../source/library/core/integer/integer.omg"
+                    "/../../../../../../../source/library/core/numeric/integer.omg"
                 )),
             ),
             (
                 "numeric_policy/numeric_policy.omg",
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../../../../../../source/library/core/numeric_policy/numeric_policy.omg"
+                    "/../../../../../../../source/library/core/numeric/numeric_policy.omg"
                 )),
             ),
         ] {
@@ -1562,7 +1562,7 @@ machine entry(active: bool, second: bool) -> u64 {
 #[test]
 fn boundary_provider_lexicographic_non_descent_rejects_without_foreign_identity() {
     let invalid_target_body = r#"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Progress [copy] { outer: u64; inner: u64; canary: u64; }
 measure Progress::Steps lexicographic { outer, inner }
 machine count(counter: @mutable u64, progress: Progress) crashes? Trap

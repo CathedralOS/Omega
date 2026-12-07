@@ -7,8 +7,8 @@
 // Handle, pointer, and `unload` function-pointer fields are stored as `u64`.
 // The 4-byte alignment padding after `revision` and `load_options_size`
 // appears as gaps between the explicit field offsets.
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/c_layout.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/memory/c_layout.omg;
 
 public data EfiLoadedImage {
     revision: u32;

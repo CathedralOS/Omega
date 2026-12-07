@@ -1,9 +1,9 @@
 // The issuer supplies the Issued membership that consume requires.
 // Degrees is established and removed explicitly on a separate scalar.
 
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
+use {omega}/language/core/numeric/numeric_policy.omg;
 domain i32::Degrees;
 
 machine + Degrees::add(left: i32 in Degrees, right: i32 in Degrees) -> i32 in Degrees {

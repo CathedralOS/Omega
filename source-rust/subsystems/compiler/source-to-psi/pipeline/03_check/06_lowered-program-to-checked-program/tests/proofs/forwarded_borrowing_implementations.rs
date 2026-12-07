@@ -23,14 +23,14 @@ mod program;
 
 use program::Program;
 
-const CONVERSION: &str = include_str!("../../../../../../../../../source/library/core/conversion.omg");
-const FOUNDATION: &str = include_str!("../../../../../../../../../source/library/core/foundation.omg");
+const CONVERSION: &str = include_str!("../../../../../../../../../source/library/core/types/conversion.omg");
+const FOUNDATION: &str = include_str!("../../../../../../../../../source/library/core/proof/foundation.omg");
 const REPRESENTATION: &str =
-    include_str!("../../../../../../../../../source/library/core/representation.omg");
+    include_str!("../../../../../../../../../source/library/core/memory/representation.omg");
 
 const FORWARDED: &str = r#"
-use {omega}/language/core/conversion.omg;
-use {omega}/language/core/representation.omg;
+use {omega}/language/core/types/conversion.omg;
+use {omega}/language/core/memory/representation.omg;
 
 data Pair [copy] { first: u8; last: u8; }
 data NoResources [copy] { }
@@ -131,8 +131,8 @@ fn a_law_over_a_stored_reference_reads_its_referent() {
 /// passed to a call through a static record binder (`Decode::try_from`),
 /// has the binder's formal as its type.
 const DECODER: &str = r#"
-use {omega}/language/core/conversion.omg;
-use {omega}/language/core/representation.omg;
+use {omega}/language/core/types/conversion.omg;
+use {omega}/language/core/memory/representation.omg;
 
 data Pair [copy] { first: u8; last: u8; }
 data NoResources [copy] { }
@@ -190,8 +190,8 @@ fn a_literal_field_of_another_type_is_refused() {
 /// implementations to the trait's record binders, like the sample's
 /// `FirstRepresentation<'value, 'frame>`.
 const FAMILY: &str = r#"
-use {omega}/language/core/conversion.omg;
-use {omega}/language/core/representation.omg;
+use {omega}/language/core/types/conversion.omg;
+use {omega}/language/core/memory/representation.omg;
 
 data Pair [copy] { first: u8; last: u8; }
 data NoResources [copy] { }

@@ -1,5 +1,5 @@
 use domain/phasor/phasor.omg;
-use {omega}/language/core/math.omg;
+use {omega}/language/core/math/math.omg;
 
 // Direct element summation; co-located elements remain separate excitations.
 // Negative real weights encode a pi phase reversal. Zero excitation is valid.

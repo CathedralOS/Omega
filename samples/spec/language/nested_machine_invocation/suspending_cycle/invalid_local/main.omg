@@ -1,7 +1,7 @@
 // A ranked terminal cycle of nested machines whose every edge acknowledges `suspend` adds each parked step's answer and forwards the total to its ordinary caller.
 // Place: local. The round count is a local binding.
 // Rejected: the ancestor edge omits the `suspend` its callee's envelope requires.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public boundary trait Scheduler {
     machine advance(value: u64) -> u64 reaches none suspends?;
 }

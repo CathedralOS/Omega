@@ -1,6 +1,6 @@
 // Expected exit: 0
 // Portable read/write, positioned I/O, bounded copy and metadata round trips.
-use {omega}/language/core/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {system}/filesystem.omg;
 use {system}/filesystem_host.omg as paths;
 

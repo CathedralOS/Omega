@@ -1,6 +1,6 @@
 // An affine case temporary retains zero common fields and ordered payload/common values through its shared consumer, then follows its normal cleanup edge.
 // Expected exit: 0
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Bonus [copy] { value: u64; }
 data Event {
     omitted: u64;

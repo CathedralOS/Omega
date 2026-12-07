@@ -1,8 +1,8 @@
 use input/parse/parse.omg;
 use model/fill/fill.omg;
 use report/output/output.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // A complete runtime-input model; there is no baked expected map in this entry.
 // Closed stdin is an invalid request; native fixture runs supply data/*.in.

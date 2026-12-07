@@ -1,8 +1,8 @@
 // The twin of `pass/proposition_under_addition` without the hypothesis that
 // `a` and `a2` stand for the same difference. Nothing then relates the two
 // sides of the goal, and the law is refused.
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

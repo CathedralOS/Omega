@@ -1,7 +1,7 @@
 use domain/model/model.omg;
 use domain/report/report.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Scan maximal occupied runs. Gaps end deposition and cause travel to the next run.
 machine magnitude(value: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
     transition value < 0 { true -> (0 - value), _ -> value }

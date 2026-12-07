@@ -1,4 +1,4 @@
-use {omega}/language/core/math.omg;
+use {omega}/language/core/math/math.omg;
 
 data Measurements { reading:f64; initial:f64; }
 data Probe { lab:Measurements; choice:i32; observed:i32; }

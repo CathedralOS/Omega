@@ -1,5 +1,5 @@
 use wait_wake.omg as sys_wait;
-use {omega}/language/core/wait_wake.omg as core_wait;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 
 // Windows WaitWake and AtomicWaitWake providers over `api-ms-win-core-synch-l1-2-0.dll`:
 //   BOOL WaitOnAddress(volatile VOID* Address, PVOID CompareAddress, SIZE_T AddressSize, DWORD dwMilliseconds)

@@ -21,7 +21,7 @@ fn run(name: &str, main: &str) -> [(Option<i32>, String); 2] {
     let build = format!(
         "use main.omg as app;
 use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/process_exit.omg;
+use {{omega}}/language/core/process/process_exit.omg;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: \"{application}\" }};
     let adapter: DependencyDescription = |dependency|::from_source(Source::Bundled {{ name: \"system\" }});
@@ -62,7 +62,7 @@ fn exits_with(code: i32, runs: [(Option<i32>, String); 2]) {
     }
 }
 
-const QUIT: &str = "use {omega}/language/core/process_exit.omg;
+const QUIT: &str = "use {omega}/language/core/process/process_exit.omg;
 machine quit(code: i32, other: i32) reaches |process_exit|::ProcessExit { |process_exit|::ProcessExit::exit_process(code); }
 machine main() reaches |process_exit|::ProcessExit { quit(3, 5); }
 ";
@@ -85,7 +85,7 @@ fn nothing_after_an_exit_runs() {
         4,
         run(
             "exit-grouped",
-            "use {omega}/language/core/process_exit.omg;
+            "use {omega}/language/core/process/process_exit.omg;
 machine quit(code: i32) -> i32 reaches |process_exit|::ProcessExit { (|process_exit|::ProcessExit::exit_process(code)); 7 }
 machine main() reaches |process_exit|::ProcessExit { let ignored: i32 = quit(4); }
 ",
@@ -120,7 +120,7 @@ machine main() reaches ProcessExit { let ignored: i32 = stop(6); }
 #[test]
 fn a_provider_of_the_exit_passes_on_the_status_it_received() {
     let build = "use main.omg as app;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: \"exit_provider\" };
     Build::select_provider::<|process_exit|::ProcessExit, |app|::LocalExit>(builder, windows_x86_64);
@@ -137,9 +137,9 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
 }
 ";
-    let honest = "use {omega}/language/core/never.omg;
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/process_exit_native.omg;
+    let honest = "use {omega}/language/core/types/never.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/process_exit_native.omg;
 LocalExit satisfies |process_exit|::ProcessExit {
     machine exit_process(return_code: i32) -> |never|::Never
     reaches |process_exit|::ProcessExit
@@ -172,7 +172,7 @@ machine main() reaches |process_exit|::ProcessExit { |process_exit|::ProcessExit
 fn selected_process_exit_emits_native_images_for_every_hosted_target() {
     let build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "exit_all_targets" };
     let adapter: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
@@ -237,7 +237,7 @@ fn conditional_exit_abandons_linear_value_while_returning_branch_must_consume_it
             ""
         };
         format!(
-            r#"use {{omega}}/language/core/process_exit.omg;
+            r#"use {{omega}}/language/core/process/process_exit.omg;
 data Ticket [linear] {{ id: u32; }}
 machine consume(ticket: Ticket) {{ let {{ id }} = move ticket; let ignored: u32 = id; }}
 machine step(abort_now: bool, token: Ticket) reaches |process_exit|::ProcessExit {{
@@ -275,7 +275,7 @@ machine main() reaches |process_exit|::ProcessExit {{
 #[test]
 fn missing_process_exit_reach_or_authority_and_cleanup_exit_reject() {
     // Negative twin 1: calling ProcessExit::exit_process without `reaches |process_exit|::ProcessExit`.
-    let missing_reach = r#"use {omega}/language/core/process_exit.omg;
+    let missing_reach = r#"use {omega}/language/core/process/process_exit.omg;
 machine main() reaches none { |process_exit|::ProcessExit::exit_process(9); }
 "#;
     for (status, report) in run("exit-missing-reach", missing_reach) {
@@ -311,8 +311,8 @@ machine build(builder: @mutable BuildPlan) {
     }
 
     // Negative twin 3: automatic cleanup (`Drop`) cannot call `ProcessExit::exit_process`.
-    let cleanup_exit = r#"use {omega}/language/core/drop.omg;
-use {omega}/language/core/process_exit.omg;
+    let cleanup_exit = r#"use {omega}/language/core/types/drop.omg;
+use {omega}/language/core/process/process_exit.omg;
 data Guard { id: u32; }
 GuardDrop satisfies |drop|::Drop<Guard> {
     machine drop(value: Guard) reaches |process_exit|::ProcessExit {

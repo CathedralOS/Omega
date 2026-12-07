@@ -2,8 +2,8 @@
 // `twice_keeps_one_fixed_point` is about two machines and knows only that
 // `Step` leaves `a` as it is. It cites `twice_keeps_a_fixed_point` at
 // `Step`, whose premise is then exactly its own, and the law is proved.
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

@@ -1,0 +1,57 @@
+use proof/foundation.omg as proof;
+use math/int.omg;
+use math/nat.omg;
+use math/rat.omg;
+
+// Proof-level meaning for floating-point values (`FloatMeaning`).
+//
+// Runtime `f32` and `f64` values keep their exact bit patterns, while
+// `FloatMeaning` represents their mathematical value for `FloatSemantics`:
+// non-zero finite values map to `Rat`, zero and infinity keep their sign, and
+// NaN erases payload bits.
+//
+// `FloatMeaning` is proof-only (because `Rat` contains recursive `Nat`) and
+// appears only in contracts, never at runtime.
+
+
+public data Sign [copy] {
+    case Negative;
+    case Positive;
+}
+
+// `NonZero` keeps rational zero out of `Finite` so it cannot overlap with
+// signed `Zero`.
+public domain |rat|::Rat::NonZero
+requires
+    !|proof|::Identity::<|nat|::Nat>(self.num.pos, self.num.neg);
+
+public data FloatMeaning {
+    case FiniteNonZero(value: |rat|::Rat in NonZero);
+    case Zero(sign: Sign);
+    case Infinity(sign: Sign);
+    case NaN;
+}
+
+// Takes explicit signed coordinates so the non-zero check is a direct `Nat`
+// inequality.
+machine nonzero_rat(
+    negative: |nat|::Nat,
+    positive: |nat|::Nat,
+    denominator: |nat|::Nat
+) -> |rat|::Rat in NonZero
+requires
+    !|proof|::Identity::<|nat|::Nat>(positive, negative),
+    |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, denominator), |nat|::Nat::Zero)
+{
+    |rat|::Rat {
+        num: |int|::IntPair {
+            neg: negative,
+            pos: positive
+        },
+        den: denominator
+    }
+}
+
+machine finite_nonzero(value: |rat|::Rat in NonZero) -> FloatMeaning {
+    FloatMeaning::FiniteNonZero { value: value }
+}

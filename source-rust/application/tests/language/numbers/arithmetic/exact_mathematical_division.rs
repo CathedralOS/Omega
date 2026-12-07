@@ -173,7 +173,7 @@ machine main() { bad(2i32); }
         (
             "implicit typed-rational narrowing into integer::quotient",
             r#"
-use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric/integer.omg;
 machine bad()
 ensures |integer|::quotient(embed(6i32) / 2, 1) == 3
 {}

@@ -1,7 +1,7 @@
 // An atomic cell as a case payload mutates through the shared sum borrow:
 // `choice.counter.fetch_add` under `requires choice in Choice::Cell` — the
 // discriminator's payload is lent, not copied.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Choice { case Cell(counter: AtomicU32); case Empty; }
 machine make() -> Choice ensures result in Choice::Cell {
     mutable choice: Choice = Choice::Cell { .. };

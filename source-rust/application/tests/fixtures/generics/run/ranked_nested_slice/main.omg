@@ -1,4 +1,4 @@
-use {omega}/language/core/nat.omg;
+use {omega}/language/core/math/nat.omg;
 data Binding<const Capacity: u64> [copy] { code: u64; }
 machine walk<const Capacity: u64>(items: @[Binding<Capacity>], count: u64) -> u64
 terminates by items.length -> |nat|::Nat::Descending

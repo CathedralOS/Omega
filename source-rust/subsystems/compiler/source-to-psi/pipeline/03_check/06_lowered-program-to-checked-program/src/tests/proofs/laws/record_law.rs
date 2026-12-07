@@ -15,7 +15,7 @@ const UNCITED: &str =
 
 fn proofs(source: &str) -> String {
     let end = source.find("data Main").expect("the fixture's entry state");
-    source[..end].replace("use {omega}/language/core/process_exit.omg;\n", "")
+    source[..end].replace("use {omega}/language/core/process/process_exit.omg;\n", "")
 }
 
 fn judged(source: &str) -> Vec<RouteVerdict> {
@@ -162,7 +162,7 @@ fn every_law_of_int_is_judged() {
             "int.omg",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../../../../../source/library/core/int.omg"
+                "/../../../../../../../source/library/core/math/int.omg"
             )),
         )],
     );

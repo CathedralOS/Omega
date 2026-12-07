@@ -177,7 +177,7 @@ fn borrowed_input_stays_enforced_across_park_in_psi_and_native() {
     let build = format!(
         r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/process_exit.omg;
+use {{omega}}/language/core/process/process_exit.omg;
 
 machine build(plan: @mutable BuildPlan) {{
     plan.product = BuildProduct::Application {{ name: "borrowed_input_park" }};
@@ -197,13 +197,13 @@ machine build(plan: @mutable BuildPlan) {{
 
     // Positive: producer borrows an input array across a park, reads from it before
     // and after resumption, runs cleanup, and returns the sum of both reads.
-    let positive = r#"use {omega}/language/core/activation.omg;
-use {omega}/language/core/generator.omg;
-use {omega}/language/core/never.omg;
-use {omega}/language/core/option.omg;
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/reply.omg;
-use {omega}/language/core/task.omg;
+    let positive = r#"use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/generator.omg;
+use {omega}/language/core/types/never.omg;
+use {omega}/language/core/types/option.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/concurrency/reply.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 public data Mailbox { item: AtomicU32; full: AtomicU32; }
 public MailboxOps satisfies |generator|::Transport<Mailbox, u32> {
@@ -360,12 +360,12 @@ public machine main() reaches |process_exit|::ProcessExit blocks? crashes? Trap 
 }
 
 fn suspension_lease_program() -> &'static str {
-    r#"use {omega}/language/core/activation.omg;
-use {omega}/language/core/generator.omg;
-use {omega}/language/core/never.omg;
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/reply.omg;
-use {omega}/language/core/task.omg;
+    r#"use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/generator.omg;
+use {omega}/language/core/types/never.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/concurrency/reply.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 data Packet { a: u32; b: u32; }
 data Audit { cleanups: AtomicU32; }
@@ -566,7 +566,7 @@ fn suspension_leases_share_and_mutate_paused_local_storage_in_psi_and_native() {
     let build = format!(
         r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/process_exit.omg;
+use {{omega}}/language/core/process/process_exit.omg;
 
 machine build(plan: @mutable BuildPlan) {{
     plan.product = BuildProduct::Application {{ name: "suspension_leases" }};
@@ -720,12 +720,12 @@ machine abandon_lease<'back, 'slot>(parked: Parked<'back, 'slot>, permit: Shared
 }
 
 fn per_step_progress_program() -> &'static str {
-    r#"use {omega}/language/core/activation.omg;
-use {omega}/language/core/generator.omg;
-use {omega}/language/core/never.omg;
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/reply.omg;
-use {omega}/language/core/task.omg;
+    r#"use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/generator.omg;
+use {omega}/language/core/types/never.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/concurrency/reply.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 data Audit { emitted: AtomicU32; cleanups: AtomicU32; last_item: AtomicU32; }
 
@@ -951,7 +951,7 @@ fn per_step_progress_runs_cyclic_generator_and_stops_after_ten_items() {
     let build = format!(
         r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/process_exit.omg;
+use {{omega}}/language/core/process/process_exit.omg;
 
 machine build(plan: @mutable BuildPlan) {{
     plan.product = BuildProduct::Application {{ name: "per_step_progress" }};
@@ -1025,9 +1025,9 @@ machine build(plan: @mutable BuildPlan) {{
 #[test]
 fn per_step_progress_refuses_unranked_park_free_cycles() {
     // 1. Direct unranked park-free recursive worker must be refused by step_fixed_progress.
-    let spin_worker = r#"use {omega}/language/core/activation.omg;
-use {omega}/language/core/never.omg;
-use {omega}/language/core/task.omg;
+    let spin_worker = r#"use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/types/never.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 machine spin(n: u32) -> u32 reaches none terminates? {
     spin(n +% 1u32)
@@ -1063,10 +1063,10 @@ public machine main() blocks? crashes? Trap crashes? Abort {
     );
 
     // 2. Conditional park where the non-parking branch loops must be refused.
-    let conditional_spin = r#"use {omega}/language/core/activation.omg;
-use {omega}/language/core/never.omg;
-use {omega}/language/core/reply.omg;
-use {omega}/language/core/task.omg;
+    let conditional_spin = r#"use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/types/never.omg;
+use {omega}/language/core/concurrency/reply.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 data Work<'slot> {
     flag: u32;
@@ -1134,11 +1134,11 @@ public machine main() blocks? crashes? Trap crashes? Abort {
 }
 
 fn cooperative_task_scheduler_program() -> &'static str {
-    r#"use {omega}/language/core/activation.omg;
-use {omega}/language/core/never.omg;
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/task.omg;
-use {omega}/language/core/task_scheduler.omg;
+    r#"use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/types/never.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/concurrency/task.omg;
+use {omega}/language/core/concurrency/task_scheduler.omg;
 
 data Audit { steps: AtomicU32; cleanups: AtomicU32; cancelled: AtomicU32; }
 
@@ -1358,7 +1358,7 @@ fn cooperative_task_scheduler_interleaves_and_cancels_in_psi_and_native() {
     let build = format!(
         r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/process_exit.omg;
+use {{omega}}/language/core/process/process_exit.omg;
 
 machine build(plan: @mutable BuildPlan) {{
     plan.product = BuildProduct::Application {{ name: "coop_task_scheduler" }};
@@ -1440,7 +1440,7 @@ fn mutable_loans_and_nested_reborrows_stay_valid_across_park_in_psi_and_native()
     let build = format!(
         r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/process_exit.omg;
+use {{omega}}/language/core/process/process_exit.omg;
 
 machine build(plan: @mutable BuildPlan) {{
     plan.product = BuildProduct::Application {{ name: "mutable_loans_park" }};
@@ -1462,13 +1462,13 @@ machine build(plan: @mutable BuildPlan) {{
     // keeping a local multi-hop field reborrow (`outer -> r1 -> r2`) and an
     // aggregate-carried mutable borrow (`Holder { target }`) live across park,
     // settling cleanly on both `Continue` completion and `Stop` cancellation.
-    let positive = r#"use {omega}/language/core/activation.omg;
-use {omega}/language/core/generator.omg;
-use {omega}/language/core/never.omg;
-use {omega}/language/core/option.omg;
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/reply.omg;
-use {omega}/language/core/task.omg;
+    let positive = r#"use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/generator.omg;
+use {omega}/language/core/types/never.omg;
+use {omega}/language/core/types/option.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/concurrency/reply.omg;
+use {omega}/language/core/concurrency/task.omg;
 
 public data Mailbox { item: AtomicU32; full: AtomicU32; }
 public MailboxOps satisfies |generator|::Transport<Mailbox, u32> {

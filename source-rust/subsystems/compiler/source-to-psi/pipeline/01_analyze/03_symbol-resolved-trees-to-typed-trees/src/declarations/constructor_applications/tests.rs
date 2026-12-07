@@ -952,7 +952,7 @@ fn closed_call_families_bind_complete_operands_in_every_call_position() {
 #[test]
 fn result_domain_families_use_the_complete_receiving_set_and_cast_input() {
     let library = r#"
-            use {omega}/language/core/numeric_policy/numeric_policy.omg;
+            use {omega}/language/core/numeric/numeric_policy.omg;
             public domain u32::Tagged;
             public domain u32::OtherTagged;
             public machine pick(value: u32) -> u32 { value }
@@ -974,7 +974,7 @@ fn result_domain_families_use_the_complete_receiving_set_and_cast_input() {
     let unit = format!("{library}\n{client}");
     let program = checked(&[("kit/overloads.omg", &unit)])
         .expect("retain source selections without claiming their body proofs");
-    const SATURATING_U32: &str = "declared:declared-domain(name(nominal\\(toolchain-owner\\,path\\(numeric_policy::Saturating\\)\\)),named(name(u32)))";
+    const SATURATING_U32: &str = "declared:declared-domain(name(nominal\\(toolchain-owner\\,path\\(Saturating\\)\\)),named(name(u32)))";
     for (owner, expected) in [
         ("policy", SATURATING_U32),
         ("removed", SATURATING_U32),
@@ -1045,7 +1045,7 @@ fn result_domain_families_use_the_complete_receiving_set_and_cast_input() {
 #[test]
 fn anonymous_literal_arguments_select_result_domain_overloads() {
     let library = r#"
-            use {omega}/language/core/numeric_policy/numeric_policy.omg;
+            use {omega}/language/core/numeric/numeric_policy.omg;
             public machine convert(value: f64) -> u8 { 0u8 }
             public machine convert(value: f64) -> u8 in |numeric_policy|::Trapping { 0u8 as + |numeric_policy|::Trapping }
             public machine widen(value: u8) -> u32 { 0u32 }
@@ -1062,7 +1062,7 @@ fn anonymous_literal_arguments_select_result_domain_overloads() {
     let unit = format!("{library}\n{client}");
     let program = checked(&[("kit/literals.omg", &unit)])
         .expect("retain source selections without claiming their body proofs");
-    const TRAPPING_U8: &str = "declared:declared-domain(name(nominal\\(toolchain-owner\\,path\\(numeric_policy::Trapping\\)\\)),named(name(u8)))";
+    const TRAPPING_U8: &str = "declared:declared-domain(name(nominal\\(toolchain-owner\\,path\\(Trapping\\)\\)),named(name(u8)))";
     for (owner, expected) in [
         ("decimal", TRAPPING_U8),
         ("integral", TRAPPING_U8),
@@ -1094,7 +1094,7 @@ fn file_qualified_calls_select_ordinary_machines_and_refuse_data_ownership() {
         (
             "operations.omg",
             r#"
-                use {omega}/language/core/numeric_policy/numeric_policy.omg;
+                use {omega}/language/core/numeric/numeric_policy.omg;
                 public machine pick(value: u32) -> u32 { value }
                 public machine pick(value: u32) -> u32 in |numeric_policy|::Saturating { value }
             "#,
@@ -1102,7 +1102,7 @@ fn file_qualified_calls_select_ordinary_machines_and_refuse_data_ownership() {
         (
             "client.omg",
             r#"
-                use {omega}/language/core/numeric_policy/numeric_policy.omg;
+                use {omega}/language/core/numeric/numeric_policy.omg;
                 use operations.omg as ops;
                 machine namespace_call(value: u32) {
                     let selected: u32 in |numeric_policy|::Saturating = |ops|::pick(value);
@@ -1121,7 +1121,7 @@ fn file_qualified_calls_select_ordinary_machines_and_refuse_data_ownership() {
         program
             .normalized_result_dispatch_set(program.machine_states(selected)[0].return_type)
             .identity(),
-        "declared:declared-domain(name(nominal\\(toolchain-owner\\,path\\(numeric_policy::Saturating\\)\\)),named(name(u32)))"
+        "declared:declared-domain(name(nominal\\(toolchain-owner\\,path\\(Saturating\\)\\)),named(name(u32)))"
     );
 
     let error = checked(&[(

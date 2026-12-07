@@ -1,5 +1,5 @@
-use {omega}/language/core/nat.omg;
-use {omega}/language/core/float_operations.omg;
+use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/float/float_operations.omg;
 public data Problem {
     count: u64; queries: u64; variance: f64; range: f64; noise: f64;
     x: [f64; 8]; y: [f64; 8]; values: [f64; 8]; query_x: [f64; 8]; query_y: [f64; 8];

@@ -1523,7 +1523,7 @@ machine entry() reaches Input {}
         use semantic_vocabulary::source_selections::SelectionCallTarget;
 
         let source = accepted_source_with_core(
-            "use {omega}/language/core/process_exit.omg;\nuse {omega}/language/core/process_exit_native.omg;\nmachine entry() reaches |process_exit|::ProcessExit { |process_exit_native|::ProcessExitPrimitive(7); }",
+            "use {omega}/language/core/process/process_exit.omg;\nuse {omega}/language/core/process/process_exit_native.omg;\nmachine entry() reaches |process_exit|::ProcessExit { |process_exit_native|::ProcessExitPrimitive(7); }",
             &[],
             &bundled_declarations::sealed_intrinsics::hosted_process_exit_sources(),
         );

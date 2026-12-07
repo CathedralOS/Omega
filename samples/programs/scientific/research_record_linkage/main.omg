@@ -1,8 +1,8 @@
 use input/parser/parser.omg;
 use linkage/model/model.omg;
 use report/output/output.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // Expected exit: 64
 // Expected output contains: INVALID input

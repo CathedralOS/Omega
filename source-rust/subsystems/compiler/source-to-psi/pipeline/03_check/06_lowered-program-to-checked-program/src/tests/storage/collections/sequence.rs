@@ -71,7 +71,7 @@ fn violations(verdicts: &[RouteVerdict]) -> Vec<String> {
 /// `claims` about it.
 fn sequences(sampler: &str, claims: &str) -> String {
     format!(
-        r"use {{omega}}/language/core/foundation.omg as proof;
+        r"use {{omega}}/language/core/proof/foundation.omg as proof;
 
 data N {{
     case Z;

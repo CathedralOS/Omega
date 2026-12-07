@@ -4,9 +4,9 @@
 use super::project;
 
 const DECLARATIONS: &str = r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg;
-use {omega}/language/core/access/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+use {omega}/language/core/memory/access.omg;
 
 data Ticket { amount: u32; }
 data Stub { ticket: Ticket in Stamped; count: u32; }
@@ -102,9 +102,9 @@ fn sealing_a_field_protects_its_mutable_loans_and_leaves_siblings_writable() {
 #[test]
 fn matching_a_sum_reads_its_tag_and_the_scalar_payloads_it_binds() {
     let template = r#"
-use {omega}/language/core/access/access.omg;
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 data Answer { case Empty; case Number(value: u32); }
 domain Answer::Sealed access Seal;
 Seal satisfies |layout|::AccessPolicy {
@@ -255,10 +255,10 @@ public machine main() crashes? Trap {{
 #[test]
 fn a_selected_byte_write_follows_the_slice_to_its_array() {
     let source = r#"
-use {omega}/language/core/access/access.omg;
-use {omega}/language/core/filesystem_authority.omg as authority;
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 
 data Page { bytes: [u8; 4]; }
 domain Page::Sealed access Seal;
@@ -485,9 +485,9 @@ machine build(builder: @mutable BuildPlan) {
         ),
     ] {
         let source = format!(
-            r#"use {{omega}}/language/core/layout.omg as layout;
-use {{omega}}/language/core/reflect/reflect.omg as reflect;
-use {{omega}}/language/core/access/access.omg as access;
+            r#"use {{omega}}/language/core/memory/layout.omg as layout;
+use {{omega}}/language/core/types/reflect.omg as reflect;
+use {{omega}}/language/core/memory/access.omg as access;
 
 public data Cursor {{
     handle: u64;
@@ -560,11 +560,11 @@ public WindowsProvider satisfies Fs {{
 #[test]
 fn core_wait_wake_and_process_arguments_boundaries_enforce_atomic_and_slice_policies() {
     let source = r#"
-use {omega}/language/core/access/access.omg;
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/process_authority.omg as proc;
-use {omega}/language/core/reflect/reflect.omg;
-use {omega}/language/core/wait_wake.omg as core_wait;
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/authority/process_authority.omg as proc;
+use {omega}/language/core/types/reflect.omg;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 
 public data SealBox { locked: AtomicU64; open: AtomicU64; }
 public domain SealBox::Protected access BoxPolicy;
@@ -698,9 +698,9 @@ machine build(builder: @mutable BuildPlan) {
 #[test]
 fn runtime_indexed_reference_borrows_enforce_domain_policies_in_loops() {
     let source = r#"
-use {omega}/language/core/access/access.omg;
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 
 data Slot { sealed: AtomicU64; open: AtomicU64; }
 domain Slot::Guarded access SlotPolicy;
@@ -815,10 +815,10 @@ public machine main() {
 #[test]
 fn borrowed_byte_slices_and_fixed_array_casts_enforce_domain_policies() {
     let source = r#"
-use {omega}/language/core/access/access.omg;
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/process_authority.omg as proc;
-use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/authority/process_authority.omg as proc;
+use {omega}/language/core/types/reflect.omg;
 use {system}/arguments.omg as args;
 
 data Page { bytes: [u8; 16]; sealed: [u8; 16]; }
@@ -857,7 +857,7 @@ public machine main() reaches |proc|::ProcessArguments {
 "#;
     let build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/authority/process_authority.omg as process;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "copy8_domain_test" };
@@ -880,7 +880,7 @@ machine build(builder: @mutable BuildPlan) {
 #[test]
 fn witness_without_closed_callers_prunes_unreachable_folded_private_helpers() {
     let build = r#"use main.omg as app;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "cursor_lib" };
     Build::select_provider::<|app|::Fs, |app|::PosixProvider>(builder, linux_x86_64);
@@ -908,9 +908,9 @@ machine build(builder: @mutable BuildPlan) {
         ),
     ] {
         let source = format!(
-            r#"use {{omega}}/language/core/layout.omg as layout;
-use {{omega}}/language/core/reflect/reflect.omg as reflect;
-use {{omega}}/language/core/access/access.omg as access;
+            r#"use {{omega}}/language/core/memory/layout.omg as layout;
+use {{omega}}/language/core/types/reflect.omg as reflect;
+use {{omega}}/language/core/memory/access.omg as access;
 
 public data Cursor {{
     handle: u64;
@@ -994,9 +994,9 @@ machine build(builder: @mutable BuildPlan) {
         ("unauthorized", "ping", false),
     ] {
         let source = format!(
-            r#"use {{omega}}/language/core/layout.omg as layout;
-use {{omega}}/language/core/reflect/reflect.omg as reflect;
-use {{omega}}/language/core/access/access.omg as access;
+            r#"use {{omega}}/language/core/memory/layout.omg as layout;
+use {{omega}}/language/core/types/reflect.omg as reflect;
+use {{omega}}/language/core/memory/access.omg as access;
 
 data EdgeDesc [copy] {{
     label_len: u8;
@@ -1061,9 +1061,9 @@ public machine main() terminates? {{
         ("large-array-unauthorized", "ping", false),
     ] {
         let source = format!(
-            r#"use {{omega}}/language/core/layout.omg as layout;
-use {{omega}}/language/core/reflect/reflect.omg as reflect;
-use {{omega}}/language/core/access/access.omg as access;
+            r#"use {{omega}}/language/core/memory/layout.omg as layout;
+use {{omega}}/language/core/types/reflect.omg as reflect;
+use {{omega}}/language/core/memory/access.omg as access;
 
 data EdgeDesc [copy] {{
     label_len: u8;
@@ -1119,9 +1119,9 @@ machine build(builder: @mutable BuildPlan) {
 }"#;
     for (label, reader, allowed) in [("allowed", "main", true), ("denied", "ping", false)] {
         let source = format!(
-            r#"use {{omega}}/language/core/layout.omg as layout;
-use {{omega}}/language/core/reflect/reflect.omg as reflect;
-use {{omega}}/language/core/access/access.omg as access;
+            r#"use {{omega}}/language/core/memory/layout.omg as layout;
+use {{omega}}/language/core/types/reflect.omg as reflect;
+use {{omega}}/language/core/memory/access.omg as access;
 
 data Page [copy] {{
     v: u8;
@@ -1175,9 +1175,9 @@ machine build(builder: @mutable BuildPlan) {
 }"#;
     for (label, writer, allowed) in [("allowed", "lpc_helper", true), ("denied", "ping", false)] {
         let source = format!(
-            r#"use {{omega}}/language/core/layout.omg as layout;
-use {{omega}}/language/core/reflect/reflect.omg as reflect;
-use {{omega}}/language/core/access/access.omg as access;
+            r#"use {{omega}}/language/core/memory/layout.omg as layout;
+use {{omega}}/language/core/types/reflect.omg as reflect;
+use {{omega}}/language/core/memory/access.omg as access;
 
 data Item [copy] {{
     v: i64;
@@ -1245,9 +1245,9 @@ machine build(builder: @mutable BuildPlan) {
 }"#;
     for (label, writer, allowed) in [("allowed", "write_narrow", true), ("denied", "ping", false)] {
         let source = format!(
-            r#"use {{omega}}/language/core/layout.omg as layout;
-use {{omega}}/language/core/reflect/reflect.omg as reflect;
-use {{omega}}/language/core/access/access.omg as access;
+            r#"use {{omega}}/language/core/memory/layout.omg as layout;
+use {{omega}}/language/core/types/reflect.omg as reflect;
+use {{omega}}/language/core/memory/access.omg as access;
 
 data Samples {{
     items: [i16; 4];
@@ -1316,9 +1316,9 @@ machine build(builder: @mutable BuildPlan) {
 }"#;
     for (label, writer, allowed) in [("allowed", "write_item", true), ("denied", "ping", false)] {
         let source = format!(
-            r#"use {{omega}}/language/core/layout.omg as layout;
-use {{omega}}/language/core/reflect/reflect.omg as reflect;
-use {{omega}}/language/core/access/access.omg as access;
+            r#"use {{omega}}/language/core/memory/layout.omg as layout;
+use {{omega}}/language/core/types/reflect.omg as reflect;
+use {{omega}}/language/core/memory/access.omg as access;
 
 data Page [copy] {{
     v: u8;

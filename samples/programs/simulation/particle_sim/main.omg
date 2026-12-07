@@ -1,5 +1,5 @@
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // Particle simulation. Tests f64 arithmetic end-to-end: position/velocity
 // update over multiple steps, with a field-vs-local mix to stress all float

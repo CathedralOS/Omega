@@ -173,7 +173,7 @@ machine g1_direct_file_imports(
     mutable st: |psi|::PsiExecState;
 
     // Positive 1: exact `samples/spec/packages/direct_file_imports` (`result()` -> 7, `main()` -> exit 0).
-    let pos: [u8; 1217] = "language/core/numeric_conversion.omgm/value-cell.omgm/b.omgmain.omgpublic machine widen_u8_to_u32(value: u8) -> u32 { value as u32 }public data A [copy] { value: i32; } machine read(value: A) -> i32 { value.value }use m/value-cell.omg as cell; public data B { value: |cell|::A; }use m/value-cell.omg as cell; use m/b.omg; use {omega}/language/core/numeric_conversion.omg as numeric; data Read = machine(value: |cell|::A) -> i32 reaches none; data Reader [copy] { read: Read; } data cell { case Stored; case Supplied; } machine select_read(cell: Reader, kind: cell) -> Read { transition kind { cell::Stored -> |cell|::read, cell::Supplied -> cell.read } } machine supplied(value: |cell|::A) -> i32 { 9 } machine result() -> i32 { let item: |b|::B = |b|::B { value: |cell|::A { value: 7 } }; let cell: Reader = Reader { read: supplied }; let stored: Read = select_read(cell, cell::Stored); let alternate: Read = select_read(cell, cell::Supplied); transition alternate(item.value) == 9 && |numeric|::widen_u8_to_u32(7u8) == 7 { true -> stored(item.value), false -> 0 } } machine main() crashes? Trap { transition result() == 7 { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }";
+    let pos: [u8; 1217] = "language/core/numeric_conversion.omgm/value-cell.omgm/b.omgmain.omgpublic machine widen_u8_to_u32(value: u8) -> u32 { value as u32 }public data A [copy] { value: i32; } machine read(value: A) -> i32 { value.value }use m/value-cell.omg as cell; public data B { value: |cell|::A; }use m/value-cell.omg as cell; use m/b.omg; use {omega}/language/core/numeric/numeric_conversion.omg as numeric; data Read = machine(value: |cell|::A) -> i32 reaches none; data Reader [copy] { read: Read; } data cell { case Stored; case Supplied; } machine select_read(cell: Reader, kind: cell) -> Read { transition kind { cell::Stored -> |cell|::read, cell::Supplied -> cell.read } } machine supplied(value: |cell|::A) -> i32 { 9 } machine result() -> i32 { let item: |b|::B = |b|::B { value: |cell|::A { value: 7 } }; let cell: Reader = Reader { read: supplied }; let stored: Read = select_read(cell, cell::Stored); let alternate: Read = select_read(cell, cell::Supplied); transition alternate(item.value) == 9 && |numeric|::widen_u8_to_u32(7u8) == 7 { true -> stored(item.value), false -> 0 } } machine main() crashes? Trap { transition result() == 7 { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }";
     |arena|::reset_program(prog);
     let idx_ok: bool = |index|::scan_file_in_pkg(@pos[..], |arena|::PKG_OMEGA, 0, 0, 36, 67, 65, ts, prog)
         && |index|::scan_file_in_pkg(@pos[..], |arena|::PKG_ROOT, 0, 36, 16, 132, 82, ts, prog)
@@ -453,14 +453,14 @@ machine g5_uses_and_omega_rel(ts: @mutable |lex|::TokenStream) -> bool terminate
     |loader|::project_pool_init(@mutable pool);
 
     // 1. `machine use(...)` is NOT treated as an import; real `use {omega}/...` IS extracted
-    let src: @[u8] = "use {omega}/language/core/layout.omg; use helper.omg; machine use(x: u64) -> u64 { x }";
+    let src: @[u8] = "use {omega}/language/core/memory/layout.omg; use helper.omg; machine use(x: u64) -> u64 { x }";
     let ok_w: bool = write_pool_src(@mutable pool, src) && |lex|::lex_slice(@pool.buf[0..src.length], ts);
     |loader|::extract_uses_from_tokens(@pool.buf, ts, @mutable uses);
     let ok_uses: bool = ok_w && ts.ok && uses.count == 2;
 
     // 2. Arbitrary `{omega}/...` stdlib relpaths are scannable beyond old 5-file allowlist; invalid short paths reject
-    let r_lay: @[u8] = "language/core/layout.omg";
-    let r_opt: @[u8] = "language/core/option.omg";
+    let r_lay: @[u8] = "language/core/memory/layout.omg";
+    let r_opt: @[u8] = "language/core/types/option.omg";
     let r_dep: @[u8] = "build/dependency.omg";
     let r_bad: @[u8] = "a.om";
     let ok_lay: bool = write_pool_src(@mutable pool, r_lay) && |loader|::is_scannable_omega_rel(@pool.buf, 0, r_lay.length);
@@ -491,8 +491,8 @@ machine g5_uses_and_omega_rel(ts: @mutable |lex|::TokenStream) -> bool terminate
     let ok_root_rel: bool = rlen == want_root.length && slice_eq(@norm[0..rlen], want_root, 0);
 
     // 5. Bug 2: numeric_conversion.omg and byte_observation.omg are emittable bundled stdlib files
-    let r_num: @[u8] = "language/core/numeric_conversion.omg";
-    let r_bo: @[u8] = "language/core/byte_observation/byte_observation.omg";
+    let r_num: @[u8] = "language/core/numeric/numeric_conversion.omg";
+    let r_bo: @[u8] = "language/core/collections/byte_observation.omg";
     let r_unk: @[u8] = "language/core/unknown_nonexistent.omg";
     let ok_em_num: bool = write_pool_src(@mutable pool, r_num) && |loader|::is_emittable_bundled_rel(@pool.buf, 0, r_num.length);
     let ok_em_bo: bool = write_pool_src(@mutable pool, r_bo) && |loader|::is_emittable_bundled_rel(@pool.buf, 0, r_bo.length);

@@ -7,8 +7,8 @@
 // and the hypothesis `plus(a.pos, a2.neg) = plus(a2.pos, a.neg)` is about two
 // of the four addends on each side. `plus_comm` and `plus_assoc` satisfy the
 // trait's laws, and that conformance lets the proof bring the two together.
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

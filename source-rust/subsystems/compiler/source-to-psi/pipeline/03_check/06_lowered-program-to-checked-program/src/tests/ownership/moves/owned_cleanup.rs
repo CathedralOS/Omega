@@ -617,7 +617,7 @@ machine build_entry() -> u64 {{
 #[test]
 fn decomposed_mutable_reference_field_retains_established_referent_for_read_modify_write() {
     let source = r#"
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Counter { value: u64 in |numeric_policy|::Wrapping; }
 data Lease<'view> dropped by finish { counter: @'view mutable Counter; step: u64 in |numeric_policy|::Wrapping; }
 machine finish<'view>(lease: Lease<'view>) {
@@ -755,7 +755,7 @@ fn anonymous_borrowed_projection_and_array_cleanup_agrees_with_negative_twin() {
     let source = |seed_code: u64| {
         format!(
             r#"
-use {{omega}}/language/core/numeric_policy/numeric_policy.omg;
+use {{omega}}/language/core/numeric/numeric_policy.omg;
 data CapturedReceipt<'view> dropped by drop_captured_receipt {{ code: u64; counter: @'view mutable [u64; 1]; }}
 machine drop_captured_receipt(receipt: CapturedReceipt) requires receipt.code == 7 {{
     let CapturedReceipt {{ code as _, counter }} = move receipt;

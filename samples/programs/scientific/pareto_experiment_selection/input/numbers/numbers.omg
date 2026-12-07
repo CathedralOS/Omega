@@ -1,6 +1,6 @@
 // Whitespace-separated unsigned decimal tokens, at most three digits.
 // Admission checks happen on actual bytes; no wrapping or truncation is accepted.
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
 public data Parsed [copy] { value: u64; valid: bool; }
 public machine read_number() -> Parsed

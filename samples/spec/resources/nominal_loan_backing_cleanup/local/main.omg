@@ -4,7 +4,7 @@
 
 // This fixture explicitly assumes finite, normal completion of one byte write
 // from its reviewed external provider. It does not strengthen Console in {system}/console.omg.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 use {system}/calling.omg;
 use {system}/families/posix/byte_view_calling.omg as byte_views;
 public boundary trait Console {

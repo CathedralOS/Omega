@@ -282,7 +282,7 @@ mod windows_tests {
     #[test]
     fn windows_private_filesystem_seeds_confines_and_distinguishes_absent_from_empty_in_psi() {
         const WIN_BUILD: &str = r#"use main.omg as app;
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "windows_registered_files" };
@@ -321,7 +321,7 @@ machine build(builder: @mutable BuildPlan) {
 "#;
         const WIN_MAIN: &str = r#"use calling.omg as abi;
 use targets/windows_x86_64/filesystem_calling.omg as transfer_abi;
-use {omega}/language/core/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 public boundary trait WinFs {
     machine create_file(path: @[u16; 32], access: u32, share: u32, security: u64, disposition: u32, flags: u32, template: u64) -> i64
@@ -542,7 +542,7 @@ mod delegated_filesystem_targets {
         format!(
             r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/filesystem_authority.omg as authority;
+use {{omega}}/language/core/authority/filesystem_authority.omg as authority;
 
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "system_private_fs_tests" }};
@@ -570,7 +570,7 @@ machine build(builder: @mutable BuildPlan) {{
         )
     }
 
-    const SYSTEM_PRIVATE_MAIN: &str = r#"use {omega}/language/core/filesystem_authority.omg as authority;
+    const SYSTEM_PRIVATE_MAIN: &str = r#"use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 public trait Checks {
     machine file()
@@ -589,7 +589,7 @@ machine main() {}
 "#;
 
     const SYSTEM_PRIVATE_TESTS: &str = r#"use main.omg as app;
-use {omega}/language/core/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {system}/filesystem.omg;
 use {system}/filesystem_host.omg as paths;
 

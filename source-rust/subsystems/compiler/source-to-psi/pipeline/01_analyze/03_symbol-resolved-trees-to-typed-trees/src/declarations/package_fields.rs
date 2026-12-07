@@ -349,7 +349,7 @@ mod tests {
 
         let files = bundled_core_sources();
         let owner = r#"
-            use {omega}/language/core/extent.omg as range;
+            use {omega}/language/core/memory/extent.omg as range;
             data Allocation<P, T> [linear] {
                 storage: |range|::Extent in |range|::Extent::Granted & |range|::Extent::Resident<P,T>;
                 provider_handle: u64;

@@ -2,7 +2,7 @@
 // Rates are thousandths. Flooring is per survival cohort and once for births.
 // All arithmetic stays below 10^10 after input bounds; Wrapping declares the
 // machine arithmetic domain, while explicit validation rejects invalid counts.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Census [copy] { newborn: i64 in |numeric_policy|::Wrapping; juvenile: i64 in |numeric_policy|::Wrapping; adult: i64 in |numeric_policy|::Wrapping; }
 public data Schedule [copy] {
     survival0: i64 in |numeric_policy|::Wrapping; survival1: i64 in |numeric_policy|::Wrapping; survival2: i64 in |numeric_policy|::Wrapping;

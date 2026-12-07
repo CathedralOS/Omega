@@ -369,7 +369,7 @@ whole logical filename and package visibility before selecting a declaration.
 
 A bare name selects a declaration from its own file. An import from another
 package names a direct dependency, or uses the toolchain's core mount in
-`use {omega}/language/core/never.omg;`. Cross-package selections require a
+`use {omega}/language/core/types/never.omg;`. Cross-package selections require a
 public declaration. Public field and call-interface types cannot expose
 private records. Every supplied declaration is checked, including unused
 units and bodies. Run `python3 tests/bootstrap/independent/directory_names.py CONSTRUCTOR`
@@ -1402,7 +1402,7 @@ jumps to the checked callee without pushing a return address. Zero
 initialization and record literals cannot establish a value of the empty
 type. [Published no-return](../../../wiki/spec/language/state_contracts.md#published-no-return) ·
 [Uninhabited types](../../../wiki/spec/language/data_and_literals.md#the-uninhabited-type-never)
-[Core ProcessExit](../../../source/library/core/process_exit.omg) ·
+[Core ProcessExit](../../../source/library/core/process/process_exit.omg) ·
 [Process-exit contract](../../../wiki/spec/language/process_exit.md)
 
 A source-ordered machine-clause ledger retains exact

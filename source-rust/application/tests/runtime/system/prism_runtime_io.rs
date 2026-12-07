@@ -101,11 +101,11 @@ fn vm_run_slice_retire_positive_and_negative_twins() {
     fs::create_dir(&app_dir).unwrap();
     fs::write(
         app_dir.join("main.omg"),
-        r#"use {omega}/language/core/extent.omg as extent;
-use {omega}/language/core/run.omg as run;
+        r#"use {omega}/language/core/memory/extent.omg as extent;
+use {omega}/language/core/memory/run.omg as run;
 use {system}/console.omg;
 use {system}/virtual_memory.omg as vm;
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/authority/process_authority.omg as process;
 
 public domain<T> T::PagePlacement;
 
@@ -264,7 +264,7 @@ crashes? Trap crashes? Abort {
         app_dir.join("build.omg"),
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/virtual_memory.omg as vm;
 
 machine build(plan: @mutable BuildPlan) {
@@ -311,8 +311,8 @@ machine build(plan: @mutable BuildPlan) {
     fs::create_dir(&neg_non_u8).unwrap();
     fs::write(
         neg_non_u8.join("main.omg"),
-        r#"use {omega}/language/core/extent.omg as extent;
-use {omega}/language/core/run.omg as run;
+        r#"use {omega}/language/core/memory/extent.omg as extent;
+use {omega}/language/core/memory/run.omg as run;
 use {system}/virtual_memory.omg as vm;
 
 public domain<T> T::PagePlacement;
@@ -364,8 +364,8 @@ machine build(plan: @mutable BuildPlan) {
     fs::create_dir(&neg_leak).unwrap();
     fs::write(
         neg_leak.join("main.omg"),
-        r#"use {omega}/language/core/extent.omg as extent;
-use {omega}/language/core/run.omg as run;
+        r#"use {omega}/language/core/memory/extent.omg as extent;
+use {omega}/language/core/memory/run.omg as run;
 use {system}/virtual_memory.omg as vm;
 
 public domain<T> T::PagePlacement;
@@ -415,8 +415,8 @@ machine build(plan: @mutable BuildPlan) {
     fs::create_dir(&neg_ro_write).unwrap();
     fs::write(
         neg_ro_write.join("main.omg"),
-        r#"use {omega}/language/core/extent.omg as extent;
-use {omega}/language/core/run.omg as run;
+        r#"use {omega}/language/core/memory/extent.omg as extent;
+use {omega}/language/core/memory/run.omg as run;
 use {system}/virtual_memory.omg as vm;
 
 public domain<T> T::PagePlacement;
@@ -478,7 +478,7 @@ fn command_line_slice_supports_long_args_and_preserves_legacy_across_all_targets
         r#"use {system}/arguments.omg;
 use {system}/console.omg;
 use {system}/filesystem.omg;
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/authority/process_authority.omg as process;
 
 public machine main()
 reaches |process|::ProcessArguments, |process|::StandardOutput
@@ -513,7 +513,7 @@ terminates? {
         app_dir.join("build.omg"),
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/authority/process_authority.omg as process;
 
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "cmdline_slice_test" };
@@ -759,7 +759,7 @@ fn bulk_stdio_pipes_round_trip_large_payloads_native_and_psi() {
         r#"use {system}/console.omg;
 use {system}/stderr.omg;
 use {system}/filesystem.omg;
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/authority/process_authority.omg as process;
 
 machine pump_stdin()
 reaches |process|::StandardInput, |process|::StandardOutput, |process|::StandardError
@@ -818,7 +818,7 @@ blocks? terminates? {
         app_dir.join("build.omg"),
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/authority/process_authority.omg as process;
 
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "bulk_stdio_test" };
@@ -892,8 +892,8 @@ fn worker_pool_scoped_parallel_for_ranges_threads_1_and_4() {
         r#"use {system}/worker_pool.omg as pool;
 use {system}/worker_pool_state.omg as pool_state;
 use {system}/console.omg;
-use {omega}/language/core/wait_wake.omg as core_wait;
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {omega}/language/core/authority/process_authority.omg as process;
 
 machine sum_range_task(cur: u64, end: u64, bias: u64, acc: u64) -> u64
 requires cur <= end
@@ -987,8 +987,8 @@ crashes? Trap crashes? Abort {
         app_dir.join("build.omg"),
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/wait_wake.omg as core_wait;
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/worker_pool_state.omg as pool_state;
 
 machine build(plan: @mutable BuildPlan) {
@@ -1034,8 +1034,8 @@ machine build(plan: @mutable BuildPlan) {
         r#"use {system}/worker_pool.omg as pool;
 use {system}/worker_pool_state.omg as pool_state;
 use {system}/console.omg;
-use {omega}/language/core/wait_wake.omg as core_wait;
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {omega}/language/core/authority/process_authority.omg as process;
 
 machine sum_range_inline(cur: u64, end: u64, bias: u64, acc: u64) -> u64
 requires cur <= end
@@ -1089,8 +1089,8 @@ terminates? {
         inline_dir.join("build.omg"),
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/wait_wake.omg as core_wait;
-use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/worker_pool_state.omg as pool_state;
 
 machine build(plan: @mutable BuildPlan) {
@@ -1161,9 +1161,9 @@ use {{system}}/filesystem.omg as fs;
 use {{system}}/filesystem_host.omg as paths;
 use {{system}}/worker_pool.omg as pool;
 use {{system}}/worker_pool_state.omg as pool_state;
-use {{omega}}/language/core/filesystem_authority.omg as fsauth;
-use {{omega}}/language/core/process_authority.omg as process;
-use {{omega}}/language/core/wait_wake.omg as core_wait;
+use {{omega}}/language/core/authority/filesystem_authority.omg as fsauth;
+use {{omega}}/language/core/authority/process_authority.omg as process;
+use {{omega}}/language/core/concurrency/wait_wake.omg as core_wait;
 
 public PoolCheckTask satisfies |pool_state|::WorkerTask {{
     machine run(pool_st: @|pool_state|::WorkerPoolState, worker_id: u64, ticket: u64, task_arg: u64)
@@ -1233,9 +1233,9 @@ blocks? terminates? {{
         app_dir.join("build.omg"),
         r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/filesystem_authority.omg as fsauth;
-use {omega}/language/core/process_authority.omg as process;
-use {omega}/language/core/wait_wake.omg as core_wait;
+use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {system}/worker_pool_state.omg as pool_state;
 
 machine build(plan: @mutable BuildPlan) {

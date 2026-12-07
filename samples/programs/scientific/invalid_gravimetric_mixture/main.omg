@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 // Complete intended-invalid control: a correction declared nonnegative
 // receives a negative exact integer mass. Rejection must name the obligation.
 domain i32::Nonnegative requires self >= 0;

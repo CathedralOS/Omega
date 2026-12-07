@@ -1,6 +1,6 @@
 // Counter.value <= 60 makes exact i32 70 + value representable without a per-call bound.
 // Expected exit: 0
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Counter requires self.value <= 60 { value: i32; }
 data Main { counter: Counter; hits: i32 in |numeric_policy|::Wrapping; }
 machine replace(slot: @mutable i32, replacement: i32)

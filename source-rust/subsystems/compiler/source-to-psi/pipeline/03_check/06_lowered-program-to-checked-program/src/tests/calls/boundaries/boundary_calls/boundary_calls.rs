@@ -44,7 +44,7 @@ fn try_typed_in_package(
     let mut syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
     let indexing_text = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../../source/library/core/indexing/indexing.omg"
+        "/../../../../../../../source/library/core/collections/indexing.omg"
     ));
     let indexing_source = sources
         .add_checked_instance(
@@ -63,21 +63,21 @@ fn try_typed_in_package(
     crate::frontend_fixture::parse(&mut syntax, indexing_source, &indexing_tokens).unwrap();
     let core_root = std::path::PathBuf::from("core");
     let has_numeric_policy =
-        text.contains("numeric_policy") || text.contains("use {omega}/language/core/layout.omg");
+        text.contains("numeric_policy") || text.contains("use {omega}/language/core/memory/layout.omg");
     if has_numeric_policy {
         for (rel, core_text) in [
             (
                 "integer/integer.omg",
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../../../../../../source/library/core/integer/integer.omg"
+                    "/../../../../../../../source/library/core/numeric/integer.omg"
                 )),
             ),
             (
                 "numeric_policy/numeric_policy.omg",
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../../../../../../source/library/core/numeric_policy/numeric_policy.omg"
+                    "/../../../../../../../source/library/core/numeric/numeric_policy.omg"
                 )),
             ),
         ] {
@@ -98,7 +98,7 @@ fn try_typed_in_package(
             crate::frontend_fixture::parse(&mut syntax, core_source, &core_tokens).unwrap();
         }
     }
-    if text.contains("use {omega}/language/core/layout.omg") {
+    if text.contains("use {omega}/language/core/memory/layout.omg") {
         macro_rules! core_file {
             ($file:literal) => {
                 (

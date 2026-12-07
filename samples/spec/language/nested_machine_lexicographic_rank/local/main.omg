@@ -1,6 +1,6 @@
 // Joint private arrivals retain a lexicographic rank while lower components reset after a strict higher-component decrease.
 // Expected exit: 0
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Progress [copy] { outer: u64; inner: u64; canary: u64; }
 measure Progress::Steps lexicographic { outer, inner }
 machine count(counter: @mutable u64, progress: Progress) crashes? Trap

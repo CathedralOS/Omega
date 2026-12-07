@@ -1,5 +1,5 @@
 use domain/model/model.omg;
-use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
 
 // Finite binary stdin protocol. One lookahead rejects over-capacity input.

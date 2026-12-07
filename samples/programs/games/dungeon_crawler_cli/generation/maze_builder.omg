@@ -8,8 +8,8 @@ use rng/random_state.omg;
 use rooms/map.omg;
 use rooms/rooms.omg;
 use text/buffer.omg;
-use {omega}/language/core/math.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/math/math.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 data MazeBuilder {
     events: |room_events|::RoomEvents;

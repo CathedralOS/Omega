@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 const INDEXING: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../../../../../source/library/core/indexing/indexing.omg"
+    "/../../../../../../../source/library/core/collections/indexing.omg"
 ));
 
 fn typed(
@@ -86,7 +86,7 @@ fn run_partition_trees(product: &str) -> crate::source_state::TypedTrees {
 fn run_partition_schemas_bind_live_memberships_to_their_original_inputs() {
     use crate::source_state::domain::ProofFact;
     use language_core::sealed_intrinsics::RunPartitionOperation;
-    let mut program = run_partition_trees("use {omega}/language/core/run.omg; machine main() {}");
+    let mut program = run_partition_trees("use {omega}/language/core/memory/run.omg; machine main() {}");
     for (operation, name, number_of_inputs) in [
         (RunPartitionOperation::Split, "split", 1),
         (RunPartitionOperation::Merge, "merge", 2),
@@ -145,10 +145,10 @@ fn run_partition_schemas_bind_live_memberships_to_their_original_inputs() {
 fn partition_calls_prepare_their_original_live_inputs_and_the_whole_result() {
     let prepared = crate::prepare_fixture(run_partition_trees(
         r#"
-use {omega}/language/core/run.omg as run;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/access/access.omg as access;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/run.omg as run;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Word { value: u64; }
 domain Word::Placed access WordAccess;
 data Placed = Word in Word::Placed;
@@ -484,7 +484,7 @@ fn collection_primitive_calls_instantiate_types_extents_bounds_and_borrowed_life
     };
 
     let product = r#"
-use {omega}/language/core/indexing/indexing.omg as indexing;
+use {omega}/language/core/collections/indexing.omg as indexing;
 data Ticket { id: u32; }
 
 machine use_copy(items: @[u32], arr: @[u32; 4], i: u64, s: i32) -> u32
@@ -602,7 +602,7 @@ machine main() {}
 
     // Instantiating by-copy `read` with an affine element must be rejected.
     let affine_read = r#"
-use {omega}/language/core/indexing/indexing.omg as indexing;
+use {omega}/language/core/collections/indexing.omg as indexing;
 data Ticket { id: u32; }
 machine bad(items: @[Ticket], i: u64) -> Ticket
 requires i < items.length
@@ -682,7 +682,7 @@ fn all_twelve_core_indexing_operations_lower_check_and_execute_without_forwardin
     };
 
     let named_program = r#"
-use {omega}/language/core/indexing/indexing.omg as indexing;
+use {omega}/language/core/collections/indexing.omg as indexing;
 
 machine take_ref(r: @u32) -> u32 { $r }
 machine set_ref(r: @mutable u32, v: u32) { $r = v; }
@@ -781,7 +781,7 @@ machine main() -> u32 {
         (
             "named slice OOB",
             r#"
-use {omega}/language/core/indexing/indexing.omg as indexing;
+use {omega}/language/core/collections/indexing.omg as indexing;
 machine main(items: @[u32], i: u64) -> u32 {
     |indexing|::read::<u32>(items, i)
 }
@@ -798,7 +798,7 @@ machine main(items: @[u32], i: u64) -> u32 {
         (
             "named array OOB",
             r#"
-use {omega}/language/core/indexing/indexing.omg as indexing;
+use {omega}/language/core/collections/indexing.omg as indexing;
 machine main(arr: @[u32; 4], s: i32) -> u32
 requires s < 4i32
 {
@@ -1354,7 +1354,7 @@ fn sealed_native_borrow_headers_require_the_exact_typed_declaration_and_unsafe_r
     use source_admission::SourceOrigin;
     const SOURCE: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../../source/library/core/unsafe.omg"
+        "/../../../../../../../source/library/core/memory/unsafe.omg"
     ));
     let mut program = typed_at(SOURCE, "unsafe.omg", SourceOrigin::Toolchain)
         .expect("the Core native borrow declarations resolve and type");
@@ -1416,7 +1416,7 @@ fn native_borrow_trees(text: &str) -> crate::source_state::TypedTrees {
             "native",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../../../../../source/library/core/unsafe.omg"
+                "/../../../../../../../source/library/core/memory/unsafe.omg"
             )),
         )],
     )
@@ -1451,7 +1451,7 @@ fn upgrading_a_shared_slice_lowers_the_existing_descriptor_with_its_geometry() {
     use terminal_psi::StructuralAccess::{MutableBorrow, SharedBorrow};
     for element in ["u8", "u32"] {
         let text = format!(
-            r#"use {{omega}}/language/core/unsafe.omg as native;
+            r#"use {{omega}}/language/core/memory/unsafe.omg as native;
 machine main(input: @[{element}]) {{
     let writable: @mutable [{element}] = |native|::upgrade_mutability::<[{element}]>(input);
 }}
@@ -1496,7 +1496,7 @@ machine main(input: @[{element}]) {{
 #[test]
 fn a_returned_upgraded_slice_keeps_its_callers_window() {
     let program = native_borrow_trees(
-        r#"use {omega}/language/core/unsafe.omg as native;
+        r#"use {omega}/language/core/memory/unsafe.omg as native;
 
 machine upgraded(shared: @[u32]) -> @mutable [u32] {
     |native|::upgrade_mutability::<[u32]>(shared)
@@ -1533,7 +1533,7 @@ machine main() crashes? Trap {
 
 #[test]
 fn an_upgraded_slice_still_conflicts_with_other_live_views_of_its_window() {
-    let common = r#"use {omega}/language/core/unsafe.omg as native;
+    let common = r#"use {omega}/language/core/memory/unsafe.omg as native;
 machine use_both(a: @mutable [u32], b: @[u32]) {}
 "#;
     for application in [
@@ -1569,7 +1569,7 @@ machine forward(shared: @[u32]) {
 #[test]
 fn a_returned_upgrade_borrows_the_payload_of_its_original_record_field() {
     let source = r#"
-use {omega}/language/core/unsafe.omg as native;
+use {omega}/language/core/memory/unsafe.omg as native;
 data Window<'a> { cells: @'a [u32]; stamp: u8; }
 machine upgraded<'a>(holder: @Window<'a>) -> @'a mutable [u32] {
     |native|::upgrade_mutability::<[u32]>(holder.cells)
@@ -1605,7 +1605,7 @@ machine main() {
 #[test]
 fn a_bare_address_cannot_supply_the_length_of_a_slice() {
     let fixed = native_borrow_trees(
-        r#"use {omega}/language/core/unsafe.omg as native;
+        r#"use {omega}/language/core/memory/unsafe.omg as native;
 machine main(location: address) -> @[u8; 4] { |native|::borrow_at::<[u8; 4]>(location) }"#,
     );
     assert!(matches!(
@@ -1614,7 +1614,7 @@ machine main(location: address) -> @[u8; 4] { |native|::borrow_at::<[u8; 4]>(loc
     ));
     for (operation, access) in [("borrow_at", "@"), ("borrow_mutable_at", "@mutable ")] {
         let source = format!(
-            r#"use {{omega}}/language/core/unsafe.omg as native;
+            r#"use {{omega}}/language/core/memory/unsafe.omg as native;
 machine main(location: address) {{ let view: {access}[u8] = |native|::{operation}::<[u8]>(location); }}"#
         );
         let refusal = lowered_native_borrow(&source).unwrap_err();
@@ -1630,7 +1630,7 @@ machine main(location: address) {{ let view: {access}[u8] = |native|::{operation
 #[test]
 fn native_borrow_rejects_address_that_may_refer_to_expired_storage() {
     let positive = native_borrow_trees(
-        r#"use {omega}/language/core/unsafe.omg as native;
+        r#"use {omega}/language/core/memory/unsafe.omg as native;
 machine main(flag: bool) -> u8 {
     let first: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
     let second: [u8; 4] = [5u8, 6u8, 7u8, 8u8];
@@ -1651,7 +1651,7 @@ machine main(flag: bool) -> u8 {
     );
 
     let negative = native_borrow_trees(
-        r#"use {omega}/language/core/unsafe.omg as native;
+        r#"use {omega}/language/core/memory/unsafe.omg as native;
 machine expired() -> address {
     let dead: [u8; 4] = [5u8, 6u8, 7u8, 8u8];
     address_of(@dead)
@@ -1683,7 +1683,7 @@ machine main(flag: bool) -> u8 {
 fn installation_reach_recovers_an_upgrades_core_service_and_parent_from_psi() {
     use language_core::core_vocabulary::UnsafeAtom::BorrowMutabilityUpgrade;
     let typed = native_borrow_trees(
-        r#"use {omega}/language/core/unsafe.omg as native;
+        r#"use {omega}/language/core/memory/unsafe.omg as native;
 machine main(byte: @u8) {
     let writable: @mutable u8 = |native|::upgrade_mutability::<u8>(byte);
     $writable = 1u8;
@@ -1726,7 +1726,7 @@ machine main(byte: @u8) {
 fn real_byte_observation_headers_publish_complete_terminating_schemas() {
     const SOURCE: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../../source/library/core/byte_observation/byte_observation.omg"
+        "/../../../../../../../source/library/core/collections/byte_observation.omg"
     ));
     use language_core::byte_predicates::ByteSequencePredicate;
     let program = typed_at(
@@ -1837,7 +1837,7 @@ ensures result.length == items.length { items }
 fn copied_or_edited_byte_observation_headers_cannot_acquire_catalog_supply() {
     const SOURCE: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../../source/library/core/byte_observation/byte_observation.omg"
+        "/../../../../../../../source/library/core/collections/byte_observation.omg"
     ));
     let edited = SOURCE.replace("reaches none", "reaches none\nsuspends?");
     for (source, origin) in [
@@ -1861,7 +1861,7 @@ fn observed_typed(text: &str) -> crate::source_state::TypedTrees {
             "byte_observation",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../../../../../source/library/core/byte_observation/byte_observation.omg"
+                "/../../../../../../../source/library/core/collections/byte_observation.omg"
             )),
         )],
     )
@@ -1931,7 +1931,7 @@ fn execute_observed(accepted: Box<crate::AcceptedClosure>, target: Option<&str>)
 
 const PACKED_INTEGER: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../../../../../source/library/core/assembly_packed_integer.omg"
+    "/../../../../../../../source/library/core/hardware/assembly_packed_integer.omg"
 ));
 
 #[test]
@@ -2088,7 +2088,7 @@ machine main() crashes? Trap {
 fn selected_byte_observation_executes_the_existing_operation_and_proves_equivalence() {
     let verdicts = observed_program(
         r#"
-use {omega}/language/core/byte_observation/byte_observation.omg;
+use {omega}/language/core/collections/byte_observation.omg;
 public machine checked<'input>(bytes: @'input [u8]) -> bool
 reaches none
 ensures result == |byte_observation|::ascii_only(bytes)
@@ -2121,7 +2121,7 @@ machine main() crashes? Trap {
 fn a_constant_byte_wrapper_cannot_claim_the_observers_equivalence() {
     for result in ["true", "false"] {
         let source = format!(
-            r#"use {{omega}}/language/core/byte_observation/byte_observation.omg;
+            r#"use {{omega}}/language/core/collections/byte_observation.omg;
 
 public machine checked<'input>(bytes: @'input [u8]) -> bool
 reaches none
@@ -2173,7 +2173,7 @@ machine main() {{ let valid: bool = checked("Room A1"); }}
 fn authenticated_byte_calls_still_require_their_complete_actual_header() {
     for mutation in 0..5 {
         let mut typed = observed_typed(
-            r#"use {omega}/language/core/byte_observation/byte_observation.omg;
+            r#"use {omega}/language/core/collections/byte_observation.omg;
 
 machine main() { let valid: bool = |byte_observation|::ascii_only("Room A1"); }
 "#,
@@ -2239,7 +2239,7 @@ machine main() { let valid: bool = |byte_observation|::ascii_only("Room A1"); }
 fn byte_domains_form_an_explicit_shared_whole_observation_of_self() {
     for (argument, accepted) in [("@self[..]", true), ("self", false)] {
         let text = format!(
-            r#"use {{omega}}/language/core/byte_observation/byte_observation.omg;
+            r#"use {{omega}}/language/core/collections/byte_observation.omg;
 
 domain [u8; 2]::Ascii requires |byte_observation|::ascii_only({argument});
 data Holder {{ bytes: [u8; 2] in Ascii; }}
@@ -2261,7 +2261,7 @@ machine main() {{ let plain: [u8; 2] = [65u8, 66u8]; let holder: Holder = Holder
 fn a_utf8_array_element_write_must_preserve_the_whole_sequence() {
     // Both starting arrays are UTF-8. The identical write keeps AB valid,
     // but turns C3 A9 into 41 A9, whose continuation byte has no lead.
-    let positive_source = r#"use {omega}/language/core/byte_observation/byte_observation.omg;
+    let positive_source = r#"use {omega}/language/core/collections/byte_observation.omg;
 
 domain [u8; 2]::Utf8 requires |byte_observation|::valid_utf8(@self[..]);
 machine main() crashes? Trap {
@@ -2338,7 +2338,7 @@ machine main() crashes? Trap {
 
 #[test]
 fn a_qualified_window_proves_its_domain_without_qualifying_the_raw_subslice() {
-    let program = r#"use {omega}/language/core/byte_observation/byte_observation.omg;
+    let program = r#"use {omega}/language/core/collections/byte_observation.omg;
 
 domain [u8]::Utf8 requires |byte_observation|::valid_utf8(@self[..]);
 machine whole<'bytes>(bytes: @'bytes [u8] in Utf8) -> @'bytes [u8] in Utf8
@@ -2475,7 +2475,7 @@ fn bounded_concat_keeps_its_original_room_a1_execution_oracle() {
 
 #[test]
 fn an_indexed_store_proves_both_prior_and_replacement_byte_contents() {
-    let positive = r#"use {omega}/language/core/byte_observation/byte_observation.omg;
+    let positive = r#"use {omega}/language/core/collections/byte_observation.omg;
 
 domain [u8; 2]::Ascii requires |byte_observation|::ascii_only(@self[..]);
 machine put(bytes: @mutable [u8; 2] in Ascii, index: u64, value: u8)
@@ -2517,7 +2517,7 @@ machine main() crashes? Trap {
 #[test]
 fn checked_inline_assembly_register_and_gdt_operations_publish_and_enforce_authority() {
     const ASSEMBLY_CORE: &str =
-        include_str!("../../../../../../../../../../../source/library/core/assembly.omg");
+        include_str!("../../../../../../../../../../../source/library/core/hardware/assembly.omg");
     let check_source = |source: &str| {
         let typed = crate::tests::build_purpose::frontier_with_core(
             source,
@@ -2528,7 +2528,7 @@ fn checked_inline_assembly_register_and_gdt_operations_publish_and_enforce_autho
         judge_observed(&typed)
     };
 
-    let positive = r#"use {omega}/language/core/assembly.omg;
+    let positive = r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main() -> u64
 reaches |assembly|::PortIo + |assembly|::MachineControl
@@ -2579,7 +2579,7 @@ reaches |assembly|::PortIo + |assembly|::MachineControl
     );
 
     // Negative twin 2: missing `MachineControl` reach on control/GDT instructions must reject.
-    let missing_machine_control = r#"use {omega}/language/core/assembly.omg;
+    let missing_machine_control = r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main()
 reaches |assembly|::PortIo
@@ -2602,9 +2602,9 @@ fn checked_inline_assembly_cr3_trap_exits_and_fxstate_contracts() {
     use terminal_check_tables::obligations::{AssemblyInstructionCheck as Check, ObligationKind};
 
     const ASSEMBLY_CORE: &str =
-        include_str!("../../../../../../../../../../../source/library/core/assembly.omg");
+        include_str!("../../../../../../../../../../../source/library/core/hardware/assembly.omg");
     const ASSEMBLY_MODEL_CORE: &str =
-        include_str!("../../../../../../../../../../../source/library/core/assembly_model.omg");
+        include_str!("../../../../../../../../../../../source/library/core/hardware/assembly_model.omg");
     let check_source = |source: &str| {
         let typed = crate::tests::build_purpose::frontier_with_core(
             source,
@@ -2657,7 +2657,7 @@ fn checked_inline_assembly_cr3_trap_exits_and_fxstate_contracts() {
     // 1. `mov cr3, reg` / `mov reg, cr3`: positive and negative twins.
     assert_accepted(
         "mov cr3 round-trip and proved page-aligned physical root",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main(root: u64) -> u64
 requires (root & 4095u64) == 0u64 && root <= 4503599627366400u64
@@ -2673,7 +2673,7 @@ reaches |assembly|::MachineControl
     );
     assert_unproved_check(
         "mov cr3 unaligned root",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main()
 reaches |assembly|::MachineControl
@@ -2686,7 +2686,7 @@ reaches |assembly|::MachineControl
     );
     assert_unproved_check(
         "mov cr3 out-of-range physical root",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main()
 reaches |assembly|::MachineControl
@@ -2699,7 +2699,7 @@ reaches |assembly|::MachineControl
     );
     assert_rejected(
         "mov cr3 without MachineControl reach",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main()
 reaches |assembly|::PortIo
@@ -2713,7 +2713,7 @@ reaches |assembly|::PortIo
     // 1b. `mov reg, cr2`: reads faulting linear address under `MachineControl` without granting memory authority.
     assert_accepted(
         "mov reg, cr2 under MachineControl reach",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main() -> u64
 reaches |assembly|::MachineControl
@@ -2726,7 +2726,7 @@ reaches |assembly|::MachineControl
     );
     assert_rejected(
         "mov reg, cr2 without MachineControl reach",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main() -> u64
 reaches |assembly|::PortIo
@@ -2741,7 +2741,7 @@ reaches |assembly|::PortIo
     // 1c. `swapgs`: persistent GS.base regime tracking with positive and negative twins.
     assert_accepted(
         "paired swapgs restores kernel GS.base before normal return",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main()
 reaches |assembly|::MachineControl
@@ -2755,7 +2755,7 @@ reaches |assembly|::MachineControl
     );
     assert_accepted(
         "swapgs before non-local sysretq privilege exit",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
@@ -2777,7 +2777,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     );
     assert_rejected(
         "conditional swapgs joining kernel and user GS.base before sysretq must reject",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main(flag: bool)
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
@@ -2809,7 +2809,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     );
     assert_rejected(
         "unpaired swapgs returning to ordinary code must reject",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main()
 reaches |assembly|::MachineControl
@@ -2820,7 +2820,7 @@ reaches |assembly|::MachineControl
     );
     assert_rejected(
         "calling ordinary Omega machine while user GS.base is active must reject",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine helper() {}
 
@@ -2835,7 +2835,7 @@ reaches |assembly|::MachineControl
     );
     assert_rejected(
         "conditional swapgs joining kernel and user GS.base regimes must reject",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main(flag: bool)
 reaches |assembly|::MachineControl
@@ -2857,7 +2857,7 @@ reaches |assembly|::MachineControl
     );
     assert_rejected(
         "swapgs without MachineControl reach must reject",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main()
 reaches |assembly|::PortIo
@@ -2873,7 +2873,7 @@ reaches |assembly|::PortIo
     // 2. `iretq`: Ring-0, Ring-3, `@frame`, linear ack, and negative twins.
     assert_accepted(
         "iretq Ring-0 5-operand exit",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
@@ -2889,7 +2889,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     );
     assert_accepted(
         "iretq Ring-3 @frame exit",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
@@ -2901,7 +2901,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     );
     assert_unproved_check(
         "iretq non-canonical RIP",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
@@ -2918,7 +2918,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     );
     assert_unproved_check(
         "iretq non-canonical RSP",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
@@ -2935,7 +2935,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     );
     assert_unproved_check(
         "iretq invalid Ring-1 selector",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
@@ -2952,7 +2952,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     );
     assert_unproved_check(
         "iretq LDT selector",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
@@ -2969,7 +2969,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     );
     assert_unproved_check(
         "iretq Ring-3 selector with kernel RIP",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
@@ -2986,7 +2986,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     );
     assert_unproved_check(
         "iretq unsafe RFLAGS with IOPL",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
@@ -3003,7 +3003,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     );
     assert_rejected(
         "iretq missing InterruptControl reach",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main()
 reaches |assembly|::MachineControl
@@ -3019,7 +3019,7 @@ reaches |assembly|::MachineControl
     );
     assert_accepted(
         "iretq honors consumed linear interrupt acknowledgement",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 data IrqAck [linear] { vector: u8; }
 
@@ -3043,7 +3043,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     );
     assert_rejected(
         "iretq rejects unconsumed linear interrupt acknowledgement",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 data IrqAck [linear] { vector: u8; }
 
@@ -3065,7 +3065,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     // LSTAR: 0xffff_8000_0000_1000 = 18446603336221196288
     assert_accepted(
         "sysretq with valid STAR/LSTAR, canonical user RCX, and safe R11",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
@@ -3084,7 +3084,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     );
     assert_unproved_check(
         "sysret kernel upper-half RCX rejected",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
@@ -3104,7 +3104,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     );
     assert_unproved_check(
         "sysret unsafe R11 rejected",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
@@ -3124,7 +3124,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     );
     assert_unproved_check(
         "sysret missing STAR configuration rejected",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
@@ -3141,7 +3141,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     );
     assert_unproved_check(
         "sysret missing LSTAR configuration rejected",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
@@ -3158,7 +3158,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     );
     assert_unproved_check(
         "sysret stale STAR overwritten by invalid write rejected",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
@@ -3182,7 +3182,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     // 3b. `wrmsr` with compiler-sealed symbolic entry-stub identity for `IA32_LSTAR`.
     assert_accepted(
         "wrmsr sealed entry-stub identity to IA32_LSTAR satisfies sysret without numeric code addresses",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine syscall_entry()
 reaches |assembly|::MachineControl
@@ -3206,7 +3206,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     );
     assert_accepted(
         "wrmsr sealed asm machine entry-stub identity with contracted IA32_LSTAR parameter",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 asm machine syscall_stub()
 reaches |assembly|::MachineControl
@@ -3225,7 +3225,7 @@ reaches |assembly|::MachineControl
     );
     assert_accepted(
         "wrmsr sealed entry-stub write to IA32_LSTAR overrides earlier invalid numeric write",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine syscall_entry()
 reaches |assembly|::MachineControl
@@ -3251,7 +3251,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     );
     assert_unproved_check(
         "wrmsr sealed entry-stub identity to IA32_STAR (non-LSTAR MSR) rejected",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine syscall_entry()
 reaches |assembly|::MachineControl
@@ -3270,7 +3270,7 @@ reaches |assembly|::MachineControl
     );
     assert_unproved_check(
         "wrmsr sealed entry-stub identity to unconstrained MSR index rejected",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine syscall_entry()
 reaches |assembly|::MachineControl
@@ -3288,7 +3288,7 @@ reaches |assembly|::MachineControl
     );
     assert_unproved_check(
         "sysret rejects sealed IA32_LSTAR overwritten by later invalid numeric write",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine syscall_entry()
 reaches |assembly|::MachineControl
@@ -3315,7 +3315,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     );
     assert_rejected(
         "wrmsr sealed entry-stub identity without MachineControl reach rejected",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine syscall_entry()
 reaches |assembly|::MachineControl
@@ -3333,7 +3333,7 @@ reaches none
     );
     assert_rejected(
         "wrmsr sealed entry-stub operand naming a data type rejected",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 data NotAnEntry { word: u64; }
 
@@ -3349,7 +3349,7 @@ reaches |assembly|::MachineControl
     // 3b. Full-context non-returning `iretq` and `sysretq` exits restoring GPRs and user RSP.
     assert_accepted(
         "full-context iretq @frame, @regs Ring-3 exit",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main(frame: @[u64; 5], regs: @[u64; 15])
 requires frame[0] <= 140737488355327u64 && frame[1] == 27u64 && frame[2] == 514u64 && frame[3] <= 140737488355327u64 && frame[4] == 35u64
@@ -3361,7 +3361,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     );
     assert_accepted(
         "full-context iretq 5 scalar operands + @regs Ring-0 exit",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main(regs: @[u64; 15])
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
@@ -3377,7 +3377,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     );
     assert_rejected(
         "full-context iretq wrong register-block length rejected",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main(frame: @[u64; 5], regs: @[u64; 14])
 requires frame[0] <= 140737488355327u64 && frame[1] == 27u64 && frame[2] == 514u64 && frame[3] <= 140737488355327u64 && frame[4] == 35u64
@@ -3389,7 +3389,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     );
     assert_rejected(
         "full-context iretq write-only register-block borrow rejected",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main(frame: @[u64; 5], regs: @write [u64; 15])
 requires frame[0] <= 140737488355327u64 && frame[1] == 27u64 && frame[2] == 514u64 && frame[3] <= 140737488355327u64 && frame[4] == 35u64
@@ -3401,7 +3401,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     );
     assert_accepted(
         "full-context sysretq with canonical user RIP, user RSP, sealed LSTAR, swapgs, and @regs",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine syscall_entry()
 reaches |assembly|::MachineControl
@@ -3427,7 +3427,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     );
     assert_unproved_check(
         "full-context sysretq kernel-half user_rsp rejected",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine syscall_entry()
 reaches |assembly|::MachineControl
@@ -3453,7 +3453,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     );
     assert_rejected(
         "full-context sysretq wrong register-block length rejected",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine syscall_entry()
 reaches |assembly|::MachineControl
@@ -3478,7 +3478,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     );
     assert_rejected(
         "full-context sysretq unconsumed linear acknowledgement rejected",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 data IrqAck [linear] { vector: u8; }
 
@@ -3519,7 +3519,7 @@ reaches none
     );
     assert_accepted(
         "fxrstor64 arbitrary controls followed by iretq non-local exit",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main(user: @[u8; 512])
 requires align_of(user) >= 16u64
@@ -3582,7 +3582,7 @@ reaches none
     // 5. Descriptor/context array borrows must not exceed their source slot access.
     assert_accepted(
         "full-context iretq accepts readable mutable GPR array borrow",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main(gprs: @mutable [u64; 15])
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
@@ -3594,7 +3594,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     );
     assert_rejected(
         "full-context iretq rejects forging a readable @gprs borrow from a @write parameter",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 machine main(gprs: @write [u64; 15])
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
@@ -3619,13 +3619,13 @@ reaches none
 #[test]
 fn checked_descriptor_control_operations_publish_and_enforce_authority_and_bounds() {
     const ASSEMBLY_CORE: &str =
-        include_str!("../../../../../../../../../../../source/library/core/assembly.omg");
+        include_str!("../../../../../../../../../../../source/library/core/hardware/assembly.omg");
     const CODE_SEGMENT_CORE: &str =
-        include_str!("../../../../../../../../../../../source/library/core/code_segment.omg");
+        include_str!("../../../../../../../../../../../source/library/core/hardware/code_segment.omg");
     const DATA_SEGMENT_CORE: &str =
-        include_str!("../../../../../../../../../../../source/library/core/data_segment.omg");
+        include_str!("../../../../../../../../../../../source/library/core/hardware/data_segment.omg");
     const TASK_REGISTER_CORE: &str =
-        include_str!("../../../../../../../../../../../source/library/core/task_register.omg");
+        include_str!("../../../../../../../../../../../source/library/core/hardware/task_register.omg");
     let check_source = |source: &str| {
         let typed = crate::tests::build_purpose::frontier_with_core(
             source,
@@ -3705,10 +3705,10 @@ fn checked_descriptor_control_operations_publish_and_enforce_authority_and_bound
         )
     };
 
-    let positive = r#"use {omega}/language/core/assembly.omg;
-use {omega}/language/core/code_segment.omg;
-use {omega}/language/core/data_segment.omg;
-use {omega}/language/core/task_register.omg;
+    let positive = r#"use {omega}/language/core/hardware/assembly.omg;
+use {omega}/language/core/hardware/code_segment.omg;
+use {omega}/language/core/hardware/data_segment.omg;
+use {omega}/language/core/hardware/task_register.omg;
 
 machine main(tss: @[u8; 104]) -> u16
 reaches |assembly|::MachineControl + |code_segment|::CodeSegmentControl + |data_segment|::DataSegmentControl + |task_register|::TaskRegisterControl
@@ -3786,8 +3786,8 @@ invokes |task_register|::TaskRegisterControl
     );
 
     // Negative twin 2: `activate` with Entries = 1 violates Entries >= 2 and must reject.
-    let out_of_range = r#"use {omega}/language/core/assembly.omg;
-use {omega}/language/core/task_register.omg;
+    let out_of_range = r#"use {omega}/language/core/hardware/assembly.omg;
+use {omega}/language/core/hardware/task_register.omg;
 
 machine main(tss: @[u8; 104]) -> bool
 reaches |assembly|::MachineControl + |task_register|::TaskRegisterControl
@@ -3915,8 +3915,8 @@ fn exact_control_hardware_entry_asm_machines_model_arrival_frames_gs_regime_and_
     };
 
     // 1. 5-qword IDT arrival `asm machine` discharging linear `InterruptAcknowledgement in Pending` across `iretq`.
-    let idt_irq = r#"use {omega}/language/core/assembly.omg;
-use {omega}/language/core/interrupt.omg;
+    let idt_irq = r#"use {omega}/language/core/hardware/assembly.omg;
+use {omega}/language/core/hardware/interrupt.omg;
 
 asm machine irq_entry(
     frame: @[u64; 5],
@@ -3955,8 +3955,8 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl + |assembly|::
     );
 
     // Negative twin 1c: conditional path skipping EOI before `iretq` must reject.
-    let partial_eoi = r#"use {omega}/language/core/assembly.omg;
-use {omega}/language/core/interrupt.omg;
+    let partial_eoi = r#"use {omega}/language/core/hardware/assembly.omg;
+use {omega}/language/core/hardware/interrupt.omg;
 
 asm machine irq_entry(
     frame: @[u64; 5],
@@ -3996,7 +3996,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl + |assembly|::
     );
 
     // 2. 6-qword IDT fault arrival (`[ERROR_CODE, RIP, CS, RFLAGS, RSP, SS]`) reading CR2 and exiting via `iretq`.
-    let idt_fault = r#"use {omega}/language/core/assembly.omg;
+    let idt_fault = r#"use {omega}/language/core/hardware/assembly.omg;
 
 asm machine page_fault_entry(frame: @[u64; 6])
 requires frame[1] <= 140737488355327u64
@@ -4019,7 +4019,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     // Negative twin 2a: invalid 4-word arrival frame rejects.
     assert_refused(
         "4-qword arrival frame in exact-control asm machine must reject",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 asm machine bad_entry(frame: @[u64; 4])
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
@@ -4032,8 +4032,8 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
 
     // 3. `SYSCALL` exact-control hardware entry with `(user_rip, user_rflags, user_rsp)`,
     // Ring-3 user `GS.base` initial regime, paired `swapgs`, and sealed `IA32_LSTAR` installation.
-    let syscall_stub = r#"use {omega}/language/core/assembly.omg;
-use {omega}/language/core/assembly_model.omg;
+    let syscall_stub = r#"use {omega}/language/core/hardware/assembly.omg;
+use {omega}/language/core/hardware/assembly_model.omg;
 
 asm machine syscall_entry(user_rip: u64, user_rflags: u64, user_rsp: u64)
 requires user_rip <= 140737488355327u64
@@ -4072,8 +4072,8 @@ reaches |assembly|::MachineControl
     // Negative twin 3b: SYSCALL entry with wrong scalar arrival arity (2 instead of 3) rejects.
     assert_refused(
         "SYSCALL exact-control asm machine with wrong scalar parameter count must reject",
-        r#"use {omega}/language/core/assembly.omg;
-use {omega}/language/core/assembly_model.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
+use {omega}/language/core/hardware/assembly_model.omg;
 
 asm machine bad_syscall(user_rip: u64, user_rflags: u64)
 requires user_rip <= 140737488355327u64
@@ -4091,7 +4091,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     // Negative twin 3c: mixing ordinary `ret` and `iretq` in one exact-control asm machine rejects.
     assert_refused(
         "exact-control asm machine mixing ret and iretq must reject",
-        r#"use {omega}/language/core/assembly.omg;
+        r#"use {omega}/language/core/hardware/assembly.omg;
 
 asm machine mixed_entry(frame: @[u64; 5])
 requires frame[0] <= 140737488355327u64

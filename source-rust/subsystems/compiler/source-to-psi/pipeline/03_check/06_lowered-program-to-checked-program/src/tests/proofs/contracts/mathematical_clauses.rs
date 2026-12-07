@@ -508,7 +508,7 @@ fn named_propositions_work_in_data_invariants_and_domain_predicates() {
     use terminal_interpreter::{TerminalExecutionResult, TerminalExecutionStatus, TerminalProgram};
 
     const HEADER: &str = r#"
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 let ordered(lo: u32, hi: u32): |proof|::Strict<0> = lo <= hi;
 let is_positive(value: i64): |proof|::Strict<0> = value > 0i64;
 

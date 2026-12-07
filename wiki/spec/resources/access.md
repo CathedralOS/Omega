@@ -43,7 +43,7 @@ building a plan grants no reach and never edits a machine's reach row.
 Every plan must state who may introduce its domain qualification.
 `|access|::new_plan(@subject, issuance)` binds the semantic schema and that
 choice. Plan constructors and view operations are ordinary machines in the core
-`access` module (`use {omega}/language/core/access/access.omg as access;`).
+`access` module (`use {omega}/language/core/memory/access.omg as access;`).
 `AccessPlan` is plain data and owns no methods
 ([machines](../language/machines.md#static-declarations-and-explicit-state)).
 

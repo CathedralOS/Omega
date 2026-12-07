@@ -11,8 +11,8 @@ mod source;
 
 use source::{Program, Verdict};
 
-const EQUALITY: &str = include_str!("../../../../../../../../../source/library/core/equality.omg");
-const FOUNDATION: &str = include_str!("../../../../../../../../../source/library/core/foundation.omg");
+const EQUALITY: &str = include_str!("../../../../../../../../../source/library/core/proof/equality.omg");
+const FOUNDATION: &str = include_str!("../../../../../../../../../source/library/core/proof/foundation.omg");
 
 fn checked(main: &str) -> Result<Verdict, source::EarlierRefusal> {
     Program::try_of(&[
@@ -187,7 +187,7 @@ machine stale(a: @mutable Coin, b: @Coin) requires $a == $b { a.value = 3i32; ne
         "Identity operand has no exact input observation",
     );
     refused_before_checking(
-        "use {omega}/language/core/foundation.omg as proof;
+        "use {omega}/language/core/proof/foundation.omg as proof;
 data P { x: i32; y: i32; }
 machine needs(a: @P, b: @P) requires |proof|::Identity::<P>($a, $b) {}
 machine stale(a: @mutable P, b: @P) requires |proof|::Identity::<P>($a, $b) { a.x = 3i32; needs(a, b); }
@@ -279,7 +279,7 @@ fn the_returned_comparison_is_the_operation_on_the_same_values() {
 /// Raw `Identity<f32>` and `Identity<f64>` compare exact same-format bits
 /// (`wiki/spec/terminal-psi/mathematical_values.md`, "Float equality and
 /// source identity"): not IEEE `==`, and not the payload-erased meaning.
-const PROOF: &str = "use {omega}/language/core/foundation.omg as proof;\n";
+const PROOF: &str = "use {omega}/language/core/proof/foundation.omg as proof;\n";
 
 #[test]
 fn identity_keeps_the_element_type_of_a_specialized_record() {
@@ -427,7 +427,7 @@ fn unproved(main: &str) -> Vec<String> {
 /// `Coin`'s comparison of both fields, with its comparison-implies-identity
 /// law. The law's body proves nothing yet, so its own obligation stays owed;
 /// what a caller may do with it is checked apart from that.
-const BOTH: &str = "use {omega}/language/core/foundation.omg as proof;
+const BOTH: &str = "use {omega}/language/core/proof/foundation.omg as proof;
 data Coin { value: i32; year: i32; }
 CoinByBoth satisfies EqualImpliesIdentity<Coin> {
     machine equals(left: @Coin, right: @Coin) -> bool reaches none {
@@ -502,7 +502,7 @@ ensures |proof|::Identity::<Coin>(a, b) {
 #[test]
 fn evidence_needs_a_comparison_a_clause_can_name() {
     refused_before_checking(
-        "use {omega}/language/core/foundation.omg as proof;
+        "use {omega}/language/core/proof/foundation.omg as proof;
 data Coin { value: i32; }
 CoinByValue satisfies IdentityImpliesEqual<Coin> {
     machine equals(left: @Coin, right: @Coin) -> bool { left.value == right.value }
@@ -545,7 +545,7 @@ machine check<T, const L: Law<T>>(value: T) {
 /// contract says so, and its identity-implies-comparison law.
 fn always(contract: &str, body: &str, law: &str) -> String {
     format!(
-        "use {{omega}}/language/core/foundation.omg as proof;
+        "use {{omega}}/language/core/proof/foundation.omg as proof;
 data Flag {{ set: bool; }}
 FlagAlways satisfies {law}<Flag> {{
     machine equals(left: @Flag, right: @Flag) -> bool reaches none
@@ -733,7 +733,7 @@ fn field_law(data: &str, compared: &str, kind: &str) -> String {
     }"
     };
     format!(
-        "use {{omega}}/language/core/foundation.omg as proof;
+        "use {{omega}}/language/core/proof/foundation.omg as proof;
 data Coin {{ {data} }}
 CoinByValue satisfies {kind}<Coin> {{
     machine equals(left: @Coin, right: @Coin) -> bool reaches none
@@ -974,7 +974,7 @@ fn an_ieee_field_comparison_proves_no_identity() {
 /// beside it, then proved from the evidence of each field.
 fn synthesized(data: &str, kind: &str, program: &str) -> String {
     format!(
-        "use {{omega}}/language/core/foundation.omg as proof;
+        "use {{omega}}/language/core/proof/foundation.omg as proof;
 data Coin {{ {data} }}
 CoinEq satisfies {kind}<Coin> {{ }}
 {program}"
@@ -1099,7 +1099,7 @@ fn the_selected_field_law_proves_the_enclosing_structural_law() {
         let inner =
             field_law("value: i32;", "left.value == right.value", kind).replace("Coin", "Inner");
         let outer = synthesized("inner: Inner;", kind, "")
-            .replace("use {omega}/language/core/foundation.omg as proof;", "");
+            .replace("use {omega}/language/core/proof/foundation.omg as proof;", "");
         accepted(&format!("{inner}\n{outer}"));
     }
     let inner = field_law(
@@ -1109,7 +1109,7 @@ fn the_selected_field_law_proves_the_enclosing_structural_law() {
     )
     .replace("Coin", "Inner");
     let outer = synthesized("inner: Inner;", "EqualImpliesIdentity", "")
-        .replace("use {omega}/language/core/foundation.omg as proof;", "");
+        .replace("use {omega}/language/core/proof/foundation.omg as proof;", "");
     assert!(!unproved(&format!("{inner}\n{outer}")).is_empty());
 }
 
@@ -1152,7 +1152,7 @@ fn a_record_comparison_proves_both_identity_laws_for_a_payload_free_sum() {
 }
 
 fn template(body: &str) -> String {
-    format!("use {{omega}}/language/core/foundation.omg as proof;\nmachine entry() {{}}\n{body}")
+    format!("use {{omega}}/language/core/proof/foundation.omg as proof;\nmachine entry() {{}}\n{body}")
 }
 
 #[test]
@@ -1445,7 +1445,7 @@ fn a_received_identity_names_the_selected_operation() {
 
 #[test]
 fn an_identity_definition_keeps_its_result_sort_through_named_calls() {
-    let definitions = "use {omega}/language/core/foundation.omg as proof;
+    let definitions = "use {omega}/language/core/proof/foundation.omg as proof;
 machine main() {}
 let equal(a: bool, b: bool): |proof|::Type<0> = |proof|::Identity::<bool>(a, b);
 let through(a: bool, b: bool): |proof|::Type<0> = equal(a, b);
@@ -1476,7 +1476,7 @@ machine forward(a: bool, b: bool) requires through(a, b) {{ demand(a, b); }}"
 
 #[test]
 fn boxing_and_squashing_change_the_declared_sort() {
-    let definitions = "use {omega}/language/core/foundation.omg as proof;
+    let definitions = "use {omega}/language/core/proof/foundation.omg as proof;
 machine main() {}
 let equal(a: bool, b: bool): |proof|::Type<0> = |proof|::Identity::<bool>(a, b);
 let squashed(a: bool, b: bool): |proof|::Strict<0> = |proof|::Squash::<equal(a, b)>;
@@ -1503,7 +1503,7 @@ let squashed(a: bool, b: bool): |proof|::Strict<0> = |proof|::Squash::<equal(a, 
 fn an_open_result_level_is_checked_under_its_binders() {
     use source_compiler::test_support::checking::RouteVerdict;
 
-    let preamble = "use {omega}/language/core/foundation.omg as proof;
+    let preamble = "use {omega}/language/core/proof/foundation.omg as proof;
 machine main() {}
 ";
     accepted(&format!(

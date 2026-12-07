@@ -1,8 +1,8 @@
 use io/input/input.omg;
 use io/report/report.omg;
 use model/flash/flash.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // Bounded stdin supplied-K flash at fixed temperature and pressure.
 // input.txt uses the binary_half case from the frozen numerical oracle.

@@ -1,4 +1,4 @@
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 // Complete intended-invalid control: Exact signed addition has no upper bound.
 machine unchecked_timestamp(anchor: i64, elapsed: i64) -> i64 {
     anchor + elapsed

@@ -76,7 +76,7 @@ machine add_pair(a: i32, b: i32) -> i32
 }
 "#;
     let build_source = r#"
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "audio_plugin" };
@@ -390,7 +390,7 @@ machine present() -> i32 reaches none {
 }
 "#;
     let build_source = r#"
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "audio_plugin" };
@@ -431,9 +431,9 @@ fn shared_library_exports_clayout_data_and_private_callback_slot_across_pe_elf_m
     )
     .expect("create source temp dir");
     let main_source = r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/c_layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/memory/c_layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 public data PluginInfo [copy] {
     version_major: u32;
@@ -493,7 +493,7 @@ machine make_clap_entry() -> |layout|::LayoutStorage<ClapEntry, ClapEntryLayout>
 public const CLAP_ENTRY: |layout|::LayoutStorage<ClapEntry, ClapEntryLayout> = make_clap_entry();
 "#;
     let build_source = r#"
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "clap_plugin" };
@@ -744,7 +744,7 @@ fn shared_library_refuses_non_layout_storage_const_export() {
 public const PLAIN_NUMBER: u32 = 7u32;
 "#;
     let build_source = r#"
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "bad_plugin" };
@@ -785,8 +785,8 @@ fn shared_library_refuses_unbound_private_callback_slot_in_exported_data() {
     )
     .expect("create source temp dir");
     let main_source = r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 public boundary trait PluginInit {
     machine init(x: i32) -> i32 reaches none;
@@ -819,7 +819,7 @@ machine make_clap_entry() -> |layout|::LayoutStorage<ClapEntry, ClapEntryLayout>
 public const CLAP_ENTRY: |layout|::LayoutStorage<ClapEntry, ClapEntryLayout> = make_clap_entry();
 "#;
     let build_source = r#"
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "bad_plugin" };
@@ -860,7 +860,7 @@ fn shared_library_exported_machine_closes_clayout_target_layout() {
     )
     .expect("create source temp dir");
     let main_source = r#"
-use {omega}/language/core/c_layout.omg as c_layout;
+use {omega}/language/core/memory/c_layout.omg as c_layout;
 
 data PairFields [copy] {
     left: u32;
@@ -880,7 +880,7 @@ public machine sum_pair(a: u32, b: u32) -> u32
 }
 "#;
     let build_source = r#"
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "clayout_export_plugin" };
@@ -937,9 +937,9 @@ fn shared_library_binds_private_callback_slots_with_nested_clayout_and_saved_psi
     )
     .expect("create source temp dir");
     let main_source = r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/c_layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/memory/c_layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 public boundary trait ClapInit {
     machine init(seed: u64) -> u64 reaches none;
@@ -1041,7 +1041,7 @@ machine make_clap_entry() -> |layout|::LayoutStorage<ClapEntry, ClapEntryLayout>
 public const CLAP_ENTRY: |layout|::LayoutStorage<ClapEntry, ClapEntryLayout> = make_clap_entry();
 "#;
     let build_source = r#"
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "clap_bound_plugin" };
@@ -1270,7 +1270,7 @@ fn shared_library_exports_pure_data_without_functions_or_callbacks() {
     )
     .expect("create source temp dir");
     let main_source = r#"
-use {omega}/language/core/c_layout.omg;
+use {omega}/language/core/memory/c_layout.omg;
 
 public data Constants [copy] {
     version: u32;
@@ -1289,7 +1289,7 @@ machine make_constants() -> |c_layout|::CLayout<Constants> reaches none {
 public const PLUGIN_CONSTANTS: |c_layout|::CLayout<Constants> = make_constants();
 "#;
     let build_source = r#"
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "pure_data_plugin" };
@@ -1432,8 +1432,8 @@ fn shared_library_refuses_invalid_callback_bindings_trap_routes_and_bad_sections
     assert_refused(
         "structural-coincidence",
         r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 public boundary trait PluginInit {
     machine init(x: i32) -> i32 reaches none;
@@ -1459,7 +1459,7 @@ machine make_entry() -> |layout|::LayoutStorage<Entry, EntryLayout> reaches none
 public const ENTRY: |layout|::LayoutStorage<Entry, EntryLayout> = make_entry();
 "#,
         r#"
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "bad" };
@@ -1478,8 +1478,8 @@ machine build(builder: @mutable BuildPlan) {
     assert_refused(
         "wrong-requirement",
         r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 public boundary trait PluginInit {
     machine init(x: i32) -> i32 reaches none;
@@ -1508,7 +1508,7 @@ machine make_entry() -> |layout|::LayoutStorage<Entry, EntryLayout> reaches none
 public const ENTRY: |layout|::LayoutStorage<Entry, EntryLayout> = make_entry();
 "#,
         r#"
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "bad" };
@@ -1527,8 +1527,8 @@ machine build(builder: @mutable BuildPlan) {
     assert_refused(
         "bind-trap-callback",
         r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 public boundary trait PluginInit {
     machine init(x: i32) -> i32 reaches none crashes? Trap;
@@ -1559,7 +1559,7 @@ machine make_entry() -> |layout|::LayoutStorage<Entry, EntryLayout> reaches none
 public const ENTRY: |layout|::LayoutStorage<Entry, EntryLayout> = make_entry();
 "#,
         r#"
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "bad" };
@@ -1578,8 +1578,8 @@ machine build(builder: @mutable BuildPlan) {
     assert_refused(
         "provider-trap-callback",
         r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 public boundary trait PluginInit {
     machine init(x: i32) -> i32 reaches none crashes? Trap;
@@ -1612,7 +1612,7 @@ machine make_entry() -> |layout|::LayoutStorage<Entry, EntryLayout> reaches none
 public const ENTRY: |layout|::LayoutStorage<Entry, EntryLayout> = make_entry();
 "#,
         r#"
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "bad" };
@@ -1639,7 +1639,7 @@ public machine trapping_export(x: i32) -> i32 reaches none crashes? Trap {
 }
 "#,
         r#"
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "bad" };
@@ -1657,8 +1657,8 @@ machine build(builder: @mutable BuildPlan) {
     assert_refused(
         "duplicate-slot-bind",
         r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 public boundary trait PluginInit {
     machine init(x: i32) -> i32 reaches none;
@@ -1684,7 +1684,7 @@ machine make_entry() -> |layout|::LayoutStorage<Entry, EntryLayout> reaches none
 public const ENTRY: |layout|::LayoutStorage<Entry, EntryLayout> = make_entry();
 "#,
         r#"
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "bad" };
@@ -1704,7 +1704,7 @@ machine build(builder: @mutable BuildPlan) {
     assert_refused(
         "unsupported-section",
         r#"
-use {omega}/language/core/c_layout.omg;
+use {omega}/language/core/memory/c_layout.omg;
 
 public data Info [copy] { version: u32; }
 machine make_info() -> |c_layout|::CLayout<Info> reaches none {
@@ -1715,7 +1715,7 @@ machine make_info() -> |c_layout|::CLayout<Info> reaches none {
 public const INFO: |c_layout|::CLayout<Info> = make_info();
 "#,
         r#"
-use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "bad" };
@@ -1748,8 +1748,8 @@ public machine add_f32(a: f32, b: f32) -> f32 reaches none {
 "#;
     let build_source = r#"
 use {omega}/build/dependency.omg;
-use {omega}/language/core/external_binding.omg as native;
-use {omega}/language/core/unsafe.omg as trust;
+use {omega}/language/core/process/external_binding.omg as native;
+use {omega}/language/core/memory/unsafe.omg as trust;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::SharedLibrary { name: "float_export_plugin" };

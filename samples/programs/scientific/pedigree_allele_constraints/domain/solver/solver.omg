@@ -1,5 +1,5 @@
 use domain/model/model.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Mixed-radix genotype enumeration, separate from the oracle's allele-copy
 // generative enumeration. All arithmetic is bounded by 3^6 and 4^6.

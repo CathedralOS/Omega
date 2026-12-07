@@ -118,7 +118,7 @@ fn typed_with_core_sources(
     ];
     if let Some(external_binding) = external_binding {
         inputs.push((
-            "source/library/core/external_binding.omg",
+            "source/library/core/process/external_binding.omg",
             external_binding,
             "source/library/core",
             None,
@@ -718,7 +718,7 @@ fn native_binding_program(build: &str) -> ProducedTerminalProgram {
             build,
             &native_binding_prelude(),
             Some(include_str!(
-                "../../../../../../../../source/library/core/external_binding.omg"
+                "../../../../../../../../source/library/core/process/external_binding.omg"
             )),
         ),
         terminal_codec::TerminalPublication::Invocation,
@@ -752,7 +752,7 @@ fn published_native_locator(
 #[test]
 fn a_native_binding_publishes_its_closed_locator_shape() {
     let prelude = native_binding_prelude();
-    let build = r#"use {omega}/language/core/external_binding.omg as native;
+    let build = r#"use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable Build) {
     Build::bind_native::<Probe::poke>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 9u64 });
@@ -780,11 +780,11 @@ machine build(builder: @mutable Build) {
     // Identical syntax and storage do not authorize an edited core source.
     let lookalike = format!(
         "{}\n",
-        include_str!("../../../../../../../../source/library/core/external_binding.omg")
+        include_str!("../../../../../../../../source/library/core/process/external_binding.omg")
     );
     // Explicit widths keep this control focused on publication custody;
     // inactive-width inference itself belongs only to the real core type.
-    let lookalike_build = r#"use {omega}/language/core/external_binding.omg as native;
+    let lookalike_build = r#"use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable Build) {
     let locator: |native|::ForeignBinding<0, 0, 0> = |native|::ForeignBinding::Syscall { number: 9u64 };
@@ -820,14 +820,14 @@ machine build(builder: @mutable Build) {
 fn a_selection_row_keeps_the_exact_operation_typing_recorded() {
     use language_core::build_protocol::SelectionProtocolOperation as Protocol;
     use source_compiler::representations::source_state::expression::ExpressionNode;
-    let build = "use {omega}/language/core/external_binding.omg as native;
+    let build = "use {omega}/language/core/process/external_binding.omg as native;
 machine build(builder: @mutable Build) { Build::bind_native::<Probe::poke>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 9u64 }); }";
     let typed = || {
         typed_with_external_binding(
             build,
             &native_binding_prelude(),
             Some(include_str!(
-                "../../../../../../../../source/library/core/external_binding.omg"
+                "../../../../../../../../source/library/core/process/external_binding.omg"
             )),
         )
     };
@@ -921,7 +921,7 @@ machine build(builder: @mutable Build) { Build::bind_native::<Probe::poke>(build
 fn a_native_import_infers_nested_byte_widths_and_publishes_their_shapes() {
     use checked_program_to_psi::TerminalBuildValueShape;
     let program = native_binding_program(
-        r#"use {omega}/language/core/external_binding.omg as native;
+        r#"use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(builder: @mutable Build) {
     Build::bind_native::<Probe::poke>(builder, windows_x86_64, |native|::ForeignBinding::DllImport {
@@ -967,7 +967,7 @@ machine build(builder: @mutable Build) {
 #[test]
 fn an_ordinary_helper_result_keeps_its_closed_native_locator_application() {
     let program = native_binding_program(
-        r#"use {omega}/language/core/external_binding.omg as native;
+        r#"use {omega}/language/core/process/external_binding.omg as native;
 
 machine locator() -> |native|::ForeignBinding<9, 10, 0> {
     |native|::ForeignBinding::DllImport {
@@ -1169,11 +1169,11 @@ fn a_case_value_pattern_cannot_discard_its_applied_type() {
     };
     use source_compiler::representations::source_state::types::TypeReferenceNode;
     let mut typed = typed_with_external_binding(
-        "use {omega}/language/core/external_binding.omg as native;
+        "use {omega}/language/core/process/external_binding.omg as native;
 machine build(builder: @mutable Build) { Build::bind_native::<Probe::poke>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 9u64 }); }",
         &native_binding_prelude(),
         Some(include_str!(
-            "../../../../../../../../source/library/core/external_binding.omg"
+            "../../../../../../../../source/library/core/process/external_binding.omg"
         )),
     );
     let (matched_handle, mut matched) = typed
@@ -1395,15 +1395,15 @@ machine build(builder: @mutable Build, slot: @[u8]) -> ProductEntryRef {
 #[test]
 fn boundary_declaration_facts_do_not_admit_pure_execution() {
     use semantic_vocabulary::{TargetMachineCallable, compiler_evaluation::DeclarationCustody};
-    let external = "use {omega}/language/core/never.omg;\nuse {omega}/language/core/process_exit.omg;\nmachine build() -> |never|::Never reaches |process_exit|::ProcessExit { |process_exit|::ProcessExit::exit_process(0); }";
+    let external = "use {omega}/language/core/types/never.omg;\nuse {omega}/language/core/process/process_exit.omg;\nmachine build() -> |never|::Never reaches |process_exit|::ProcessExit { |process_exit|::ProcessExit::exit_process(0); }";
     let core = [
         (
             "never.omg",
-            include_str!("../../../../../../../../source/library/core/never.omg"),
+            include_str!("../../../../../../../../source/library/core/types/never.omg"),
         ),
         (
             "process_exit.omg",
-            include_str!("../../../../../../../../source/library/core/process_exit.omg"),
+            include_str!("../../../../../../../../source/library/core/process/process_exit.omg"),
         ),
     ];
     for (build, reason, external_completion) in [

@@ -146,9 +146,9 @@ machine main() {
     );
 }
 
-const PURE_LINEAR_PLACED_TRANSFER: &str = r#"use {omega}/language/core/access/access.omg;
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg;
+const PURE_LINEAR_PLACED_TRANSFER: &str = r#"use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 
 data Token [linear] { id: u64; guard: u64; }
 machine consume_token(token: Token) { let Token { id as _, guard as _ } = move token; }
@@ -259,9 +259,9 @@ fn placed_pure_linear_field_rejects_second_take_swap_before_refill_and_leaks() {
 
 #[test]
 fn placed_linear_siblings_and_arrays_preserve_displaced_custody_independently() {
-    let siblings = r#"use {omega}/language/core/access/access.omg;
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg;
+    let siblings = r#"use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 
 data Token [linear] { id: u64; guard: u64; }
 machine consume_token(token: Token) { let Token { id as _, guard as _ } = move token; }
@@ -356,9 +356,9 @@ machine main() crashes? Trap {
     );
 }
 
-const PLACED_LINEAR_ARRAY: &str = r#"use {omega}/language/core/access/access.omg;
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg;
+const PLACED_LINEAR_ARRAY: &str = r#"use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 
 data Token [linear] { id: u64; guard: u64; }
 machine consume_token(token: Token) { let Token { id as _, guard as _ } = move token; }

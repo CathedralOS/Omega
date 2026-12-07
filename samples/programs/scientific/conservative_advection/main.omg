@@ -2,11 +2,11 @@ use io/decimal/decimal.omg;
 use io/input/input.omg;
 use io/report/report.omg;
 use model/transport/transport.omg;
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Expected exit: 0 with input.txt. Empty stdin exits 64.
 // Expected output contains: ADVECTED
 // W2-03: bounded stdin-driven periodic conservative first-order upwind.

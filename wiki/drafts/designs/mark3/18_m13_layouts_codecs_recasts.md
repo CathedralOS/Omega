@@ -15,7 +15,7 @@
 - **Queries (`#size-and-alignment-queries`):** `size_of::<T>()` and `align_of::<T>()` return `u64` for the selected target and validated layout (including padding; erased fields add 0 bytes; dynamic/proof-only types fail). `align_of(value)` reads live storage alignment.
 
 ### 1.2 Wire `codecs` (`wiki/spec/layouts/codecs.md`)
-- **Ordinary checked library requirements (`#representation-conversions`, `#unknown-members-and-remainder-custody`):** Encoding/decoding use explicit library implementations of `Encode<Policy, Value>`, `StrictDecode<Policy, Value>`, `ProjectingDecode<Policy, Value>`, `PreservingDecode<Policy, Value>`, and `TryFrom<Source, Destination, Error>` / `Representation<...>` from `{omega}/language/core/wire.omg` and `representation.omg`.
+- **Ordinary checked library requirements (`#representation-conversions`, `#unknown-members-and-remainder-custody`):** Encoding/decoding use explicit library implementations of `Encode<Policy, Value>`, `StrictDecode<Policy, Value>`, `ProjectingDecode<Policy, Value>`, `PreservingDecode<Policy, Value>`, and `TryFrom<Source, Destination, Error>` / `Representation<...>` from `{omega}/language/core/wire/wire.omg` and `representation.omg`.
 - **Fail-closed decoding & fixed endianness (`#boundary-establishment`, `#compact-binary-policy`):** Raw bytes never count as a valid `T` unchecked. Fixed-endian (`le`/`be`) wire loads/stores need proved bounds (`offset + width <= len`). Fallible decoders return `DecodeResult<T>` (`Invalid = 0`, `Sound(value) = 1`); infallible `From` needs a totality proof. `compact_binary` uses minimal LEB128 (zigzag for signed), `0`/`1` for `bool`, and length-delimited nested records, rejecting truncated, noncanonical, or out-of-range inputs.
 
 ### 1.3 `recasts` (`wiki/spec/layouts/recasts.md`)
@@ -129,7 +129,7 @@ public const CHK_WIRE_DECODE_TOTALITY: u8 = 76; // Wire decode without a proof o
 ## 3. Pass-by-Pass Implementation Plan
 
 ### 3.1 `lex/lexer.omg`
-- **Zero new reserved keywords:** `LayoutStorage`, `FixedLayout`, `CLayout`, `PackedLayout`, `size_of`, `align_of`, `retired`, and `FieldPlan` variants remain `TOK_IDENT`, matched by `span_eq` or core imports (`{omega}/language/core/layout.omg`, `c_layout.omg`, `wire.omg`).
+- **Zero new reserved keywords:** `LayoutStorage`, `FixedLayout`, `CLayout`, `PackedLayout`, `size_of`, `align_of`, `retired`, and `FieldPlan` variants remain `TOK_IDENT`, matched by `span_eq` or core imports (`{omega}/language/core/memory/layout.omg`, `c_layout.omg`, `wire.omg`).
 - Add `TOK_HASH` (`#`) if missing so Pass 1 can parse `#N` field/case numbers and `retired #N;`.
 
 ### 3.2 `pass1_index/index.omg`

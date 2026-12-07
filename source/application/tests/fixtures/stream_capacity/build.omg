@@ -1,6 +1,6 @@
 use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/filesystem_authority.omg as fsauth;
+use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "stream_capacity" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path {

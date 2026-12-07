@@ -1,6 +1,6 @@
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 use domain/input/input.omg;
-use {omega}/language/core/float_operations.omg;
+use {omega}/language/core/float/float_operations.omg;
 public data Vector [copy] { a: f64; b: f64; c: f64; }
 public data Reaction [copy] { a: u64; b: u64; c: u64; p: u64; q: u64; r: u64; rate: f64; }
 public data Problem [copy] { first: Reaction; second: Reaction; third: Reaction; initial: Vector; end: f64; step: f64; absolute: f64; relative: f64; trials: u64; iterations: u64; }

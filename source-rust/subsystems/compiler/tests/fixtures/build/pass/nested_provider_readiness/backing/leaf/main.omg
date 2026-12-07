@@ -1,4 +1,4 @@
-use {omega}/language/core/program_image.omg;
+use {omega}/language/core/process/program_image.omg;
 
 public LeafImage satisfies |program_image|::ProgramImage {
     machine retained_suffix_start() -> address { 64 }

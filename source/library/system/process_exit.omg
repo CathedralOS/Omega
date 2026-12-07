@@ -1,7 +1,7 @@
 // Default `ProcessExit` provider delegating to the core exit primitive.
-use {omega}/language/core/never.omg;
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/process_exit_native.omg as exit_primitive;
+use {omega}/language/core/types/never.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/process_exit_native.omg as exit_primitive;
 
 // Terminates the process with `return_code` via the core primitive.
 // Selecting this provider does not grant exit authority; callers must still

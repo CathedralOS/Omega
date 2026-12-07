@@ -408,7 +408,7 @@ fn packed_integer_mnemonics_name_their_x86_contract_declarations() {
         assert_eq!(contract.required_authority, AsmAuthorityRequirement::None);
         assert!(contract.clobbers.is_empty());
         let row = crate::sealed_intrinsics::SealedIntrinsicCatalog::match_declaration(
-            std::path::Path::new("assembly_packed_integer.omg"),
+            std::path::Path::new("hardware/assembly_packed_integer.omg"),
             mnemonic,
             |source| source == crate::bundled_files::BundledFile::CoreAssemblyPackedInteger,
         );

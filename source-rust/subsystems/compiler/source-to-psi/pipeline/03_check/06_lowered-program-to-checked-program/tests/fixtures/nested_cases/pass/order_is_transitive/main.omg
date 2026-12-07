@@ -5,8 +5,8 @@
 // successors does the law at the three predecessors apply. The two cases
 // where `b` or `c` is zero have a hypothesis no value satisfies, and need no
 // argument.
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

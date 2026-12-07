@@ -1,8 +1,8 @@
 use {audio_playback}/audio_playback/audio_playback.omg;
-use {omega}/language/core/filesystem_authority.omg;
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // A 440 Hz sine wave rendered as a canonical 8-bit WAV file: one fixed
 // [u8; 8044] buffer holds the 44-byte RIFF header followed by 8000 unsigned
@@ -18,7 +18,7 @@ use {system}/console.omg;
 
 use {system}/filesystem_host.omg as paths;
 use {wav_output}/wav_output/wav_output.omg as output;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 data Main
 requires self.i >= 0 && self.i <= 8000

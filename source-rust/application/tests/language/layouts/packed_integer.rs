@@ -571,7 +571,7 @@ fn packed_instruction_catalog_target_applies_to_checks_and_native_builds() {
 #[test]
 fn packed_instruction_contracts_are_not_importable() {
     let source = r#"
-use {omega}/language/core/assembly_packed_integer.omg as packed;
+use {omega}/language/core/hardware/assembly_packed_integer.omg as packed;
 
 public machine main() {}
 "#;

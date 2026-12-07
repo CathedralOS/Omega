@@ -1,5 +1,5 @@
-use {omega}/language/core/math.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/math/math.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Direction uses the last nonzero stimulus change. A plateau inherits it;
 // without a prior change direction remains ambiguous. At a reversal the new

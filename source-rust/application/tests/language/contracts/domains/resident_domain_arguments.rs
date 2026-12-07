@@ -8,11 +8,11 @@ mod program;
 ))]
 use program::project;
 
-const DOMAINS: &str = r#"use {omega}/language/core/extent.omg as extent;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/access/access.omg as access;
-use {omega}/language/core/reflect/reflect.omg as reflect;
-use {omega}/language/core/run.omg as run;
+const DOMAINS: &str = r#"use {omega}/language/core/memory/extent.omg as extent;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/types/reflect.omg as reflect;
+use {omega}/language/core/memory/run.omg as run;
 
 data Word { value: u64; }
 domain Word::Placed access WordAccess;
@@ -327,7 +327,7 @@ fn partition_calls_require_live_custody_on_each_consumed_run() {
 fn merge_evaluates_its_first_nonreturning_operand_in_psi_and_native_code() {
     let source = format!(
         r#"{DOMAINS}
-use {{omega}}/language/core/process_exit.omg as process;
+use {{omega}}/language/core/process/process_exit.omg as process;
 data Cells = |run|::Run<WordPlacement, Word> in |run|::Run::Live<WordPlacement, Word>;
 machine stop(status: i32) -> Cells reaches |process|::ProcessExit ensures false {{
     |process|::ProcessExit::exit_process(status);
@@ -353,8 +353,8 @@ machine main() reaches |process|::ProcessExit crashes? Trap {{
     );
     let build = format!(
         r#"use main.omg as app;
-use {{omega}}/language/core/external_binding.omg as binding;
-use {{omega}}/language/core/process_exit.omg as process;
+use {{omega}}/language/core/process/external_binding.omg as binding;
+use {{omega}}/language/core/process/process_exit.omg as process;
 machine build(plan: @mutable BuildPlan) {{
     plan.product = BuildProduct::Application {{ name: "partition_order" }};
     Build::bind(plan, {target}::ProgramEntry, |app|::main);
@@ -691,15 +691,15 @@ fn host_alloc_and_exit_bindings() -> (&'static str, &'static str, &'static str) 
     all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
     all(target_os = "macos", target_arch = "aarch64")
 ))]
-const SHARED_POLICY_LIFECYCLE_PREAMBLE: &str = r#"use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/extent.omg as extent;
-use {omega}/language/core/content.omg as content;
-use {omega}/language/core/nat.omg as nat;
-use {omega}/language/core/process_exit.omg as process;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/access/access.omg as access;
-use {omega}/language/core/reflect/reflect.omg as reflect;
-use {omega}/language/core/run.omg as run;
+const SHARED_POLICY_LIFECYCLE_PREAMBLE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/memory/extent.omg as extent;
+use {omega}/language/core/memory/content.omg as content;
+use {omega}/language/core/math/nat.omg as nat;
+use {omega}/language/core/process/process_exit.omg as process;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/types/reflect.omg as reflect;
+use {omega}/language/core/memory/run.omg as run;
 
 data TestMemory {}
 public data Word { prefix: u64; value: u64; suffix: u64; }
@@ -790,10 +790,10 @@ fn shared_policy_resident_views_agree_natively_and_in_psi_and_refuse_wrong_domai
     let (target, alloc_binding, exit_binding) = host_alloc_and_exit_bindings();
     let build = format!(
         r#"use main.omg as app;
-use {{omega}}/language/core/external_binding.omg as binding;
-use {{omega}}/language/core/extent.omg as extent;
-use {{omega}}/language/core/process_exit.omg as process;
-use {{omega}}/language/core/layout.omg as layout;
+use {{omega}}/language/core/process/external_binding.omg as binding;
+use {{omega}}/language/core/memory/extent.omg as extent;
+use {{omega}}/language/core/process/process_exit.omg as process;
+use {{omega}}/language/core/memory/layout.omg as layout;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "resident_view_domains" }};
     Build::accept_boundary::<|app|::MemorySupply>(builder);
@@ -937,9 +937,9 @@ fn shared_policy_run_transfers_agree_natively_and_in_psi_and_refuse_wrong_domain
     let (target, alloc_binding, exit_binding) = host_alloc_and_exit_bindings();
     let build = format!(
         r#"use main.omg as app;
-use {{omega}}/language/core/external_binding.omg as binding;
-use {{omega}}/language/core/extent.omg as extent;
-use {{omega}}/language/core/process_exit.omg as process;
+use {{omega}}/language/core/process/external_binding.omg as binding;
+use {{omega}}/language/core/memory/extent.omg as extent;
+use {{omega}}/language/core/process/process_exit.omg as process;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "run_transfer_domains" }};
     Build::accept_boundary::<|app|::TestRoots>(builder);

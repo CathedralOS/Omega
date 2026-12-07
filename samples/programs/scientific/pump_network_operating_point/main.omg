@@ -1,10 +1,10 @@
 use domain/network/network.omg;
 use domain/solver/solver.omg;
 use platform/input/input.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Explicit build entry; EOF is a valid record terminator. No pause prompt.
 data Main { }

@@ -3,8 +3,8 @@
 // law that it keeps a fixed point of `Step` is an induction on `n` whose
 // successor case cites the law at the predecessor. Both are checked once,
 // for every machine `Step`.
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

@@ -689,7 +689,7 @@ fn nested_transitions_preserve_monotone_parameter_bounds_in_ensures() {
 #[test]
 fn single_arrival_domain_drop_keeps_parameter_identity_after_predecessor_join_weakens() {
     let source = r#"
-        use {omega}/language/core/numeric_policy/numeric_policy.omg;
+        use {omega}/language/core/numeric/numeric_policy.omg;
 
         public machine number(value: i64 in |numeric_policy|::Wrapping)
         terminates?

@@ -1,5 +1,5 @@
 use domain/shockley/shockley.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // status: 1 converged, 2 iteration limit, 3 no sign bracket in the requested
 // interval. Monotonicity follows from R, Is and thermal being positive.

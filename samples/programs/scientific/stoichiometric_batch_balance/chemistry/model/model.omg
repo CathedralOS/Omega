@@ -1,6 +1,6 @@
 // Columns are species. Rows are three declared elemental axes, never inferred
 // molecular weights. Species 0 and 1 are consumed, species 2 and 3 produced.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Reaction {
     species: i64 in |numeric_policy|::Wrapping;
     bound: i64 in |numeric_policy|::Wrapping;

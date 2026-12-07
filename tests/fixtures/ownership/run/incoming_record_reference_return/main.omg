@@ -1,5 +1,5 @@
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Ticket { number: i32; }
 domain Ticket::Stamped access |layout|::IssuedBy<|reflect|::callable(stamp)>;
 machine stamp(ticket: Ticket) -> Ticket in Stamped { ticket as +Stamped }

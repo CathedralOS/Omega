@@ -5,9 +5,9 @@
 // selects that theorem. `normal` asks something of its argument, so
 // `normal_transports` shows that what `normal_class` asks of a class gives
 // what `normal` asks of each representative.
-use {omega}/language/core/relation.omg;
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/relation.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Representative {
     case Zero;

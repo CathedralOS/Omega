@@ -28,7 +28,7 @@ Owns ONLY `PsiOptStats`, the 6 canonical Psi optimization passes, `PreOptHistory
 capture, and `run_psi_opt_pipeline`. Never allocates a `FlatIR` on the stack.
 */
 
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as cst;

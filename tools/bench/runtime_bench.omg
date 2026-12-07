@@ -6,10 +6,10 @@
 // `omega_lexer` head-to-head against Rust `Psi 00` (`/tools/rust_lexer`) when
 // bound, writes `# omega-runtime-bench-results/1` TSV, and supports `runtime-diff`.
 
-use {omega}/language/core/byte_observation/byte_observation.omg as byte_obs;
-use {omega}/language/core/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/process_authority.omg as proc_auth;
-use {omega}/language/core/program_launch.omg as prog_auth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/process/program_launch.omg as prog_auth;
 use {system}/console.omg as console;
 use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as paths;

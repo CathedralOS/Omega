@@ -174,7 +174,7 @@ def check_rejection_pair(compilers, directory, label, invalid, repaired, rust_re
 
 def check_lookup_and_argument_pairs(compilers, root):
     (root / "other.omg").write_text("public machine unrelated() -> bool { true }\n")
-    byte_import = "use {omega}/language/core/byte_observation/byte_observation.omg as bytes;\n"
+    byte_import = "use {omega}/language/core/collections/byte_observation.omg as bytes;\n"
     view = "machine main() { let a: [u8; 1] = [65]; let _x: bool = "
 
     def call(alias, member):
@@ -212,7 +212,7 @@ def check_literal_proofs(compiler, directory, cases):
         for required in (True, False):
             condition = "result" if required else "!result"
             (directory / "main.omg").write_text(
-                "use {omega}/language/core/byte_observation/byte_observation.omg as bytes;\n"
+                "use {omega}/language/core/collections/byte_observation.omg as bytes;\n"
                 f"machine proof(value: u8) -> bool ensures {condition} {{ {setup} |bytes|::{predicate}({argument}) }}\n"
                 "machine main() { let ignored: bool = proof(65); }\n"
             )
@@ -239,8 +239,8 @@ def write_build(directory, target_entry_target):
 
 
 def comprehensive_program():
-    return """use {omega}/language/core/byte_observation/byte_observation.omg as obs;
-use {omega}/language/core/byte_observation/byte_observation.omg;
+    return """use {omega}/language/core/collections/byte_observation.omg as obs;
+use {omega}/language/core/collections/byte_observation.omg;
 use shadow.omg as fake;
 
 machine check_utf8_cases() -> bool {
@@ -348,7 +348,7 @@ def check_qualified_prefixes(compilers):
     with scratch_dir() as tmp:
         root = Path(tmp)
         for primitive, field, end, permitted in cases:
-            (root / "main.omg").write_text(f"""use {{omega}}/language/core/byte_observation/byte_observation.omg as bytes;
+            (root / "main.omg").write_text(f"""use {{omega}}/language/core/collections/byte_observation.omg as bytes;
 domain [u8; 32]::Policy requires |bytes|::{primitive}(@self[..]);
 data Buffer requires used <= 32 {{ storage: [u8; 32] in Policy; neighbor: [u8; 32]; used: u64; }}
 machine witness(buffer: @Buffer) -> bool ensures result {{
@@ -368,7 +368,7 @@ machine main() {{}}
 
 
 def check_qualified_storage(compilers):
-    prelude = """use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+    prelude = """use {omega}/language/core/collections/byte_observation.omg as bytes;
 domain [u8; 4]::Text requires |bytes|::ascii_only(@self[..]);
 data Owner { text: [u8; 4] in Text; raw: [u8; 4]; }
 machine overwrite(raw: @mutable [u8; 4]) { raw[0] = 255; }
@@ -417,7 +417,7 @@ machine maybe_write(value: @mutable [u8; 4] in Text, change: bool) ensures value
 
 
 def check_contracts(compilers):
-    prelude = """use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+    prelude = """use {omega}/language/core/collections/byte_observation.omg as bytes;
 machine consume(view: @[u8]) requires |bytes|::ascii_only(view) {}
 machine non_ascii(view: @[u8]) requires !|bytes|::ascii_only(view) {}
 """

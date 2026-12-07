@@ -49,8 +49,8 @@ machine build(builder: @mutable BuildPlan) {
 "#
     .replace("SYSTEM_SOURCE", &system);
 
-    let main_hosted_forbidden = r#"use {omega}/language/core/assembly.omg;
-use {omega}/language/core/extent.omg as memory;
+    let main_hosted_forbidden = r#"use {omega}/language/core/hardware/assembly.omg;
+use {omega}/language/core/memory/extent.omg as memory;
 use {system}/targets/uefi_x86_64/entry.omg as firmware;
 use {system}/targets/uefi_x86_64/handoff.omg as boot;
 
@@ -165,8 +165,8 @@ machine build(builder: @mutable BuildPlan) {
 "#
     .replace("SYSTEM_SOURCE", &system);
 
-    let main = r#"use {omega}/language/core/assembly.omg;
-use {omega}/language/core/extent.omg as memory;
+    let main = r#"use {omega}/language/core/hardware/assembly.omg;
+use {omega}/language/core/memory/extent.omg as memory;
 use {system}/targets/uefi_x86_64/entry.omg as firmware;
 use {system}/targets/uefi_x86_64/handoff.omg as boot;
 
@@ -315,7 +315,7 @@ fn build_importing_assembly_for_dependency_reach_keeps_product_asm_unambiguous()
     builder.product = BuildProduct::Package { name: "asm_dep" };
 }
 "#;
-    let dep_main = r#"use {omega}/language/core/assembly.omg;
+    let dep_main = r#"use {omega}/language/core/hardware/assembly.omg;
 
 public machine halt_once() reaches |assembly|::MachineControl {
     asm { hlt; }
@@ -325,7 +325,7 @@ public machine halt_once() reaches |assembly|::MachineControl {
         format!(
             r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/assembly.omg;
+use {{omega}}/language/core/hardware/assembly.omg;
 use {{system}}/targets/uefi_x86_64/entry.omg as firmware;
 
 machine build(builder: @mutable BuildPlan) {{
@@ -344,8 +344,8 @@ machine build(builder: @mutable BuildPlan) {{
 "#
         )
     };
-    let root_main = r#"use {omega}/language/core/assembly.omg;
-use {omega}/language/core/extent.omg as memory;
+    let root_main = r#"use {omega}/language/core/hardware/assembly.omg;
+use {omega}/language/core/memory/extent.omg as memory;
 use {system}/targets/uefi_x86_64/entry.omg as firmware;
 use {system}/targets/uefi_x86_64/handoff.omg as boot;
 use {asm_dep}/main.omg as dep;

@@ -186,7 +186,7 @@ machine retain_imports(proofs: @mutable DeclarationProofs, source: @[u8], progra
             let len: u64 = program.mods.imp_rel_len[i];
             let foundation: bool = program.mods.imp_root_len[i] == 5 && rs <= source.length && 5 <= source.length - rs
                 && bytes_equal(@source[rs..rs + 5], "omega") && rel <= source.length && len <= source.length - rel
-                && bytes_equal(@source[rel..rel + len], "language/core/foundation.omg");
+                && bytes_equal(@source[rel..rel + len], "language/core/proof/foundation.omg");
             let start: u64 = program.mods.imp_eff_alias_start[i];
             let size: u64 = program.mods.imp_eff_alias_len[i];
             let file: u64 = match owner > 0 { true -> owner, false -> program.imports[i].file_id };

@@ -2,8 +2,8 @@ use domain/codec/codec.omg;
 use domain/input/input.omg;
 use domain/model/model.omg;
 use domain/report/report.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 // Expected exit: 10.
 // Expected output contains: error: input bounds or syntax

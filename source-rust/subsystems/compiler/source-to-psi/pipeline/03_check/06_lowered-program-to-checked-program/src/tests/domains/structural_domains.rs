@@ -6,8 +6,8 @@
 use crate::tests::*;
 
 const STAMPED: &str = r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Ticket { number: u32; }
 domain Ticket::Stamped access |layout|::IssuedBy<|reflect|::callable(stamp)>;
 data Stub { ticket: Ticket in Stamped; count: u32; }
@@ -25,8 +25,8 @@ machine entry() -> u32 {
 #[test]
 fn a_routed_input_membership_follows_the_original_record_through_another_call() {
     let source = r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Ticket { number: u32; }
 domain Ticket::Stamped access |layout|::IssuedBy<|reflect|::callable(stamp)>;
 machine stamp(ticket: Ticket) -> Ticket in Stamped { ticket as +Stamped }
@@ -73,8 +73,8 @@ machine entry() -> u32 { forward(stamp(Ticket { number: 7u32 }) as -Stamped) }
 #[test]
 fn a_routed_input_membership_through_a_borrow_uses_its_actual_referent() {
     let source = r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Receipt { code: u32; }
 domain Receipt::Active access |layout|::IssuedBy<|reflect|::callable(issue)>;
 machine issue(receipt: Receipt) -> Receipt in Active { receipt as +Active }
@@ -102,8 +102,8 @@ machine entry() -> u32 {
 #[test]
 fn normal_return_establishes_membership_only_on_the_supplied_referent() {
     let source = r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Ticket { number: u32; }
 domain Ticket::Stamped access |layout|::IssuedBy<|reflect|::callable(stamp)>;
 machine stamp(ticket: Ticket) -> Ticket ensures result in Stamped {
@@ -147,8 +147,8 @@ machine entry() -> u32 {
 #[test]
 fn service_input_membership_follows_the_ordered_formal_even_with_equal_carriers() {
     let source = r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Ticket { number: u32; }
 domain Ticket::Stamped access |layout|::IssuedBy<|reflect|::callable(issue)>;
 machine issue(ticket: Ticket) -> Ticket in Stamped { ticket as +Stamped }
@@ -215,8 +215,8 @@ machine entry() -> u32 {
 #[test]
 fn a_raw_entry_cannot_assume_membership_from_the_callers_payload() {
     let source = r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Ticket { number: u32; }
 domain Ticket::Stamped access |layout|::IssuedBy<|reflect|::callable(stamp)>;
 machine stamp(ticket: Ticket) -> Ticket in Stamped { ticket as +Stamped }
@@ -318,8 +318,8 @@ fn a_persistent_reference_carries_the_exact_referent_domain() {
     };
 
     let source = r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Ticket { number: u32; }
 domain Ticket::Stamped access |layout|::IssuedBy<|reflect|::callable(stamp)>;
 machine stamp(ticket: Ticket) -> Ticket in Stamped { ticket as +Stamped }
@@ -391,8 +391,8 @@ fn array_element_domains_are_checked_at_establishment_and_at_runtime_index() {
     };
 
     let source = r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Ticket { number: u32; }
 domain Ticket::Stamped access |layout|::IssuedBy<|reflect|::callable(stamp)>;
 machine stamp(ticket: Ticket) -> Ticket in Stamped { ticket as +Stamped }
@@ -859,8 +859,8 @@ fn a_move_cannot_carry_an_unchecked_operation_issuer_row() {
 #[test]
 fn a_value_match_keeps_each_arriving_records_domain() {
     const SOURCE: &str = r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Ticket { number: u32; }
 domain Ticket::Stamped access |layout|::IssuedBy<|reflect|::callable(stamp)>;
 machine stamp(ticket: Ticket) -> Ticket in Stamped { ticket as +Stamped }
@@ -910,8 +910,8 @@ machine entry() -> u32 {
 }
 
 const NORMAL_MEMBERSHIP: &str = r#"// Expected exit: 0
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 
 data Ticket { number: u32; }
 domain Ticket::Stamped requires self.number > 0u32 access |layout|::IssuedBy<|reflect|::callable(stamp)>;
@@ -1065,8 +1065,8 @@ fn normal_result_membership_rejects_missing_facts_and_wrong_subjects() {
 #[test]
 fn native_normal_membership_matches_the_authored_service_guarantee() {
     let text = r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Ticket { number: u32; }
 domain Ticket::Stamped access |layout|::IssuedBy<|reflect|::callable(Seal::issue)>;
 boundary trait Seal {
@@ -1214,8 +1214,8 @@ fn normal_result_membership_does_not_survive_alias_writes_or_value_changes() {
 #[test]
 fn normal_result_membership_does_not_authorize_fresh_zero_construction() {
     let text = r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Ticket { number: u32; }
 domain Ticket::Stamped access |layout|::IssuedBy<|reflect|::callable(stamp)>;
 machine stamp(ticket: Ticket) -> Ticket in Stamped { ticket as +Stamped }
@@ -1354,8 +1354,8 @@ fn normal_result_membership_checks_stored_machine_contracts_against_the_target()
 #[test]
 fn normal_result_membership_checks_provider_bodies_without_executing_requirements() {
     let text = r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 domain u64::Ticked access |layout|::IssuedBy<|reflect|::callable(tick_source)>;
 machine tick_source(value: u64) -> u64 ensures result in Ticked {
     let tagged: u64 in Ticked = value as +Ticked;
@@ -1469,8 +1469,8 @@ ensures result in Positive { value as -Positive }
 fn native_scalar_promises_require_their_exact_nominal_issuer() {
     let module = invocation(
         r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 domain u64::Issued access |layout|::IssuedBy<|reflect|::callable(Native::issue)>;
 boundary trait Native {
     machine issue() -> u64 reaches none ensures result in Issued;
@@ -1560,8 +1560,8 @@ machine entry() -> u32 {
 #[test]
 fn exclusive_domain_weakening_recast_requires_checked_handback() {
     let routed = r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Region { value: u32; }
 domain Region::Granted access |layout|::IssuedBy<|reflect|::callable(grant)>;
 domain Region::Reserved access |layout|::IssuedBy<|reflect|::callable(reserve)>;
@@ -1641,8 +1641,8 @@ fn zero_initialized_locals_establish_field_domains_with_checked_issuer_evidence(
     //    child domain, and direct qualified scalar/record locals all construct
     //    with checked issuer evidence inside their authorized issuer.
     let positive = r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Token { id: u32; }
 domain Token::Issued access |layout|::IssuedByAny<3, [|reflect|::callable(make_outer), |reflect|::callable(make_choice), |reflect|::callable(make_direct)]>;
 domain Token::Audited requires self.id == 0u32 access |layout|::IssuedBy<|reflect|::callable(make_outer)>;
@@ -1769,8 +1769,8 @@ machine entry() -> u32 {
     // 2. Negative twin: unauthorized machine cannot zero-initialize a local
     //    holding a field whose domain requires another issuer.
     let unauthorized_record = r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Token { id: u32; }
 domain Token::Issued access |layout|::IssuedBy<|reflect|::callable(mint)>;
 data Holder { token: Token in Issued; }
@@ -1790,8 +1790,8 @@ machine entry() -> u32 {
     // 3. Negative twin: unauthorized machine cannot zero-initialize a local
     //    holding a scalar field whose domain requires another issuer.
     let unauthorized_scalar = r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 domain u32::Stamped access |layout|::IssuedBy<|reflect|::callable(mint)>;
 data Box { value: u32 in Stamped; }
 machine mint() -> Box { let b: Box; b }
@@ -1810,8 +1810,8 @@ machine entry() -> u32 {
     // 4. Negative twin: zero-initializing a local whose field domain excludes
     //    zero fails proof checking even inside the authorized issuer.
     let excludes_zero = r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 domain u32::PosStamped requires self > 0u32 access |layout|::IssuedBy<|reflect|::callable(make_box)>;
 data Box { value: u32 in PosStamped; }
 machine make_box() -> Box {
@@ -1834,8 +1834,8 @@ machine entry() -> u32 {
     // 5. Negative twin: zero-initializing a local with a first sum case payload
     //    whose domain requires another issuer is rejected.
     let unauthorized_sum = r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Token { id: u32; }
 domain Token::Issued access |layout|::IssuedBy<|reflect|::callable(mint)>;
 data Choice { case First(token: Token in Issued); case Second; }
@@ -2096,8 +2096,8 @@ fn provider_boundary_checked_result_provenance_admits_unconditional_issuer_domai
     // domain owned by another issuer (`classify`) is admitted at the call site
     // because `requires_checked_result` gates native/host admission.
     let direct_issuer = r#"
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Ticket { number: u32; }
 domain Ticket::Classified access |layout|::IssuedBy<|reflect|::callable(classify)>;
 machine classify(ticket: Ticket) -> Ticket in Classified { ticket as +Ticket::Classified }
@@ -2136,8 +2136,8 @@ machine entry() -> u32 reaches TicketBridge {
     // Positive 2: an inherited child domain (`Classified::Ready`) inherits
     // `Classified`'s issuer route and is likewise gated by `requires_checked_result`.
     let inherited_issuer = r#"
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Ticket { number: u32; }
 domain Ticket::Classified access |layout|::IssuedBy<|reflect|::callable(classify)>;
 domain Ticket::Classified::Ready;
@@ -2174,8 +2174,8 @@ machine entry() -> u32 reaches TicketBridge {
     // Negative twin: a non-trivial predicate domain without an issuer-only
     // unconditional closure is still refused at the boundary call site.
     let predicated_domain = r#"
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Ticket { number: u32; }
 domain Ticket::Positive requires self.number > 0u32 access |layout|::IssuedBy<|reflect|::callable(classify)>;
 machine classify(ticket: Ticket) -> Ticket in Positive requires ticket.number > 0u32 { ticket as +Ticket::Positive }
@@ -2201,10 +2201,10 @@ machine entry() -> u32 reaches TicketBridge {
 #[test]
 fn authorized_boundary_issuer_admits_unconditional_content_domain_result() {
     let source = r#"
-use {omega}/language/core/content.omg as algebra;
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/nat.omg as nat;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/content.omg as algebra;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/math/nat.omg as nat;
+use {omega}/language/core/types/reflect.omg as reflect;
 data ByteUnit {}
 data Buffer { value: u64; }
 domain Buffer::Owned access |layout|::IssuedBy<|reflect|::callable(Custody::acquire)>;
@@ -2244,8 +2244,8 @@ machine entry() -> u64 reaches Custody {
 #[test]
 fn a_routed_result_without_its_cast_is_rejected() {
     let text = r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Folder { id: u32; }
 domain Folder::Writable access |layout|::IssuedBy<|reflect|::callable(default_folder)>;
 machine default_folder() -> Folder ensures result in Writable {
@@ -2275,8 +2275,8 @@ machine entry() -> u32 { default_folder().id }
     // An unlisted machine is not authorized by `IssuedBy<callable(default_folder)>`
     // and is rejected at its own body when returning a bare result.
     let unlisted = r#"
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Folder { id: u32; }
 domain Folder::Writable access |layout|::IssuedBy<|reflect|::callable(default_folder)>;
 machine default_folder() -> Folder ensures result in Writable { Folder { id: 3u32 } }
@@ -2296,8 +2296,8 @@ machine entry() -> u32 { other_folder().id }
 fn uncalled_routed_provider_in_package_checks_boundary_permission_and_refuses_missing_or_direct_access()
  {
     let source = r#"
-use {omega}/language/core/layout.omg as layout;
-use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflect;
 data Cursor { handle: u64; secret: u64; }
 domain Cursor::Open access |layout|::IssuedBy<|reflect|::callable(CursorFs::open_dir)>;
 data ReadDir [linear] { cursor: Cursor in Cursor::Open; }

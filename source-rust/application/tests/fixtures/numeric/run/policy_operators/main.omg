@@ -1,4 +1,4 @@
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // Every shifted-value policy accepts every count policy.
 // Public requirements keep each body independent of the current callers.
 public machine shift_plain_plain(value: u32, count: u64) -> u32

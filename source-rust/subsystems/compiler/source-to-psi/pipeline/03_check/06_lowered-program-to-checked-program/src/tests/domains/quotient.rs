@@ -17,12 +17,12 @@ const WEAK_SYMMETRY: &str =
 fn proofs(source: &str) -> String {
     let start = source.find("use {omega}/").expect("the fixture's imports");
     let end = source.find("data Main").expect("the fixture's entry state");
-    source[start..end].replace("use {omega}/language/core/process_exit.omg;\n", "")
+    source[start..end].replace("use {omega}/language/core/process/process_exit.omg;\n", "")
 }
 
 const RELATION: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../../../../../source/library/core/relation.omg"
+    "/../../../../../../../source/library/core/proof/relation.omg"
 ));
 
 fn judged(source: &str) -> Vec<RouteVerdict> {
@@ -812,7 +812,7 @@ fn level_binders_u_and_v_work_in_mathematical_definitions() {
     // Both `u: core\Level` and `v: core\Level` resolve in `core\Type<u>` and
     // `core\Type<v>` without hitting builtin-type-name refusal.
     let source = r#"
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 let keep_u<u: |proof|::Level>(P: |proof|::Type<u>): |proof|::Type<u> = P;
 let keep_v<v: |proof|::Level>(P: |proof|::Type<v>): |proof|::Type<v> = P;
 
@@ -836,7 +836,7 @@ ensures keep_v::<0>(|proof|::Identity::<i32>(x, x))
 
     // Negative twin: a non-Level binder `T` in `core\Type<T>` is refused.
     let bad = r#"
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 let bad_level<T>(P: |proof|::Type<T>): |proof|::Type<T> = P;
 
 machine check_bad(x: i32)
@@ -980,8 +980,8 @@ fn stored(requires: &str, ensures: &str) -> String {
         .find("machine representative(")
         .expect("the sample's operation");
     format!(
-        "use {{omega}}/language/core/relation.omg;\n\
-         use {{omega}}/language/core/foundation.omg as proof;\n{}\n\
+        "use {{omega}}/language/core/proof/relation.omg;\n\
+         use {{omega}}/language/core/proof/foundation.omg as proof;\n{}\n\
          machine one_class(a: Representative, b: Representative)\n\
          {requires}ensures {ensures}\n{{\n}}\n",
         &STORED[start..end]
@@ -1054,8 +1054,8 @@ fn unrelated_stored_representatives_are_not_given_one_class() {
 
 /// A quotient of records that store two numbers, by equality of the first
 /// alone, so two records with one class may differ.
-const TAGGED: &str = r"use {omega}/language/core/relation.omg;
-use {omega}/language/core/foundation.omg as proof;
+const TAGGED: &str = r"use {omega}/language/core/proof/relation.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Key [copy] { value: i32; }
 data Tagged [copy] { key: Key; tag: i32; }
@@ -1104,8 +1104,8 @@ fn stored_representatives_related_but_unequal_have_one_class() {
 /// `quotient` is the declaration, `law` the program's claim about it.
 fn counted(quotient: &str, law: &str) -> String {
     format!(
-        r"use {{omega}}/language/core/relation.omg;
-use {{omega}}/language/core/foundation.omg as proof;
+        r"use {{omega}}/language/core/proof/relation.omg;
+use {{omega}}/language/core/proof/foundation.omg as proof;
 
 data Count {{
     case Zero;
@@ -1241,8 +1241,8 @@ AnyCount<T> satisfies |relation|::MereEquivalence<Tagged<T>, any_count<T> > {
 /// takes the index as its last parameter and proves the relation there
 /// (`wiki/spec/proofs/mathematical_bindings.md`, "Pointwise theorem
 /// citations").
-const POINTWISE: &str = r"use {omega}/language/core/relation.omg;
-use {omega}/language/core/foundation.omg as proof;
+const POINTWISE: &str = r"use {omega}/language/core/proof/relation.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data N {
     case Z;
@@ -1284,8 +1284,8 @@ ensures |proof|::Identity::<Q>(a as Q, b as Q)
 
 #[test]
 fn a_quotient_preserves_its_total_carriers_universe() {
-    let source = r"use {omega}/language/core/relation.omg;
-use {omega}/language/core/foundation.omg as proof;
+    let source = r"use {omega}/language/core/proof/relation.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 data N { case Z; case S(p: N); }
 data Carrier { A: |proof|::Type<0>; state: A; tag: N; }
 machine tag(a: Carrier) -> N { a.tag }
@@ -1375,7 +1375,7 @@ fn an_imported_quotient_brings_the_laws_selected_by_its_declaration() {
         .replace("data Q =", "public data Q =")
         .replace("let agree(", "public let agree(");
     let product = r"use {omega}/language/core/imported_quotient.omg as classes;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/proof/foundation.omg as proof;
 machine same_class(a: |classes|::N, b: |classes|::N)
 requires |classes|::agree(a, b)
 ensures |proof|::Identity::<|classes|::Q>(a as |classes|::Q, b as |classes|::Q) { }
@@ -1423,14 +1423,14 @@ ensures |proof|::Identity::<|classes|::Q>(a as |classes|::Q, b as |classes|::Q) 
 
 #[test]
 fn the_equivalence_of_a_quotient_can_use_its_carriers_arithmetic_laws() {
-    const NAT: &str = include_str!("../../../../../../../../../../source/library/core/nat.omg");
+    const NAT: &str = include_str!("../../../../../../../../../../source/library/core/math/nat.omg");
     const ALGEBRA: &str =
-        include_str!("../../../../../../../../../../source/library/core/algebra.omg");
+        include_str!("../../../../../../../../../../source/library/core/proof/algebra.omg");
     // Transitivity needs commutativity for the two outer values. Its two
     // hypotheses only compare sums involving the middle value.
-    let source = r"use {omega}/language/core/nat.omg;
-use {omega}/language/core/relation.omg;
-use {omega}/language/core/foundation.omg as proof;
+    let source = r"use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/proof/relation.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 let related(a: |nat|::Nat, b: |nat|::Nat): |proof|::Type<0> =
     |proof|::Box::<|proof|::Squash::<|proof|::Identity::<|nat|::Nat>(

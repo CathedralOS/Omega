@@ -1,8 +1,8 @@
 // The twin of `pass/alternate_keeps_two_fixed_points` with only `Step`
 // known to fix `a`. The hypothesis at the swapped machines owes `Other(a) =
 // a`, which nothing gives, so the law is refused.
-use {omega}/language/core/process_exit.omg;
-use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
 
 data Peano {
     case Zero;

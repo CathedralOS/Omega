@@ -1,5 +1,5 @@
 use terrain/raster/raster.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Dijkstra over max(path height), using a bounded linear priority scan.
 // Strict improvement and ascending cell scan fix ties reproducibly. Each

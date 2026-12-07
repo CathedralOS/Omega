@@ -2,7 +2,7 @@
 // Owning requirement: RESTORE-DYNAMIC-DESCRIPTOR-AND-TABLE-CUSTODY.
 // Package review keeps the argument's Utf8 requirement and records that
 // the returned view borrows from that argument.
-use {omega}/language/core/byte_observation/byte_observation.omg;
+use {omega}/language/core/collections/byte_observation.omg;
 
 public domain [u8]::Utf8 requires |byte_observation|::valid_utf8(@self[..]);
 

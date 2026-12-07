@@ -16,7 +16,7 @@ fn generic_case_payloads_survive_construction_and_calls_when_interpreted_and_bui
 
 #[test]
 fn a_case_payload_retains_its_borrowed_utf8_literal() {
-    let source = r#"use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+    let source = r#"use {omega}/language/core/collections/byte_observation.omg as bytes;
 domain [u8]::Text requires |bytes|::valid_utf8(@self[..]);
 data Message<'text> { case Text(value: @'text [u8] in Text); }
 machine main() crashes? Trap {

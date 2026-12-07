@@ -156,7 +156,7 @@ machine build(plan: @mutable BuildPlan) {
     .unwrap();
     std::fs::write(
         project.path().join("main.omg"),
-        r#"use {omega}/language/core/process_exit.omg as process;
+        r#"use {omega}/language/core/process/process_exit.omg as process;
 
 public machine main() reaches |process|::ProcessExit crashes? Trap {
     let status: i32 = checked_step(6);
@@ -285,7 +285,7 @@ machine build(plan: @mutable BuildPlan) {
     .unwrap();
     std::fs::write(
         project.path().join("main.omg"),
-        r#"use {omega}/language/core/process_exit.omg as process;
+        r#"use {omega}/language/core/process/process_exit.omg as process;
 
 public machine main() reaches |process|::ProcessExit crashes? Trap {
     let status: i32 = next(6);
@@ -753,7 +753,7 @@ machine build(builder: @mutable BuildPlan) {
             build.replace("SYSTEM_SOURCE", &system),
         )
         .unwrap();
-        std::fs::write(producer.path().join("main.omg"), r#"use {omega}/language/core/extent.omg as memory;
+        std::fs::write(producer.path().join("main.omg"), r#"use {omega}/language/core/memory/extent.omg as memory;
 use {system}/targets/uefi_x86_64/entry.omg as firmware;
 use {system}/targets/uefi_x86_64/handoff.omg as boot;
 use {system}/targets/uefi_x86_64/integrity.omg as integrity;

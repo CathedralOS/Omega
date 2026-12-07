@@ -156,7 +156,7 @@ fn boolean_operands_cannot_reach_integer_ordering_in_the_optimizer() {
 
 #[test]
 fn six_core_psi_passes_execute_and_recheck_together() {
-    let source = "use {omega}/language/core/numeric_policy/numeric_policy.omg;
+    let source = "use {omega}/language/core/numeric/numeric_policy.omg;
         machine entry(x: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
         let same: bool = x == x;
         let dead: u64 in |numeric_policy|::Wrapping = x + 1u64;

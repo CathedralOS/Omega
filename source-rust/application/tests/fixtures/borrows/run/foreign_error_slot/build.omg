@@ -1,5 +1,5 @@
-use {omega}/language/core/unsafe.omg as trust;
-use {omega}/language/core/external_binding.omg as external;
+use {omega}/language/core/memory/unsafe.omg as trust;
+use {omega}/language/core/process/external_binding.omg as external;
 use main.omg as app;
 
 machine build(plan: @mutable BuildPlan) {

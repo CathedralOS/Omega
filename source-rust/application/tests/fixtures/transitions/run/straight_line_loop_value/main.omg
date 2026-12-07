@@ -1,7 +1,7 @@
 // A loop whose body is a chain of sub-expressions, each of which the source
 // compiler gives its own block. Native code folds the chain into one block;
 // the interpreter and built executable must still produce the same value.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 machine mix(reps: u64) -> u64 terminates? {
     transition { _ -> step(reps, 0, 0 as + |numeric_policy|::Wrapping) }
 

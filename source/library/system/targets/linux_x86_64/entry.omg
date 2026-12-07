@@ -1,6 +1,6 @@
 use calling.omg as abi;
 use entry_shapes.omg as shapes;
-use {omega}/language/core/extent.omg as storage;
+use {omega}/language/core/memory/extent.omg as storage;
 
 // Linux enters a static x86-64 ELF executable with `rsp` pointing to the
 // initial stack layout (`[argc][argv...][NULL][envp...][NULL][auxv...]`) and

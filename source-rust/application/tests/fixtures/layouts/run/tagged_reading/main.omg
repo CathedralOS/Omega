@@ -1,4 +1,4 @@
-use {omega}/language/core/layout.omg;
+use {omega}/language/core/memory/layout.omg;
 
 public data Reading [copy] {
     // The policy enumerates by number; semantic matching follows declaration order.

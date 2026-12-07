@@ -1,10 +1,10 @@
 use domain/indexing/indexing.omg;
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/numeric_conversion.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 // These exact metadata values are bounded by the search (at most 765
 // hypotheses and Miller components <=4), far below integer precision loss.
 public machine integer(value: u64) terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput invokes |console|::Console {

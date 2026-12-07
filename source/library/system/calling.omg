@@ -1,4 +1,4 @@
-use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
 // Calling-convention policy types (`design_briefs/calling_plans.md`).
 // Packages can author calling-policy machines using this fixed compiler schema.
 // Fixed-length arrays carry explicit `*_count` fields; entries past the count

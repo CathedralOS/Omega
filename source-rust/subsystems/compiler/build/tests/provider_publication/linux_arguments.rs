@@ -68,7 +68,7 @@ machine build(builder: @mutable BuildPlan) {{
 
 fn editor_startup_source(body: &str) -> String {
     format!(
-        r#"use {{omega}}/language/core/byte_observation/byte_observation.omg as bytes;
+        r#"use {{omega}}/language/core/collections/byte_observation.omg as bytes;
 use families/linux/arguments.omg as linux_args;
 use filesystem_host.omg as paths;
 

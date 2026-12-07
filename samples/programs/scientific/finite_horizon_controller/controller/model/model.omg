@@ -1,6 +1,6 @@
 // Storage is invocation-local. Accepted costs are at most 3501; the unused
 // plan-cost sentinel is 10000. All arithmetic fits its explicit i32 carrier.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Problem {
     horizon: i32 in |numeric_policy|::Wrapping;
     initial: i32 in |numeric_policy|::Wrapping;

@@ -162,7 +162,7 @@ machine bad() crashes Trap {{ crash Trap; }}
 def check_process_arguments_target(compiler, root):
     source = root / "arguments.omg"
     source.write_text(
-        "use {omega}/language/core/process_authority.omg as process;\n"
+        "use {omega}/language/core/authority/process_authority.omg as process;\n"
         "use {system}/arguments.omg;\n"
         "use {system}/console.omg;\n"
         "machine main() reaches |process|::ProcessArguments, |process|::StandardOutput {\n"

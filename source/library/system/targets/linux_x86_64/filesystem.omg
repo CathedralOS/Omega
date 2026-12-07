@@ -1,8 +1,8 @@
 use filesystem.omg;
 use families/posix/filesystem_adapter.omg as adapter;
 use families/posix/filesystem_host.omg as raw_fs;
-use {omega}/language/core/layout.omg;
-use {omega}/language/core/numeric_conversion.omg as numeric;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 // Linux x86-64 ABI facts; the POSIX algorithms live in the shared adapter.
 

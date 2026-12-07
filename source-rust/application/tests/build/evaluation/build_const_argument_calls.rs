@@ -120,7 +120,7 @@ machine below() -> i64 { 0i64 - 1i64 }",
 fn a_call_that_reaches_a_runtime_service_has_no_compile_time_value() {
     let (compiled, stderr) = check(
         "service",
-        r"use {omega}/language/core/wait_wake.omg;
+        r"use {omega}/language/core/concurrency/wait_wake.omg;
 data Buffer<const Capacity: u64> { slots: [u8; Capacity]; }
 machine observed() -> u64 reaches |wait_wake|::WaitWake crashes? Trap crashes? Abort {
     let word: u64 = 0;

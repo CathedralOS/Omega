@@ -9,7 +9,7 @@ fn review_classifies_exposed_core_services_by_identity_and_preserves_root_regist
     let project = TemporaryDirectory::create("overlapping-service-audits", false).unwrap();
     fs::write(
         project.path().join("build.omg"),
-        r#"use {omega}/language/core/process_authority.omg as process;
+        r#"use {omega}/language/core/authority/process_authority.omg as process;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "service_audit" };
     Build::audit_service::<|process|::StandardOutput>(builder);
@@ -20,8 +20,8 @@ machine build(builder: @mutable BuildPlan) {
     .unwrap();
     fs::write(
         project.path().join("main.omg"),
-        r#"use {omega}/language/core/process_authority.omg as process;
-use {omega}/language/core/network_authority.omg as net;
+        r#"use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/authority/network_authority.omg as net;
 boundary trait PacketWriter: |net|::NetworkSend {}
 boundary trait Network {}
 public machine send_ceiling() reaches PacketWriter {}
@@ -85,7 +85,7 @@ fn audit_identifies_the_network_operations_exposed_by_each_public_machine() {
 }"#,
     )
     .unwrap();
-    fs::write(project.path().join("main.omg"), r#"use {omega}/language/core/network_authority.omg as network;
+    fs::write(project.path().join("main.omg"), r#"use {omega}/language/core/authority/network_authority.omg as network;
 
 public data Sender { id: u64; }
 public data Destination { ipv4: u32; port: u16; }
@@ -267,7 +267,7 @@ fn fresh_audit_names_native_borrow_origins_and_foreign_boundaries() {
     let project = TemporaryDirectory::create("review-unsafe-origins", false).unwrap();
     fs::write(
         project.path().join("build.omg"),
-        r#"use {omega}/language/core/unsafe.omg as trust;
+        r#"use {omega}/language/core/memory/unsafe.omg as trust;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Package { name: "cell_reader" };
     Build::enable_unsafe::<|trust|::RawMemoryRead>(plan);
@@ -277,7 +277,7 @@ machine build(plan: @mutable BuildPlan) {
     .unwrap();
     fs::write(
         project.path().join("main.omg"),
-        r#"use {omega}/language/core/unsafe.omg as trust;
+        r#"use {omega}/language/core/memory/unsafe.omg as trust;
 public boundary trait ProcessIdentity {
     machine read() -> i32 reaches |trust|::ForeignCodeExecution;
 }
@@ -342,7 +342,7 @@ fn package_audit_keeps_the_unsafe_ceiling_of_each_alias() {
         &[
             (
                 "storage/build.omg",
-                r#"use {omega}/language/core/unsafe.omg as trust;
+                r#"use {omega}/language/core/memory/unsafe.omg as trust;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Package { name: "storage" };
     Build::enable_unsafe::<|trust|::RawMemoryRead>(plan);
@@ -350,7 +350,7 @@ machine build(plan: @mutable BuildPlan) {
             ),
             (
                 "storage/main.omg",
-                r#"use {omega}/language/core/unsafe.omg as trust;
+                r#"use {omega}/language/core/memory/unsafe.omg as trust;
 machine read_cell(source: address) -> u8 {
     let byte: @u8 = |trust|::borrow_at::<u8>(source);
     $byte
@@ -374,7 +374,7 @@ machine main() crashes? Trap {
             ),
             (
                 "build.omg",
-                r#"use {omega}/language/core/unsafe.omg as trust;
+                r#"use {omega}/language/core/memory/unsafe.omg as trust;
 use {omega}/build/dependency.omg as dep;
 use main.omg as app;
 machine build(plan: @mutable BuildPlan) {
@@ -465,8 +465,8 @@ fn audit_distinguishes_native_image_load_from_foreign_code_execution_and_reports
     let project = TemporaryDirectory::create("review-native-execution", false).unwrap();
     fs::write(
         project.path().join("build.omg"),
-        r#"use {omega}/language/core/external_binding.omg as native;
-use {omega}/language/core/unsafe.omg as trust;
+        r#"use {omega}/language/core/process/external_binding.omg as native;
+use {omega}/language/core/memory/unsafe.omg as trust;
 use main.omg as app;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Package { name: "loader" };
@@ -485,8 +485,8 @@ machine build(plan: @mutable BuildPlan) {
     .unwrap();
     fs::write(
         project.path().join("main.omg"),
-        r#"use {omega}/language/core/native_execution_authority.omg as native_exec;
-use {omega}/language/core/unsafe.omg as trust;
+        r#"use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
+use {omega}/language/core/memory/unsafe.omg as trust;
 
 public boundary trait ImagePlacer {
     machine place() -> i32 reaches |native_exec|::NativeImageLoad;
@@ -577,7 +577,7 @@ machine build(plan: @mutable BuildPlan) {
     .unwrap();
     fs::write(
         positive.path().join("main.omg"),
-        r#"use {omega}/language/core/native_execution_authority.omg as native_exec;
+        r#"use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
 public boundary trait ImagePlacer {
     machine place() -> i32 reaches |native_exec|::NativeImageLoad;
 }
@@ -618,7 +618,7 @@ machine build(plan: @mutable BuildPlan) {
     .unwrap();
     fs::write(
         bad_ceiling.path().join("main.omg"),
-        r#"use {omega}/language/core/native_execution_authority.omg as native_exec;
+        r#"use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
 public boundary trait ImagePlacer {
     machine place() -> i32 reaches |native_exec|::NativeImageLoad;
 }
@@ -650,7 +650,7 @@ public machine main() reaches none {
     let missing_unsafe = TemporaryDirectory::create("native-load-init-no-unsafe", false).unwrap();
     fs::write(
         missing_unsafe.path().join("build.omg"),
-        r#"use {omega}/language/core/external_binding.omg as native;
+        r#"use {omega}/language/core/process/external_binding.omg as native;
 use main.omg as app;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "dlopen_no_unsafe" };
@@ -664,8 +664,8 @@ machine build(plan: @mutable BuildPlan) {
     .unwrap();
     fs::write(
         missing_unsafe.path().join("main.omg"),
-        r#"use {omega}/language/core/native_execution_authority.omg as native_exec;
-use {omega}/language/core/unsafe.omg as trust;
+        r#"use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
+use {omega}/language/core/memory/unsafe.omg as trust;
 public boundary trait DynamicLibrary {
     machine open_with_init() -> i32
         reaches |native_exec|::NativeImageLoad + |trust|::ForeignCodeExecution
@@ -705,7 +705,7 @@ machine build(plan: @mutable BuildPlan) {
     .unwrap();
     fs::write(
         retired.path().join("main.omg"),
-        r#"use {omega}/language/core/native_execution_authority.omg as native_exec;
+        r#"use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
 public machine main() reaches |native_exec|::NativeCodeExecution {}
 "#,
     )

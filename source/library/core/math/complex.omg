@@ -1,0 +1,164 @@
+// Complex numbers (`Complex<T>`) for `f32` and `f64`, with no implicit
+// operators, allocation, precision promotion, or hidden copies. Inputs may
+// alias each other, while `destination` must not alias any input (copy first
+// to update in place).
+//
+// All arithmetic and `sqrt` calls use the core float operations with IEEE
+// nearest-even rounding. `multiply` computes four rounded products followed by
+// one subtraction and one addition, with no FMA or reassociation. `add`,
+// `multiply`, and `norm_squared` do not report errors and may overflow or
+// produce NaN (`norm_squared` computes `re*re + im*im` and can overflow even
+// when magnitude fits). `conjugate` uses core float negation, preserving
+// signed zero. `try_magnitude` rejects NaN or infinite inputs, orders
+// `high >= low`, checks for zero before dividing, and computes
+// `high * sqrt(1 + (low / high)^2)`, returning `Overflow` if that result is
+// non-finite. It does not guarantee a correctly rounded `hypot`, a uniform
+// relative-error bound, or specific NaN payloads or zero signs.
+use float/float_accuracy.omg;
+use float/float_operations.omg;
+
+// Accepts finite values and both signed zeros from `float_accuracy`, keeping
+// rejected non-finite inputs distinct from magnitude overflow.
+machine admitted_finite(classification: |float_accuracy|::NumericClass) -> bool {
+    transition classification {
+        |float_accuracy|::NumericClass::Finite -> true,
+        |float_accuracy|::NumericClass::PositiveZero -> true,
+        |float_accuracy|::NumericClass::NegativeZero -> true,
+        _ -> false
+    }
+}
+
+public data Complex<T [copy]> [copy] {
+    real: T;
+    imaginary: T;
+}
+
+// Result of `try_magnitude`: `NonFiniteInput` for NaN or infinite components,
+// or `Overflow` when finite components produce a non-finite magnitude.
+public data ComplexMagnitude<T [copy]> [copy] {
+    case Value(value: T);
+    case NonFiniteInput;
+    case Overflow;
+}
+
+public machine add_f32(destination: @mutable Complex<f32>, left: @Complex<f32>, right: @Complex<f32>) {
+    destination.real = left.real + right.real;
+    destination.imaginary = left.imaginary + right.imaginary;
+}
+
+public machine multiply_f32(destination: @mutable Complex<f32>, left: @Complex<f32>, right: @Complex<f32>) {
+    let real_real: f32 = left.real * right.real;
+    let imaginary_imaginary: f32 = left.imaginary * right.imaginary;
+    let real_imaginary: f32 = left.real * right.imaginary;
+    let imaginary_real: f32 = left.imaginary * right.real;
+    destination.real = real_real - imaginary_imaginary;
+    destination.imaginary = real_imaginary + imaginary_real;
+}
+
+public machine conjugate_f32(destination: @mutable Complex<f32>, input: @Complex<f32>) {
+    destination.real = input.real;
+    destination.imaginary = |float_operations|::F32::negate(input.imaginary);
+}
+
+// Norm means squared Euclidean norm; magnitude has a separate name.
+public machine norm_squared_f32(input: @Complex<f32>) -> f32 {
+    let real_squared: f32 = input.real * input.real;
+    let imaginary_squared: f32 = input.imaginary * input.imaginary;
+    transition { _ -> (real_squared + imaginary_squared) }
+}
+
+// Scaling by the larger component before squaring avoids unnecessary
+// intermediate overflow or underflow; true magnitudes beyond the float format
+// still report `Overflow`.
+public machine try_magnitude_f32(input: @Complex<f32>) -> ComplexMagnitude<f32> {
+    let real_finite: bool = admitted_finite(|float_accuracy|::classify_f32(input.real));
+    let imaginary_finite: bool = admitted_finite(|float_accuracy|::classify_f32(input.imaginary));
+    transition real_finite && imaginary_finite {
+        true -> absolute(input.real, input.imaginary),
+        _ -> (ComplexMagnitude::NonFiniteInput)
+    }
+    machine absolute(real: f32, imaginary: f32) -> ComplexMagnitude<f32> {
+        transition real < 0.0 { true -> negative_real(real, imaginary), _ -> absolute_imaginary(real, imaginary) }
+    }
+    machine negative_real(real: f32, imaginary: f32) -> ComplexMagnitude<f32> {
+        transition { _ -> absolute_imaginary(|float_operations|::F32::negate(real), imaginary) }
+    }
+    machine absolute_imaginary(real: f32, imaginary: f32) -> ComplexMagnitude<f32> {
+        transition imaginary < 0.0 { true -> scale(real, |float_operations|::F32::negate(imaginary)), _ -> scale(real, imaginary) }
+    }
+    machine scale(real: f32, imaginary: f32) -> ComplexMagnitude<f32> {
+        transition real >= imaginary { true -> ordered(real, imaginary), _ -> ordered(imaginary, real) }
+    }
+    machine ordered(high: f32, low: f32) -> ComplexMagnitude<f32> {
+        transition high == 0.0 { true -> (ComplexMagnitude::Value { value: 0.0 }), _ -> ratio(high, low) }
+    }
+    machine ratio(high: f32, low: f32) -> ComplexMagnitude<f32> {
+        let ratio: f32 = low / high;
+        let square: f32 = ratio * ratio;
+        let factor: f32 = |float_operations|::F32::square_root(1.0 + square);
+        let magnitude: f32 = high * factor;
+        let finite: bool = admitted_finite(|float_accuracy|::classify_f32(magnitude));
+        transition finite { true -> (ComplexMagnitude::Value { value: magnitude }), _ -> (ComplexMagnitude::Overflow) }
+    }
+}
+
+public machine add_f64(destination: @mutable Complex<f64>, left: @Complex<f64>, right: @Complex<f64>) {
+    destination.real = left.real + right.real;
+    destination.imaginary = left.imaginary + right.imaginary;
+}
+
+public machine multiply_f64(destination: @mutable Complex<f64>, left: @Complex<f64>, right: @Complex<f64>) {
+    let real_real: f64 = left.real * right.real;
+    let imaginary_imaginary: f64 = left.imaginary * right.imaginary;
+    let real_imaginary: f64 = left.real * right.imaginary;
+    let imaginary_real: f64 = left.imaginary * right.real;
+    destination.real = real_real - imaginary_imaginary;
+    destination.imaginary = real_imaginary + imaginary_real;
+}
+
+public machine conjugate_f64(destination: @mutable Complex<f64>, input: @Complex<f64>) {
+    destination.real = input.real;
+    destination.imaginary = |float_operations|::F64::negate(input.imaginary);
+}
+
+// Norm means squared Euclidean norm; magnitude has a separate name.
+public machine norm_squared_f64(input: @Complex<f64>) -> f64 {
+    let real_squared: f64 = input.real * input.real;
+    let imaginary_squared: f64 = input.imaginary * input.imaginary;
+    transition { _ -> (real_squared + imaginary_squared) }
+}
+
+// Scaling by the larger component before squaring avoids unnecessary
+// intermediate overflow or underflow; true magnitudes beyond the float format
+// still report `Overflow`.
+public machine try_magnitude_f64(input: @Complex<f64>) -> ComplexMagnitude<f64> {
+    let real_finite: bool = admitted_finite(|float_accuracy|::classify_f64(input.real));
+    let imaginary_finite: bool = admitted_finite(|float_accuracy|::classify_f64(input.imaginary));
+    transition real_finite && imaginary_finite {
+        true -> absolute(input.real, input.imaginary),
+        _ -> (ComplexMagnitude::NonFiniteInput)
+    }
+    machine absolute(real: f64, imaginary: f64) -> ComplexMagnitude<f64> {
+        transition real < 0.0 { true -> negative_real(real, imaginary), _ -> absolute_imaginary(real, imaginary) }
+    }
+    machine negative_real(real: f64, imaginary: f64) -> ComplexMagnitude<f64> {
+        transition { _ -> absolute_imaginary(|float_operations|::F64::negate(real), imaginary) }
+    }
+    machine absolute_imaginary(real: f64, imaginary: f64) -> ComplexMagnitude<f64> {
+        transition imaginary < 0.0 { true -> scale(real, |float_operations|::F64::negate(imaginary)), _ -> scale(real, imaginary) }
+    }
+    machine scale(real: f64, imaginary: f64) -> ComplexMagnitude<f64> {
+        transition real >= imaginary { true -> ordered(real, imaginary), _ -> ordered(imaginary, real) }
+    }
+    machine ordered(high: f64, low: f64) -> ComplexMagnitude<f64> {
+        transition high == 0.0 { true -> (ComplexMagnitude::Value { value: 0.0 }), _ -> ratio(high, low) }
+    }
+    machine ratio(high: f64, low: f64) -> ComplexMagnitude<f64> {
+        let ratio: f64 = low / high;
+        let square: f64 = ratio * ratio;
+        let factor: f64 = |float_operations|::F64::square_root(1.0 + square);
+        let magnitude: f64 = high * factor;
+        let finite: bool = admitted_finite(|float_accuracy|::classify_f64(magnitude));
+        transition finite { true -> (ComplexMagnitude::Value { value: magnitude }), _ -> (ComplexMagnitude::Overflow) }
+    }
+}

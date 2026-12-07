@@ -1,0 +1,288 @@
+use memory/extent.omg;
+use memory/layout.omg;
+use memory/run.omg;
+
+// Dense vector backed by a `Run` of initialized elements followed by an
+// adjacent `Vacant` spare extent.
+//
+// `Vec<T>` is the core vector type shared by core, system, and allocation
+// libraries. In-capacity operations (`open`, `push`, `pop`, `close_empty`)
+// never allocate and declare `reaches none`. `grow` moves elements into a
+// caller-supplied replacement extent and returns the vacated old extent (or
+// returns both inputs unchanged on failure). Allocation strategy, growth
+// policy, and element disposal stay in higher-level library code.
+
+// Placement domain for contiguous native array elements inside `Vec<T>`.
+public domain<T> T::VectorPlacement;
+
+public data Vacant = |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant;
+
+public data Vec<T> [linear]
+requires
+    embed(self.live.storage.length) == embed(self.live.count) * embed(size_of::<[T; 1]>()),
+    self.live.count != 0 || self.live.storage.length == 0,
+    embed(self.live.storage.length) + embed(self.spare.length) <= 18446744073709551615,
+    self.spare.length == 0 || embed(self.spare.base) == embed(self.live.storage.base) + embed(self.live.storage.length)
+{
+    live: |run|::Run<T in VectorPlacement, T> in |run|::Run::Live<T in VectorPlacement, T>;
+    spare: Vacant;
+}
+
+public data PushOutcome<T> {
+    case Pushed(vec: Vec<T>);
+    case Rejected(vec: Vec<T>, value: T, reason: |layout|::AccessInitializationFailure);
+}
+
+public data Popped<T> {
+    vec: Vec<T>;
+    value: T;
+}
+
+public data GrowOutcome<T> {
+    case Grown(vec: Vec<T>, retired_storage: Vacant);
+    case Rejected(vec: Vec<T>, replacement: Vacant, reason: |layout|::AccessInitializationFailure);
+}
+
+// Use the stride of an array at the vector's selected native placement.
+public machine cell_bytes<T>() -> u64
+reaches none
+{ size_of::<[T; 1]>() }
+
+// How many whole cells fit in an allocation of this size. A zero-byte cell is
+// limited by the logical count, independently of the available payload bytes.
+public machine capacity_for<T>(bytes: u64) -> u64
+reaches none
+{
+    let stride: u64 = cell_bytes::<T>();
+    transition stride == 0 {
+        true -> 18446744073709551615,
+        false -> count_cells(bytes, stride)
+    }
+    machine count_cells(bytes: u64, stride: u64) -> u64
+    requires stride != 0
+    { bytes / stride }
+}
+
+// Capacity includes the occupied cells as well as the vacant suffix.
+public machine capacity<T>(vec: @Vec<T>) -> u64
+reaches none
+{
+    capacity_for::<T>(vec.live.storage.length + vec.spare.length)
+}
+
+public machine length<T>(vec: @Vec<T>) -> u64
+reaches none
+ensures result == vec.live.count
+{ vec.live.count }
+
+public machine open<T>(storage: Vacant) -> Vec<T>
+reaches none
+ensures
+    result.live.count == 0,
+    result.live.storage.base == storage.base,
+    result.live.storage.length == 0,
+    result.spare.base == storage.base,
+    result.spare.length == storage.length
+{
+    let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(storage, 0);
+    let { taken, rest } = move parts;
+    let live: |run|::Run<T in VectorPlacement, T> in |run|::Run::Live<T in VectorPlacement, T> =
+        |run|::empty::<T in VectorPlacement, T>(taken);
+    Vec { live: live, spare: rest }
+}
+
+// Append one element into the front cell of spare backing. If spare backing is
+// smaller than one cell or initialization is rejected, restore the spare tail
+// and return both the unchanged vector and the original input value.
+public machine push<T, Role>(vec: Vec<T>, value: T) -> PushOutcome<T>
+reaches none
+requires vec.live.count < 18446744073709551615
+ensures (match result {
+    PushOutcome::Pushed { vec as pushed } ->
+        embed(pushed.live.count) == embed(vec.live.count) + 1 &&
+        embed(pushed.live.storage.length) + embed(pushed.spare.length) ==
+            embed(vec.live.storage.length) + embed(vec.spare.length) &&
+        (vec.live.storage.length == 0 || pushed.live.storage.base == vec.live.storage.base) &&
+        (vec.live.storage.length != 0 || pushed.live.storage.base == vec.spare.base),
+    PushOutcome::Rejected { vec as kept, value as _, reason as _ } ->
+        kept.live.count == vec.live.count &&
+        kept.live.storage.base == vec.live.storage.base &&
+        kept.live.storage.length == vec.live.storage.length &&
+        kept.spare.base == vec.spare.base &&
+        kept.spare.length == vec.spare.length,
+})
+{
+    let stride: u64 = size_of::<[T; 1]>();
+    let available: u64 = vec.spare.length;
+    match available < stride {
+        true -> PushOutcome::<T>::Rejected {
+            vec: vec,
+            value: value,
+            reason: |layout|::AccessInitializationFailure::RangeTooSmall {
+                required: stride,
+                available: available
+            }
+        },
+        false -> {
+            let { live, spare } = move vec;
+            let split: |extent|::VacantExtentParts = |extent|::split_vacant_extent(spare, stride);
+            let { taken, rest } = move split;
+            let init: |layout|::AccessOutcome<
+                |run|::Run<T in VectorPlacement, T> in |run|::Run::Live<T in VectorPlacement, T> & |run|::Run::Singleton<T in VectorPlacement, T>,
+                |layout|::AccessReturn<Vacant, T>,
+                |layout|::AccessInitializationFailure
+            > = |run|::initialize_cell::<T in VectorPlacement, T, Role>(taken, value);
+            match init {
+                |layout|::AccessOutcome::Ready { view } ->
+                    PushOutcome::<T>::Pushed {
+                        vec: Vec {
+                            live: |run|::merge::<T in VectorPlacement, T>(
+                                live,
+                                view as = |run|::Run::Live<T in VectorPlacement, T> - |run|::Run::Singleton<T in VectorPlacement, T>
+                            ),
+                            spare: rest
+                        }
+                    },
+                |layout|::AccessOutcome::Rejected { returned, reason } ->
+                    match returned {
+                        |layout|::AccessReturn { source, custody } ->
+                            PushOutcome::<T>::Rejected {
+                                vec: Vec {
+                                    live: live,
+                                    spare: |extent|::merge_vacant_extents(source, rest)
+                                },
+                                value: custody,
+                                reason: reason
+                            },
+                    },
+            }
+        },
+    }
+}
+
+// Split off the final singleton cell in O(1), extract its actual owned value,
+// and merge the vacated cell back onto the front of the spare tail.
+public machine pop<T, Role>(vec: Vec<T>) -> Popped<T>
+reaches none
+crashes? Trap
+requires vec.live.count > 0
+ensures
+    result.vec.live.count == vec.live.count - 1,
+    embed(result.vec.live.storage.length) + embed(result.vec.spare.length) ==
+        embed(vec.live.storage.length) + embed(vec.spare.length),
+    result.vec.live.storage.base == vec.live.storage.base
+{
+    let stride: u64 = size_of::<[T; 1]>();
+    let { live, spare } = move vec;
+    let cut: u64 = live.count - 1;
+    let parts: |run|::RunParts<T in VectorPlacement, T> =
+        |run|::split::<T in VectorPlacement, T>(live, cut);
+    let { left, right } = move parts;
+    match right.storage.length == stride {
+        true -> match stride == 0 {
+            true -> match |run|::extract_cell::<T in VectorPlacement, T, Role>(right) {
+                |layout|::AccessExtraction::Moved { storage, value } ->
+                    Popped {
+                        vec: Vec {
+                            live: left,
+                            spare: |extent|::merge_vacant_extents(storage, spare)
+                        },
+                        value: value
+                    },
+            },
+            false -> match |run|::extract_cell::<T in VectorPlacement, T, Role>(right) {
+                |layout|::AccessExtraction::Moved { storage, value } ->
+                    Popped {
+                        vec: Vec {
+                            live: left,
+                            spare: |extent|::merge_vacant_extents(storage, spare)
+                        },
+                        value: value
+                    },
+            },
+        },
+        false -> { crash Trap; },
+    }
+}
+
+// Relocate the live run into caller-supplied replacement backing. On success,
+// return the grown vector and the full vacated old backing (live + spare). On
+// insufficient length or relocation rejection, preserve the original vector
+// and return the full untouched replacement backing.
+public machine grow<T, SourceRole, DestinationRole>(vec: Vec<T>, replacement: Vacant) -> GrowOutcome<T>
+reaches none
+ensures (match result {
+    GrowOutcome::Grown { vec as grown, retired_storage } ->
+        grown.live.count == vec.live.count &&
+        grown.live.storage.base == replacement.base &&
+        grown.live.storage.length == vec.live.storage.length &&
+        embed(grown.live.storage.length) + embed(grown.spare.length) == embed(replacement.length) &&
+        embed(retired_storage.length) == embed(vec.live.storage.length) + embed(vec.spare.length) &&
+        (vec.live.storage.length == 0 || retired_storage.base == vec.live.storage.base) &&
+        (vec.live.storage.length != 0 || retired_storage.base == vec.spare.base),
+    GrowOutcome::Rejected { vec as kept, replacement as returned_replacement, reason as _ } ->
+        kept.live.count == vec.live.count &&
+        kept.live.storage.base == vec.live.storage.base &&
+        kept.live.storage.length == vec.live.storage.length &&
+        kept.spare.base == vec.spare.base &&
+        kept.spare.length == vec.spare.length &&
+        returned_replacement.base == replacement.base &&
+        returned_replacement.length == replacement.length,
+})
+{
+    let occupied: u64 = vec.live.storage.length;
+    let available: u64 = replacement.length;
+    match available < occupied {
+        true -> GrowOutcome::<T>::Rejected {
+            vec: vec,
+            replacement: replacement,
+            reason: |layout|::AccessInitializationFailure::RangeTooSmall {
+                required: occupied,
+                available: available
+            }
+        },
+        false -> {
+            let { live, spare } = move vec;
+            let dst_parts: |extent|::VacantExtentParts =
+                |extent|::split_vacant_extent(replacement, occupied);
+            let { taken, rest } = move dst_parts;
+            match |run|::relocate::<T in VectorPlacement, T, SourceRole, DestinationRole>(
+                live, taken
+            ) {
+                |layout|::AccessOutcome::Ready { view } ->
+                    match view {
+                        |run|::RunRelocation { run, vacated } ->
+                            GrowOutcome::<T>::Grown {
+                                vec: Vec { live: run, spare: rest },
+                                retired_storage: |extent|::merge_vacant_extents(vacated, spare)
+                            },
+                    },
+                |layout|::AccessOutcome::Rejected { returned, reason } ->
+                    match returned {
+                        |layout|::AccessReturn { source, custody } ->
+                            GrowOutcome::<T>::Rejected {
+                                vec: Vec { live: source, spare: spare },
+                                replacement: |extent|::merge_vacant_extents(custody, rest),
+                                reason: reason
+                            },
+                    },
+            }
+        },
+    }
+}
+
+// Unpacks an empty `Vec<T>` and returns its entire backing extent as `Vacant`.
+public machine close_empty<T>(vec: Vec<T>) -> Vacant
+reaches none
+requires vec.live.count == 0
+ensures
+    vec.spare.length == 0 || result.base == vec.spare.base,
+    result.length == vec.spare.length
+{
+    let { live, spare } = move vec;
+    let empty_backing: Vacant = |run|::release_empty::<T in VectorPlacement, T>(live);
+    match spare.length == 0 {
+        true -> |extent|::merge_vacant_extents(empty_backing, spare),
+        false -> |extent|::merge_vacant_extents(spare, empty_backing),
+    }
+}

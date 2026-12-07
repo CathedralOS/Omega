@@ -4,7 +4,7 @@ use rewards/reward_tables.omg;
 use rewards/rewards.omg;
 use rng/random.omg;
 use rng/random_state.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 data RoomEvents {
     enemies: |enemy_tables|::EnemyTables;

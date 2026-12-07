@@ -1,6 +1,6 @@
 use families/windows/filesystem/raw/native.omg as win_io;
 use families/windows/filesystem/raw/private_handles.omg as private_handle;
-use {omega}/language/core/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 // Handle-relative, no-follow opens and object-bound removal. The synchronous
 // nonalert NtOpenFile request completes before these nested input loans and

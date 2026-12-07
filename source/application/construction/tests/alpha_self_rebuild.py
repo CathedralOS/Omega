@@ -117,8 +117,8 @@ def verify_alpha_providers_native_and_psi(
     good_build = b"""
 use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 
 machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, alpha_bootstrap::ProgramEntry, |app|::entry_start);
@@ -132,8 +132,8 @@ machine build(builder: @mutable BuildPlan) {
 }
 """
     io_src = b"""
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 
 machine entry_start()

@@ -1,5 +1,5 @@
-use {omega}/language/core/float_operations.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public machine convert(value: f64) -> i32 in |numeric_policy|::Saturating {
     let result: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(value);
     result

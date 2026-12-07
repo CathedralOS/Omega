@@ -1,7 +1,7 @@
 // A selected implementation returns one of its Utf8 inputs, and the returned view keeps the Utf8 membership its consumer requires.
 // Place: local; each row returns a local alias of its input.
 // Reject twin: the requirement no longer promises Utf8 on its returned view.
-use {omega}/language/core/byte_observation/byte_observation.omg;
+use {omega}/language/core/collections/byte_observation.omg;
 public domain [u8]::Utf8 requires |byte_observation|::valid_utf8(@self[..]);
 data PayloadWindow = machine<'input>(first: @'input [u8] in Utf8, second: @'input [u8] in Utf8) -> @'input [u8] reaches none;
 trait Payload {

@@ -1,6 +1,6 @@
 // Three-event monotone DNF. An event ID is a bit, never a separate occurrence.
 // The full assignment table, rather than products of marginals, owns correlation.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public machine contains_events(assignment: i32, term: i32) -> bool terminates? {
     assignment % 2 >= term % 2 &&
     (assignment / 2) % 2 >= (term / 2) % 2 &&

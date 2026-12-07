@@ -1,8 +1,8 @@
 use alignment/local/local.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Scores and coordinates are nonnegative and at most 48. Emit decimal rather
 // than exposing an exit-code-only witness. Output preserves the traceback bytes.

@@ -16,7 +16,7 @@ fn proofs() -> String {
     let end = CONFORMING
         .find("data Main")
         .expect("the fixture's entry state");
-    CONFORMING[..end].replace("use {omega}/language/core/process_exit.omg;\n", "")
+    CONFORMING[..end].replace("use {omega}/language/core/process/process_exit.omg;\n", "")
 }
 
 fn typed() -> prepared_source::PreparedTypedTrees {

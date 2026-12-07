@@ -2,7 +2,7 @@
 // fold runs of backslashes only immediately before a double quote. Compact
 // each word in its original allocation so a quoted empty word retains a slot.
 use arguments.omg;
-use {omega}/language/core/numeric_conversion.omg as numeric;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 data Word [copy] {
     next: u64;

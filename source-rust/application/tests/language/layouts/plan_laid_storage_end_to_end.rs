@@ -38,8 +38,8 @@ machine build(builder: @mutable BuildPlan) {{
 }}
 "#
     );
-    let c_layout_positive = r#"use {omega}/language/core/c_layout.omg;
-use {omega}/language/core/layout.omg;
+    let c_layout_positive = r#"use {omega}/language/core/memory/c_layout.omg;
+use {omega}/language/core/memory/layout.omg;
 data Record [copy] { first: u8; second: u64; last: u16; }
 OtherPolicy satisfies |layout|::FixedLayout<Record> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
@@ -130,7 +130,7 @@ machine build(builder: @mutable BuildPlan) {{
 }}
 "#
     );
-    let const_domain_positive = r#"use {omega}/language/core/layout.omg;
+    let const_domain_positive = r#"use {omega}/language/core/memory/layout.omg;
 public domain u64::Delivered requires self >= 42u64 && self <= 42u64;
 public data Pair [copy] { lo: u64 in Delivered; hi: u64; }
 PairLayout satisfies |layout|::FixedLayout<Pair> {

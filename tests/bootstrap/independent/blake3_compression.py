@@ -5,7 +5,7 @@ from independent.construct import encode
 
 
 def compression(message, digest):
-    source = (ROOT / "source/library/core/blake3/blake3.omg").read_text()
+    source = (ROOT / "source/library/core/crypto/blake3.omg").read_text()
     iv = source[source.index("const IV:"):source.index("];", source.index("const IV:")) + 2]
     rounds = source[source.index("machine rotr32("):source.index("machine compress_parent(")]
     block = ", ".join(str(byte) for byte in message.ljust(64, b"\0"))

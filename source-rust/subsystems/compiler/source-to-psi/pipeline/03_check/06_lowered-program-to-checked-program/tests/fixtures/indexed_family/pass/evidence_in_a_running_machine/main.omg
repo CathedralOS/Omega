@@ -5,7 +5,7 @@
 // of a longer list. `bounded` may subtract the total from eighty because
 // `vector_bound` proves the total is at most ten times the length and the
 // length is at most eight.
-use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/process/process_exit.omg;
 
 data Vector<Length: u64, Total: u64>
     requires ((self in Vector::Nil) && (Length == 0 && Total == 0)) || ((self in Vector::Cons) && (self.head <= 10 && embed(self.previous) + 1 == embed(Length)

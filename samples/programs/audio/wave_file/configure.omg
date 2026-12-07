@@ -1,7 +1,7 @@
 use {omega}/build/dependency.omg;
 use main.omg as app;
 use {wav_output}/wav_output/wav_output.omg as output;
-use {omega}/language/core/filesystem_authority.omg as authority;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "wave_file" };

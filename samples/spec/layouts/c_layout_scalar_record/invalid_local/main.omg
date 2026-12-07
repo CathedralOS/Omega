@@ -1,7 +1,7 @@
 // Library C layout preserves scalar values with C ABI field offsets, trailing padding and transparent alias identity.
 // Invalid: the receiving place selects a distinct policy with identical geometry.
-use {omega}/language/core/c_layout.omg;
-use {omega}/language/core/layout.omg;
+use {omega}/language/core/memory/c_layout.omg;
+use {omega}/language/core/memory/layout.omg;
 data Record [copy] { first: u8; second: u64; last: u16; }
 OtherPolicy satisfies |layout|::FixedLayout<Record> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {

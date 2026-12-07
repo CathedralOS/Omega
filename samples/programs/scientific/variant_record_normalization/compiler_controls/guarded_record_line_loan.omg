@@ -1,6 +1,6 @@
 // Complete target-neutral reproducer of record + byte-buffer case successors.
 // Expected main result: 42; selected edge retains both storage homes.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 public data Sequence { bases: [u64 in |numeric_policy|::Wrapping; 12]; length: u64 in |numeric_policy|::Wrapping; }
 public data Variant { first: Sequence; second: Sequence; position: u64 in |numeric_policy|::Wrapping; }
 public data Ledger { variants: [Variant; 32]; count: u64 in |numeric_policy|::Wrapping; }

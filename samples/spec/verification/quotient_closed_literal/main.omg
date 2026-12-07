@@ -1,8 +1,8 @@
 // Expected exit: 0
 // Checked quotient operations over custody-free copy representatives.
 
-use {omega}/language/core/foundation.omg as proof;
-use {omega}/language/core/relation.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/proof/relation.omg;
 
 data Representative [copy] { value: i32; }
 

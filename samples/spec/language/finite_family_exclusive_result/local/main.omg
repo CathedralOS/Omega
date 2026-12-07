@@ -1,7 +1,7 @@
 // A finite-family result retains its exclusive input counter through storage and forwarding, and consuming that result increments the counter once.
 // Expected exit: 0
 // Place: local.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
 data Token<'counter> [linear] dropped by drop_token { drops: @'counter mutable [u64; 1]; }
 machine drop_token<'counter>(token: Token<'counter>) {
     let Token { drops } = move token;
