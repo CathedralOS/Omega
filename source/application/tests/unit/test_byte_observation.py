@@ -1,10 +1,12 @@
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from byte_observation import SCALAR_ARGUMENT_LIMIT, byte_call_outcome, check_flipped_witness, run_native
 
 

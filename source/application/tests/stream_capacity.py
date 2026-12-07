@@ -10,7 +10,7 @@ from pathlib import Path
 
 
 SOURCE = Path(__file__).resolve().parents[2]
-FIXTURE = Path(__file__).with_name("stream_capacity")
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "stream_capacity"
 
 
 def build_project(root, compiler):

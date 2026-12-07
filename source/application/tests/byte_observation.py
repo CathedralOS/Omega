@@ -11,7 +11,7 @@ from spec_parity import (
 )
 
 
-FIXTURE = Path(__file__).resolve().parent / "byte_observation"
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "byte_observation"
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
