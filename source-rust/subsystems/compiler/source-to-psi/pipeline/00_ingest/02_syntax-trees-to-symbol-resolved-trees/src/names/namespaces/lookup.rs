@@ -497,7 +497,8 @@ pub(crate) fn membership_domain_lookup(
         SymbolLookup::NotFound => Vec::new(),
     };
     if !name.starts_with('|') {
-        for symbol in symbols.root_domain_children() {
+        let leaf = name.rsplit_once("::").map_or(name, |(_, leaf)| leaf);
+        for &symbol in symbols.root_domain_children_with_leaf(leaf) {
             if candidates.contains(&symbol)
                 || !symbols.source_reference_can_see_symbol(reference, symbol)
                 || !domain_name_reaches(symbols, symbol, symbols.name(symbol), name, reference)

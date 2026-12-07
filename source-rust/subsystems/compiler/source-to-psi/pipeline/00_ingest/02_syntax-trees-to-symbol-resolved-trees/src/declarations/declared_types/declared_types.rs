@@ -174,6 +174,7 @@ impl Expansion<'_, '_> {
                     let constraints = syntax.type_references.constraints(constraints).to_vec();
                     for constraint in constraints {
                         if let syntax_trees::types::TypeConstraintNode::Domain(domain) = constraint
+                            && !domain.arguments.is_empty()
                         {
                             let arguments = syntax
                                 .type_references
@@ -213,21 +214,23 @@ impl Expansion<'_, '_> {
         arguments: &[TypeReferenceHandle],
         bound: &[String],
     ) -> Result<(), Diagnostic> {
-        let type_indices =
-            if let Some(family) = self.selection.domain_family_on_type(syntax, name, carrier) {
-                super::generic_data::domain_index_telescope(syntax, family)
-                    .0
-                    .into_iter()
-                    .map(|parameter| matches!(parameter.kind, TypeParameterKind::Type))
-                    .collect::<Vec<_>>()
-            } else {
-                self.selection
-                    .generic_parameter_roles_in(syntax, &self.headers, name, &[SymbolKind::Domain])
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|role| role == GenericParameterRole::Type)
-                    .collect()
-            };
+        let type_indices = if let Some(family) =
+            self.selection
+                .domain_family_on_type(syntax, &self.headers, name, carrier)
+        {
+            super::generic_data::domain_index_telescope(syntax, family)
+                .0
+                .into_iter()
+                .map(|parameter| matches!(parameter.kind, TypeParameterKind::Type))
+                .collect::<Vec<_>>()
+        } else {
+            self.selection
+                .generic_parameter_roles_in(syntax, &self.headers, name, &[SymbolKind::Domain])
+                .unwrap_or_default()
+                .into_iter()
+                .map(|role| role == GenericParameterRole::Type)
+                .collect()
+        };
         for (argument, is_type) in arguments.iter().zip(type_indices) {
             if is_type {
                 self.reference(syntax, *argument, bound)?;

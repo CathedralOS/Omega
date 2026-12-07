@@ -58,11 +58,21 @@ use crate::source_resolved::name::DiagnosticName;
 use crate::source_resolved::signature::StateParameter;
 use crate::source_resolved::types::TypeConstraint;
 use crate::source_resolved::types::TypeReference;
-use arena::HandleSpan;
+use std::fmt::Write as _;
+use std::ops::ControlFlow;
+
+use arena::{HandleKeyMap, HandleSpan};
 use diagnostics::Diagnostic;
 use source_text::SourceSpan;
 use symbols::{SymbolHandle, SymbolKind};
 use syntax_trees::operator_spelling::OperatorSpelling;
+
+#[derive(Default)]
+struct OwnerSpellingBucket {
+    all: Vec<usize>,
+    unshaped: Vec<usize>,
+    shaped: HandleKeyMap<String, Vec<usize>>,
+}
 
 /*
     Reject every direct machine whose operand tuple omits its semantic home,
@@ -98,20 +108,19 @@ pub(crate) fn reject_duplicate_direct_token_bindings(
     // A retained forest also contains declarations excluded from this
     // activation. Only the selected frontier supplies token bindings; an
     // inactive Build declaration cannot reacquire a home in Product scope.
-    let machine_bindings = program
-        .machines
-        .iter()
-        .filter(|machine| program.symbols.symbol_source_is_selected(machine.symbol))
-        .filter_map(|machine| {
-            machine
-                .spelling
-                .map(|spelling| machine_token_binding(program, machine, spelling))
-        })
-        .collect::<Vec<_>>();
     let mut bindings: Vec<TokenBinding<'_>> = Vec::new();
+    let mut buckets: HandleKeyMap<(OperatorSpelling, BindingOwner), OwnerSpellingBucket> =
+        HandleKeyMap::default();
     let mut diagnostics = Vec::new();
     let mut pending = Vec::new();
-    for binding in machine_bindings {
+    for machine in &program.machines {
+        let Some(spelling) = machine.spelling else {
+            continue;
+        };
+        if !program.symbols.symbol_source_is_selected(machine.symbol) {
+            continue;
+        }
+        let binding = machine_token_binding(program, machine, spelling);
         if let Some(diagnostic) = binding.missing_semantic_home(program) {
             diagnostics.push(diagnostic);
             continue;
@@ -124,23 +133,41 @@ pub(crate) fn reject_duplicate_direct_token_bindings(
             diagnostics.push(diagnostic);
             continue;
         }
-        pending.extend(
-            bindings
+        let operand_shape = ShapeNormalizer::new(program, machine.type_parameters)
+            .operand_shape(binding.parameters);
+        let bucket = buckets
+            .entry((binding.spelling, binding.owner))
+            .or_default();
+        let pending_candidates = if operand_shape.is_none() {
+            bucket.all.as_slice()
+        } else {
+            bucket.unshaped.as_slice()
+        };
+        for &earlier_index in pending_candidates {
+            let earlier = &bindings[earlier_index];
+            if earlier.same_owner(program, &binding) {
+                pending.push(crate::source_resolved::PendingTokenShapeComparison {
+                    earlier: earlier.symbol,
+                    later: binding.symbol,
+                });
+            }
+        }
+        if let Some(shape) = operand_shape.as_deref()
+            && let Some(earlier_indices) = bucket.shaped.get(shape)
+            && let Some(earlier) = earlier_indices
                 .iter()
-                .filter(|earlier| earlier.needs_typed_comparison(program, &binding))
-                .map(
-                    |earlier| crate::source_resolved::PendingTokenShapeComparison {
-                        earlier: earlier.symbol,
-                        later: binding.symbol,
-                    },
-                ),
-        );
-        if let Some(earlier) = bindings
-            .iter()
-            .find(|earlier| earlier.repeats(program, &binding))
+                .map(|&index| &bindings[index])
+                .find(|earlier| earlier.same_owner(program, &binding))
         {
-            diagnostics.push(duplicate_diagnostic(&binding, earlier));
+            diagnostics.push(duplicate_diagnostic(program, &binding, earlier));
             continue;
+        }
+        let index = bindings.len();
+        bucket.all.push(index);
+        if let Some(shape) = operand_shape {
+            bucket.shaped.entry(shape).or_default().push(index);
+        } else {
+            bucket.unshaped.push(index);
         }
         bindings.push(binding);
     }
@@ -159,85 +186,65 @@ fn machine_token_binding<'program>(
     spelling: OperatorSpelling,
 ) -> TokenBinding<'program> {
     TokenBinding {
-        machine: Some(machine),
+        machine,
         symbol: machine.symbol,
-        operand_types: entry_operand_types(program, machine),
-        name: machine.name.as_str().to_owned(),
+        parameters: entry_parameters(program, machine),
+        name: machine.name.as_str(),
         name_span: machine.name.source_span(),
         owner_spelling: machine
             .attached_data
             .as_ref()
-            .map_or_else(String::new, |attached| attached.as_str().to_owned()),
+            .map_or("", |attached| attached.as_str()),
         spelling,
         owner: binding_owner(program, machine),
-        operand_shape: ShapeNormalizer::new(program, machine.type_parameters)
-            .operand_shape(entry_parameters(program, machine)),
-        operand_display: ShapeNormalizer::for_display(program, machine.type_parameters)
-            .operand_display(entry_parameters(program, machine)),
     }
 }
 
-fn duplicate_diagnostic(binding: &TokenBinding, earlier: &TokenBinding) -> Diagnostic {
+fn duplicate_diagnostic(
+    program: &SymbolResolvedTrees,
+    binding: &TokenBinding<'_>,
+    earlier: &TokenBinding<'_>,
+) -> Diagnostic {
     Diagnostic::error(format!(
         "`{}` rebinds operator `{}` already bound by `{}` for shape ({}); use another operand shape or owner",
         binding.name,
         binding.spelling.symbol(),
         earlier.name,
-        binding.operand_display
+        binding.operand_display(program)
     ))
     .with_refusal_kind(diagnostics::ResolutionRefusalKind::DuplicateOperatorBinding)
     .with_source_span(binding.name_span)
 }
 
 struct TokenBinding<'program> {
+    machine: &'program Machine,
     /*
-        The declaring `machine` when this binding came from that introducer;
-        `operator`-form bindings carry `None` and skip the semantic-home rule
-        per the module contract above.
-    */
-    machine: Option<&'program Machine>,
-    /*
-        The declaring machine or operator symbol, whose source custody decides
-        whether it may publish a primitive operator meaning.
+        The declaring machine symbol, whose source custody decides whether it
+        may publish a primitive operator meaning.
     */
     symbol: SymbolHandle,
-    /* The declaration's operand types in telescope order. */
-    operand_types: Vec<&'program TypeReference>,
+    /* The entry state's parameters in telescope order. */
+    parameters: &'program [StateParameter],
     /*
         The declaration's display path (`Vec2::add`, or the leaf for a
         domain-homed operator).
     */
-    name: String,
+    name: &'program str,
     name_span: SourceSpan,
     /*
         The authored owner path (`Vec2`, `Quantity::Additive`, empty for a
         free binding). Breaks the tie between two owners whose paths resolved
         to no declaration symbol.
     */
-    owner_spelling: String,
+    owner_spelling: &'program str,
     spelling: OperatorSpelling,
     owner: BindingOwner,
-    /*
-        Duplicate-detection key: resolved symbol identities and binder
-        positions, never shown to the author.
-    */
-    operand_shape: Option<String>,
-    /* The same operand shape in authored spellings, for diagnostics. */
-    operand_display: String,
 }
 
 impl TokenBinding<'_> {
-    fn repeats(&self, program: &SymbolResolvedTrees, other: &Self) -> bool {
-        self.spelling == other.spelling
-            && self.same_owner(program, other)
-            && self.operand_shape.is_some()
-            && self.operand_shape == other.operand_shape
-    }
-
-    fn needs_typed_comparison(&self, program: &SymbolResolvedTrees, other: &Self) -> bool {
-        self.spelling == other.spelling
-            && self.same_owner(program, other)
-            && (self.operand_shape.is_none() || other.operand_shape.is_none())
+    fn operand_display(&self, program: &SymbolResolvedTrees) -> String {
+        ShapeNormalizer::for_display(program, self.machine.type_parameters)
+            .operand_display(self.parameters)
     }
 
     fn same_owner(&self, program: &SymbolResolvedTrees, other: &Self) -> bool {
@@ -289,9 +296,9 @@ impl TokenBinding<'_> {
             return None;
         }
         if self
-            .operand_types
+            .parameters
             .iter()
-            .any(|type_reference| names_declaration(program, type_reference))
+            .any(|parameter| names_declaration(program, &parameter.type_reference))
         {
             return None;
         }
@@ -300,7 +307,7 @@ impl TokenBinding<'_> {
                 "`{}` binds operator `{}` on primitive operands ({}); only the core library can define primitive operators -- include a declared type or domain in its operands",
                 self.name,
                 self.spelling.symbol(),
-                self.operand_display,
+                self.operand_display(program),
             ))
             .with_refusal_kind(diagnostics::ResolutionRefusalKind::PrimitiveOperatorFamilyReserved)
             .with_source_span(self.name_span),
@@ -309,21 +316,18 @@ impl TokenBinding<'_> {
 
     /*
         The rejection for a binding whose operand tuple carries no semantic
-        home, or `None` when some operand names it. Only `machine <token>`
-        declarations answer this rule; `machine` is `None` on an
-        `operator`-form binding, which is never checked for a home.
+        home, or `None` when some operand names it.
     */
     fn missing_semantic_home(&self, program: &SymbolResolvedTrees) -> Option<Diagnostic> {
-        let machine = self.machine?;
-        if machine.supply_mode == source_declarations::MachineSupplyMode::TopLevelRequirement {
+        if self.machine.supply_mode == source_declarations::MachineSupplyMode::TopLevelRequirement {
             return None;
         }
-        let operand_types = &self.operand_types;
         let message = match self.owner {
             BindingOwner::AttachedData(home) => {
-                if operand_types
+                if self
+                    .parameters
                     .iter()
-                    .any(|type_reference| names_symbol(program, type_reference, home))
+                    .any(|parameter| names_symbol(program, &parameter.type_reference, home))
                 {
                     return None;
                 }
@@ -334,14 +338,13 @@ impl TokenBinding<'_> {
                     self.name,
                     self.spelling.symbol(),
                     self.owner_spelling,
-                    self.operand_display
+                    self.operand_display(program)
                 )
             }
             BindingOwner::Domain { domain, .. } => {
-                if operand_types
-                    .iter()
-                    .any(|type_reference| qualified_by_domain(program, type_reference, domain))
-                {
+                if self.parameters.iter().any(|parameter| {
+                    qualified_by_domain(program, &parameter.type_reference, domain)
+                }) {
                     return None;
                 }
                 format!(
@@ -351,7 +354,7 @@ impl TokenBinding<'_> {
                     self.name,
                     self.spelling.symbol(),
                     self.owner_spelling,
-                    self.operand_display
+                    self.operand_display(program)
                 )
             }
             BindingOwner::Module(_) => return None,
@@ -378,11 +381,12 @@ impl TokenBinding<'_> {
         owner-local rules.
     */
     fn foreign_semantic_home(&self, program: &SymbolResolvedTrees) -> Option<Diagnostic> {
-        let machine = self.machine?;
-        if machine.supply_mode == source_declarations::MachineSupplyMode::TopLevelRequirement {
+        if self.machine.supply_mode == source_declarations::MachineSupplyMode::TopLevelRequirement {
             return None;
         }
-        let binding_package = program.symbols.symbol_package_identity(machine.symbol)?;
+        let binding_package = program
+            .symbols
+            .symbol_package_identity(self.machine.symbol)?;
         let foreign = |home: SymbolHandle| {
             program
                 .symbols
@@ -397,10 +401,15 @@ impl TokenBinding<'_> {
                 (domain.is_valid() && foreign(domain)).then_some((domain, "home domain"))
             }
             BindingOwner::Module(_) => self
-                .operand_types
+                .parameters
                 .iter()
-                .flat_map(|type_reference| declared_operand_symbols(program, type_reference))
-                .find(|symbol| foreign(*symbol))
+                .find_map(|parameter| {
+                    find_foreign_declared_operand_symbol(
+                        program,
+                        &parameter.type_reference,
+                        &foreign,
+                    )
+                })
                 .map(|symbol| (symbol, "operand declaration")),
         }?;
         Some(
@@ -414,17 +423,6 @@ impl TokenBinding<'_> {
             .with_source_span(self.name_span),
         )
     }
-}
-
-/* The entry state's parameter types in telescope order. */
-fn entry_operand_types<'program>(
-    program: &'program SymbolResolvedTrees,
-    machine: &Machine,
-) -> Vec<&'program TypeReference> {
-    entry_parameters(program, machine)
-        .iter()
-        .map(|parameter| &parameter.type_reference)
-        .collect()
 }
 
 /* The entry state's parameters, empty when the machine has no entry state. */
@@ -441,8 +439,8 @@ fn entry_parameters<'program>(
 /*
     One name position of an operand's resolved type reference.
 
-    [`name_positions`] owns the inventory; a rule states which positions it
-    reads and how deep its reading reaches.
+    [`visit_name_positions`] owns the inventory; a rule states which positions
+    it reads and how deep its reading reaches.
 */
 enum TypePosition<'a> {
     /* A `Named` type or a generic application's base (`Vec2` in `Vec2<T>`). */
@@ -471,52 +469,39 @@ enum ReadingScope {
 }
 
 /*
-    Every name position of one operand's resolved type reference, in operand
-    order.
+    Visit every name position of one operand's resolved type reference, in
+    operand order, stopping early when `visit` returns `ControlFlow::Break`.
 
     Every operand-telescope rule in this module reads the same closed
     inventory: a `Named` slot, a generic application's base and arguments,
-    a domain constraint's spelling, and the
-    reference, constrained-base, array and slice chains. This is the one owner
-    of that inventory; a new position is one edit here rather than five
-    recursions kept in step by comment. Two facts are structural, not scope: a
-    constraint reports its spelling without resolving it, and a constraint's
-    own arguments parameterize the indexed family rather than joining the
-    operand tuple, so they are never positions.
+    a domain constraint's spelling, and the reference, constrained-base, array
+    and slice chains. This is the one owner of that inventory; a new position
+    is one edit here rather than five recursions kept in step by comment. Two
+    facts are structural, not scope: a constraint reports its spelling without
+    resolving it, and a constraint's own arguments parameterize the indexed
+    family rather than joining the operand tuple, so they are never positions.
 */
-fn name_positions<'program>(
+fn visit_name_positions<'program, T>(
     program: &'program SymbolResolvedTrees,
     reference: &'program TypeReference,
     scope: ReadingScope,
-) -> Vec<TypePosition<'program>> {
-    let mut positions = Vec::new();
-    extend_name_positions(program, reference, scope, &mut positions);
-    positions
-}
-
-/* Append every position `scope` reaches, in operand order. */
-fn extend_name_positions<'program>(
-    program: &'program SymbolResolvedTrees,
-    reference: &'program TypeReference,
-    scope: ReadingScope,
-    positions: &mut Vec<TypePosition<'program>>,
-) {
+    visit: &mut impl FnMut(TypePosition<'program>) -> ControlFlow<T>,
+) -> ControlFlow<T> {
     match reference {
         TypeReference::AliasUse { expansion, .. } => {
-            extend_name_positions(program, expansion, scope, positions);
+            visit_name_positions(program, expansion, scope, visit)
         }
-        TypeReference::Named { symbol, .. } => {
-            positions.push(TypePosition::Declaration { symbol: *symbol });
-        }
+        TypeReference::Named { symbol, .. } => visit(TypePosition::Declaration { symbol: *symbol }),
         TypeReference::Generic(generic) => {
-            positions.push(TypePosition::Declaration {
+            visit(TypePosition::Declaration {
                 symbol: generic.base_symbol,
-            });
+            })?;
             if scope == ReadingScope::EveryArgument {
                 for argument in program.child_type_references(generic.arguments) {
-                    extend_name_positions(program, argument, scope, positions);
+                    visit_name_positions(program, argument, scope, visit)?;
                 }
             }
+            ControlFlow::Continue(())
         }
         TypeReference::Callable { contract, .. } => {
             if scope == ReadingScope::EveryArgument {
@@ -527,18 +512,19 @@ fn extend_name_positions<'program>(
                     .get(*contract)
                     .signature;
                 for parameter in program.state_parameters(signature.parameters) {
-                    extend_name_positions(program, &parameter.type_reference, scope, positions);
+                    visit_name_positions(program, &parameter.type_reference, scope, visit)?;
                 }
                 if let Some(result) = &signature.return_type {
-                    extend_name_positions(program, result, scope, positions);
+                    visit_name_positions(program, result, scope, visit)?;
                 }
             }
+            ControlFlow::Continue(())
         }
-        TypeReference::Reference(inner) => extend_name_positions(
+        TypeReference::Reference(inner) => visit_name_positions(
             program,
             program.child_type_reference(inner.referee),
             scope,
-            positions,
+            visit,
         ),
         TypeReference::Constrained(constrained) => {
             for constraint in program
@@ -548,31 +534,29 @@ fn extend_name_positions<'program>(
                 .span_or_empty(constrained.constraints)
             {
                 if let TypeConstraint::Domain(domain) = constraint {
-                    positions.push(TypePosition::Domain { name: &domain.name });
+                    visit(TypePosition::Domain { name: &domain.name })?;
                 }
             }
-            extend_name_positions(
+            visit_name_positions(
                 program,
                 program.child_type_reference(constrained.base_type),
                 scope,
-                positions,
-            );
+                visit,
+            )
         }
-        TypeReference::FixedArray(fixed_array) => {
-            extend_name_positions(
-                program,
-                program.child_type_reference(fixed_array.element_type),
-                scope,
-                positions,
-            );
-        }
-        TypeReference::Slice(slice) => extend_name_positions(
+        TypeReference::FixedArray(fixed_array) => visit_name_positions(
+            program,
+            program.child_type_reference(fixed_array.element_type),
+            scope,
+            visit,
+        ),
+        TypeReference::Slice(slice) => visit_name_positions(
             program,
             program.child_type_reference(slice.element_type),
             scope,
-            positions,
+            visit,
         ),
-        TypeReference::ConstExpression(_) | TypeReference::Unit => {}
+        TypeReference::ConstExpression(_) | TypeReference::Unit => ControlFlow::Continue(()),
     }
 }
 
@@ -599,12 +583,16 @@ fn names_symbol(
     type_reference: &TypeReference,
     home: SymbolHandle,
 ) -> bool {
-    name_positions(program, type_reference, ReadingScope::EveryArgument)
-        .into_iter()
-        .any(|position| match position {
-            TypePosition::Declaration { symbol } => symbol == home,
-            TypePosition::Domain { .. } => false,
-        })
+    visit_name_positions(
+        program,
+        type_reference,
+        ReadingScope::EveryArgument,
+        &mut |position| match position {
+            TypePosition::Declaration { symbol } if symbol == home => ControlFlow::Break(()),
+            _ => ControlFlow::Continue(()),
+        },
+    )
+    .is_break()
 }
 
 /*
@@ -618,12 +606,18 @@ fn qualified_by_domain(
     type_reference: &TypeReference,
     domain: SymbolHandle,
 ) -> bool {
-    name_positions(program, type_reference, ReadingScope::Chain)
-        .into_iter()
-        .any(|position| match position {
-            TypePosition::Domain { name } => domain_named(program, name) == Some(domain),
-            TypePosition::Declaration { .. } => false,
-        })
+    visit_name_positions(
+        program,
+        type_reference,
+        ReadingScope::Chain,
+        &mut |position| match position {
+            TypePosition::Domain { name } if domain_named(program, name) == Some(domain) => {
+                ControlFlow::Break(())
+            }
+            _ => ControlFlow::Continue(()),
+        },
+    )
+    .is_break()
 }
 
 /*
@@ -634,38 +628,59 @@ fn qualified_by_domain(
     application arguments are read.
 */
 fn names_declaration(program: &SymbolResolvedTrees, type_reference: &TypeReference) -> bool {
-    name_positions(program, type_reference, ReadingScope::EveryArgument)
-        .into_iter()
-        .any(|position| match position {
-            TypePosition::Declaration { symbol } => is_declaration(program, symbol),
-            TypePosition::Domain { name } => domain_named(program, name).is_some(),
-        })
+    visit_name_positions(
+        program,
+        type_reference,
+        ReadingScope::EveryArgument,
+        &mut |position| {
+            let found = match position {
+                TypePosition::Declaration { symbol } => is_declaration(program, symbol),
+                TypePosition::Domain { name } => domain_named(program, name).is_some(),
+            };
+            if found {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        },
+    )
+    .is_break()
 }
 
 /*
-    Every declaration-owned symbol a type reference participates in, over the
-    walk [`names_declaration`] reads: named data/domain/trait declarations,
-    the declarations behind references, generic bases and arguments, array and
-    slice elements, constrained bases, and the declared domains named by
-    domain constraints. Domain constraint arguments parameterize the indexed
-    family rather than joining it, so they are not homes.
+    First foreign declaration-owned symbol a type reference participates in,
+    over the walk [`names_declaration`] reads: named data/domain/trait
+    declarations, the declarations behind references, generic bases and
+    arguments, array and slice elements, constrained bases, and the declared
+    domains named by domain constraints. Domain constraint arguments
+    parameterize the indexed family rather than joining it, so they are not
+    homes.
 */
-fn declared_operand_symbols(
+fn find_foreign_declared_operand_symbol(
     program: &SymbolResolvedTrees,
     type_reference: &TypeReference,
-) -> Vec<SymbolHandle> {
-    let mut symbols = Vec::new();
-    for position in name_positions(program, type_reference, ReadingScope::EveryArgument) {
-        match position {
-            TypePosition::Declaration { symbol } => {
-                if is_declaration(program, symbol) {
-                    symbols.push(symbol);
-                }
+    is_foreign: &impl Fn(SymbolHandle) -> bool,
+) -> Option<SymbolHandle> {
+    match visit_name_positions(
+        program,
+        type_reference,
+        ReadingScope::EveryArgument,
+        &mut |position| match position {
+            TypePosition::Declaration { symbol }
+                if is_declaration(program, symbol) && is_foreign(symbol) =>
+            {
+                ControlFlow::Break(symbol)
             }
-            TypePosition::Domain { name } => symbols.extend(domain_named(program, name)),
-        }
+            TypePosition::Domain { name } => match domain_named(program, name) {
+                Some(symbol) if is_foreign(symbol) => ControlFlow::Break(symbol),
+                _ => ControlFlow::Continue(()),
+            },
+            _ => ControlFlow::Continue(()),
+        },
+    ) {
+        ControlFlow::Break(symbol) => Some(symbol),
+        ControlFlow::Continue(()) => None,
     }
-    symbols
 }
 
 /*
@@ -809,7 +824,7 @@ fn signature_free_unique_domain_does_not_hide_a_competing_local_domain() {
 }
 
 /* The declaration set a direct binding is validated against. */
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum BindingOwner {
     /* `machine + Vec2::add(...)`: the exact attached data declaration. */
     AttachedData(SymbolHandle),
@@ -915,23 +930,28 @@ impl<'program> ShapeNormalizer<'program> {
     }
 
     fn operand_display(&mut self, parameters: &[StateParameter]) -> String {
-        parameters
-            .iter()
-            .map(|parameter| self.parameter_shape(parameter))
-            .collect::<Vec<_>>()
-            .join(", ")
+        let mut out = String::with_capacity(parameters.len() * 16);
+        self.write_operands(parameters, &mut out);
+        out
     }
 
-    fn parameter_shape(&mut self, parameter: &StateParameter) -> String {
-        let mut shape = String::new();
+    fn write_operands(&mut self, parameters: &[StateParameter], out: &mut String) {
+        for (index, parameter) in parameters.iter().enumerate() {
+            if index > 0 {
+                out.push_str(", ");
+            }
+            self.write_parameter_shape(parameter, out);
+        }
+    }
+
+    fn write_parameter_shape(&mut self, parameter: &StateParameter, out: &mut String) {
         if parameter.is_mutable {
-            shape.push_str("mutable ");
+            out.push_str("mutable ");
         }
         if parameter.is_const {
-            shape.push_str("const ");
+            out.push_str("const ");
         }
-        shape.push_str(&self.type_shape(&parameter.type_reference));
-        shape
+        self.write_type_shape(&parameter.type_reference, out);
     }
 
     /*
@@ -939,25 +959,28 @@ impl<'program> ShapeNormalizer<'program> {
         telescope when the declaring signature owns it, else by resolved
         identity or authored spelling.
     */
-    fn binder_or_symbol(&mut self, symbol: SymbolHandle, spelling: &str) -> String {
+    fn write_binder_or_symbol(&mut self, symbol: SymbolHandle, spelling: &str, out: &mut String) {
         if self.display {
-            return spelling.to_owned();
+            out.push_str(spelling);
+            return;
         }
         if let Ok(slot) = self.binder_slot(symbol) {
-            let ordinal = self.binders[slot].1.get_or_insert_with(|| {
+            let ordinal = *self.binders[slot].1.get_or_insert_with(|| {
                 let ordinal = self.next_ordinal;
                 self.next_ordinal += 1;
                 ordinal
             });
-            return format!("binder{ordinal}");
+            let _ = write!(out, "binder{ordinal}");
+            return;
         }
-        symbol_or_spelling(symbol, spelling)
+        write_symbol_or_spelling(symbol, spelling, out);
     }
 
-    fn callable_shape(
+    fn write_callable_shape(
         &mut self,
         signature: &crate::source_resolved::signature::StateSignature,
-    ) -> String {
+        out: &mut String,
+    ) {
         // This key distinguishes operand shapes, so the nested callable's
         // parameters and result participate. Predicates and effects remain
         // in its contract; they cannot distinguish enclosing token overloads.
@@ -965,160 +988,183 @@ impl<'program> ShapeNormalizer<'program> {
         let outer_ordinal = self.next_ordinal;
         self.include_binders(signature.type_parameters);
         self.callable_depth += 1;
-        let parameters = self
+        out.push_str("machine<");
+        for (index, parameter) in self
             .program
             .data_type_parameters(signature.type_parameters)
-            .to_vec();
-        let binders = parameters
             .iter()
-            .map(|parameter| {
-                use crate::source_resolved::data::{MachineParameterContract, TypeParameterKind};
-                let binder = self.binder_or_symbol(parameter.symbol, parameter.name.as_str());
-                let kind = match &parameter.kind {
-                    TypeParameterKind::Type => "type".to_owned(),
-                    TypeParameterKind::SomeType => "some type".to_owned(),
-                    TypeParameterKind::Implementation => "implementation".to_owned(),
-                    TypeParameterKind::Const { type_reference } => {
-                        format!("const {}", self.type_shape(type_reference))
+            .enumerate()
+        {
+            use crate::source_resolved::data::{MachineParameterContract, TypeParameterKind};
+            if index > 0 {
+                out.push(',');
+            }
+            self.write_binder_or_symbol(parameter.symbol, parameter.name.as_str(), out);
+            out.push(':');
+            match &parameter.kind {
+                TypeParameterKind::Type => out.push_str("type"),
+                TypeParameterKind::SomeType => out.push_str("some type"),
+                TypeParameterKind::Implementation => out.push_str("implementation"),
+                TypeParameterKind::Const { type_reference } => {
+                    out.push_str("const ");
+                    self.write_type_shape(type_reference, out);
+                }
+                TypeParameterKind::Value { type_reference } => {
+                    out.push_str("value ");
+                    self.write_type_shape(type_reference, out);
+                }
+                TypeParameterKind::Proof { contract } => {
+                    out.push_str("proof ");
+                    self.write_callable_shape(contract, out);
+                }
+                TypeParameterKind::Machine {
+                    contract: MachineParameterContract::Structural(signature),
+                } => self.write_callable_shape(signature, out),
+                TypeParameterKind::Machine {
+                    contract:
+                        MachineParameterContract::Nominal {
+                            requirement,
+                            trait_arguments,
+                            ..
+                        },
+                } => {
+                    let _ = write!(out, "nominal#{}<", requirement.arena_index());
+                    for (arg_index, argument) in self
+                        .program
+                        .child_type_references(*trait_arguments)
+                        .iter()
+                        .enumerate()
+                    {
+                        if arg_index > 0 {
+                            out.push(',');
+                        }
+                        self.write_type_shape(argument, out);
                     }
-                    TypeParameterKind::Value { type_reference } => {
-                        format!("value {}", self.type_shape(type_reference))
-                    }
-                    TypeParameterKind::Proof { contract } => {
-                        format!("proof {}", self.callable_shape(contract))
-                    }
-                    TypeParameterKind::Machine {
-                        contract: MachineParameterContract::Structural(signature),
-                    } => self.callable_shape(signature),
-                    TypeParameterKind::Machine {
-                        contract:
-                            MachineParameterContract::Nominal {
-                                requirement,
-                                trait_arguments,
-                                ..
-                            },
-                    } => {
-                        let arguments = self
-                            .program
-                            .child_type_references(*trait_arguments)
-                            .to_vec();
-                        format!(
-                            "nominal#{}<{}>",
-                            requirement.arena_index(),
-                            arguments
-                                .iter()
-                                .map(|argument| self.type_shape(argument))
-                                .collect::<Vec<_>>()
-                                .join(",")
-                        )
-                    }
-                    TypeParameterKind::Machine { .. } => {
-                        self.has_dependent_callable_operand = true;
-                        "pending machine".to_owned()
-                    }
-                    TypeParameterKind::Proposition { contract } => {
-                        let parameters =
-                            self.program.state_parameters(contract.parameters).to_vec();
-                        format!("proposition({})", self.operand_display(&parameters))
-                    }
-                };
-                format!("{binder}:{kind}")
-            })
-            .collect::<Vec<_>>()
-            .join(",");
-        let parameters = self.program.state_parameters(signature.parameters).to_vec();
-        let operands = self.operand_display(&parameters);
-        let result = signature
-            .return_type
-            .as_ref()
-            .map_or_else(|| "()".to_owned(), |result| self.type_shape(result));
+                    out.push('>');
+                }
+                TypeParameterKind::Machine { .. } => {
+                    self.has_dependent_callable_operand = true;
+                    out.push_str("pending machine");
+                }
+                TypeParameterKind::Proposition { contract } => {
+                    out.push_str("proposition(");
+                    self.write_operands(self.program.state_parameters(contract.parameters), out);
+                    out.push(')');
+                }
+            }
+        }
+        out.push_str(">(");
+        self.write_operands(self.program.state_parameters(signature.parameters), out);
+        out.push_str(")->");
+        match signature.return_type.as_ref() {
+            Some(result) => self.write_type_shape(result, out),
+            None => out.push_str("()"),
+        }
         self.callable_depth -= 1;
         self.binders = outer_binders;
         self.next_ordinal = outer_ordinal;
-        format!("machine<{binders}>({operands})->{result}")
     }
 
-    fn type_shape(&mut self, type_reference: &TypeReference) -> String {
+    fn write_type_shape(&mut self, type_reference: &TypeReference, out: &mut String) {
         match type_reference {
-            TypeReference::AliasUse { expansion, .. } => self.type_shape(expansion),
+            TypeReference::AliasUse { expansion, .. } => self.write_type_shape(expansion, out),
             TypeReference::Callable { contract, .. } => {
-                let signature = self
+                let signature = &self
                     .program
                     .tables
                     .declarations
                     .runtime_callable_contracts
                     .get(*contract)
-                    .signature
-                    .clone();
-                self.callable_shape(&signature)
+                    .signature;
+                self.write_callable_shape(signature, out);
             }
             TypeReference::Reference(reference) => {
-                let access = reference.access.borrow_prefix();
+                out.push_str(reference.access.borrow_prefix());
                 let referee = self.program.child_type_reference(reference.referee);
-                format!("{access}{}", self.type_shape(referee))
+                self.write_type_shape(referee, out);
             }
             TypeReference::Constrained(constrained) => {
-                let constraints = self
+                let base_type = self.program.child_type_reference(constrained.base_type);
+                self.write_type_shape(base_type, out);
+                out.push('[');
+                for (index, constraint) in self
                     .program
                     .tables
                     .types
                     .constraints
                     .span_or_empty(constrained.constraints)
                     .iter()
-                    .map(|constraint| match constraint {
+                    .enumerate()
+                {
+                    if index > 0 {
+                        out.push_str(", ");
+                    }
+                    match constraint {
                         TypeConstraint::Domain(domain) if !domain.arguments.is_empty() => {
-                            let arguments = self
+                            out.push_str(domain.name.as_str());
+                            out.push('<');
+                            for (arg_index, argument) in self
                                 .program
                                 .child_type_references(domain.arguments)
                                 .iter()
-                                .map(|argument| self.type_shape(argument))
-                                .collect::<Vec<_>>()
-                                .join(", ");
-                            format!("{}<{arguments}>", domain.name.as_str())
+                                .enumerate()
+                            {
+                                if arg_index > 0 {
+                                    out.push_str(", ");
+                                }
+                                self.write_type_shape(argument, out);
+                            }
+                            out.push('>');
                         }
-                        _ => constraint.display_name(),
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let base_type = self.program.child_type_reference(constrained.base_type);
-                format!("{}[{constraints}]", self.type_shape(base_type))
+                        _ => out.push_str(&constraint.display_name()),
+                    }
+                }
+                out.push(']');
             }
             TypeReference::FixedArray(fixed_array) => {
                 let element_type = self.program.child_type_reference(fixed_array.element_type);
-                let length = match &fixed_array.length {
+                out.push('[');
+                self.write_type_shape(element_type, out);
+                out.push_str("; ");
+                match &fixed_array.length {
                     crate::source_resolved::types::FixedArrayLength::Literal(value) => {
-                        value.to_string()
+                        let _ = write!(out, "{value}");
                     }
                     crate::source_resolved::types::FixedArrayLength::ConstParameter {
                         symbol,
                         name,
-                    } => self.binder_or_symbol(*symbol, name.as_str()),
+                    } => self.write_binder_or_symbol(*symbol, name.as_str(), out),
                     crate::source_resolved::types::FixedArrayLength::ConstCall {
                         machine,
                         name,
-                    } => self.binder_or_symbol(*machine, name.as_str()),
+                    } => self.write_binder_or_symbol(*machine, name.as_str(), out),
                     crate::source_resolved::types::FixedArrayLength::Expression(reference) => {
-                        self.type_shape(self.program.child_type_reference(*reference))
+                        self.write_type_shape(self.program.child_type_reference(*reference), out);
                     }
-                };
-                format!("[{}; {length}]", self.type_shape(element_type))
+                }
+                out.push(']');
             }
             TypeReference::Slice(slice) => {
                 let element_type = self.program.child_type_reference(slice.element_type);
-                format!("[{}]", self.type_shape(element_type))
+                out.push('[');
+                self.write_type_shape(element_type, out);
+                out.push(']');
             }
             TypeReference::Generic(generic) => {
-                let arguments = self
+                self.write_binder_or_symbol(generic.base_symbol, generic.base_name.as_str(), out);
+                out.push('<');
+                for (index, argument) in self
                     .program
                     .child_type_references(generic.arguments)
                     .iter()
-                    .map(|argument| self.type_shape(argument))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!(
-                    "{}<{arguments}>",
-                    self.binder_or_symbol(generic.base_symbol, generic.base_name.as_str())
-                )
+                    .enumerate()
+                {
+                    if index > 0 {
+                        out.push_str(", ");
+                    }
+                    self.write_type_shape(argument, out);
+                }
+                out.push('>');
             }
             TypeReference::ConstExpression(expression) => {
                 if self.callable_depth != 0 && !self.display {
@@ -1126,23 +1172,21 @@ impl<'program> ShapeNormalizer<'program> {
                     // identity. The stored pair must be checked after lowering.
                     self.has_dependent_callable_operand = true;
                 }
-                format!(
-                    "const({})",
-                    body_expressions(self.program).display_name(expression.expression)
-                )
+                out.push_str("const(");
+                out.push_str(&body_expressions(self.program).display_name(expression.expression));
+                out.push(')');
             }
             TypeReference::Named { symbol, name, .. } => {
-                self.binder_or_symbol(*symbol, name.as_str())
+                self.write_binder_or_symbol(*symbol, name.as_str(), out);
             }
-            TypeReference::Unit => "()".to_owned(),
+            TypeReference::Unit => out.push_str("()"),
         }
     }
 }
 
-fn symbol_or_spelling(symbol: SymbolHandle, spelling: &str) -> String {
+fn write_symbol_or_spelling(symbol: SymbolHandle, spelling: &str, out: &mut String) {
+    out.push_str(spelling);
     if symbol.is_valid() {
-        format!("{spelling}#{}", symbol.arena_index())
-    } else {
-        spelling.to_owned()
+        let _ = write!(out, "#{}", symbol.arena_index());
     }
 }

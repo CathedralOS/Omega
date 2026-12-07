@@ -177,6 +177,17 @@ fn root_domain_roster_matches_the_root_children_and_follows_extensions() {
         symbols.root_domain_children().collect::<Vec<_>>(),
         roster_domains(&symbols)
     );
+    assert_eq!(
+        symbols.root_domain_children_with_leaf("Even"),
+        &[children[1]]
+    );
+    assert_eq!(
+        symbols.root_domain_children_with_leaf("Small"),
+        &[children[3]]
+    );
+    assert_eq!(symbols.root_domain_children_with_leaf("Pair"), &[]);
+    assert!(symbols.display_path_eq(children[3], "Pair::Small"));
+    assert!(!symbols.display_path_eq(children[3], "Pair::Large"));
 
     // The roster above warmed the root index; a new declaration must not
     // be hidden by it.
@@ -184,16 +195,27 @@ fn root_domain_roster_matches_the_root_children_and_follows_extensions() {
     let generated = extension.insert_top_level([
         (SymbolKind::Machine, SymbolNameRef::Static("helper")),
         (SymbolKind::Domain, SymbolNameRef::Static("Odd")),
+        (SymbolKind::Domain, SymbolNameRef::Static("Other::Small")),
     ]);
     let extended = extension.finish();
     assert_eq!(
         extended.root_domain_children().collect::<Vec<_>>(),
-        [children[1], children[3], generated[1]]
+        [children[1], children[3], generated[1], generated[2]]
     );
     assert_eq!(
         extended.root_domain_children().collect::<Vec<_>>(),
         roster_domains(&extended)
     );
+    assert_eq!(
+        extended.root_domain_children_with_leaf("Small"),
+        &[children[3], generated[2]]
+    );
+    assert_eq!(
+        extended.root_domain_children_with_leaf("Odd"),
+        &[generated[1]]
+    );
+    assert!(extended.same_display_path(generated[2], generated[2]));
+    assert!(!extended.same_display_path(children[3], generated[2]));
 }
 
 #[test]

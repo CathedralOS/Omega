@@ -31,6 +31,18 @@ impl SymbolTable {
     }
 
     /*
+        Root-level children of kind `Domain` whose leaf segment equals `leaf`,
+        in root roster order. Reuses the eager root index so domain lookups
+        touch only declarations that can match the authored leaf.
+    */
+    pub fn root_domain_children_with_leaf(&self, leaf: &str) -> &[SymbolHandle] {
+        self.root_name_rows()
+            .domains_by_leaf
+            .get(leaf)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /*
         Root-level children whose full name is exactly `name`, in the order
         `child_handles(root())` yields them, probed through the root name
         index rather than a scan of the whole root roster.
@@ -371,6 +383,22 @@ impl SymbolTable {
                 }
                 if self.get(symbol).kind == SymbolKind::Domain {
                     index.domains.push(symbol);
+                    let domain_leaf = full_name
+                        .rsplit_once("::")
+                        .map_or(full_name, |(_, leaf)| leaf);
+                    if let Some((key, _)) = index
+                        .by_leaf
+                        .get_key_value(domain_leaf)
+                        .or_else(|| index.by_name.get_key_value(domain_leaf))
+                    {
+                        super::indices::push_arc_entry(&mut index.domains_by_leaf, key, symbol);
+                    } else {
+                        super::indices::push_str_entry(
+                            &mut index.domains_by_leaf,
+                            domain_leaf,
+                            symbol,
+                        );
+                    }
                 }
             }
         }
@@ -489,18 +517,24 @@ impl SymbolTable {
                     &full_name,
                     (order, symbol),
                 );
-                if let Some(leaf) = leaf {
-                    super::indices::push_arc_entry(&mut root_names.by_leaf, &leaf, (order, symbol));
+                if let Some(leaf) = &leaf {
+                    super::indices::push_arc_entry(&mut root_names.by_leaf, leaf, (order, symbol));
                     if is_domain {
                         super::indices::push_arc_entry(
                             &mut module_scope.domain_leaves,
-                            &leaf,
+                            leaf,
                             (order, symbol),
                         );
                     }
                 }
                 if is_domain {
                     root_names.domains.push(symbol);
+                    let domain_leaf_key = leaf.as_ref().unwrap_or(&full_name);
+                    super::indices::push_arc_entry(
+                        &mut root_names.domains_by_leaf,
+                        domain_leaf_key,
+                        symbol,
+                    );
                 }
                 module_paths.paths.insert(symbol, Arc::clone(&path));
                 super::indices::push_arc_entry(
