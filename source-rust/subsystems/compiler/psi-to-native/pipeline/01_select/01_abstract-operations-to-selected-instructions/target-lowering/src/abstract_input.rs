@@ -131,7 +131,15 @@ fn build_unit(
     optimization_unit::attach_verified_module_context(&mut seed, context.module())
         .map_err(AbstractInputError::MissingStructuralCatalogMachine)?;
     let seals = input.evidence_seals();
-    let facts = source_checked_obligation_facts(&seed, context.module(), seals, target)?;
+    let module = context.module();
+    let mut validator = match context.authorization().artifact().encoded_evidence() {
+        Some(encoded) if std::ptr::eq(seals, encoded.evidence().seals.as_slice()) => {
+            encoded.validator(module)
+        }
+        _ => terminal_codec::EvidenceSealValidator::new(module, seals),
+    };
+    validator.precheck_intact();
+    let facts = source_checked_obligation_facts(&seed, module, seals, target, validator)?;
     if std::env::var_os("OMEGA_PROOF_MEASUREMENTS").is_some() {
         eprint!(
             "{}",
@@ -221,11 +229,10 @@ fn source_checked_obligation_facts(
     module: &terminal_psi::TerminalModule,
     seals: &[terminal_codec::ObligationEvidenceSeal],
     target: target::NativeTarget,
+    validator: terminal_codec::EvidenceSealValidator<'_, '_>,
 ) -> Result<Vec<AcceptedObligationFact>, AbstractInputError> {
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    let mut validator = terminal_codec::EvidenceSealValidator::new(module, seals);
-    validator.precheck_intact();
     let attached: Vec<AtomicBool> = (0..seals.len()).map(|_| AtomicBool::new(false)).collect();
 
     let process_function = |function: &optimization_unit::PsiOptimizationFunction| -> Result<Vec<AcceptedObligationFact>, AbstractInputError> {

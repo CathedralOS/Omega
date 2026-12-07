@@ -267,17 +267,59 @@ impl From<CodecError> for EvidenceSealValidationError {
     }
 }
 
+/// The canonical encoder checked every fingerprint in this immutable bundle.
+/// A consumer still checks that each seal belongs to its module and operation.
+#[derive(Clone, Debug)]
+pub struct EncodedOperationEvidence {
+    evidence: std::sync::Arc<EvidenceSeals>,
+}
+
+impl EncodedOperationEvidence {
+    pub fn encode(evidence: std::sync::Arc<EvidenceSeals>) -> Result<(Self, Vec<u8>), CodecError> {
+        let bytes = encode_operation_evidence(&evidence)?;
+        Ok((Self { evidence }, bytes))
+    }
+
+    pub fn evidence(&self) -> &std::sync::Arc<EvidenceSeals> {
+        &self.evidence
+    }
+
+    pub fn validator<'module, 'seals>(
+        &'seals self,
+        module: &'module terminal_psi::TerminalModule,
+    ) -> EvidenceSealValidator<'module, 'seals> {
+        let mut validator = EvidenceSealValidator::new(module, &self.evidence.seals);
+        validator.prechecked_intact = Some(vec![Some(true); self.evidence.seals.len()]);
+        validator
+    }
+
+    pub fn project_for_machines(
+        &self,
+        identity: crate::TerminalPsiIdentity,
+        module: &terminal_psi::TerminalModule,
+        selected: &[MachineId],
+    ) -> Result<std::sync::Arc<EvidenceSeals>, EvidenceSealValidationError> {
+        let selected =
+            self.evidence
+                .validate_projection_scope(identity, module, selected, || {
+                    self.validator(module).validate_all()
+                })?;
+        Ok(EvidenceSeals::project_validated(&self.evidence, &selected))
+    }
+}
+
 impl EvidenceSeals {
     fn validate_projection_scope(
         &self,
         module_identity: crate::TerminalPsiIdentity,
         module: &terminal_psi::TerminalModule,
         selected: &[MachineId],
+        validate: impl FnOnce() -> Result<(), EvidenceSealValidationError>,
     ) -> Result<Vec<MachineId>, EvidenceSealValidationError> {
         if self.module != module_identity {
             return Err(EvidenceSealValidationError::ModuleIdentityMismatch);
         }
-        EvidenceSealValidator::new(module, &self.seals).validate_all()?;
+        validate()?;
         let mut available = module
             .machines
             .iter()
@@ -322,7 +364,9 @@ impl EvidenceSeals {
         selected: &[MachineId],
     ) -> Result<Self, EvidenceSealValidationError> {
         let identity = crate::terminal_psi_identity(module)?;
-        let selected = self.validate_projection_scope(identity, module, selected)?;
+        let selected = self.validate_projection_scope(identity, module, selected, || {
+            EvidenceSealValidator::new(module, &self.seals).validate_all()
+        })?;
         Ok(Self {
             module: self.module,
             seals: self.clone_retained_seals(&selected),
@@ -339,18 +383,28 @@ impl EvidenceSeals {
         module: &terminal_psi::TerminalModule,
         selected: &[MachineId],
     ) -> Result<std::sync::Arc<Self>, EvidenceSealValidationError> {
-        let selected = evidence.validate_projection_scope(module_identity, module, selected)?;
+        let selected =
+            evidence.validate_projection_scope(module_identity, module, selected, || {
+                EvidenceSealValidator::new(module, &evidence.seals).validate_all()
+            })?;
+        Ok(Self::project_validated(evidence, &selected))
+    }
+
+    fn project_validated(
+        evidence: &std::sync::Arc<Self>,
+        selected: &[MachineId],
+    ) -> std::sync::Arc<Self> {
         if evidence
             .seals
             .iter()
             .all(|seal| selected.binary_search(&seal.machine).is_ok())
         {
-            return Ok(std::sync::Arc::clone(evidence));
+            return std::sync::Arc::clone(evidence);
         }
-        Ok(std::sync::Arc::new(Self {
+        std::sync::Arc::new(Self {
             module: evidence.module,
-            seals: evidence.clone_retained_seals(&selected),
-        }))
+            seals: evidence.clone_retained_seals(selected),
+        })
     }
 }
 

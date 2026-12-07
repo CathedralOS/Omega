@@ -687,6 +687,7 @@ fn invalid_dormant_fingerprint_and_intact_wrong_goal_are_refused() {
         matches!(damaged.project_for_machines(&module, &[machine_id(1)]),
         Err(EvidenceSealValidationError::SealMismatch { machine, .. }) if machine == machine_id(2))
     );
+    assert!(super::EncodedOperationEvidence::encode(std::sync::Arc::new(damaged)).is_err());
     let mut wrong_goal = evidence;
     let seal = &mut wrong_goal.seals[1];
     seal.goal = Proposition::Truth;
@@ -694,6 +695,13 @@ fn invalid_dormant_fingerprint_and_intact_wrong_goal_are_refused() {
     assert!(seal.intact().unwrap());
     assert!(
         matches!(wrong_goal.project_for_machines(&module, &[machine_id(1)]),
+        Err(EvidenceSealValidationError::SealMismatch { machine, .. }) if machine == machine_id(2))
+    );
+    let identity = wrong_goal.module;
+    let (encoded, _) =
+        super::EncodedOperationEvidence::encode(std::sync::Arc::new(wrong_goal)).unwrap();
+    assert!(
+        matches!(encoded.project_for_machines(identity, &module, &[machine_id(1)]),
         Err(EvidenceSealValidationError::SealMismatch { machine, .. }) if machine == machine_id(2))
     );
 }
@@ -705,6 +713,12 @@ fn duplicate_and_unowned_dormant_seals_are_refused() {
     duplicate.seals.push(duplicate.seals[1].clone());
     assert!(
         matches!(duplicate.project_for_machines(&module, &[machine_id(1)]),
+        Err(EvidenceSealValidationError::DuplicateSeal { machine, .. }) if machine == machine_id(2))
+    );
+    let (encoded, _) =
+        super::EncodedOperationEvidence::encode(std::sync::Arc::new(duplicate)).unwrap();
+    assert!(
+        matches!(encoded.project_for_machines(evidence.module, &module, &[machine_id(1)]),
         Err(EvidenceSealValidationError::DuplicateSeal { machine, .. }) if machine == machine_id(2))
     );
     let mut unowned = evidence;
@@ -741,6 +755,20 @@ fn same_machine_ids_cannot_rebind_a_bundle_to_another_module() {
     };
     let another_bundle = EvidenceSeals::for_module(&another, evidence.seals.clone()).unwrap();
     assert_ne!(evidence.module, another_bundle.module);
+    let mut original = std::sync::Arc::new(evidence.clone());
+    let (encoded, _) = super::EncodedOperationEvidence::encode(original.clone()).unwrap();
+    assert_eq!(
+        encoded.project_for_machines(another_bundle.module, &another, &[machine_id(1)]),
+        Err(EvidenceSealValidationError::ModuleIdentityMismatch)
+    );
+    // Mutating another owner detaches it from the bundle checked at encoding.
+    std::sync::Arc::make_mut(&mut original).seals[0].fingerprint[0] ^= 1;
+    assert!(
+        EvidenceSealValidator::new(&module, &original.seals)
+            .validate_all()
+            .is_err()
+    );
+    assert!(encoded.validator(&module).validate_all().is_ok());
     assert_eq!(
         evidence.project_for_machines(&another, &[machine_id(1)]),
         Err(EvidenceSealValidationError::ModuleIdentityMismatch)

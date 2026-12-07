@@ -119,7 +119,7 @@ impl<'request> NativeScopePreparation<'request> {
         self,
         establishments: &[TerminalAccessViewEstablishment],
         scalar_providers: &[crate::abstract_lowering::SelectedProviderAdapter],
-        evidence: Option<&std::sync::Arc<terminal_codec::EvidenceSeals>>,
+        evidence: Option<&terminal_codec::EncodedOperationEvidence>,
     ) -> Result<VerifiedNativeArtifactInput, ArtifactLoweringError> {
         let Self {
             authorization,
@@ -147,12 +147,7 @@ impl<'request> NativeScopePreparation<'request> {
         };
         let evidence = evidence
             .map(|evidence| {
-                terminal_codec::EvidenceSeals::project_arc_for_machines(
-                    evidence,
-                    artifact.view().identity(),
-                    module,
-                    machines,
-                )
+                evidence.project_for_machines(artifact.view().identity(), module, machines)
             })
             .transpose()
             .map_err(|error| {
@@ -305,7 +300,7 @@ impl NativeScopePreparation<'_> {
         self,
         recipes: &[psi_entry_memory::CheckedPrivateEntryRamRecipe],
         scalar_providers: &[crate::abstract_lowering::SelectedProviderAdapter],
-        evidence: Option<&std::sync::Arc<terminal_codec::EvidenceSeals>>,
+        evidence: Option<&terminal_codec::EncodedOperationEvidence>,
     ) -> Result<VerifiedNativeArtifactInput, ArtifactLoweringError> {
         let artifact = self.authorization.artifact();
         if recipes

@@ -39,15 +39,16 @@ impl PreparedNativeExecution {
             ]);
         }
         let artifact = checked.authorization().artifact();
-        if let Some(evidence) = artifact.published_evidence() {
+        if let Some(evidence) = artifact.encoded_evidence() {
             // Validate even dormant seals before any lowering filters the module.
-            if evidence.module != artifact.view().identity() {
+            if evidence.evidence().module != artifact.view().identity() {
                 return Err(vec![
                     Diagnostic::error("operation evidence belongs to another canonical artifact")
                         .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
                 ]);
             }
-            terminal_codec::EvidenceSealValidator::new(artifact.semantic_module(), &evidence.seals)
+            evidence
+                .validator(artifact.semantic_module())
                 .validate_all()
                 .map_err(|error| {
                     vec![
