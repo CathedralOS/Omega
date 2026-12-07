@@ -1,3 +1,6 @@
+use {omega}/language/core/numeric/numeric_conversion.omg as convert;
+use {omega}/language/core/numeric/numeric_policy.omg;
+use simd/mask.omg as mask;
 use simd/simd.omg as simd;
 
 // Each operation is one checked x86-64 instruction over the lane arrays. The
@@ -181,4 +184,333 @@ public machine unpack_high_dwords(left: @|simd|::Lanes<i16, 8>, right: @|simd|::
     mutable values: [i16; 8];
     asm { vpunpckhdq values, left.values, right.values }
     |simd|::Lanes { values: values }
+}
+
+// --- Portable SIMD operations (std::simd parity) ---
+
+machine read_le_i16(bytes: @[u8], offset: u64) -> i16
+requires bytes.length >= 2u64 && offset <= bytes.length - 2u64 {
+    let bits: u16 = (bytes[offset] as u16) | ((bytes[offset + 1u64] as u16) << 8u16);
+    |convert|::narrow_u16_to_i16_wrapping(bits)
+}
+
+machine swap_i16(v: i16) -> i16 {
+    let bits: u16 = |convert|::narrow_i16_to_u16_wrapping(v);
+    let swapped: u16 = ((bits & 255u16) << 8u16) | (bits >> 8u16);
+    |convert|::narrow_u16_to_i16_wrapping(swapped)
+}
+
+machine wrap_add_i16(a: i16, b: i16) -> i16 {
+    let r: i16 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) + (b as + |numeric_policy|::Wrapping);
+    r as - |numeric_policy|::Wrapping
+}
+
+machine min_i16(a: i16, b: i16) -> i16 {
+    transition a < b {
+        true -> (a),
+        false -> (b)
+    }
+}
+
+machine max_i16(a: i16, b: i16) -> i16 {
+    transition a > b {
+        true -> (a),
+        false -> (b)
+    }
+}
+
+public machine splat(value: i16) -> |simd|::Lanes<i16, 8> {
+    |simd|::Lanes {
+        values: [value, value, value, value, value, value, value, value]
+    }
+}
+
+public machine from_le_bytes(source: @[u8], offset: u64) -> |simd|::Lanes<i16, 8>
+requires source.length >= 16u64 && offset <= source.length - 16u64 {
+    |simd|::Lanes {
+        values: [
+            read_le_i16(source, offset),
+            read_le_i16(source, offset + 2u64),
+            read_le_i16(source, offset + 4u64),
+            read_le_i16(source, offset + 6u64),
+            read_le_i16(source, offset + 8u64),
+            read_le_i16(source, offset + 10u64),
+            read_le_i16(source, offset + 12u64),
+            read_le_i16(source, offset + 14u64)
+        ]
+    }
+}
+
+public machine to_le_bytes(input: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<u8, 16> {
+    let b0: u16 = |convert|::narrow_i16_to_u16_wrapping(input.values[0]);
+    let b1: u16 = |convert|::narrow_i16_to_u16_wrapping(input.values[1]);
+    let b2: u16 = |convert|::narrow_i16_to_u16_wrapping(input.values[2]);
+    let b3: u16 = |convert|::narrow_i16_to_u16_wrapping(input.values[3]);
+    let b4: u16 = |convert|::narrow_i16_to_u16_wrapping(input.values[4]);
+    let b5: u16 = |convert|::narrow_i16_to_u16_wrapping(input.values[5]);
+    let b6: u16 = |convert|::narrow_i16_to_u16_wrapping(input.values[6]);
+    let b7: u16 = |convert|::narrow_i16_to_u16_wrapping(input.values[7]);
+    |simd|::Lanes {
+        values: [
+            (b0 & 255u16) as u8, (b0 >> 8u16) as u8,
+            (b1 & 255u16) as u8, (b1 >> 8u16) as u8,
+            (b2 & 255u16) as u8, (b2 >> 8u16) as u8,
+            (b3 & 255u16) as u8, (b3 >> 8u16) as u8,
+            (b4 & 255u16) as u8, (b4 >> 8u16) as u8,
+            (b5 & 255u16) as u8, (b5 >> 8u16) as u8,
+            (b6 & 255u16) as u8, (b6 >> 8u16) as u8,
+            (b7 & 255u16) as u8, (b7 >> 8u16) as u8
+        ]
+    }
+}
+
+public machine swap_bytes(input: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
+    |simd|::Lanes {
+        values: [
+            swap_i16(input.values[0]),
+            swap_i16(input.values[1]),
+            swap_i16(input.values[2]),
+            swap_i16(input.values[3]),
+            swap_i16(input.values[4]),
+            swap_i16(input.values[5]),
+            swap_i16(input.values[6]),
+            swap_i16(input.values[7])
+        ]
+    }
+}
+
+public machine wrapping_neg(input: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
+    let zero: |simd|::Lanes<i16, 8> = splat(0i16);
+    wrapping_sub(@zero, input)
+}
+
+public machine bit_not(input: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
+    let ones: |simd|::Lanes<i16, 8> = splat(-1i16);
+    bit_and_not(input, @ones)
+}
+
+public machine bit_or(
+    left: @|simd|::Lanes<i16, 8>,
+    right: @|simd|::Lanes<i16, 8>
+) -> |simd|::Lanes<i16, 8> {
+    let not_l: |simd|::Lanes<i16, 8> = bit_not(left);
+    let not_r: |simd|::Lanes<i16, 8> = bit_not(right);
+    let both_zero: |simd|::Lanes<i16, 8> = bit_and(@not_l, @not_r);
+    bit_not(@both_zero)
+}
+
+public machine bit_xor(
+    left: @|simd|::Lanes<i16, 8>,
+    right: @|simd|::Lanes<i16, 8>
+) -> |simd|::Lanes<i16, 8> {
+    let a: |simd|::Lanes<i16, 8> = bit_and_not(left, right);
+    let b: |simd|::Lanes<i16, 8> = bit_and_not(right, left);
+    bit_or(@a, @b)
+}
+
+public machine cmp_gt(
+    left: @|simd|::Lanes<i16, 8>,
+    right: @|simd|::Lanes<i16, 8>
+) -> |mask|::Mask<u16, 8> {
+    mutable out: [i16; 8];
+    asm { vpcmpgtw out, left.values, right.values }
+    |mask|::Mask {
+        lanes: [
+            |convert|::narrow_i16_to_u16_wrapping(out[0]),
+            |convert|::narrow_i16_to_u16_wrapping(out[1]),
+            |convert|::narrow_i16_to_u16_wrapping(out[2]),
+            |convert|::narrow_i16_to_u16_wrapping(out[3]),
+            |convert|::narrow_i16_to_u16_wrapping(out[4]),
+            |convert|::narrow_i16_to_u16_wrapping(out[5]),
+            |convert|::narrow_i16_to_u16_wrapping(out[6]),
+            |convert|::narrow_i16_to_u16_wrapping(out[7])
+        ]
+    }
+}
+
+public machine cmp_lt(
+    left: @|simd|::Lanes<i16, 8>,
+    right: @|simd|::Lanes<i16, 8>
+) -> |mask|::Mask<u16, 8> {
+    cmp_gt(right, left)
+}
+
+public machine cmp_ge(
+    left: @|simd|::Lanes<i16, 8>,
+    right: @|simd|::Lanes<i16, 8>
+) -> |mask|::Mask<u16, 8> {
+    let lt: |mask|::Mask<u16, 8> = cmp_gt(right, left);
+    |mask|::not_u16x8(@lt)
+}
+
+public machine cmp_le(
+    left: @|simd|::Lanes<i16, 8>,
+    right: @|simd|::Lanes<i16, 8>
+) -> |mask|::Mask<u16, 8> {
+    let gt: |mask|::Mask<u16, 8> = cmp_gt(left, right);
+    |mask|::not_u16x8(@gt)
+}
+
+public machine cmp_ne(
+    left: @|simd|::Lanes<i16, 8>,
+    right: @|simd|::Lanes<i16, 8>
+) -> |mask|::Mask<u16, 8> {
+    let gt: |mask|::Mask<u16, 8> = cmp_gt(left, right);
+    let lt: |mask|::Mask<u16, 8> = cmp_gt(right, left);
+    |mask|::or_u16x8(@gt, @lt)
+}
+
+public machine cmp_eq(
+    left: @|simd|::Lanes<i16, 8>,
+    right: @|simd|::Lanes<i16, 8>
+) -> |mask|::Mask<u16, 8> {
+    let ne: |mask|::Mask<u16, 8> = cmp_ne(left, right);
+    |mask|::not_u16x8(@ne)
+}
+
+public machine select(
+    m: @|mask|::Mask<u16, 8>,
+    when_true: @|simd|::Lanes<i16, 8>,
+    when_false: @|simd|::Lanes<i16, 8>
+) -> |simd|::Lanes<i16, 8> {
+    |mask|::select_i16x8(m, when_true, when_false)
+}
+
+public machine max(
+    left: @|simd|::Lanes<i16, 8>,
+    right: @|simd|::Lanes<i16, 8>
+) -> |simd|::Lanes<i16, 8> {
+    let m: |mask|::Mask<u16, 8> = cmp_gt(left, right);
+    |mask|::select_i16x8(@m, left, right)
+}
+
+machine pick_i16_shl(values: @[i16; 8], lane: u64, count: u64) -> i16
+requires lane < 8u64 {
+    transition count >= 8u64 {
+        true -> (0i16),
+        false -> step(values, lane, count)
+    }
+
+    machine step(values: @[i16; 8], lane: u64, count: u64) -> i16
+    requires lane < 8u64 && count < 8u64 {
+        let idx: u64 = lane + count;
+        transition idx < 8u64 {
+            true -> (values[idx]),
+            false -> (0i16)
+        }
+    }
+}
+
+machine pick_i16_shr(values: @[i16; 8], lane: u64, count: u64) -> i16
+requires lane < 8u64 {
+    transition count >= 8u64 {
+        true -> (0i16),
+        false -> step(values, lane, count)
+    }
+
+    machine step(values: @[i16; 8], lane: u64, count: u64) -> i16
+    requires lane < 8u64 && count < 8u64 {
+        transition lane >= count {
+            true -> (values[lane - count]),
+            false -> (0i16)
+        }
+    }
+}
+
+public machine shift_elements_left(
+    input: @|simd|::Lanes<i16, 8>,
+    count: u64
+) -> |simd|::Lanes<i16, 8> {
+    |simd|::Lanes {
+        values: [
+            pick_i16_shl(@input.values, 0u64, count),
+            pick_i16_shl(@input.values, 1u64, count),
+            pick_i16_shl(@input.values, 2u64, count),
+            pick_i16_shl(@input.values, 3u64, count),
+            pick_i16_shl(@input.values, 4u64, count),
+            pick_i16_shl(@input.values, 5u64, count),
+            pick_i16_shl(@input.values, 6u64, count),
+            pick_i16_shl(@input.values, 7u64, count)
+        ]
+    }
+}
+
+public machine shift_elements_right(
+    input: @|simd|::Lanes<i16, 8>,
+    count: u64
+) -> |simd|::Lanes<i16, 8> {
+    |simd|::Lanes {
+        values: [
+            pick_i16_shr(@input.values, 0u64, count),
+            pick_i16_shr(@input.values, 1u64, count),
+            pick_i16_shr(@input.values, 2u64, count),
+            pick_i16_shr(@input.values, 3u64, count),
+            pick_i16_shr(@input.values, 4u64, count),
+            pick_i16_shr(@input.values, 5u64, count),
+            pick_i16_shr(@input.values, 6u64, count),
+            pick_i16_shr(@input.values, 7u64, count)
+        ]
+    }
+}
+
+public machine rotate_elements_left(
+    input: @|simd|::Lanes<i16, 8>,
+    count: u64
+) -> |simd|::Lanes<i16, 8> {
+    let c: u64 = count & 7u64;
+    |simd|::Lanes {
+        values: [
+            input.values[(0u64 + c) & 7u64],
+            input.values[(1u64 + c) & 7u64],
+            input.values[(2u64 + c) & 7u64],
+            input.values[(3u64 + c) & 7u64],
+            input.values[(4u64 + c) & 7u64],
+            input.values[(5u64 + c) & 7u64],
+            input.values[(6u64 + c) & 7u64],
+            input.values[(7u64 + c) & 7u64]
+        ]
+    }
+}
+
+public machine rotate_elements_right(
+    input: @|simd|::Lanes<i16, 8>,
+    count: u64
+) -> |simd|::Lanes<i16, 8> {
+    let c: u64 = 8u64 - (count & 7u64);
+    |simd|::Lanes {
+        values: [
+            input.values[(0u64 + c) & 7u64],
+            input.values[(1u64 + c) & 7u64],
+            input.values[(2u64 + c) & 7u64],
+            input.values[(3u64 + c) & 7u64],
+            input.values[(4u64 + c) & 7u64],
+            input.values[(5u64 + c) & 7u64],
+            input.values[(6u64 + c) & 7u64],
+            input.values[(7u64 + c) & 7u64]
+        ]
+    }
+}
+
+public machine reduce_sum(input: @|simd|::Lanes<i16, 8>) -> i16 {
+    let a0: i16 = wrap_add_i16(input.values[0], input.values[1]);
+    let a1: i16 = wrap_add_i16(input.values[2], input.values[3]);
+    let a2: i16 = wrap_add_i16(input.values[4], input.values[5]);
+    let a3: i16 = wrap_add_i16(input.values[6], input.values[7]);
+    wrap_add_i16(wrap_add_i16(a0, a1), wrap_add_i16(a2, a3))
+}
+
+public machine reduce_min(input: @|simd|::Lanes<i16, 8>) -> i16 {
+    let a0: i16 = min_i16(input.values[0], input.values[1]);
+    let a1: i16 = min_i16(input.values[2], input.values[3]);
+    let a2: i16 = min_i16(input.values[4], input.values[5]);
+    let a3: i16 = min_i16(input.values[6], input.values[7]);
+    min_i16(min_i16(a0, a1), min_i16(a2, a3))
+}
+
+public machine reduce_max(input: @|simd|::Lanes<i16, 8>) -> i16 {
+    let a0: i16 = max_i16(input.values[0], input.values[1]);
+    let a1: i16 = max_i16(input.values[2], input.values[3]);
+    let a2: i16 = max_i16(input.values[4], input.values[5]);
+    let a3: i16 = max_i16(input.values[6], input.values[7]);
+    max_i16(max_i16(a0, a1), max_i16(a2, a3))
 }

@@ -3399,3 +3399,108 @@ public machine main() crashes? Trap {
         }
     }
 }
+
+#[test]
+fn portable_i16x8_std_simd_parity_agrees_across_psi_and_native() {
+    let source = r#"
+use {system}/simd/i16x8.omg as v;
+use {system}/simd/mask.omg as mask;
+use {system}/simd/simd.omg as simd;
+
+public machine main() crashes? Trap {
+    let raw: [u8; 16] = [
+        0x00u8, 0x80u8, // -32768
+        0xFFu8, 0xFFu8, // -1
+        0x00u8, 0x00u8, // 0
+        0x01u8, 0x00u8, // 1
+        0x34u8, 0x12u8, // 0x1234 = 4660
+        0xFFu8, 0x7Fu8, // 32767
+        0xF6u8, 0xFFu8, // -10
+        0x2Au8, 0x00u8  // 42
+    ];
+    let a: |simd|::Lanes<i16, 8> = |v|::from_le_bytes(@raw[..], 0u64);
+    let back: |simd|::Lanes<u8, 16> = |v|::to_le_bytes(@a);
+    let swapped: |simd|::Lanes<i16, 8> = |v|::swap_bytes(@a);
+    let b: |simd|::Lanes<i16, 8> = |v|::splat(1i16);
+    let neg: |simd|::Lanes<i16, 8> = |v|::wrapping_neg(@a);
+
+    let eq: |mask|::Mask<u16, 8> = |v|::cmp_eq(@a, @b);
+    let ne: |mask|::Mask<u16, 8> = |v|::cmp_ne(@a, @b);
+    let gt: |mask|::Mask<u16, 8> = |v|::cmp_gt(@a, @b);
+    let lt: |mask|::Mask<u16, 8> = |v|::cmp_lt(@a, @b);
+    let ge: |mask|::Mask<u16, 8> = |v|::cmp_ge(@a, @b);
+    let le: |mask|::Mask<u16, 8> = |v|::cmp_le(@a, @b);
+    let sel: |simd|::Lanes<i16, 8> = |v|::select(@gt, @a, @b);
+    let mx: |simd|::Lanes<i16, 8> = |v|::max(@a, @b);
+
+    let bxor: |simd|::Lanes<i16, 8> = |v|::bit_xor(@a, @b);
+    let bor: |simd|::Lanes<i16, 8> = |v|::bit_or(@a, @b);
+    let bnot: |simd|::Lanes<i16, 8> = |v|::bit_not(@b);
+
+    let shl: |simd|::Lanes<i16, 8> = |v|::shift_elements_left(@a, 2u64);
+    let shr: |simd|::Lanes<i16, 8> = |v|::shift_elements_right(@a, 2u64);
+    let rotl: |simd|::Lanes<i16, 8> = |v|::rotate_elements_left(@a, 3u64);
+    let rotr: |simd|::Lanes<i16, 8> = |v|::rotate_elements_right(@a, 3u64);
+
+    let rsum: i16 = |v|::reduce_sum(@a);
+    let rmin: i16 = |v|::reduce_min(@a);
+    let rmax: i16 = |v|::reduce_max(@a);
+
+    let ok_bytes: bool =
+        a.values[0] == -32768i16 && a.values[1] == -1i16 && a.values[4] == 4660i16 && a.values[5] == 32767i16
+        && back.values[0] == 0x00u8 && back.values[1] == 0x80u8
+        && back.values[8] == 0x34u8 && back.values[9] == 0x12u8
+        && swapped.values[4] == 13330i16
+        && neg.values[0] == -32768i16 && neg.values[1] == 1i16 && neg.values[7] == -42i16;
+
+    // Lanes > 1: indices 4 (4660), 5 (32767), 7 (42) => 0b1011_0000 = 176
+    // Lanes == 1: index 3 => 0b0000_1000 = 8
+    // Lanes < 1: indices 0, 1, 2, 6 => 0b0100_0111 = 71
+    let ok_cmp: bool =
+        |mask|::to_bitmask_u16x8(@eq) == 8u64
+        && |mask|::to_bitmask_u16x8(@ne) == 247u64
+        && |mask|::to_bitmask_u16x8(@gt) == 176u64
+        && |mask|::to_bitmask_u16x8(@lt) == 71u64
+        && |mask|::to_bitmask_u16x8(@ge) == 184u64
+        && |mask|::to_bitmask_u16x8(@le) == 79u64
+        && sel.values[0] == 1i16 && sel.values[4] == 4660i16 && sel.values[7] == 42i16
+        && mx.values[0] == 1i16 && mx.values[5] == 32767i16 && mx.values[6] == 1i16;
+
+    let ok_bits: bool =
+        bxor.values[2] == 1i16 && bxor.values[3] == 0i16
+        && bor.values[2] == 1i16 && bor.values[7] == 43i16
+        && bnot.values[0] == -2i16;
+
+    let ok_perm: bool =
+        shl.values[0] == 0i16 && shl.values[2] == 4660i16 && shl.values[6] == 0i16 && shl.values[7] == 0i16
+        && shr.values[0] == 0i16 && shr.values[1] == 0i16 && shr.values[2] == -32768i16 && shr.values[7] == 32767i16
+        && rotl.values[0] == 1i16 && rotl.values[5] == -32768i16 && rotl.values[7] == 0i16
+        && rotr.values[0] == 32767i16 && rotr.values[1] == -10i16 && rotr.values[2] == 42i16 && rotr.values[3] == -32768i16;
+
+    // Sum mod 65536: -32768 + -1 + 0 + 1 + 4660 + 32767 + -10 + 42 = 4691
+    let ok_red: bool = rsum == 4691i16 && rmin == -32768i16 && rmax == 32767i16;
+
+    transition ok_bytes && ok_cmp && ok_bits && ok_perm && ok_red {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    let scratch = selected_project_source(source, SELECTIONS[1]);
+    let build = scratch.path().join("build.omg");
+    let base = fs::read_to_string(&build).unwrap();
+    for target in ["linux_x86_64", "linux_arm64"] {
+        let build_source = base
+            .lines()
+            .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(&build, build_source).unwrap();
+        let (output, report) = observations::run(&scratch, &["--target", target], &["build.omg"]);
+        assert!(output.status.success(), "{target} build: {report}");
+    }
+}
