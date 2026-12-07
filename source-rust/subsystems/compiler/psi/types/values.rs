@@ -12,7 +12,7 @@ pub(crate) mod places {
     /// Unlike a portable proof path, it can name machine-local selectors.
     /// Different paths may still address the same cell; equality alone
     /// does not establish disjoint storage.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    #[derive(Debug, Clone, Copy, Eq)]
     pub enum ResolvedStructuralPathSegment {
         /// ownership.md: "Record segments use the exact field identity".
         Field(StructuralFieldId),
@@ -53,6 +53,116 @@ pub(crate) mod places {
         /// The opaque contents packet of a type parameter. This logical
         /// location can move with its value but is never a captured address.
         UnknownContents,
+    }
+
+    impl ResolvedStructuralPathSegment {
+        #[inline]
+        const fn variant_rank(self) -> u8 {
+            match self {
+                Self::Field(_) => 0,
+                Self::Case(_) => 1,
+                Self::FixedIndex(_) => 2,
+                Self::FixedRange { .. } => 3,
+                Self::RuntimeIndex { .. } => 4,
+                Self::Extent => 5,
+                Self::RepresentationView { .. } => 6,
+                Self::Referent => 7,
+                Self::AnyElement => 8,
+                Self::UnknownContents => 9,
+            }
+        }
+    }
+
+    impl PartialEq for ResolvedStructuralPathSegment {
+        #[inline]
+        fn eq(&self, other: &Self) -> bool {
+            match (*self, *other) {
+                (Self::Field(a), Self::Field(b)) => a == b,
+                (Self::Case(a), Self::Case(b)) => a == b,
+                (Self::Referent, Self::Referent)
+                | (Self::Extent, Self::Extent)
+                | (Self::AnyElement, Self::AnyElement)
+                | (Self::UnknownContents, Self::UnknownContents) => true,
+                (Self::FixedIndex(a), Self::FixedIndex(b)) => a == b,
+                (
+                    Self::FixedRange { start: s1, end: e1 },
+                    Self::FixedRange { start: s2, end: e2 },
+                ) => s1 == s2 && e1 == e2,
+                (Self::RuntimeIndex { selector: a }, Self::RuntimeIndex { selector: b }) => a == b,
+                (
+                    Self::RepresentationView {
+                        structural_type: t1,
+                        stored_scalar: s1,
+                    },
+                    Self::RepresentationView {
+                        structural_type: t2,
+                        stored_scalar: s2,
+                    },
+                ) => t1 == t2 && s1 == s2,
+                _ => false,
+            }
+        }
+    }
+
+    impl std::hash::Hash for ResolvedStructuralPathSegment {
+        #[inline]
+        fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+            self.variant_rank().hash(state);
+            match *self {
+                Self::Field(field) => field.hash(state),
+                Self::Case(case) => case.hash(state),
+                Self::FixedIndex(index) => index.hash(state),
+                Self::FixedRange { start, end } => {
+                    start.hash(state);
+                    end.hash(state);
+                }
+                Self::RuntimeIndex { selector } => selector.hash(state),
+                Self::RepresentationView {
+                    structural_type,
+                    stored_scalar,
+                } => {
+                    structural_type.hash(state);
+                    stored_scalar.hash(state);
+                }
+                Self::Extent | Self::Referent | Self::AnyElement | Self::UnknownContents => {}
+            }
+        }
+    }
+
+    impl PartialOrd for ResolvedStructuralPathSegment {
+        #[inline]
+        fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+            Some(self.cmp(other))
+        }
+    }
+
+    impl Ord for ResolvedStructuralPathSegment {
+        #[inline]
+        fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+            match (*self, *other) {
+                (Self::Field(a), Self::Field(b)) => a.cmp(&b),
+                (Self::Case(a), Self::Case(b)) => a.cmp(&b),
+                (Self::FixedIndex(a), Self::FixedIndex(b)) => a.cmp(&b),
+                (
+                    Self::FixedRange { start: s1, end: e1 },
+                    Self::FixedRange { start: s2, end: e2 },
+                ) => s1.cmp(&s2).then_with(|| e1.cmp(&e2)),
+                (Self::RuntimeIndex { selector: a }, Self::RuntimeIndex { selector: b }) => {
+                    a.cmp(&b)
+                }
+                (
+                    Self::RepresentationView {
+                        structural_type: t1,
+                        stored_scalar: s1,
+                    },
+                    Self::RepresentationView {
+                        structural_type: t2,
+                        stored_scalar: s2,
+                    },
+                ) => t1.cmp(&t2).then_with(|| s1.cmp(&s2)),
+                (a, b) => a.variant_rank().cmp(&b.variant_rank()),
+            }
+        }
     }
 
     #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
