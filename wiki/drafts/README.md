@@ -85,6 +85,8 @@ under `wiki/drafts/measurements/`.
   markers and subsystem commands; delete on implementation closure.
 - [Normalized call inventory](designs/normalized_call_inventory_unification.md):
   collapse duplicated forms without losing distinctions; delete after retirement.
+- [WebAssembly (`wasm32`) target plan](designs/wasm_target_plan.md):
+  architecture and phased plan for a first-class `wasm32` build target branching after Stage 02; delete once implemented and verified in CI.
 
 Unresolved source choices belong in [OWNER_QUESTIONS.md](../../OWNER_QUESTIONS.md).
 Missing implementation of a settled rule does not. A link from an active task
