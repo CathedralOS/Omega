@@ -113,14 +113,9 @@ public machine div(
     left: @|simd|::Lanes<f32, 4>,
     right: @|simd|::Lanes<f32, 4>
 ) -> |simd|::Lanes<f32, 4> {
-    |simd|::Lanes {
-        values: [
-            left.values[0] / right.values[0],
-            left.values[1] / right.values[1],
-            left.values[2] / right.values[2],
-            left.values[3] / right.values[3]
-        ]
-    }
+    mutable values: [f32; 4];
+    asm { vdivps values, left.values, right.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine neg(input: @|simd|::Lanes<f32, 4>) -> |simd|::Lanes<f32, 4> {

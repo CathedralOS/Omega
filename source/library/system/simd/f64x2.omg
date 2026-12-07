@@ -71,36 +71,36 @@ public machine add(
     left: @|simd|::Lanes<f64, 2>,
     right: @|simd|::Lanes<f64, 2>
 ) -> |simd|::Lanes<f64, 2> {
-    |simd|::Lanes {
-        values: [left.values[0] + right.values[0], left.values[1] + right.values[1]]
-    }
+    mutable values: [f64; 2];
+    asm { vaddpd values, left.values, right.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine sub(
     left: @|simd|::Lanes<f64, 2>,
     right: @|simd|::Lanes<f64, 2>
 ) -> |simd|::Lanes<f64, 2> {
-    |simd|::Lanes {
-        values: [left.values[0] - right.values[0], left.values[1] - right.values[1]]
-    }
+    mutable values: [f64; 2];
+    asm { vsubpd values, left.values, right.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine mul(
     left: @|simd|::Lanes<f64, 2>,
     right: @|simd|::Lanes<f64, 2>
 ) -> |simd|::Lanes<f64, 2> {
-    |simd|::Lanes {
-        values: [left.values[0] * right.values[0], left.values[1] * right.values[1]]
-    }
+    mutable values: [f64; 2];
+    asm { vmulpd values, left.values, right.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine div(
     left: @|simd|::Lanes<f64, 2>,
     right: @|simd|::Lanes<f64, 2>
 ) -> |simd|::Lanes<f64, 2> {
-    |simd|::Lanes {
-        values: [left.values[0] / right.values[0], left.values[1] / right.values[1]]
-    }
+    mutable values: [f64; 2];
+    asm { vdivpd values, left.values, right.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine neg(input: @|simd|::Lanes<f64, 2>) -> |simd|::Lanes<f64, 2> {

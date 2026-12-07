@@ -307,6 +307,11 @@ field!(
         semantic_vocabulary::PackedFloatBinaryOperation::SubF32x8 => bytes.u8(5),
         semantic_vocabulary::PackedFloatBinaryOperation::MulF32x8 => bytes.u8(6),
         semantic_vocabulary::PackedFloatBinaryOperation::StepUpF32x64 => bytes.u8(7),
+        semantic_vocabulary::PackedFloatBinaryOperation::DivF32x4 => bytes.u8(8),
+        semantic_vocabulary::PackedFloatBinaryOperation::AddF64x2 => bytes.u8(9),
+        semantic_vocabulary::PackedFloatBinaryOperation::SubF64x2 => bytes.u8(10),
+        semantic_vocabulary::PackedFloatBinaryOperation::MulF64x2 => bytes.u8(11),
+        semantic_vocabulary::PackedFloatBinaryOperation::DivF64x2 => bytes.u8(12),
     }
 );
 field!(

@@ -1158,6 +1158,66 @@ fn u8x16_byte_compare_bit_and_movemask_neon_words_match_golden() {
             &["q1", "q2", "q0"],
             &[0x4ea2_3420],
         ),
+        (
+            Kind::PackedDivF32x4,
+            Fam::PackedDivF32x4,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x6e21_fc00, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedAddF64x2,
+            Fam::PackedAddF64x2,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x4e61_d400, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedSubF64x2,
+            Fam::PackedSubF64x2,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x4ee1_d400, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedMulF64x2,
+            Fam::PackedMulF64x2,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x6e61_dc00, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedDivF64x2,
+            Fam::PackedDivF64x2,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x6e61_fc00, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedDivF32x4Reg,
+            Fam::PackedDivF32x4Reg,
+            &["q1", "q2", "q0"],
+            &[0x6e22_fc20],
+        ),
+        (
+            Kind::PackedAddF64x2Reg,
+            Fam::PackedAddF64x2Reg,
+            &["q1", "q2", "q0"],
+            &[0x4e62_d420],
+        ),
+        (
+            Kind::PackedSubF64x2Reg,
+            Fam::PackedSubF64x2Reg,
+            &["q1", "q2", "q0"],
+            &[0x4ee2_d420],
+        ),
+        (
+            Kind::PackedMulF64x2Reg,
+            Fam::PackedMulF64x2Reg,
+            &["q1", "q2", "q0"],
+            &[0x6e62_dc20],
+        ),
+        (
+            Kind::PackedDivF64x2Reg,
+            Fam::PackedDivF64x2Reg,
+            &["q1", "q2", "q0"],
+            &[0x6e62_fc20],
+        ),
     ];
     for &(kind, family, names, expected_words) in cases {
         let ops = vs(p, names);

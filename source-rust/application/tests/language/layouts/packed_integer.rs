@@ -3180,3 +3180,116 @@ public machine main() crashes? Trap {
         }
     }
 }
+
+#[test]
+fn hardware_float_128_vdivps_and_f64x2_ops_match_psi_and_native() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/f32x4.omg as f32x4;
+use {system}/simd/f64x2.omg as f64x2;
+use {system}/arch/x86_64.omg as x86;
+use {system}/arch/aarch64.omg as arm;
+
+public machine main() crashes? Trap {
+    // 1. Hardware vdivps via portable f32x4::div and chained register promotion
+    let a32: |simd|::Lanes<f32, 4> = |f32x4|::load(@[9.0f32, -15.0f32, 7.5f32, 1.0f32]);
+    let b32: |simd|::Lanes<f32, 4> = |f32x4|::load(@[3.0f32, 5.0f32, 2.5f32, 4.0f32]);
+    let q32: |simd|::Lanes<f32, 4> = |f32x4|::div(@a32, @b32);
+    let q32_scaled: |simd|::Lanes<f32, 4> = |f32x4|::mul(@q32, @b32);
+    let ok_f32: bool =
+        q32.values[0] == 3.0f32
+        && q32.values[1] == -3.0f32
+        && q32.values[2] == 3.0f32
+        && q32.values[3] == 0.25f32
+        && q32_scaled.values[0] == 9.0f32
+        && q32_scaled.values[1] == -15.0f32
+        && q32_scaled.values[2] == 7.5f32
+        && q32_scaled.values[3] == 1.0f32;
+
+    // 2. Hardware vaddpd / vsubpd / vmulpd / vdivpd via portable f64x2
+    let a64: |simd|::Lanes<f64, 2> = |f64x2|::load(@[12.5f64, -9.0f64]);
+    let b64: |simd|::Lanes<f64, 2> = |f64x2|::load(@[2.5f64, 3.0f64]);
+    let sum64: |simd|::Lanes<f64, 2> = |f64x2|::add(@a64, @b64);
+    let diff64: |simd|::Lanes<f64, 2> = |f64x2|::sub(@sum64, @b64);
+    let prod64: |simd|::Lanes<f64, 2> = |f64x2|::mul(@a64, @b64);
+    let quot64: |simd|::Lanes<f64, 2> = |f64x2|::div(@prod64, @b64);
+    let ok_f64: bool =
+        sum64.values[0] == 15.0f64
+        && sum64.values[1] == -6.0f64
+        && diff64.values[0] == 12.5f64
+        && diff64.values[1] == -9.0f64
+        && prod64.values[0] == 31.25f64
+        && prod64.values[1] == -27.0f64
+        && quot64.values[0] == 12.5f64
+        && quot64.values[1] == -9.0f64;
+
+    // 3. Per-architecture x86_64 & aarch64 float wrappers backed by the 5 new ops
+    let xm0: |x86|::M128 = |x86|::mm_setr_ps(8.0f32, 12.0f32, 20.0f32, 32.0f32);
+    let xm1: |x86|::M128 = |x86|::mm_setr_ps(2.0f32, 3.0f32, 4.0f32, 8.0f32);
+    let xdiv32: |x86|::M128 = |x86|::mm_div_ps(@xm0, @xm1);
+    let xd0: |x86|::M128d = |x86|::mm_setr_pd(10.0f64, -18.0f64);
+    let xd1: |x86|::M128d = |x86|::mm_set_pd(6.0f64, 2.5f64);
+    let xadd64: |x86|::M128d = |x86|::mm_add_pd(@xd0, @xd1);
+    let xsub64: |x86|::M128d = |x86|::mm_sub_pd(@xadd64, @xd1);
+    let xmul64: |x86|::M128d = |x86|::mm_mul_pd(@xd0, @xd1);
+    let xdiv64: |x86|::M128d = |x86|::mm_div_pd(@xmul64, @xd1);
+
+    let am0: |arm|::Float32x4 = |arm|::Float32x4 { lanes: [8.0f32, 12.0f32, 20.0f32, 32.0f32] };
+    let am1: |arm|::Float32x4 = |arm|::Float32x4 { lanes: [2.0f32, 3.0f32, 4.0f32, 8.0f32] };
+    let adiv32: |arm|::Float32x4 = |arm|::vdivq_f32(@am0, @am1);
+    let ad0: |arm|::Float64x2 = |arm|::Float64x2 { lanes: [10.0f64, -18.0f64] };
+    let ad1: |arm|::Float64x2 = |arm|::Float64x2 { lanes: [2.5f64, 6.0f64] };
+    let aadd64: |arm|::Float64x2 = |arm|::vaddq_f64(@ad0, @ad1);
+    let asub64: |arm|::Float64x2 = |arm|::vsubq_f64(@aadd64, @ad1);
+    let amul64: |arm|::Float64x2 = |arm|::vmulq_f64(@ad0, @ad1);
+    let adiv64: |arm|::Float64x2 = |arm|::vdivq_f64(@amul64, @ad1);
+
+    let ok_arch: bool =
+        xdiv32.lanes[0] == 4.0f32
+        && xdiv32.lanes[3] == 4.0f32
+        && xadd64.lanes[0] == 12.5f64
+        && xadd64.lanes[1] == -12.0f64
+        && xsub64.lanes[0] == 10.0f64
+        && xsub64.lanes[1] == -18.0f64
+        && xmul64.lanes[0] == 25.0f64
+        && xmul64.lanes[1] == -108.0f64
+        && xdiv64.lanes[0] == 10.0f64
+        && xdiv64.lanes[1] == -18.0f64
+        && adiv32.lanes[0] == 4.0f32
+        && adiv32.lanes[3] == 4.0f32
+        && aadd64.lanes[0] == 12.5f64
+        && asub64.lanes[1] == -18.0f64
+        && amul64.lanes[0] == 25.0f64
+        && adiv64.lanes[1] == -18.0f64;
+
+    let ok: bool = ok_f32 && ok_f64 && ok_arch;
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}

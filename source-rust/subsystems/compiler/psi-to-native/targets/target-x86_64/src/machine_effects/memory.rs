@@ -47,6 +47,11 @@ macro_rules! declared_semantics {
             | Semantic::PackedMaxU8x16
             | Semantic::PackedCmpEqU32x4
             | Semantic::PackedCmpGtI32x4
+            | Semantic::PackedDivF32x4
+            | Semantic::PackedAddF64x2
+            | Semantic::PackedSubF64x2
+            | Semantic::PackedMulF64x2
+            | Semantic::PackedDivF64x2
             | Semantic::PackedSubF32x4
             | Semantic::PackedMulF32x4
             | Semantic::PackedFmaF32x4
@@ -175,6 +180,11 @@ pub(super) fn declaration(
         | Semantic::PackedMaxU8x16
         | Semantic::PackedCmpEqU32x4
         | Semantic::PackedCmpGtI32x4
+        | Semantic::PackedDivF32x4
+        | Semantic::PackedAddF64x2
+        | Semantic::PackedSubF64x2
+        | Semantic::PackedMulF64x2
+        | Semantic::PackedDivF64x2
         | Semantic::PackedSubF32x4
         | Semantic::PackedMulF32x4
         | Semantic::PackedAbsDiffI16x8

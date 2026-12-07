@@ -397,6 +397,81 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             &[0xc5, 0xf1, 0x66, 0xc2],
         ),
         (
+            Kind::PackedDivF32x4,
+            Family::PackedDivF32x4,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0xc5, 0xf8, 0x5e, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedAddF64x2,
+            Family::PackedAddF64x2,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0xc5, 0xf9, 0x58, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedSubF64x2,
+            Family::PackedSubF64x2,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0xc5, 0xf9, 0x5c, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedMulF64x2,
+            Family::PackedMulF64x2,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0xc5, 0xf9, 0x59, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedDivF64x2,
+            Family::PackedDivF64x2,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0xc5, 0xf9, 0x5e, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedDivF32x4Reg,
+            Family::PackedDivF32x4Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf0, 0x5e, 0xc2],
+        ),
+        (
+            Kind::PackedAddF64x2Reg,
+            Family::PackedAddF64x2Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0x58, 0xc2],
+        ),
+        (
+            Kind::PackedSubF64x2Reg,
+            Family::PackedSubF64x2Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0x5c, 0xc2],
+        ),
+        (
+            Kind::PackedMulF64x2Reg,
+            Family::PackedMulF64x2Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0x59, 0xc2],
+        ),
+        (
+            Kind::PackedDivF64x2Reg,
+            Family::PackedDivF64x2Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0x5e, 0xc2],
+        ),
+        (
             Kind::PackedShiftLeftU32x4 { count: 0 },
             Family::PackedShiftLeftU32x4,
             &["rdi", "rsi"],

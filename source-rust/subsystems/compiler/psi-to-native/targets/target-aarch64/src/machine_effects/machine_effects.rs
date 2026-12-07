@@ -266,6 +266,11 @@ fn declaration(
                 | MachineSemanticKind::PackedMaxU8x16
                 | MachineSemanticKind::PackedCmpEqU32x4
                 | MachineSemanticKind::PackedCmpGtI32x4
+                | MachineSemanticKind::PackedDivF32x4
+                | MachineSemanticKind::PackedAddF64x2
+                | MachineSemanticKind::PackedSubF64x2
+                | MachineSemanticKind::PackedMulF64x2
+                | MachineSemanticKind::PackedDivF64x2
                 | MachineSemanticKind::PackedDot1F32x8
                 | MachineSemanticKind::PackedStepUpF32x64
         ) {
@@ -415,6 +420,11 @@ fn declaration(
                 | MachineSemanticKind::PackedMaxU8x16
                 | MachineSemanticKind::PackedCmpEqU32x4
                 | MachineSemanticKind::PackedCmpGtI32x4
+                | MachineSemanticKind::PackedDivF32x4
+                | MachineSemanticKind::PackedAddF64x2
+                | MachineSemanticKind::PackedSubF64x2
+                | MachineSemanticKind::PackedMulF64x2
+                | MachineSemanticKind::PackedDivF64x2
                 | MachineSemanticKind::PackedAbsI16x8
                 | MachineSemanticKind::PackedShiftRightArithmeticI16x8
                 | MachineSemanticKind::PackedShiftRightArithmeticI32x4
@@ -796,6 +806,11 @@ fn encoded_effects(
         | S::PackedMaxU8x16
         | S::PackedCmpEqU32x4
         | S::PackedCmpGtI32x4
+        | S::PackedDivF32x4
+        | S::PackedAddF64x2
+        | S::PackedSubF64x2
+        | S::PackedMulF64x2
+        | S::PackedDivF64x2
         | S::PackedMulI32x4
         | S::PackedSubI32x4
         | S::PackedPackI32x4PairToI16x8Saturating
@@ -1139,6 +1154,11 @@ fn encoded_effects(
         | S::PackedMaxU8x16Reg
         | S::PackedCmpEqU32x4Reg
         | S::PackedCmpGtI32x4Reg
+        | S::PackedDivF32x4Reg
+        | S::PackedAddF64x2Reg
+        | S::PackedSubF64x2Reg
+        | S::PackedMulF64x2Reg
+        | S::PackedDivF64x2Reg
         | S::PackedMulI32x4Reg
         | S::PackedSubI32x4Reg => plain(vec![0, 1], vec![2]),
         S::PackedPackI32x4PairToI16x8SaturatingReg
@@ -1409,6 +1429,11 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::PackedMaxU8x16
         | MachineSemanticKind::PackedCmpEqU32x4
         | MachineSemanticKind::PackedCmpGtI32x4
+        | MachineSemanticKind::PackedDivF32x4
+        | MachineSemanticKind::PackedAddF64x2
+        | MachineSemanticKind::PackedSubF64x2
+        | MachineSemanticKind::PackedMulF64x2
+        | MachineSemanticKind::PackedDivF64x2
         | MachineSemanticKind::PackedMulI32x4
         | MachineSemanticKind::PackedSubI32x4
         | MachineSemanticKind::PackedConcatU8x8

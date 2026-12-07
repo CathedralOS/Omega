@@ -14,6 +14,10 @@ public data M128 {
     lanes: [f32; 4];
 }
 
+public data M128d {
+    lanes: [f64; 2];
+}
+
 public data M256 {
     lanes: [f32; 8];
 }
@@ -145,6 +149,22 @@ public machine mm_setr_ps(e0: f32, e1: f32, e2: f32, e3: f32) -> M128 {
     M128 { lanes: [e0, e1, e2, e3] }
 }
 
+public machine mm_setzero_pd() -> M128d {
+    M128d { lanes: [0.0f64, 0.0f64] }
+}
+
+public machine mm_set1_pd(value: f64) -> M128d {
+    M128d { lanes: [value, value] }
+}
+
+public machine mm_set_pd(e1: f64, e0: f64) -> M128d {
+    M128d { lanes: [e0, e1] }
+}
+
+public machine mm_setr_pd(e0: f64, e1: f64) -> M128d {
+    M128d { lanes: [e0, e1] }
+}
+
 public machine mm256_setzero_ps() -> M256 {
     M256 { lanes: [0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32] }
 }
@@ -230,6 +250,19 @@ requires destination.length >= 4u64 && offset <= destination.length - 4u64 {
     destination[offset + 1u64] = value.lanes[1];
     destination[offset + 2u64] = value.lanes[2];
     destination[offset + 3u64] = value.lanes[3];
+}
+
+public machine mm_loadu_pd(source: @[f64], offset: u64) -> M128d
+requires source.length >= 2u64 && offset <= source.length - 2u64 {
+    M128d {
+        lanes: [source[offset], source[offset + 1u64]]
+    }
+}
+
+public machine mm_storeu_pd(destination: @mutable [f64], offset: u64, value: @M128d)
+requires destination.length >= 2u64 && offset <= destination.length - 2u64 {
+    destination[offset] = value.lanes[0];
+    destination[offset + 1u64] = value.lanes[1];
 }
 
 public machine mm256_loadu_ps(source: @[f32], offset: u64) -> M256
@@ -491,6 +524,36 @@ public machine mm_mul_ps(a: @M128, b: @M128) -> M128 {
     mutable out: [f32; 4];
     asm { vmulps out, a.lanes, b.lanes }
     M128 { lanes: out }
+}
+
+public machine mm_div_ps(a: @M128, b: @M128) -> M128 {
+    mutable out: [f32; 4];
+    asm { vdivps out, a.lanes, b.lanes }
+    M128 { lanes: out }
+}
+
+public machine mm_add_pd(a: @M128d, b: @M128d) -> M128d {
+    mutable out: [f64; 2];
+    asm { vaddpd out, a.lanes, b.lanes }
+    M128d { lanes: out }
+}
+
+public machine mm_sub_pd(a: @M128d, b: @M128d) -> M128d {
+    mutable out: [f64; 2];
+    asm { vsubpd out, a.lanes, b.lanes }
+    M128d { lanes: out }
+}
+
+public machine mm_mul_pd(a: @M128d, b: @M128d) -> M128d {
+    mutable out: [f64; 2];
+    asm { vmulpd out, a.lanes, b.lanes }
+    M128d { lanes: out }
+}
+
+public machine mm_div_pd(a: @M128d, b: @M128d) -> M128d {
+    mutable out: [f64; 2];
+    asm { vdivpd out, a.lanes, b.lanes }
+    M128d { lanes: out }
 }
 
 public machine mm_fmadd_ps(a: @M128, b: @M128, c: @M128) -> M128 {
