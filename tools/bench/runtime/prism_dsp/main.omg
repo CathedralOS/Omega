@@ -13,7 +13,7 @@
 //   4. RGB24->RGBA8 byte-shuffle + planar 3/4-channel deinterleave/interleave
 //      (`u8x16::{shuffle_bytes, bit_or, deinterleave3_u8x16, interleave3_u8x16,
 //      deinterleave4_u8x16, interleave4_u8x16}`)
-//   5. Video 4x4/8x8 integer transform + transpose (`i16x8`, `u32x4::*_i32x4`,
+//   5. Video 4x4/8x8 integer transform + transpose (`i16x8`, `i32x4`,
 //      `transpose::transpose4x4_pair`)
 //   6. Audio 4-accumulator polyphase FIR (`f32x4::{fma, add, sub, mul}`)
 
@@ -26,6 +26,7 @@ use {system}/arguments.omg as args_svc;
 use {system}/console.omg as console;
 use {system}/simd/f32x4.omg as f32x4;
 use {system}/simd/i16x8.omg as i16x8;
+use {system}/simd/i32x4.omg as i32x4;
 use {system}/simd/simd.omg as simd;
 use {system}/simd/transpose.omg as transpose;
 use {system}/simd/u32x4.omg as u32x4;
@@ -487,18 +488,18 @@ machine video_tx_pass(st: @mutable PrismState) terminates? {
     let tr: |simd|::Rows4x4 = |transpose|::transpose4x4_pair(@tr_in);
 
     let c32_arr: [i32; 4] = [181i32, 236i32, 98i32, 181i32];
-    let c32: |simd|::Lanes<i32, 4> = |u32x4|::load_i32x4(@c32_arr);
-    let lo0: |simd|::Lanes<i32, 4> = |u32x4|::widen_low_i16x8(@tr.row0);
-    let hi0: |simd|::Lanes<i32, 4> = |u32x4|::widen_high_i16x8(@tr.row0);
-    let lo1: |simd|::Lanes<i32, 4> = |u32x4|::widen_low_i16x8(@tr.row1);
-    let hi1: |simd|::Lanes<i32, 4> = |u32x4|::widen_high_i16x8(@tr.row1);
-    let plo: |simd|::Lanes<i32, 4> = |u32x4|::wrapping_mul_i32x4(@lo0, @c32);
-    let phi: |simd|::Lanes<i32, 4> = |u32x4|::wrapping_mul_i32x4(@hi0, @c32);
-    let mlo: |simd|::Lanes<i32, 4> = |u32x4|::wrapping_add_i32x4(@plo, @lo1);
-    let mhi: |simd|::Lanes<i32, 4> = |u32x4|::wrapping_sub_i32x4(@phi, @hi1);
-    let slo: |simd|::Lanes<i32, 4> = |u32x4|::rounding_shift_right_arithmetic_i32x4::<8>(@mlo);
-    let shi: |simd|::Lanes<i32, 4> = |u32x4|::rounding_shift_right_arithmetic_i32x4::<8>(@mhi);
-    let p0: |simd|::Lanes<i16, 8> = |u32x4|::pack_i32x4_pair_to_i16x8(@slo, @shi);
+    let c32: |simd|::Lanes<i32, 4> = |i32x4|::load(@c32_arr);
+    let lo0: |simd|::Lanes<i32, 4> = |i32x4|::widen_low_i16x8(@tr.row0);
+    let hi0: |simd|::Lanes<i32, 4> = |i32x4|::widen_high_i16x8(@tr.row0);
+    let lo1: |simd|::Lanes<i32, 4> = |i32x4|::widen_low_i16x8(@tr.row1);
+    let hi1: |simd|::Lanes<i32, 4> = |i32x4|::widen_high_i16x8(@tr.row1);
+    let plo: |simd|::Lanes<i32, 4> = |i32x4|::wrapping_mul(@lo0, @c32);
+    let phi: |simd|::Lanes<i32, 4> = |i32x4|::wrapping_mul(@hi0, @c32);
+    let mlo: |simd|::Lanes<i32, 4> = |i32x4|::wrapping_add(@plo, @lo1);
+    let mhi: |simd|::Lanes<i32, 4> = |i32x4|::wrapping_sub(@phi, @hi1);
+    let slo: |simd|::Lanes<i32, 4> = |i32x4|::rounding_shift_right_arithmetic::<8>(@mlo);
+    let shi: |simd|::Lanes<i32, 4> = |i32x4|::rounding_shift_right_arithmetic::<8>(@mhi);
+    let p0: |simd|::Lanes<i16, 8> = |i32x4|::pack_pair_i16x8(@slo, @shi);
 
     let narrowed: |simd|::Lanes<u8, 16> = |i16x8|::saturating_narrow_pair_u8x16(@p0, @tr.row2);
     let re_w0: |simd|::Lanes<i16, 8> = widen_u8x8_at(@narrowed.values[..], 0);

@@ -983,7 +983,7 @@ fn signed_dword_shifts_preserve_sign_and_round_down() {
     let mut checks = Vec::new();
     for count in [0, 1, 7, 9, 31] {
         operations.push_str(&format!(
-            "let r{count}: |simd|::Lanes<i32, 4> = |words|::shift_right_arithmetic_i32x4::<{count}u64>(@input);\n"
+            "let r{count}: |simd|::Lanes<i32, 4> = |words|::shift_right_arithmetic::<{count}u64>(@input);\n"
         ));
         for (i, value) in lanes.iter().enumerate() {
             checks.push(format!("r{count}.values[{i}] == {}i32", value >> count));
@@ -992,7 +992,7 @@ fn signed_dword_shifts_preserve_sign_and_round_down() {
     let checks = checks.join(" && ");
     assert_silent_return_under_each_selection(&format!(
         r#"
-use {{system}}/simd/u32x4.omg as words;
+use {{system}}/simd/i32x4.omg as words;
 use {{system}}/simd/simd.omg as simd;
 public machine main() crashes? Trap {{
     let input: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{input}] }};
@@ -1019,12 +1019,12 @@ fn signed_dword_products_wrap_independently() {
         .join(" && ");
     let source = format!(
         r#"
-use {{system}}/simd/u32x4.omg as words;
+use {{system}}/simd/i32x4.omg as words;
 use {{system}}/simd/simd.omg as simd;
 public machine main() crashes? Trap {{
     let a: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{}] }};
     let b: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{}] }};
-    let product: |simd|::Lanes<i32, 4> = |words|::wrapping_mul_i32x4(@a, @b);
+    let product: |simd|::Lanes<i32, 4> = |words|::wrapping_mul(@a, @b);
     transition {checks} {{ true -> done(), false -> wrong() }}
     machine done() {{}}
     machine wrong() crashes Trap {{ crash Trap; }}
@@ -1050,12 +1050,12 @@ fn signed_dword_subtractions_wrap_independently() {
         .join(" && ");
     let source = format!(
         r#"
-use {{system}}/simd/u32x4.omg as words;
+use {{system}}/simd/i32x4.omg as words;
 use {{system}}/simd/simd.omg as simd;
 public machine main() crashes? Trap {{
     let a: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{}] }};
     let b: |simd|::Lanes<i32, 4> = |simd|::Lanes {{ values: [{}] }};
-    let difference: |simd|::Lanes<i32, 4> = |words|::wrapping_sub_i32x4(@a, @b);
+    let difference: |simd|::Lanes<i32, 4> = |words|::wrapping_sub(@a, @b);
     transition {checks} {{ true -> done(), false -> wrong() }}
     machine done() {{}}
     machine wrong() crashes Trap {{ crash Trap; }}
@@ -1130,7 +1130,7 @@ fn signed_width_changes_match_scalar_lanes() {
         r#"
 use {system}/simd/simd.omg as simd;
 use {system}/simd/i16x8.omg as words;
-use {system}/simd/u32x4.omg as dwords;
+use {system}/simd/i32x4.omg as dwords;
 
 public machine main() crashes? Trap {
     let short: [i16; 4] = [-32768i16, -1i16, 0i16, 32767i16];
@@ -1139,7 +1139,7 @@ public machine main() crashes? Trap {
     let b: |simd|::Lanes<i32, 4> = |simd|::Lanes { values: [-32769i32, -32768i32, 32767i32, 32768i32] };
     let wide: |simd|::Lanes<i32, 4> = |dwords|::widen_i16x4(@short);
     let dup: |simd|::Lanes<i16, 8> = |words|::widen_dup_u8x4(@octets);
-    let pair: |simd|::Lanes<i16, 8> = |dwords|::pack_i32x4_pair_to_i16x8(@a, @b);
+    let pair: |simd|::Lanes<i16, 8> = |dwords|::pack_pair_i16x8(@a, @b);
     let low: |simd|::Lanes<i32, 4> = |dwords|::widen_low_i16x8(@pair);
     let high: |simd|::Lanes<i32, 4> = |dwords|::widen_high_i16x8(@pair);
     let narrow: [i16; 4] = |dwords|::saturating_narrow_i16x4(@b);
@@ -1169,7 +1169,7 @@ public machine main() crashes? Trap {
     let bytes: Vec<_> = pair.iter().chain(&dup).map(|&x| x.clamp(0, 255)).collect();
     check("bytes.values", "u8", &bytes);
     for shift in [0, 1, 15, 31] {
-        source.push_str(&format!("    let r{shift}: |simd|::Lanes<i32, 4> = |dwords|::rounding_shift_right_arithmetic_i32x4::<{shift}u64>(@a);\n"));
+        source.push_str(&format!("    let r{shift}: |simd|::Lanes<i32, 4> = |dwords|::rounding_shift_right_arithmetic::<{shift}u64>(@a);\n"));
         let rounded = a.map(|x| {
             if shift == 0 {
                 x

@@ -3,9 +3,9 @@
 // Usage: bench_runtime_simd <iters> [seed]
 //
 // Runs `iters` passes over 64 packed 4-lane vectors (256 lanes per pass) using
-// portable `{system}/simd/u32x4.omg` vector operations (`vpaddd`, `vpmulld`,
-// `vpsubd_i32`, `vpsrad`, `vpslld`, `vpsrld`) so native x86-64/AArch64 and Psi
-// agree bit-for-bit.
+// portable `{system}/simd/i32x4.omg` and `{system}/simd/u32x4.omg` vector
+// operations (`vpaddd`, `vpmulld`, `vpsubd_i32`, `vpsrad`, `vpslld`, `vpsrld`)
+// so native x86-64/AArch64 and Psi agree bit-for-bit.
 
 use {bench_runtime_harness}/harness.omg as h;
 use {omega}/language/core/numeric/numeric_policy.omg;
@@ -13,6 +13,7 @@ use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {system}/arguments.omg as args_svc;
 use {system}/console.omg as console;
+use {system}/simd/i32x4.omg as i4;
 use {system}/simd/simd.omg as simd;
 use {system}/simd/u32x4.omg as v4;
 use {system}/time.omg as time;
@@ -97,14 +98,14 @@ machine run_simd_passes(st: @mutable SimdState, iters: u64) terminates? {
     machine step(st: @mutable SimdState, iter: u64, iters: u64, i: u64)
     requires iter < iters && i < N_VECS terminates? {
         let next_i: u64 = (i + 1) & 63;
-        let va: |simd|::Lanes<i32, 4> = |v4|::load_i32x4(@st.a[i]);
-        let vb: |simd|::Lanes<i32, 4> = |v4|::load_i32x4(@st.b[i]);
-        let vn: |simd|::Lanes<i32, 4> = |v4|::load_i32x4(@st.a[next_i]);
-        let prod: |simd|::Lanes<i32, 4> = |v4|::wrapping_mul_i32x4(@va, @vb);
-        let shifted: |simd|::Lanes<i32, 4> = |v4|::shift_right_arithmetic_i32x4::<5>(@prod);
-        let sum: |simd|::Lanes<i32, 4> = |v4|::wrapping_add_i32x4(@shifted, @vn);
-        let diff: |simd|::Lanes<i32, 4> = |v4|::wrapping_sub_i32x4(@sum, @vb);
-        |v4|::store_i32x4(@mutable st.a[i], @diff);
+        let va: |simd|::Lanes<i32, 4> = |i4|::load(@st.a[i]);
+        let vb: |simd|::Lanes<i32, 4> = |i4|::load(@st.b[i]);
+        let vn: |simd|::Lanes<i32, 4> = |i4|::load(@st.a[next_i]);
+        let prod: |simd|::Lanes<i32, 4> = |i4|::wrapping_mul(@va, @vb);
+        let shifted: |simd|::Lanes<i32, 4> = |i4|::shift_right_arithmetic::<5>(@prod);
+        let sum: |simd|::Lanes<i32, 4> = |i4|::wrapping_add(@shifted, @vn);
+        let diff: |simd|::Lanes<i32, 4> = |i4|::wrapping_sub(@sum, @vb);
+        |i4|::store(@mutable st.a[i], @diff);
 
         let vu: |simd|::Lanes<u32, 4> = |v4|::load(@st.u[i]);
         let vnu: |simd|::Lanes<u32, 4> = |v4|::load(@st.u[next_i]);

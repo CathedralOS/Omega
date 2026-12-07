@@ -150,6 +150,48 @@ requires Count < 32u64 {
     |simd|::Lanes { values: values }
 }
 
+public machine rounding_shift_right_arithmetic<const Count: u64>(
+    input: @|simd|::Lanes<i32, 4>
+) -> |simd|::Lanes<i32, 4>
+requires Count < 32u64 {
+    mutable values: [i32; 4];
+    asm { vsrshrd values, input.values, Count }
+    |simd|::Lanes { values: values }
+}
+
+public machine widen_i16x4(input: @[i16; 4]) -> |simd|::Lanes<i32, 4> {
+    mutable values: [i32; 4];
+    asm { vpmovsxwd_low4 values, input }
+    |simd|::Lanes { values: values }
+}
+
+public machine widen_low_i16x8(input: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i32, 4> {
+    mutable values: [i32; 4];
+    asm { vwiden_low_i16x8 values, input.values }
+    |simd|::Lanes { values: values }
+}
+
+public machine widen_high_i16x8(input: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i32, 4> {
+    mutable values: [i32; 4];
+    asm { vwiden_high_i16x8 values, input.values }
+    |simd|::Lanes { values: values }
+}
+
+public machine saturating_narrow_i16x4(input: @|simd|::Lanes<i32, 4>) -> [i16; 4] {
+    mutable out: [i16; 4];
+    asm { vpackssdw_low4 out, input.values }
+    out
+}
+
+public machine pack_pair_i16x8(
+    low: @|simd|::Lanes<i32, 4>,
+    high: @|simd|::Lanes<i32, 4>
+) -> |simd|::Lanes<i16, 8> {
+    mutable values: [i16; 8];
+    asm { vpackssdw_i16x8 values, low.values, high.values }
+    |simd|::Lanes { values: values }
+}
+
 public machine cmp_eq(
     left: @|simd|::Lanes<i32, 4>,
     right: @|simd|::Lanes<i32, 4>
