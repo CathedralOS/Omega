@@ -17,7 +17,7 @@ GitHub Pages dashboard above.
 
 | Host target | Hardware profile | Data | Markdown scorecard | Latest revision |
 | --- | --- | --- | --- | --- |
-| `macos_arm64` | Apple M4 Pro (14c · 48 GiB) | [data/macos_arm64--apple-m4-pro-14c-48g.json](data/macos_arm64--apple-m4-pro-14c-48g.json) | [macos_arm64.md](macos_arm64.md) | `5d33391be10` |
+| `macos_arm64` | Apple M4 Pro (14c · 48 GiB) | [data/macos_arm64--apple-m4-pro-14c-48g.json](data/macos_arm64--apple-m4-pro-14c-48g.json) | [macos_arm64.md](macos_arm64.md) | `369ca6654a5` |
 | `linux_x86_64` | — | pending | — | — |
 | `linux_arm64` | — | pending | — | — |
 | `macos_x86_64` | — | pending | — | — |
