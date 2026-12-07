@@ -850,12 +850,19 @@ impl<'a> Replay<'a> {
         };
         if !definitions.is_empty() {
             for definition in definitions.as_ref() {
+                let mut saw_exact = false;
                 for (location, value) in base.slots.values.descendants(definition) {
+                    if location == definition {
+                        saw_exact = true;
+                    }
                     if value.is_some() && !assigned_contains(location) {
                         after.slots_mut().insert(location.clone(), None);
                     }
                 }
-                if !assigned_contains(definition) && after.slots.get(definition) != Some(&None) {
+                if !saw_exact
+                    && !assigned_contains(definition)
+                    && after.slots.get(definition) != Some(&None)
+                {
                     after.slots_mut().insert(definition.clone(), None);
                 }
             }

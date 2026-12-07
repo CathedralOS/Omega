@@ -34,15 +34,24 @@ impl PendingRanks {
     }
 }
 
-fn edge_may_have_cleanup_calls(
-    machine: &DescriptorMachine,
-    position: DescriptorPosition,
+fn direct_call_in(calls: &[DescriptorInvocation]) -> Option<&DescriptorInvocation> {
+    let [call] = calls else {
+        return None;
+    };
+    matches!(
+        call.owner,
+        DescriptorInvocationOwner::Operation(_) | DescriptorInvocationOwner::InvokeNoNormal(_)
+    )
+    .then_some(call)
+}
+
+fn edge_may_have_cleanup_calls_in(
+    calls: &[DescriptorInvocation],
     edge: Option<semantic_vocabulary::EdgeId>,
 ) -> bool {
     let Some(edge) = edge else {
         return false;
     };
-    let calls = machine.calls_at(position);
     if calls.is_empty() {
         return false;
     }
@@ -66,12 +75,11 @@ fn edge_may_have_cleanup_calls(
 
 /// Returns the single cleanup edge at a normal exit, `Ok(None)` if none exist,
 /// or `Err(())` when more than one distinct cleanup edge is present.
-fn single_exit_cleanup_edge(
-    machine: &DescriptorMachine,
-    position: DescriptorPosition,
+fn single_exit_cleanup_edge_in(
+    calls: &[DescriptorInvocation],
 ) -> Result<Option<semantic_vocabulary::EdgeId>, ()> {
     let mut found = None;
-    for call in machine.calls.get(&position).into_iter().flatten().flatten() {
+    for call in calls {
         if let DescriptorInvocationOwner::Cleanup { edge, .. } = call.owner {
             if let Some(previous) = found {
                 if previous != edge {
@@ -202,9 +210,29 @@ impl<'a> Replay<'a> {
             order.len(),
             arena::BuildIndexHasher,
         );
+        let mut flow_by_rank = Vec::with_capacity(order.len());
         for (rank, &point) in order.iter().enumerate() {
             ranks.insert(point, rank);
+            flow_by_rank.push(machine.flow.get(&point)?);
         }
+        let mut is_normal_exit = vec![false; order.len()];
+        for exit in &normal_exit_positions {
+            if let Some(&rank) = ranks.get(exit) {
+                is_normal_exit[rank] = true;
+            }
+        }
+        let has_unresolved_writes = !machine.unresolved_contents_writes.is_empty();
+        let has_calls = !machine.calls.is_empty();
+        let has_case_constructors = !machine.case_constructors.is_empty();
+        let has_contents_transfers = !machine.contents_transfers.is_empty();
+        let has_originations = !machine.originations.is_empty();
+        let has_case_successors = !machine.case_successors.is_empty();
+        let has_call_input_predicates = !machine.payload_edge_predicates.is_empty()
+            && self
+                .call_inputs
+                .as_ref()
+                .is_some_and(|inputs| inputs.machine == machine.id);
+        let visit_bound = machine.flow.len().saturating_mul(4096).max(4096);
         let mut pending = PendingRanks::with_len(order.len());
         pending.insert(ranks[&machine.entry]);
         let mut visits = 0usize;
@@ -215,7 +243,7 @@ impl<'a> Replay<'a> {
                 "descriptor state replay did not stabilize within its bound",
             );
             visits += 1;
-            if visits > machine.flow.len().saturating_mul(4096).max(4096) {
+            if visits > visit_bound {
                 return None;
             }
             *failure = incomplete(
@@ -223,7 +251,13 @@ impl<'a> Replay<'a> {
                 "descriptor flow point has no exact incoming state",
             );
             let before = states.get(&position)?.clone();
-            let step = machine.flow.get(&position)?;
+            let step = flow_by_rank[rank];
+            let calls_at_pos = if has_calls {
+                machine.calls_at(position)
+            } else {
+                &[]
+            };
+            let direct_call = direct_call_in(calls_at_pos);
             let after = {
                 let reads = DescriptorReadDepth::at(machine, &before, Some(&states));
                 *failure = incomplete(
@@ -244,14 +278,14 @@ impl<'a> Replay<'a> {
                     },
                     &case_storage,
                 )?;
-                after.contents_invalidated |=
-                    machine.unresolved_contents_writes.contains(&position);
+                let unresolved_write =
+                    has_unresolved_writes && machine.unresolved_contents_writes.contains(&position);
+                after.contents_invalidated |= unresolved_write;
                 // Escaping a value keeps its loans alive; it does not write
                 // its case tag. The transfer above retires case facts at
                 // actual writes, including unresolved storage queries.
-                if machine.unresolved_contents_writes.contains(&position)
-                    || machine
-                        .direct_call(position)
+                if unresolved_write
+                    || direct_call
                         .is_some_and(|call| !call.argument_contents.iter().all(Option::is_some))
                 {
                     after.cases = Arc::default();
@@ -260,12 +294,16 @@ impl<'a> Replay<'a> {
                     Some(position),
                     "descriptor case establishment has no exact storage subject",
                 );
-                if let Some(constructors) = machine.case_constructors.get(&position) {
+                if has_case_constructors
+                    && let Some(constructors) = machine.case_constructors.get(&position)
+                {
                     for constructor in constructors {
                         super::super::case_flow::establish(self, machine, &mut after, constructor)?;
                     }
                 }
-                if let Some(transfers) = machine.contents_transfers.get(&position) {
+                if has_contents_transfers
+                    && let Some(transfers) = machine.contents_transfers.get(&position)
+                {
                     self.transfer_contents(
                         machine,
                         &before,
@@ -279,7 +317,12 @@ impl<'a> Replay<'a> {
                     Some(position),
                     "descriptor origination has no exact completion coordinate",
                 );
-                if let Some(origins) = machine.originations.get(&position) {
+                let originations = if has_originations {
+                    machine.originations.get(&position)
+                } else {
+                    None
+                };
+                if let Some(origins) = originations {
                     let completed = Some((machine.id, (position.0, position.1.checked_add(1)?)));
                     for (location, origin) in origins {
                         let origin = if matches!(origin, DescriptorCallOrigin::Argument { source, projection } if *source == location.root && location.path.is_empty() && projection == &Projection::new(&[]))
@@ -301,7 +344,7 @@ impl<'a> Replay<'a> {
                 if let Some(formation) = step.native_borrow.as_deref() {
                     let (destination, sources) = formation;
                     let mut values = OriginSet::new();
-                    if let Some(issued) = machine.originations.get(&position) {
+                    if let Some(issued) = originations {
                         for (location, origin) in issued {
                             if location == destination
                                 && matches!(origin, DescriptorCallOrigin::NativeAddress { .. })
@@ -315,7 +358,7 @@ impl<'a> Replay<'a> {
                     }
                     after.slots_mut().insert(destination.clone(), Some(values));
                 }
-                if let Some(call) = machine.direct_call(position)
+                if let Some(call) = direct_call
                     && call.argument_contents.iter().all(Option::is_some)
                     && let Err(detail) = self.apply_invocation(
                         machine,
@@ -345,22 +388,23 @@ impl<'a> Replay<'a> {
                 Some(position),
                 "descriptor case successors differ from actual control flow",
             );
-            if machine
-                .case_successors
-                .get(&position)
-                .is_some_and(|cases| cases.len() != step.successors.len())
-            {
+            let case_successors = if has_case_successors {
+                machine.case_successors.get(&position)
+            } else {
+                None
+            };
+            if case_successors.is_some_and(|cases| cases.len() != step.successors.len()) {
                 return None;
             }
-            if normal_exit_positions.binary_search(&position).is_ok() {
-                let Ok(exit_edge) = single_exit_cleanup_edge(machine, position) else {
+            if is_normal_exit[rank] {
+                let Ok(exit_edge) = single_exit_cleanup_edge_in(calls_at_pos) else {
                     return None;
                 };
                 *failure = incomplete(
                     Some(position),
                     "descriptor normal-exit cleanup state cannot be reconstructed",
                 );
-                let completed = if edge_may_have_cleanup_calls(machine, position, exit_edge) {
+                let completed = if edge_may_have_cleanup_calls_in(calls_at_pos, exit_edge) {
                     self.apply_cleanup_calls(
                         machine,
                         position,
@@ -377,6 +421,11 @@ impl<'a> Replay<'a> {
                 };
                 normal_exits.insert(position, completed);
             }
+            let edge_predicates = if has_call_input_predicates {
+                machine.payload_edge_predicates.get(&position)
+            } else {
+                None
+            };
             let successor_count = step.successors.len();
             let mut remaining_after = Some(after);
             for (ordinal, edge) in step.successors.iter().enumerate() {
@@ -384,22 +433,13 @@ impl<'a> Replay<'a> {
                     Some(position),
                     "descriptor successor has no actual target flow point",
                 );
-                if !machine.flow.contains_key(&edge.target) {
-                    return None;
-                }
+                let &target_rank = ranks.get(&edge.target)?;
                 *failure = incomplete(
                     Some(position),
                     "descriptor case selection cannot be reconstructed",
                 );
-                if self
-                    .call_inputs
-                    .as_ref()
-                    .is_some_and(|inputs| inputs.machine == machine.id)
-                    && let Some(Some(semantic_vocabulary::Proposition::Equal(left, right))) =
-                        machine
-                            .payload_edge_predicates
-                            .get(&position)
-                            .and_then(|edges| edges.get(ordinal))
+                if let Some(Some(semantic_vocabulary::Proposition::Equal(left, right))) =
+                    edge_predicates.and_then(|edges| edges.get(ordinal))
                     && let (Some(left), Some(right)) = (
                         self.call_boolean(machine.id, left),
                         self.call_boolean(machine.id, right),
@@ -418,10 +458,8 @@ impl<'a> Replay<'a> {
                         .expect("non-last successor borrows post-step state")
                         .clone()
                 };
-                if let Some((predicate, truth)) = machine
-                    .case_successors
-                    .get(&position)
-                    .and_then(|cases| cases.get(ordinal))
+                if let Some((predicate, truth)) =
+                    case_successors.and_then(|cases| cases.get(ordinal))
                     && !super::super::case_flow::select(
                         self,
                         machine,
@@ -439,7 +477,7 @@ impl<'a> Replay<'a> {
                     Some(position),
                     "descriptor successor cleanup state cannot be reconstructed",
                 );
-                let has_cleanups = edge_may_have_cleanup_calls(machine, position, edge.edge);
+                let has_cleanups = edge_may_have_cleanup_calls_in(calls_at_pos, edge.edge);
                 let carried = if edge_is_passthrough(edge) {
                     if has_cleanups {
                         self.apply_cleanup_calls(
@@ -482,11 +520,11 @@ impl<'a> Replay<'a> {
                 match states.entry(edge.target) {
                     std::collections::btree_map::Entry::Vacant(slot) => {
                         slot.insert(carried);
-                        pending.insert(ranks[&edge.target]);
+                        pending.insert(target_rank);
                     }
                     std::collections::btree_map::Entry::Occupied(mut slot) => {
                         if merge_state(slot.get_mut(), &carried) {
-                            pending.insert(ranks[&edge.target]);
+                            pending.insert(target_rank);
                         }
                     }
                 }
@@ -495,12 +533,13 @@ impl<'a> Replay<'a> {
         let pruned_before = self.replay_pruned_case_arms(
             machine,
             &order,
+            &flow_by_rank,
             &ranks,
+            &is_normal_exit,
             &states,
             pruned_edges,
             depth,
             &case_storage,
-            &normal_exit_positions,
             &mut arrivals,
             &mut invocation_states,
         );
@@ -537,40 +576,57 @@ impl<'a> Replay<'a> {
         &mut self,
         machine: &DescriptorMachine,
         order: &[DescriptorPosition],
+        flow_by_rank: &[&descriptor_lifetimes::DescriptorFlowStep],
         ranks: &std::collections::HashMap<DescriptorPosition, usize, arena::BuildIndexHasher>,
+        is_normal_exit: &[bool],
         reachable: &States,
         pruned_edges: BTreeMap<(DescriptorPosition, usize), State>,
         depth: usize,
         case_storage: &super::super::case_flow::Storage,
-        normal_exit_positions: &[DescriptorPosition],
         arrivals: &mut States,
         invocation_states: &mut InvocationStates,
     ) -> States {
         if pruned_edges.is_empty() {
             return States::new();
         }
+        let has_unresolved_writes = !machine.unresolved_contents_writes.is_empty();
+        let has_calls = !machine.calls.is_empty();
+        let has_case_constructors = !machine.case_constructors.is_empty();
+        let has_contents_transfers = !machine.contents_transfers.is_empty();
+        let has_originations = !machine.originations.is_empty();
+        let has_case_successors = !machine.case_successors.is_empty();
         let mut pruned = States::new();
         let mut pending = PendingRanks::with_len(order.len());
         for ((position, ordinal), mut selected) in pruned_edges {
-            let Some(step) = machine.flow.get(&position) else {
+            let Some(&rank) = ranks.get(&position) else {
                 continue;
             };
+            let step = flow_by_rank[rank];
             let Some(edge) = step.successors.get(ordinal) else {
                 continue;
             };
             if reachable.contains_key(&edge.target) {
                 continue;
             }
-            if let Some((predicate, truth)) = machine
-                .case_successors
-                .get(&position)
-                .and_then(|cases| cases.get(ordinal))
+            let Some(&target_rank) = ranks.get(&edge.target) else {
+                continue;
+            };
+            if has_case_successors
+                && let Some((predicate, truth)) = machine
+                    .case_successors
+                    .get(&position)
+                    .and_then(|cases| cases.get(ordinal))
                 && super::super::case_flow::assume(self, machine, &mut selected, predicate, *truth)
                     .is_none()
             {
                 continue;
             }
-            let has_cleanups = edge_may_have_cleanup_calls(machine, position, edge.edge);
+            let calls_at_pos = if has_calls {
+                machine.calls_at(position)
+            } else {
+                &[]
+            };
+            let has_cleanups = edge_may_have_cleanup_calls_in(calls_at_pos, edge.edge);
             let carried = if edge_is_passthrough(edge) {
                 if has_cleanups {
                     let Some(completed) = self.apply_cleanup_calls(
@@ -618,14 +674,14 @@ impl<'a> Replay<'a> {
                 };
                 carried
             };
-            match pruned.get_mut(&edge.target) {
-                None => {
-                    pruned.insert(edge.target, carried);
-                    pending.insert(ranks[&edge.target]);
+            match pruned.entry(edge.target) {
+                std::collections::btree_map::Entry::Vacant(slot) => {
+                    slot.insert(carried);
+                    pending.insert(target_rank);
                 }
-                Some(existing) => {
-                    if merge_state(existing, &carried) {
-                        pending.insert(ranks[&edge.target]);
+                std::collections::btree_map::Entry::Occupied(mut slot) => {
+                    if merge_state(slot.get_mut(), &carried) {
+                        pending.insert(target_rank);
                     }
                 }
             }
@@ -644,9 +700,13 @@ impl<'a> Replay<'a> {
             let Some(before) = pruned.get(&position).cloned() else {
                 continue;
             };
-            let Some(step) = machine.flow.get(&position) else {
-                continue;
+            let step = flow_by_rank[rank];
+            let calls_at_pos = if has_calls {
+                machine.calls_at(position)
+            } else {
+                &[]
             };
+            let direct_call = direct_call_in(calls_at_pos);
             let Some(after) = (|| {
                 let reads =
                     DescriptorReadDepth::at_with_fallback(machine, &before, reachable, &pruned);
@@ -664,21 +724,25 @@ impl<'a> Replay<'a> {
                     },
                     case_storage,
                 )?;
-                after.contents_invalidated |=
-                    machine.unresolved_contents_writes.contains(&position);
-                if machine.unresolved_contents_writes.contains(&position)
-                    || machine
-                        .direct_call(position)
+                let unresolved_write =
+                    has_unresolved_writes && machine.unresolved_contents_writes.contains(&position);
+                after.contents_invalidated |= unresolved_write;
+                if unresolved_write
+                    || direct_call
                         .is_some_and(|call| !call.argument_contents.iter().all(Option::is_some))
                 {
                     after.cases = Arc::default();
                 }
-                if let Some(constructors) = machine.case_constructors.get(&position) {
+                if has_case_constructors
+                    && let Some(constructors) = machine.case_constructors.get(&position)
+                {
                     for constructor in constructors {
                         super::super::case_flow::establish(self, machine, &mut after, constructor)?;
                     }
                 }
-                if let Some(transfers) = machine.contents_transfers.get(&position) {
+                if has_contents_transfers
+                    && let Some(transfers) = machine.contents_transfers.get(&position)
+                {
                     self.transfer_contents(
                         machine,
                         &before,
@@ -688,7 +752,12 @@ impl<'a> Replay<'a> {
                         &reads,
                     );
                 }
-                if let Some(origins) = machine.originations.get(&position) {
+                let originations = if has_originations {
+                    machine.originations.get(&position)
+                } else {
+                    None
+                };
+                if let Some(origins) = originations {
                     let completed = Some((machine.id, (position.0, position.1.checked_add(1)?)));
                     for (location, origin) in origins {
                         let origin = if matches!(origin, DescriptorCallOrigin::Argument { source, projection } if *source == location.root && location.path.is_empty() && projection == &Projection::new(&[]))
@@ -710,7 +779,7 @@ impl<'a> Replay<'a> {
                 if let Some(formation) = step.native_borrow.as_deref() {
                     let (destination, sources) = formation;
                     let mut values = OriginSet::new();
-                    if let Some(issued) = machine.originations.get(&position) {
+                    if let Some(issued) = originations {
                         for (location, origin) in issued {
                             if location == destination
                                 && matches!(origin, DescriptorCallOrigin::NativeAddress { .. })
@@ -724,7 +793,7 @@ impl<'a> Replay<'a> {
                     }
                     after.slots_mut().insert(destination.clone(), Some(values));
                 }
-                if let Some(call) = machine.direct_call(position)
+                if let Some(call) = direct_call
                     && call.argument_contents.iter().all(Option::is_some)
                     && self
                         .apply_invocation(
@@ -751,9 +820,9 @@ impl<'a> Replay<'a> {
             }) {
                 arrivals.insert(position, after.clone());
             }
-            if normal_exit_positions.binary_search(&position).is_ok()
-                && let Ok(exit_edge) = single_exit_cleanup_edge(machine, position)
-                && edge_may_have_cleanup_calls(machine, position, exit_edge)
+            if is_normal_exit[rank]
+                && let Ok(exit_edge) = single_exit_cleanup_edge_in(calls_at_pos)
+                && edge_may_have_cleanup_calls_in(calls_at_pos, exit_edge)
             {
                 let _ = self.apply_cleanup_calls(
                     machine,
@@ -767,13 +836,20 @@ impl<'a> Replay<'a> {
                     invocation_states,
                 );
             }
+            let case_successors = if has_case_successors {
+                machine.case_successors.get(&position)
+            } else {
+                None
+            };
             let successor_count = step.successors.len();
             let mut remaining_after = Some(after);
             for (ordinal, edge) in step.successors.iter().enumerate() {
-                if reachable.contains_key(&edge.target) || !machine.flow.contains_key(&edge.target)
-                {
+                if reachable.contains_key(&edge.target) {
                     continue;
                 }
+                let Some(&target_rank) = ranks.get(&edge.target) else {
+                    continue;
+                };
                 let mut selected = if ordinal + 1 == successor_count {
                     remaining_after
                         .take()
@@ -784,10 +860,8 @@ impl<'a> Replay<'a> {
                         .expect("non-last successor borrows post-step state")
                         .clone()
                 };
-                if let Some((predicate, truth)) = machine
-                    .case_successors
-                    .get(&position)
-                    .and_then(|cases| cases.get(ordinal))
+                if let Some((predicate, truth)) =
+                    case_successors.and_then(|cases| cases.get(ordinal))
                 {
                     match super::super::case_flow::select(
                         self,
@@ -813,7 +887,7 @@ impl<'a> Replay<'a> {
                         None => continue,
                     }
                 }
-                let has_cleanups = edge_may_have_cleanup_calls(machine, position, edge.edge);
+                let has_cleanups = edge_may_have_cleanup_calls_in(calls_at_pos, edge.edge);
                 let carried = if edge_is_passthrough(edge) {
                     if has_cleanups {
                         let Some(completed) = self.apply_cleanup_calls(
@@ -867,14 +941,14 @@ impl<'a> Replay<'a> {
                     };
                     carried
                 };
-                match pruned.get_mut(&edge.target) {
-                    None => {
-                        pruned.insert(edge.target, carried);
-                        pending.insert(ranks[&edge.target]);
+                match pruned.entry(edge.target) {
+                    std::collections::btree_map::Entry::Vacant(slot) => {
+                        slot.insert(carried);
+                        pending.insert(target_rank);
                     }
-                    Some(existing) => {
-                        if merge_state(existing, &carried) {
-                            pending.insert(ranks[&edge.target]);
+                    std::collections::btree_map::Entry::Occupied(mut slot) => {
+                        if merge_state(slot.get_mut(), &carried) {
+                            pending.insert(target_rank);
                         }
                     }
                 }
