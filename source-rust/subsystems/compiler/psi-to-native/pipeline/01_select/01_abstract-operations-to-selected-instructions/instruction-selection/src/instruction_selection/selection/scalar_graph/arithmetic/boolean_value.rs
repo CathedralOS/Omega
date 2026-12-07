@@ -31,6 +31,7 @@ pub(crate) fn emit(
     operation: &legalized_operations::LegalizedScalarInstruction,
     immediate_constants: &ImmediateConstants<'_>,
     state: &mut Builder<'_>,
+    prefer_less_than_flags: bool,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let result = operation
         .result
@@ -65,7 +66,21 @@ pub(crate) fn emit(
                 }
                 let signed = comparison_signedness(operand_type, predicate)
                     .ok_or_else(SelectedInstructionError::custody)?;
-                let (kind, key) = if folded.immediate == 0 {
+                let rewrite_le_to_lt = prefer_less_than_flags
+                    && predicate == LegalizedScalarComparison::LessOrEqual
+                    && folded.operand == left
+                    && matches!(
+                        operand_type,
+                        semantic_vocabulary::ClosedScalarType::Integer(_)
+                    )
+                    && folded.immediate < 4095
+                    && compare_capabilities(state).compare_i64_immediate;
+                let (effective_predicate, effective_immediate) = if rewrite_le_to_lt {
+                    (LegalizedScalarComparison::LessThan, folded.immediate + 1)
+                } else {
+                    (predicate, folded.immediate)
+                };
+                let (kind, key) = if effective_immediate == 0 {
                     (
                         SelectedInstructionKind::CompareI64Zero,
                         state.constraints.keys.compare_i64_zero,
@@ -73,7 +88,7 @@ pub(crate) fn emit(
                 } else {
                     (
                         SelectedInstructionKind::CompareI64Immediate {
-                            immediate: IntegerValue::Unsigned(u128::from(folded.immediate)),
+                            immediate: IntegerValue::Unsigned(u128::from(effective_immediate)),
                         },
                         state.constraints.keys.compare_i64_immediate,
                     )
@@ -88,7 +103,7 @@ pub(crate) fn emit(
                         vec![left, right, result.value],
                         Vec::new(),
                     ),
-                    materialize_comparison(predicate, signed),
+                    materialize_comparison(effective_predicate, signed),
                 )
             } else {
                 let (_, left_register, _, left_type) = state

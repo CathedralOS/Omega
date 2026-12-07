@@ -538,17 +538,58 @@ pub(crate) fn build(
                 if scalar_type != semantic_vocabulary::ClosedScalarType::Boolean {
                     return Err(invalid());
                 }
-                builder.emit(
-                    SelectedInstructionKind::CompareI64Zero,
-                    keys.compare_i64_zero,
-                    &[input],
-                    super::super::value_provenance(base),
-                )?;
-                inverted = !inverted;
-                (
-                    Comparison::Equal,
-                    semantic_vocabulary::ClosedScalarType::Boolean,
-                )
+                // `MaterializeBoolean*` reads CPU flags without modifying them on
+                // both AArch64 (`cset`) and x86-64 (`setcc; movzx`). When it was
+                // the very last instruction emitted in this block and defined
+                // `base`, reuse those live flags directly instead of re-testing
+                // the materialized boolean against zero.
+                let live_flag_predicate = builder.instructions.last().and_then(|last| {
+                    if last.operands.first().map(|op| op.virtual_register) != Some(input) {
+                        return None;
+                    }
+                    match last.kind {
+                        SelectedInstructionKind::MaterializeBooleanEqual => Some((
+                            Comparison::Equal,
+                            semantic_vocabulary::ClosedScalarType::Boolean,
+                        )),
+                        SelectedInstructionKind::MaterializeBooleanU64LessThan => Some((
+                            Comparison::LessThan,
+                            semantic_vocabulary::ClosedScalarType::Integer(
+                                semantic_vocabulary::ClosedIntegerType::new(
+                                    IntegerSign::Unsigned,
+                                    64,
+                                )
+                                .ok()?,
+                            ),
+                        )),
+                        SelectedInstructionKind::MaterializeBooleanI64LessThan => Some((
+                            Comparison::LessThan,
+                            semantic_vocabulary::ClosedScalarType::Integer(
+                                semantic_vocabulary::ClosedIntegerType::new(
+                                    IntegerSign::Signed,
+                                    64,
+                                )
+                                .ok()?,
+                            ),
+                        )),
+                        _ => None,
+                    }
+                });
+                if let Some((pred, ty)) = live_flag_predicate {
+                    (pred, ty)
+                } else {
+                    builder.emit(
+                        SelectedInstructionKind::CompareI64Zero,
+                        keys.compare_i64_zero,
+                        &[input],
+                        super::super::value_provenance(base),
+                    )?;
+                    inverted = !inverted;
+                    (
+                        Comparison::Equal,
+                        semantic_vocabulary::ClosedScalarType::Boolean,
+                    )
+                }
             };
             let branch_provenance =
                 SelectedInstructionProvenance::from_data(
@@ -1137,6 +1178,68 @@ pub(crate) fn branch_suffix_start_with_float(
         required = operand;
     }
     start
+}
+
+/// If the block ends with a conditional branch whose base condition was not
+/// absorbed into `branch_suffix` (for example because a successor block also
+/// uses the materialized boolean), return the index of the last live
+/// `Compare` instruction before `branch_suffix` that computes that base
+/// condition. Lowering `x <= k` as `x < k + 1` at that site lets the branch
+/// reuse the comparison's live flags directly after `MaterializeBoolean*`.
+pub(crate) fn materialized_branch_compare_index(
+    block: &LegalizedScalarBlock,
+    branch_suffix: usize,
+    is_required: impl Fn(semantic_vocabulary::ValueId) -> bool,
+) -> Option<usize> {
+    let LegalizedScalarTerminator::Conditional { condition, .. } = &block.terminator else {
+        return None;
+    };
+    let mut base = *condition;
+    let mut suffix_start = block.instructions.len();
+    while suffix_start > branch_suffix {
+        let previous = &block.instructions[suffix_start - 1];
+        if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar_with(
+            previous,
+            &is_required,
+        ) {
+            suffix_start -= 1;
+            continue;
+        }
+        let LegalizedScalarInstructionKind::BooleanNot { operand } = previous.kind else {
+            return None;
+        };
+        if previous.result.as_ref().is_none_or(|result| {
+            result.value != base
+                || result.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean
+        }) {
+            return None;
+        }
+        base = operand;
+        suffix_start -= 1;
+    }
+    let (index, row) = block.instructions[..suffix_start]
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, row)| {
+            !crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar_with(
+                row,
+                &is_required,
+            )
+        })?;
+    match row.kind {
+        LegalizedScalarInstructionKind::Compare {
+            predicate: Comparison::LessOrEqual,
+            operand_type,
+            right_operand_type,
+            ..
+        } if operand_type == right_operand_type
+            && row.result.is_some_and(|result| result.value == base) =>
+        {
+            Some(index)
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -2118,5 +2221,214 @@ mod tests {
         assert_eq!(run(Rel::LessOrEqual, arm), 1);
         assert_eq!(run(Rel::GreaterOrEqual, arm), 1);
         assert_eq!(run(Rel::Less, None), 1);
+    }
+
+    #[test]
+    fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
+        use super::{build, materialized_branch_compare_index};
+        use crate::instruction_selection::selection::construction::scalar_graph::arithmetic::{
+            boolean_value, integer_arithmetic,
+        };
+        use crate::instruction_selection::selection::structural::access_lifecycles::tests::with_builder;
+        use operation_evidence::provenance::{EffectLink, ValueDefinitionSite};
+        use selected_instructions::{SelectedInstructionKind, SelectedTerminator};
+        use semantic_vocabulary::{ClosedIntegerType, IntegerValue};
+        use target::NativeTarget;
+
+        let u64_ty =
+            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let b1 = BlockId::new(1).unwrap();
+        let b2 = BlockId::new(2).unwrap();
+        let b3 = BlockId::new(3).unwrap();
+        let v_x = ValueId::new(1).unwrap();
+        let v_one = ValueId::new(2).unwrap();
+        let v_cond = ValueId::new(3).unwrap();
+        let effect = EffectLink {
+            input: 0,
+            output: 0,
+        };
+        let make_block = |predicate: LegalizedScalarComparison| LegalizedScalarBlock {
+            id: b1,
+            parameters: vec![],
+            structural_parameters: Default::default(),
+            instructions: vec![
+                LegalizedScalarInstruction {
+                    operation: OperationId::new(1).unwrap(),
+                    kind: LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(1)),
+                    result: Some(LegalizedValueDefinition {
+                        value: v_one,
+                        definition_site: ValueDefinitionSite::Node { block: b1, node: 0 },
+                        scalar_type: u64_ty,
+                    }),
+                    work: vec![],
+                    effect,
+                    ownership: vec![],
+                },
+                LegalizedScalarInstruction {
+                    operation: OperationId::new(2).unwrap(),
+                    kind: LegalizedScalarInstructionKind::Compare {
+                        predicate,
+                        operand_type: u64_ty,
+                        right_operand_type: u64_ty,
+                        left: v_x,
+                        right: v_one,
+                    },
+                    result: Some(LegalizedValueDefinition {
+                        value: v_cond,
+                        definition_site: ValueDefinitionSite::Node { block: b1, node: 1 },
+                        scalar_type: ClosedScalarType::Boolean,
+                    }),
+                    work: vec![],
+                    effect,
+                    ownership: vec![],
+                },
+            ],
+            terminator: LegalizedScalarTerminator::Conditional {
+                condition: v_cond,
+                when_true: LegalizedScalarSuccessor {
+                    edge: EdgeId::new(1).unwrap(),
+                    target: b2,
+                    bindings: vec![],
+                    work: vec![],
+                    structural_bindings: vec![],
+                    cleanup_calls: vec![],
+                },
+                when_false: LegalizedScalarSuccessor {
+                    edge: EdgeId::new(2).unwrap(),
+                    target: b3,
+                    bindings: vec![],
+                    work: vec![],
+                    structural_bindings: vec![],
+                    cleanup_calls: vec![],
+                },
+                effect,
+                ownership: vec![],
+            },
+        };
+        let block_le = make_block(LegalizedScalarComparison::LessOrEqual);
+        assert_eq!(
+            materialized_branch_compare_index(&block_le, 2, |_| true),
+            Some(1)
+        );
+        assert_eq!(
+            materialized_branch_compare_index(&block_le, 1, |_| true),
+            None
+        );
+        let block_lt = make_block(LegalizedScalarComparison::LessThan);
+        assert_eq!(
+            materialized_branch_compare_index(&block_lt, 2, |_| true),
+            None
+        );
+
+        let empty_return = |id: BlockId, edge: u64| LegalizedScalarBlock {
+            id,
+            parameters: vec![],
+            structural_parameters: Default::default(),
+            instructions: vec![],
+            terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                edge: EdgeId::new(edge).unwrap(),
+                value: LegalizedScalarReturnValue::Unit,
+                work: vec![],
+                effect,
+                ownership: vec![],
+            }),
+        };
+
+        for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+            let call_plan = evaluate_call_plan(
+                CallingPolicy::native_for_target(target),
+                &CallSignature {
+                    parameters: vec![calling_conventions::ValueShape::integer(8, 8)],
+                    result: None,
+                },
+            )
+            .unwrap();
+            let function = LegalizedScalarFunction {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                call_plan: call_plan.clone(),
+                parameters: vec![legalized_operations::LegalizedScalarParameter {
+                    value: v_x,
+                    definition_site: ValueDefinitionSite::FunctionParameter(0),
+                    scalar_type: u64_ty,
+                    placement: call_plan.parameters[0].clone(),
+                }],
+                entry_block: b1,
+                structural: None,
+                blocks: vec![
+                    make_block(LegalizedScalarComparison::LessOrEqual),
+                    empty_return(b2, 3),
+                    empty_return(b3, 4),
+                ],
+            };
+            let geometry = NativeGeometry::new(&[], target).unwrap();
+            let source = NativeFunction::new(&function, &geometry);
+            let env = register_environment::baseline_target_register_environment(target).unwrap();
+            with_builder(target, |builder, _| {
+                let x_site = ValueDefinitionSite::FunctionParameter(0);
+                let x_reg = builder.register(v_x, x_site, u64_ty).unwrap();
+                builder.definitions.push((v_x, x_reg, x_site, u64_ty));
+                builder.required_values =
+                    crate::instruction_selection::selection::transport::value_transport::required_values(
+                        &function,
+                        &[],
+                    );
+                let caps = integer_arithmetic::ImmediateCapabilities {
+                    architecture: target.architecture,
+                    add_i64_immediate: true,
+                    subtract_i64_immediate: true,
+                    compare_i64_immediate: true,
+                };
+                let immediate_constants = integer_arithmetic::ImmediateConstants::analyze(
+                    &source,
+                    caps,
+                    &[2, 0, 0],
+                    &[],
+                    &builder.required_values,
+                );
+                let compare_row = &function.blocks[0].instructions[1];
+                let cond_reg =
+                    boolean_value::emit(compare_row, &immediate_constants, builder, true).unwrap();
+                builder.definitions.push((
+                    v_cond,
+                    cond_reg,
+                    ValueDefinitionSite::Node { block: b1, node: 1 },
+                    ClosedScalarType::Boolean,
+                ));
+                let terminator =
+                    build(0, &source, &function.blocks[0], &[0, 1, 2], builder, &env).unwrap();
+                assert!(
+                    builder.instructions.iter().any(|inst| matches!(
+                        inst.kind,
+                        SelectedInstructionKind::CompareI64Immediate {
+                            immediate: IntegerValue::Unsigned(2)
+                        }
+                    )),
+                    "{target:?}: expected CompareI64Immediate(2), got {:?}",
+                    builder.instructions
+                );
+                assert!(
+                    builder.instructions.iter().any(|inst| {
+                        inst.kind == SelectedInstructionKind::MaterializeBooleanU64LessThan
+                    }),
+                    "{target:?}: expected MaterializeBooleanU64LessThan"
+                );
+                assert!(
+                    !builder
+                        .instructions
+                        .iter()
+                        .any(|inst| inst.kind == SelectedInstructionKind::CompareI64Zero),
+                    "{target:?}: unexpected redundant CompareI64Zero after MaterializeBoolean"
+                );
+                assert!(
+                    matches!(
+                        terminator,
+                        SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                    ),
+                    "{target:?}: expected ConditionalBranchU64LessThan, got {terminator:?}"
+                );
+            });
+        }
     }
 }
