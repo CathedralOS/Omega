@@ -700,33 +700,39 @@ impl DescriptorContentsQuery {
     /// captures cannot become an exact memory-access query here.
     pub(crate) fn projected(
         &self,
-        types: &[StructuralTypeDeclaration],
+        index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
         root_type: StructuralTypeId,
         projection: &Projection,
         through_contents: bool,
     ) -> Option<Self> {
         let path = projection.static_access_path()?;
         if path.is_empty() {
-            self.validate(types, root_type)?;
+            self.validate_indexed(index, root_type)?;
             return Some(self.clone());
         }
         let mut query = self.clone();
-        let mut selected = self.selected_type(types, root_type)??;
+        let mut selected = self.selected_type_indexed(index, root_type)??;
         // A projected incoming reference supplies its pointee's address.
         // Keep the slot holding the reference in the path so its enclosing
         // policies and the referent's field policies both apply.
         if through_contents
-            && let StructuralTypeShape::Reference { referent, .. } =
-                terminal_psi::find_structural_type(types, selected)?.shape
+            && let StructuralTypeShape::Reference { referent, .. } = index.find(selected)?.shape
         {
             query.steps.push(DescriptorContentsStep::Address(
                 DescriptorPathSegment::Referent,
             ));
             selected = referent;
         }
-        let suffix = descriptor_contents_query(types, self.root, selected, &path, None)?;
+        let suffix = descriptor_contents_query_with_indexed(
+            index,
+            self.root,
+            selected,
+            &path,
+            None,
+            |_| None,
+        )?;
         query.steps.extend(suffix.steps);
-        query.validate(types, root_type)?;
+        query.validate_indexed(index, root_type)?;
         Some(query)
     }
 
@@ -825,20 +831,20 @@ impl DescriptorContentsQuery {
     /// inline array bounds every element while retaining the field's policies.
     pub(crate) fn access_bound(
         &self,
-        types: &[StructuralTypeDeclaration],
+        index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
         root_type: StructuralTypeId,
         projection: &Projection,
         through_contents: bool,
         position_exists: impl FnMut(DescriptorPosition) -> bool,
     ) -> Option<Self> {
-        if let Some(exact) = self.projected(types, root_type, projection, through_contents) {
+        if let Some(exact) = self.projected(index, root_type, projection, through_contents) {
             return Some(exact);
         }
         let input = projection.enclosing_window_input_path(position_exists)?;
-        let array = self.projected(types, root_type, &Projection::new(input), through_contents)?;
-        let ty = array.selected_type(types, root_type)??;
+        let array = self.projected(index, root_type, &Projection::new(input), through_contents)?;
+        let ty = array.selected_type_indexed(index, root_type)??;
         matches!(
-            terminal_psi::find_structural_type(types, ty)?.shape,
+            index.find(ty)?.shape,
             StructuralTypeShape::FixedArray { .. }
                 | StructuralTypeShape::ByteSequence(
                     terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }
@@ -1558,7 +1564,7 @@ pub(crate) fn payload_memberships(
 }
 
 pub(crate) fn contents_membership_path(
-    types: &[StructuralTypeDeclaration],
+    index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
     mut carrier: StructuralTypeId,
     steps: &[DescriptorContentsStep],
 ) -> Option<Vec<StructuralPathSegment>> {
@@ -1568,10 +1574,10 @@ pub(crate) fn contents_membership_path(
         match step {
             DescriptorContentsStep::Address(segment) => address.push(*segment),
             DescriptorContentsStep::Element { element, .. } => {
-                let prefix = descriptor_path(types, carrier, &address)?;
+                let prefix = index.descriptor_path(carrier, &address)?;
                 path.extend(prefix.iter().cloned());
-                carrier = crate::qualification_path_carrier(types.iter(), carrier, &prefix)?;
-                match terminal_psi::find_structural_type(types, carrier)?.shape {
+                carrier = crate::qualification_path_carrier(index, carrier, &prefix)?;
+                match index.find(carrier)?.shape {
                     StructuralTypeShape::FixedArray {
                         element: actual, ..
                     }
@@ -1586,7 +1592,7 @@ pub(crate) fn contents_membership_path(
             }
         }
     }
-    path.extend(descriptor_path(types, carrier, &address)?);
+    path.extend(index.descriptor_path(carrier, &address)?);
     Some(path)
 }
 

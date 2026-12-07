@@ -652,10 +652,22 @@ fn validate_from(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
                 .map(|change| change.machine),
         )
     };
-    let mut analysis = crate::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
-        &module.types.structural_types,
-        &graph,
-    );
+    let mut analysis = if module.types.structural_qualification_changes.is_empty() {
+        crate::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
+            &module.types.structural_types,
+            &graph,
+        )
+    } else if let Ok(analyses) = rows.analyses() {
+        analyses.analysis(
+            crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+            &graph,
+        )
+    } else {
+        crate::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
+            &module.types.structural_types,
+            &graph,
+        )
+    };
     for machine in &module.machines {
         if validate_machine(rows, machine, &facts, Some(&mut analysis))?
             .iter()
@@ -705,8 +717,15 @@ fn validate_routed_replacements(rows: &DescriptorRowSource<'_, '_>) -> Judged<()
         .zip(&defaults)
         .filter(|(_, required)| required.needs_borrowed_storage())
         .map(|(machine, _)| machine.id);
-    let graph = rows
-        .closure(
+    let analyses = rows
+        .analyses()
+        .map_err(|error| StructuralQualificationError {
+            violation: None,
+            machine: Some(error.machine()),
+            detail: "a routed replacement has no complete borrowed-storage graph",
+        })?;
+    let graph = analyses
+        .descriptor_closure(
             crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
             roots,
         )
@@ -715,37 +734,74 @@ fn validate_routed_replacements(rows: &DescriptorRowSource<'_, '_>) -> Judged<()
             machine: Some(error.machine()),
             detail: "a routed replacement has no complete borrowed-storage graph",
         })?;
-    let mut references = crate::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
-        &module.types.structural_types,
-        &graph,
-    );
-    for (machine, required) in module.machines.iter().zip(&defaults) {
-        for block in &machine.blocks {
-            for (position, operation) in block.operations.iter().enumerate() {
-                let position =
-                    u32::try_from(position).map_err(|_| StructuralQualificationError {
-                        violation: None,
-                        machine: Some(machine.id),
-                        detail: "a routed replacement position exceeds the descriptor graph",
-                    })?;
-                if required
-                    .unauthorized_routed_replacement(
-                        module,
-                        operation,
-                        (block.id, position),
-                        &mut references,
-                    )?
-                    .is_some()
-                {
-                    return Err(StructuralQualificationError {
-                        machine: Some(machine.id),
-                        detail: "this operation replaces or lends storage carrying a routed domain without restoring it or belonging to the domain's establishment routes",
-                        violation: Some(QualificationViolation::Operation {
-                            machine: machine.id,
-                            operation: operation.id,
-                        }),
-                    });
-                }
+    if worker_budget::current_workers() > 1 && module.machines.len() >= 2 {
+        use rayon::prelude::*;
+        let results: Vec<Judged<()>> = module
+            .machines
+            .par_iter()
+            .zip(defaults)
+            .with_max_len(1)
+            .map_init(
+                || {
+                    analyses.analysis(
+                        crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                        &graph,
+                    )
+                },
+                |references, (machine, required)| {
+                    let result =
+                        check_machine_routed_replacements(module, machine, &required, references);
+                    references.release_storage_snapshots();
+                    result
+                },
+            )
+            .collect();
+        for result in results {
+            result?;
+        }
+    } else {
+        let mut references = analyses.analysis(
+            crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+            &graph,
+        );
+        for (machine, required) in module.machines.iter().zip(&defaults) {
+            check_machine_routed_replacements(module, machine, required, &mut references)?;
+            references.release_storage_snapshots();
+        }
+    }
+    Ok(())
+}
+
+fn check_machine_routed_replacements(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    required: &DefaultRequirements<'_>,
+    references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+) -> Judged<()> {
+    for block in &machine.blocks {
+        for (position, operation) in block.operations.iter().enumerate() {
+            let position = u32::try_from(position).map_err(|_| StructuralQualificationError {
+                violation: None,
+                machine: Some(machine.id),
+                detail: "a routed replacement position exceeds the descriptor graph",
+            })?;
+            if required
+                .unauthorized_routed_replacement(
+                    module,
+                    operation,
+                    (block.id, position),
+                    references,
+                )?
+                .is_some()
+            {
+                return Err(StructuralQualificationError {
+                    machine: Some(machine.id),
+                    detail: "this operation replaces or lends storage carrying a routed domain without restoring it or belonging to the domain's establishment routes",
+                    violation: Some(QualificationViolation::Operation {
+                        machine: machine.id,
+                        operation: operation.id,
+                    }),
+                });
             }
         }
     }

@@ -919,15 +919,6 @@ impl DescriptorMachine {
         )?
     }
 
-    pub(crate) fn location_path(
-        &self,
-        types: &[StructuralTypeDeclaration],
-        location: &DescriptorLocation,
-        completed: Option<(MachineId, DescriptorPosition)>,
-    ) -> Option<Vec<StructuralPathSegment>> {
-        Some(self.resolve_location(types, location, completed)?.0)
-    }
-
     pub(crate) fn location_path_indexed(
         &self,
         types: &descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
