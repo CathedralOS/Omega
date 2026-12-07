@@ -488,12 +488,7 @@ impl CallableApplication {
         let Some(definition) = program.trait_definition_by_symbol(trait_symbol) else {
             return Ok(None);
         };
-        let parameters = program
-            .trait_type_parameters(definition)
-            .iter()
-            .map(|parameter| (parameter.name.clone(), parameter.symbol))
-            .collect::<Vec<_>>();
-        if parameters.len() != arguments.len() {
+        if program.trait_type_parameters(definition).len() != arguments.len() {
             return Ok(None);
         }
         let Some(declared) = program
@@ -512,13 +507,14 @@ impl CallableApplication {
         }
         let previous_types = self.types.len();
         let previous_binders = self.source_binders.len();
-        self.source_binders.extend(parameters.iter().cloned());
-        self.types.extend(
-            parameters
-                .into_iter()
-                .map(|(_, symbol)| symbol)
-                .zip(arguments.iter().copied()),
-        );
+        let parameters = program.trait_type_parameters(definition);
+        self.source_binders.reserve(parameters.len());
+        self.types.reserve(parameters.len());
+        for (parameter, &argument) in parameters.iter().zip(arguments.iter()) {
+            self.source_binders
+                .push((parameter.name.clone(), parameter.symbol));
+            self.types.push((parameter.symbol, argument));
+        }
         self.active_requirements.push((trait_symbol, requirement));
         let applied = self.signature(program, &declared);
         self.active_requirements.pop();

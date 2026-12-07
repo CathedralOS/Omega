@@ -415,40 +415,63 @@ impl TypeReferenceTable {
 
     pub fn fresh_occurrence(&mut self, reference: TypeReferenceHandle) -> TypeReferenceHandle {
         let fresh = self.insert(self.type_reference(reference).clone());
-        let source = Handle::from_parts(reference.arena_index(), reference.generation());
-        let target = Handle::from_parts(fresh.arena_index(), fresh.generation());
-        *self.constant_origin_spans.get_mut(target) = *self.constant_origin_spans.get(source);
-        *self
-            .array_extent_arguments
-            .get_mut(Handle::from_parts(fresh.arena_index(), fresh.generation())) =
-            self.array_extent_argument(reference);
-        *self
-            .integer_family_arguments
-            .get_mut(Handle::from_parts(fresh.arena_index(), fresh.generation())) =
-            self.raw_integer_family_origin(reference);
-        *self
-            .operand_lifetime_owners
-            .get_mut(Handle::from_parts(fresh.arena_index(), fresh.generation())) =
-            self.operand_lifetime_owner(reference);
-        *self
+        let src_index = reference.arena_index();
+        let src_gen = reference.generation();
+        let dst_index = fresh.arena_index();
+        let dst_gen = fresh.generation();
+        let constant_origin_span = *self
+            .constant_origin_spans
+            .get(Handle::from_parts(src_index, src_gen));
+        if !constant_origin_span.is_empty() {
+            *self
+                .constant_origin_spans
+                .get_mut(Handle::from_parts(dst_index, dst_gen)) = constant_origin_span;
+        }
+        let extent_argument = self.array_extent_argument(reference);
+        if extent_argument.is_valid() {
+            *self
+                .array_extent_arguments
+                .get_mut(Handle::from_parts(dst_index, dst_gen)) = extent_argument;
+        }
+        let family_origin = self.raw_integer_family_origin(reference);
+        if family_origin != IntegerFamilyOrigin::default() {
+            *self
+                .integer_family_arguments
+                .get_mut(Handle::from_parts(dst_index, dst_gen)) = family_origin;
+        }
+        let lifetime_owner = self.operand_lifetime_owner(reference);
+        if lifetime_owner.is_valid() {
+            *self
+                .operand_lifetime_owners
+                .get_mut(Handle::from_parts(dst_index, dst_gen)) = lifetime_owner;
+        }
+        let lifetime_span = *self
             .operand_lifetime_spans
-            .get_mut(Handle::from_parts(fresh.arena_index(), fresh.generation())) =
-            *self.operand_lifetime_spans.get(Handle::from_parts(
-                reference.arena_index(),
-                reference.generation(),
-            ));
-        self.set_operand_origin(fresh, self.operand_origin(reference));
-        let applications = self
-            .type_alias_applications(reference)
-            .cloned()
-            .collect::<Vec<_>>();
-        for application in applications {
-            self.retain_type_alias_application(
-                crate::source_state::type_aliases::TypeAliasApplication {
-                    instance: fresh,
-                    ..application
-                },
-            );
+            .get(Handle::from_parts(src_index, src_gen));
+        if !lifetime_span.is_empty() {
+            *self
+                .operand_lifetime_spans
+                .get_mut(Handle::from_parts(dst_index, dst_gen)) = lifetime_span;
+        }
+        let operand_origin = self.operand_origin(reference);
+        if operand_origin != TypeOperandOrigin::Lexical {
+            *self
+                .operand_origins
+                .get_mut(Handle::from_parts(dst_index, dst_gen)) = operand_origin;
+        }
+        if !self.type_alias_applications.is_empty() {
+            let applications = self
+                .type_alias_applications(reference)
+                .cloned()
+                .collect::<Vec<_>>();
+            for application in applications {
+                self.retain_type_alias_application(
+                    crate::source_state::type_aliases::TypeAliasApplication {
+                        instance: fresh,
+                        ..application
+                    },
+                );
+            }
         }
         fresh
     }
@@ -467,10 +490,10 @@ impl TypeReferenceTable {
         reference: TypeReferenceHandle,
         origin: TypeOperandOrigin,
     ) {
-        *self.operand_origins.get_mut(Handle::from_parts(
-            reference.arena_index(),
-            reference.generation(),
-        )) = origin;
+        let row = Handle::from_parts(reference.arena_index(), reference.generation());
+        if *self.operand_origins.get(row) != origin {
+            *self.operand_origins.get_mut(row) = origin;
+        }
     }
 
     pub fn retain_operand_lifetime_owner(
@@ -481,8 +504,11 @@ impl TypeReferenceTable {
         if !self.contains_type_reference(reference) {
             return Err("substituted operand has no registered type row");
         }
+        if !owner.is_valid() {
+            return Ok(());
+        }
         let row = Handle::from_parts(reference.arena_index(), reference.generation());
-        if !self.operand_lifetime_owners.get(row).is_valid() && owner.is_valid() {
+        if !self.operand_lifetime_owners.get(row).is_valid() {
             *self.operand_lifetime_owners.get_mut(row) = owner;
         }
         Ok(())
@@ -506,8 +532,11 @@ impl TypeReferenceTable {
             return &[];
         }
         let row = Handle::from_parts(reference.arena_index(), reference.generation());
-        self.operand_lifetimes
-            .span_or_empty(*self.operand_lifetime_spans.get(row))
+        let span = *self.operand_lifetime_spans.get(row);
+        if span.is_empty() {
+            return &[];
+        }
+        self.operand_lifetimes.span_or_empty(span)
     }
 
     pub fn has_resolved_operand_lifetimes(&self, reference: TypeReferenceHandle) -> bool {
@@ -537,7 +566,15 @@ impl TypeReferenceTable {
         if !self.contains_type_reference(reference) {
             return Err("resolved regions have no registered type row");
         }
-        let lifetimes = lifetimes.into_iter().collect::<Vec<_>>();
+        let row = Handle::from_parts(reference.arena_index(), reference.generation());
+        let mut lifetimes = lifetimes.into_iter().peekable();
+        if lifetimes.peek().is_none() {
+            if !self.operand_lifetime_spans.get(row).is_empty() {
+                *self.operand_lifetime_spans.get_mut(row) = HandleSpan::empty();
+            }
+            return Ok(());
+        }
+        let lifetimes = lifetimes.collect::<Vec<_>>();
         let expected = match self.type_reference(reference) {
             TypeReferenceNode::Generic {
                 lifetime_arguments, ..
@@ -547,11 +584,10 @@ impl TypeReferenceTable {
             } => 1,
             _ => 0,
         };
-        if !lifetimes.is_empty() && lifetimes.len() != expected {
+        if lifetimes.len() != expected {
             return Err("resolved regions do not match the complete type lifetime roster");
         }
         let span = self.operand_lifetimes.insert_many(lifetimes);
-        let row = Handle::from_parts(reference.arena_index(), reference.generation());
         *self.operand_lifetime_spans.get_mut(row) = span;
         Ok(())
     }
@@ -588,6 +624,9 @@ impl TypeReferenceTable {
             return Err("constant type origin has a stale receiving type");
         }
         let span = *self.constant_origin_spans.get(owner);
+        if span.is_empty() {
+            return Ok(&[]);
+        }
         let origins = self.constant_origins.span_or_empty(span);
         if origins.len() != span.len() {
             return Err("constant type origin has a stale occurrence span");

@@ -970,9 +970,11 @@ impl TypedTrees {
         &self,
         symbol: symbols::SymbolHandle,
     ) -> Option<&crate::source_state::operator::OperatorDefinition> {
-        self.operators()
-            .iter()
-            .find(|definition| definition.symbol == symbol)
+        let position = self
+            .tables
+            .operators
+            .first_position_for_symbol(self.roots.operators, symbol)?;
+        self.operators().get(position)
     }
 
     pub fn push_machine_token_binding(
@@ -996,9 +998,11 @@ impl TypedTrees {
         &self,
         symbol: symbols::SymbolHandle,
     ) -> Option<&crate::source_state::operator::OperatorDefinition> {
-        self.machine_token_bindings()
-            .iter()
-            .find(|binding| binding.symbol == symbol)
+        let position = self
+            .tables
+            .operators
+            .first_position_for_symbol(self.roots.machine_token_bindings, symbol)?;
+        self.machine_token_bindings().get(position)
     }
 
     pub fn all_operators(

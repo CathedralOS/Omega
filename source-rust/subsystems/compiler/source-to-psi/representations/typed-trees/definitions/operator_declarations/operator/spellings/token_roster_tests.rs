@@ -545,3 +545,70 @@ fn token_rosters_match_original_discovery_across_owned_mutations_and_recovery() 
         record_storage::decode(&cold, record_storage::RecordLimits::default()).unwrap();
     compare(&recovered, unsigned, signed);
 }
+
+#[test]
+fn operator_symbol_index_tracks_precedence_and_mutation() {
+    let mut builder = SymbolTableBuilder::new();
+    let root_sym = builder.insert_root(SymbolKind::Machine, SymbolNameRef::Static("op_root"));
+    let domain_sym = builder.insert_root(SymbolKind::Machine, SymbolNameRef::Static("op_domain"));
+    let binding_sym = builder.insert_root(SymbolKind::Machine, SymbolNameRef::Static("op_binding"));
+    let moved_sym = builder.insert_root(SymbolKind::Machine, SymbolNameRef::Static("op_moved"));
+    let domain_decl_sym = builder.insert_root(SymbolKind::Domain, SymbolNameRef::Static("Math"));
+
+    let mut program = TypedTrees {
+        symbols: builder.finish(),
+        ..Default::default()
+    };
+    program.push_operator(OperatorDefinition {
+        symbol: root_sym,
+        token_count: 1,
+        ..Default::default()
+    });
+    let mut domain = DomainDefinition {
+        symbol: domain_decl_sym,
+        name: Identifier::from("Math"),
+        ..Default::default()
+    };
+    program.push_domain_operator(
+        &mut domain,
+        OperatorDefinition {
+            symbol: domain_sym,
+            token_count: 2,
+            ..Default::default()
+        },
+    );
+    program.push_domain_definition(domain);
+    program.push_machine_token_binding(OperatorDefinition {
+        symbol: binding_sym,
+        token_count: 3,
+        ..Default::default()
+    });
+
+    assert_eq!(
+        crate::source_state::operator::declaration_by_symbol(&program, root_sym)
+            .map(|op| op.token_count),
+        Some(1)
+    );
+    assert_eq!(
+        crate::source_state::operator::declaration_by_symbol(&program, domain_sym)
+            .map(|op| op.token_count),
+        Some(2)
+    );
+    assert_eq!(
+        crate::source_state::operator::declaration_by_symbol(&program, binding_sym)
+            .map(|op| op.token_count),
+        Some(3)
+    );
+    assert!(crate::source_state::operator::declaration_by_symbol(&program, moved_sym).is_none());
+
+    // Mutate symbol through OperatorMut and verify reindexing.
+    let root_handle = program.roots.operators.handle_at(0);
+    program.tables.operators.get_mut(root_handle).symbol = moved_sym;
+    assert!(program.operator_definition_by_symbol(root_sym).is_none());
+    assert_eq!(
+        program
+            .operator_definition_by_symbol(moved_sym)
+            .map(|op| op.token_count),
+        Some(1)
+    );
+}

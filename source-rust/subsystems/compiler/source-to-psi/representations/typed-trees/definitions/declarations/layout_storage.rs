@@ -139,7 +139,7 @@ impl TypedTrees {
                 self.normalized_hermetic_symbol_identity(*base_symbol)?;
                 let mut pending =
                     crate::source_state::references::collect_type_symbol_dependencies(self, origin);
-                let mut seen = std::collections::HashSet::new();
+                let mut seen = std::collections::HashSet::<_, arena::BuildIndexHasher>::default();
                 while let Some(symbol) = pending.pop() {
                     if !seen.insert(symbol) || self.symbols.builtin_type_atom(symbol).is_some() {
                         continue;

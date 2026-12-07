@@ -708,7 +708,6 @@ pub fn expanded_alias_members(
     symbol: SymbolHandle,
 ) -> Result<Vec<(&DomainDefinition, semantic_vocabulary::SemanticDomainId)>, &'static str> {
     use semantic_vocabulary::SemanticDomainId;
-    use std::collections::HashSet;
     enum Edge {
         Enter(SymbolHandle, SemanticDomainId),
         Finish(usize),
@@ -724,7 +723,7 @@ pub fn expanded_alias_members(
         .ok_or("domain alias without a declaration")?;
     let mut edges = vec![Edge::Enter(root.symbol, root.semantic_id)];
     let mut visited = vec![Visit::Unseen; program.domain_definitions().len()];
-    let mut applications = HashSet::new();
+    let mut applications = std::collections::HashSet::<_, arena::BuildIndexHasher>::default();
     let mut leaves = Vec::new();
     while let Some(edge) = edges.pop() {
         let (symbol, identity) = match edge {
@@ -1192,7 +1191,7 @@ pub struct AppliedDomainApplication {
 pub struct AppliedDomainApplications {
     rows: arena::RetainedRows<AppliedDomainApplication>,
     by_application: std::sync::Arc<
-        std::collections::HashMap<(SymbolHandle, semantic_vocabulary::SemanticDomainId), usize>,
+        arena::HandleKeyMap<(SymbolHandle, semantic_vocabulary::SemanticDomainId), usize>,
     >,
 }
 
@@ -1250,7 +1249,7 @@ impl record_storage::Record for AppliedDomainApplications {
             )>())
             .ok_or_else(|| input.error("domain application index allocation overflow"))?;
         let owner = record_storage::shared_allocation_bytes(std::alloc::Layout::new::<
-            std::collections::HashMap<(SymbolHandle, semantic_vocabulary::SemanticDomainId), usize>,
+            arena::HandleKeyMap<(SymbolHandle, semantic_vocabulary::SemanticDomainId), usize>,
         >())
         .ok_or_else(|| input.error("domain application index owner allocation overflow"))?;
         input.allocate(
@@ -1258,7 +1257,8 @@ impl record_storage::Record for AppliedDomainApplications {
                 .checked_add(owner)
                 .ok_or_else(|| input.error("domain application index allocation overflow"))?,
         )?;
-        let mut by_application = std::collections::HashMap::with_capacity(rows.len());
+        let mut by_application =
+            arena::HandleKeyMap::with_capacity_and_hasher(rows.len(), arena::BuildIndexHasher);
         for (position, row) in rows.iter().enumerate() {
             if by_application
                 .insert((row.declaration, row.identity), position)

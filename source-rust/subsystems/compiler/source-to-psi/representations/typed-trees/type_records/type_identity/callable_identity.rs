@@ -144,12 +144,8 @@ pub struct CallableIdentityTable {
     parameters: arena::RetainedRows<Box<str>>,
     parameter_slots: SharedValue<HashMap<SharedValue<Box<str>>, CallableParametersId>>,
     result_dispatches: arena::RetainedRows<NormalizedResultDispatchSet>,
-    result_dispatch_slots: SharedValue<
-        std::collections::HashMap<
-            SharedValue<NormalizedResultDispatchSet>,
-            CallableResultDispatchId,
-        >,
-    >,
+    result_dispatch_slots:
+        SharedValue<HashMap<SharedValue<NormalizedResultDispatchSet>, CallableResultDispatchId>>,
     records: arena::RetainedRows<CallableIdentityRecord>,
     record_slots: SharedValue<
         HashMap<
