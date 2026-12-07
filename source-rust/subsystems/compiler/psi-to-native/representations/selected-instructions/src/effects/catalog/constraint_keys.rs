@@ -698,8 +698,12 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::ReturnUnit => self.rows.return_unit,
             MachineSemanticKind::CompareI64 => self.rows.compare_i64,
             MachineSemanticKind::CompareI64Immediate => self.rows.compare_i64_immediate,
-            MachineSemanticKind::ConditionalBranchU64LessThan => self.rows.conditional_branch,
-            MachineSemanticKind::ConditionalBranchI64LessThan => self.rows.conditional_branch,
+            MachineSemanticKind::ConditionalBranchU64LessThan
+            | MachineSemanticKind::ConditionalBranchI64LessThan
+            | MachineSemanticKind::ConditionalBranchU64GreaterOrEqual
+            | MachineSemanticKind::ConditionalBranchI64GreaterOrEqual => {
+                self.rows.conditional_branch
+            }
             MachineSemanticKind::CallScalar
             | MachineSemanticKind::CallAggregate
             | MachineSemanticKind::ReturnAggregate => return None,

@@ -591,7 +591,9 @@ pub(crate) fn footprint(kind: Kind, operands: &[RegisterViewId]) -> Footprint {
             | Kind::ConditionalBranchNonZero
             | Kind::ConditionalBranchZero
             | Kind::ConditionalBranchU64LessThan
-            | Kind::ConditionalBranchI64LessThan => (vec![], vec![], false),
+            | Kind::ConditionalBranchI64LessThan
+            | Kind::ConditionalBranchU64GreaterOrEqual
+            | Kind::ConditionalBranchI64GreaterOrEqual => (vec![], vec![], false),
             Kind::RegisterAccess { operation } => {
                 if operation.produces_value() {
                     (vec![], vec![0], false)
@@ -657,7 +659,9 @@ pub(crate) fn footprint(kind: Kind, operands: &[RegisterViewId]) -> Footprint {
         Kind::ConditionalBranchNonZero
         | Kind::ConditionalBranchZero
         | Kind::ConditionalBranchU64LessThan
-        | Kind::ConditionalBranchI64LessThan => {
+        | Kind::ConditionalBranchI64LessThan
+        | Kind::ConditionalBranchU64GreaterOrEqual
+        | Kind::ConditionalBranchI64GreaterOrEqual => {
             let mut uses = units("nzcv");
             uses.extend(units("pc"));
             uses.sort_unstable();

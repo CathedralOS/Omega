@@ -593,11 +593,18 @@ pub(crate) fn build(
             // Keep `orig_true` as the taken branch and `orig_false` as the fallthrough
             // so guard clauses and short-circuit `||` chains keep the continuation inline.
             let prefer_branch_on_zero = predicate == Comparison::Equal && !inverted;
+            let prefer_greater_or_equal = (predicate == Comparison::LessOrEqual) ^ inverted;
             let kind = match predicate {
                 Comparison::Equal if prefer_branch_on_zero => {
                     SelectedInstructionKind::ConditionalBranchZero
                 }
                 Comparison::Equal => SelectedInstructionKind::ConditionalBranchNonZero,
+                _ if prefer_greater_or_equal && signed => {
+                    SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual
+                }
+                _ if prefer_greater_or_equal => {
+                    SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual
+                }
                 _ if signed => SelectedInstructionKind::ConditionalBranchI64LessThan,
                 _ => SelectedInstructionKind::ConditionalBranchU64LessThan,
             };
@@ -627,7 +634,21 @@ pub(crate) fn build(
                     } else {
                         (when_true, when_false)
                     };
-                    if signed {
+                    if prefer_greater_or_equal {
+                        if signed {
+                            SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
+                                instruction,
+                                when_not_less,
+                                when_less,
+                            }
+                        } else {
+                            SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                                instruction,
+                                when_not_less,
+                                when_less,
+                            }
+                        }
+                    } else if signed {
                         SelectedTerminator::ConditionalBranchI64LessThan {
                             instruction,
                             when_less,

@@ -594,6 +594,8 @@ macro_rules! effect_tag_arms {
             $enum::CompareI64Immediate => 53,
             $enum::ConditionalBranchU64LessThan => 11,
             $enum::ConditionalBranchI64LessThan => 12,
+            $enum::ConditionalBranchU64GreaterOrEqual => 434,
+            $enum::ConditionalBranchI64GreaterOrEqual => 435,
             $enum::CallScalar => 13,
             $enum::Jump => 14,
             $enum::NormalizedForeignCall => 87,

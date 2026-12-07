@@ -307,6 +307,8 @@ machine_semantic_kinds! {
     { fixed CompareI64Immediate },
     { fixed ConditionalBranchU64LessThan },
     { fixed ConditionalBranchI64LessThan },
+    { fixed ConditionalBranchU64GreaterOrEqual },
+    { fixed ConditionalBranchI64GreaterOrEqual },
     { fixed CallScalar },
     { fixed Jump },
     { fixed ZeroExtendU8 },
@@ -699,6 +701,8 @@ pub enum MachineAlternativeFamily {
     CompareI64Immediate,
     ConditionalBranchU64LessThan,
     ConditionalBranchI64LessThan,
+    ConditionalBranchU64GreaterOrEqual,
+    ConditionalBranchI64GreaterOrEqual,
     CallScalar,
     Jump,
     ZeroExtendU8,
@@ -1053,6 +1057,12 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::CompareI64Immediate => Self::CompareI64Immediate,
             MachineSemanticKind::ConditionalBranchU64LessThan => Self::ConditionalBranchU64LessThan,
             MachineSemanticKind::ConditionalBranchI64LessThan => Self::ConditionalBranchI64LessThan,
+            MachineSemanticKind::ConditionalBranchU64GreaterOrEqual => {
+                Self::ConditionalBranchU64GreaterOrEqual
+            }
+            MachineSemanticKind::ConditionalBranchI64GreaterOrEqual => {
+                Self::ConditionalBranchI64GreaterOrEqual
+            }
             MachineSemanticKind::CallScalar => Self::CallScalar,
             MachineSemanticKind::Jump => Self::Jump,
             MachineSemanticKind::ZeroExtendU8 => Self::ZeroExtendU8,

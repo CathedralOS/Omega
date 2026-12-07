@@ -958,6 +958,8 @@ fn check_inline_eligibility(
             | SelectedTerminator::ConditionalBranchZero { .. }
             | SelectedTerminator::ConditionalBranchU64LessThan { .. }
             | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
             | SelectedTerminator::OperationTrap { .. } => {}
             SelectedTerminator::Crash { .. }
             | SelectedTerminator::PrivilegeExit { .. }
@@ -2552,6 +2554,14 @@ pub(crate) fn thread_trivial_jump_blocks(function: &mut SelectedFunction) -> boo
                 | SelectedTerminator::ConditionalBranchI64LessThan {
                     when_not_less: when_zero,
                     ..
+                }
+                | SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                    when_less: when_zero,
+                    ..
+                }
+                | SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
+                    when_less: when_zero,
+                    ..
                 } => Some(when_zero.block),
                 _ => None,
             };
@@ -2578,6 +2588,8 @@ pub(crate) fn thread_trivial_jump_blocks(function: &mut SelectedFunction) -> boo
                     | SelectedTerminator::ConditionalBranchZero { .. }
                     | SelectedTerminator::ConditionalBranchU64LessThan { .. }
                     | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                    | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+                    | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
             );
             let succs = terminator_successors_mut(&mut block.terminator);
             let total_succs = succs.len();
@@ -2801,6 +2813,8 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
                             | SelectedTerminator::ConditionalBranchZero { .. }
                             | SelectedTerminator::ConditionalBranchU64LessThan { .. }
                             | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                            | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+                            | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
                             | SelectedTerminator::Return { .. }
                     ) && !has_any_continuation;
                     let has_payload_to_transfer =
@@ -2845,6 +2859,14 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
                         }
                         | SelectedTerminator::ConditionalBranchI64LessThan {
                             instruction, ..
+                        }
+                        | SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                            instruction,
+                            ..
+                        }
+                        | SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
+                            instruction,
+                            ..
                         } => &mut instruction.provenance,
                         _ => unreachable!("checked b2_term_is_semantic"),
                     };

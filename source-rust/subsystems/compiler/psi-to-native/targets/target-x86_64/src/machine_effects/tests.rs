@@ -538,6 +538,8 @@ fn catalog_declares_alias_safe_subtraction_and_control_barriers() {
             Semantic::ConditionalBranchNonZero
             | Semantic::ConditionalBranchU64LessThan
             | Semantic::ConditionalBranchI64LessThan
+            | Semantic::ConditionalBranchU64GreaterOrEqual
+            | Semantic::ConditionalBranchI64GreaterOrEqual
             | Semantic::ReturnScalar
             | Semantic::ReturnAggregate
             | Semantic::Jump

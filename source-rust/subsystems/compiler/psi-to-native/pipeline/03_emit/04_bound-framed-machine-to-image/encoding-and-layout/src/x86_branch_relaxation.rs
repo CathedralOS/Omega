@@ -145,6 +145,12 @@ fn inspect_production_branch(
         ResolvedConditionalBranchPredicate::I64LessThanV1 => {
             MachineAlternativeFamily::ConditionalBranchI64LessThan
         }
+        ResolvedConditionalBranchPredicate::U64GreaterOrEqualV1 => {
+            MachineAlternativeFamily::ConditionalBranchU64GreaterOrEqual
+        }
+        ResolvedConditionalBranchPredicate::I64GreaterOrEqualV1 => {
+            MachineAlternativeFamily::ConditionalBranchI64GreaterOrEqual
+        }
     };
     let invalid = OptimizedX86BranchRelaxationError::X86_64;
     let template = controls

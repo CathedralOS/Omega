@@ -118,6 +118,12 @@ pub fn prepare_exit_requirements(
                         SelectedInstructionKind::ConditionalBranchI64LessThan => {
                             Some(MachineAlternativeFamily::ConditionalBranchI64LessThan)
                         }
+                        SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual => {
+                            Some(MachineAlternativeFamily::ConditionalBranchU64GreaterOrEqual)
+                        }
+                        SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual => {
+                            Some(MachineAlternativeFamily::ConditionalBranchI64GreaterOrEqual)
+                        }
                         _ => None,
                     };
                     let call = instruction.kind.call_target();
@@ -682,7 +688,9 @@ fn validate_non_return_effects(
         SelectedInstructionKind::ConditionalBranchNonZero
         | SelectedInstructionKind::ConditionalBranchZero
         | SelectedInstructionKind::ConditionalBranchU64LessThan
-        | SelectedInstructionKind::ConditionalBranchI64LessThan => {
+        | SelectedInstructionKind::ConditionalBranchI64LessThan
+        | SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual
+        | SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual => {
             MachineEncodedControlEffect::ConditionalRelativeBranchV1
         }
         _ => MachineEncodedControlEffect::FallThroughV1,

@@ -537,6 +537,8 @@ fn terminator_accepts_merged_edges(terminator: &SelectedTerminator) -> bool {
             | SelectedTerminator::ConditionalBranchZero { .. }
             | SelectedTerminator::ConditionalBranchU64LessThan { .. }
             | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
     )
 }
 

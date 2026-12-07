@@ -820,6 +820,8 @@ pub(super) fn term_prov_mut(term: &mut SelectedTerminator) -> &mut SelectedInstr
         | SelectedTerminator::ConditionalBranchZero { instruction, .. }
         | SelectedTerminator::ConditionalBranchU64LessThan { instruction, .. }
         | SelectedTerminator::ConditionalBranchI64LessThan { instruction, .. }
+        | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { instruction, .. }
+        | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { instruction, .. }
         | SelectedTerminator::Return { instruction, .. }
         | SelectedTerminator::TailCall { instruction, .. } => &mut instruction.provenance,
     }
@@ -924,6 +926,14 @@ pub(super) fn fold_boolean_branches(
             }
             | SelectedTerminator::ConditionalBranchI64LessThan {
                 when_not_less: when_zero,
+                ..
+            }
+            | SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                when_less: when_zero,
+                ..
+            }
+            | SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
+                when_less: when_zero,
                 ..
             } => Some(when_zero.block),
             _ => None,

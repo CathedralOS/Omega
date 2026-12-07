@@ -626,6 +626,22 @@ fn validate_branch(
                         &candidate.bytes,
                     )
                 }
+                ResolvedConditionalBranchPredicate::U64GreaterOrEqualV1 => {
+                    isa_x86_64::validate_x86_64_selected_u64_greater_or_equal_branch_form(
+                        physical,
+                        candidate.alternative,
+                        displacement,
+                        &candidate.bytes,
+                    )
+                }
+                ResolvedConditionalBranchPredicate::I64GreaterOrEqualV1 => {
+                    isa_x86_64::validate_x86_64_selected_i64_greater_or_equal_branch_form(
+                        physical,
+                        candidate.alternative,
+                        displacement,
+                        &candidate.bytes,
+                    )
+                }
             }
             .map_err(|_| Error::ArtifactMismatch)?;
             (

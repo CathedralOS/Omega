@@ -1,8 +1,9 @@
 use isa_x86_64::{
-    ValidatedX86_64SelectedFormEncoding, encode_x86_64_selected_i64_less_than_branch_form,
-    encode_x86_64_selected_jump_form, encode_x86_64_selected_nonzero_branch_form,
-    encode_x86_64_selected_short_nonzero_branch_form,
+    ValidatedX86_64SelectedFormEncoding, encode_x86_64_selected_i64_greater_or_equal_branch_form,
+    encode_x86_64_selected_i64_less_than_branch_form, encode_x86_64_selected_jump_form,
+    encode_x86_64_selected_nonzero_branch_form, encode_x86_64_selected_short_nonzero_branch_form,
     encode_x86_64_selected_short_zero_branch_form,
+    encode_x86_64_selected_u64_greater_or_equal_branch_form,
     encode_x86_64_selected_u64_less_than_branch_form, encode_x86_64_selected_zero_branch_form,
 };
 use machine_code::layout::evidence::X86BranchRelaxationIdentity;
@@ -43,6 +44,14 @@ fn selected_alternative(
             MachineAlternativeFamily::ConditionalBranchI64LessThan,
             variant,
         ),
+        ResolvedConditionalBranchPredicate::U64GreaterOrEqualV1 => key(
+            MachineAlternativeFamily::ConditionalBranchU64GreaterOrEqual,
+            variant,
+        ),
+        ResolvedConditionalBranchPredicate::I64GreaterOrEqualV1 => key(
+            MachineAlternativeFamily::ConditionalBranchI64GreaterOrEqual,
+            variant,
+        ),
     }
 }
 
@@ -78,6 +87,20 @@ fn encode_lane(
         }
         ResolvedConditionalBranchPredicate::I64LessThanV1 => {
             encode_x86_64_selected_i64_less_than_branch_form(physical, alternative, displacement)
+        }
+        ResolvedConditionalBranchPredicate::U64GreaterOrEqualV1 => {
+            encode_x86_64_selected_u64_greater_or_equal_branch_form(
+                physical,
+                alternative,
+                displacement,
+            )
+        }
+        ResolvedConditionalBranchPredicate::I64GreaterOrEqualV1 => {
+            encode_x86_64_selected_i64_greater_or_equal_branch_form(
+                physical,
+                alternative,
+                displacement,
+            )
         }
     }
 }

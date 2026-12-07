@@ -186,6 +186,8 @@ fn route_of(kind: SelectedInstructionKind) -> RowRoute {
         | Kind::ConditionalBranchZero
         | Kind::ConditionalBranchU64LessThan
         | Kind::ConditionalBranchI64LessThan
+        | Kind::ConditionalBranchU64GreaterOrEqual
+        | Kind::ConditionalBranchI64GreaterOrEqual
         | Kind::Jump => RowRoute::DeferredControlFlow,
         Kind::HostedExitProcessI32 => RowRoute::Ordinary {
             channel: HostedChannel::ExitProcessI32,

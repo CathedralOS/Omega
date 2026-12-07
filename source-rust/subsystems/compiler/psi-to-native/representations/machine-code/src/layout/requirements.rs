@@ -46,6 +46,8 @@ pub enum EncodedLayoutOperation {
     ConditionalBranchZero,
     ConditionalBranchU64LessThan,
     ConditionalBranchI64LessThan,
+    ConditionalBranchU64GreaterOrEqual,
+    ConditionalBranchI64GreaterOrEqual,
     Call {
         callee: Option<MachineId>,
     },
@@ -103,6 +105,16 @@ pub enum EncodedLayoutTerminator {
         when_less: EncodedLayoutSuccessor,
         when_not_less: EncodedLayoutSuccessor,
     },
+    ConditionalBranchU64GreaterOrEqual {
+        instruction: EncodedLayoutRow,
+        when_not_less: EncodedLayoutSuccessor,
+        when_less: EncodedLayoutSuccessor,
+    },
+    ConditionalBranchI64GreaterOrEqual {
+        instruction: EncodedLayoutRow,
+        when_not_less: EncodedLayoutSuccessor,
+        when_less: EncodedLayoutSuccessor,
+    },
 }
 impl EncodedLayoutTerminator {
     pub fn instruction(&self) -> &EncodedLayoutRow {
@@ -113,7 +125,9 @@ impl EncodedLayoutTerminator {
             | Self::ConditionalBranch { instruction, .. }
             | Self::ConditionalBranchZero { instruction, .. }
             | Self::ConditionalBranchU64LessThan { instruction, .. }
-            | Self::ConditionalBranchI64LessThan { instruction, .. } => instruction,
+            | Self::ConditionalBranchI64LessThan { instruction, .. }
+            | Self::ConditionalBranchU64GreaterOrEqual { instruction, .. }
+            | Self::ConditionalBranchI64GreaterOrEqual { instruction, .. } => instruction,
         }
     }
 }
