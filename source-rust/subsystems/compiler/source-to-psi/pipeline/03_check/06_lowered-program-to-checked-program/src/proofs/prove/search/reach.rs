@@ -90,7 +90,7 @@ impl Prover<'_> {
                 _ => {}
             }
         }
-        let mut seen = self.bounds.like(false);
+        let mut seen = self.definitions.like(false);
         while let Some(value) = pending.pop() {
             let Some(seen) = seen.get_mut(value) else {
                 continue;

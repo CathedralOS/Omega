@@ -281,8 +281,8 @@ impl Prover<'_> {
     }
 
     fn build_order_graph(&self) -> OrderGraph {
-        let mut outgoing = self.bounds.like(Vec::new());
-        let mut incoming = self.bounds.like(Vec::new());
+        let mut outgoing = self.definitions.like(Vec::new());
+        let mut incoming = self.definitions.like(Vec::new());
         let mut zero_outgoing = Vec::new();
         let mut positive_starts = Vec::new();
 
@@ -576,7 +576,7 @@ impl Prover<'_> {
             return Search::Unreachable;
         }
         let mut best = Distances {
-            values: self.bounds.like(None),
+            values: self.definitions.like(None),
             zero: None,
         };
         let mut frontier = BTreeMap::new();

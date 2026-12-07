@@ -777,8 +777,16 @@ impl<'a> Prover<'a> {
             .filter_map(|(index, fact)| {
                 let premise = fact.proposition();
                 let lifted = match premise {
-                    Proposition::IntegerMathLessOrEqual(..) => premise.clone(),
-                    Proposition::LessOrEqual(..) => {
+                    Proposition::IntegerMathLessOrEqual(low, _) => {
+                        if low == left || !expanded_contains_product(low) {
+                            return None;
+                        }
+                        premise.clone()
+                    }
+                    Proposition::LessOrEqual(low, _) => {
+                        if !scalar_contains_exact_product(low) {
+                            return None;
+                        }
                         proof_admission::lift_fixed_integer_relation(premise)?
                     }
                     _ => return None,
@@ -786,8 +794,11 @@ impl<'a> Prover<'a> {
                 let Proposition::IntegerMathLessOrEqual(low, _) = &lifted else {
                     return None;
                 };
+                if low == left {
+                    return None;
+                }
                 let expanded = expand_exact(low);
-                (low != left && contains_product(&expanded)).then_some((index, lifted, expanded))
+                contains_product(&expanded).then_some((index, lifted, expanded))
             })
             .collect();
         for (index, lifted, expanded) in candidates {
@@ -1119,5 +1130,23 @@ fn contains_product(term: &IntegerMathTerm) -> bool {
             contains_product(first) || contains_product(second)
         }
         _ => false,
+    }
+}
+
+fn scalar_contains_exact_product(term: &ScalarTerm) -> bool {
+    match term {
+        ScalarTerm::ExactIntegerMultiply { .. } => true,
+        ScalarTerm::ExactIntegerAdd { left, right, .. }
+        | ScalarTerm::ExactIntegerSubtract { left, right, .. } => {
+            scalar_contains_exact_product(left) || scalar_contains_exact_product(right)
+        }
+        _ => false,
+    }
+}
+
+fn expanded_contains_product(term: &IntegerMathTerm) -> bool {
+    match term {
+        IntegerMathTerm::Embed(scalar) => scalar_contains_exact_product(scalar),
+        _ => contains_product(term),
     }
 }

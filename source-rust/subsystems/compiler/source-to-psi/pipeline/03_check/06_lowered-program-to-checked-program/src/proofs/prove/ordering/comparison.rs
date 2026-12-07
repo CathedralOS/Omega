@@ -401,7 +401,7 @@ impl<'a> Prover<'a> {
                 }
             }
         }
-        let mut visited = self.bounds.like([false; 2]);
+        let mut visited = self.definitions.like([false; 2]);
         let mut recorded: Vec<RelationNode> = Vec::new();
         let mut queue: std::collections::VecDeque<(ScalarTerm, usize, bool)> =
             std::collections::VecDeque::new();

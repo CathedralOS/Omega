@@ -301,7 +301,12 @@ impl Prover<'_> {
 
     /// The fact as a mathematical relation, read once for this prover.
     fn fact_relation(&self, index: usize) -> Option<&FactRelation> {
-        self.fact_relations[index]
+        let relations = self.fact_relations.get_or_init(|| {
+            (0..self.facts.len())
+                .map(|_| std::cell::OnceCell::new())
+                .collect()
+        });
+        relations[index]
             .get_or_init(|| {
                 let lifted = match self.facts[index].proposition() {
                     scalar @ (Proposition::Equal(..)
