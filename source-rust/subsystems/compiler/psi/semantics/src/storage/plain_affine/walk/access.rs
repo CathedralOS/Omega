@@ -46,16 +46,12 @@ impl<'a> Analysis<'a> {
             }
             _ => (path, &[][..]),
         };
-        let location = crate::descriptor_lifetimes::descriptor_location(
-            self.types,
-            root,
-            declared,
-            lookup_path,
-            None,
-        )
-        .ok_or(Error::unsupported(
-            "a borrowed window has no exact captured path",
-        ))?;
+        let location = self
+            .type_index
+            .descriptor_location(root, declared, lookup_path, None)
+            .ok_or(Error::unsupported(
+                "a borrowed window has no exact captured path",
+            ))?;
         let machine = body.id;
         let position = self
             .position
@@ -69,14 +65,12 @@ impl<'a> Analysis<'a> {
                 .ok_or(Error::malformed(
                     "a borrowed window has no typed lender storage",
                 ))?;
-            let mut path = crate::descriptor_lifetimes::descriptor_path(
-                self.types,
-                declaration,
-                &captured.path,
-            )
-            .ok_or(Error::malformed(
-                "a borrowed window has no typed lender path",
-            ))?;
+            let mut path = self
+                .type_index
+                .descriptor_path(declaration, &captured.path)
+                .ok_or(Error::malformed(
+                    "a borrowed window has no typed lender path",
+                ))?;
             path.extend_from_slice(trailing_path);
             return Ok(WindowBacking::Exact((captured.root, path)));
         }
@@ -290,7 +284,7 @@ impl<'a> Analysis<'a> {
         let declaration = self
             .root(root)?
             .ok_or(Error::malformed("untracked affine root"))?;
-        crate::canonical_inline_region(self.types.iter(), declaration.structural_type, path).ok_or(
+        crate::canonical_inline_region(self.type_index, declaration.structural_type, path).ok_or(
             Error::unsupported("affine projection outside the static structural vocabulary"),
         )
     }
@@ -303,7 +297,7 @@ impl<'a> Analysis<'a> {
         let declaration = self
             .root(root)?
             .ok_or(Error::malformed("untracked affine root"))?;
-        canonical_affine_inline_region(self.types, declaration.structural_type, path).ok_or(
+        canonical_affine_inline_region(self.type_index, declaration.structural_type, path).ok_or(
             Error::unsupported("affine projection outside the static structural vocabulary"),
         )
     }
@@ -332,7 +326,9 @@ impl<'a> Analysis<'a> {
         mut region: Option<&Region>,
         mut path: &[AffineSegment],
     ) -> Result<bool, Error> {
-        let mut declaration = lookup_structural_type(self.types, root_type)
+        let mut declaration = self
+            .type_index
+            .find(root_type)
             .ok_or(Error::malformed("nominal projection has no root type"))?;
         let block = self.position.map(|(block, _)| block);
         let mut rel = Self::relation_fn(&mut self.index_relations, self.body, self.module, block);
@@ -359,7 +355,7 @@ impl<'a> Analysis<'a> {
             if remaining.is_empty() {
                 return Ok(true);
             }
-            declaration = affine_path_tip(self.types, declaration.id, step)
+            declaration = affine_path_tip(self.type_index, declaration.id, step)
                 .ok_or(Error::malformed("nominal projection has an untyped child"))?;
             for segment in step {
                 region = region.and_then(|region| {
@@ -418,7 +414,7 @@ impl<'a> Analysis<'a> {
         if let Some((StructuralPathSegment::FixedRange { start, end }, backing)) = path.split_last()
         {
             crate::runtime_structural_path_tip(
-                self.types.iter(),
+                self.type_index,
                 declaration.structural_type,
                 backing,
             )
@@ -445,19 +441,15 @@ impl<'a> Analysis<'a> {
                 return None;
             }
             let (prefix, carrier) = crate::canonical_static_projection(
-                self.types.iter(),
+                self.type_index,
                 declaration.structural_type,
                 &path[..position],
             )?;
             carrier.shape.is_borrowed_descriptor().then_some(prefix)
         });
         if let Some(descriptor) = descriptor {
-            crate::runtime_read_projection_tip(
-                self.types.iter(),
-                declaration.structural_type,
-                path,
-            )
-            .ok_or(outside)?;
+            crate::runtime_read_projection_tip(self.type_index, declaration.structural_type, path)
+                .ok_or(outside)?;
             return Ok((static_path(&descriptor), Observation::ThroughDescriptor));
         }
         // Representation views require the inline prefix to stay available and disallow moves.
@@ -465,17 +457,13 @@ impl<'a> Analysis<'a> {
             .iter()
             .position(|segment| matches!(segment, StructuralPathSegment::RepresentationView { .. }))
         {
-            crate::runtime_read_projection_tip(
-                self.types.iter(),
-                declaration.structural_type,
-                path,
-            )
-            .ok_or(outside)?;
+            crate::runtime_read_projection_tip(self.type_index, declaration.structural_type, path)
+                .ok_or(outside)?;
             let (prefix, _) = self.observed(root, &path[..position])?;
             return Ok((prefix, Observation::RepresentationView));
         }
-        let array =
-            runtime_array_region(self.types, declaration.structural_type, path).ok_or(outside)?;
+        let array = runtime_array_region(self.type_index, declaration.structural_type, path)
+            .ok_or(outside)?;
         Ok((static_path(&array), Observation::ArrayRegion))
     }
 
@@ -491,7 +479,7 @@ impl<'a> Analysis<'a> {
         let root = self
             .root(place)?
             .ok_or(Error::malformed("field has no tracked home"))?;
-        let selected = field_path(self.types, root.structural_type, path, field)?;
+        let selected = field_path(self.type_index, root.structural_type, path, field)?;
         self.observed_region(place, &selected)
     }
 

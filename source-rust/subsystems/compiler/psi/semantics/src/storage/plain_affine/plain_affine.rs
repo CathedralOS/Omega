@@ -329,15 +329,15 @@ impl AffineSegment {
 }
 
 /// Appends `field` (if present) to `path` on `root`, validating that the type declares it.
-fn field_path(
-    types: &[StructuralTypeDeclaration],
+fn field_path<'a>(
+    types: impl crate::StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
     field: Option<semantic_vocabulary::StructuralFieldId>,
 ) -> Result<Vec<StructuralPathSegment>, Error> {
     let mut selected = path.to_vec();
     if let Some(field) = field {
-        let member = crate::projected_field_declaration(types.iter(), root, path, field)
+        let member = crate::projected_field_declaration(types, root, path, field)
             .ok_or_else(|| Error::malformed("field is not declared on its exact carrier"))?;
         selected.push(StructuralPathSegment::Field(member.identity));
     }
@@ -472,6 +472,7 @@ struct Analysis<'a> {
     /// Call fences for `module`; `None` iff `module` is `None`.
     fences: Option<&'a fences::CallFences<'a>>,
     types: &'a [StructuralTypeDeclaration],
+    type_index: &'a crate::descriptor_lifetimes::StructuralTypeIndex<'a>,
     dispositions: Vec<Option<bool>>,
     roots: Vec<Option<Root>>,
     borrowed_roots: Vec<usize>,
@@ -529,8 +530,8 @@ pub(crate) use permissions::{
     required_parameter_multiplicity, required_result_multiplicity, validate_carried_permissions,
 };
 use regions::{
-    affine_path_tip, canonical_affine_inline_region, classify_store, lookup_structural_type,
-    owned_qualification_region, vacant_region_with,
+    affine_path_tip, canonical_affine_inline_region, classify_store, owned_qualification_region,
+    vacant_region_with,
 };
 #[cfg(test)]
 use walk::validate_successor;

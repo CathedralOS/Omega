@@ -90,16 +90,13 @@ pub(super) fn retire(
     sources: &mut [Option<bool>],
     row: usize,
     region: &Region,
-    types: &[StructuralTypeDeclaration],
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     declared: semantic_vocabulary::StructuralTypeId,
 ) {
     if let Some(Some(available)) = sources.get_mut(row) {
         *available = region.available(&[])
             && !region.initializing_at(&[])
-            && !terminal_psi::structural_type_has_borrowed_storage_by(
-                |id| types.iter().find(|row| row.id == id),
-                declared,
-            );
+            && !types.has_borrowed_storage(declared);
     }
 }
 
@@ -122,7 +119,7 @@ impl Analysis<'_> {
                 _ => (path, None),
             };
             let path = crate::canonical_structural_storage_path(
-                self.types.iter(),
+                self.type_index,
                 root.structural_type,
                 parent,
             )

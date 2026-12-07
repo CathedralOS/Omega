@@ -127,7 +127,7 @@ impl ReferenceInventory {
     /// At a call, the caller can lend an intact shared array before its length
     /// is known. The array itself must stay available until the call returns.
     pub(crate) fn for_restoration(
-        types: &[StructuralTypeDeclaration],
+        types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
         body: &terminal_psi::TerminalMachine,
         source: semantic_vocabulary::PlaceId,
         path: &[StructuralPathSegment],
@@ -140,16 +140,22 @@ impl ReferenceInventory {
         .filter(|input| input.access == StructuralAccess::SharedBorrow)
         .is_some_and(|input| {
             crate::descriptor_results::descriptor_contents_query(
-                types,
+                types.types(),
                 source,
                 input.structural_type,
                 path,
                 None,
             )
-            .and_then(|query| query.inline_steps(types, input.structural_type))
+            .and_then(|query| query.inline_steps(types.types(), input.structural_type))
             .is_some_and(|steps| steps.into_iter().all(|inline| inline))
         });
-        collect_reference_inventory(types.iter(), selected, usize::MAX, shared_input)
+        collect_reference_inventory_with(
+            |id| types.find(id),
+            |id| types.contains_reference(id),
+            selected,
+            usize::MAX,
+            shared_input,
+        )
     }
 }
 
@@ -159,12 +165,27 @@ fn collect_reference_inventory<'types>(
     maximum_leaves: usize,
     shared_input: bool,
 ) -> Option<ReferenceInventory> {
-    let contains_reference = |root| {
-        terminal_psi::structural_type_contains_reference_by(
-            |id| types.clone().find(|row| row.id == id),
-            root,
-        )
-    };
+    collect_reference_inventory_with(
+        |id| types.clone().find(|row| row.id == id),
+        |root| {
+            terminal_psi::structural_type_contains_reference_by(
+                |id| types.clone().find(|row| row.id == id),
+                root,
+            )
+        },
+        root,
+        maximum_leaves,
+        shared_input,
+    )
+}
+
+fn collect_reference_inventory_with<'types>(
+    find: impl Fn(StructuralTypeId) -> Option<&'types StructuralTypeDeclaration>,
+    contains_reference: impl Fn(StructuralTypeId) -> bool,
+    root: StructuralTypeId,
+    maximum_leaves: usize,
+    shared_input: bool,
+) -> Option<ReferenceInventory> {
     let mut output = Vec::new();
     let mut unknown_contents = Vec::new();
     let mut pending = vec![(root, Vec::new())];
@@ -172,7 +193,7 @@ fn collect_reference_inventory<'types>(
         if !contains_reference(current) {
             continue;
         }
-        let declaration = types.clone().find(|row| row.id == current)?;
+        let declaration = find(current)?;
         if declaration.shape.carries_hidden_contents()
             || (shared_input
                 && matches!(declaration.shape, StructuralTypeShape::FixedArray { length, .. }

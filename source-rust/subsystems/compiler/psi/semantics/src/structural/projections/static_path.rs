@@ -145,18 +145,16 @@ pub fn structural_paths_may_overlap(
     true
 }
 pub fn canonical_structural_path_tip<'a>(
-    declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    declarations: impl crate::StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[CanonicalStructuralPathSegment],
 ) -> Option<&'a StructuralTypeDeclaration> {
     let selected = canonical_projection_type(declarations.clone(), root, path, None)?;
-    let mut matching = declarations.filter(|declaration| declaration.id == selected);
-    let declaration = matching.next()?;
-    matching.next().is_none().then_some(declaration)
+    declarations.unique(selected)
 }
 
 pub fn canonical_case_leaf_type<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[CanonicalStructuralPathSegment],
 ) -> Option<StructuralTypeId> {
@@ -167,7 +165,7 @@ pub fn canonical_case_leaf_type<'a>(
 }
 
 pub fn canonical_structural_storage_path<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[CanonicalStructuralPathSegment],
 ) -> Option<Vec<StructuralPathSegment>> {
@@ -177,13 +175,13 @@ pub fn canonical_structural_storage_path<'a>(
 }
 
 pub(crate) fn canonical_storage_dependencies<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[CanonicalStructuralPathSegment],
     dependencies: &mut impl Extend<StructuralTypeId>,
     include_root: bool,
 ) -> Option<()> {
-    let declaration = |identity| exactly_one(types.clone(), |row| row.id == identity);
+    let declaration = |identity| types.unique(identity);
     let mut record = |id| dependencies.extend(std::iter::once(id));
     canonical_projection_type_with_lookup(
         types.clone(),
@@ -199,7 +197,7 @@ pub(crate) fn canonical_storage_dependencies<'a>(
 /// Visit the exact owned carrier at each inline prefix until the path
 /// crosses a referent, an inactive case, or a non-inline element.
 pub fn visit_canonical_inline_carriers<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     declaration: impl Fn(StructuralTypeId) -> Option<&'a StructuralTypeDeclaration>,
     mut carrier: &'a StructuralTypeDeclaration,
     path: &[CanonicalStructuralPathSegment],
@@ -227,17 +225,17 @@ pub fn visit_canonical_inline_carriers<'a>(
 }
 
 pub(crate) fn canonical_projection_type<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[CanonicalStructuralPathSegment],
     storage: Option<&mut Vec<StructuralPathSegment>>,
 ) -> Option<StructuralTypeId> {
-    let declaration = |identity| exactly_one(types.clone(), |row| row.id == identity);
+    let declaration = |identity| types.unique(identity);
     canonical_projection_type_with_lookup(types.clone(), declaration, root, path, storage, None)
 }
 
 fn canonical_projection_type_with_lookup<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     declaration: impl Fn(StructuralTypeId) -> Option<&'a StructuralTypeDeclaration>,
     mut root: StructuralTypeId,
     path: &[CanonicalStructuralPathSegment],
@@ -293,13 +291,9 @@ fn canonical_projection_type_with_lookup<'a>(
                     StructuralFieldType::Structural(child) => *child,
                     leaf if leaf.byte_sequence_carrier().is_some() => {
                         // The carrier row on this field identifies the stored descriptor.
-                        crate::inline_carrier_declaration(types.clone(), field)?.id
+                        types.inline_carrier(field)?.id
                     }
-                    leaf => {
-                        leaf.canonical_leaf_type()?
-                            .leaf_declaration(types.clone())?
-                            .id
-                    }
+                    leaf => types.leaf_declaration(&leaf.canonical_leaf_type()?)?.id,
                 };
                 if let Some(storage) = storage.as_mut() {
                     storage.push(StructuralPathSegment::Field(field.identity));

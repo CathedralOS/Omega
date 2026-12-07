@@ -393,7 +393,7 @@ pub fn reference_source_projection_compatible<'types>(
 }
 
 pub fn reference_source_projection_accessible<'types>(
-    types: impl Iterator<Item = &'types terminal_psi::StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     multiplicity: terminal_psi::StructuralMultiplicity,
     mut authority: terminal_psi::StructuralAccess,
@@ -476,7 +476,7 @@ pub fn reference_source_projection_accessible<'types>(
 }
 
 pub fn descriptor_source_projection_accessible<'types>(
-    types: impl Iterator<Item = &'types terminal_psi::StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     multiplicity: terminal_psi::StructuralMultiplicity,
     authority: terminal_psi::StructuralAccess,

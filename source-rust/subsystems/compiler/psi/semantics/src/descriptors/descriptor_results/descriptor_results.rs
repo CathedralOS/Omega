@@ -353,22 +353,20 @@ pub fn descriptor_value_access<'a>(
 }
 
 pub(crate) fn is_shared_descriptor<'a>(
-    types: impl IntoIterator<Item = &'a StructuralTypeDeclaration>,
+    types: impl crate::StructuralDeclarations<'a>,
     structural_type: StructuralTypeId,
 ) -> bool {
-    let mut declarations = types.into_iter().filter(|item| item.id == structural_type);
-    let Some(declaration) = declarations.next() else {
+    let Some(declaration) = types.unique(structural_type) else {
         return false;
     };
-    declarations.next().is_none()
-        && (declaration.shape.is_shared_readable_byte_view()
-            || matches!(
-                declaration.shape,
-                StructuralTypeShape::ElementView {
-                    access: None | Some(StructuralAccess::SharedBorrow),
-                    ..
-                }
-            ))
+    declaration.shape.is_shared_readable_byte_view()
+        || matches!(
+            declaration.shape,
+            StructuralTypeShape::ElementView {
+                access: None | Some(StructuralAccess::SharedBorrow),
+                ..
+            }
+        )
 }
 
 pub fn result_access<'types>(

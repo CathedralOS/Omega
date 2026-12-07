@@ -89,7 +89,7 @@ impl Analysis<'_> {
                 || receiver.path.iter().enumerate().any(|(at, segment)| {
                     *segment == StructuralPathSegment::Referent
                         && !crate::runtime_structural_path_tip(
-                            self.types.iter(),
+                            self.type_index,
                             declared,
                             &receiver.path[..at],
                         )
@@ -168,7 +168,7 @@ impl Analysis<'_> {
             .find_map(|(index, segment)| {
                 (*segment == StructuralPathSegment::Field(accessor.field)
                     && crate::runtime_structural_path_tip(
-                        self.types.iter(),
+                        self.type_index,
                         root_type,
                         &path[..index],
                     )
@@ -186,7 +186,7 @@ impl Analysis<'_> {
                 "stable field transfer lost its declared schema or field",
             ))?;
         let value = crate::runtime_structural_path_tip(
-            self.types.iter(),
+            self.type_index,
             accessor.schema,
             &path[field_position..],
         );
@@ -236,7 +236,7 @@ impl Analysis<'_> {
                         site: Some(site),
                     });
                 }
-                match classify_store(self.types, root_type, region, &selected, &mut rel)? {
+                match classify_store(self.type_index, root_type, region, &selected, &mut rel)? {
                     StoreTarget::Occupied
                         if settled
                             && value.is_some_and(|value| {
@@ -249,7 +249,7 @@ impl Analysis<'_> {
                         if settled
                             && value.is_some_and(|value| {
                                 !crate::discardable_store_value(
-                                    self.types.iter(),
+                                    self.type_index,
                                     value.id,
                                     value.multiplicity,
                                     value.owns_linear_claim,
@@ -285,7 +285,7 @@ impl Analysis<'_> {
                 .any(|step| matches!(step, StructuralPathSegment::RuntimeIndex { .. }))
                 .then(|| {
                     crate::runtime_structural_path_tip(
-                        self.types.iter(),
+                        self.type_index,
                         root_type,
                         &path[..=field_position],
                     )
@@ -342,7 +342,8 @@ mod tests {
             claims: Default::default(),
             residents: Default::default(),
         };
-        let mut check = super::super::tests::owned_analysis(&types);
+        let check_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+        let mut check = super::super::tests::owned_analysis(&check_type_index);
         let mut apply = |state: &mut State, kind, field, address| {
             let receiver = StructuralArgument {
                 place,
@@ -446,7 +447,8 @@ mod tests {
         };
 
         // 1. Non-exclusive lender refuses as Violation.
-        let mut check = super::super::tests::owned_analysis(&types);
+        let check_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+        let mut check = super::super::tests::owned_analysis(&check_type_index);
         check.roots[0].as_mut().unwrap().owned = false;
         check.roots[0].as_mut().unwrap().exclusive = false;
         assert!(matches!(
@@ -463,7 +465,8 @@ mod tests {
         ));
 
         // 2. Mismatched schema field refuses as Malformed.
-        let mut check = super::super::tests::owned_analysis(&types);
+        let check_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+        let mut check = super::super::tests::owned_analysis(&check_type_index);
         assert!(matches!(
             check.placed_operation(
                 &mut fresh_state(),

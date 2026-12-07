@@ -112,17 +112,15 @@ impl<'a> Analysis<'a> {
             let (birth, at_entry) = births[raw].ok_or(Error::malformed(
                 "a captured home has no exact establishment",
             ))?;
-            let path = crate::descriptor_lifetimes::descriptor_path(
-                self.types,
-                root.structural_type,
-                &source.path,
-            )
-            .and_then(|path| {
-                crate::canonical_inline_region(self.types.iter(), root.structural_type, &path)
-            })
-            .ok_or(Error::unsupported(
-                "a captured home has no exact inline region",
-            ))?;
+            let path = self
+                .type_index
+                .descriptor_path(root.structural_type, &source.path)
+                .and_then(|path| {
+                    crate::canonical_inline_region(self.type_index, root.structural_type, &path)
+                })
+                .ok_or(Error::unsupported(
+                    "a captured home has no exact inline region",
+                ))?;
             let live = descriptor_residence_live_positions(
                 &flow,
                 &rules,
@@ -363,8 +361,7 @@ impl<'a> Analysis<'a> {
         let root_type = body
             .structural_place_type(source)
             .ok_or(Error::malformed("reference closure has no carrier type"))?;
-        let selected = match crate::runtime_read_projection_tip(self.types.iter(), root_type, path)
-        {
+        let selected = match crate::runtime_read_projection_tip(self.type_index, root_type, path) {
             Some(crate::Position::Declared(ty)) => ty,
             Some(crate::Position::ScalarField(_) | crate::Position::ByteElement) => return Ok(()),
             None => {
@@ -373,11 +370,16 @@ impl<'a> Analysis<'a> {
                 ));
             }
         };
-        let inventory =
-            crate::ReferenceInventory::for_restoration(self.types, body, source, path, selected)
-                .ok_or(Error::unsupported(
-                    "reference closure has no complete contents inventory",
-                ))?;
+        let inventory = crate::ReferenceInventory::for_restoration(
+            self.type_index,
+            body,
+            source,
+            path,
+            selected,
+        )
+        .ok_or(Error::unsupported(
+            "reference closure has no complete contents inventory",
+        ))?;
         for unknown in inventory.unknown_contents {
             let mut carrier = path.to_vec();
             carrier.extend(unknown.path);
@@ -1007,7 +1009,7 @@ impl<'a> Analysis<'a> {
                                 &mut outgoing.erased_sources,
                                 raw,
                                 region,
-                                self.types,
+                                self.type_index,
                                 structural_type,
                             );
                             actions.push(TerminalAffineCleanupAction::RetireHome(place));
@@ -1103,7 +1105,7 @@ impl<'a> Analysis<'a> {
                                 &mut outgoing.erased_sources,
                                 raw,
                                 region,
-                                self.types,
+                                self.type_index,
                                 structural_type,
                             );
                         }

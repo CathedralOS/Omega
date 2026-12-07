@@ -187,12 +187,12 @@ impl Analysis<'_> {
             return Ok(());
         }
         let Some(crate::Position::Declared(selected)) =
-            crate::runtime_read_projection_tip(self.types.iter(), ty, &argument.path)
+            crate::runtime_read_projection_tip(self.type_index, ty, &argument.path)
         else {
             return Ok(());
         };
         let inventory = crate::ReferenceInventory::for_restoration(
-            self.types,
+            self.type_index,
             body,
             argument.place,
             &argument.path,
@@ -226,12 +226,8 @@ impl Analysis<'_> {
             && path.iter().enumerate().all(|(at, part)| {
                 *part != StructuralPathSegment::Referent
                     || !matches!(
-                        crate::runtime_structural_path_tip(
-                            self.types.iter(),
-                            root_type,
-                            &path[..at]
-                        )
-                        .map(|ty| &ty.shape),
+                        crate::runtime_structural_path_tip(self.type_index, root_type, &path[..at])
+                            .map(|ty| &ty.shape),
                         Some(StructuralTypeShape::Reference {
                             access: StructuralAccess::SharedBorrow,
                             ..
@@ -311,13 +307,10 @@ impl Analysis<'_> {
             let Some(ty) = body.structural_place_type(source.place) else {
                 return Ok(None);
             };
-            let Some(query) = crate::descriptor_lifetimes::descriptor_location(
-                self.types,
-                source.place,
-                ty,
-                &source.path,
-                None,
-            ) else {
+            let Some(query) =
+                self.type_index
+                    .descriptor_location(source.place, ty, &source.path, None)
+            else {
                 return Ok(None);
             };
             let at = (
@@ -332,9 +325,10 @@ impl Analysis<'_> {
             }) else {
                 return Ok(None);
             };
-            let Some(path) = body.structural_place_type(storage.root).and_then(|ty| {
-                crate::descriptor_lifetimes::descriptor_path(self.types, ty, &storage.path)
-            }) else {
+            let Some(path) = body
+                .structural_place_type(storage.root)
+                .and_then(|ty| self.type_index.descriptor_path(ty, &storage.path))
+            else {
                 return Ok(None);
             };
             Owner {
@@ -390,7 +384,7 @@ impl Analysis<'_> {
             });
         }
         let value =
-            crate::runtime_structural_path_tip(self.types.iter(), accessor.schema, &slot.path);
+            crate::runtime_structural_path_tip(self.type_index, accessor.schema, &slot.path);
         // A bounds receipt authenticates use of its index. Renewing the
         // receipt does not select a different extent or resident element.
         let mut existing = None;
@@ -430,7 +424,7 @@ impl Analysis<'_> {
                 return Err(Error::LinearReplacement(operation.id));
             }
             if !crate::discardable_store_value(
-                self.types.iter(),
+                self.type_index,
                 v.id,
                 v.multiplicity,
                 v.owns_linear_claim,
@@ -442,7 +436,7 @@ impl Analysis<'_> {
             }
         }
         if accessor.kind == Kind::Take {
-            let path = canonical_affine_inline_region(self.types, accessor.schema, &slot.path)
+            let path = canonical_affine_inline_region(self.type_index, accessor.schema, &slot.path)
                 .ok_or(Error::malformed(
                     "stable take lacks an exact resident payload path",
                 ))?;
@@ -537,7 +531,8 @@ mod tests {
             residents: Default::default(),
         };
 
-        let mut check = super::super::tests::owned_analysis(&types);
+        let check_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+        let mut check = super::super::tests::owned_analysis(&check_type_index);
 
         // 1. Mismatched field reports Malformed.
         assert!(matches!(

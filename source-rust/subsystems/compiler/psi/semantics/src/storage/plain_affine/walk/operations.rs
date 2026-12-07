@@ -160,7 +160,7 @@ impl<'a> Analysis<'a> {
             flow.operation_with_indices(
                 &mut state.claims,
                 operation,
-                self.types,
+                self.type_index,
                 &self.roots,
                 window.as_ref(),
                 settled,
@@ -211,7 +211,7 @@ impl<'a> Analysis<'a> {
         };
         if let Op::StructuralLeafCopy { source, path } = &operation.kind
             && let Some(root) = self.root(*source)?
-            && crate::canonical_static_projection(self.types.iter(), root.structural_type, path)
+            && crate::canonical_static_projection(self.type_index, root.structural_type, path)
                 .is_some_and(|(_, declaration)| !declaration.is_copyable())
         {
             return Err(Error::malformed("a leaf copy duplicates an affine region"));
@@ -232,7 +232,7 @@ impl<'a> Analysis<'a> {
                     for (position, segment) in path.iter().enumerate() {
                         if *segment == StructuralPathSegment::Referent
                             && !crate::runtime_structural_path_tip(
-                                self.types.iter(),
+                                self.type_index,
                                 declared,
                                 &path[..position],
                             )
@@ -292,7 +292,7 @@ impl<'a> Analysis<'a> {
                 if let Some(field) = field {
                     selected.push(AffineSegment::Static(Segment::Field(*field)));
                 }
-                let selected_type = affine_path_tip(self.types, declared, &selected)
+                let selected_type = affine_path_tip(self.type_index, declared, &selected)
                     .ok_or(Error::malformed("a borrowed move has no selected type"))?;
                 if operation
                     .result
@@ -552,7 +552,7 @@ impl<'a> Analysis<'a> {
                     // storage reached through one of their views/references.
                     if !exact
                         && !crate::projection_stays_in_inline_storage(
-                            self.types.iter(),
+                            self.type_index,
                             root.structural_type,
                             path,
                         )
@@ -610,7 +610,7 @@ impl<'a> Analysis<'a> {
                                 });
                             }
                             let target =
-                                classify_store(self.types, root_type, region, path, &mut rel)?;
+                                classify_store(self.type_index, root_type, region, path, &mut rel)?;
                             match target {
                                 StoreTarget::Occupied => {
                                     if settled {
@@ -688,9 +688,10 @@ impl<'a> Analysis<'a> {
                 for (ordinal, field) in fields.iter().enumerate().filter(|(_, field)| {
                     field.value == terminal_psi::RecordFieldValue::Uninitialized
                 }) {
-                    let owner =
-                        terminal_psi::find_structural_type(self.types, result.structural_type)
-                            .ok_or(Error::malformed("partial literal has no declared carrier"))?;
+                    let owner = self
+                        .type_index
+                        .find(result.structural_type)
+                        .ok_or(Error::malformed("partial literal has no declared carrier"))?;
                     let member = terminal_psi::structural_initializer_path(
                         &owner.shape,
                         case,
@@ -723,7 +724,7 @@ impl<'a> Analysis<'a> {
             .ok_or(Error::malformed("vacancy has no affine owner"))?;
         let path = static_path(path);
         vacant_region_with(
-            self.types,
+            self.type_index,
             root.structural_type,
             region,
             &path,
@@ -771,7 +772,7 @@ impl<'a> Analysis<'a> {
                     requirement_obligations: Vec::new(),
                 };
                 crate::nominal_cleanup::owned_target(
-                    self.types.iter(),
+                    self.type_index.find(cleanup.structural_type).into_iter(),
                     module.machines.iter(),
                     &cleanup,
                 )
@@ -996,7 +997,7 @@ impl<'a> Analysis<'a> {
             let tip = if path.is_empty() {
                 Some(ty)
             } else {
-                affine_path_tip(self.types, ty, &path).map(|declaration| declaration.id)
+                affine_path_tip(self.type_index, ty, &path).map(|declaration| declaration.id)
             };
             if let Some(tip) = tip
                 && self.holds_live_linear(tip, &held.view_affine(&path))?
@@ -1095,11 +1096,12 @@ impl<'a> Analysis<'a> {
             .root(place)?
             .ok_or(Error::malformed("component cleanup has no root"))?
             .structural_type;
-        let subject =
-            crate::descriptor_lifetimes::descriptor_location(types, place, root, path, None)
-                .ok_or(Error::malformed(
-                    "component cleanup has no exact case subject",
-                ))?;
+        let subject = self
+            .type_index
+            .descriptor_location(place, root, path, None)
+            .ok_or(Error::malformed(
+                "component cleanup has no exact case subject",
+            ))?;
         let machine = self
             .body
             .ok_or(Error::malformed(
@@ -1229,7 +1231,7 @@ impl<'a> Analysis<'a> {
                     let survives = region.qualification_survives(field, |prefix| {
                         let mut path = Vec::with_capacity(prefix.len());
                         let sum = crate::structural::static_path::canonical_projection_type(
-                            self.types.iter(),
+                            self.type_index,
                             info.structural_type,
                             prefix,
                             Some(&mut path),
@@ -1282,7 +1284,7 @@ impl<'a> Analysis<'a> {
             .into_iter()
             .map(|path| {
                 crate::canonical_structural_storage_path(
-                    self.types.iter(),
+                    self.type_index,
                     info.structural_type,
                     &path,
                 )
@@ -1372,7 +1374,7 @@ impl<'a> Analysis<'a> {
                 .into_iter()
                 .map(|path| {
                     crate::canonical_structural_storage_path(
-                        self.types.iter(),
+                        self.type_index,
                         info.structural_type,
                         &path,
                     )
@@ -1401,7 +1403,7 @@ impl<'a> Analysis<'a> {
                     ));
                 };
                 let selected = crate::canonical_structural_path_tip(
-                    self.types.iter(),
+                    self.type_index,
                     info.structural_type,
                     &static_scope,
                 )
@@ -1409,7 +1411,7 @@ impl<'a> Analysis<'a> {
                     "component reconvergence has no selected type",
                 ))?;
                 let path = crate::canonical_structural_storage_path(
-                    self.types.iter(),
+                    self.type_index,
                     info.structural_type,
                     &static_scope,
                 )
@@ -1433,6 +1435,7 @@ impl<'a> Analysis<'a> {
         let at = self.position;
         let successor = self.successor;
         let types = self.types;
+        let type_index = self.type_index;
         let residuals = crate::partial_affine_residuals_in_regions_with_cases(
             types,
             info.structural_type,
@@ -1445,13 +1448,9 @@ impl<'a> Analysis<'a> {
                 else {
                     return false;
                 };
-                let Some(subject) = crate::descriptor_lifetimes::descriptor_location(
-                    types,
-                    place,
-                    info.structural_type,
-                    path,
-                    None,
-                ) else {
+                let Some(subject) =
+                    type_index.descriptor_location(place, info.structural_type, path, None)
+                else {
                     return false;
                 };
                 references.established_case(machine, at, successor, &subject) == Some(case)

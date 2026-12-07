@@ -241,7 +241,7 @@ pub fn canonical_primitive_read_type<'a>(
 }
 
 pub fn canonical_primitive_path<'a>(
-    declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    declarations: impl StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Option<Vec<CanonicalStructuralPathSegment>> {
@@ -255,7 +255,7 @@ pub fn canonical_primitive_path<'a>(
 }
 
 pub fn canonical_primitive_read_path<'a>(
-    declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    declarations: impl StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Option<Vec<CanonicalStructuralPathSegment>> {
@@ -285,7 +285,7 @@ pub fn canonical_primitive_read_path<'a>(
 /// descriptors (stopping at the field because a view's bytes live outside the
 /// record). Payload fields include their enclosing sum's `Case` segment.
 pub fn canonical_inline_region<'a>(
-    declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    declarations: impl StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Option<Vec<CanonicalStructuralPathSegment>> {
@@ -310,7 +310,7 @@ pub fn canonical_inline_region<'a>(
 }
 
 pub fn canonical_static_projection<'a>(
-    declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    declarations: impl StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Option<(
@@ -339,7 +339,7 @@ pub fn canonical_static_projection<'a>(
 /// `[Index(row)]` where `canonical_static_projection` yields nothing. A
 /// path with any other step that has no canonical form has none here either.
 pub fn canonical_read_projection<'a>(
-    declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    declarations: impl StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
     value_type: impl Fn(semantic_vocabulary::ValueId) -> Option<ScalarType>,
@@ -586,7 +586,7 @@ pub fn runtime_structural_copy_type<'a>(
 }
 
 pub fn projection_stays_in_inline_storage<'a>(
-    declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    declarations: impl StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> bool {
@@ -606,10 +606,9 @@ pub fn projection_stays_in_inline_storage<'a>(
                     | StructuralPathSegment::RuntimeIndex { .. }
                     | StructuralPathSegment::RepresentationView { .. }
             ) || current.is_none_or(|current| {
-                !crate::descriptors::descriptor_results::is_descriptor(
-                    declarations.clone(),
-                    current,
-                )
+                !declarations
+                    .unique(current)
+                    .is_some_and(|declaration| declaration.shape.is_view_descriptor())
             })
         },
         None,
@@ -620,7 +619,7 @@ pub fn projection_stays_in_inline_storage<'a>(
 /// Returns the declared descriptor stored at an inline path. A borrowed view's
 /// descriptor lives inline in its container, while its elements live elsewhere.
 pub fn inline_descriptor_type<'a>(
-    declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    declarations: impl StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Option<&'a StructuralTypeDeclaration> {
@@ -638,7 +637,7 @@ pub struct StructuralStorageSelection<'path> {
 
 impl<'path> StructuralStorageSelection<'path> {
     pub fn new<'types>(
-        declarations: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+        declarations: impl StructuralDeclarations<'types>,
         root: StructuralTypeId,
         path: &'path [StructuralPathSegment],
     ) -> Option<Self> {
@@ -684,7 +683,7 @@ impl<'path> StructuralStorageSelection<'path> {
 }
 
 pub fn stored_descriptor_paths<'a>(
-    declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    declarations: impl StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
     maximum: usize,
@@ -1412,6 +1411,47 @@ mod declaration_lookup_tests {
                         .map(std::ptr::from_ref),
                     crate::runtime_structural_field(&index, root, &path).map(std::ptr::from_ref),
                     "field of {root:?} {path:?}"
+                );
+                assert_eq!(
+                    canonical_inline_region(types.iter(), root, &path),
+                    canonical_inline_region(&index, root, &path),
+                    "canonical inline region of {root:?} {path:?}"
+                );
+                assert_eq!(
+                    canonical_static_projection(types.iter(), root, &path)
+                        .map(|(p, d)| (p, std::ptr::from_ref(d))),
+                    canonical_static_projection(&index, root, &path)
+                        .map(|(p, d)| (p, std::ptr::from_ref(d))),
+                    "canonical static projection of {root:?} {path:?}"
+                );
+                assert_eq!(
+                    projection_stays_in_inline_storage(types.iter(), root, &path),
+                    projection_stays_in_inline_storage(&index, root, &path),
+                    "inline storage of {root:?} {path:?}"
+                );
+                if let Some(canonical) = canonical_inline_region(&index, root, &path) {
+                    assert_eq!(
+                        crate::canonical_structural_storage_path(types.iter(), root, &canonical),
+                        crate::canonical_structural_storage_path(&index, root, &canonical),
+                        "storage path of {root:?} {canonical:?}"
+                    );
+                    assert_eq!(
+                        canonical_structural_path_tip(types.iter(), root, &canonical)
+                            .map(std::ptr::from_ref),
+                        canonical_structural_path_tip(&index, root, &canonical)
+                            .map(std::ptr::from_ref),
+                        "canonical tip of {root:?} {canonical:?}"
+                    );
+                }
+            }
+            for multiplicity in [
+                terminal_psi::StructuralMultiplicity::Unrestricted,
+                terminal_psi::StructuralMultiplicity::Affine,
+            ] {
+                assert_eq!(
+                    crate::discardable_store_value(types.iter(), root, multiplicity, false),
+                    crate::discardable_store_value(&index, root, multiplicity, false),
+                    "discardable store value of {root:?} {multiplicity:?}"
                 );
             }
         }
