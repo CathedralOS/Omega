@@ -25,8 +25,31 @@ pub(crate) fn establish(
     else {
         return Err(invalid());
     };
-    let pointer =
-        super::super::record::initialize_storage(row, builder, result.place, layout.shape)?;
+    let mut covered = super::super::record::covered_field_ranges(
+        source,
+        builder,
+        result.structural_type,
+        fields,
+        &placements,
+        layout.shape.byte_size,
+    );
+    if matches!(
+        layout.discriminant,
+        calling_conventions::SumDiscriminantEncoding::Tagged
+    ) && let Some(tag_end) = layout
+        .tag_byte_offset
+        .checked_add(layout.tag_shape.byte_size)
+        && tag_end <= layout.shape.byte_size
+    {
+        covered.push((layout.tag_byte_offset, tag_end));
+    }
+    let pointer = super::super::record::initialize_storage_with_covered(
+        row,
+        builder,
+        result.place,
+        layout.shape,
+        &covered,
+    )?;
     match layout.discriminant {
         calling_conventions::SumDiscriminantEncoding::Tagged => {
             let selector = layout.case_selector(ordinal).ok_or_else(invalid)?;

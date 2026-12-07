@@ -19,7 +19,20 @@ pub(crate) fn establish(
     else {
         return Err(super::super::invalid());
     };
-    let pointer = record::initialize_storage(row, builder, result.place, *shape)?;
+    let mut covered = Vec::with_capacity(elements.len() + usize::from(input.live_length.is_some()));
+    if input.live_length.is_some() && shape.byte_size >= 8 {
+        covered.push((0, 8));
+    }
+    for (argument, &offset) in elements.iter().zip(input.offsets.iter()) {
+        if record::structural_operand_writes_whole_shape(builder, argument, input.element_shape)
+            && let Some(end) = offset.checked_add(input.element_shape.byte_size)
+            && end <= shape.byte_size
+        {
+            covered.push((offset, end));
+        }
+    }
+    let pointer =
+        record::initialize_storage_with_covered(row, builder, result.place, *shape, &covered)?;
     if let Some(length) = input.live_length {
         let value = super::super::transport_register(builder, result.place, 0)?;
         builder.emit_materialize_i64(

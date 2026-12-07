@@ -28,7 +28,15 @@ pub(crate) fn establish(
     else {
         return Err(invalid());
     };
-    let pointer = initialize_storage(row, builder, result.place, *shape)?;
+    let covered = covered_field_ranges(
+        source,
+        builder,
+        result.structural_type,
+        initializers,
+        &fields,
+        shape.byte_size,
+    );
+    let pointer = initialize_storage_with_covered(row, builder, result.place, *shape, &covered)?;
     if shape.byte_size == 0 {
         builder.transport.pointers.push((result.place, pointer));
         return Ok(());
@@ -52,6 +60,20 @@ pub(crate) fn initialize_storage(
     destination: PlaceId,
     shape: calling_conventions::ValueShape,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    initialize_storage_with_covered(row, builder, destination, shape, &[])
+}
+
+/// Allocate a structural local home and zero-initialize every naturally-aligned
+/// chunk that is not fully overwritten by the caller's immediately following
+/// field/element stores. Covered intervals are half-open `[start, end)` byte
+/// ranges within `[0, shape.byte_size)`.
+pub(crate) fn initialize_storage_with_covered(
+    row: &LegalizedScalarInstruction,
+    builder: &mut Builder<'_>,
+    destination: PlaceId,
+    shape: calling_conventions::ValueShape,
+    covered_ranges: &[(u32, u32)],
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let slot = builder.transport.push_structural_local_slot(
         row.operation,
         destination,
@@ -62,7 +84,18 @@ pub(crate) fn initialize_storage(
     if shape.byte_size == 0 {
         return Ok(pointer);
     }
-    if shape.byte_size > super::super::zero_fill::INLINE_HOME_MAX_BYTES {
+    let merged = merge_covered_ranges(covered_ranges, shape.byte_size);
+    if is_fully_covered(&merged, 0, shape.byte_size) {
+        return Ok(pointer);
+    }
+    let chunks = uncovered_zero_chunks(shape.byte_size, &merged);
+    if chunks.is_empty() {
+        return Ok(pointer);
+    }
+    let inline_store_budget = (super::super::zero_fill::INLINE_HOME_MAX_BYTES / 8) as usize;
+    if shape.byte_size > super::super::zero_fill::INLINE_HOME_MAX_BYTES
+        && chunks.len() > inline_store_budget
+    {
         super::super::zero_fill::whole_home(
             builder,
             row,
@@ -75,9 +108,7 @@ pub(crate) fn initialize_storage(
     }
     let zero = transport_register(builder, destination, 0)?;
     builder.emit_materialize_i64(IntegerValue::Unsigned(0), zero, provenance(row))?;
-    let mut offset = 0u32;
-    while offset < shape.byte_size {
-        let width = chunk(shape.byte_size - offset, offset, offset);
+    for (offset, width) in chunks {
         store(
             builder,
             row,
@@ -89,9 +120,115 @@ pub(crate) fn initialize_storage(
             Vec::new(),
             Vec::new(),
         )?;
-        offset += u32::from(width);
     }
     Ok(pointer)
+}
+
+pub(crate) fn structural_operand_writes_whole_shape(
+    builder: &Builder<'_>,
+    argument: &terminal_psi::StructuralArgument,
+    field_shape: calling_conventions::ValueShape,
+) -> bool {
+    field_shape.byte_size > 0
+        && builder
+            .transport
+            .pointers
+            .iter()
+            .any(|(place, _)| *place == argument.place)
+}
+
+pub(crate) fn covered_field_ranges(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    builder: &Builder<'_>,
+    parent: semantic_vocabulary::StructuralTypeId,
+    initializers: &[terminal_psi::RecordFieldInitializer],
+    fields: &[(
+        u32,
+        calling_conventions::ValueShape,
+        Option<semantic_vocabulary::ScalarType>,
+    )],
+    total_bytes: u32,
+) -> Vec<(u32, u32)> {
+    if initializers.len() != fields.len() || total_bytes == 0 {
+        return Vec::new();
+    }
+    let declarations = source.structural.as_ref().map(|_| source.geometry());
+    let mut covered = Vec::with_capacity(initializers.len());
+    for (initializer, &(offset, field_shape, _)) in initializers.iter().zip(fields.iter()) {
+        if field_shape.byte_size == 0 {
+            continue;
+        }
+        let Some(end) = offset.checked_add(field_shape.byte_size) else {
+            continue;
+        };
+        if end > total_bytes {
+            continue;
+        }
+        match &initializer.value {
+            terminal_psi::RecordFieldValue::Uninitialized => {}
+            terminal_psi::RecordFieldValue::Scalar { .. }
+            | terminal_psi::RecordFieldValue::PendingScalar { .. } => {
+                // Only mark whole-field coverage when the scalar field is not
+                // split into disjoint sub-fragments.
+                let fragmented = declarations.is_none_or(|declarations| {
+                    scalar_field_fragments(parent, &[], initializer.field, declarations).is_some()
+                });
+                if !fragmented {
+                    covered.push((offset, end));
+                }
+            }
+            terminal_psi::RecordFieldValue::Structural(argument) => {
+                if structural_operand_writes_whole_shape(builder, argument, field_shape) {
+                    covered.push((offset, end));
+                }
+            }
+        }
+    }
+    covered
+}
+
+fn merge_covered_ranges(ranges: &[(u32, u32)], byte_size: u32) -> Vec<(u32, u32)> {
+    let mut filtered: Vec<(u32, u32)> = ranges
+        .iter()
+        .copied()
+        .filter_map(|(start, end)| {
+            let clamped_end = end.min(byte_size);
+            (start < clamped_end).then_some((start, clamped_end))
+        })
+        .collect();
+    if filtered.is_empty() {
+        return filtered;
+    }
+    filtered.sort_unstable();
+    let mut merged: Vec<(u32, u32)> = Vec::with_capacity(filtered.len());
+    for (start, end) in filtered {
+        if let Some(last) = merged.last_mut()
+            && start <= last.1
+        {
+            last.1 = last.1.max(end);
+        } else {
+            merged.push((start, end));
+        }
+    }
+    merged
+}
+
+fn is_fully_covered(merged: &[(u32, u32)], start: u32, end: u32) -> bool {
+    merged.iter().any(|&(s, e)| s <= start && end <= e)
+}
+
+fn uncovered_zero_chunks(byte_size: u32, merged: &[(u32, u32)]) -> Vec<(u32, u8)> {
+    let mut chunks = Vec::new();
+    let mut offset = 0u32;
+    while offset < byte_size {
+        let width = chunk(byte_size - offset, offset, offset);
+        let end = offset + u32::from(width);
+        if !is_fully_covered(merged, offset, end) {
+            chunks.push((offset, width));
+        }
+        offset = end;
+    }
+    chunks
 }
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn write_fields(
@@ -294,4 +431,39 @@ pub(crate) fn write_structural_operand(
         },
         field_shape,
     )
+}
+
+#[cfg(test)]
+mod zero_init_tests {
+    use super::{is_fully_covered, merge_covered_ranges, uncovered_zero_chunks};
+
+    #[test]
+    fn dense_record_emits_no_zero_chunks() {
+        let merged = merge_covered_ranges(&[(0, 8), (8, 16), (16, 24), (24, 32), (32, 40)], 40);
+        assert!(is_fully_covered(&merged, 0, 40));
+        assert!(uncovered_zero_chunks(40, &merged).is_empty());
+    }
+
+    #[test]
+    fn padded_record_zeroes_only_chunks_containing_padding() {
+        // u32 at 0..4, 4 bytes padding at 4..8, u64 at 8..16, u64 at 16..24.
+        let merged = merge_covered_ranges(&[(0, 4), (8, 16), (16, 24)], 24);
+        assert!(!is_fully_covered(&merged, 0, 24));
+        // Only the 0..8 word has padding; 8..16 and 16..24 are skipped.
+        assert_eq!(uncovered_zero_chunks(24, &merged), vec![(0, 8)]);
+    }
+
+    #[test]
+    fn sum_with_one_byte_tag_and_payload_skips_covered_payload_words() {
+        // 1-byte tag at 0..1, padding 1..8, 16-byte payload at 8..24.
+        let merged = merge_covered_ranges(&[(0, 1), (8, 16), (16, 24)], 24);
+        assert_eq!(uncovered_zero_chunks(24, &merged), vec![(0, 8)]);
+    }
+
+    #[test]
+    fn uninitialized_tail_preserves_zero_stores() {
+        // 8-byte first field covered, second 8-byte field uninitialized, plus 4-byte tail.
+        let merged = merge_covered_ranges(&[(0, 8)], 20);
+        assert_eq!(uncovered_zero_chunks(20, &merged), vec![(8, 8), (16, 4)]);
+    }
 }
