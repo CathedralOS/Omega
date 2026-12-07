@@ -176,6 +176,14 @@ impl BuildObserver for CliBuildObserver<'_> {
                 crate::inspection::terminal_summary(scope, artifact.semantic_module())
             );
         }
+        if self.arguments.dump_checked {
+            eprintln!("=== dump-checked ({scope}) ===");
+            eprintln!("{}", format_checked_summary(artifact));
+        }
+        if self.arguments.dump_psi_opt {
+            eprintln!("=== dump-psi-opt ({scope}) ===");
+            eprintln!("{}", format_psi_opt_summary(artifact));
+        }
         if self.arguments.dump_published {
             eprintln!("=== dump-published ({scope}) ===");
             eprintln!("{}", format_published_summary(artifact));
@@ -643,6 +651,58 @@ fn print_process_stats(started: Instant, source_bytes: u64) {
     if !parts.is_empty() {
         eprintln!("Process stats: {}", parts.join(" "));
     }
+}
+
+fn format_checked_summary(artifact: &terminal_codec::CanonicalTerminalArtifact) -> String {
+    let module = artifact.semantic_module();
+    let blocks: usize = module
+        .machines
+        .iter()
+        .map(|machine| machine.blocks.len())
+        .sum();
+    let evidence_seals = artifact
+        .published_evidence()
+        .map_or(0, |evidence| evidence.seals.len());
+    format!(
+        "checked verdict=ok machines={} blocks={} ops={} evidence_seals={} contained_admitted={} requires_host_trust={} provider_candidates={} boundaries={} entry={:?}",
+        module.machines.len(),
+        blocks,
+        module.operation_count(),
+        evidence_seals,
+        artifact.admitted_for_contained_interpretation(),
+        artifact.requires_host_trust(),
+        module.interfaces.provider_candidates.len(),
+        module.interfaces.boundary_machines.len(),
+        module.entry,
+    )
+}
+
+fn format_psi_opt_summary(artifact: &terminal_codec::CanonicalTerminalArtifact) -> String {
+    let opt = artifact.optimization();
+    let passes = opt.selections().as_slice();
+    let state = if passes.is_empty() {
+        "bypassed"
+    } else {
+        "enabled"
+    };
+    let pass_names = if passes.is_empty() {
+        "none".to_owned()
+    } else {
+        passes
+            .iter()
+            .map(|pass| pass.name())
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let changed = opt.input_semantic() != opt.output_semantic();
+    format!(
+        "psi-opt opt={state} passes={pass_names} count={} changed={changed} optimization_bytes={} input_semantic={} output_semantic={} execution_identity={:?}",
+        passes.len(),
+        artifact.optimization_bytes().len(),
+        opt.input_semantic().program_fingerprint,
+        opt.output_semantic().program_fingerprint,
+        opt.identity(),
+    )
 }
 
 fn format_published_summary(artifact: &terminal_codec::CanonicalTerminalArtifact) -> String {

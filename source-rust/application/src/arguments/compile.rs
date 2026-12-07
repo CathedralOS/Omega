@@ -32,6 +32,8 @@ pub(crate) struct CompileArguments {
     pub(crate) timings_tsv: bool,
     pub(crate) stats: bool,
     pub(crate) dump_psi: bool,
+    pub(crate) dump_checked: bool,
+    pub(crate) dump_psi_opt: bool,
     pub(crate) dump_published: bool,
     pub(crate) report_file: Option<PathBuf>,
     pub(crate) installation_assumptions:
@@ -43,7 +45,7 @@ pub(crate) struct CompileArguments {
 }
 
 pub(super) const USAGE: &str = concat!(
-    "usage: omega --check [--floor-only] [<root.omg>]\n       omega [--check] [--floor-only] [--verify] [--offline] [--timings] [--timings-tsv] [--stats] [--no-opt] [--dump-psi] [--dump-published] [--report-file <path>] [--bootstrap-assumptions <review-record>] [--interrupt-delivery-assumptions <review-record>] [--build-dir <dir>] [--build-input <path>]... [--optional-build-input <path>]... [--target <name>]... [--disable-optimization <ExactName>]... [--validator <ExactName>]... [--every-validator] <root.omg>\n       ",
+    "usage: omega --check [--floor-only] [<root.omg>]\n       omega [--check] [--floor-only] [--verify] [--offline] [--timings] [--timings-tsv] [--stats] [--no-opt] [--dump-psi] [--dump-checked] [--dump-psi-opt] [--dump-published] [--report-file <path>] [--bootstrap-assumptions <review-record>] [--interrupt-delivery-assumptions <review-record>] [--build-dir <dir>] [--build-input <path>]... [--optional-build-input <path>]... [--target <name>]... [--disable-optimization <ExactName>]... [--validator <ExactName>]... [--every-validator] <root.omg>\n       ",
     "omega build [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--allow Network] [--network-peer <ip:port> [--network-max-datagram <bytes>]] [--allow ProgramLaunch] [--program <logical-path> <executable> [--program-read <path>]... [--program-write <path>]... [--program-timeout <ms>]]... [--compare-tests] <root.omg>\n       omega --emit-psi <program.psi> [--max-psi-output-bytes <bytes>] [--target <name>]... <root.omg>\n       omega --trusted-artifact <manifest-id> [--max-psi-input-bytes <bytes>] [--target <name>] [--build-dir <dir>] <program.psi>\n       ",
     super::run::run_help!(synopsis),
     "\n       omega psi inspect --machine <qualified> [--target <name>] [--output <file>] <root.omg>\n       omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>] [--emit-observation-profile <new-file> | --verify-observation-profile <file>]\n       omega source parse [--] <file>\n       omega source rewrite <ExactRule>... [--check] <root.omg>\n       omega packages audit --kind <local|git> <locator> [--rev <rev>]\n       omega packages audit [--project <dir>] [--target <name>]... [--details] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages install <source> [--rev <revision>] [--package <declared-name>] [--as <alias>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages update [package-or-alias...] [--to <revision>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages <install|update> --resume [--project <dir>] [--offline]\n       omega packages <install|update> --discard-review [--project <dir>] [--offline]\n       omega --version\n--compare-tests compares interpreted registered tests with their compiled executables.\nomega build <root.omg> evaluates the staged Build with the invocation's grants.\nThe version 4 compilation route, omega <root.omg>, consumes adjacent lock decisions when present.\n--floor-only requires --check. It restricts automatic proof discharge to the required automatic floor.\n--verify requires --check. Source checking re-verifies the captured package sources under their locked pins.\n--offline disables package source network acquisition for this invocation.\nrun and psi inspect do not support --offline.\nFor omega run, --target selects the target environment for interpretation.\n",
@@ -75,6 +77,8 @@ pub(super) fn parse_arguments(
     let mut timings_tsv = false;
     let mut stats = false;
     let mut dump_psi = false;
+    let mut dump_checked = false;
+    let mut dump_psi_opt = false;
     let mut dump_published = false;
     let mut verify = false;
     let mut report_file = None;
@@ -142,6 +146,16 @@ pub(super) fn parse_arguments(
 
         if argument == "--dump-psi" {
             super::set_flag(&mut dump_psi, "--dump-psi")?;
+            continue;
+        }
+
+        if argument == "--dump-checked" {
+            super::set_flag(&mut dump_checked, "--dump-checked")?;
+            continue;
+        }
+
+        if argument == "--dump-psi-opt" {
+            super::set_flag(&mut dump_psi_opt, "--dump-psi-opt")?;
             continue;
         }
 
@@ -350,6 +364,8 @@ pub(super) fn parse_arguments(
             || timings_tsv
             || stats
             || dump_psi
+            || dump_checked
+            || dump_psi_opt
             || dump_published
             || report_file.is_some()
             || build_inputs.is_some()
@@ -395,6 +411,8 @@ pub(super) fn parse_arguments(
         timings_tsv,
         stats,
         dump_psi,
+        dump_checked,
+        dump_psi_opt,
         dump_published,
         report_file,
         installation_assumptions: bootstrap_assumptions
@@ -592,17 +610,31 @@ mod tests {
     }
 
     #[test]
-    fn dump_psi_and_dump_published_parse_reject_duplicates_and_saved_psi() {
+    fn dump_flags_parse_reject_duplicates_and_saved_psi() {
         let mut valid = Arguments::new(
-            ["--check", "--dump-psi", "--dump-published", "main.omg"]
-                .into_iter()
-                .map(OsString::from),
+            [
+                "--check",
+                "--dump-psi",
+                "--dump-checked",
+                "--dump-psi-opt",
+                "--dump-published",
+                "main.omg",
+            ]
+            .into_iter()
+            .map(OsString::from),
         );
         let parsed = parse_arguments(&mut valid).unwrap().unwrap();
         assert!(parsed.dump_psi);
+        assert!(parsed.dump_checked);
+        assert!(parsed.dump_psi_opt);
         assert!(parsed.dump_published);
 
-        for flag in ["--dump-psi", "--dump-published"] {
+        for flag in [
+            "--dump-psi",
+            "--dump-checked",
+            "--dump-psi-opt",
+            "--dump-published",
+        ] {
             let mut duplicate =
                 Arguments::new([flag, flag, "main.omg"].into_iter().map(OsString::from));
             assert_eq!(
