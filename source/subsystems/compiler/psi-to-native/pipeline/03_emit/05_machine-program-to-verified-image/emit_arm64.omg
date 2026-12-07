@@ -2691,6 +2691,11 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             80 -> emit_word(out, enc_neon_rrr(1851849728u32, vd, vn, vm)), // vdivpd: fdiv.2d (0x6e60fc00)
             81 -> (emit_word(out, enc_neon_rrr(241221632u32, REG_V30, vn, vm)) && emit_word(out, enc_neon_rrr(1314963456u32, REG_V31, vn, vm)) && emit_word(out, enc_neon_rrr(1312839680u32, vd, REG_V30, REG_V31))), // vpmulhw: smull.4s + smull2.4s + uzp2.8h
             82 -> emit_word(out, enc_neon_rrr(1851831296u32, vd, vn, vm)), // vpmulhrsw: sqrdmulh.8h (0x6e60b400)
+            83 -> emit_word(out, enc_neon_rrr(1323336704u32, vd, vn, vm)), // vpaddq: add.2d (0x4ee08400)
+            84 -> emit_word(out, enc_neon_rrr(1860207616u32, vd, vn, vm)), // vpsubq: sub.2d (0x6ee08400)
+            85 -> emit_word(out, enc_neon_rrr(1314939904u32, vd, vn, vm)), // vpmaxsw: smax.8h (0x4e606400)
+            86 -> emit_word(out, enc_neon_rrr(1851821056u32, vd, vn, vm)), // vpcmpeqw: cmeq.8h (0x6e608c00)
+            87 -> emit_word(out, enc_neon_rrr(1856013312u32, vd, vn, vm)), // vpsubd: sub.4s (0x6ea08400)
             _ -> false
         }
     }

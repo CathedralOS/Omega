@@ -133,7 +133,12 @@ pub const fn packed_primitive_features(
         | P::SubF64x2
         | P::MulF64x2
         | P::DivF64x2
-        | P::MulHighI16x8 => SimdTargetFeatureRequirement {
+        | P::MulHighI16x8
+        | P::WrappingAddU64x2
+        | P::WrappingSubU64x2
+        | P::MaxI16x8
+        | P::CmpEqI16x8
+        | P::WrappingSubU32x4 => SimdTargetFeatureRequirement {
             x86_64: sse2,
             aarch64: neon,
         },

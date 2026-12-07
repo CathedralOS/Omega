@@ -749,6 +749,7 @@ fn packed_integer_header(
         symbols::BuiltinTypeAtom::Integer(numerics::integer_carrier::FixedInteger::unsigned(32));
     let f32_atom = symbols::BuiltinTypeAtom::F32;
     let f64_atom = symbols::BuiltinTypeAtom::F64;
+    let u64_atom = symbols::BuiltinTypeAtom::U64;
     let i32_atom =
         symbols::BuiltinTypeAtom::Integer(numerics::integer_carrier::FixedInteger::signed(32));
     let lane_array = |reference: TypeReferenceHandle, element_atom, expected_length: usize| {
@@ -798,7 +799,11 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::UnpackHighDoublewordsU32x4
             | PackedIntegerPrimitive::UnpackLowQuadwordsU32x4
             | PackedIntegerPrimitive::UnpackHighQuadwordsU32x4
-            | PackedIntegerPrimitive::CmpEqU32x4 => (u32_atom, 4),
+            | PackedIntegerPrimitive::CmpEqU32x4
+            | PackedIntegerPrimitive::WrappingSubU32x4 => (u32_atom, 4),
+            PackedIntegerPrimitive::WrappingAddU64x2 | PackedIntegerPrimitive::WrappingSubU64x2 => {
+                (u64_atom, 2)
+            }
             PackedIntegerPrimitive::AddF32x4
             | PackedIntegerPrimitive::SubF32x4
             | PackedIntegerPrimitive::MulF32x4
@@ -863,7 +868,11 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::UnpackHighDoublewordsU32x4
             | PackedIntegerPrimitive::UnpackLowQuadwordsU32x4
             | PackedIntegerPrimitive::UnpackHighQuadwordsU32x4
-            | PackedIntegerPrimitive::CmpEqU32x4 => (u32_atom, 4),
+            | PackedIntegerPrimitive::CmpEqU32x4
+            | PackedIntegerPrimitive::WrappingSubU32x4 => (u32_atom, 4),
+            PackedIntegerPrimitive::WrappingAddU64x2 | PackedIntegerPrimitive::WrappingSubU64x2 => {
+                (u64_atom, 2)
+            }
             PackedIntegerPrimitive::AddF32x4
             | PackedIntegerPrimitive::SubF32x4
             | PackedIntegerPrimitive::MulF32x4

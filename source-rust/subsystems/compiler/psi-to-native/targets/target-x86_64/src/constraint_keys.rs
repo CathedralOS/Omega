@@ -221,6 +221,10 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
             packed_mul_high_round_scale_i16x8: Some(
                 crate::X86_64_PACKED_MUL_HIGH_ROUND_SCALE_I16X8,
             ),
+            packed_add_u64x2: Some(crate::X86_64_PACKED_ADD_U64X2),
+            packed_sub_u64x2: Some(crate::X86_64_PACKED_SUB_U64X2),
+            packed_max_i16x8: Some(crate::X86_64_PACKED_MAX_I16X8),
+            packed_cmpeq_i16x8: Some(crate::X86_64_PACKED_CMPEQ_I16X8),
             packed_add_u8x16_reg: Some(crate::X86_64_PACKED_ADD_U8X16_REG),
             packed_min_i16x8_reg: Some(crate::X86_64_PACKED_MIN_I16X8_REG),
             packed_cmpgt_i16x8_reg: Some(crate::X86_64_PACKED_CMPGT_I16X8_REG),
@@ -305,6 +309,10 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
             packed_mul_high_round_scale_i16x8_reg: Some(
                 crate::X86_64_PACKED_MUL_HIGH_ROUND_SCALE_I16X8_REG,
             ),
+            packed_add_u64x2_reg: Some(crate::X86_64_PACKED_ADD_U64X2_REG),
+            packed_sub_u64x2_reg: Some(crate::X86_64_PACKED_SUB_U64X2_REG),
+            packed_max_i16x8_reg: Some(crate::X86_64_PACKED_MAX_I16X8_REG),
+            packed_cmpeq_i16x8_reg: Some(crate::X86_64_PACKED_CMPEQ_I16X8_REG),
             packed_copy_128_reg: Some(crate::X86_64_PACKED_COPY_128_REG),
             packed_concat_u8x8_reg: Some(crate::X86_64_PACKED_CONCAT_U8X8_REG),
             packed_shuffle_general_i16x8_reg: Some(crate::X86_64_PACKED_SHUFFLE_GENERAL_I16X8_REG),

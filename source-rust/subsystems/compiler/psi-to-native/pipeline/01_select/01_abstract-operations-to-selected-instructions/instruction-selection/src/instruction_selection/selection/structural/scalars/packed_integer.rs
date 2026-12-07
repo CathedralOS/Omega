@@ -176,6 +176,38 @@ pub(crate) fn emit(
                         .packed_mul_high_round_scale_i16x8
                         .ok_or_else(invalid)?,
                 ),
+                PackedIntegerBinaryOperation::WrappingAddU64x2 => (
+                    SelectedInstructionKind::PackedAddU64x2,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_add_u64x2
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::WrappingSubU64x2 => (
+                    SelectedInstructionKind::PackedSubU64x2,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_sub_u64x2
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::MaxI16x8 => (
+                    SelectedInstructionKind::PackedMaxI16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_max_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::CmpEqI16x8 => (
+                    SelectedInstructionKind::PackedCmpEqI16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_cmpeq_i16x8
+                        .ok_or_else(invalid)?,
+                ),
                 PackedIntegerBinaryOperation::ShuffleBytesU8x16 => (
                     SelectedInstructionKind::PackedTblU8x16,
                     builder
@@ -344,7 +376,8 @@ pub(crate) fn emit(
                         .packed_mul_i32x4
                         .ok_or_else(invalid)?,
                 ),
-                PackedIntegerBinaryOperation::WrappingSubI32x4 => (
+                PackedIntegerBinaryOperation::WrappingSubI32x4
+                | PackedIntegerBinaryOperation::WrappingSubU32x4 => (
                     SelectedInstructionKind::PackedSubI32x4,
                     builder
                         .constraints

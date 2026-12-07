@@ -167,6 +167,10 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedMulI16x8
             | SelectedInstructionKind::PackedMulHighI16x8
             | SelectedInstructionKind::PackedMulHighRoundScaleI16x8
+            | SelectedInstructionKind::PackedAddU64x2
+            | SelectedInstructionKind::PackedSubU64x2
+            | SelectedInstructionKind::PackedMaxI16x8
+            | SelectedInstructionKind::PackedCmpEqI16x8
             | SelectedInstructionKind::PackedShuffleI16x8 { .. }
             | SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. }
             | SelectedInstructionKind::PackedShiftRightArithmeticI16x8 { .. }
@@ -191,6 +195,10 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedMulI16x8Reg
             | SelectedInstructionKind::PackedMulHighI16x8Reg
             | SelectedInstructionKind::PackedMulHighRoundScaleI16x8Reg
+            | SelectedInstructionKind::PackedAddU64x2Reg
+            | SelectedInstructionKind::PackedSubU64x2Reg
+            | SelectedInstructionKind::PackedMaxI16x8Reg
+            | SelectedInstructionKind::PackedCmpEqI16x8Reg
             | SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { .. }
             | SelectedInstructionKind::PackedShuffleI16x8Reg { .. }
             | SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg

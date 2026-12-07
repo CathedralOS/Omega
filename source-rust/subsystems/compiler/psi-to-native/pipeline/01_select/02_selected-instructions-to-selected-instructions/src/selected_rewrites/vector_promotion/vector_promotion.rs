@@ -155,6 +155,10 @@ struct PackedRegKeys {
     div_f64x2_reg: Option<RegisterConstraintKey>,
     mul_high_i16x8_reg: Option<RegisterConstraintKey>,
     mul_high_round_scale_i16x8_reg: Option<RegisterConstraintKey>,
+    add_u64x2_reg: Option<RegisterConstraintKey>,
+    sub_u64x2_reg: Option<RegisterConstraintKey>,
+    max_i16x8_reg: Option<RegisterConstraintKey>,
+    cmpeq_i16x8_reg: Option<RegisterConstraintKey>,
     mul_i32x4_reg: Option<RegisterConstraintKey>,
     shift_right_i32x4_reg: Option<RegisterConstraintKey>,
     widen_i16x4_to_i32x4_reg: Option<RegisterConstraintKey>,
@@ -238,6 +242,10 @@ impl PackedRegKeys {
             div_f64x2_reg: keys.packed_div_f64x2_reg,
             mul_high_i16x8_reg: keys.packed_mul_high_i16x8_reg,
             mul_high_round_scale_i16x8_reg: keys.packed_mul_high_round_scale_i16x8_reg,
+            add_u64x2_reg: keys.packed_add_u64x2_reg,
+            sub_u64x2_reg: keys.packed_sub_u64x2_reg,
+            max_i16x8_reg: keys.packed_max_i16x8_reg,
+            cmpeq_i16x8_reg: keys.packed_cmpeq_i16x8_reg,
             mul_i32x4_reg: keys.packed_mul_i32x4_reg,
             shift_right_i32x4_reg: keys.packed_shift_right_i32x4_reg,
             widen_i16x4_to_i32x4_reg: keys.packed_widen_i16x4_to_i32x4_reg,
@@ -438,6 +446,10 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         | SelectedInstructionKind::PackedDivF64x2
         | SelectedInstructionKind::PackedMulHighI16x8
         | SelectedInstructionKind::PackedMulHighRoundScaleI16x8
+        | SelectedInstructionKind::PackedAddU64x2
+        | SelectedInstructionKind::PackedSubU64x2
+        | SelectedInstructionKind::PackedMaxI16x8
+        | SelectedInstructionKind::PackedCmpEqI16x8
         | SelectedInstructionKind::PackedMulI32x4
         | SelectedInstructionKind::PackedSubI32x4
         | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating

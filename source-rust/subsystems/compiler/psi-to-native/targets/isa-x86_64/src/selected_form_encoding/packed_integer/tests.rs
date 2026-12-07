@@ -487,6 +487,66 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             &[0xc5, 0xf1, 0xe5, 0xc2],
         ),
         (
+            Kind::PackedAddU64x2,
+            Family::PackedAddU64x2,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0xd4, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedSubU64x2,
+            Family::PackedSubU64x2,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0xfb, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedMaxI16x8,
+            Family::PackedMaxI16x8,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0xee, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedCmpEqI16x8,
+            Family::PackedCmpEqI16x8,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0x75, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedAddU64x2Reg,
+            Family::PackedAddU64x2Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0xd4, 0xc2],
+        ),
+        (
+            Kind::PackedSubU64x2Reg,
+            Family::PackedSubU64x2Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0xfb, 0xc2],
+        ),
+        (
+            Kind::PackedMaxI16x8Reg,
+            Family::PackedMaxI16x8Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0xee, 0xc2],
+        ),
+        (
+            Kind::PackedCmpEqI16x8Reg,
+            Family::PackedCmpEqI16x8Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0x75, 0xc2],
+        ),
+        (
             Kind::PackedMulHighRoundScaleI16x8,
             Family::PackedMulHighRoundScaleI16x8,
             &["rdi", "rsi", "rdx"],

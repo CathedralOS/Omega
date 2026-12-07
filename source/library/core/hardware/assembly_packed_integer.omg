@@ -417,3 +417,28 @@ reaches none
 public machine vpmulhrsw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
 reaches none
 ;
+
+// 64-bit unsigned lanes wrap independently under addition.
+public machine vpaddq<'left, 'right>(left: @'left [u64; 2], right: @'right [u64; 2]) -> [u64; 2]
+reaches none
+;
+
+// 64-bit unsigned lanes wrap independently under subtraction.
+public machine vpsubq<'left, 'right>(left: @'left [u64; 2], right: @'right [u64; 2]) -> [u64; 2]
+reaches none
+;
+
+// Lane-wise signed 16-bit maximum across 8 lanes.
+public machine vpmaxsw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
+reaches none
+;
+
+// Lane-wise 16-bit equality mask: -1 when left[i] == right[i], else 0.
+public machine vpcmpeqw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
+reaches none
+;
+
+// 32-bit unsigned lanes wrap independently under subtraction.
+public machine vpsubd<'left, 'right>(left: @'left [u32; 4], right: @'right [u32; 4]) -> [u32; 4]
+reaches none
+;
