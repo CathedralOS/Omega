@@ -498,7 +498,7 @@ impl Program<'_> {
                     .map_or(crate::body::Regions::NONE, ValueType::regions),
             };
             let body = self.expression(id, &[param_slot], *body_handle, Some(return_type))?;
-            if body.result.and_then(ValueType::scalar) != return_type.scalar() {
+            if return_type.scalar().is_none() || body.result != Some(return_type) {
                 return Err(reject_at(
                     id,
                     "declared measure body does not match its declared result type",
