@@ -3,7 +3,7 @@ from compiler_cases import ROOT, fixture_cases, run_cases
 
 
 def linux_process_arguments():
-    source = (ROOT / "source/library/system/linux_arguments.omg").read_text()
+    source = (ROOT / "source/library/system/families/linux/arguments.omg").read_text()
     table = source.index("public boundary data ArgumentTable;")
     record = source.index("public data Arguments {", table)
     declarations = source[table:source.index("\n}", record) + 2]
