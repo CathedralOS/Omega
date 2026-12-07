@@ -25,8 +25,11 @@ fn selected_branch_rules(
     let keys = environment.selected_keys();
     [
         MachineSemanticKind::ConditionalBranchNonZero,
+        MachineSemanticKind::ConditionalBranchZero,
         MachineSemanticKind::ConditionalBranchU64LessThan,
         MachineSemanticKind::ConditionalBranchI64LessThan,
+        MachineSemanticKind::ConditionalBranchU64GreaterOrEqual,
+        MachineSemanticKind::ConditionalBranchI64GreaterOrEqual,
     ]
     .into_iter()
     .map(|semantic| (keys.conditional_branch, semantic))
@@ -42,12 +45,15 @@ struct BranchContract {
 fn branch_contract(semantic: MachineSemanticKind) -> BranchContract {
     use MachineSemanticKind::*;
     match semantic {
-        ConditionalBranchNonZero | ConditionalBranchU64LessThan | ConditionalBranchI64LessThan => {
-            BranchContract {
-                conditional: true,
-                control: MachineEncodedControlEffect::ConditionalRelativeBranchV1,
-            }
-        }
+        ConditionalBranchNonZero
+        | ConditionalBranchZero
+        | ConditionalBranchU64LessThan
+        | ConditionalBranchI64LessThan
+        | ConditionalBranchU64GreaterOrEqual
+        | ConditionalBranchI64GreaterOrEqual => BranchContract {
+            conditional: true,
+            control: MachineEncodedControlEffect::ConditionalRelativeBranchV1,
+        },
         Jump => BranchContract {
             conditional: false,
             control: MachineEncodedControlEffect::UnconditionalRelativeBranchV1,
@@ -63,20 +69,26 @@ fn expected_size(
     use MachineSemanticKind::*;
     match architecture {
         Architecture::X86_64 => match semantic {
-            ConditionalBranchNonZero => MachineSizeKnowledge::EncoderResolved {
-                minimum_bytes: 2,
-                maximum_bytes: Some(6),
-            },
-            ConditionalBranchU64LessThan | ConditionalBranchI64LessThan => {
-                MachineSizeKnowledge::ExactBytes(6)
+            ConditionalBranchNonZero | ConditionalBranchZero => {
+                MachineSizeKnowledge::EncoderResolved {
+                    minimum_bytes: 2,
+                    maximum_bytes: Some(6),
+                }
             }
+            ConditionalBranchU64LessThan
+            | ConditionalBranchI64LessThan
+            | ConditionalBranchU64GreaterOrEqual
+            | ConditionalBranchI64GreaterOrEqual => MachineSizeKnowledge::ExactBytes(6),
             Jump => MachineSizeKnowledge::ExactBytes(5),
             other => panic!("{other:?} is not a selected branch rule"),
         },
         Architecture::Aarch64 => match semantic {
             ConditionalBranchNonZero
+            | ConditionalBranchZero
             | ConditionalBranchU64LessThan
-            | ConditionalBranchI64LessThan => MachineSizeKnowledge::EncoderResolved {
+            | ConditionalBranchI64LessThan
+            | ConditionalBranchU64GreaterOrEqual
+            | ConditionalBranchI64GreaterOrEqual => MachineSizeKnowledge::EncoderResolved {
                 minimum_bytes: 4,
                 maximum_bytes: Some(8),
             },
@@ -94,7 +106,7 @@ fn every_selected_branch_rule_binds_the_declared_abi_control_contract() {
         let branch_rules = selected_branch_rules(&environment);
         assert_eq!(
             branch_rules.len(),
-            4,
+            7,
             "{} selects an unexpected branch roster",
             case.convention
         );
@@ -103,8 +115,11 @@ fn every_selected_branch_rule_binds_the_declared_abi_control_contract() {
             matches!(
                 declaration.semantic,
                 MachineSemanticKind::ConditionalBranchNonZero
+                    | MachineSemanticKind::ConditionalBranchZero
                     | MachineSemanticKind::ConditionalBranchU64LessThan
                     | MachineSemanticKind::ConditionalBranchI64LessThan
+                    | MachineSemanticKind::ConditionalBranchU64GreaterOrEqual
+                    | MachineSemanticKind::ConditionalBranchI64GreaterOrEqual
                     | MachineSemanticKind::Jump
             )
         });

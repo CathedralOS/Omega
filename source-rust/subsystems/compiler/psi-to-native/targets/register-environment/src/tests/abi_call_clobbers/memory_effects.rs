@@ -123,8 +123,8 @@ fn floating_control_rules(
 fn descriptor_table_rules(
     environment: &crate::ValidatedTargetRegisterEnvironment,
 ) -> Vec<(RegisterConstraintKey, MachineSemanticKind)> {
-    environment
-        .selected_keys()
+    let keys = environment.selected_keys();
+    let mut rules: Vec<_> = keys
         .global_descriptor_table
         .into_iter()
         .flat_map(|key| {
@@ -133,7 +133,24 @@ fn descriptor_table_rules(
                 (key, MachineSemanticKind::GlobalDescriptorTableStore),
             ]
         })
-        .collect()
+        .collect();
+    for (key, semantic) in [
+        (keys.fx_state_save, MachineSemanticKind::FxStateSave),
+        (keys.fx_state_restore, MachineSemanticKind::FxStateRestore),
+        (
+            keys.privilege_interrupt_return_full_context,
+            MachineSemanticKind::PrivilegeInterruptReturnFullContext,
+        ),
+        (
+            keys.privilege_system_return_full_context,
+            MachineSemanticKind::PrivilegeSystemReturnFullContext,
+        ),
+    ] {
+        if let Some(key) = key {
+            rules.push((key, semantic));
+        }
+    }
+    rules
 }
 
 #[test]
