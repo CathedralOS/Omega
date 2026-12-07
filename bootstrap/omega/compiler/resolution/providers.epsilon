@@ -1,10 +1,20 @@
-// The core process terminal is a declaration in the toolchain core root.
-// Checking a provider's authored body neither selects it nor installs an
-// execution domain. A v1 caller can carry these sources without exit power.
-machine OmegaScalarCompiler::core_root_name(
-    @mutable self, source: @[u8], name: OmegaRelativeSpan, spelling: @[u8]
+// Recognized core declarations live at their exact canonical file paths in the
+// toolchain core package. Checking a provider's authored body neither selects
+// it nor installs an execution domain. A v1 caller can carry these sources
+// without exit power.
+machine OmegaScalarCompiler::core_file_name(
+    @mutable self, source: @[u8], name: OmegaRelativeSpan, path: @[u8], spelling: @[u8]
 ) -> i32 {
-    return self.package_root_name(source, name, 1, spelling);
+    let unit: i32 = self.parser.sources.unit_at(name.start);
+    transition unit >= 0 {
+        true -> owner(self.parser.sources.units[unit])
+        _ -> return 0
+    }
+    machine owner(unit: OmegaSourceUnit) {
+        return (self.parser.sources.packages[unit.package].role == 1) &&
+            (self.span_equals(source, unit.path.start, unit.path.end, path) == 1) &&
+            (self.span_equals(source, name.start, name.end, spelling) == 1);
+    }
 }
 
 machine OmegaScalarCompiler::package_root_name(
@@ -64,7 +74,7 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
     }
     machine named(index: i32, row: OmegaBoundaryTraitSyntax) {
         transition (row.is_public == 1) && (row.requirement_count == 1) &&
-            (self.core_root_name(source, row.name, "ProcessExit") == 1) {
+            (self.core_file_name(source, row.name, "process/process_exit.omg", "ProcessExit") == 1) {
             true -> operation(index, self.parser.callable_signatures[row.first_requirement])
             _ -> service(index + 1)
         }
@@ -77,7 +87,7 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
         }
     }
     machine result(index: i32, type_index: i32) {
-        transition (type_index >= 0) && (self.core_root_name(source, self.parser.data_items[type_index].name, "Never") == 1) {
+        transition (type_index >= 0) && (self.core_file_name(source, self.parser.data_items[type_index].name, "types/never.omg", "Never") == 1) {
             true -> remember(index, type_index)
             _ -> service(index + 1)
         }
@@ -98,7 +108,7 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
         transition (self.exit_service >= 0) && (row.is_public == 1) && (row.is_boundary == 1) &&
             (row.path_member_count == 1) && (row.is_bodyless == 1) && (row.has_target == 0) &&
             (self.parser.machine_states[row.first_state].static_parameter_count == 0) &&
-            (self.core_root_name(source, name, "ProcessExitPrimitive") == 1) {
+            (self.core_file_name(source, name, "process/process_exit_native.omg", "ProcessExitPrimitive") == 1) {
             true -> binding(index, row, name)
             _ -> unsupported(row.start)
         }

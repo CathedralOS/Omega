@@ -30,13 +30,13 @@ def authored_cases(suite):
 def terminal_cases():
     encode = runpy.run_path(str(ROOT / 'tests/bootstrap/independent/construct.py'))['encode']
     core = ROOT / 'source/library/core'
-    terminal = (core / 'process_exit.omg').read_bytes()
-    bottom = (core / 'never.omg').read_bytes()
+    terminal = (core / 'process/process_exit.omg').read_bytes()
+    bottom = (core / 'types/never.omg').read_bytes()
     names = [('app', 0), ('omega_language_core', 1)]
 
     def trial(name, app, outcome, *, service=terminal, result=bottom, standalone=False):
         units = [(0, app)] if standalone else [(0, app), (1, service), (1, result)]
-        paths = ['main.omg'] if standalone else ['main.omg', 'process_exit.omg', 'never.omg']
+        paths = ['main.omg'] if standalone else ['main.omg', 'process/process_exit.omg', 'types/never.omg']
         packet, _, _, rows = encode(names[:1] if standalone else names, [], units, 0, b'main', paths=paths)
         if isinstance(outcome, tuple):
             code, unit, spelling = outcome
@@ -105,12 +105,12 @@ def terminal_cases():
 def provider_cases():
     encode = runpy.run_path(str(ROOT / 'tests/bootstrap/independent/construct.py'))['encode']
     core = ROOT / 'source/library/core'
-    service = (core / 'process_exit.omg').read_bytes()
-    bottom = (core / 'never.omg').read_bytes()
-    primitive = (core / 'process_exit_native.omg').read_bytes()
+    service = (core / 'process/process_exit.omg').read_bytes()
+    bottom = (core / 'types/never.omg').read_bytes()
+    primitive = (core / 'process/process_exit_native.omg').read_bytes()
     provider = (ROOT / 'source/library/system/process_exit.omg').read_bytes()
     packages = [('app', 0), ('omega_language_core', 1), ('system', 2)]
-    paths = ['main.omg', 'process_exit.omg', 'never.omg', 'process_exit_native.omg', 'process_exit.omg']
+    paths = ['main.omg', 'process/process_exit.omg', 'types/never.omg', 'process/process_exit_native.omg', 'process_exit.omg']
     marker = b'use {omega}/language/core/process/process_exit.omg; machine main()->u8 reaches |process_exit|::ProcessExit {42}'
 
     def trial(name, app=marker, outcome=None, *, boundary=primitive, wrapper=provider, result=bottom):
@@ -313,13 +313,13 @@ def build_scope_cases():
 def rooted_application_cases():
     encode = runpy.run_path(str(ROOT / 'tests/bootstrap/independent/construct.py'))['encode']
     core = ROOT / 'source/library/core'
-    service = (core / 'process_exit.omg').read_bytes()
+    service = (core / 'process/process_exit.omg').read_bytes()
     wrapper = (ROOT / 'source/library/system/process_exit.omg').read_bytes()
     default = (core / 'defaults/build.omg').read_bytes()
     packages = [('app', 0), ('core', 1)]
-    product_core = [(1, service), (1, (core / 'never.omg').read_bytes()),
-                    (1, (core / 'process_exit_native.omg').read_bytes())]
-    paths = ['main.omg', 'process_exit.omg', 'never.omg', 'process_exit_native.omg']
+    product_core = [(1, service), (1, (core / 'types/never.omg').read_bytes()),
+                    (1, (core / 'process/process_exit_native.omg').read_bytes())]
+    paths = ['main.omg', 'process/process_exit.omg', 'types/never.omg', 'process/process_exit_native.omg']
     bind = b'Build::bind(builder, alpha_bootstrap::ProgramEntry, |main_file|::entry_start);'
     selection = b'Build::select_provider::<|process_exit|::ProcessExit,|main_file|::NativeProcessExit>(builder,alpha_bootstrap);'
     config = (b'use main.omg as main_file;use {omega}/language/core/process/process_exit.omg; machine build(builder:@mutable BuildPlan){'

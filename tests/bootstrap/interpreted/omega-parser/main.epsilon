@@ -3156,7 +3156,7 @@ machine Main::parse_effect_unit(@mutable self, source: @[u8], filename_end: i32,
 }
 
 machine Main::check_instruction_effects(@mutable self) {
-    self.parse_effect_unit("assembly_model.omgpublic proposition port_written(port:u16, byte:u8); public proposition model_specific_written(index:u32, value:u64); public proposition atomic_release_written<Cell, Value>(destination:@Cell, value:Value);", 18, 1);
+    self.parse_effect_unit("hardware/assembly_model.omgpublic proposition port_written(port:u16, byte:u8); public proposition model_specific_written(index:u32, value:u64); public proposition atomic_release_written<Cell, Value>(destination:@Cell, value:Value);", 27, 1);
     self.check_complete();
     assert self.parser.root_count == 3;
     assert self.parser.machine_count == 0;
@@ -3164,20 +3164,22 @@ machine Main::check_instruction_effects(@mutable self) {
     self.check_effect_signature(1, 0);
     self.check_effect_signature(2, 2);
 
-    self.parse_effect_unit("assembly_model.omgboundary trait Registrar { machine install<const Chosen: Handler::run>(native callback head from Chosen); } public proposition port_written(port:u16, byte:u8);", 18, 1);
+    self.parse_effect_unit("hardware/assembly_model.omgboundary trait Registrar { machine install<const Chosen: Handler::run>(native callback head from Chosen); } public proposition port_written(port:u16, byte:u8);", 27, 1);
     self.check_complete();
     self.check_effect_signature(1, 0);
-    self.parse_effect_unit("assembly_model.omgpublic proposition port_written(port:u16, byte:u8);", 18, 0);
+    self.parse_effect_unit("hardware/assembly_model.omgpublic proposition port_written(port:u16, byte:u8);", 27, 0);
+    self.check_refused();
+    self.parse_effect_unit("assembly_model.omgpublic proposition port_written(port:u16, byte:u8);", 18, 1);
     self.check_refused();
     self.parse_effect_unit("sub/assembly_model.omgpublic proposition port_written(port:u16, byte:u8);", 22, 1);
     self.check_refused();
-    self.parse_effect_unit("assembly_model.omgpublic proposition invented(port:u16, byte:u8);", 18, 1);
+    self.parse_effect_unit("hardware/assembly_model.omgpublic proposition invented(port:u16, byte:u8);", 27, 1);
     self.check_refused();
-    self.parse_effect_unit("assembly_model.omgpublic proposition port_written(port:u16, byte:u8) {}", 18, 1);
+    self.parse_effect_unit("hardware/assembly_model.omgpublic proposition port_written(port:u16, byte:u8) {}", 27, 1);
     self.check_refused();
-    self.parse_effect_unit("assembly_model.omgpublic proposition port_written(port:u16, byte:u8) -> u8;", 18, 1);
+    self.parse_effect_unit("hardware/assembly_model.omgpublic proposition port_written(port:u16, byte:u8) -> u8;", 27, 1);
     self.check_refused();
-    self.parse_effect_unit("assembly_model.omgpublic proposition port_written(port:, byte:u8);", 18, 1);
+    self.parse_effect_unit("hardware/assembly_model.omgpublic proposition port_written(port:, byte:u8);", 27, 1);
     self.check_refused();
 }
 

@@ -349,7 +349,7 @@ machine OmegaParser::retain_unit_namespace(@mutable self, source: @[u8], index: 
     path: OmegaRelativeSpan) {
     self.sources.units[index].is_root_file = 1;
     self.sources.units[index].is_core_assembly_model = (self.sources.packages[self.sources.units[index].package].role == 1) &&
-        (self.scan.span_equals(source, path.start, path.end, "assembly_model.omg") == 1);
+        (self.scan.span_equals(source, path.start, path.end, "hardware/assembly_model.omg") == 1);
     self.status = OmegaParserStatus::Complete;
     transition path.start == path.end {
         true -> return
