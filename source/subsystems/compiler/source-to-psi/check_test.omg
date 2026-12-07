@@ -1908,6 +1908,58 @@ machine test_check_m13_wire_codecs_and_bounds(ts: @mutable |lex|::TokenStream, p
     }
 }
 
+machine test_check_track_a_layouts_access_recasts_floats(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
+    // 1. Subslice recast `@buf[1..3] as @Pair` positive vs wrong-footprint negative twin.
+    let rc_p: [u8; 92] = "data Pair[copy]{a:u8;b:u8;}machine ok_p(buf:[u8;4])->u8{let p:@Pair=@buf[1..3] as @Pair;p.a}";
+    let ok_rc_p: bool = |index|::scan_file(@rc_p[..], ts, prog)
+        && lower_plain(@rc_p[..], prog, mono, 2, ts, ir)
+        && |chk|::check_machine(prog, ir, cs);
+
+    let rc_n: [u8; 93] = "data Pair[copy]{a:u8;b:u8;}machine bad_p(buf:[u8;4])->u8{let p:@Pair=@buf[0..3] as @Pair;p.a}";
+    let ok_rc_n: bool = |index|::scan_file(@rc_n[..], ts, prog)
+        && lower_plain(@rc_n[..], prog, mono, 2, ts, ir)
+        && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_RECAST_GEOMETRY;
+
+    // 2. Write-only deferred recast: read-before-write refused vs write-before-handback accepted.
+    let wo_n: [u8; 77] = "machine bad_wo()->u8{mutable x:u8=1;let w:@write u8=@write x as @write u8;$w}";
+    let ok_wo_n: bool = |index|::scan_file(@wo_n[..], ts, prog)
+        && lower_plain(@wo_n[..], prog, mono, 1, ts, ir)
+        && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_WRITE_ONLY_READ;
+
+    let wo_p: [u8; 80] = "machine ok_wo()->u8{mutable x:u8=1;let w:@write u8=@write x as @write u8;$w=9;x}";
+    let ok_wo_p: bool = |index|::scan_file(@wo_p[..], ts, prog)
+        && lower_plain(@wo_p[..], prog, mono, 1, ts, ir)
+        && |chk|::check_machine(prog, ir, cs);
+
+    // 3. `|float|::to_bits` + `|proof|::Identity` exact bit contract in `ensures`.
+    let fb_p: [u8; 100] = "machine ok_fb(x:f32)->f32 ensures |proof|::Identity(|float|::to_bits(result),|float|::to_bits(x)){x}";
+    let ok_fb_p: bool = |index|::scan_file(@fb_p[..], ts, prog)
+        && lower_plain(@fb_p[..], prog, mono, 1, ts, ir)
+        && |chk|::check_machine(prog, ir, cs);
+
+    let fb_n: [u8; 86] = "machine bad_fb(x:f32)->f32 ensures |proof|::Identity(|float|::to_bits(result),0u32){x}";
+    let ok_fb_n: bool = |index|::scan_file(@fb_n[..], ts, prog)
+        && lower_plain(@fb_n[..], prog, mono, 1, ts, ir)
+        && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND;
+
+    // 4. `LayoutStorage<Reg, CAbiPolicy>` field access check.
+    let ls_p: [u8; 72] = "data Reg{a:u8;b:u8;}machine ok(r:LayoutStorage<Reg,CAbiPolicy>)->u8{r.a}";
+    let ok_ls_p: bool = |index|::scan_file(@ls_p[..], ts, prog)
+        && lower_plain(@ls_p[..], prog, mono, 2, ts, ir)
+        && |chk|::check_machine(prog, ir, cs);
+
+    transition {
+        !ok_rc_p -> 251,
+        !ok_rc_n -> 252,
+        !ok_wo_n -> 253,
+        !ok_wo_p -> 254,
+        !ok_fb_p -> 255,
+        !ok_fb_n -> 256,
+        !ok_ls_p -> 257,
+        _ -> 0
+    }
+}
+
 machine run_m13_layouts_codecs_recasts(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
     let r54: u64 = test_check_m13_layout_plans_and_queries(ts, prog, mono, ir, cs);
     transition r54 != 0 {
@@ -1932,7 +1984,14 @@ machine run_m13_layouts_codecs_recasts(ts: @mutable |lex|::TokenStream, prog: @m
         let r57: u64 = test_check_m13_byte_views(ts, prog, mono, ir, cs);
         transition r57 != 0 {
             true -> r57,
-            _ -> test_check_m13_wire_codecs_and_bounds(ts, prog, mono, ir, cs)
+            _ -> step58(ts, prog, mono, ir, cs)
+        }
+    }
+    machine step58(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
+        let r58: u64 = test_check_m13_wire_codecs_and_bounds(ts, prog, mono, ir, cs);
+        transition r58 != 0 {
+            true -> r58,
+            _ -> test_check_track_a_layouts_access_recasts_floats(ts, prog, mono, ir, cs)
         }
     }
 }
@@ -2547,8 +2606,336 @@ public machine run_shard_1_diag(ts: @mutable |lex|::TokenStream, prog: @mutable 
     }
 }
 
+machine test_ct_ls_recast_pos(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> bool terminates? {
+    // 1. FixedLayout LPF_NO_PADDING recast positive.
+    let ct_ls_recast_pos: [u8; 1039] = "data FieldPlan [copy]{case At(offset:u64);case Bits(container:u64,container_width:u64,destination_lsb:u64,source_lsb:u64,width:u64);}data FieldEntry [copy]{key:u64;representation:FieldPlan;}data LayoutTarget [copy]{case Native;}data SchemaField [copy]{key:u64;size:u64;align:u64;}data Schema [copy]{fields:[SchemaField;64];field_count:u64;}data LayoutPlan [copy]{entries:[FieldEntry;64];entry_count:u64;size_fixed:u64;size_is_dynamic:bool;align:u64;}trait FixedLayout<T>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan;}data Hdr [copy]{a:u8;b:u8;}PackP satisfies FixedLayout<Hdr>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan reaches none{mutable e:[FieldEntry;64];e[0]=FieldEntry{key:schema.fields[0].key,representation:FieldPlan::At{offset:0}};e[1]=FieldEntry{key:schema.fields[1].key,representation:FieldPlan::At{offset:1}};LayoutPlan{entries:e,entry_count:2,size_fixed:2,size_is_dynamic:false,align:1}}}machine main()->u64{mutable s:LayoutStorage<Hdr,PackP>;s.a=7u8;s.b=9u8;let b:@[u8]=(@s as @[u8]);b.length}";
+    compile_and_check_mono(@ct_ls_recast_pos[..], ts, prog, mono, ir, cs) && cs.ok
+}
+
+machine test_ct_ls_recast_neg(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> bool terminates? {
+    let ct_ls_recast_neg: [u8; 1030] = "data FieldPlan [copy]{case At(offset:u64);case Bits(container:u64,container_width:u64,destination_lsb:u64,source_lsb:u64,width:u64);}data FieldEntry [copy]{key:u64;representation:FieldPlan;}data LayoutTarget [copy]{case Native;}data SchemaField [copy]{key:u64;size:u64;align:u64;}data Schema [copy]{fields:[SchemaField;64];field_count:u64;}data LayoutPlan [copy]{entries:[FieldEntry;64];entry_count:u64;size_fixed:u64;size_is_dynamic:bool;align:u64;}trait FixedLayout<T>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan;}data Hdr [copy]{a:u8;b:u16;}PadP satisfies FixedLayout<Hdr>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan reaches none{mutable e:[FieldEntry;64];e[0]=FieldEntry{key:schema.fields[0].key,representation:FieldPlan::At{offset:0}};e[1]=FieldEntry{key:schema.fields[1].key,representation:FieldPlan::At{offset:2}};LayoutPlan{entries:e,entry_count:2,size_fixed:4,size_is_dynamic:false,align:2}}}machine main()->u64{mutable s:LayoutStorage<Hdr,PadP>;s.a=7u8;let b:@[u8]=(@s as @[u8]);b.length}";
+    !compile_and_check_mono(@ct_ls_recast_neg[..], ts, prog, mono, ir, cs)
+}
+
+machine test_ct_ap_read_pos(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> bool terminates? {
+    // 2. AccessPolicy ExternalRead::Read positive twin.
+    let ct_ap_read_pos: [u8; 1797] = "data ExternalRead [copy]{case None;case Read;case Take;}data Exposure [copy]{case Exported;case BindingPrivate;}data AtomicOperations [copy]{case None;}data FieldAccess [copy]{case Inaccessible;case Stable(read:bool,take:bool,write:bool,swap:bool,exposure:Exposure);case External(read:ExternalRead,write:bool,exposure:Exposure);case Atomic(operations:AtomicOperations,exposure:Exposure);}data Issuance [copy]{case Only(routes:u64);case Unrestricted;}data FieldInfo [copy]{key:u64;}data AccessFieldEntry [copy]{field:FieldInfo;access:FieldAccess;}data AccessRegion [copy]{case Subject(schema:u64);case Field(field:FieldInfo);case Fields(fields:u64);case FieldList(fields:u64);}data AccessCallerRule [copy]{region:AccessRegion;callers:u64;}data TypeSchema [copy]{fields:[FieldInfo;32];field_count:u64;}data AccessPlan [copy]{schema:TypeSchema;fields:[AccessFieldEntry;32];field_count:u64;issuance:Issuance;readers:[AccessCallerRule;32];reader_count:u64;writers:[AccessCallerRule;32];writer_count:u64;}trait AccessPolicy{machine plan(schema:TypeSchema)->AccessPlan;}data Reg [copy]{status:u32;tx:u8;}domain Reg::Placed access RegAccess;RegAccess satisfies AccessPolicy{machine plan(schema:TypeSchema)->AccessPlan reaches none{mutable e:[AccessFieldEntry;32];e[0]=AccessFieldEntry{field:FieldInfo{key:0},access:FieldAccess::External{read:ExternalRead::Read,write:false,exposure:Exposure::Exported}};e[1]=AccessFieldEntry{field:FieldInfo{key:1},access:FieldAccess::External{read:ExternalRead::None,write:true,exposure:Exposure::Exported}};mutable r:[AccessCallerRule;32];mutable w:[AccessCallerRule;32];AccessPlan{schema:schema,fields:e,field_count:2,issuance:Issuance::Unrestricted,readers:r,reader_count:0,writers:w,writer_count:0}}}machine main(v:@mutable Reg in Reg::Placed)->u32{v.tx=7u8;v.status}";
+    compile_and_check_mono(@ct_ap_read_pos[..], ts, prog, mono, ir, cs) && cs.ok
+}
+
+machine test_ct_ap_none_neg(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> bool terminates? {
+    let ct_ap_none_neg: [u8; 1788] = "data ExternalRead [copy]{case None;case Read;case Take;}data Exposure [copy]{case Exported;case BindingPrivate;}data AtomicOperations [copy]{case None;}data FieldAccess [copy]{case Inaccessible;case Stable(read:bool,take:bool,write:bool,swap:bool,exposure:Exposure);case External(read:ExternalRead,write:bool,exposure:Exposure);case Atomic(operations:AtomicOperations,exposure:Exposure);}data Issuance [copy]{case Only(routes:u64);case Unrestricted;}data FieldInfo [copy]{key:u64;}data AccessFieldEntry [copy]{field:FieldInfo;access:FieldAccess;}data AccessRegion [copy]{case Subject(schema:u64);case Field(field:FieldInfo);case Fields(fields:u64);case FieldList(fields:u64);}data AccessCallerRule [copy]{region:AccessRegion;callers:u64;}data TypeSchema [copy]{fields:[FieldInfo;32];field_count:u64;}data AccessPlan [copy]{schema:TypeSchema;fields:[AccessFieldEntry;32];field_count:u64;issuance:Issuance;readers:[AccessCallerRule;32];reader_count:u64;writers:[AccessCallerRule;32];writer_count:u64;}trait AccessPolicy{machine plan(schema:TypeSchema)->AccessPlan;}data Reg [copy]{status:u32;tx:u8;}domain Reg::Placed access RegAccess;RegAccess satisfies AccessPolicy{machine plan(schema:TypeSchema)->AccessPlan reaches none{mutable e:[AccessFieldEntry;32];e[0]=AccessFieldEntry{field:FieldInfo{key:0},access:FieldAccess::External{read:ExternalRead::None,write:false,exposure:Exposure::Exported}};e[1]=AccessFieldEntry{field:FieldInfo{key:1},access:FieldAccess::External{read:ExternalRead::None,write:true,exposure:Exposure::Exported}};mutable r:[AccessCallerRule;32];mutable w:[AccessCallerRule;32];AccessPlan{schema:schema,fields:e,field_count:2,issuance:Issuance::Unrestricted,readers:r,reader_count:0,writers:w,writer_count:0}}}machine main(v:@mutable Reg in Reg::Placed)->u32{v.status}";
+    !compile_and_check_mono(@ct_ap_none_neg[..], ts, prog, mono, ir, cs)
+}
+
+machine test_ct_ap_bad_rule_neg(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> bool terminates? {
+    let ct_ap_bad_rule_neg: [u8; 1650] = "data ExternalRead [copy]{case None;case Read;case Take;}data Exposure [copy]{case Exported;case BindingPrivate;}data AtomicOperations [copy]{case None;}data FieldAccess [copy]{case Inaccessible;case Stable(read:bool,take:bool,write:bool,swap:bool,exposure:Exposure);case External(read:ExternalRead,write:bool,exposure:Exposure);case Atomic(operations:AtomicOperations,exposure:Exposure);}data Issuance [copy]{case Only(routes:u64);case Unrestricted;}data FieldInfo [copy]{key:u64;}data AccessFieldEntry [copy]{field:FieldInfo;access:FieldAccess;}data AccessRegion [copy]{case Subject(schema:u64);case Field(field:FieldInfo);case Fields(fields:u64);case FieldList(fields:u64);}data AccessCallerRule [copy]{region:AccessRegion;callers:u64;}data TypeSchema [copy]{fields:[FieldInfo;32];field_count:u64;}data AccessPlan [copy]{schema:TypeSchema;fields:[AccessFieldEntry;32];field_count:u64;issuance:Issuance;readers:[AccessCallerRule;32];reader_count:u64;writers:[AccessCallerRule;32];writer_count:u64;}trait AccessPolicy{machine plan(schema:TypeSchema)->AccessPlan;}data Reg [copy]{status:u32;tx:u8;}domain Reg::Placed access RegAccess;RegAccess satisfies AccessPolicy{machine plan(schema:TypeSchema)->AccessPlan reaches none{mutable e:[AccessFieldEntry;32];e[0]=AccessFieldEntry{field:FieldInfo{key:99},access:FieldAccess::External{read:ExternalRead::Read,write:false,exposure:Exposure::Exported}};mutable r:[AccessCallerRule;32];mutable w:[AccessCallerRule;32];AccessPlan{schema:schema,fields:e,field_count:1,issuance:Issuance::Unrestricted,readers:r,reader_count:0,writers:w,writer_count:0}}}machine main(v:@mutable Reg in Reg::Placed)->u32{v.status}";
+    !compile_and_check_mono(@ct_ap_bad_rule_neg[..], ts, prog, mono, ir, cs)
+}
+
+machine test_ct_req3_twins(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> bool terminates? {
+    // 3. Req 3 soundness twins: @write source validity, deferred call block, commit_dfw requires, disjoint/overlap sub-borrows, padded target, parent restoration.
+    let ct_wb_neg: [u8; 143] = "data R [copy]{x:u8;}machine main()->u64{mutable r:R=R{x:5u8};let p:@mutable u8=@mutable r.x;mutable w:@write bool=(p as @write bool);$w=true;0}";
+    let ok_wbn: bool = !compile_and_check_mono(@ct_wb_neg[..], ts, prog, mono, ir, cs);
+
+    let ct_wb_pos: [u8; 121] = "machine main()->u64{mutable b:bool=false;mutable w:@write bool=(@mutable b as @write bool);$w=true;match b{true->1,_->0}}";
+    let ok_wbp: bool = compile_and_check_mono(@ct_wb_pos[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let ct_def_call_neg: [u8; 153] = "data D [copy] requires v>=5{v:u8;}machine use_w(p:@write D){}machine main()->u64{mutable x:u8=0u8;mutable w:@write D=(@mutable x as @write D);use_w(w);0}";
+    let ok_dcn: bool = !compile_and_check_mono(@ct_def_call_neg[..], ts, prog, mono, ir, cs);
+
+    let ct_dfw_req_neg: [u8; 125] = "data D [copy] requires v>=5{v:u8;}machine main()->u64{mutable x:u8=0u8;let w:@write D=(@mutable x as @write D);$w=D{v:3u8};0}";
+    let ok_drn: bool = !compile_and_check_mono(@ct_dfw_req_neg[..], ts, prog, mono, ir, cs);
+
+    let ct_dfw_req_pos: [u8; 132] = "data D [copy] requires v>=5{v:u8;}machine main()->u64{mutable x:u8=0u8;let w:@write D=(@mutable x as @write D);$w=D{v:6u8};x as u64}";
+    let ok_drp: bool = compile_and_check_mono(@ct_dfw_req_pos[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let ct_sub_disj_pos: [u8; 135] = "machine main()->u64{mutable a:[u8;4]=[1,2,3,4];let p:@mutable[u8]=@mutable a[0..2];let q:@mutable[u8]=@mutable a[2..4];p[0]=9;q[0]=8;0}";
+    let ok_sdp: bool = compile_and_check_mono(@ct_sub_disj_pos[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let ct_sub_ovlp_neg: [u8; 135] = "machine main()->u64{mutable a:[u8;4]=[1,2,3,4];let p:@mutable[u8]=@mutable a[0..3];let q:@mutable[u8]=@mutable a[2..4];p[0]=9;q[0]=8;0}";
+    let ok_son: bool = !compile_and_check_mono(@ct_sub_ovlp_neg[..], ts, prog, mono, ir, cs);
+
+    let ct_pad_neg: [u8; 134] = "data P [copy]{a:u8;b:u16;}machine main()->u64{mutable buf:[u8;4]=[0;4];let w:@write P=(@mutable buf as @write P);$w=P{a:1u8,b:2u16};0}";
+    let ok_pn: bool = !compile_and_check_mono(@ct_pad_neg[..], ts, prog, mono, ir, cs);
+
+    let ct_rest_pos: [u8; 146] = "data P [copy] requires x>=1{x:u32;}machine main()->u64{mutable p:P=P{x:2u32};let v:@mutable u32=(@mutable p.x as @mutable u32);$v=3u32;p.x as u64}";
+    let ok_rp: bool = compile_and_check_mono(@ct_rest_pos[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let ct_rest_neg: [u8; 146] = "data P [copy] requires x>=5{x:u32;}machine main()->u64{mutable p:P=P{x:6u32};let v:@mutable u32=(@mutable p.x as @mutable u32);$v=1u32;p.x as u64}";
+    let ok_rn: bool = !compile_and_check_mono(@ct_rest_neg[..], ts, prog, mono, ir, cs);
+
+    ok_wbn && ok_wbp && ok_dcn && ok_drn && ok_drp
+        && ok_sdp && ok_son && ok_pn && ok_rp && ok_rn
+}
+
+machine test_check_track_a_soundness_and_plans(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> bool terminates? {
+    test_ct_ls_recast_pos(ts, prog, mono, ir, cs)
+        && test_ct_ls_recast_neg(ts, prog, mono, ir, cs)
+        && test_ct_ap_read_pos(ts, prog, mono, ir, cs)
+        && test_ct_ap_none_neg(ts, prog, mono, ir, cs)
+        && test_ct_ap_bad_rule_neg(ts, prog, mono, ir, cs)
+        && test_ct_req3_twins(ts, prog, mono, ir, cs)
+}
+
+public machine test_check_track_a_r3_remediation(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+    // 1. Cluster A: domain cast (`as +D` / `as -D`) on borrows enforced across calls.
+    let r3_dom_pos: [u8; 133] = "data S [copy]{x:u8;}domain S::D;machine take(p:@S in D)->u8{p.x}machine main()->u8{let s:S=S{x:5u8};let p:@S in D=(@s as +D);take(p)}";
+    let ok_dom_p: bool = compile_and_check_mono(@r3_dom_pos[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let r3_dom_neg: [u8; 152] = "data S [copy]{x:u8;}domain S::D;machine take(p:@S in D)->u8{p.x}machine main()->u8{let s:S=S{x:5u8};let p:@S in D=(@s as +D);let q:@S=(p as -D);take(q)}";
+    let ok_dom_n: bool = !compile_and_check_mono(@r3_dom_neg[..], ts, prog, mono, ir, cs);
+
+    // 2. Cluster B: zero-initialized record / array respects requires invariant.
+    let r3_zii_pos: [u8; 66] = "data Pair [copy]{a:u8;b:u8;}machine main()->u8{mutable p:Pair;p.a}";
+    let ok_zii_p: bool = compile_and_check_mono(@r3_zii_pos[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let r3_zii_neg: [u8; 71] = "data Pz [copy] requires x>=1{x:u8;}machine main()->u8{mutable p:Pz;p.x}";
+    let ok_zii_n: bool = !compile_and_check_mono(@r3_zii_neg[..], ts, prog, mono, ir, cs);
+
+    let r3_zii_arr_pos: [u8; 73] = "data Pair [copy]{a:u8;b:u8;}machine main()->u8{mutable a:[Pair;2];a[0].a}";
+    let ok_zia_p: bool = compile_and_check_mono(@r3_zii_arr_pos[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    // 3. Finding 4: deferred recast establishment via @write and partial @mutable writes.
+    let r3_dfw_valid_pos: [u8; 158] = "data Two [copy] requires a+b==10{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0;2];let r:@write Two=(@mutable raw as @write Two);$r=Two{a:3u8,b:7u8};0u8}";
+    let ok_dfw_v: bool = compile_and_check_mono(@r3_dfw_valid_pos[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let r3_dfw_part_pos: [u8; 173] = "data Two [copy] requires a+b==10{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0;2];let r:@mutable Two=(@mutable raw as @mutable Two);r.a=3u8;let t:u8=r.a;r.b=7u8;r.b+t}";
+    let ok_dfw_p: bool = compile_and_check_mono(@r3_dfw_part_pos[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let r3_dfw_inv_neg: [u8; 158] = "data Two [copy] requires a+b==10{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0;2];let r:@mutable Two=(@mutable raw as @mutable Two);r.a=3u8;r.b=1u8;r.a}";
+    let ok_dfw_n: bool = !compile_and_check_mono(@r3_dfw_inv_neg[..], ts, prog, mono, ir, cs);
+
+    // 4. Finding 1: `place_inv_open` consumption fence (`$rx = ...` opens invariant; sibling field write re-establishes).
+    let r3_inv_open_pos: [u8; 163] = "data Two [copy] requires a+b==10{a:u8;b:u8;}machine main()->u8{mutable p:Two=Two{a:3u8,b:7u8};let rx:@mutable u8=(@mutable p.a as @mutable u8);$rx=4u8;p.b=6u8;p.a}";
+    let ok_inv_p: bool = compile_and_check_mono(@r3_inv_open_pos[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let r3_inv_open_neg: [u8; 155] = "data Two [copy] requires a+b==10{a:u8;b:u8;}machine main()->u8{mutable p:Two=Two{a:3u8,b:7u8};let rx:@mutable u8=(@mutable p.a as @mutable u8);$rx=4u8;p.a}";
+    let ok_inv_n: bool = !compile_and_check_mono(@r3_inv_open_neg[..], ts, prog, mono, ir, cs);
+
+    // 5. Subslice length propagation (`r2_slice_len_prop_pos`).
+    let r3_subslice_pos: [u8; 73] = "machine main()->u64{let a:[u8;4]=[1,2,3,4];let s:@[u8]=@a[1..3];s.length}";
+    let ok_sub_p: bool = compile_and_check_mono(@r3_subslice_pos[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    ok_dom_p && ok_dom_n && ok_zii_p && ok_zii_n && ok_zia_p
+        && ok_dfw_v && ok_dfw_p && ok_dfw_n && ok_inv_p && ok_inv_n && ok_sub_p
+}
+
+machine test_check_track_a_r4_domains(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+    let r4_ret_dom_ab_neg: [u8; 228] = "data Box [copy]{x:u32;}domain Box::A;domain Box::B;machine pass_a<'r>(p:@'r Box in A)->@'r Box in A{p}machine take_b(p:@Box in B)->u32{p.x}machine main()->u32{let bx:Box=Box{x:1u32};let a:@Box in A=(@bx as +A);take_b(pass_a(a))}";
+    let ok_1: bool = !compile_and_check_mono(@r4_ret_dom_ab_neg[..], ts, prog, mono, ir, cs);
+
+    let r4_ret_dom_plain_neg: [u8; 211] = "data Box [copy]{x:u32;}domain Box::A;machine pass_a<'r>(p:@'r Box in A)->@'r Box in A{p}machine take_pl(p:@Box)->u32{p.x}machine main()->u32{let bx:Box=Box{x:1u32};let a:@Box in A=(@bx as +A);take_pl(pass_a(a))}";
+    let ok_2: bool = !compile_and_check_mono(@r4_ret_dom_plain_neg[..], ts, prog, mono, ir, cs);
+
+    let r4_ret_dom_aa_pos: [u8; 214] = "data Box [copy]{x:u32;}domain Box::A;machine pass_a<'r>(p:@'r Box in A)->@'r Box in A{p}machine take_a(p:@Box in A)->u32{p.x}machine main()->u32{let bx:Box=Box{x:1u32};let a:@Box in A=(@bx as +A);take_a(pass_a(a))}";
+    let ok_3: bool = compile_and_check_mono(@r4_ret_dom_aa_pos[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let r4_match_ab_neg: [u8; 168] = "data Box [copy]{x:u32;}domain Box::A;domain Box::B;machine read_a(p:@Box in A)->u32{p.x}machine pick(c:bool,x:@Box in B,y:@Box in B)->u32{read_a(match c{true->x,_->y})}";
+    let ok_4: bool = !compile_and_check_mono(@r4_match_ab_neg[..], ts, prog, mono, ir, cs);
+
+    let r4_match_aa_pos: [u8; 154] = "data Box [copy]{x:u32;}domain Box::A;machine read_a(p:@Box in A)->u32{p.x}machine pick(c:bool,x:@Box in A,y:@Box in A)->u32{read_a(match c{true->x,_->y})}";
+    let ok_5: bool = compile_and_check_mono(@r4_match_aa_pos[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let r4_let_dom_neg: [u8; 101] = "data Box [copy]{x:u32;}domain Box::A;domain Box::B;machine f(p:@Box in B)->u32{let q:@Box in A=p;q.x}";
+    let ok_6: bool = !compile_and_check_mono(@r4_let_dom_neg[..], ts, prog, mono, ir, cs);
+
+    let r4_ret_mismatch_neg: [u8; 99] = "data Box [copy]{x:u32;}domain Box::A;domain Box::B;machine bad<'r>(p:@'r Box in B)->@'r Box in A{p}";
+    let ok_7: bool = !compile_and_check_mono(@r4_ret_mismatch_neg[..], ts, prog, mono, ir, cs);
+
+    let r4_a12_pos: [u8; 175] = "data Box [copy]{x:u32;}domain Box::A;machine read_a(p:@Box in A)->u32{p.x}machine main()->u32{mutable bx:Box=Box{x:7u32};let b:@mutable Box in A=(@mutable bx as +A);read_a(b)}";
+    let ok_8: bool = compile_and_check_mono(@r4_a12_pos[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let r4_a12b_pos: [u8; 177] = "data Box [copy]{x:u32;}domain Box::A;machine read_a(p:@Box in A)->u32{p.x}machine main()->u32{mutable bx:Box=Box{x:7u32};let b:@mutable Box in A=(@mutable bx as +A);read_a(@$b)}";
+    let ok_9: bool = compile_and_check_mono(@r4_a12b_pos[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    ok_1 && ok_2 && ok_3 && ok_4 && ok_5 && ok_6 && ok_7 && ok_8 && ok_9
+}
+
+machine test_check_track_a_r4_ap_a11b_wo(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+    let ok_1: bool = check_ret_ap_neg(ts, prog, mono, ir, cs);
+    let ok_2: bool = check_ret_ap_pos(ts, prog, mono, ir, cs);
+
+    let r4_a11b_pos: [u8; 215] = "data Box [copy]{x:u32;}domain Box::A requires self.x>0u32;machine need(v:u32)->u32 requires v>0u32{v}machine f(p:@Box in A)->u32{need(p.x)}machine main()->u32{let bx:Box=Box{x:5u32};let b:@Box in A=(@bx as +A);f(b)}";
+    let ok_3: bool = compile_and_check_mono(@r4_a11b_pos[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let r4_a11b_neg: [u8; 133] = "data Box [copy]{x:u32;}domain Box::A requires self.x>0u32;machine main()->u32{let bx:Box=Box{x:0u32};let b:@Box in A=(@bx as +A);b.x}";
+    let ok_4: bool = !compile_and_check_mono(@r4_a11b_neg[..], ts, prog, mono, ir, cs);
+
+    let r4_wo_reb_pos: [u8; 388] = "data Cell [copy]{pad:i64;val:i64;}data Storage{cells:[Cell;2];pos:u64;}machine rep(c:@write Cell,v:i64){c.val=v;}machine main()->i64{mutable s:Storage;s.cells[0].pad=11;s.cells[0].val=85;s.cells[1].pad=23;s.cells[1].val=29;s.pos=1;let p:@write[Cell;2]=@write s.cells;let ch:@write[Cell;2]=p;rep(@write ch[s.pos],7);rep(@write ch[s.pos],9);s.pos=0;rep(@write ch[s.pos],-43);s.cells[1].val}";
+    let ok_5: bool = compile_and_check_mono(@r4_wo_reb_pos[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let ok_6: bool = check_fc_scalar_pos(ts, prog, mono, ir, cs);
+    let ok_7: bool = check_fc_foreign_neg(ts, prog, mono, ir, cs);
+
+    ok_1 && ok_2 && ok_3 && ok_4 && ok_5 && ok_6 && ok_7
+
+    machine check_ret_ap_neg(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+        let r4_ret_ap_neg: [u8; 1980] = "data ExternalRead [copy]{case None;case Read;case Take;}data Exposure [copy]{case Exported;case BindingPrivate;}data AtomicOperations [copy]{case None;}data FieldAccess [copy]{case Inaccessible;case Stable(read:bool,take:bool,write:bool,swap:bool,exposure:Exposure);case External(read:ExternalRead,write:bool,exposure:Exposure);case Atomic(operations:AtomicOperations,exposure:Exposure);}data Issuance [copy]{case Only(routes:u64);case Unrestricted;}data FieldInfo [copy]{key:u64;}data AccessFieldEntry [copy]{field:FieldInfo;access:FieldAccess;}data AccessRegion [copy]{case Subject(schema:u64);case Field(field:FieldInfo);case Fields(fields:u64);case FieldList(fields:u64);}data AccessCallerRule [copy]{region:AccessRegion;callers:u64;}data TypeSchema [copy]{fields:[FieldInfo;32];field_count:u64;}data AccessPlan [copy]{schema:TypeSchema;fields:[AccessFieldEntry;32];field_count:u64;issuance:Issuance;readers:[AccessCallerRule;32];reader_count:u64;writers:[AccessCallerRule;32];writer_count:u64;}trait AccessPolicy{machine plan(schema:TypeSchema)->AccessPlan;}data Reg [copy]{status:u32;tx:u8;}domain Reg::P access RP;domain Reg::O;RP satisfies AccessPolicy{machine plan(schema:TypeSchema)->AccessPlan reaches none{mutable e:[AccessFieldEntry;32];e[0]=AccessFieldEntry{field:FieldInfo{key:0},access:FieldAccess::External{read:ExternalRead::Read,write:false,exposure:Exposure::Exported}};e[1]=AccessFieldEntry{field:FieldInfo{key:1},access:FieldAccess::External{read:ExternalRead::Read,write:false,exposure:Exposure::Exported}};mutable r:[AccessCallerRule;32];mutable w:[AccessCallerRule;32];AccessPlan{schema:schema,fields:e,field_count:2,issuance:Issuance::Unrestricted,readers:r,reader_count:0,writers:w,writer_count:0}}}machine pr<'a>(r:@'a mutable Reg in Reg::P)->@'a mutable Reg in Reg::P{r}machine wo(v:@mutable Reg in Reg::O){v.status=99u32;}machine main()->u32{mutable r:Reg=Reg{status:1u32,tx:0u8};let rp:@mutable Reg in Reg::P=(@mutable r as +Reg::P);wo(pr(rp));0u32}";
+        !compile_and_check_mono(@r4_ret_ap_neg[..], ts, prog, mono, ir, cs)
+    }
+    machine check_ret_ap_pos(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+        let r4_ret_ap_pos: [u8; 2032] = "data ExternalRead [copy]{case None;case Read;case Take;}data Exposure [copy]{case Exported;case BindingPrivate;}data AtomicOperations [copy]{case None;}data FieldAccess [copy]{case Inaccessible;case Stable(read:bool,take:bool,write:bool,swap:bool,exposure:Exposure);case External(read:ExternalRead,write:bool,exposure:Exposure);case Atomic(operations:AtomicOperations,exposure:Exposure);}data Issuance [copy]{case Only(routes:u64);case Unrestricted;}data FieldInfo [copy]{key:u64;}data AccessFieldEntry [copy]{field:FieldInfo;access:FieldAccess;}data AccessRegion [copy]{case Subject(schema:u64);case Field(field:FieldInfo);case Fields(fields:u64);case FieldList(fields:u64);}data AccessCallerRule [copy]{region:AccessRegion;callers:u64;}data TypeSchema [copy]{fields:[FieldInfo;32];field_count:u64;}data AccessPlan [copy]{schema:TypeSchema;fields:[AccessFieldEntry;32];field_count:u64;issuance:Issuance;readers:[AccessCallerRule;32];reader_count:u64;writers:[AccessCallerRule;32];writer_count:u64;}trait AccessPolicy{machine plan(schema:TypeSchema)->AccessPlan;}data Reg [copy]{status:u32;tx:u8;}domain Reg::Placed access RegPlaced;domain Reg::Open;RegPlaced satisfies AccessPolicy{machine plan(schema:TypeSchema)->AccessPlan reaches none{mutable e:[AccessFieldEntry;32];e[0]=AccessFieldEntry{field:FieldInfo{key:0},access:FieldAccess::External{read:ExternalRead::Read,write:false,exposure:Exposure::Exported}};e[1]=AccessFieldEntry{field:FieldInfo{key:1},access:FieldAccess::External{read:ExternalRead::Read,write:false,exposure:Exposure::Exported}};mutable r:[AccessCallerRule;32];mutable w:[AccessCallerRule;32];AccessPlan{schema:schema,fields:e,field_count:2,issuance:Issuance::Unrestricted,readers:r,reader_count:0,writers:w,writer_count:0}}}machine pass_ro<'a>(r:@'a mutable Reg in Reg::Placed)->@'a mutable Reg in Reg::Placed{r}machine read_pl(v:@Reg in Reg::Placed)->u32{v.status}machine main()->u32{mutable r:Reg=Reg{status:1u32,tx:0u8};let rp:@mutable Reg in Reg::Placed=(@mutable r as +Reg::Placed);read_pl(pass_ro(rp))}";
+        compile_and_check_mono(@r4_ret_ap_pos[..], ts, prog, mono, ir, cs) && cs.ok
+    }
+    machine check_fc_scalar_pos(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+        let r4_fc_scalar_pos: [u8; 2027] = "data ExternalRead [copy]{case None;case Read;case Take;}data Exposure [copy]{case Exported;case BindingPrivate;}data AtomicOperations [copy]{case None;}data FieldAccess [copy]{case Inaccessible;case Stable(read:bool,take:bool,write:bool,swap:bool,exposure:Exposure);case External(read:ExternalRead,write:bool,exposure:Exposure);case Atomic(operations:AtomicOperations,exposure:Exposure);}data Issuance [copy]{case Only(routes:u64);case Unrestricted;}data FieldInfo [copy]{key:u64;}data AccessFieldEntry [copy]{field:FieldInfo;access:FieldAccess;}data AccessRegion [copy]{case Subject(schema:u64);case Field(field:FieldInfo);case Fields(fields:u64);case FieldList(fields:u64);}data AccessCallerRule [copy]{region:AccessRegion;callers:u64;}data TypeSchema [copy]{fields:[FieldInfo;32];field_count:u64;}data AccessPlan [copy]{schema:TypeSchema;fields:[AccessFieldEntry;32];field_count:u64;issuance:Issuance;readers:[AccessCallerRule;32];reader_count:u64;writers:[AccessCallerRule;32];writer_count:u64;}trait AccessPolicy{machine plan(schema:TypeSchema)->AccessPlan;}machine allow_writers(plan:@mutable AccessPlan,reg:AccessRegion,callers:@[u64]){}data Reg [copy]{status:u32;tx:u8;}domain Reg::Placed access RegPlaced;domain Reg::Open;RegPlaced satisfies AccessPolicy{machine plan(schema:TypeSchema)->AccessPlan reaches none{mutable e:[AccessFieldEntry;32];e[0]=AccessFieldEntry{field:FieldInfo{key:0},access:FieldAccess::External{read:ExternalRead::Read,write:false,exposure:Exposure::Exported}};e[1]=AccessFieldEntry{field:FieldInfo{key:1},access:FieldAccess::External{read:ExternalRead::Read,write:false,exposure:Exposure::Exported}};mutable r:[AccessCallerRule;32];mutable w:[AccessCallerRule;32];mutable ap:AccessPlan=AccessPlan{schema:schema,fields:e,field_count:2,issuance:Issuance::Unrestricted,readers:r,reader_count:0,writers:w,writer_count:0};allow_writers(@mutable ap,AccessRegion::Fields{fields:0},[]);ap}}machine main()->u32{let r:Reg=Reg{status:5u32,tx:0u8};let rp:@Reg in Reg::Placed=(@r as +Reg::Placed);rp.status}";
+        compile_and_check_mono(@r4_fc_scalar_pos[..], ts, prog, mono, ir, cs) && cs.ok
+    }
+    machine check_fc_foreign_neg(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+        let r4_fc_foreign_neg: [u8; 2033] = "data ExternalRead [copy]{case None;case Read;case Take;}data Exposure [copy]{case Exported;case BindingPrivate;}data AtomicOperations [copy]{case None;}data FieldAccess [copy]{case Inaccessible;case Stable(read:bool,take:bool,write:bool,swap:bool,exposure:Exposure);case External(read:ExternalRead,write:bool,exposure:Exposure);case Atomic(operations:AtomicOperations,exposure:Exposure);}data Issuance [copy]{case Only(routes:u64);case Unrestricted;}data FieldInfo [copy]{key:u64;}data AccessFieldEntry [copy]{field:FieldInfo;access:FieldAccess;}data AccessRegion [copy]{case Subject(schema:u64);case Field(field:FieldInfo);case Fields(fields:u64);case FieldList(fields:u64);}data AccessCallerRule [copy]{region:AccessRegion;callers:u64;}data TypeSchema [copy]{fields:[FieldInfo;32];field_count:u64;}data AccessPlan [copy]{schema:TypeSchema;fields:[AccessFieldEntry;32];field_count:u64;issuance:Issuance;readers:[AccessCallerRule;32];reader_count:u64;writers:[AccessCallerRule;32];writer_count:u64;}trait AccessPolicy{machine plan(schema:TypeSchema)->AccessPlan;}machine allow_writers(plan:@mutable AccessPlan,reg:AccessRegion,callers:@[u64]){}data Reg [copy]{status:u32;tx:u8;}domain Reg::Placed access RegPlaced;domain Reg::Open;RegPlaced satisfies AccessPolicy{machine plan(schema:TypeSchema)->AccessPlan reaches none{mutable e:[AccessFieldEntry;32];e[0]=AccessFieldEntry{field:FieldInfo{key:0},access:FieldAccess::External{read:ExternalRead::Read,write:false,exposure:Exposure::Exported}};e[1]=AccessFieldEntry{field:FieldInfo{key:1},access:FieldAccess::External{read:ExternalRead::Read,write:false,exposure:Exposure::Exported}};mutable r:[AccessCallerRule;32];mutable w:[AccessCallerRule;32];mutable ap:AccessPlan=AccessPlan{schema:schema,fields:e,field_count:2,issuance:Issuance::Unrestricted,readers:r,reader_count:0,writers:w,writer_count:0};allow_writers(@mutable ap,AccessRegion::Fields{fields:6488065},[]);ap}}machine main()->u32{let r:Reg=Reg{status:5u32,tx:0u8};let rp:@Reg in Reg::Placed=(@r as +Reg::Placed);rp.status}";
+        !compile_and_check_mono(@r4_fc_foreign_neg[..], ts, prog, mono, ir, cs)
+    }
+}
+
+machine test_check_track_a_r4_zii(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+    let r4_b8_nest_neg: [u8; 124] = "data Inner [copy] requires x>0u32{x:u32;}data Outer [copy]{inner:Inner;y:u32;}machine main()->u32{mutable o:Outer;o.inner.x}";
+    let ok_1: bool = !compile_and_check_mono(@r4_b8_nest_neg[..], ts, prog, mono, ir, cs);
+
+    let r4_b8_off_neg: [u8; 133] = "data Inner [copy] requires x>0u32{x:u32;}data Outer [copy]{y:u32;inner:Inner;}machine main()->u32{mutable o:Outer;o.y=5u32;o.inner.x}";
+    let ok_2: bool = !compile_and_check_mono(@r4_b8_off_neg[..], ts, prog, mono, ir, cs);
+
+    let r4_b8_sib_pos: [u8; 145] = "data Inner [copy] requires x>0u32{x:u32;}data Outer [copy]{inner:Inner;y:u32;}machine main()->u32{mutable o:Outer;let t:u32=o.y;o.inner.x=5u32;t}";
+    let ok_3: bool = compile_and_check_mono(@r4_b8_sib_pos[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let r4_b8_fld_pos: [u8; 148] = "data Inner [copy] requires x>0u32{x:u32;}data Outer [copy]{y:u32;inner:Inner;}machine main()->u32{mutable o:Outer;o.y=0u32;o.inner.x=5u32;o.inner.x}";
+    let ok_4: bool = compile_and_check_mono(@r4_b8_fld_pos[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let r4_b8_whl_pos: [u8; 146] = "data Inner [copy] requires x>0u32{x:u32;}data Outer [copy]{y:u32;inner:Inner;}machine main()->u32{mutable o:Outer;o.inner=Inner{x:5u32};o.inner.x}";
+    let ok_5: bool = compile_and_check_mono(@r4_b8_whl_pos[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let r4_b8_two_neg: [u8; 131] = "data Inner [copy] requires x>0u32{x:u32;}data Outer2 [copy]{a:Inner;b:Inner;}machine main()->u32{mutable o:Outer2;o.a.x=1u32;o.b.x}";
+    let ok_6: bool = !compile_and_check_mono(@r4_b8_two_neg[..], ts, prog, mono, ir, cs);
+
+    let r4_b8b_cal_neg: [u8; 159] = "data Inner [copy] requires x>0u32{x:u32;}data Outer [copy]{inner:Inner;y:u32;}machine take(o:Outer)->u32{o.inner.x}machine main()->u32{mutable o:Outer;take(o)}";
+    let ok_7: bool = !compile_and_check_mono(@r4_b8b_cal_neg[..], ts, prog, mono, ir, cs);
+
+    let r4_b8c_2l_neg: [u8; 147] = "data Inner [copy] requires x>0u32{x:u32;}data Mid [copy]{inner:Inner;}data Outer [copy]{mid:Mid;}machine main()->u32{mutable o:Outer;o.mid.inner.x}";
+    let ok_8: bool = !compile_and_check_mono(@r4_b8c_2l_neg[..], ts, prog, mono, ir, cs);
+
+    let r4_b8c_2l_pos: [u8; 166] = "data Inner [copy] requires x>0u32{x:u32;}data Mid [copy]{inner:Inner;}data Outer [copy]{mid:Mid;}machine main()->u32{mutable o:Outer;o.mid.inner.x=3u32;o.mid.inner.x}";
+    let ok_9: bool = compile_and_check_mono(@r4_b8c_2l_pos[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let r4_b9_arr_neg: [u8; 131] = "data Inner [copy] requires x>0u32{x:u32;}data Outer [copy]{inner:Inner;y:u32;}machine main()->u32{mutable a:[Outer;2];a[0].inner.x}";
+    let ok_10: bool = !compile_and_check_mono(@r4_b9_arr_neg[..], ts, prog, mono, ir, cs);
+
+    let r4_b9_arr_pos: [u8; 167] = "data Inner [copy] requires x>0u32{x:u32;}data Outer [copy]{inner:Inner;y:u32;}machine main()->u32{mutable a:[Outer;2];a[0].inner.x=1u32;a[1].inner.x=2u32;a[0].inner.x}";
+    let ok_11: bool = compile_and_check_mono(@r4_b9_arr_pos[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    ok_1 && ok_2 && ok_3 && ok_4 && ok_5 && ok_6 && ok_7 && ok_8 && ok_9 && ok_10 && ok_11
+}
+
+machine test_check_track_a_r4_arr_recast(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+    let r4_b10_fld_pos: [u8; 108] = "data Pos [copy] requires x>0u32{x:u32;}machine main()->u32{mutable a:[Pos;2];a[0].x=1u32;a[1].x=2u32;a[0].x}";
+    let ok_1: bool = compile_and_check_mono(@r4_b10_fld_pos[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let r4_b10_whl_pos: [u8; 118] = "data Pos [copy] requires x>0u32{x:u32;}machine main()->u32{mutable a:[Pos;2];a[0]=Pos{x:1u32};a[1]=Pos{x:2u32};a[0].x}";
+    let ok_2: bool = compile_and_check_mono(@r4_b10_whl_pos[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let r4_b10_ret0_neg: [u8; 94] = "data Pos [copy] requires x>0u32{x:u32;}machine main()->u32{mutable a:[Pos;2];a[0].x=1u32;0u32}";
+    let ok_3: bool = !compile_and_check_mono(@r4_b10_ret0_neg[..], ts, prog, mono, ir, cs);
+
+    let r4_b10_reta_neg: [u8; 127] = "data Pos [copy] requires x>0u32{x:u32;}machine f(a:[Pos;2])->u32{a[1].x}machine main()->u32{mutable a:[Pos;2];a[0].x=1u32;f(a)}";
+    let ok_4: bool = !compile_and_check_mono(@r4_b10_reta_neg[..], ts, prog, mono, ir, cs);
+
+    let r4_b10_dyn_neg: [u8; 134] = "data Pos [copy] requires x>0u32{x:u32;}machine f(i:u64)->u32 requires i<2{mutable a:[Pos;2];a[i].x=1u32;0u32}machine main()->u32{f(0)}";
+    let ok_5: bool = !compile_and_check_mono(@r4_b10_dyn_neg[..], ts, prog, mono, ir, cs);
+
+    let r4_f4i_pos: [u8; 185] = "data Two [copy] requires a+b==10{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0;2];let r1:@mutable Two=(@mutable raw as @mutable Two);let r2:@mutable Two=r1;r2.a=3u8;r2.b=7u8;r2.a}";
+    let ok_6: bool = compile_and_check_mono(@r4_f4i_pos[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let r4_f4i_pbm_pos: [u8; 185] = "data Two [copy] requires a+b==10{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0;2];let r1:@mutable Two=(@mutable raw as @mutable Two);r1.a=3u8;let r2:@mutable Two=r1;r2.b=7u8;r2.a}";
+    let ok_7: bool = compile_and_check_mono(@r4_f4i_pbm_pos[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    let r4_f4i_uam_neg: [u8; 175] = "data Two [copy] requires a+b==10{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0;2];let r1:@mutable Two=(@mutable raw as @mutable Two);let r2:@mutable Two=r1;r1.a=3u8;0u8}";
+    let ok_8: bool = !compile_and_check_mono(@r4_f4i_uam_neg[..], ts, prog, mono, ir, cs);
+
+    let r4_f4i_pr_neg: [u8; 176] = "data Two [copy] requires a+b==10{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0;2];let r1:@mutable Two=(@mutable raw as @mutable Two);let r2:@mutable Two=r1;r2.a=3u8;r2.b}";
+    let ok_9: bool = !compile_and_check_mono(@r4_f4i_pr_neg[..], ts, prog, mono, ir, cs);
+
+    let r4_f4i_ab_neg: [u8; 175] = "data Two [copy] requires a+b==10{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0;2];let r1:@mutable Two=(@mutable raw as @mutable Two);let r2:@mutable Two=r1;r2.a=3u8;0u8}";
+    let ok_10: bool = !compile_and_check_mono(@r4_f4i_ab_neg[..], ts, prog, mono, ir, cs);
+
+    let r4_f4i_inv_neg: [u8; 206] = "data Two [copy] requires (a as u16)+(b as u16)==10u16{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0;2];let r1:@mutable Two=(@mutable raw as @mutable Two);let r2:@mutable Two=r1;r2.a=3u8;r2.b=6u8;r2.a}";
+    let ok_11: bool = !compile_and_check_mono(@r4_f4i_inv_neg[..], ts, prog, mono, ir, cs);
+
+    let r4_f4i_reb_neg: [u8; 178] = "data Two [copy] requires a+b==10{a:u8;b:u8;}machine main()->u8{mutable raw:[u8;2]=[0;2];let r1:@mutable Two=(@mutable raw as @mutable Two);let r2:@mutable Two=(@mutable $r1);0u8}";
+    let ok_12: bool = !compile_and_check_mono(@r4_f4i_reb_neg[..], ts, prog, mono, ir, cs);
+
+    ok_1 && ok_2 && ok_3 && ok_4 && ok_5 && ok_6 && ok_7 && ok_8 && ok_9 && ok_10 && ok_11 && ok_12
+}
+
+machine test_check_sub_pair_monotonicity(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+    // Exact subtraction monotonicity: if a0 <= b0 and b1 <= a1, then a0 - a1 <= b0 - b1.
+    let sub_pos: @[u8] = "machine g(n:u64,s:u64,l:u64)->u64 requires s<=n,l<=n-s,s<=1000,l<=1000{0}machine f(n:u64,s0:u64,l0:u64,s1:u64)->u64 requires n<=1000,s0<=n,l0<=n-s0,s1<=s0{let e:u64=s0+l0;g(n,s1,e-s1)}";
+    let ok_pos: bool = compile_and_check_mono(sub_pos, ts, prog, mono, ir, cs) && cs.ok;
+
+    // Negative twin: e + 1 can exceed n, so (e + 1) - s1 <= n - s1 must fail CHK_CALL_PRECOND.
+    let sub_neg: @[u8] = "machine g(n:u64,s:u64,l:u64)->u64 requires s<=n,l<=n-s,s<=1000,l<=1000{0}machine f(n:u64,s0:u64,l0:u64,s1:u64)->u64 requires n<=1000,s0<=n,l0<=n-s0,s1<=s0{let e:u64=s0+l0;g(n,s1,(e+1)-s1)}";
+    let ok_neg: bool = !compile_and_check_mono(sub_neg, ts, prog, mono, ir, cs) && !cs.ok && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    ok_pos && ok_neg
+}
+
 public machine run_shard_2_diag(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
-    run_m10_termination(ts, prog, mono, ir, cs)
+    let ok_base: bool = test_check_track_a_soundness_and_plans(ts, prog, mono, ir, cs);
+    let ok_r3: bool = test_check_track_a_r3_remediation(ts, prog, mono, ir, cs);
+    let ok_r4d: bool = test_check_track_a_r4_domains(ts, prog, mono, ir, cs);
+    let ok_r4ap: bool = test_check_track_a_r4_ap_a11b_wo(ts, prog, mono, ir, cs);
+    let ok_r4z: bool = test_check_track_a_r4_zii(ts, prog, mono, ir, cs);
+    let ok_r4ar: bool = test_check_track_a_r4_arr_recast(ts, prog, mono, ir, cs);
+    let ok_subp: bool = test_check_sub_pair_monotonicity(ts, prog, mono, ir, cs);
+    match {
+        !ok_base || !ok_r3 -> 105,
+        !ok_r4d -> 106,
+        !ok_r4ap -> 107,
+        !ok_r4z -> 108,
+        !ok_r4ar -> 109,
+        !ok_subp -> 110,
+        _ -> run_m10_termination(ts, prog, mono, ir, cs)
+    }
 }
 
 public machine run_all_diag(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {

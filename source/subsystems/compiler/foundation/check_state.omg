@@ -219,6 +219,7 @@ public const CHK_BUILD_EDIT_UNSUPPORTED: u8    = 230;
 public const CHK_TXN_JOURNAL_INVALID: u8       = 231;
 public const CHK_SNAPSHOT_DRIFT: u8            = 232;
 public const CHK_DATA_INVARIANT_UNPROVED: u8   = 238;
+public const CHK_UNESTABLISHED: u8             = 233;
 
 // M15 per-Val float fact flags (stored in CheckState.val_flt_flags[512]):
 public const FLT_KNOWN_FINITE: u8  = 1;
@@ -252,6 +253,12 @@ public data WorkScratch {
     max_callee_wcsu: u64;
     leaf_cnt_cache: [u16; 512];   // Per-batch cached data_rec_leaf_count(decl_id) (0 = uncached)
     dfr_seen_mask: [u64; 128];    // Per-machine monotone bitset of (f_idx & 63) ever field-read on pid
+    opt_is_const: [u8; 1024];
+    opt_cval: [u64; 1024];
+    opt_reached: [u8; 256];
+    opt_alias: [u16; 1024];
+    opt_pv: [u16; 128];
+    opt_uses: [u16; 1024];
 }
 
 // Copies share an identity until a write supplies a new value. A zero
@@ -272,7 +279,7 @@ public data CfgStates {
     dead_branch_edges: [u8; 512];
     block_slot: [u8; 512];          // blk_id -> 0 (unreached) or active pool slot 1..=15
     slot_used: [u8; 16];            // 1 iff pool slot s (1..=15) is assigned to a pending future block
-    place_flags: [u8; 2048];        // slot * 128 + p (bit0=live, bit1=lo_neg, bit2=hi_neg, bits4..5=place_state)
+    place_flags: [u8; 2048];        // slot * 128 + p (bit0=live, bit1=lo_neg, bit2=hi_neg, bit3=unest, bits4..5=place_state, bit6=recast_uninit, bit7=inv_open)
     place_loan_id: [u8; 2048];      // slot * 128 + pid
     place_val: [u16; 2048];         // slot * 128 + p
     slice_len_val: [u16; 2048];     // slot * 128 + pid
@@ -281,6 +288,7 @@ public data CfgStates {
     place_init_mask: [u64; 2048];   // slot * 128 + pid
     place_linear_mask: [u64; 2048]; // slot * 128 + pid
     place_rest_mask: [u64; 2048];   // slot * 128 + pid
+    arr_est_mask: [u64; 2048];      // slot * 128 + pid
     place_lo: [u64; 2048];          // slot * 128 + p
     place_hi: [u64; 2048];          // slot * 128 + p
     place_case: [CaseValue; 2048];    // slot * 128 + pid
@@ -326,6 +334,49 @@ public data CfgStates {
     bobs_active: [u32; 16];         // slot -> active bitmask of proved byte-observation entries
 }
 
+public data CheckAux {
+    // M17 per-machine tracking (< 2.5 KiB, O(1) dirty-gated reset; 0 bytes added to CfgStates!):
+    act_claim_place: [u16; 16];    // LIFO stack of active activation claim PlaceIds
+    act_claim_bound: [u32; 16];    // Static bound bytes per active claim
+    run_count_val: [u16; 128];     // ValId (or 0) holding element count for Run PlaceId
+    run_stride: [u8; 128];         // Element footprint in bytes (0 = ZST) for Run PlaceId
+    run_live_flags: [u8; 128];     // bit 0 = Run::Live, bit 1 = ZST-occupied, bit 2 = consumed
+    dev_loan_dir: [u8; 32];        // DMA direction (0=none, 1=read, 2=write, 3=bidir)
+    dev_loan_place: [u16; 32];     // Backing PlaceId per DMA loan
+    dev_loan_pub_ver: [u16; 32];   // Captured place_write_ver at Publication event
+    dev_loan_role_mask: [u8; 32];  // Completed DMA ordering roles bitmask
+    carrier_cap: [u32; 128];       // Fixed capacity N for FixedVec<T, N> PlaceId
+    carrier_len_val: [u16; 128];   // Current live_len ValId (or 0)
+    carrier_len_hi: [u32; 128];    // Proved upper bound on live_len
+    place_write_ver: [u16; 128];   // Monotonic CPU write version per PlaceId
+    place_utf8_valid: [u8; 128];   // 1 if byte buffer is currently UTF-8 validated
+    act_claim_depth: u8;           // Current LIFO depth (0..=16)
+    dev_loan_count: u8;            // <= 31
+    crit_sec_depth: u8;            // Active non-suspending critical section depth
+    crit_sec_affinity: u8;         // Active execution-context affinity requirement
+    m17_dirty: u8;                 // 1 if any M17 array touched (O(1) clean skip in reset!)
+    act_claim_wcsu: u32;           // Peak simultaneous claim bound sum
+
+    // Private nested-machine call-site argument bound join (persists across parent -> child checks; 0 bytes in CfgStates):
+    nested_owner_body_start: u64;
+    nested_owner_body_len: u64;
+    nested_owner_did: u16;
+    nested_call_count: u8;
+    nested_call_did: [u16; 32];
+    nested_call_hits: [u8; 32];
+    nested_arg_lo: [u64; 512];     // entry * 16 + arg_idx
+    nested_arg_hi: [u64; 512];
+    nested_arg_flags: [u8; 512];   // bit0=valid, bit1=lo_neg, bit2=hi_neg
+    nested_fld_count: u8;
+    nested_fld_did: [u16; 32];
+    nested_fld_param: [u8; 32];
+    nested_fld_idx: [u8; 32];
+    nested_fld_flags: [u8; 32];    // bit0=valid, bit1=lo_neg, bit2=hi_neg
+    nested_fld_off: [u32; 32];
+    nested_fld_lo: [u64; 32];
+    nested_fld_hi: [u64; 32];
+}
+
 public data CheckState {
     // Universal byte predicates established for exclusive fixed-array parameters on this path.
     ascii_inputs: u64;
@@ -347,6 +398,14 @@ public data CheckState {
     place_linear_mask: [u64; 128]; // bit f == 1 iff field f holds an undischarged [linear] obligation
     place_rest_mask: [u64; 128];   // bit f == 1 iff @mutable borrow has open restoration window on field f
     place_loan_id: [u8; 128];      // LoanId (1..=31) currently held by this borrow-typed Place, else 0
+    place_recast_uninit: [u8; 128]; // 1 if deferred recast borrow is write-only until target initialized
+    place_recast_dirty: [u8; 128];  // 1 if partial write occurred on deferred recast borrow while uninit
+    place_inv_open: [u8; 128];      // 1 if parent Data invariant window opened by field recast
+    place_unest: [u8; 128];         // 1 if ZII Data or array storage has not yet established its requires
+    arr_est_mask: [u64; 128];       // bit k == 1 iff ZII array element k has established its requires
+    est_failed: u8;                 // non-fatal establishment probe scratch flag
+    place_bits_known: [u8; 128];   // 1 if float place's IEEE bit pattern is pinned in place_bits_lo[]
+    place_bits_lo: [u64; 128];     // Known exact IEEE 754 bit pattern for float place
 
     // Engine B: per-Val exact sign-magnitude intervals (indexed by ValId 1..=val_count):
     val_lo: [u64; 1024];
@@ -356,6 +415,10 @@ public data CheckState {
     val_known: [u8; 1024];  // 1 = interval populated.
     val_tag_place: [u64; 1024]; // Owning sum PlaceId if ValId came from OP_GET_TAG (0 otherwise).
     val_loan_id: [u8; 1024];    // LoanId (1..=31) carried by this borrow-typed Val, else 0.
+    val_recast_def: [u8; 1024]; // 1 if ValId came from OP_RECAST with RECAST_FLAG_DEFERRED (bit 1 = dirty)
+    val_recast_init_mask: [u64; 1024]; // Carried initialized field mask for uninit deferred recast borrows
+    val_recast_lo: [u64; 1024]; // Subslice/byte-view recast start byte offset
+    val_recast_hi: [u64; 1024]; // Subslice/byte-view recast exclusive end byte offset
 
     // Engine C (M5): per-field NLL Loan Table (LoanId 1..=31):
     loan_active: [u8; 32];       // LOAN_*
@@ -368,6 +431,13 @@ public data CheckState {
     loan_parent: [u8; 32];       // parent LoanId (1..=31) if reborrow, 0 if root borrow
     loan_child_cnt: [u8; 32];    // active direct child loans (must reach 0 before parent restores)
     loan_origin_param: [u8; 32]; // 0 = local, 1..=param_count = param origin, 255 = caller-chosen/image
+    loan_byte_lo: [u64; 32];     // Byte footprint start offset (0 if whole/field)
+    loan_byte_hi: [u64; 32];     // Byte footprint end offset (0 if whole/field)
+    loan_alias_mask: [u32; 32];  // Bitmask of aliased arg LoanIds kept alive by multi-origin return borrow
+    loan_root_fidx: [u16; 32];   // 65535 if whole-place loan, else field slot offset in loan_root
+    loan_root_fty: [u16; 32];    // Declared scalar/carrier TypeId of root field when loan_root_fidx < 65535
+    loan_root_is_recast: [u8; 32]; // 1 if loan passed through a mutable/write OP_RECAST
+    loan_field_written: [u8; 32];  // 1 if commit_dw or ensures updated loan_root field slot
     loan_count: u64;             // <= 31
 
     // Engine B+: relational strict-less (`<`), non-strict (`<=`), sum-bound (`a + b <= K`), and slice length:
@@ -469,6 +539,7 @@ public data CheckState {
 
     // M16 per-machine tracking (~2.6 KiB, O(active) reset; 0 bytes added to CfgStates!):
     val_callable_decl: [u16; 1024]; // Known selected machine DeclId per ValId (0 = unknown/joined)
+    val_alias: [u16; 1024];         // Exact SSA ValId equality alias (0 = none; O(active) reset; 0 bytes in CfgStates)
     place_ver: [u16; 128];         // Monotonic write version per PlaceId (invalidates stale `some` openings)
     opening_subject: [u16; 32];    // Stable subject PlaceId for opening 1..=opening_count
     opening_ver: [u16; 32];        // Captured storage version of subject at open
@@ -481,28 +552,6 @@ public data CheckState {
     param_field_written: [u64; 32]; // Written leaf-field mask on borrowed data param pid (1..=31)
     param_write_pos: [u64; 32];     // Source byte offset of write leaving param pid's standing invariant unproved
     has_param_data_write: u8;       // 1 if any borrowed data param had a field write (O(1) clean skip)
-
-    // M17 per-machine tracking (< 2.5 KiB, O(1) dirty-gated reset; 0 bytes added to CfgStates!):
-    act_claim_place: [u16; 16];    // LIFO stack of active activation claim PlaceIds
-    act_claim_bound: [u32; 16];    // Static bound bytes per active claim
-    run_count_val: [u16; 128];     // ValId (or 0) holding element count for Run PlaceId
-    run_stride: [u8; 128];         // Element footprint in bytes (0 = ZST) for Run PlaceId
-    run_live_flags: [u8; 128];     // bit 0 = Run::Live, bit 1 = ZST-occupied, bit 2 = consumed
-    dev_loan_dir: [u8; 32];        // DMA direction (0=none, 1=read, 2=write, 3=bidir)
-    dev_loan_place: [u16; 32];     // Backing PlaceId per DMA loan
-    dev_loan_pub_ver: [u16; 32];   // Captured place_write_ver at Publication event
-    dev_loan_role_mask: [u8; 32];  // Completed DMA ordering roles bitmask
-    carrier_cap: [u32; 128];       // Fixed capacity N for FixedVec<T, N> PlaceId
-    carrier_len_val: [u16; 128];   // Current live_len ValId (or 0)
-    carrier_len_hi: [u32; 128];    // Proved upper bound on live_len
-    place_write_ver: [u16; 128];   // Monotonic CPU write version per PlaceId
-    place_utf8_valid: [u8; 128];   // 1 if byte buffer is currently UTF-8 validated
-    act_claim_depth: u8;           // Current LIFO depth (0..=16)
-    dev_loan_count: u8;            // <= 31
-    crit_sec_depth: u8;            // Active non-suspending critical section depth
-    crit_sec_affinity: u8;         // Active execution-context affinity requirement
-    m17_dirty: u8;                 // 1 if any M17 array touched (O(1) clean skip in reset!)
-    act_claim_wcsu: u32;           // Peak simultaneous claim bound sum
 
     // M18 per-machine scalar/bitmask state (~56 bytes; 0 bytes added to CfgStates!):
     asm_decl_clobbers: u64;
@@ -532,25 +581,6 @@ public data CheckState {
     cex_synthesized: u8;       // 1 = concrete counterexample witness synthesized
     m28_dirty: u8;
 
-    // Private nested-machine call-site argument bound join (persists across parent -> child checks; 0 bytes in CfgStates):
-    nested_owner_body_start: u64;
-    nested_owner_body_len: u64;
-    nested_owner_did: u16;
-    nested_call_count: u8;
-    nested_call_did: [u16; 32];
-    nested_call_hits: [u8; 32];
-    nested_arg_lo: [u64; 512];     // entry * 16 + arg_idx
-    nested_arg_hi: [u64; 512];
-    nested_arg_flags: [u8; 512];   // bit0=valid, bit1=lo_neg, bit2=hi_neg
-    nested_fld_count: u8;
-    nested_fld_did: [u16; 32];
-    nested_fld_param: [u8; 32];
-    nested_fld_idx: [u8; 32];
-    nested_fld_flags: [u8; 32];    // bit0=valid, bit1=lo_neg, bit2=hi_neg
-    nested_fld_off: [u32; 32];
-    nested_fld_lo: [u64; 32];
-    nested_fld_hi: [u64; 32];
-
     // High-water marks for O(active) reset_check_state:
     dirty_places: u64;
     dirty_vals: u64;
@@ -569,8 +599,16 @@ public data CheckState {
     ret_sum_lo: [u64; 512];
     ret_sum_hi: [u64; 512];
     ret_ge_param_mask: [u8; 512]; // bit k (0..7): return value provably >= param[k] on every return path
+    ret_le_param_mask: [u8; 512]; // bit k (0..7): return value provably <= param[k] on every return path
+    ret_lt_guard_param: [u8; 512]; // 1-based bool param index selecting return lifetime origin, else 0
+    ret_lt_true_mask: [u16; 512];
+    ret_lt_false_mask: [u16; 512];
     cur_ret_seen: u8;
     cur_ret_ge_mask: u8;
+    cur_ret_le_mask: u8;
+    cur_ret_lt_guard_param: u8;
+    cur_ret_lt_true_mask: u16;
+    cur_ret_lt_false_mask: u16;
     cur_ret_lo_neg: u8;
     cur_ret_hi_neg: u8;
     cur_ret_lo: u64;
@@ -623,10 +661,5 @@ public data CheckState {
     // Reusable per-machine scratch (eliminates per-call stack zero-init in check.omg and psi_opt.omg):
     nll_uses: NllUses;
     work_scratch: WorkScratch;
-    opt_is_const: [u8; 1024];
-    opt_cval: [u64; 1024];
-    opt_reached: [u8; 256];
-    opt_alias: [u16; 1024];
-    opt_pv: [u16; 128];
-    opt_uses: [u16; 1024];
+    aux: CheckAux;
 }

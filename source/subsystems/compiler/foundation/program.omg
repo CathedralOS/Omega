@@ -277,6 +277,8 @@ public const CHK_IMPORT_DEP_DENIED: u8        = 185;
 public const CHK_IMPORT_VISIBILITY: u8        = 186;
 public const CHK_IMPORT_FILE_COLLISION: u8    = 187;
 public const CHK_MODULE_HEADER_RETIRED: u8    = 188;
+// Track A unestablished zero-initialized storage diagnostic code:
+public const CHK_UNESTABLISHED: u8            = 233;
 
 public const PKG_ROOT: u16                    = 0;
 public const PKG_OMEGA: u16                   = 16;
@@ -443,6 +445,31 @@ public const OBS_INACCESSIBLE: u8 = 1;
 public const OBS_EXTERNAL: u8 = 2;
 public const OBS_ATOMIC: u8 = 3;
 
+public const EXT_READ_NONE: u8 = 0;
+public const EXT_READ_READ: u8 = 1;
+public const EXT_READ_TAKE: u8 = 2;
+
+public const APERM_READ: u8  = 1;
+public const APERM_TAKE: u8  = 2;
+public const APERM_WRITE: u8 = 4;
+public const APERM_SWAP: u8  = 8;
+
+public const AEXP_EXPORTED: u8        = 0;
+public const AEXP_BINDING_PRIVATE: u8 = 1;
+
+public const ATOMIC_PERM_LOAD: u16        = 1;
+public const ATOMIC_PERM_STORE: u16       = 2;
+public const ATOMIC_PERM_FETCH_ADD: u16   = 4;
+public const ATOMIC_PERM_FETCH_SUB: u16   = 8;
+public const ATOMIC_PERM_FETCH_XOR: u16   = 16;
+public const ATOMIC_PERM_FETCH_OR: u16    = 32;
+public const ATOMIC_PERM_FETCH_AND: u16   = 64;
+public const ATOMIC_PERM_SWAP: u16        = 128;
+public const ATOMIC_PERM_CAS: u16         = 256;
+public const ATOMIC_PERM_CAS_ONCE: u16    = 512;
+public const ATOMIC_PERM_TRY_EX: u16      = 1024;
+public const ATOMIC_PERM_TRY_EX_ONCE: u16 = 2048;
+
 public data AccessPolicyTable {
     dirty: u8;                    // 1 if any domain policy was written (O(1) fast-path skip)
     has_policy: [u8; 64];         // 1 if domain declares `access Policy;`
@@ -458,8 +485,24 @@ public data AccessPolicyTable {
     obs_kind: [u8; 64];           // OBS_*
     policy_start: [u64; 64];      // Raw `access <policy>` span for post-scan resolution
     policy_len: [u64; 64];
+    policy_decl: [u16; 64];       // Named AccessPolicy `satisfies` DeclId (0 = inline/none)
     route_decls: [u16; 256];      // Authorized DeclIds (1..=route_count; slot 0 sentinel)
     route_count: u16;             // Always <= 255
+    field_first: [u16; 64];       // 1-based slice start into af_*[] (0 = legacy domain-wide policy)
+    field_count: [u8; 64];
+    af_count: u16;                // 1..=255 (slot 0 sentinel)
+    af_field_idx: [u16; 256];     // 0-based semantic schema field index
+    af_kind: [u8; 256];           // OBS_*
+    af_ext_read: [u8; 256];       // EXT_READ_*
+    af_perms: [u8; 256];          // APERM_* bitmask
+    af_exposure: [u8; 256];       // AEXP_*
+    af_atomic_ops: [u16; 256];    // ATOMIC_PERM_* bitmask
+    af_reader_restricted: [u8; 256];
+    af_reader_first: [u16; 256];
+    af_reader_count: [u8; 256];
+    af_writer_restricted: [u8; 256];
+    af_writer_first: [u16; 256];
+    af_writer_count: [u8; 256];
 }
 
 public const WORK_UNKNOWN: u8 = 0;
@@ -495,6 +538,7 @@ public const TYK_OPAQUE: u8 = 15;         // Foreign opaque representation carri
 public const TYK_PTR: u8 = 16;            // Inert typed foreign pointer `Ptr<T>` (M18)
 
 public const TYK_ATOMIC: u8 = 17;         // elem_ty identifies the scalar exchanged by the cell.
+public const TYK_ACCESSOR: u8 = 18;       // Accessor<T>: elem_ty = T, decl_id = dom_slot, array_len = field_idx.
 
 public const TYF_SIGNED: u8 = 1;
 public const TYF_WRAP: u8 = 2;
@@ -532,6 +576,9 @@ public data LayoutPlanTable {
     plan_count: u16;              // <= 63 (slot 0 = ZII sentinel)
     plan_target_decl: [u16; 64];  // Semantic data DeclId
     plan_policy_decl: [u16; 64];  // Named FixedLayout<T> impl DeclId (or synthetic policy ID: 1=CAbi, 2=Packed)
+    plan_policy_arg_s: [u64; 64]; // Raw policy span start (for generic Policy<const ...> const args)
+    plan_policy_arg_l: [u64; 64]; // Raw policy span len
+    plan_policy_hash: [u64; 64];  // FNV-1a hash of instantiated policy args (0 if non-generic)
     plan_byte_order: [u8; 64];    // BYTE_ORDER_*
     plan_flags: [u8; 64];         // LPF_* bitmask
     plan_size_fixed: [u64; 64];   // Validated fixed byte size
@@ -1021,7 +1068,7 @@ public const MAX_GPARAMS: u64 = 256;
 public const MAX_TYPES: u64 = 256;
 public const MAX_TRAIT_OPS: u64 = 256;
 public const MAX_TRAIT_PARENTS: u64 = 128;
-public const MAX_SAT_ROWS: u64 = 256;
+public const MAX_SAT_ROWS: u64 = 512;
 public const DECL_BUCKET_CAP: u64 = 1024;
 
 public data EffectTable {
@@ -1091,8 +1138,8 @@ public data ProgramArena {
     trait_op_count: u64;       // Always <= 255.
     trait_parents: [TraitParent; 128]; // :ProgramSentinelZero — live entries 1..=trait_parent_count.
     trait_parent_count: u64;   // Always <= 127.
-    sat_rows: [SatisfiesRow; 256]; // :ProgramSentinelZero — live entries 1..=sat_row_count.
-    sat_row_count: u64;        // Always <= 255.
+    sat_rows: [SatisfiesRow; 512]; // :ProgramSentinelZero — live entries 1..=sat_row_count.
+    sat_row_count: u64;        // Always <= 511.
     domains: [DomainEntry; 64]; // :ProgramSentinelZero — 1..=3 core policies, 4..=domain_count user.
     domain_count: u64;         // Starts at 3; always <= 63.
     qual_types: [QualTypeEntry; 128]; // :ProgramSentinelZero — live entries 1..=qual_type_count.
@@ -1105,6 +1152,7 @@ public data ProgramArena {
     extent_granted_bit: u8;    // Cached domain_bit for `Extent::Granted` (0 if not declared).
     finite_domain_bit: u8;     // Built-in float `Finite` domain bit (DOM_BIT_FINITE = 63, M15).
     decl_proof_flags: [u8; 512]; // Parallel FLAG_IS_THEOREM / FLAG_IS_AXIOM per DeclId.
+    ret_lifetime_mask: [u16; 512]; // Bit k (0..15): param k+1 shares return borrow lifetime (M2).
     param_flags: [u8; 1024];     // Parallel PARAM_ERASED per ParamId.
     member_flags: [u8; 512];     // Parallel MEMBER_ERASED per MemberId.
     effects: EffectTable;      // Flat 1D SoA M8 effect table (O(active) reset).
@@ -1855,13 +1903,19 @@ public machine push_domain(prog: @mutable ProgramArena, entry: DomainEntry, err_
 
 public machine reset_access_policies(ap: @mutable AccessPolicyTable, prev_doms: u64) terminates? {
     let was_dirty: u8 = ap.dirty;
+    let prev_af: u64 = ap.af_count as u64;
     ap.dirty = 0;
     ap.route_count = 0;
+    ap.af_count = 0;
     match was_dirty != 0 {
-        true -> clear_ap(ap, 1, prev_doms),
+        true -> clear_all_ap(ap, prev_doms, prev_af),
         _ -> {}
     };
 
+    machine clear_all_ap(ap: @mutable AccessPolicyTable, prev_doms: u64, prev_af: u64) terminates? {
+        clear_ap(ap, 1, prev_doms);
+        clear_af(ap, 1, prev_af);
+    }
     machine clear_ap(ap: @mutable AccessPolicyTable, i: u64, lim: u64) terminates? {
         transition i <= lim && i < 64 {
             true -> step_a(ap, i, lim),
@@ -1883,7 +1937,32 @@ public machine reset_access_policies(ap: @mutable AccessPolicyTable, prev_doms: 
         ap.obs_kind[i] = 0;
         ap.policy_start[i] = 0;
         ap.policy_len[i] = 0;
+        ap.policy_decl[i] = 0;
+        ap.field_first[i] = 0;
+        ap.field_count[i] = 0;
         transition { _ -> clear_ap(ap, i + 1, lim) }
+    }
+    machine clear_af(ap: @mutable AccessPolicyTable, i: u64, lim: u64) terminates? {
+        transition i <= lim && i < 256 {
+            true -> step_f(ap, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_f(ap: @mutable AccessPolicyTable, i: u64, lim: u64)
+    requires i < 256 terminates? {
+        ap.af_field_idx[i] = 0;
+        ap.af_kind[i] = 0;
+        ap.af_ext_read[i] = 0;
+        ap.af_perms[i] = 0;
+        ap.af_exposure[i] = 0;
+        ap.af_atomic_ops[i] = 0;
+        ap.af_reader_restricted[i] = 0;
+        ap.af_reader_first[i] = 0;
+        ap.af_reader_count[i] = 0;
+        ap.af_writer_restricted[i] = 0;
+        ap.af_writer_first[i] = 0;
+        ap.af_writer_count[i] = 0;
+        transition { _ -> clear_af(ap, i + 1, lim) }
     }
 }
 
@@ -1900,6 +1979,91 @@ public machine push_access_route(ap: @mutable AccessPolicyTable, did: u64) -> bo
         ap.route_decls[next] = did as u16;
         ap.route_count = next as u16;
         true
+    }
+}
+
+public machine push_access_field(
+    ap: @mutable AccessPolicyTable,
+    field_idx: u16,
+    kind: u8,
+    ext_read: u8,
+    perms: u8,
+    exposure: u8,
+    atomic_ops: u16,
+    r_rest: u8,
+    r_first: u16,
+    r_cnt: u8,
+    w_rest: u8,
+    w_first: u16,
+    w_cnt: u8
+) -> u16 terminates? {
+    let ac: u64 = ap.af_count as u64;
+    transition ac < 255 {
+        true -> write_af(ap, ac, field_idx, kind, ext_read, perms, exposure, atomic_ops, r_rest, r_first, r_cnt, w_rest, w_first, w_cnt),
+        _ -> 0
+    }
+    machine write_af(
+        ap: @mutable AccessPolicyTable,
+        ac: u64,
+        field_idx: u16,
+        kind: u8,
+        ext_read: u8,
+        perms: u8,
+        exposure: u8,
+        atomic_ops: u16,
+        r_rest: u8,
+        r_first: u16,
+        r_cnt: u8,
+        w_rest: u8,
+        w_first: u16,
+        w_cnt: u8
+    ) -> u16
+    requires ac < 255 terminates? {
+        let next: u64 = ac + 1;
+        ap.dirty = 1;
+        ap.af_field_idx[next] = field_idx;
+        ap.af_kind[next] = kind;
+        ap.af_ext_read[next] = ext_read;
+        ap.af_perms[next] = perms;
+        ap.af_exposure[next] = exposure;
+        ap.af_atomic_ops[next] = atomic_ops;
+        ap.af_reader_restricted[next] = r_rest;
+        ap.af_reader_first[next] = r_first;
+        ap.af_reader_count[next] = r_cnt;
+        ap.af_writer_restricted[next] = w_rest;
+        ap.af_writer_first[next] = w_first;
+        ap.af_writer_count[next] = w_cnt;
+        ap.af_count = next as u16;
+        next as u16
+    }
+}
+
+public machine find_access_field(ap: @AccessPolicyTable, dom_slot: u64, field_idx: u64) -> u64 terminates? {
+    transition dom_slot > 0 && dom_slot < 64 {
+        true -> check_dom(ap, dom_slot, field_idx),
+        _ -> 0
+    }
+    machine check_dom(ap: @AccessPolicyTable, dom_slot: u64, field_idx: u64) -> u64
+    requires dom_slot < 64 terminates? {
+        let first: u64 = ap.field_first[dom_slot] as u64;
+        let cnt: u64 = ap.field_count[dom_slot] as u64;
+        transition first > 0 && cnt > 0 && first < 256 && cnt < 256 {
+            true -> walk(ap, first, cnt, field_idx, 0),
+            _ -> 0
+        }
+    }
+    machine walk(ap: @AccessPolicyTable, first: u64, cnt: u64, fidx: u64, k: u64) -> u64 terminates? {
+        transition k < cnt && first < 256 && k < 256 && first + k < 256 {
+            true -> step(ap, first, cnt, fidx, k, first + k),
+            _ -> 0
+        }
+    }
+    machine step(ap: @AccessPolicyTable, first: u64, cnt: u64, fidx: u64, k: u64, slot: u64) -> u64
+    requires k < 256, slot < 256 terminates? {
+        transition (ap.af_field_idx[slot] as u64) == fidx {
+            true -> slot,
+            _ -> walk(ap, first, cnt, fidx, k + 1)
+        }
     }
 }
 
@@ -1975,6 +2139,9 @@ public machine reset_layout_plans(lp: @mutable LayoutPlanTable, prev_decls: u64,
     requires i < 64 terminates? {
         lp.plan_target_decl[i] = 0;
         lp.plan_policy_decl[i] = 0;
+        lp.plan_policy_arg_s[i] = 0;
+        lp.plan_policy_arg_l[i] = 0;
+        lp.plan_policy_hash[i] = 0;
         lp.plan_byte_order[i] = 0;
         lp.plan_flags[i] = 0;
         lp.plan_size_fixed[i] = 0;
@@ -2114,9 +2281,27 @@ public machine lookup_layout_plan(lp: @LayoutPlanTable, target_decl: u16, policy
     }
     machine step(lp: @LayoutPlanTable, td: u16, pd: u16, i: u64) -> u16
     requires i < 64 terminates? {
-        transition lp.plan_target_decl[i] == td && lp.plan_policy_decl[i] == pd {
+        transition lp.plan_target_decl[i] == td && lp.plan_policy_decl[i] == pd && lp.plan_policy_hash[i] == 0 {
             true -> (i as u16),
             _ -> walk(lp, td, pd, i + 1)
+        }
+    }
+}
+
+public machine lookup_layout_plan_hashed(lp: @LayoutPlanTable, target_decl: u16, policy_decl: u16, phash: u64) -> u16 terminates? {
+    walk(lp, target_decl, policy_decl, phash, 1)
+    machine walk(lp: @LayoutPlanTable, td: u16, pd: u16, ph: u64, i: u64) -> u16 terminates? {
+        let cnt: u64 = lp.plan_count as u64;
+        transition i <= cnt && i < 64 {
+            true -> step(lp, td, pd, ph, i),
+            _ -> 0
+        }
+    }
+    machine step(lp: @LayoutPlanTable, td: u16, pd: u16, ph: u64, i: u64) -> u16
+    requires i < 64 terminates? {
+        transition lp.plan_target_decl[i] == td && lp.plan_policy_decl[i] == pd && lp.plan_policy_hash[i] == ph {
+            true -> (i as u16),
+            _ -> walk(lp, td, pd, ph, i + 1)
         }
     }
 }
@@ -3242,7 +3427,20 @@ machine reset_program_ex(prog: @mutable ProgramArena, keep_deps: bool) terminate
     reset_struct_preds(@mutable prog.struct_preds);
     reset_modules(@mutable prog.mods, prev_files, prev_imps, keep_deps);
     reset_deadlock_graph(@mutable prog.deadlock);
+    clear_ret_lt_masks(prog, 1, prev_decls);
     clear_dirty(prog, 0, dbc);
+
+    machine clear_ret_lt_masks(prog: @mutable ProgramArena, i: u64, lim: u64) terminates? {
+        transition i <= lim && i < 512 {
+            true -> step_rlm(prog, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_rlm(prog: @mutable ProgramArena, i: u64, lim: u64)
+    requires i < 512 terminates? {
+        prog.ret_lifetime_mask[i] = 0;
+        transition { _ -> clear_ret_lt_masks(prog, i + 1, lim) }
+    }
 
     machine clear_dirty(prog: @mutable ProgramArena, i: u64, lim: u64) terminates? {
         transition i < lim && i < 512 {
@@ -3487,12 +3685,12 @@ public machine push_trait_parent(prog: @mutable ProgramArena, tp: TraitParent, e
 }
 
 public machine push_sat_row(prog: @mutable ProgramArena, row: SatisfiesRow, err_pos: u64) -> bool terminates? {
-    transition prog.sat_row_count < 255 {
+    transition prog.sat_row_count < 511 {
         true -> write_sr(prog, row),
         _ -> fail_program(prog, err_pos)
     }
     machine write_sr(prog: @mutable ProgramArena, row: SatisfiesRow) -> bool
-    requires prog.sat_row_count < 255 terminates? {
+    requires prog.sat_row_count < 511 terminates? {
         let next: u64 = prog.sat_row_count + 1;
         prog.sat_rows[next] = row;
         prog.sat_row_count = next;
@@ -3720,11 +3918,12 @@ machine append_direct_parents(prog: @ProgramArena, tdid: u64, tas: u64, tal: u64
 public const MAX_STREAM_DECLS: u64 = 8192;
 public const STREAM_DECL_BUCKETS: u64 = 8192;
 public const MAX_STREAM_FIELDS: u64 = 16384;
-public const MAX_STREAM_PARAMS: u64 = 16384;
+public const MAX_STREAM_PARAMS: u64 = 32768;
 
 public data StreamDeclSummary [copy] {
     name_hash: u64;       // 64-bit FNV-1a of declaration name.
-    const_val: u64;       // Full 64-bit const_val (DECL_CONST) or byte_size (DECL_DATA).
+    const_val: u64;       // Full 64-bit const_val (DECL_CONST), byte_size (DECL_DATA), or ret_sum_hi (DECL_MACHINE).
+    ret_lo: u64;          // Cross-batch return summary lower bound magnitude (when ret_valid != 0).
     file_path_hash: u32;  // Low 32 bits of FNV-1a of canonical relative file path.
     first_sub: u16;       // 0-based start in fields[] (DECL_DATA) or param_tys[] (DECL_MACHINE).
     sub_count: u16;       // Recorded field count (DECL_DATA) or param count (DECL_MACHINE).
@@ -3732,8 +3931,10 @@ public data StreamDeclSummary [copy] {
     ret_ty: u16;          // Resolved scalar ret_ty (DECL_MACHINE) or align (DECL_DATA).
     kind: u8;             // DECL_* kind.
     flags: u8;            // FLAG_* bitmask.
-    copy_kind: u8;        // COPY_* multiplicity.
+    copy_kind: u8;        // COPY_* multiplicity (or cross-batch ret summary flags/ge_mask for DECL_MACHINE).
     param_count: u8;      // Param count (DECL_MACHINE) or field count (DECL_DATA), capped at 255.
+    ret_valid: u8;        // Cross-batch return summary valid/sign flags (1 | (lo_neg << 1) | (hi_neg << 2)).
+    ret_le_mask: u8;      // Bitmask of params where result <= param_k.
 }
 
 public data StreamFieldSummary [copy] {
@@ -3751,10 +3952,10 @@ public data StreamDeclIndex {
     buckets: [u16; 8192];               // Hash head indexed by (name_hash & 8191); 0 = empty.
     next_chain: [u16; 8192];            // Chained next 1-based entry index; 0 = end.
     fields: [StreamFieldSummary; 16384]; // Flattened DECL_DATA field summaries.
-    param_tys: [u16; 16384];            // Flattened DECL_MACHINE parameter scalar/borrow types.
+    param_tys: [u16; 32768];            // Flattened DECL_MACHINE parameter scalar/borrow types.
     count: u64;                         // Always <= 8191.
     field_count: u64;                   // Always <= 16384.
-    param_ty_count: u64;                // Always <= 16384.
+    param_ty_count: u64;                // Always <= 32768.
     overflow_count: u64;                // Declarations skipped after hitting 8191.
     cur_file_hash: u32;                 // Active file path hash during streaming.
     cur_pkg_id: u16;                    // Active package ID during streaming.
@@ -4125,7 +4326,7 @@ public machine stream_decl_record_batch(
     }
     machine record_mach_params(src: @[u8], prog: @ProgramArena, fp: u64, pc: u64, sidx: @mutable StreamDeclIndex, k: u64, acc: u16) -> u16 terminates? {
         transition {
-            k < pc && k < 64 && fp < 1024 && fp + k < 1024 && sidx.param_ty_count < 16384 -> step_p(src, prog, fp, pc, sidx, k, fp + k, acc),
+            k < pc && k < 64 && fp < 1024 && fp + k < 1024 && sidx.param_ty_count < 32768 -> step_p(src, prog, fp, pc, sidx, k, fp + k, acc),
             k < pc && k < 64 && fp < 1024 && fp + k < 1024 -> {
                 match sidx.overflow_count < 1000000000 {
                     true -> { sidx.overflow_count = sidx.overflow_count + 1; },
@@ -4136,7 +4337,7 @@ public machine stream_decl_record_batch(
             _ -> acc
         }
         machine step_p(src: @[u8], prog: @ProgramArena, fp: u64, pc: u64, sidx: @mutable StreamDeclIndex, k: u64, pslot: u64, acc: u16) -> u16
-        requires k < 64, pslot < 1024, sidx.param_ty_count < 16384 terminates? {
+        requires k < 64, pslot < 1024, sidx.param_ty_count < 32768 terminates? {
             let p: Param = prog.params[pslot];
             let pty_raw: u16 = match p.type_id > 0 && p.type_id < 100 {
                 true -> p.type_id,
@@ -4200,6 +4401,33 @@ public machine stream_decl_record_batch(
             && src[rs] == 80 && src[rs + 1] == 114 && src[rs + 2] == 111 && src[rs + 3] == 112;
         is_st || is_pr
     }
+    machine extract_stream_ret_target(src: @[u8], prog: @ProgramArena, fid: u64, pkg_id: u16, s: u64, l: u64) -> u64 terminates? {
+        let qn: QualNameSpan = split_file_qual_span(src, s, l);
+        let imp: u64 = match qn.is_qual && fid > 0 && fid < 64 {
+            true -> find_file_import(src, prog, fid, qn.alias_s, qn.alias_l),
+            _ -> 0
+        };
+        transition imp > 0 && imp < 128 && fid > 0 && fid < 64 {
+            true -> pack_imp(src, prog, pkg_id, imp),
+            _ -> 0
+        }
+        machine pack_imp(src: @[u8], prog: @ProgramArena, cur_pkg: u16, i: u64) -> u64
+        requires i < 128 terminates? {
+            let rs: u64 = prog.mods.imp_root_start[i];
+            let rl: u64 = prog.mods.imp_root_len[i];
+            let rel_s: u64 = match prog.mods.imp_rel_len[i] > 0 { true -> prog.mods.imp_rel_start[i], _ -> prog.imports[i].path_start };
+            let rel_l: u64 = match prog.mods.imp_rel_len[i] > 0 { true -> prog.mods.imp_rel_len[i], _ -> prog.imports[i].path_len };
+            let tgt_pkg: u16 = match rl > 0 { true -> resolve_pkg_dep(src, prog, cur_pkg, rs, rl), _ -> cur_pkg };
+            let fhash: u32 = match rel_l > 0 && rel_s <= src.length && rel_l <= src.length - rel_s {
+                true -> fnv1a_span32(src, rel_s, rel_l),
+                _ -> 0
+            };
+            match tgt_pkg != PKG_INVALID && fhash != 0 {
+                true -> (((tgt_pkg as u64) << 32) | (fhash as u64)),
+                _ -> 0
+            }
+        }
+    }
     machine insert_one(src: @[u8], prog: @ProgramArena, d: Decl, nh: u64, pkg_id: u16, fhash: u32, sidx: @mutable StreamDeclIndex)
     requires sidx.count < 8191 terminates? {
         let slot: u64 = sidx.count + 1;
@@ -4221,6 +4449,10 @@ public machine stream_decl_record_batch(
         };
         let is_data_ret: bool = d.kind == DECL_MACHINE && raw_rty == 0 && d.ret_type_len > 0;
         let rty: u16 = match is_data_ret { true -> 100, _ -> raw_rty };
+        let ret_tgt: u64 = match is_data_ret {
+            true -> extract_stream_ret_target(src, prog, d.file_id, pkg_id, d.ret_type_start, d.ret_type_len),
+            _ -> 0
+        };
         let cval: u64 = match is_arr_const {
             true -> ((d.alias_type_start & 1099511627775) << 24) | (d.alias_type_len & 16777215),
             _ -> match d.kind == DECL_CONST {
@@ -4259,6 +4491,7 @@ public machine stream_decl_record_batch(
         sidx.entries[slot] = StreamDeclSummary {
             name_hash: nh,
             const_val: cval,
+            ret_lo: ret_tgt,
             file_path_hash: fhash,
             first_sub: fsub,
             sub_count: scnt,
@@ -4267,7 +4500,9 @@ public machine stream_decl_record_batch(
             kind: d.kind,
             flags: d.flags,
             copy_kind: d.copy_kind,
-            param_count: ar
+            param_count: ar,
+            ret_valid: 0,
+            ret_le_mask: 0
         };
         sidx.next_chain[slot] = sidx.buckets[b];
         sidx.buckets[b] = slot as u16;

@@ -3010,7 +3010,7 @@ reaches |fsauth|::FilesystemContentRead
                 let fhash: u32 = |arena|::fnv1a_span32(@pool.buf[0..META_CAP], scan.path_start, scan.path_len);
                 let inc_priv: bool = true;
                 let orig_decls: u64 = prog.decl_count;
-                materialize_stream_stubs_for_file_ex(@pool.buf[0 .. META_CAP + win_len], prog, sidx, ts, pkg_id, fhash, false);
+                materialize_stream_stubs_for_file_ex(pool, @pool.buf[0 .. META_CAP + win_len], prog, sidx, ts, pkg_id, fhash, false);
                 let _lay_ok: bool = |index|::resolve_batch_layouts(@pool.buf[0 .. META_CAP + win_len], prog);
                 prog.ok = true;
                 prog.err_kind = 0;
@@ -4811,40 +4811,62 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let def_rel: [u8; 8] = "main.omg";
         let fidx1: u64 = enqueue_file_slice(pool, |arena|::PKG_ROOT, @def_rel[..]);
+        let cpy_s: u64 = match fn_l > 0 && fn_s <= POOL_CAP && fn_l <= POOL_CAP - fn_s {
+            true -> pool_copy_span_to_meta(pool, fn_s, fn_l),
+            _ -> 0
+        };
+        pre_copy_bare_tgts(info, pool, 1);
         let load_ok: bool = fidx1 > 0 && fidx1 <= MAX_LOADED_FILES && blocks? load_and_index_queued_files(pool, ts, prog, sidx);
         transition load_ok && fidx1 > 0 && fidx1 <= MAX_LOADED_FILES {
             true -> {
                 pool.entry_fid = pool.file_prog_fid[fidx1 - 1];
                 pool.entry_pool_fidx = fidx1 - 1;
-                match fn_l > 0 && fn_s <= POOL_CAP && fn_l <= POOL_CAP - fn_s {
+                match fn_l > 0 && cpy_s < META_CAP {
                     true -> {
-                        let cpy_s: u64 = pool_copy_span_to_meta(pool, fn_s, fn_l);
                         pool.entry_name_start = cpy_s;
                         pool.entry_name_len = fn_l;
                     },
                     _ -> {}
                 };
-                pop_bare_tgts(info, pool, fidx1 - 1, 1);
+                pop_bare_tgts(pool, fidx1 - 1, 1);
                 pool.ok = true;
                 true
             },
             _ -> false
         }
-        machine pop_bare_tgts(info: @BuildParseInfo, pool: @mutable ProjectPool, pfidx: u64, t: u64)
-        requires pfidx < MAX_LOADED_FILES terminates? {
+        machine pre_copy_bare_tgts(info: @BuildParseInfo, pool: @mutable ProjectPool, t: u64) terminates? {
             transition t <= 6 {
                 true -> {
                     match info.tgt_bound[t] && info.tgt_alias_l[t] == 0 && info.tgt_fn_l[t] > 0 && info.tgt_fn_s[t] <= POOL_CAP && info.tgt_fn_l[t] <= POOL_CAP - info.tgt_fn_s[t] {
                         true -> {
                             let ts_copy: u64 = pool_copy_span_to_meta(pool, info.tgt_fn_s[t], info.tgt_fn_l[t]);
-                            pool.target_entry_fid[t] = pool.file_prog_fid[pfidx];
-                            pool.target_entry_pool_fidx[t] = pfidx;
-                            pool.target_entry_name_start[t] = ts_copy;
-                            pool.target_entry_name_len[t] = info.tgt_fn_l[t];
+                            match ts_copy < META_CAP {
+                                true -> {
+                                    pool.target_entry_name_start[t] = ts_copy;
+                                    pool.target_entry_name_len[t] = info.tgt_fn_l[t];
+                                },
+                                _ -> {}
+                            };
                         },
                         _ -> {}
                     };
-                    pop_bare_tgts(info, pool, pfidx, t + 1)
+                    pre_copy_bare_tgts(info, pool, t + 1)
+                },
+                _ -> {}
+            }
+        }
+        machine pop_bare_tgts(pool: @mutable ProjectPool, pfidx: u64, t: u64)
+        requires pfidx < MAX_LOADED_FILES terminates? {
+            transition t <= 6 {
+                true -> {
+                    match pool.target_entry_name_len[t] > 0 {
+                        true -> {
+                            pool.target_entry_fid[t] = pool.file_prog_fid[pfidx];
+                            pool.target_entry_pool_fidx[t] = pfidx;
+                        },
+                        _ -> {}
+                    };
+                    pop_bare_tgts(pool, pfidx, t + 1)
                 },
                 _ -> {}
             }
@@ -4951,6 +4973,7 @@ reaches |fsauth|::FilesystemContentRead
             _ -> { _ = pool_fail(pool, LOAD_ERR_MISSING_DEP); 0 }
         };
         let dep_uses_enq: bool = fidx1 > 0 && enqueue_dep_buse(uses, uidx, 0, pool, prog);
+        pre_populate_tgt_entries(uses, info, pool, prog, 1);
         let load_ok: bool = dep_uses_enq && fidx1 <= MAX_LOADED_FILES && blocks? load_and_index_queued_files(pool, ts, prog, sidx);
         transition load_ok && fidx1 > 0 && fidx1 <= MAX_LOADED_FILES {
             true -> {
@@ -4958,69 +4981,72 @@ reaches |fsauth|::FilesystemContentRead
                 pool.entry_pool_fidx = fidx1 - 1;
                 pool.entry_name_start = entry_fn_s;
                 pool.entry_name_len = sel_fn_l;
-                populate_tgt_entries(uses, info, pool, prog, 1);
+                finalize_tgt_entries(pool, 1);
                 pool.ok = true;
                 true
             },
             _ -> false
         }
 
-        machine populate_tgt_entries(uses: @BuildUseMap, info: @BuildParseInfo, pool: @mutable ProjectPool, prog: @|arena|::ProgramArena, t: u64) terminates? {
+        machine pre_populate_tgt_entries(uses: @BuildUseMap, info: @BuildParseInfo, pool: @mutable ProjectPool, prog: @|arena|::ProgramArena, t: u64) terminates? {
             transition t <= 6 {
                 true -> {
-                    populate_one(uses, info, pool, prog, t);
-                    populate_tgt_entries(uses, info, pool, prog, t + 1)
+                    pre_one(uses, info, pool, prog, t);
+                    pre_populate_tgt_entries(uses, info, pool, prog, t + 1)
                 },
                 _ -> {}
             }
-            machine populate_one(uses: @BuildUseMap, info: @BuildParseInfo, pool: @mutable ProjectPool, prog: @|arena|::ProgramArena, t: u64)
+            machine pre_one(uses: @BuildUseMap, info: @BuildParseInfo, pool: @mutable ProjectPool, prog: @|arena|::ProgramArena, t: u64)
             requires t <= 6 terminates? {
                 transition info.tgt_bound[t] && info.tgt_alias_l[t] > 0 && info.tgt_fn_l[t] > 0 {
-                    true -> pop_use(uses, info, pool, prog, t),
+                    true -> pre_use(uses, info, pool, prog, t),
                     _ -> {}
                 }
             }
-            machine pop_use(uses: @BuildUseMap, info: @BuildParseInfo, pool: @mutable ProjectPool, prog: @|arena|::ProgramArena, t: u64)
+            machine pre_use(uses: @BuildUseMap, info: @BuildParseInfo, pool: @mutable ProjectPool, prog: @|arena|::ProgramArena, t: u64)
             requires t <= 6 terminates? {
                 let tu: u64 = lookup_build_use(@pool.buf, uses, info.tgt_alias_s[t], info.tgt_alias_l[t]);
                 transition tu < uses.count && tu < 16 {
-                    true -> pop_file(uses, info, pool, prog, t, tu),
+                    true -> pre_file(uses, info, pool, prog, t, tu),
                     _ -> {}
                 }
             }
-            machine pop_file(uses: @BuildUseMap, info: @BuildParseInfo, pool: @mutable ProjectPool, prog: @|arena|::ProgramArena, t: u64, tu: u64)
+            machine pre_file(uses: @BuildUseMap, info: @BuildParseInfo, pool: @mutable ProjectPool, prog: @|arena|::ProgramArena, t: u64, tu: u64)
             requires t <= 6, tu < 16 terminates? {
                 let tpkg: u16 = resolve_build_use_pkg(pool, uses, tu, prog);
-                let tfi: u64 = find_enqueued_file(pool, tpkg, uses.rel_s[tu], uses.rel_l[tu], 0);
-                transition tfi < pool.file_count && tfi < MAX_LOADED_FILES {
+                let tf_slot: u64 = match tpkg != |arena|::PKG_INVALID {
+                    true -> enqueue_file(pool, tpkg, uses.rel_s[tu], uses.rel_l[tu]),
+                    _ -> 0
+                };
+                transition tf_slot > 0 && tf_slot <= MAX_LOADED_FILES {
                     true -> {
                         let tfn_s: u64 = pool_copy_span_to_meta(pool, info.tgt_fn_s[t], info.tgt_fn_l[t]);
-                        pool.target_entry_fid[t] = pool.file_prog_fid[tfi];
-                        pool.target_entry_pool_fidx[t] = tfi;
-                        pool.target_entry_name_start[t] = tfn_s;
-                        pool.target_entry_name_len[t] = info.tgt_fn_l[t];
+                        match tfn_s < META_CAP {
+                            true -> {
+                                pool.target_entry_pool_fidx[t] = tf_slot - 1;
+                                pool.target_entry_name_start[t] = tfn_s;
+                                pool.target_entry_name_len[t] = info.tgt_fn_l[t];
+                            },
+                            _ -> {}
+                        };
                     },
                     _ -> {}
                 }
             }
         }
-        machine find_enqueued_file(pool: @ProjectPool, pkg: u16, rel_s: u64, rel_l: u64, i: u64) -> u64 terminates? {
-            transition i < pool.file_count && i < MAX_LOADED_FILES {
-                true -> step_fef(pool, pkg, rel_s, rel_l, i),
-                _ -> MAX_LOADED_FILES
-            }
-        }
-        machine step_fef(pool: @ProjectPool, pkg: u16, rel_s: u64, rel_l: u64, i: u64) -> u64
-        requires i < MAX_LOADED_FILES terminates? {
-            let fps: u64 = pool.file_path_start[i];
-            let match_f: bool = pool.file_pkg[i] == pkg
-                && pool.file_path_len[i] == rel_l
-                && fps <= POOL_CAP && rel_l <= POOL_CAP - fps
-                && rel_s <= POOL_CAP && rel_l <= POOL_CAP - rel_s
-                && slice_eq_lit(@pool.buf[fps .. fps + rel_l], @pool.buf[rel_s .. rel_s + rel_l]);
-            transition match_f {
-                true -> i,
-                _ -> find_enqueued_file(pool, pkg, rel_s, rel_l, i + 1)
+        machine finalize_tgt_entries(pool: @mutable ProjectPool, t: u64) terminates? {
+            transition t <= 6 {
+                true -> {
+                    let tfi: u64 = pool.target_entry_pool_fidx[t];
+                    match pool.target_entry_name_len[t] > 0 && tfi < pool.file_count && tfi < MAX_LOADED_FILES {
+                        true -> {
+                            pool.target_entry_fid[t] = pool.file_prog_fid[tfi];
+                        },
+                        _ -> {}
+                    };
+                    finalize_tgt_entries(pool, t + 1)
+                },
+                _ -> {}
             }
         }
 
@@ -5107,6 +5133,7 @@ reaches |fsauth|::FilesystemContentRead
 // changes to normal non-streaming compilation.
 
 public machine materialize_stream_stubs(
+    pool: @ProjectPool,
     src: @[u8],
     prog: @mutable |arena|::ProgramArena,
     sidx: @|arena|::StreamDeclIndex,
@@ -5117,7 +5144,7 @@ public machine materialize_stream_stubs(
         true -> {
             let pkg_id: u16 = prog.mods.file_pkg_id[cur_fid];
             let fhash: u32 = sidx.cur_file_hash;
-            materialize_stream_stubs_for_file(src, prog, sidx, ts, pkg_id, fhash);
+            materialize_stream_stubs_for_file(pool, src, prog, sidx, ts, pkg_id, fhash);
         },
         _ -> {}
     }
@@ -5389,6 +5416,7 @@ public machine materialize_stream_boundaries(
 }
 
 public machine materialize_stream_stubs_for_file(
+    pool: @ProjectPool,
     src: @[u8],
     prog: @mutable |arena|::ProgramArena,
     sidx: @|arena|::StreamDeclIndex,
@@ -5396,10 +5424,11 @@ public machine materialize_stream_stubs_for_file(
     cur_pkg: u16,
     cur_fhash: u32
 ) terminates? {
-    materialize_stream_stubs_for_file_ex(src, prog, sidx, ts, cur_pkg, cur_fhash, true);
+    materialize_stream_stubs_for_file_ex(pool, src, prog, sidx, ts, cur_pkg, cur_fhash, true);
 }
 
 public machine materialize_stream_stubs_for_file_ex(
+    pool: @ProjectPool,
     src: @[u8],
     prog: @mutable |arena|::ProgramArena,
     sidx: @|arena|::StreamDeclIndex,
@@ -5414,11 +5443,12 @@ public machine materialize_stream_stubs_for_file_ex(
         _ -> prog.file_count
     };
     transition sidx.active != 0 && sidx.count > 0 && cur_fid > 0 && cur_fid < 64 {
-        true -> run_mat(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, orig_decls, scan_bodies),
+        true -> run_mat(pool, src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, orig_decls, scan_bodies),
         _ -> {}
     }
 
     machine run_mat(
+        pool: @ProjectPool,
         src: @[u8],
         prog: @mutable |arena|::ProgramArena,
         sidx: @|arena|::StreamDeclIndex,
@@ -5452,7 +5482,7 @@ public machine materialize_stream_stubs_for_file_ex(
             _ -> {}
         };
         match orig_decls < 512 {
-            true -> finalize_stub_mach_rets(src, prog, sidx, cur_fid, orig_decls + 1),
+            true -> finalize_stub_mach_rets(pool, src, prog, sidx, cur_fid, orig_decls + 1),
             _ -> {}
         };
         match orig_members < 512 {
@@ -5521,24 +5551,106 @@ public machine materialize_stream_stubs_for_file_ex(
         }
     }
 
-    machine finalize_stub_mach_rets(src: @[u8], prog: @mutable |arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, cur_fid: u64, did: u64) terminates? {
+    machine finalize_stub_mach_rets(pool: @ProjectPool, src: @[u8], prog: @mutable |arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, cur_fid: u64, did: u64) terminates? {
         transition did <= prog.decl_count && did < 512 {
-            true -> step_mr(src, prog, sidx, cur_fid, did),
+            true -> step_mr(pool, src, prog, sidx, cur_fid, did),
             _ -> {}
         }
-        machine step_mr(src: @[u8], prog: @mutable |arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, cur_fid: u64, did: u64)
+        machine step_mr(pool: @ProjectPool, src: @[u8], prog: @mutable |arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, cur_fid: u64, did: u64)
         requires did < 512 terminates? {
             let d: |arena|::Decl = prog.decls[did];
             match d.kind == |arena|::DECL_MACHINE && d.body_len == 0 && d.ret_type_len == 0 && d.byte_size == 100 && d.const_val != 0 {
                 true -> {
                     let rhash: u64 = d.const_val;
+                    let rtgt: u64 = d.alias_type_start;
                     prog.decls[did].const_val = 0;
-                    let rdid: u64 = find_or_mat_data_by_hash(src, prog, sidx, cur_fid, rhash);
+                    prog.decls[did].alias_type_start = 0;
+                    let tfid: u64 = match rtgt != 0 {
+                        true -> resolve_stub_ret_target_fid(pool, src, prog, cur_fid, rtgt),
+                        _ -> match d.file_id > 0 && d.file_id < 64 { true -> d.file_id, _ -> cur_fid }
+                    };
+                    let rdid: u64 = find_or_mat_data_by_hash_for_file(src, prog, sidx, cur_fid, tfid, rhash, rtgt != 0);
                     prog.decls[did].byte_size = match rdid > 0 && rdid < 512 { true -> (100 + rdid), _ -> 0 };
                 },
                 _ -> {}
             };
-            transition { _ -> finalize_stub_mach_rets(src, prog, sidx, cur_fid, did + 1) }
+            transition { _ -> finalize_stub_mach_rets(pool, src, prog, sidx, cur_fid, did + 1) }
+        }
+    }
+
+    machine resolve_stub_ret_target_fid(pool: @ProjectPool, src: @[u8], prog: @mutable |arena|::ProgramArena, cur_fid: u64, rtgt: u64) -> u64 terminates? {
+        let tgt_pkg: u16 = ((rtgt >> 32) & 65535) as u16;
+        let tgt_fhash: u32 = (rtgt & 4294967295) as u32;
+        let cur_pkg: u16 = match cur_fid > 0 && cur_fid < 64 { true -> prog.mods.file_pkg_id[cur_fid], _ -> 0 };
+        let existing: u64 = find_fid_by_pkg_hash(src, prog, tgt_pkg, tgt_fhash, 1);
+        let from_imp: u64 = match existing == 0 && cur_fid > 0 && cur_fid < 64 {
+            true -> ensure_from_imp(src, prog, cur_pkg, tgt_pkg, tgt_fhash, 1),
+            _ -> 0
+        };
+        transition {
+            existing > 0 -> existing,
+            from_imp > 0 -> from_imp,
+            _ -> ensure_from_pool(pool, src, prog, tgt_pkg, tgt_fhash, 0)
+        }
+        machine find_fid_by_pkg_hash(src: @[u8], prog: @|arena|::ProgramArena, tgt_pkg: u16, tgt_fhash: u32, i: u64) -> u64 terminates? {
+            transition i <= prog.file_count && i < 64 {
+                true -> step_fid(src, prog, tgt_pkg, tgt_fhash, i),
+                _ -> 0
+            }
+        }
+        machine step_fid(src: @[u8], prog: @|arena|::ProgramArena, tgt_pkg: u16, tgt_fhash: u32, i: u64) -> u64
+        requires i < 64 terminates? {
+            let sf: |arena|::SourceFile = prog.files[i];
+            let fh: u32 = match sf.path_len > 0 && sf.path_start <= src.length && sf.path_len <= src.length - sf.path_start {
+                true -> |arena|::fnv1a_span32(src, sf.path_start, sf.path_len),
+                _ -> 0
+            };
+            transition prog.mods.file_pkg_id[i] == tgt_pkg && fh == tgt_fhash {
+                true -> i,
+                _ -> find_fid_by_pkg_hash(src, prog, tgt_pkg, tgt_fhash, i + 1)
+            }
+        }
+        machine ensure_from_imp(src: @[u8], prog: @mutable |arena|::ProgramArena, cur_pkg: u16, tgt_pkg: u16, tgt_fhash: u32, i: u64) -> u64 terminates? {
+            transition i <= prog.import_count && i < 128 {
+                true -> step_imp(src, prog, cur_pkg, tgt_pkg, tgt_fhash, i),
+                _ -> 0
+            }
+        }
+        machine step_imp(src: @[u8], prog: @mutable |arena|::ProgramArena, cur_pkg: u16, tgt_pkg: u16, tgt_fhash: u32, i: u64) -> u64
+        requires i < 128 terminates? {
+            let rs: u64 = prog.mods.imp_root_start[i];
+            let rl: u64 = prog.mods.imp_root_len[i];
+            let rel_s: u64 = match prog.mods.imp_rel_len[i] > 0 { true -> prog.mods.imp_rel_start[i], _ -> prog.imports[i].path_start };
+            let rel_l: u64 = match prog.mods.imp_rel_len[i] > 0 { true -> prog.mods.imp_rel_len[i], _ -> prog.imports[i].path_len };
+            let imp_pkg: u16 = match rl > 0 { true -> |arena|::resolve_pkg_dep(src, prog, cur_pkg, rs, rl), _ -> cur_pkg };
+            let imp_fh: u32 = match rel_l > 0 && rel_s <= src.length && rel_l <= src.length - rel_s {
+                true -> |arena|::fnv1a_span32(src, rel_s, rel_l),
+                _ -> 0
+            };
+            transition imp_pkg == tgt_pkg && imp_fh == tgt_fhash {
+                true -> ensure_stub_file(src, prog, tgt_pkg, rel_s, rel_l),
+                _ -> ensure_from_imp(src, prog, cur_pkg, tgt_pkg, tgt_fhash, i + 1)
+            }
+        }
+        machine ensure_from_pool(pool: @ProjectPool, src: @[u8], prog: @mutable |arena|::ProgramArena, tgt_pkg: u16, tgt_fhash: u32, i: u64) -> u64 terminates? {
+            transition i < pool.file_count && i < MAX_LOADED_FILES {
+                true -> step_pool(pool, src, prog, tgt_pkg, tgt_fhash, i),
+                _ -> 0
+            }
+        }
+        machine step_pool(pool: @ProjectPool, src: @[u8], prog: @mutable |arena|::ProgramArena, tgt_pkg: u16, tgt_fhash: u32, i: u64) -> u64
+        requires i < MAX_LOADED_FILES terminates? {
+            let pkg_i: u16 = pool.file_pkg[i];
+            let ps: u64 = pool.file_path_start[i];
+            let pl: u64 = pool.file_path_len[i];
+            let pfh: u32 = match pkg_i == tgt_pkg && pl > 0 && ps <= src.length && pl <= src.length - ps {
+                true -> |arena|::fnv1a_span32(src, ps, pl),
+                _ -> 0
+            };
+            transition pkg_i == tgt_pkg && pfh != 0 && pfh == tgt_fhash {
+                true -> ensure_stub_file(src, prog, tgt_pkg, ps, pl),
+                _ -> ensure_from_pool(pool, src, prog, tgt_pkg, tgt_fhash, i + 1)
+            }
         }
     }
 
@@ -5554,6 +5666,22 @@ public machine materialize_stream_stubs_for_file_ex(
             transition d.kind == |arena|::DECL_DATA && nh == want_hash {
                 true -> k,
                 _ -> find_decl_by_hash(src, prog, want_hash, k + 1)
+            }
+        }
+    }
+
+    machine find_decl_by_hash_in_file(src: @[u8], prog: @|arena|::ProgramArena, want_fid: u64, want_hash: u64, k: u64) -> u64 terminates? {
+        transition k <= prog.decl_count && k < 512 {
+            true -> step_dhf(src, prog, want_fid, want_hash, k),
+            _ -> 0
+        }
+        machine step_dhf(src: @[u8], prog: @|arena|::ProgramArena, want_fid: u64, want_hash: u64, k: u64) -> u64
+        requires k < 512 terminates? {
+            let d: |arena|::Decl = prog.decls[k];
+            let nh: u64 = match d.name_len > 0 { true -> |arena|::fnv1a_span(src, d.name_start, d.name_len), _ -> d.name_start };
+            transition d.kind == |arena|::DECL_DATA && (want_fid == 0 || d.file_id == want_fid) && nh == want_hash {
+                true -> k,
+                _ -> find_decl_by_hash_in_file(src, prog, want_fid, want_hash, k + 1)
             }
         }
     }
@@ -5613,6 +5741,71 @@ public machine materialize_stream_stubs_for_file_ex(
         requires slot < 8192, prog.decl_count < 511 terminates? {
             let before: u64 = prog.decl_count;
             push_stub_decl(src, prog, sidx, cur_fid, want_hash, 0, sidx.entries[slot], true);
+            match prog.decl_count > before { true -> prog.decl_count, _ -> 0 }
+        }
+    }
+
+    machine find_or_mat_data_by_hash_for_file(
+        src: @[u8],
+        prog: @mutable |arena|::ProgramArena,
+        sidx: @|arena|::StreamDeclIndex,
+        cur_fid: u64,
+        target_fid: u64,
+        want_hash: u64,
+        require_target: bool
+    ) -> u64 terminates? {
+        let in_file: u64 = match target_fid > 0 && target_fid <= prog.file_count && target_fid < 64 {
+            true -> find_decl_by_hash_in_file(src, prog, target_fid, want_hash, 1),
+            _ -> 0
+        };
+        transition in_file > 0 {
+            true -> in_file,
+            _ -> try_mat_in_file(src, prog, sidx, cur_fid, target_fid, want_hash, require_target)
+        }
+        machine try_mat_in_file(
+            src: @[u8],
+            prog: @mutable |arena|::ProgramArena,
+            sidx: @|arena|::StreamDeclIndex,
+            cur_fid: u64,
+            target_fid: u64,
+            want_hash: u64,
+            require_target: bool
+        ) -> u64 terminates? {
+            let slot: u64 = match target_fid > 0 && target_fid <= prog.file_count && target_fid < 64 {
+                true -> lookup_in_file(src, prog, sidx, target_fid, want_hash),
+                _ -> 0
+            };
+            transition {
+                slot > 0 && slot < 8192 && target_fid > 0 && target_fid < 64 && prog.decl_count < 511
+                    -> mat_into(src, prog, sidx, target_fid, want_hash, slot),
+                !require_target -> find_or_mat_data_by_hash(src, prog, sidx, cur_fid, want_hash),
+                _ -> 0
+            }
+        }
+        machine lookup_in_file(src: @[u8], prog: @|arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, target_fid: u64, want_hash: u64) -> u64
+        requires target_fid < 64 terminates? {
+            let pkg_id: u16 = prog.mods.file_pkg_id[target_fid];
+            let sf: |arena|::SourceFile = prog.files[target_fid];
+            let fhash: u32 = match sf.path_len > 0 && sf.path_start <= src.length && sf.path_len <= src.length - sf.path_start {
+                true -> |arena|::fnv1a_span32(src, sf.path_start, sf.path_len),
+                _ -> 0
+            };
+            match fhash != 0 {
+                true -> |arena|::stream_decl_lookup(sidx, pkg_id, fhash, want_hash, |arena|::DECL_DATA, false),
+                _ -> 0
+            }
+        }
+        machine mat_into(
+            src: @[u8],
+            prog: @mutable |arena|::ProgramArena,
+            sidx: @|arena|::StreamDeclIndex,
+            target_fid: u64,
+            want_hash: u64,
+            slot: u64
+        ) -> u64
+        requires slot < 8192, target_fid > 0, target_fid < 64, prog.decl_count < 511 terminates? {
+            let before: u64 = prog.decl_count;
+            push_stub_decl(src, prog, sidx, target_fid, want_hash, 0, sidx.entries[slot], true);
             match prog.decl_count > before { true -> prog.decl_count, _ -> 0 }
         }
     }
@@ -5875,7 +6068,7 @@ public machine materialize_stream_stubs_for_file_ex(
         k: u64,
         acc: u64
     ) -> u64 terminates? {
-        transition k < pcnt && k < 64 && pstart < 16384 && pstart + k < 16384 && prog.param_count < 1023 {
+        transition k < pcnt && k < 64 && pstart < 32768 && pstart + k < 32768 && prog.param_count < 1023 {
             true -> step_sp(prog, sidx, pstart, pcnt, k, pstart + k, acc),
             _ -> acc
         }
@@ -5888,7 +6081,7 @@ public machine materialize_stream_stubs_for_file_ex(
             pslot: u64,
             acc: u64
         ) -> u64
-        requires k < 64, pslot < 16384, prog.param_count < 1023 terminates? {
+        requires k < 64, pslot < 32768, prog.param_count < 1023 terminates? {
             let pty: u16 = sidx.param_tys[pslot];
             let pushed: bool = |arena|::push_param(prog, |arena|::Param {
                 type_id: pty,
@@ -5941,23 +6134,32 @@ public machine materialize_stream_stubs_for_file_ex(
             };
             let is_arr_c: bool = e.kind == |arena|::DECL_CONST && e.ret_ty == 6;
             let is_data_ret: bool = e.kind == |arena|::DECL_MACHINE && e.ret_ty == 100 && e.const_val != 0;
-            let is_ret_hi: bool = e.kind == |arena|::DECL_MACHINE && e.ret_ty != 100 && (e.copy_kind & 1) == 1;
+            let is_ret_hi: bool = e.kind == |arena|::DECL_MACHINE && e.ret_ty != 100 && (e.ret_valid != 0 || (e.copy_kind & 1) == 1);
             let cval: u64 = match (e.kind == |arena|::DECL_CONST && !is_arr_c) || is_data_ret || is_ret_hi {
                 true -> e.const_val,
                 _ -> 0
             };
-            let cas_s: u64 = match is_arr_c { true -> (e.const_val >> 24), _ -> 0 };
+            let cas_s: u64 = match is_arr_c { true -> (e.const_val >> 24), _ -> match is_data_ret { true -> e.ret_lo, _ -> 0 } };
             let cas_l: u64 = match is_arr_c { true -> (e.const_val & 16777215), _ -> 0 };
             let is_rec: bool = with_fields && e.kind == |arena|::DECL_DATA && (e.flags & |arena|::FLAG_IS_SUM) == 0 && e.sub_count > 0;
             let is_sum: bool = e.kind == |arena|::DECL_DATA && (e.flags & |arena|::FLAG_IS_SUM) != 0 && e.sub_count > 0;
             let is_mach: bool = (e.kind == |arena|::DECL_MACHINE || e.kind == |arena|::DECL_MATH_DEF) && e.sub_count > 0;
             let fm: u64 = match is_rec && prog.member_count < 511 {
                 true -> prog.member_count + 1,
-                _ -> match is_sum && prog.variant_count < 127 { true -> prog.variant_count + 1, _ -> 0 }
+                _ -> match is_sum && prog.variant_count < 127 {
+                    true -> prog.variant_count + 1,
+                    _ -> match is_ret_hi { true -> e.ret_lo, _ -> 0 }
+                }
             };
             let mc: u64 = match is_rec {
                 true -> push_stub_fields(prog, sidx, e.first_sub as u64, e.sub_count as u64, 0, 0),
-                _ -> match is_sum { true -> push_stub_variants(prog, sidx, e.first_sub as u64, e.sub_count as u64, 0, 0), _ -> 0 }
+                _ -> match is_sum {
+                    true -> push_stub_variants(prog, sidx, e.first_sub as u64, e.sub_count as u64, 0, 0),
+                    _ -> match is_ret_hi {
+                        true -> ((e.ret_valid as u64) | ((e.ret_le_mask as u64) << 8)),
+                        _ -> 0
+                    }
+                }
             };
             let fp: u64 = match is_mach && prog.param_count < 1023 { true -> prog.param_count + 1, _ -> 0 };
             let pc_mat: u64 = match is_mach { true -> push_stub_params(prog, sidx, e.first_sub as u64, e.sub_count as u64, 0, 0), _ -> 0 };
@@ -7771,7 +7973,7 @@ reaches |fsauth|::FilesystemContentRead
     requires fidx < MAX_LOADED_FILES
     blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
         let orig_decls: u64 = prog.decl_count;
-        materialize_stream_stubs_for_file(src, prog, sidx, ts, pkg_id, fhash);
+        materialize_stream_stubs_for_file(pool, src, prog, sidx, ts, pkg_id, fhash);
         let _lay_ok: bool = |index|::resolve_batch_layouts(src, prog);
         |arena|::stream_decl_refresh_data(src, prog, pkg_id, fhash, orig_decls, sidx);
         prog.ok = true;
@@ -7787,52 +7989,6 @@ reaches |fsauth|::FilesystemContentRead
             _ -> true
         };
         walked && fl_ok
-    }
-
-    machine publish_batch_ret_sums_to_sidx(
-        src: @[u8], prog: @|arena|::ProgramArena, sidx: @mutable |arena|::StreamDeclIndex,
-        pkg_id: u16, fhash: u32, lim: u64, did: u64, cs: @|cst|::CheckState
-    ) terminates? {
-        transition did <= lim && did < 512 {
-            true -> step_pub(src, prog, sidx, pkg_id, fhash, lim, did, cs),
-            _ -> {}
-        }
-        machine step_pub(
-            src: @[u8], prog: @|arena|::ProgramArena, sidx: @mutable |arena|::StreamDeclIndex,
-            pkg_id: u16, fhash: u32, lim: u64, did: u64, cs: @|cst|::CheckState
-        ) requires did < 512 terminates? {
-            let d: |arena|::Decl = prog.decls[did];
-            match d.kind == |arena|::DECL_MACHINE && d.parent_decl == 0 && d.name_len > 0 && cs.ret_sum_valid[did] == 1 {
-                true -> update_sidx_ret(sidx, |arena|::fnv1a_span(src, d.name_start, d.name_len), pkg_id, fhash, cs.ret_sum_hi[did], cs.ret_ge_param_mask[did]),
-                _ -> {}
-            };
-            transition { _ -> publish_batch_ret_sums_to_sidx(src, prog, sidx, pkg_id, fhash, lim, did + 1, cs) }
-        }
-        machine update_sidx_ret(sidx: @mutable |arena|::StreamDeclIndex, nh: u64, pkg_id: u16, fhash: u32, hi: u64, ge_mask: u8) terminates? {
-            let head: u64 = sidx.buckets[nh & 8191] as u64;
-            walk_b(sidx, nh, pkg_id, fhash, hi, ge_mask, head, 0)
-            machine walk_b(sidx: @mutable |arena|::StreamDeclIndex, nh: u64, pkg_id: u16, fhash: u32, hi: u64, ge_mask: u8, cur: u64, hops: u64) terminates? {
-                transition cur > 0 && cur < 8192 && hops < 64 {
-                    true -> chk_b(sidx, nh, pkg_id, fhash, hi, ge_mask, cur, hops),
-                    _ -> {}
-                }
-            }
-            machine chk_b(sidx: @mutable |arena|::StreamDeclIndex, nh: u64, pkg_id: u16, fhash: u32, hi: u64, ge_mask: u8, cur: u64, hops: u64)
-            requires cur < 8192, hops < 64 terminates? {
-                let e: |arena|::StreamDeclSummary = sidx.entries[cur];
-                let nxt: u64 = sidx.next_chain[cur] as u64;
-                transition e.name_hash == nh && e.kind == |arena|::DECL_MACHINE && e.pkg_id == pkg_id && e.file_path_hash == fhash {
-                    true -> match e.ret_ty != 100 && e.ret_ty != 6 && e.ret_ty != 0 && e.ret_ty != 1 {
-                        true -> {
-                            sidx.entries[cur].const_val = hi;
-                            sidx.entries[cur].copy_kind = 1 | ((ge_mask & 127) << 1);
-                        },
-                        _ -> {}
-                    },
-                    _ -> walk_b(sidx, nh, pkg_id, fhash, hi, ge_mask, nxt, hops + 1)
-                }
-            }
-        }
     }
 
     machine clear_retry_state(retry: @mutable BatchRetryState, i: u64, lim: u64) terminates? {
@@ -8189,6 +8345,55 @@ reaches |fsauth|::FilesystemContentRead
             _ -> {
                 let ed: |arena|::Decl = prog.decls[did];
                 fail_p2_named(stats, src, ed.name_start, ed.name_len, fidx, STREAM_FAIL_EMIT, 6, ed.name_start)
+            }
+        }
+    }
+}
+
+public machine publish_batch_ret_sums_to_sidx(
+    src: @[u8], prog: @|arena|::ProgramArena, sidx: @mutable |arena|::StreamDeclIndex,
+    pkg_id: u16, fhash: u32, lim: u64, did: u64, cs: @|cst|::CheckState
+) terminates? {
+    transition did <= lim && did < 512 {
+        true -> step_pub(src, prog, sidx, pkg_id, fhash, lim, did, cs),
+        _ -> {}
+    }
+    machine step_pub(
+        src: @[u8], prog: @|arena|::ProgramArena, sidx: @mutable |arena|::StreamDeclIndex,
+        pkg_id: u16, fhash: u32, lim: u64, did: u64, cs: @|cst|::CheckState
+    ) requires did < 512 terminates? {
+        let d: |arena|::Decl = prog.decls[did];
+        match d.kind == |arena|::DECL_MACHINE && d.parent_decl == 0 && d.name_len > 0 && (cs.ret_sum_valid[did] & 1) != 0 {
+            true -> update_sidx_ret(sidx, |arena|::fnv1a_span(src, d.name_start, d.name_len), pkg_id, fhash, cs.ret_sum_lo[did], cs.ret_sum_hi[did], cs.ret_sum_valid[did], cs.ret_ge_param_mask[did], cs.ret_le_param_mask[did]),
+            _ -> {}
+        };
+        transition { _ -> publish_batch_ret_sums_to_sidx(src, prog, sidx, pkg_id, fhash, lim, did + 1, cs) }
+    }
+    machine update_sidx_ret(sidx: @mutable |arena|::StreamDeclIndex, nh: u64, pkg_id: u16, fhash: u32, lo: u64, hi: u64, valid: u8, ge_mask: u8, le_mask: u8) terminates? {
+        let head: u64 = sidx.buckets[nh & 8191] as u64;
+        walk_b(sidx, nh, pkg_id, fhash, lo, hi, valid, ge_mask, le_mask, head, 0)
+        machine walk_b(sidx: @mutable |arena|::StreamDeclIndex, nh: u64, pkg_id: u16, fhash: u32, lo: u64, hi: u64, valid: u8, ge_mask: u8, le_mask: u8, cur: u64, hops: u64) terminates? {
+            transition cur > 0 && cur < 8192 && hops < 64 {
+                true -> chk_b(sidx, nh, pkg_id, fhash, lo, hi, valid, ge_mask, le_mask, cur, hops),
+                _ -> {}
+            }
+        }
+        machine chk_b(sidx: @mutable |arena|::StreamDeclIndex, nh: u64, pkg_id: u16, fhash: u32, lo: u64, hi: u64, valid: u8, ge_mask: u8, le_mask: u8, cur: u64, hops: u64)
+        requires cur < 8192, hops < 64 terminates? {
+            let e: |arena|::StreamDeclSummary = sidx.entries[cur];
+            let nxt: u64 = sidx.next_chain[cur] as u64;
+            transition e.name_hash == nh && e.kind == |arena|::DECL_MACHINE && e.pkg_id == pkg_id && e.file_path_hash == fhash {
+                true -> match e.ret_ty != 100 && e.ret_ty != 6 && e.ret_ty != 0 && e.ret_ty != 1 {
+                    true -> {
+                        sidx.entries[cur].const_val = hi;
+                        sidx.entries[cur].ret_lo = lo;
+                        sidx.entries[cur].ret_valid = valid;
+                        sidx.entries[cur].copy_kind = 1 | ((ge_mask & 127) << 1);
+                        sidx.entries[cur].ret_le_mask = le_mask;
+                    },
+                    _ -> {}
+                },
+                _ -> walk_b(sidx, nh, pkg_id, fhash, lo, hi, valid, ge_mask, le_mask, nxt, hops + 1)
             }
         }
     }

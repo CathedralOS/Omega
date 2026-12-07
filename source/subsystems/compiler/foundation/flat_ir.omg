@@ -89,6 +89,7 @@ public const TY_CALLABLE_BASE: u16 = 5000; // Structural callable alias: 5000 + 
 public const TY_WITNESS_BASE: u16 = 6000;  // Opened existential `some` witness: 6000 + open_id (1..=255, M16).
 public const TY_PTR_BASE: u16 = 7000;      // Inert typed foreign pointer `Ptr<T>`: 7000 + elem_ty (M18).
 public const TY_OPAQUE_BASE: u16 = 8000;   // Foreign `Opaque` representation slot: 8000 + slot (1..=63, M18).
+public const TY_ACCESSOR_BASE: u16 = 9000; // Accessor<T> capability handle: 9000 + prog.types[] TypeId (1..=255).
 
 public const ARITH_EXACT: u64 = 0; // Default Exact (static proof, zero runtime trap)
 public const ARITH_WRAP: u64 = 1;  // Wrapping (mod 2^W / count mod W)
@@ -105,6 +106,7 @@ public const INST_ACK_SUSPEND_MUST: u8 = 8; // Call site written with bare `susp
 public const INST_ACK_BLOCK_MUST: u8 = 16;  // Call site written with bare `blocks` (Must).
 public const INST_CONTRACT_OBSERVATION: u8 = 64; // Logical observation in a declared machine precondition or postcondition.
 public const INST_ARR_FIELD_INIT: u8 = 32;  // Intermediate element write of an array field inside a record literal.
+public const INST_BITS_RMW_READ: u8 = 128;  // Synthetic container read for LayoutStorage FPLAN_BITS read-modify-write.
 
 public machine is_data_type(ty: u16) -> bool terminates? {
     ty > TY_DATA_BASE && ty < TY_UINT_BASE
@@ -252,6 +254,17 @@ public machine opaque_slot_id(ty: u16) -> u64 terminates? {
 public machine layout_storage_tid(ty: u16) -> u64 terminates? {
     transition ty > TY_LAYOUT_BASE && ty < TY_LAYOUT_BASE + 256 {
         true -> (ty - TY_LAYOUT_BASE) as u64,
+        _ -> 0
+    }
+}
+
+public machine is_accessor_type(ty: u16) -> bool terminates? {
+    ty > TY_ACCESSOR_BASE && ty < TY_ACCESSOR_BASE + 256
+}
+
+public machine accessor_tid(ty: u16) -> u64 terminates? {
+    transition ty > TY_ACCESSOR_BASE && ty < TY_ACCESSOR_BASE + 256 {
+        true -> (ty - TY_ACCESSOR_BASE) as u64,
         _ -> 0
     }
 }
@@ -757,7 +770,7 @@ public machine scalar_byte_size(ty: u16) -> u64 terminates? {
     machine byte_size_other(ty: u16) -> u64 terminates? {
         let w: u64 = int_bit_width(ty);
         transition {
-            is_callable_type(ty) || is_ptr_type(ty) -> 8,
+            is_callable_type(ty) || is_ptr_type(ty) || is_accessor_type(ty) -> 8,
             w > 0 -> |arena|::width_to_bytes(w),
             _ -> 1
         }
@@ -839,7 +852,13 @@ public const OP_GET_TAG: u8 = 45;       // dst = ValId (u8), arg0 = sum/borrow P
 public const OP_CASE_PAYLOAD: u8 = 46;  // dst = ValId, arg0 = sum/borrow PlaceId, arg1 = tag, imm = byte_off
 public const OP_UNREACHABLE: u8 = 47;   // Terminator: must be statically unreachable (else CHK_NON_EXHAUSTIVE)
 public const OP_ASSUME: u8 = 48;        // Erased: assume bool ValId arg0 == 1
-public const OP_ASSERT_REQ: u8 = 49;      // Erased: prove bool ValId arg0 == 1 (else CHK_CALL_PRECOND)
+public const OP_ASSERT_REQ: u8 = 49;      // Erased: prove bool ValId arg0 == 1 (else CHK_CALL_PRECOND); imm selects probe mode
+public const ASSERT_REQ_FATAL: u64 = 0;
+public const EST_PROBE_BEGIN: u64 = 1;
+public const EST_PROBE_CLAUSE: u64 = 2;
+public const EST_PROBE_COMMIT: u64 = 3;
+public const ASSERT_IF_EST: u64 = 4;
+public const ASSERT_DATA_INV_CONDITIONAL: u64 = 5;
 public const OP_ASSERT_ENS: u8 = 50;      // Erased: prove bool ValId arg0 == 1 (else CHK_POSTCOND)
 public const OP_MOVE: u8 = 51;            // dst = ValId, arg0 = src PlaceId, imm = field_idx (FIELD_WHOLE = whole place)
 public const OP_BORROW_FIELD: u8 = 52;    // dst = ValId, arg0 = target PlaceId, arg1 = field_idx, imm = access (1=sh, 2=mut, 3=write)
@@ -1212,6 +1231,14 @@ public const RECAST_FLAG_DEFERRED: u64     = 1; // Exclusive deferred-establishm
 public const RECAST_FLAG_SLICE_TO_ARR: u64 = 2; // @[T] as @[T; N]
 public const RECAST_FLAG_ARR_TO_SLICE: u64 = 4; // @[T; N] as @[T]
 
+public const ACC_OP_DIRECT: u8      = 0;
+public const ACC_OP_READ: u8        = 1;
+public const ACC_OP_TAKE: u8        = 2;
+public const ACC_OP_WRITE: u8       = 3;
+public const ACC_OP_SWAP: u8        = 4;
+public const ACC_OP_ATOMIC: u8      = 5;
+public const ACC_OP_VIEW_BORROW: u8 = 6;
+
 // OP_BYTE_VIEW_EST imm est_kind (imm >> 4):
 public const BV_WHOLE_COLL: u64     = 0; // @[T; N] -> @[T] (or u8 -> byte view)
 public const BV_WHOLE_REPR: u64     = 1; // @[S] -> @[T] exact tiling
@@ -1384,6 +1411,10 @@ public data ContractGroup [copy] {
 public data FlatIR {
     // Lowered IR for one machine (reset between machines):
     borrowed_array_params: [bool; 128]; // For these places, elem_type and field_count describe the referent array.
+    place_recast_data_did: [u16; 128];  // Nonzero Data decl_id if local holds deferred recast to Data.
+    place_has_field_recast: [bool; 128]; // True if a mutable/write field borrow was taken on a field of this place.
+    contract_leaf_base: u64;             // Transient nested Data leaf_slot base during ZII/field contract emission.
+    contract_off_base: u64;              // Transient nested Data byte_offset base during ZII/field contract emission.
     places: [Place; 128]; // :IrSentinelZero — live entries 1..=place_count.
     place_consumed: [u8; 128]; // 1 if place was moved or destructured (skipped by emit_scope_cleanups).
     place_flags: [u8; 128];    // Parallel PLACE_* flags (PLACE_ERASED = 1; 0 = runtime).
@@ -1394,10 +1425,22 @@ public data FlatIR {
     frame_bytes: u64;     // Total packed/aligned frame bytes occupied by places[1..=place_count] (<= 8192).
     check_slots: u64;     // Total Pass 3 check slots occupied by places[1..=place_count] (<= 127).
     vals: [Val; 1024];     // :IrSentinelZero — live entries 1..=val_count.
+    val_elem_types: [u16; 1024]; // Referent/element TypeId for borrow/recast/slice ValIds.
     val_count: u64;       // Always <= 1023.
     insts: [Inst; 1024];   // :IrSentinelZero — live entries 1..=inst_count.
     inst_flags: [u8; 1024]; // Parallel INST_* flags (INST_ERASED = 1, INST_ACK_SUSPEND = 2, INST_ACK_BLOCK = 4).
     field_borrows: [FieldBorrow; 1024]; // Projected referent and any declared storage debt.
+    place_is_accessor: [u8; 128];       // 1 if Place holds an Accessor<T> handle
+    place_acc_dom: [u16; 128];          // Governed domain slot (1..=63) or 0
+    place_acc_field: [u16; 128];        // 0-based semantic schema field index
+    place_acc_plan: [u16; 128];         // LayoutPlan id (0 if home layout)
+    val_is_accessor: [u8; 1024];        // 1 if ValId holds an Accessor<T> handle
+    val_acc_dom: [u16; 1024];
+    val_acc_field: [u16; 1024];
+    val_acc_plan: [u16; 1024];
+    inst_field_idx: [u16; 1024];        // 0-based semantic field index for AccessPolicy checks
+    inst_field_valid: [u8; 1024];       // 1 if inst_field_idx[i] was explicitly recorded
+    inst_acc_op: [u8; 1024];            // 0=direct, 1=read, 2=take, 3=write, 4=swap, 5=atomic, 6=view_borrow
     inst_contract: [u64; 1024]; // Parallel boundary contract DeclId for OP_CALL (0 = use callee DeclId).
     inst_invoke_bit: [u8; 1024]; // Parallel 1-based callback invoke bit (1..63, 0 = none).
     inst_count: u64;      // Always <= 1023.
@@ -1436,11 +1479,15 @@ public data FlatIR {
     cur_blk_start: u64;   // First InstId of cur_blk (ir.inst_count + 1 when opened).
     call_args: [u64; 512];     // :IrSentinelZero — ValIds passed to OP_CALL / OP_MAKE_CASE (1..=call_arg_count).
     call_arg_offs: [u64; 512]; // Parallel byte offsets for OP_MAKE_CASE payload fields.
+    call_arg_expected_ty: [u16; 512];   // Monomorphized expected parameter TypeId per call_args slot.
+    call_arg_expected_elem: [u16; 512]; // Monomorphized expected parameter elem_type per call_args slot.
+    call_ret_expected_elem: [u16; 1024]; // Expected return elem_type indexed by OP_CALL InstId.
     call_arg_count: u64;       // Always <= 511.
 
     // Machine signature metadata:
     decl_id: u64;  // Owning DeclId in ProgramArena (for entry `requires` seeding).
     ret_type: u16; // Expected return TypeId from ProgramArena.Decl.
+    ret_elem_type: u16; // Expected return borrow elem_type (0 if non-borrow).
 
     // Flat 1D SoA M11 proof proposition arena (O(1) reset per machine):
     proof: ProofArena;
@@ -1727,6 +1774,9 @@ public machine reset_flat_ir(ir: @mutable FlatIR) terminates? {
     ir.call_arg_count = 0;
     ir.decl_id = 0;
     ir.ret_type = TY_NONE;
+    ir.ret_elem_type = TY_NONE;
+    ir.contract_leaf_base = 0;
+    ir.contract_off_base = 0;
     ir.proof.prop_count = 0;
     ir.err_pos = 0;
     ir.err_kind = 0;
@@ -1879,6 +1929,12 @@ public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, a
         ir.place_ssa_val[next] = 0;
         ir.place_ssa_blk[next] = 0;
         ir.borrowed_array_params[next] = false;
+        ir.place_recast_data_did[next] = 0;
+        ir.place_has_field_recast[next] = false;
+        ir.place_is_accessor[next] = 0;
+        ir.place_acc_dom[next] = 0;
+        ir.place_acc_field[next] = 0;
+        ir.place_acc_plan[next] = 0;
         ir.place_count = next;
         ir.frame_bytes = end_off;
         ir.check_slots = ir.check_slots + cslots;
@@ -1930,6 +1986,12 @@ public machine push_place_sized_anon(ir: @mutable FlatIR, p: Place, byte_size: u
         ir.place_ssa_val[next] = 0;
         ir.place_ssa_blk[next] = 0;
         ir.borrowed_array_params[next] = false;
+        ir.place_recast_data_did[next] = 0;
+        ir.place_has_field_recast[next] = false;
+        ir.place_is_accessor[next] = 0;
+        ir.place_acc_dom[next] = 0;
+        ir.place_acc_field[next] = 0;
+        ir.place_acc_plan[next] = 0;
         ir.place_count = next;
         ir.frame_bytes = end_off;
         ir.check_slots = ir.check_slots + 1;
@@ -1969,6 +2031,12 @@ public machine push_place_erased(ir: @mutable FlatIR, p: Place, err_pos: u64) ->
         ir.place_consumed[next] = 0;
         ir.place_flags[next] = PLACE_ERASED;
         ir.borrowed_array_params[next] = false;
+        ir.place_recast_data_did[next] = 0;
+        ir.place_has_field_recast[next] = false;
+        ir.place_is_accessor[next] = 0;
+        ir.place_acc_dom[next] = 0;
+        ir.place_acc_field[next] = 0;
+        ir.place_acc_plan[next] = 0;
         ir.place_count = next;
         ir.check_slots = ir.check_slots + cslots;
         next
@@ -2023,6 +2091,11 @@ public machine push_val(ir: @mutable FlatIR, v: Val, err_pos: u64) -> u64 termin
     requires ir.val_count < 1023 terminates? {
         let next: u64 = ir.val_count + 1;
         ir.vals[next] = v;
+        ir.val_elem_types[next] = TY_NONE;
+        ir.val_is_accessor[next] = 0;
+        ir.val_acc_dom[next] = 0;
+        ir.val_acc_field[next] = 0;
+        ir.val_acc_plan[next] = 0;
         ir.val_count = next;
         next
     }
@@ -2045,6 +2118,10 @@ public machine push_inst(ir: @mutable FlatIR, ins: Inst, err_pos: u64) -> u64 te
         ir.inst_contract[next] = 0;
         ir.field_borrows[next] = FieldBorrow { .. };
         ir.inst_invoke_bit[next] = 0;
+        ir.inst_field_idx[next] = 0;
+        ir.inst_field_valid[next] = 0;
+        ir.inst_acc_op[next] = 0;
+        ir.call_ret_expected_elem[next] = TY_NONE;
         ir.inst_count = next;
         match ins.op {
             18 -> { ir.has_borrow = 1; },
@@ -2171,6 +2248,8 @@ public machine push_call_arg(ir: @mutable FlatIR, vid: u64, err_pos: u64) -> u64
         let next: u64 = ir.call_arg_count + 1;
         ir.call_args[next] = vid;
         ir.call_arg_offs[next] = 0;
+        ir.call_arg_expected_ty[next] = TY_NONE;
+        ir.call_arg_expected_elem[next] = TY_NONE;
         ir.call_arg_count = next;
         next
     }
@@ -2190,6 +2269,8 @@ public machine push_call_arg_with_off(ir: @mutable FlatIR, vid: u64, byte_off: u
         let next: u64 = ir.call_arg_count + 1;
         ir.call_args[next] = vid;
         ir.call_arg_offs[next] = byte_off;
+        ir.call_arg_expected_ty[next] = TY_NONE;
+        ir.call_arg_expected_elem[next] = TY_NONE;
         ir.call_arg_count = next;
         next
     }

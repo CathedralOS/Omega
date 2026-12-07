@@ -356,7 +356,7 @@ machine g4_activation_claims(
     let i_r1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
     let pos_ok: bool = b1 > 0 && |fir|::close_block(ir, i_r1, 0) && ir.has_act_claim == 1
-        && |chk|::check_machine(prog, ir, cs) && cs.act_claim_wcsu == 192;
+        && |chk|::check_machine(prog, ir, cs) && cs.aux.act_claim_wcsu == 192;
     let x64_ok: bool = pos_ok && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out) && has_x64_seq3(out, 72, 129, 236) && has_x64_seq3(out, 72, 129, 196);
     let a64_ok: bool = pos_ok && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out) && out.len >= 16;
 

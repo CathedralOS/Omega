@@ -174,6 +174,35 @@ machine test_lex_use_digit_components(ts: @mutable |lex|::TokenStream) -> bool t
     r1 && r2
 }
 
+machine test_lex_use_digit_prefixed_segments(ts: @mutable |lex|::TokenStream) -> bool terminates? {
+    // Digit-prefixed and pure-digit pipeline directory names inside `use` paths must lex as TOK_IDENT,
+    // while numeric literals after `as` / `;` and invalid numeric literals outside `use` preserve normal lexing.
+    let ok_src: [u8; 77] = "use {compiler_source_to_psi}/pipeline/03_check/00_lowered/check.omg as c; 1u8";
+    let pure_src: [u8; 23] = "use 03/helper.omg as h;";
+    let after_src: [u8; 41] = "use 03/helper.omg as 03; let x: u64 = 03;";
+    let bad_src: [u8; 40] = "use pipeline/03_check/a.omg; let x = 0x;";
+    let ok: bool = |lex|::lex_slice(@ok_src[..], ts)
+        && ts.ok
+        && ts.count > 0 && ts.count < 4096
+        && ts.tokens[1].kind == |lex|::TOK_USE
+        && ts.tokens[ts.count].kind == |lex|::TOK_INT;
+    let pure_ok: bool = |lex|::lex_slice(@pure_src[..], ts)
+        && ts.ok
+        && ts.count == 9
+        && ts.tokens[1].kind == |lex|::TOK_USE
+        && ts.tokens[2].kind == |lex|::TOK_IDENT
+        && ts.tokens[8].kind == |lex|::TOK_IDENT
+        && ts.tokens[9].kind == |lex|::TOK_SEMI;
+    let after_ok: bool = |lex|::lex_slice(@after_src[..], ts)
+        && ts.ok
+        && ts.count == 16
+        && ts.tokens[2].kind == |lex|::TOK_IDENT
+        && ts.tokens[8].kind == |lex|::TOK_INT
+        && ts.tokens[15].kind == |lex|::TOK_INT;
+    let bad: bool = !|lex|::lex_slice(@bad_src[..], ts) && !ts.ok && ts.err_pos == 37;
+    ok && pure_ok && after_ok && bad
+}
+
 public machine run_all(ts: @mutable |lex|::TokenStream) -> bool terminates? {
     |lex|::lifecycle_example()
         && test_lex_empty(ts)
@@ -189,4 +218,5 @@ public machine run_all(ts: @mutable |lex|::TokenStream) -> bool terminates? {
         && test_lex_int_radix_and_suffixes(ts)
         && test_lex_neg_bad_int_literals(ts)
         && test_lex_use_digit_components(ts)
+        && test_lex_use_digit_prefixed_segments(ts)
 }
