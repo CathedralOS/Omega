@@ -117,6 +117,18 @@ machine max_u64_for_ty(ty: u16) -> u64 terminates? {
     }
 }
 
+machine shift_width_for_ty(ty: u16) -> u64 terminates? {
+    transition ty {
+        3  -> 8,
+        9  -> 16,
+        4  -> 32,
+        11 -> 32,
+        5  -> 64,
+        12 -> 64,
+        _  -> 0
+    }
+}
+
 machine is_unsigned_scalar(ty: u16) -> bool terminates? {
     ty == |fir|::TY_BOOL || ty == |fir|::TY_U8 || ty == |fir|::TY_U16
         || ty == |fir|::TY_U32 || ty == |fir|::TY_U64
@@ -395,7 +407,7 @@ machine opt_pass_cfg_cleanup_buf(ir: @mutable |fir|::FlatIR, stats: @mutable Psi
     machine try_fold_br(ir: @mutable |fir|::FlatIR, ic: @[u8; 1024], cv: @[u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
     requires idx < |fir|::MAX_INSTS terminates? {
         let same_tgt: bool = ins.arg1 == ins.imm && ins.arg1 > 0;
-        let cond_const: bool = ins.arg0 > 0 && ins.arg0 < 512 && is_c(ic, ins.arg0);
+        let cond_const: bool = ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && is_c(ic, ins.arg0);
         let tgt: u64 = match same_tgt {
             true -> ins.arg1,
             _ -> match cond_const {
@@ -499,13 +511,13 @@ machine opt_pass_cfg_cleanup_buf(ir: @mutable |fir|::FlatIR, stats: @mutable Psi
         };
     }
     machine walk_nop(ir: @mutable |fir|::FlatIR, i: u64, end_i: u64, tidx: u64, stats: @mutable PsiOptStats) terminates? {
-        transition i < end_i && i < 512 {
+        transition i < end_i && i < |fir|::MAX_INSTS {
             true -> step_nop(ir, i, end_i, tidx, stats),
             _ -> {}
         }
     }
     machine step_nop(ir: @mutable |fir|::FlatIR, i: u64, end_i: u64, tidx: u64, stats: @mutable PsiOptStats)
-    requires i < 512 terminates? {
+    requires i < |fir|::MAX_INSTS terminates? {
         match i != tidx && ir.insts[i].op != |fir|::OP_NOP {
             true -> {
                 ir.insts[i].op = |fir|::OP_NOP;
@@ -524,14 +536,19 @@ data FoldRes [copy] {
     val: u64;
 }
 
-machine eval_const_binop(op: u8, ty: u16, a: u64, b: u64) -> FoldRes terminates? {
+machine eval_const_binop(op: u8, ty: u16, imm: u64, a: u64, b: u64) -> FoldRes terminates? {
     let lim: u64 = max_u64_for_ty(ty);
+    let sw: u64 = shift_width_for_ty(ty);
     transition {
         op == |fir|::OP_ADD_WRAP -> FoldRes { ok: true, val: mask_u64_for_ty(ty, ((a as + |numeric_policy|::Wrapping) + (b as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping) },
         op == |fir|::OP_SUB_WRAP -> FoldRes { ok: true, val: mask_u64_for_ty(ty, ((a as + |numeric_policy|::Wrapping) - (b as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping) },
-        op == |fir|::OP_ADD_TRAP && lim > 0 && a <= lim && b <= lim - a -> FoldRes { ok: true, val: a + b },
-        op == |fir|::OP_SUB_TRAP && lim > 0 && a <= lim && b <= a -> FoldRes { ok: true, val: a - b },
-        op == |fir|::OP_MUL_TRAP && lim > 0 && a <= 65535 && b <= 65535 && a * b <= lim -> FoldRes { ok: true, val: a * b },
+        op == |fir|::OP_ADD_TRAP && imm == 0 && lim > 0 && a <= lim && b <= lim - a -> FoldRes { ok: true, val: a + b },
+        op == |fir|::OP_SUB_TRAP && imm == 0 && lim > 0 && a <= lim && b <= a -> FoldRes { ok: true, val: a - b },
+        op == |fir|::OP_MUL_TRAP && imm == 0 && lim > 0 && a <= 65535 && b <= 65535 && a * b <= lim -> FoldRes { ok: true, val: a * b },
+        op == |fir|::OP_DIV_TRAP && imm == 0 && sw > 0 && b > 0 -> FoldRes { ok: true, val: a / b },
+        op == |fir|::OP_MOD_TRAP && imm == 0 && sw > 0 && b > 0 -> FoldRes { ok: true, val: a % b },
+        op == |fir|::OP_SHL && imm == 0 && sw > 0 && b < sw && b < 64 -> FoldRes { ok: true, val: mask_u64_for_ty(ty, ((a as + |numeric_policy|::Wrapping) << b) as - |numeric_policy|::Wrapping) },
+        op == |fir|::OP_SHR && imm == 0 && sw > 0 && b < sw && b < 64 -> FoldRes { ok: true, val: a >> b },
         op == |fir|::OP_BIT_AND -> FoldRes { ok: true, val: mask_u64_for_ty(ty, a & b) },
         op == |fir|::OP_BIT_OR  -> FoldRes { ok: true, val: mask_u64_for_ty(ty, a | b) },
         op == |fir|::OP_BIT_XOR -> FoldRes { ok: true, val: mask_u64_for_ty(ty, a ^ b) },
@@ -575,9 +592,10 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
     requires idx < |fir|::MAX_INSTS terminates? {
         transition {
             ins.op == |fir|::OP_CONST_INT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS -> record_c(ic, cv, ins.dst, ins.imm),
-            ins.op == |fir|::OP_LOG_NOT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < 512 -> try_un_not(ir, ic, cv, stats, idx, ins),
-            ins.op == |fir|::OP_BRANCH && ins.arg0 > 0 && ins.arg0 < 512 -> try_br(ir, ic, cv, stats, idx, ins),
-            ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512 && is_unsigned_scalar(ins.type_id) -> try_bin(ir, ic, cv, stats, idx, ins),
+            ins.op == |fir|::OP_LOG_NOT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> try_un_not(ir, ic, cv, stats, idx, ins),
+            ins.op == |fir|::OP_BIT_NOT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && shift_width_for_ty(ins.type_id) > 0 -> try_un_bnot(ir, ic, cv, stats, idx, ins),
+            ins.op == |fir|::OP_BRANCH && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> try_br(ir, ic, cv, stats, idx, ins),
+            ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS && is_unsigned_scalar(ins.type_id) -> try_bin(ir, ic, cv, stats, idx, ins),
             _ -> {}
         }
     }
@@ -587,7 +605,7 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
         cv[dst] = v;
     }
     machine try_un_not(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
-    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < 512 terminates? {
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS terminates? {
         match ic[ins.arg0] != 0 {
             true -> {
                 let res: u64 = match cv[ins.arg0] == 0 { true -> 1, _ -> 0 };
@@ -596,8 +614,18 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
             _ -> {}
         };
     }
+    machine try_un_bnot(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS terminates? {
+        match ic[ins.arg0] != 0 {
+            true -> {
+                let res: u64 = mask_u64_for_ty(ins.type_id, ~cv[ins.arg0]);
+                commit_fold(ir, ic, cv, stats, idx, ins.dst, res);
+            },
+            _ -> {}
+        };
+    }
     machine try_br(ir: @mutable |fir|::FlatIR, ic: @[u8; 1024], cv: @[u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
-    requires idx < |fir|::MAX_INSTS, ins.arg0 < 512 terminates? {
+    requires idx < |fir|::MAX_INSTS, ins.arg0 < |fir|::MAX_VALS terminates? {
         match ic[ins.arg0] != 0 {
             true -> {
                 let tgt: u64 = match cv[ins.arg0] != 0 { true -> ins.arg1, _ -> ins.imm };
@@ -611,10 +639,10 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
         };
     }
     machine try_bin(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
-    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < 512, ins.arg1 < 512 terminates? {
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS, ins.arg1 < |fir|::MAX_VALS terminates? {
         match ic[ins.arg0] != 0 && ic[ins.arg1] != 0 {
             true -> {
-                let fr: FoldRes = eval_const_binop(ins.op, ins.type_id, cv[ins.arg0], cv[ins.arg1]);
+                let fr: FoldRes = eval_const_binop(ins.op, ins.type_id, ins.imm, cv[ins.arg0], cv[ins.arg1]);
                 match fr.ok {
                     true -> commit_fold(ir, ic, cv, stats, idx, ins.dst, fr.val),
                     _ -> {}
@@ -704,9 +732,9 @@ machine opt_pass_copy_prop_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOp
         let is_agg_store: bool = |fir|::is_data_type(ins.type_id) || ins.type_id == |fir|::TY_ARRAY || ins.type_id == |fir|::TY_SLICE || |fir|::is_simd_type(ins.type_id);
         transition {
             ins.op == |fir|::OP_STORE && ins.dst > 0 && ins.dst < |fir|::MAX_PLACES && is_agg_store -> { pv[ins.dst] = 0; },
-            ins.op == |fir|::OP_STORE && ins.dst > 0 && ins.dst < |fir|::MAX_PLACES && ins.arg0 > 0 && ins.arg0 < 512 -> set_pv(alias, pv, ins.dst, ins.arg0),
+            ins.op == |fir|::OP_STORE && ins.dst > 0 && ins.dst < |fir|::MAX_PLACES && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> set_pv(alias, pv, ins.dst, ins.arg0),
             ins.op == |fir|::OP_READ && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES && !is_agg_store -> try_fwd(alias, pv, any_a, ins.dst, ins.arg0),
-            ins.op == |fir|::OP_SELECT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < 512 && ins.arg1 == ins.imm -> set_alias(alias, any_a, ins.dst, ins.arg1),
+            ins.op == |fir|::OP_SELECT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS && ins.arg1 == ins.imm -> set_alias(alias, any_a, ins.dst, ins.arg1),
             ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_BORROW || ins.op == |fir|::OP_BORROW_FIELD || ins.op == |fir|::OP_DEREF_WRITE || ins.op == |fir|::OP_FIELD_WRITE || ins.op == |fir|::OP_INDEX_WRITE -> clear_pv(pv, 1, ir.place_count),
             _ -> {}
         }
@@ -727,7 +755,7 @@ machine opt_pass_copy_prop_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOp
     machine set_alias(alias: @mutable [u16; 1024], any_a: @mutable bool, dst: u64, src: u64)
     requires dst < |fir|::MAX_VALS, src < |fir|::MAX_VALS terminates? {
         let root: u64 = resolve_alias(alias, src);
-        match root > 0 && root < 512 && root != dst {
+        match root > 0 && root < |fir|::MAX_VALS && root != dst {
             true -> {
                 alias[dst] = root as u16;
                 $any_a = true;
@@ -804,7 +832,7 @@ machine opt_pass_gvn_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats
         let c0: u16 = (match comm && r1 < r0 { true -> r1, _ -> r0 } & 65535) as u16;
         let c1: u16 = (match comm && r1 < r0 { true -> r0, _ -> r1 } & 65535) as u16;
         let found: u64 = lookup_gvn(tbl, ins.op, ins.type_id, c0, c1, 0);
-        transition found > 0 && found < 512 {
+        transition found > 0 && found < |fir|::MAX_VALS {
             true -> elim_dup(ir, alias, any_e, stats, idx, ins.dst, found),
             _ -> insert_gvn(tbl, ins.op, ins.type_id, c0, c1, ins.dst)
         }
@@ -1012,8 +1040,8 @@ public machine opt_pass_proof_elision(ir: @mutable |fir|::FlatIR, cs: @|cst|::Ch
     machine try_elide(ir: @mutable |fir|::FlatIR, cs: @|cst|::CheckState, stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
     requires idx < |fir|::MAX_INSTS terminates? {
         transition {
-            (ins.op == |fir|::OP_ASSERT_REQ || ins.op == |fir|::OP_ASSERT_ENS || ins.op == |fir|::OP_DOMAIN_ASSERT) && ins.arg0 > 0 && ins.arg0 < 512 -> elide_assert(ir, cs, stats, idx, ins.arg0),
-            ins.op == |fir|::OP_CRASH && ins.arg1 > 0 && ins.arg1 < 512 -> elide_crash(ir, cs, stats, idx, ins.arg1),
+            (ins.op == |fir|::OP_ASSERT_REQ || ins.op == |fir|::OP_ASSERT_ENS || ins.op == |fir|::OP_DOMAIN_ASSERT) && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> elide_assert(ir, cs, stats, idx, ins.arg0),
+            ins.op == |fir|::OP_CRASH && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS -> elide_crash(ir, cs, stats, idx, ins.arg1),
             _ -> {}
         }
     }
