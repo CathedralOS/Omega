@@ -670,6 +670,10 @@ pub(super) fn prepare_instruction(
             asm_intrinsic_call(syntax_trees, mnemonic, "asm#hlt", HandleSpan::empty()),
             contract,
         )),
+        AsmInstructionShape::SwapGsBase => Ok(PreparedInstruction::new(
+            asm_intrinsic_call(syntax_trees, mnemonic, "asm#swapgs", HandleSpan::empty()),
+            contract,
+        )),
         AsmInstructionShape::PortOut => {
             let port = next_operand()?;
 

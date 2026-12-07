@@ -21,6 +21,7 @@ fn mask_intrinsics_have_only_interrupt_control() {
         (AsmInterruptReturn, vec![MachineControl, InterruptControl]),
         (AsmSystemReturn, vec![MachineControl, InterruptControl]),
         (AsmHlt, vec![MachineControl]),
+        (AsmSwapGs, vec![MachineControl]),
         (AsmRestoreFlags, vec![MachineControl]),
         (AsmReadCr3, vec![MachineControl]),
         (AsmWriteCr3, vec![MachineControl]),

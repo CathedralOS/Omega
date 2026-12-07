@@ -55,6 +55,7 @@ pub fn semantic(operation: Operation) -> Option<Semantic> {
             Semantic::MemoryFence
         }
         Operation::ProcessorHalt => Semantic::ProcessorHalt,
+        Operation::SwapGsBase => Semantic::SwapGsBase,
         Operation::InterruptControl(_) => Semantic::InterruptControl,
         Operation::SystemRead(SystemRegister::Rflags) => Semantic::SystemRegisterRead,
         Operation::SystemWrite(SystemRegister::Rflags) => Semantic::SystemRegisterWrite,
@@ -95,6 +96,7 @@ pub fn operation(semantic: Semantic) -> Option<Operation> {
         Semantic::ModelSpecificWrite => Operation::ModelSpecificWrite,
         Semantic::MemoryFence => Operation::MemoryFence(MemoryFenceKind::Full),
         Semantic::ProcessorHalt => Operation::ProcessorHalt,
+        Semantic::SwapGsBase => Operation::SwapGsBase,
         Semantic::InterruptControl => Operation::InterruptControl(InterruptControlKind::Disable),
         Semantic::SystemRegisterRead => Operation::SystemRead(SystemRegister::Rflags),
         Semantic::SystemRegisterWrite => Operation::SystemWrite(SystemRegister::Rflags),
@@ -307,7 +309,7 @@ pub fn declaration(
         family(operation).expect("x86 register family"),
         if matches!(
             operation,
-            Operation::ProcessorHalt | Operation::InterruptControl(_)
+            Operation::ProcessorHalt | Operation::SwapGsBase | Operation::InterruptControl(_)
         ) {
             MachineSizeKnowledge::ExactBytes(1)
         } else {

@@ -231,6 +231,7 @@ fn classify_builtin_function(function: BuiltinFunction) -> TerminalAuthorityDisp
             TerminalAuthorityClass::InterruptControl,
         ]),
         BuiltinFunction::AsmHlt
+        | BuiltinFunction::AsmSwapGs
         | BuiltinFunction::AsmRestoreFlags
         | BuiltinFunction::AsmReadMsr
         | BuiltinFunction::AsmWriteMsr

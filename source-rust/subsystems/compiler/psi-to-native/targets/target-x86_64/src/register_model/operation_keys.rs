@@ -302,7 +302,7 @@ pub const X86_64_COMPARE_I64_IMMEDIATE: Key = Key::instruction(10);
 
 pub const X86_64_JUMP: Key = Key::instruction(9);
 
-pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 244] = [
+pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 245] = [
     X86_64_PACKED_CLMUL_XOR_U64X2_REG,
     X86_64_PACKED_CONCAT_U8X8_REG,
     X86_64_PACKED_BIT_SELECT_I16X8_REG,
@@ -527,6 +527,7 @@ pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 244] = [
     X86_64_MODEL_SPECIFIC_READ,
     X86_64_MODEL_SPECIFIC_WRITE,
     X86_64_PROCESSOR_HALT,
+    X86_64_SWAP_GS_BASE,
     X86_64_INTERRUPT_CONTROL,
     X86_64_ACCESSOR_READ,
     X86_64_ACCESSOR_WRITE,
@@ -604,3 +605,4 @@ pub const X86_64_FX_STATE_SAVE: Key = Key::instruction(916);
 pub const X86_64_FX_STATE_RESTORE: Key = Key::instruction(917);
 pub const X86_64_PRIVILEGE_INTERRUPT_RETURN: Key = Key::instruction(918);
 pub const X86_64_PRIVILEGE_SYSTEM_RETURN: Key = Key::instruction(919);
+pub const X86_64_SWAP_GS_BASE: Key = Key::instruction(920);

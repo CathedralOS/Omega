@@ -77,6 +77,7 @@ fn touches_external_state(semantic: MachineSemanticKind) -> bool {
             | MachineSemanticKind::ModelSpecificRead
             | MachineSemanticKind::ModelSpecificWrite
             | MachineSemanticKind::ProcessorHalt
+            | MachineSemanticKind::SwapGsBase
             | MachineSemanticKind::InterruptControl
             | MachineSemanticKind::MemoryFence
             | MachineSemanticKind::AtomicFence

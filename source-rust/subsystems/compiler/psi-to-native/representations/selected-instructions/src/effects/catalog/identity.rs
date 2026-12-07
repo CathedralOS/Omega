@@ -624,6 +624,7 @@ macro_rules! effect_tag_arms {
             $enum::FxStateRestore => 420,
             $enum::PrivilegeInterruptReturn => 421,
             $enum::PrivilegeSystemReturn => 422,
+            $enum::SwapGsBase => 423,
             $enum::TaskRegisterActivate => 261,
             $enum::TaskRegisterRead => 262,
             $enum::InstalledInterruptCpuCheck => 266,

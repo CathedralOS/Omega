@@ -300,6 +300,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::ModelSpecificRead
         | MachineSemanticKind::ModelSpecificWrite
         | MachineSemanticKind::ProcessorHalt
+        | MachineSemanticKind::SwapGsBase
         | MachineSemanticKind::InterruptControl
         | MachineSemanticKind::AtomicAccess(_)
         | MachineSemanticKind::AccessorScalarAccess(_) => MayArchitecturalFaultV1,

@@ -160,6 +160,7 @@ fn environment_identity_binds_target_components_and_named_selected_keys() {
         model_specific_read: None,
         model_specific_write: None,
         processor_halt: None,
+        swap_gs_base: None,
         interrupt_control: None,
         memory_fence: None,
         atomic_fence: None,

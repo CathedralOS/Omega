@@ -65,6 +65,7 @@ fn keys() -> SelectedConstraintKeys {
             model_specific_read: Some(instruction(808)),
             model_specific_write: Some(instruction(809)),
             processor_halt: Some(instruction(810)),
+            swap_gs_base: Some(instruction(920)),
             interrupt_control: Some(instruction(811)),
             global_descriptor_table: Some(instruction(906)),
             fx_state_save: Some(instruction(915)),
@@ -909,7 +910,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 299] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 300] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -919,6 +920,7 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 299] = [
     (MachineAlternativeFamily::FxStateRestore, 420),
     (MachineAlternativeFamily::PrivilegeInterruptReturn, 421),
     (MachineAlternativeFamily::PrivilegeSystemReturn, 422),
+    (MachineAlternativeFamily::SwapGsBase, 423),
     (MachineAlternativeFamily::TaskRegisterActivate, 261),
     (MachineAlternativeFamily::TaskRegisterRead, 262),
     (MachineAlternativeFamily::CodeSegmentReload, 263),
