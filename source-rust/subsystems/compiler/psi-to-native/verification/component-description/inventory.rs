@@ -254,6 +254,7 @@ pub fn derive_component_inventory(
                     | OperationKind::IntegerEqual { .. }
                     | terminal_psi::integer_less_or_equal_pair_pattern!(..)
                     | OperationKind::IntegerBitwiseNot { .. }
+                    | OperationKind::IntegerBitOp { .. }
                     | OperationKind::IntegerBitwiseAnd { .. }
                     | OperationKind::IntegerBitwiseOr { .. }
                     | OperationKind::IntegerBitwiseXor { .. }

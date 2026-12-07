@@ -118,3 +118,31 @@ requires divisor != 0
 {
     dividend
 }
+
+// Hardware scalar bit-count and byte-order primitives on unqualified fixed-width
+// unsigned integers. Recognized by the compiler as sealed primitives lowered to
+// single-operation native instructions (AArch64 `rbit`+`clz` / `clz` / `rev`;
+// x86-64 `bsf` / `bsr` / `bswap`).
+public machine trailing_zeros_u64(value: u64) -> u64
+reaches none
+;
+
+public machine trailing_zeros_u32(value: u32) -> u32
+reaches none
+;
+
+public machine leading_zeros_u64(value: u64) -> u64
+reaches none
+;
+
+public machine leading_zeros_u32(value: u32) -> u32
+reaches none
+;
+
+public machine swap_bytes_u64(value: u64) -> u64
+reaches none
+;
+
+public machine swap_bytes_u32(value: u32) -> u32
+reaches none
+;

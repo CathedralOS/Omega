@@ -697,6 +697,12 @@ fn encoded_effects(
         | S::SignExtendI32
         | S::ZeroExtendU32
         | S::BitwiseNotI64
+        | S::TrailingZerosU64
+        | S::TrailingZerosU32
+        | S::LeadingZerosU64
+        | S::LeadingZerosU32
+        | S::SwapBytesU64
+        | S::SwapBytesU32
         | S::ExactAddI64Immediate
         | S::ExactSubtractI64Immediate
         | S::ShiftLeftI64Immediate
@@ -1398,7 +1404,9 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         MachineSemanticKind::PackedUdotU8x16ToU32x4Reg
         | MachineSemanticKind::PackedFmaF32x4Reg
         | MachineSemanticKind::PackedMulAddI32x4Reg
-        | MachineSemanticKind::PackedWidenDupU8x4ToI16x8Reg => MachineSizeKnowledge::ExactBytes(8),
+        | MachineSemanticKind::PackedWidenDupU8x4ToI16x8Reg
+        | MachineSemanticKind::TrailingZerosU64
+        | MachineSemanticKind::TrailingZerosU32 => MachineSizeKnowledge::ExactBytes(8),
         MachineSemanticKind::PackedClmulStepU64x2Reg
         | MachineSemanticKind::PackedClmulXorU64x2Reg
         | MachineSemanticKind::PackedMulHighI16x8Reg => MachineSizeKnowledge::ExactBytes(12),

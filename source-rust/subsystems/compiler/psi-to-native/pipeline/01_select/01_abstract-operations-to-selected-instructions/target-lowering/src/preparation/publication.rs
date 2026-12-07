@@ -888,6 +888,7 @@ fn scalar_array_is_read_only(
                 | Operation::IntegerLessThan { .. }
                 | Operation::IntegerLessOrEqual { .. }
                 | Operation::IntegerBitwiseNot { .. }
+                | Operation::IntegerBitOp { .. }
                 | Operation::IntegerWiden { .. }
                 | Operation::IntegerExactCast { .. }
                 | Operation::ScalarRepresentationView { .. }

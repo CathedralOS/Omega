@@ -92,6 +92,7 @@ impl ConversionAliasPlan {
                     LegalizedScalarInstructionKind::Compare { .. }
                     | LegalizedScalarInstructionKind::BitwiseAnd { .. }
                     | LegalizedScalarInstructionKind::BitwiseNot { .. }
+                    | LegalizedScalarInstructionKind::BitOp { .. }
                     | LegalizedScalarInstructionKind::BitwiseOr { .. }
                     | LegalizedScalarInstructionKind::BitwiseXor { .. }
                     | LegalizedScalarInstructionKind::ExactBinary { .. }

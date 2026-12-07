@@ -204,6 +204,7 @@ pub(crate) mod places {
                 | Self::IeeeFloatCompare { .. }
                 | Self::ScalarRepresentationView { .. }
                 | Self::NearestIeeeFloatFusedMultiplyAdd { .. }
+                | Self::IntegerBitOp { .. }
         };
     }
 

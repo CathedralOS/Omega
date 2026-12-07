@@ -587,6 +587,7 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
                 collect_expression(element, calls);
             }
         }
+        E::IntegerBitOp { operand, .. } => collect_expression(operand, calls),
         E::CollectionSubslice {
             base, start, end, ..
         } => {

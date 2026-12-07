@@ -82,6 +82,16 @@ fn same_under_captures(
             (ExpressionKind::Not(a), ExpressionKind::Not(b))
             | (ExpressionKind::BitwiseNot(a), ExpressionKind::BitwiseNot(b))
             | (ExpressionKind::Requalify(a), ExpressionKind::Requalify(b)) => both(a, b),
+            (
+                ExpressionKind::IntegerBitOp {
+                    operation: a_op,
+                    operand: a,
+                },
+                ExpressionKind::IntegerBitOp {
+                    operation: b_op,
+                    operand: b,
+                },
+            ) => a_op == b_op && both(a, b),
             // The same operand converted to the same carrier.
             (ExpressionKind::Cast(a), ExpressionKind::Cast(b)) => both(a, b),
             (
@@ -269,6 +279,7 @@ fn same_under_captures(
                 | ExpressionKind::Strict { .. }
                 | ExpressionKind::Not(_)
                 | ExpressionKind::BitwiseNot(_)
+                | ExpressionKind::IntegerBitOp { .. }
                 | ExpressionKind::Cast(_)
                 | ExpressionKind::Requalify(_)
                 | ExpressionKind::Establish { .. }

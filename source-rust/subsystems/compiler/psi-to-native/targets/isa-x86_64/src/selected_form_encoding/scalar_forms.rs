@@ -577,6 +577,74 @@ pub(crate) fn encode_unchecked(
             }
             bytes.extend([rex64(0, 0, regs[1]), 0xf7, modrm(3, 2, regs[1])]);
         }
+        Kind::TrailingZerosU64 | Kind::TrailingZerosU32 => {
+            let (src, dst) = (regs[0], regs[1]);
+            let is_64 = matches!(kind, Kind::TrailingZerosU64);
+            if is_64 {
+                bytes.extend([rex64(dst, 0, src), 0x0f, 0xbc, modrm(3, dst, src)]);
+            } else {
+                let rex = 0x40 | ((dst >> 3) << 2) | (src >> 3);
+                if rex != 0x40 {
+                    bytes.push(rex);
+                }
+                bytes.extend([0x0f, 0xbc, modrm(3, dst, src)]);
+            }
+            let mov_len: u8 = if dst >= 8 { 6 } else { 5 };
+            bytes.extend([0x75, mov_len]); // jnz +mov_len
+            if dst >= 8 {
+                bytes.push(0x41);
+            }
+            let zero_result: u32 = if is_64 { 64 } else { 32 };
+            bytes.push(0xb8 + (dst & 7));
+            bytes.extend(zero_result.to_le_bytes());
+        }
+        Kind::LeadingZerosU64 | Kind::LeadingZerosU32 => {
+            let (src, dst) = (regs[0], regs[1]);
+            let is_64 = matches!(kind, Kind::LeadingZerosU64);
+            if is_64 {
+                bytes.extend([rex64(dst, 0, src), 0x0f, 0xbd, modrm(3, dst, src)]);
+            } else {
+                let rex = 0x40 | ((dst >> 3) << 2) | (src >> 3);
+                if rex != 0x40 {
+                    bytes.push(rex);
+                }
+                bytes.extend([0x0f, 0xbd, modrm(3, dst, src)]);
+            }
+            let mov_len: u8 = if dst >= 8 { 6 } else { 5 };
+            bytes.extend([0x75, mov_len]); // jnz +mov_len
+            if dst >= 8 {
+                bytes.push(0x41);
+            }
+            let zero_sentinel: u32 = if is_64 { 127 } else { 63 };
+            bytes.push(0xb8 + (dst & 7));
+            bytes.extend(zero_sentinel.to_le_bytes());
+            if dst >= 8 {
+                bytes.push(0x41);
+            }
+            let xor_mask: u8 = if is_64 { 63 } else { 31 };
+            bytes.extend([0x83, modrm(3, 6, dst), xor_mask]);
+        }
+        Kind::SwapBytesU64 => {
+            let (src, dst) = (regs[0], regs[1]);
+            if dst != src {
+                rr64(&mut bytes, 0x89, src, dst);
+            }
+            bytes.extend([rex64(0, 0, dst), 0x0f, 0xc8 + (dst & 7)]);
+        }
+        Kind::SwapBytesU32 => {
+            let (src, dst) = (regs[0], regs[1]);
+            if dst != src {
+                let rex = 0x40 | ((src >> 3) << 2) | (dst >> 3);
+                if rex != 0x40 {
+                    bytes.push(rex);
+                }
+                bytes.extend([0x89, modrm(3, src, dst)]);
+            }
+            if dst >= 8 {
+                bytes.push(0x41);
+            }
+            bytes.extend([0x0f, 0xc8 + (dst & 7)]);
+        }
         Kind::ExactAddI64Immediate { immediate, .. } => {
             append_lea_imm(&mut bytes, regs[0], regs[1], u12(immediate)? as i32);
         }
@@ -748,12 +816,18 @@ pub(crate) fn footprint(
         | Kind::SignExtendI32
         | Kind::ZeroExtendU32
         | Kind::BitwiseNotI64
+        | Kind::SwapBytesU64
+        | Kind::SwapBytesU32
         | exact_add_or_sub_pair_pattern!(..)
         | Kind::ShiftLeftI64Immediate { .. }
         | Kind::ShiftRightU64Immediate { .. }
         | Kind::ShiftRightI64Immediate { .. }
         | Kind::BitwiseAndI64Mask { .. } => (vec![0], vec![1], false),
-        Kind::ExtendIntegerWord(_) => (vec![0], vec![1], true),
+        Kind::ExtendIntegerWord(_)
+        | Kind::TrailingZerosU64
+        | Kind::TrailingZerosU32
+        | Kind::LeadingZerosU64
+        | Kind::LeadingZerosU32 => (vec![0], vec![1], true),
         Kind::CompareI64Zero | Kind::CompareI64Immediate { .. } => (vec![0], vec![], true),
         Kind::CompareI64 => (vec![0, 1], vec![], true),
         Kind::ExactDivideU64 { .. } => (vec![0, 1, 3], vec![2], true),

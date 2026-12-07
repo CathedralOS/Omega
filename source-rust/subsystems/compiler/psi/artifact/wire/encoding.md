@@ -1303,6 +1303,7 @@ crossing id binding the call-side suspension demand; 0 records none).
 | 152 | ByteSequenceWrite | destination place id + structural access + structural path + index value id + value id + length value id + obligation id |
 | 153 | PackedFloatUnary | selector byte (0 SplatF32x8, 1 HsumF32x8), source structural argument |
 | 154 | FxState | `u8` operation (0 Save, 1 Restore) + structural argument |
+| 155 | IntegerBitOp | `u8` operation (0 TrailingZeros, 1 LeadingZeros, 2 SwapBytes) + operand value id |
 
 Tag 142 selects wrapping 16-bit addition (0), wrapping 16-bit subtraction
 (1), a two-input shuffle (2), wrapping 16-byte unsigned addition (3),

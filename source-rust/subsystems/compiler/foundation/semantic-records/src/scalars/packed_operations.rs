@@ -105,3 +105,12 @@ pub enum PackedFloatTernaryOperation {
     FmaF32x4,
     FmaF32x8,
 }
+
+/// Pure scalar bit-count and byte-order operations on unqualified fixed-width
+/// unsigned integers (`u32` and `u64`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ScalarBitOperation {
+    TrailingZeros,
+    LeadingZeros,
+    SwapBytes,
+}

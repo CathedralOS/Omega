@@ -694,6 +694,7 @@ enum PureExprKey {
     IntegerLessThan(ValueId, ValueId),
     IntegerLessOrEqual(ValueId, ValueId),
     IntegerBitwiseNot(ValueId),
+    IntegerBitOp(semantic_vocabulary::ScalarBitOperation, ValueId),
     IntegerBitwiseAnd(ValueId, ValueId),
     IntegerBitwiseOr(ValueId, ValueId),
     IntegerBitwiseXor(ValueId, ValueId),
@@ -732,6 +733,7 @@ fn pure_expr_key(kind: &OperationKind) -> Option<PureExprKey> {
         Op::IntegerLessThan { left, right } => PureExprKey::IntegerLessThan(left, right),
         Op::IntegerLessOrEqual { left, right } => PureExprKey::IntegerLessOrEqual(left, right),
         Op::IntegerBitwiseNot { operand } => PureExprKey::IntegerBitwiseNot(operand),
+        Op::IntegerBitOp { operation, operand } => PureExprKey::IntegerBitOp(operation, operand),
         Op::IntegerBitwiseAnd { left, right } => {
             let (a, b) = ordered_pair(left, right);
             PureExprKey::IntegerBitwiseAnd(a, b)
@@ -931,6 +933,7 @@ fn hoistable_pure_scalar_operands(kind: &OperationKind) -> Option<(bool, [Option
         Op::BooleanConstant { .. } | Op::IntegerConstant { .. } => (true, [None, None]),
         Op::BooleanNot { operand }
         | Op::IntegerBitwiseNot { operand }
+        | Op::IntegerBitOp { operand, .. }
         | Op::IntegerWiden { operand }
         | Op::ScalarRepresentationView {
             operand,

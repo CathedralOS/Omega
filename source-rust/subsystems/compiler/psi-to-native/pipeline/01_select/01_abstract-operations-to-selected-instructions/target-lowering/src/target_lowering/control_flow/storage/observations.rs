@@ -195,6 +195,11 @@ pub(crate) fn lower(
             result,
             ..
         }
+        | AbstractOperation::IntegerBitOp {
+            psi_operation,
+            result,
+            ..
+        }
         | AbstractOperation::IntegerShift {
             psi_operation,
             result,

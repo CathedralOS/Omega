@@ -792,7 +792,10 @@ fn spans(expression: &Expression, binder: &Binder, out: &mut Vec<(SourceSpan, Bi
         | ExpressionKind::ByteSequencePredicate { base, .. } => {
             spans(base, binder, out);
         }
-        ExpressionKind::IsCase { subject, .. } => spans(subject, binder, out),
+        ExpressionKind::IsCase { subject, .. }
+        | ExpressionKind::IntegerBitOp {
+            operand: subject, ..
+        } => spans(subject, binder, out),
         ExpressionKind::Block { value, .. } => {
             if let Some(value) = value {
                 spans(value, binder, out);

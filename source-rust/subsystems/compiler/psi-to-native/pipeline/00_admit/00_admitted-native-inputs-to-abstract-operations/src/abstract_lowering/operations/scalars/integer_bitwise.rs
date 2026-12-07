@@ -17,6 +17,22 @@ pub(crate) fn lower(operation: &Operation) -> Result<AbstractOperation, Lowering
                 operand,
             }
         }
+        OperationKind::IntegerBitOp {
+            operation: bit_op,
+            operand,
+        } => {
+            let Some(scalar_type) = operation.result.expect_scalar().scalar_type.as_integer()
+            else {
+                return Err(LoweringError::VerifiedIntegerBitwiseMalformed(operation.id));
+            };
+            AbstractOperation::IntegerBitOp {
+                psi_operation: operation.id,
+                result: operation.result.expect_scalar().id,
+                scalar_type,
+                operation: bit_op,
+                operand,
+            }
+        }
         OperationKind::IntegerBitwiseAnd { left, right }
         | OperationKind::IntegerBitwiseOr { left, right }
         | OperationKind::IntegerBitwiseXor { left, right } => {

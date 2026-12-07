@@ -1096,6 +1096,22 @@ impl Lowering<'_> {
                 )
                 .map(Reached::Value)
             }
+            ExpressionKind::IntegerBitOp {
+                operation: bit_op,
+                operand,
+            } => {
+                let operand = continuing!(self.scalar(operand));
+                let operation = self.operation_identity(source);
+                self.emit(
+                    operation,
+                    result,
+                    OperationKind::IntegerBitOp {
+                        operation: *bit_op,
+                        operand,
+                    },
+                )
+                .map(Reached::Value)
+            }
             ExpressionKind::Cast(operand_expression) => {
                 let operand = continuing!(self.scalar(operand_expression));
                 let (ScalarType::Integer(from), Some(ScalarType::Integer(to))) =

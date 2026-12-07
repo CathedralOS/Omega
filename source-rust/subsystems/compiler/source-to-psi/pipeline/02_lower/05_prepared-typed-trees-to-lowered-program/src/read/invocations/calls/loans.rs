@@ -1017,6 +1017,7 @@ impl Touches<'_> {
             }
             | ExpressionKind::ReleaseActivationClaim { claim: operand }
             | ExpressionKind::BitwiseNot(operand)
+            | ExpressionKind::IntegerBitOp { operand, .. }
             | ExpressionKind::Cast(operand)
             | ExpressionKind::Requalify(operand)
             | ExpressionKind::Establish { operand, .. }

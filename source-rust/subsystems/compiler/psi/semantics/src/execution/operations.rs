@@ -226,6 +226,7 @@ operation_semantic_rows! {
     IeeeFloatCompare => ("schema:operation:ieee-float-compare", LeafDenotation, None),
     ScalarRepresentationView => ("schema:operation:scalar-representation-view", LeafDenotation, None),
     NearestIeeeFloatFusedMultiplyAdd => ("schema:operation:nearest-ieee-float-fused-multiply-add", LeafDenotation, None),
+    IntegerBitOp => ("schema:operation:integer-bit-op", LeafDenotation, None),
     BooleanStructuralField => ("schema:operation:boolean-structural-field", LeafDenotation, None),
     ScalarStructuralField => ("schema:operation:scalar-structural-field", LeafDenotation, None),
     BooleanNot => ("schema:operation:boolean-not", LeafDenotation,
