@@ -320,14 +320,14 @@ blocks? terminates? {
     machine read_more(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.received < 16384 { true -> blocks? read_chunk(main, window), _ -> blocks? read_close(main, window) }
     }
-    machine read_chunk(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+    machine read_chunk(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? requires main.received < 16384 {
         main.n = |posix_filesystem_host|::PosixFilesystemHost::read(main.fd, @mutable main.buffer[main.received..16384], 16384 - main.received);
         transition main.n > 0 { true -> blocks? read_count(main, window), _ -> blocks? read_close(main, window) }
     }
-    machine read_count(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+    machine read_count(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? requires main.received < 16384 && main.n > 0 {
         transition main.n as u64 <= 16384 - main.received { true -> blocks? read_advance(main, window), _ -> blocks? read_error(main, window) }
     }
-    machine read_advance(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+    machine read_advance(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? requires main.received < 16384 && main.n > 0 && main.n as u64 <= 16384 - main.received {
         main.received = main.received + main.n as u64;
         transition { _ -> blocks? read_more(main, window) }
     }
@@ -353,31 +353,31 @@ blocks? terminates? {
     machine px_b(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.src < 16384 { true -> blocks? px_b_go(main, window), _ -> load_failed(main, window) }
     }
-    machine px_b_go(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+    machine px_b_go(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? requires main.src < 16384 {
         main.b = main.buffer[main.src] as i32;
         main.src = main.src + 1;
         transition main.src < 16384 { true -> blocks? px_g(main, window), _ -> load_failed(main, window) }
     }
-    machine px_g(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+    machine px_g(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? requires main.src < 16384 {
         main.g = main.buffer[main.src] as i32;
         main.src = main.src + 1;
         transition main.src < 16384 { true -> blocks? px_r(main, window), _ -> load_failed(main, window) }
     }
-    machine px_r(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+    machine px_r(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? requires main.src < 16384 {
         main.r = main.buffer[main.src] as i32;
         main.px = (main.r << 16) | (main.g << 8) | main.b;
         transition main.src < 16384 { true -> blocks? px_advance(main, window), _ -> load_failed(main, window) }
     }
-    machine px_advance(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+    machine px_advance(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? requires main.src < 16384 {
         main.src = main.src + 1;
         transition main.dst < 4096 { true -> blocks? px_put(main, window), _ -> load_failed(main, window) }
     }
-    machine px_put(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+    machine px_put(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? requires main.dst < 4096 {
         main.pixels[main.dst] = main.px;
         main.dst = main.dst + 1;
         transition main.col < 63 { true -> blocks? px_next_col(main, window), _ -> blocks? row_done(main, window) }
     }
-    machine px_next_col(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+    machine px_next_col(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? requires main.col < 63 {
         main.col = main.col + 1;
         transition { _ -> blocks? px_b(main, window) }
     }
@@ -389,7 +389,7 @@ blocks? terminates? {
         // proven in range by this guard).
         transition main.dst >= 128 { true -> blocks? prev_row(main, window), _ -> blocks? decoded(main, window) }
     }
-    machine prev_row(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+    machine prev_row(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? requires main.dst >= 128 {
         main.dst = main.dst - 128;
         transition { _ -> blocks? px_b(main, window) }
     }
@@ -443,7 +443,7 @@ blocks? terminates? {
         main.dispatched = Gui::msg_dispatch(@window, main.message);
         transition main.pumped < 16 { true -> blocks? pump_next(main, window), _ -> blocks? liveness(main, window) }
     }
-    machine pump_next(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+    machine pump_next(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? requires main.pumped < 16 {
         main.pumped = main.pumped + 1;
         transition { _ -> blocks? pump_loop(main, window) }
     }
@@ -478,7 +478,7 @@ blocks? terminates? {
         main.next_held = 1;
         transition main.current < 2 { true -> blocks? next_up(main, window), _ -> blocks? next_wrap(main, window) }
     }
-    machine next_up(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+    machine next_up(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? requires main.current < 2 {
         main.current = main.current + 1;
         transition { _ -> blocks? load(main, window) }
     }
@@ -503,7 +503,7 @@ blocks? terminates? {
         main.prev_held = 1;
         transition main.current > 0 { true -> blocks? prev_down(main, window), _ -> blocks? prev_wrap(main, window) }
     }
-    machine prev_down(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+    machine prev_down(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? requires main.current > 0 {
         main.current = main.current - 1;
         transition { _ -> blocks? load(main, window) }
     }
