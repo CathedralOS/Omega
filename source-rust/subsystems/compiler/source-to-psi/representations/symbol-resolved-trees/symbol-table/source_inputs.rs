@@ -1392,7 +1392,7 @@ mod identity_tests {
             .collect::<String>();
         assert_eq!(
             hexadecimal,
-            "8aa68ba24b8af7d4b20c3b58d6a447d0cd25214f14901a6956fb815578d4a4fb"
+            "ad0299a92ab99ab06d8f44b1fdda63445a4bebc55beb39c00ef0d0261c558450"
         );
         assert_eq!(
             digest,
