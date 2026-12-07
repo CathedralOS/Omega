@@ -443,27 +443,83 @@ fn domain_table_retains(base: &SemanticDomainTable, candidate: &SemanticDomainTa
         })
 }
 
+struct SelectedMachineSet {
+    by_slot: Vec<(SymbolHandle, u32)>,
+    overflow: Vec<(SymbolHandle, usize)>,
+}
+
+impl SelectedMachineSet {
+    fn from_unique(selected: &[SymbolHandle]) -> Option<Self> {
+        let mut set = Self {
+            by_slot: Vec::new(),
+            overflow: Vec::new(),
+        };
+        for (ordinal, &symbol) in selected.iter().enumerate() {
+            if !set.insert_unique(symbol, ordinal) {
+                return None;
+            }
+        }
+        Some(set)
+    }
+
+    fn insert_unique(&mut self, symbol: SymbolHandle, ordinal: usize) -> bool {
+        if symbol.is_valid()
+            && let Ok(ordinal_plus_one) = u32::try_from(ordinal + 1)
+        {
+            let slot = symbol.arena_index() as usize;
+            if self.by_slot.len() <= slot {
+                self.by_slot.resize(slot + 1, (SymbolHandle::invalid(), 0));
+            }
+            let (recorded, entry) = self.by_slot[slot];
+            if entry == 0 {
+                self.by_slot[slot] = (symbol, ordinal_plus_one);
+                return true;
+            }
+            if recorded == symbol {
+                return false;
+            }
+        }
+        if self
+            .overflow
+            .iter()
+            .any(|(existing, _)| *existing == symbol)
+        {
+            return false;
+        }
+        self.overflow.push((symbol, ordinal));
+        true
+    }
+
+    fn get(&self, symbol: SymbolHandle) -> Option<usize> {
+        if symbol.is_valid()
+            && let Some(&(recorded, ordinal_plus_one)) =
+                self.by_slot.get(symbol.arena_index() as usize)
+            && ordinal_plus_one != 0
+            && recorded == symbol
+        {
+            return Some((ordinal_plus_one - 1) as usize);
+        }
+        self.overflow
+            .iter()
+            .find_map(|&(existing, ordinal)| (existing == symbol).then_some(ordinal))
+    }
+}
+
 fn resolved_completion_retains_declarations(
     base: &SymbolResolvedTrees,
     candidate: &SymbolResolvedTrees,
     selected: &[SymbolHandle],
 ) -> bool {
-    if candidate.machines.len() < base.machines.len()
-        || selected
-            .iter()
-            .enumerate()
-            .any(|(ordinal, symbol)| selected[..ordinal].contains(symbol))
-        || selected.iter().any(|symbol| {
-            !base
-                .machines
-                .iter()
-                .any(|machine| machine.symbol == *symbol)
-        })
-    {
+    if candidate.machines.len() < base.machines.len() {
         return false;
     }
+    let Some(selected_set) = SelectedMachineSet::from_unique(selected) else {
+        return false;
+    };
+    let mut matched_selected = vec![false; selected.len()];
+    let mut unique_matched = 0usize;
     for (old, new) in base.machines.iter().zip(candidate.machines.iter()) {
-        if !selected.contains(&old.symbol) {
+        let Some(ordinal) = selected_set.get(old.symbol) else {
             if old != new {
                 return false;
             }
@@ -479,6 +535,9 @@ fn resolved_completion_retains_declarations(
                 return false;
             }
             continue;
+        };
+        if !std::mem::replace(&mut matched_selected[ordinal], true) {
+            unique_matched += 1;
         }
         if old.body_status != MachineBodyStatus::Deferred
             || new.body_status != MachineBodyStatus::Complete
@@ -535,6 +594,9 @@ fn resolved_completion_retains_declarations(
                 return false;
             }
         }
+    }
+    if unique_matched != selected.len() {
+        return false;
     }
     candidate.const_declarations.len() >= base.const_declarations.len()
         && candidate
@@ -688,4 +750,28 @@ fn retained_declaration_families_are_exact(
         && candidate.mathematical_definitions == base.mathematical_definitions
         && candidate.conformances == base.conformances
         && candidate.wire_schemas == base.wire_schemas
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SelectedMachineSet;
+    use symbols::SymbolHandle;
+
+    #[test]
+    fn selected_machine_set_rejects_duplicates_and_separates_generations() {
+        let first = SymbolHandle::from_parts(3, 1);
+        let second_gen = SymbolHandle::from_parts(3, 2);
+        let invalid = SymbolHandle::invalid();
+        let set = SelectedMachineSet::from_unique(&[first, second_gen, invalid])
+            .expect("distinct handles must be accepted");
+        assert_eq!(set.get(first), Some(0));
+        assert_eq!(set.get(second_gen), Some(1));
+        assert_eq!(set.get(invalid), Some(2));
+        assert_eq!(set.get(SymbolHandle::from_parts(3, 3)), None);
+        assert_eq!(set.get(SymbolHandle::from_parts(4, 1)), None);
+
+        assert!(SelectedMachineSet::from_unique(&[first, first]).is_none());
+        assert!(SelectedMachineSet::from_unique(&[second_gen, second_gen]).is_none());
+        assert!(SelectedMachineSet::from_unique(&[invalid, invalid]).is_none());
+    }
 }

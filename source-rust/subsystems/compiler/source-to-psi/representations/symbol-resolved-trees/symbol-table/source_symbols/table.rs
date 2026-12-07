@@ -94,13 +94,13 @@ impl std::fmt::Debug for SymbolTable {
 
 impl PartialEq for SymbolTable {
     fn eq(&self, other: &Self) -> bool {
-        self.symbols == other.symbols
-            && self.names == other.names
+        self.symbols.nodes().eq_shared(other.symbols.nodes())
+            && self.names.eq_shared(&other.names)
             && self.sources == other.sources
             && self.source_scoped_top_level_bindings == other.source_scoped_top_level_bindings
             && self.root == other.root
             && self.supplemental_children == other.supplemental_children
-            && self.module_symbols == other.module_symbols
+            && self.module_symbols.eq_shared(&other.module_symbols)
             && self.source_module_index == other.source_module_index
             && self.inherited_symbols == other.inherited_symbols
     }

@@ -160,11 +160,38 @@ pub(crate) fn resolve_deferred_with_entry_files(
     validate_declarations(&prepared.syntax, Some(&selection))?;
     let mut syntax = Arc::new(prepared.syntax);
     let completes_equations = required(&syntax, base.as_deref());
+    let initial_counts = base.is_none().then(|| {
+        (
+            syntax.root_item_count(),
+            syntax.expressions.expression_count() / 4,
+            syntax.statements.statement_count() / 8,
+            syntax.statements.transition_target_count() / 8,
+            syntax.type_references.type_reference_count(),
+            syntax.type_references.constraint_count(),
+        )
+    });
     let seed = |selection: ConstantSelection<'static>| -> Result<Lowerer, Vec<Diagnostic>> {
         let mut lowerer = Lowerer::new(sources.clone(), bindings.clone());
         lowerer.constant_selection = Some(selection);
         if let Some(base) = &base {
             lowerer.seed_resolved_base(Arc::clone(base))?;
+        } else if let Some((
+            root_items,
+            expressions,
+            statements,
+            transition_targets,
+            type_references,
+            constraints,
+        )) = initial_counts
+        {
+            lowerer.symbol_resolved_trees.reserve_for_syntax_counts(
+                root_items,
+                expressions,
+                statements,
+                transition_targets,
+                type_references,
+                constraints,
+            );
         }
         lowerer.structural_type_equations_pending = false;
         if completes_equations {

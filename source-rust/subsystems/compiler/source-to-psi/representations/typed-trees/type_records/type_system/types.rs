@@ -624,6 +624,13 @@ impl TypeReferenceTable {
         }
     }
 
+    pub fn reserve(&mut self, type_references: usize, constraints: usize) {
+        self.type_references.reserve(type_references);
+        self.type_reference_handles.reserve(type_references / 2);
+        self.constraints.reserve(constraints);
+        self.operand_origins.reserve(type_references);
+    }
+
     pub fn insert_type_reference_handles(
         &mut self,
         type_references: impl IntoIterator<Item = TypeReferenceHandle>,

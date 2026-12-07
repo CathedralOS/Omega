@@ -173,6 +173,12 @@ impl StatementTable {
         }
     }
 
+    pub fn reserve(&mut self, statements: usize, transition_targets: usize) {
+        self.statements.reserve(statements);
+        self.expression_handles.reserve(statements);
+        self.transition_targets.reserve(transition_targets);
+    }
+
     pub fn insert(&mut self, statement: StatementNode) -> StatementHandle {
         let local_symbol = statement.as_local_data().map(|local| local.symbol);
         let handle = self.statements.append(statement);

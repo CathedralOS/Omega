@@ -113,6 +113,14 @@ impl Drop for ConstDeclarationMut<'_> {
 }
 
 impl ConstDeclarationTable {
+    pub fn reserve(&mut self, additional: usize) {
+        if additional == 0 {
+            return;
+        }
+        self.arena.reserve(additional);
+        Arc::make_mut(&mut self.by_symbol).reserve(additional);
+    }
+
     pub fn from_rooted_arena(arena: RootedArena<ConstDeclaration>) -> Self {
         let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<ConstDeclaration>>> =
             HandleKeyMap::default();

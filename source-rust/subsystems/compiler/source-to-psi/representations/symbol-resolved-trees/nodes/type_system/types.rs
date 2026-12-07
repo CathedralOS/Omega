@@ -316,6 +316,14 @@ impl TypeReferenceTable {
         }
     }
 
+    pub fn reserve(&mut self, type_references: usize, constraints: usize) {
+        self.nodes.type_references.reserve(type_references);
+        self.spans
+            .type_reference_handles
+            .reserve(type_references / 2);
+        self.spans.constraints.reserve(constraints);
+    }
+
     pub fn insert(&mut self, type_reference: TypeReferenceNode) -> TypeReferenceHandle {
         self.nodes.type_references.insert(type_reference)
     }

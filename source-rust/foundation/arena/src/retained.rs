@@ -330,22 +330,67 @@ impl<T: Default> RetainedArena<T> {
         }
     }
 
+    fn page_stored_rows(page: &Arena<T>) -> impl Iterator<Item = (&T, u32, bool)> {
+        let storage = page.storage_view();
+        storage.items.iter().enumerate().map(move |(slot, row)| {
+            let generation = storage
+                .slots
+                .map_or(storage.fresh_generation, |slots| slots.generations[slot]);
+            let occupied = storage.slots.is_none_or(|slots| slots.occupied[slot]);
+            (row, generation, occupied)
+        })
+    }
+
     fn stored_rows(&self) -> impl Iterator<Item = (&T, u32, bool)> {
         self.directory
             .pages
             .iter()
             .map(|page| page.rows.as_ref())
             .chain(std::iter::once(self.appended.as_ref()))
-            .flat_map(|page| {
-                let storage = page.storage_view();
-                storage.items.iter().enumerate().map(move |(slot, row)| {
-                    let generation = storage
-                        .slots
-                        .map_or(storage.fresh_generation, |slots| slots.generations[slot]);
-                    let occupied = storage.slots.is_none_or(|slots| slots.occupied[slot]);
-                    (row, generation, occupied)
-                })
-            })
+            .flat_map(Self::page_stored_rows)
+    }
+
+    /// Compare two retained arenas whose rows satisfy `Eq`, skipping pages
+    /// shared via `Arc::ptr_eq` instead of comparing every element.
+    pub fn eq_shared(&self, other: &Self) -> bool
+    where
+        T: Eq,
+    {
+        if Arc::ptr_eq(&self.directory, &other.directory)
+            && Arc::ptr_eq(&self.appended, &other.appended)
+            && self.start == other.start
+        {
+            return true;
+        }
+        if self.appended.dummy() != other.appended.dummy()
+            || self.appended.storage_view().fresh_generation
+                != other.appended.storage_view().fresh_generation
+            || self.storage_len() != other.storage_len()
+        {
+            return false;
+        }
+        if self.start == other.start && self.directory.pages.len() == other.directory.pages.len() {
+            let mut aligned = true;
+            for (left, right) in self.directory.pages.iter().zip(&other.directory.pages) {
+                if left.start != right.start
+                    || left.rows.storage_slice().len() != right.rows.storage_slice().len()
+                {
+                    aligned = false;
+                    break;
+                }
+                if !Arc::ptr_eq(&left.rows, &right.rows)
+                    && !Self::page_stored_rows(&left.rows).eq(Self::page_stored_rows(&right.rows))
+                {
+                    return false;
+                }
+            }
+            if aligned {
+                return Arc::ptr_eq(&self.appended, &other.appended)
+                    || Self::page_stored_rows(&self.appended)
+                        .eq(Self::page_stored_rows(&other.appended));
+            }
+        }
+        self.stored_rows().eq(other.stored_rows())
     }
 }
 

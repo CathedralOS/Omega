@@ -165,6 +165,14 @@ impl Drop for MachineMut<'_> {
 }
 
 impl MachineDeclarationTable {
+    pub fn reserve(&mut self, additional: usize) {
+        if additional == 0 {
+            return;
+        }
+        self.arena.reserve(additional);
+        Arc::make_mut(&mut self.by_symbol).reserve(additional);
+    }
+
     pub fn from_rooted_arena(arena: RootedArena<Machine>) -> Self {
         let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<Machine>>> =
             HandleKeyMap::default();
@@ -533,6 +541,14 @@ impl Drop for StateMut<'_> {
 }
 
 impl MachineStateTable {
+    pub fn reserve(&mut self, additional: usize) {
+        if additional == 0 {
+            return;
+        }
+        self.arena.reserve(additional);
+        Arc::make_mut(&mut self.by_symbol).reserve(additional);
+    }
+
     pub fn from_rooted_arena(arena: RootedArena<State>) -> Self {
         let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<State>>> = HandleKeyMap::default();
         let mut by_statement_bucket: HandleKeyMap<(u32, u32), Vec<Handle<State>>> =
@@ -888,6 +904,14 @@ impl Drop for StateParameterMut<'_> {
 }
 
 impl StateParameterTable {
+    pub fn reserve(&mut self, additional: usize) {
+        if additional == 0 {
+            return;
+        }
+        self.arena.reserve(additional);
+        Arc::make_mut(&mut self.by_symbol).reserve(additional);
+    }
+
     pub fn from_rooted_arena(arena: RootedArena<StateParameter>) -> Self {
         let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<StateParameter>>> =
             HandleKeyMap::default();

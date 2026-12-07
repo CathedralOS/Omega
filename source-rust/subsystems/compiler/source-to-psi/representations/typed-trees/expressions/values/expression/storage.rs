@@ -268,6 +268,23 @@ impl ExpressionTable {
         }
     }
 
+    pub fn reserve(&mut self, capacity: ExpressionTableCapacity) {
+        self.expressions.reserve(capacity.expressions);
+        self.expression_roots.reserve(capacity.expressions);
+        self.authored_selection_occurrence_ids
+            .reserve(capacity.authored_selection_occurrences);
+        self.expression_handles.reserve(capacity.expression_handles);
+        self.name_path_members.reserve(capacity.name_path_members);
+        self.name_path_member_symbols
+            .reserve(capacity.name_path_member_symbols);
+        self.struct_fields.reserve(capacity.struct_fields);
+        self.match_arms.reserve(capacity.match_arms);
+        self.match_fields.reserve(capacity.match_fields);
+        self.completed_values.reserve(capacity.completed_values);
+        self.match_proof_selectors
+            .reserve(capacity.match_proof_selectors);
+    }
+
     pub(crate) fn finish_output_page(&mut self) {
         // Later source applications replace expression nodes. Their child
         // lists remain append batches rather than tiny per-owner pages.

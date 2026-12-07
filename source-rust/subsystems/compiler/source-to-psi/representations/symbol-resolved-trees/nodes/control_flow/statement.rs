@@ -359,6 +359,12 @@ impl StatementTable {
         }
     }
 
+    pub fn reserve(&mut self, statements: usize, transition_targets: usize) {
+        self.nodes.statements.reserve(statements);
+        self.nodes.transition_targets.reserve(transition_targets);
+        self.paths.expression_handles.reserve(statements);
+    }
+
     pub fn insert(&mut self, statement: StatementNode) -> StatementHandle {
         self.nodes.statements.append(statement)
     }
