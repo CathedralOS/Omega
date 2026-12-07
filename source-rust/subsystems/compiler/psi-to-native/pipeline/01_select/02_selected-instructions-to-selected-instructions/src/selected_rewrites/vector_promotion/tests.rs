@@ -7199,6 +7199,7 @@ fn folds_boolean_branches_for_immediate_one_not_chain_and_less_or_equal() {
     .into();
     assert!(super::cleanup::fold_boolean_branches(
         &mut func_swap,
+        &env,
         &std::collections::HashSet::new()
     ));
     assert_eq!(func_swap.blocks[0].instructions.len(), 1);
@@ -7298,6 +7299,7 @@ fn folds_boolean_branches_for_immediate_one_not_chain_and_less_or_equal() {
     .into();
     assert!(super::cleanup::fold_boolean_branches(
         &mut func_bump,
+        &env,
         &std::collections::HashSet::new()
     ));
     assert_eq!(func_bump.blocks[0].instructions.len(), 1);
@@ -7321,4 +7323,21 @@ fn folds_boolean_branches_for_immediate_one_not_chain_and_less_or_equal() {
             ..
         }
     ));
+}
+
+#[test]
+fn scalar_unsigned_immediate_limit_queries_target_architecture() {
+    let aarch64 =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let x86_64 =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+            .unwrap();
+
+    assert!(aarch64.admits_scalar_unsigned_immediate(4095));
+    assert!(!aarch64.admits_scalar_unsigned_immediate(4096));
+
+    assert!(x86_64.admits_scalar_unsigned_immediate(4096));
+    assert!(x86_64.admits_scalar_unsigned_immediate(i32::MAX as u64));
+    assert!(!x86_64.admits_scalar_unsigned_immediate(i32::MAX as u64 + 1));
 }
