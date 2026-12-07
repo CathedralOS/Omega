@@ -365,6 +365,8 @@ machine opt_pass_cfg_cleanup_buf(ir: @mutable |fir|::FlatIR, stats: @mutable Psi
         clr_u8_256(reached, 1, ir.block_count);
         seed_consts(ir, is_const, cval, 1);
         fold_branches(ir, is_const, cval, stats, 1);
+        thread_trampolines(ir, stats, 1);
+        fold_branches(ir, is_const, cval, stats, 1);
         reached[1] = 1;
         mark_reach_rounds(ir, reached, 0);
         clean_unreachable_blks(ir, reached, stats, 2);
@@ -434,6 +436,106 @@ machine opt_pass_cfg_cleanup_buf(ir: @mutable |fir|::FlatIR, stats: @mutable Psi
     machine get_c(cv: @[u64; 1024], v: u64) -> u64
     requires v < |fir|::MAX_VALS terminates? {
         cv[v]
+    }
+    // Thread OP_JUMP and OP_BRANCH targets through empty jump-only trampoline blocks.
+    machine thread_trampolines(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64) terminates? {
+        transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
+            true -> step_tt(ir, stats, idx),
+            _ -> {}
+        }
+    }
+    machine step_tt(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64)
+    requires idx < |fir|::MAX_INSTS terminates? {
+        let ins: |fir|::Inst = ir.insts[idx];
+        do_tt(ir, stats, idx, ins);
+        transition { _ -> thread_trampolines(ir, stats, idx + 1) }
+    }
+    machine do_tt(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    requires idx < |fir|::MAX_INSTS terminates? {
+        transition {
+            ins.op == |fir|::OP_JUMP -> {
+                let nt: u64 = resolve_trampoline(ir, ins.arg0, ins.arg0, 0);
+                match nt != ins.arg0 && nt > 0 {
+                    true -> {
+                        ir.insts[idx].arg0 = nt;
+                        stats.cfg_cleaned = match stats.cfg_cleaned < 1000000 { true -> stats.cfg_cleaned + 1, _ -> stats.cfg_cleaned };
+                    },
+                    _ -> {}
+                };
+            },
+            ins.op == |fir|::OP_BRANCH -> {
+                let nt1: u64 = resolve_trampoline(ir, ins.arg1, ins.arg1, 0);
+                let nt2: u64 = resolve_trampoline(ir, ins.imm, ins.imm, 0);
+                match nt1 != ins.arg1 && nt1 > 0 {
+                    true -> {
+                        ir.insts[idx].arg1 = nt1;
+                        stats.cfg_cleaned = match stats.cfg_cleaned < 1000000 { true -> stats.cfg_cleaned + 1, _ -> stats.cfg_cleaned };
+                    },
+                    _ -> {}
+                };
+                match nt2 != ins.imm && nt2 > 0 {
+                    true -> {
+                        ir.insts[idx].imm = nt2;
+                        stats.cfg_cleaned = match stats.cfg_cleaned < 1000000 { true -> stats.cfg_cleaned + 1, _ -> stats.cfg_cleaned };
+                    },
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        }
+    }
+    machine resolve_trampoline(ir: @|fir|::FlatIR, orig: u64, cur: u64, depth: u64) -> u64 terminates? {
+        transition depth < 16 {
+            true -> step_rt(ir, orig, cur, depth),
+            _ -> cur
+        }
+    }
+    machine step_rt(ir: @|fir|::FlatIR, orig: u64, cur: u64, depth: u64) -> u64
+    requires depth < 16 terminates? {
+        let nxt: u64 = empty_jump_target(ir, cur);
+        transition nxt > 0 && nxt != cur && nxt != orig {
+            true -> resolve_trampoline(ir, orig, nxt, depth + 1),
+            _ -> cur
+        }
+    }
+    machine empty_jump_target(ir: @|fir|::FlatIR, b: u64) -> u64 terminates? {
+        transition b > 1 && b <= ir.block_count && b < 256 {
+            true -> chk_empty_blk(ir, b),
+            _ -> 0
+        }
+    }
+    machine chk_empty_blk(ir: @|fir|::FlatIR, b: u64) -> u64
+    requires b < 256 terminates? {
+        let blk: |fir|::Block = ir.blocks[b];
+        let tidx: u64 = blk.term_inst;
+        let ok_rng: bool = blk.first_inst <= 1024 && blk.inst_count <= 1024 && blk.first_inst + blk.inst_count <= 1024;
+        transition ok_rng && tidx > 0 && tidx < |fir|::MAX_INSTS {
+            true -> chk_jump_term(ir, b, blk.first_inst, blk.first_inst + blk.inst_count, tidx),
+            _ -> 0
+        }
+    }
+    machine chk_jump_term(ir: @|fir|::FlatIR, b: u64, fi: u64, end_i: u64, tidx: u64) -> u64
+    requires tidx < |fir|::MAX_INSTS terminates? {
+        let t: |fir|::Inst = ir.insts[tidx];
+        let tgt: u64 = t.arg0;
+        transition t.op == |fir|::OP_JUMP && tgt > 0 && tgt <= ir.block_count && tgt < 256 && tgt != b {
+            true -> match all_nop_except(ir, fi, end_i, tidx) { true -> tgt, _ -> 0 },
+            _ -> 0
+        }
+    }
+    machine all_nop_except(ir: @|fir|::FlatIR, i: u64, end_i: u64, tidx: u64) -> bool terminates? {
+        transition i < end_i && i < |fir|::MAX_INSTS {
+            true -> step_an(ir, i, end_i, tidx),
+            _ -> true
+        }
+    }
+    machine step_an(ir: @|fir|::FlatIR, i: u64, end_i: u64, tidx: u64) -> bool
+    requires i < |fir|::MAX_INSTS terminates? {
+        let skip: bool = i == tidx || ir.insts[i].op == |fir|::OP_NOP || (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+        transition skip {
+            true -> all_nop_except(ir, i + 1, end_i, tidx),
+            _ -> false
+        }
     }
     machine mark_reach_rounds(ir: @|fir|::FlatIR, reached: @mutable [u8; 256], round: u64) terminates? {
         transition round < 128 {
