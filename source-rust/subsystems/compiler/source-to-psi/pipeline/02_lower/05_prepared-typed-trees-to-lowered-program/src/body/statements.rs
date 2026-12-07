@@ -73,6 +73,7 @@ pub enum Statement {
     /// `requires` and `ensures` propositions use `scalar_clause_slots`
     /// (`ValueId(k + 1)`) and `structural_clause_slots` (`PlaceId(k + 1)`).
     AssemblyGraph {
+        hardware_entry: Option<language_core::inline_assembly::AssemblyHardwareEntry>,
         scratch_slots: Vec<usize>,
         hardware_registers: Vec<(usize, language_core::inline_assembly::AsmRegisterView)>,
         scalar_clause_slots: Vec<usize>,

@@ -14,6 +14,33 @@ pub(crate) fn selection_constraints(
     for function in &legalized.plan().scalar_functions {
         let required =
             crate::instruction_selection::selection::value_transport::required_values(function);
+        if let Some(hardware_entry) = legalized
+            .plan()
+            .function_abi(function.machine)
+            .and_then(|abi| abi.assembly_hardware_entry)
+        {
+            if hardware_entry == terminal_psi::AssemblyHardwareEntry::Syscall
+                && function.parameters.len() == 3
+            {
+                for (index, register) in [
+                    (0usize, MachineRegister::X86Rcx),
+                    (1usize, MachineRegister::X86R11),
+                ] {
+                    let parameter = &function.parameters[index];
+                    if required.contains(&parameter.value) {
+                        push_fixed_input(
+                            &mut fixed_inputs,
+                            environment,
+                            function.machine,
+                            parameter.value,
+                            index,
+                            register,
+                        );
+                    }
+                }
+            }
+            continue;
+        }
         for (index, parameter) in function.parameters.iter().enumerate() {
             if !required.contains(&parameter.value) {
                 continue;

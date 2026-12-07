@@ -175,6 +175,7 @@ pub fn target_plan(
         functions: vec![TargetFunction {
             assembly_return: None,
             assembly_register_versions: Vec::new(),
+            assembly_hardware_entry: None,
             machine: function.machine,
             attachment: None,
             scalar_abi: None,

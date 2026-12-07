@@ -182,6 +182,17 @@ impl TerminalMachine {
             .iter()
             .find(|parameter| parameter.place == place)
     }
+
+    /// Returns the modeled x86-64 hardware arrival frame if this machine is an
+    /// exact-control hardware-entry `asm machine`.
+    pub fn hardware_entry(&self) -> Option<crate::AssemblyHardwareEntry> {
+        self.blocks
+            .iter()
+            .find_map(|block| match block.assembly_exit {
+                Some(crate::AssemblyExitConstraint::HardwareEntryExit(entry)) => Some(entry),
+                _ => None,
+            })
+    }
 }
 
 pub fn structural_parameter_position(

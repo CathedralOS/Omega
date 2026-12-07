@@ -8,8 +8,4 @@ Use the [sample loop](AGENTS.md#the-sample-loop) for a repair. Find Rust owners 
 
 ## Compiler and proof closure
 
-- **X86-EXACT-CONTROL-TRAP-ENTRY.** Implement the remaining x86/x86-64 checked-assembly and interrupt-installation pieces governed by [assembly.md](wiki/spec/language/assembly.md#privilege-and-trap-frame-instructions), [interrupt_obligations.md](wiki/spec/build/interrupt_obligations.md), and [hardware_materialization.md](wiki/spec/build/hardware_materialization.md#checked-instructions) so freestanding kernels (including Cathedral's Ring-3 trap/syscall entry) write trap-frame capture and context switches in checked `asm` without a compiler-hardcoded `TrapFrame` in `core`:
-  - Realize exact-control hardware-entry `asm machine` lowering (zero uncontracted prologue/epilogue, modeled hardware arrival frame on entry, linear `InterruptAcknowledgement in Pending` discharge across modeled exit instructions).
-  - Model the remaining x86/x86-64 machine-control instructions with reach, state, and linear obligations: `mov reg, cr2`, `swapgs`, full-context non-returning `iretq`/`sysretq` exits, and `wrmsr` accepting a compiler-sealed entry-stub identity for `IA32_LSTAR`.
-
 - **PACKAGES-UPDATE-TIMEOUT.** Fix why `packages update` exceeds the 1,800-second timeout on [pump_network_operating_point](samples/programs/scientific/pump_network_operating_point), then pass its full Linux x86-64 gate against its frozen cases.

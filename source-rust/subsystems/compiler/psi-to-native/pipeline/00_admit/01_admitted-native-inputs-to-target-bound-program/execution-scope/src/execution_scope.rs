@@ -37,6 +37,7 @@ pub fn derive_native_scope(
             reach.emitted,
             reach.selected_candidate_positions,
             reach.assembly_returns,
+            reach.assembly_hardware_entries,
             reach.prepared_workers,
         )
         .map_err(|reason| {
@@ -61,6 +62,7 @@ struct ScopeInputs<'a> {
 struct TargetReach {
     prepared_workers: Vec<target_bound_program::PreparedWorker>,
     assembly_returns: Vec<target_bound_program::AssemblyCallingPlan>,
+    assembly_hardware_entries: Vec<target_bound_program::AssemblyHardwareEntryPlan>,
     emitted: ExecutionReach,
     selected_candidate_positions: Vec<usize>,
 }
@@ -214,6 +216,7 @@ impl TargetReach {
         pending.extend_from_slice(extra_roots);
         let mut machines = Vec::new();
         let mut assembly_returns = Vec::new();
+        let mut assembly_hardware_entries = Vec::new();
         while let Some(machine) = pending.pop() {
             let position = function_positions
                 .binary_search_by_key(&machine, |(identity, _)| *identity)
@@ -242,6 +245,15 @@ impl TargetReach {
                 ))
             })? {
                 assembly_returns.push(plan);
+            }
+            if let Some(plan) = assembly_returns::bind_hardware_entry(profile, module, body)
+                .map_err(|reason| {
+                    NativeExecutionScopeError::TargetContext(format!(
+                        "hardware-entry assembly in machine {machine:?}: {reason}"
+                    ))
+                })?
+            {
+                assembly_hardware_entries.push(plan);
             }
             for block in &body.blocks {
                 for operation in &block.operations {
@@ -373,6 +385,7 @@ impl TargetReach {
         );
         Ok(Self {
             assembly_returns,
+            assembly_hardware_entries,
             prepared_workers: index.prepared_workers,
             emitted,
             selected_candidate_positions: index.selected_candidate_positions,

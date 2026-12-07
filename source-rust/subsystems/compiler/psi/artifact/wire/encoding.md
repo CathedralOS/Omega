@@ -165,7 +165,12 @@ block terminator. Tag 1 carries a successor block ID followed by a counted list
 of register-view bytes. The successor is the jump target or the conditional's
 not-taken target. Each register holds the ordinary scalar edge argument at the
 same position and supplies the corresponding successor parameter. Tag 2 carries
-one register-view byte for the ordinary scalar return value.
+one register-view byte for the ordinary scalar return value. Tag 3
+(`HardwareEntryExit`) carries one hardware arrival-frame tag byte (`1`
+`IdtNoErrorCode` 5-qword IDT frame at `[RSP]`, `2` `IdtErrorCode` 6-qword IDT
+frame at `[RSP]`, `3` `Syscall` `RCX`/`R11`/`RSP` arrival with user `GS.base`)
+on a `PrivilegeExit` block of an x86-64 exact-control hardware-entry
+`asm machine`.
 
 Register bytes 0–13 select `eax`, `ebx`, `ecx`, `edx`, `esi`, `edi`, then
 `r8d` through `r15d`. Bytes 22–50 select `w0` through `w28`. Other bytes

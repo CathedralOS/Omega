@@ -102,6 +102,7 @@ pub(crate) fn lower(
             },
         });
     }
+    let is_machine_body = graph.is_machine_body;
     let target_requirement = graph.target_requirement;
     let source_primitives = declarations
         .assembly_expressions
@@ -152,6 +153,7 @@ pub(crate) fn lower(
             .with_refusal_kind(TypingRefusalKind::AssemblyLoweringInvalid)
     })?;
     let graph = table.insert_assembly(AssemblyControlFlow {
+        is_machine_body,
         target_requirement,
         blocks,
         statement_count,

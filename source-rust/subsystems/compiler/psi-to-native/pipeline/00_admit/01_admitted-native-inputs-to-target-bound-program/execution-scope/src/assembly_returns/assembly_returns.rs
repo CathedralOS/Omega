@@ -4,8 +4,11 @@ mod versions;
 use calling_conventions::{
     CallSignature, CallingPolicy, EntryControl, ValueLocation, ValueShape, evaluate_call_plan,
 };
+use semantic_vocabulary::{IntegerSign, ScalarType};
 use terminal_psi::{
-    AssemblyExitConstraint, TerminalMachine, TerminalMachineResult, TerminalModule,
+    ArrayExtent, AssemblyExitConstraint, AssemblyHardwareEntry, RegisterTargetApplicability,
+    StructuralAccess, StructuralMultiplicity, StructuralTypeShape, TerminalMachine,
+    TerminalMachineResult, TerminalModule, Terminator,
 };
 
 pub(super) fn bind(
@@ -105,5 +108,181 @@ pub(super) fn bind(
         result: view,
         assembly_register_versions: versions::derive(machine, view)?,
         call: plan,
+    }))
+}
+
+pub(super) fn bind_hardware_entry(
+    profile: target::TargetProfile,
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+) -> Result<Option<target_bound_program::AssemblyHardwareEntryPlan>, String> {
+    let mut entries = machine
+        .blocks
+        .iter()
+        .filter_map(|block| match block.assembly_exit {
+            Some(AssemblyExitConstraint::HardwareEntryExit(entry)) => Some(entry),
+            _ => None,
+        });
+    let Some(entry) = entries.next() else {
+        return Ok(None);
+    };
+    if entries.any(|other| other != entry) {
+        return Err("exit paths disagree on the hardware-entry arrival contract".into());
+    }
+    if profile.native_target().architecture != target::Architecture::X86_64
+        || machine.assembly_target_requirement != RegisterTargetApplicability::X86_64
+    {
+        return Err("exact-control hardware-entry assembly requires an x86-64 target".into());
+    }
+    if module
+        .interfaces
+        .provider_candidates
+        .iter()
+        .any(|row| row.candidate == machine.id)
+    {
+        return Err(
+            "exact-control hardware-entry assembly cannot be selected as an ordinary provider"
+                .into(),
+        );
+    }
+    if !machine.entry_claims.is_empty() {
+        return Err(
+            "exact-control hardware-entry assembly cannot require ordinary entry claims".into(),
+        );
+    }
+    if !matches!(machine.result, TerminalMachineResult::Unit) {
+        return Err("exact-control hardware-entry assembly requires a unit result".into());
+    }
+    for block in &machine.blocks {
+        if matches!(
+            block.assembly_exit,
+            Some(AssemblyExitConstraint::ScalarReturn(_))
+        ) {
+            return Err(
+                "exact-control hardware-entry assembly cannot mix scalar register returns with privilege exits"
+                    .into(),
+            );
+        }
+        if matches!(
+            block.terminator,
+            Terminator::Return { .. }
+                | Terminator::ReturnUnit { .. }
+                | Terminator::ReturnStructural { .. }
+        ) {
+            return Err(
+                "exact-control hardware-entry assembly cannot mix ordinary returns with privilege exits"
+                    .into(),
+            );
+        }
+        if matches!(block.terminator, Terminator::PrivilegeExit { .. })
+            && block.assembly_exit != Some(AssemblyExitConstraint::HardwareEntryExit(entry))
+        {
+            return Err(
+                "every privilege exit in an exact-control hardware-entry machine must carry its arrival contract"
+                    .into(),
+            );
+        }
+        if matches!(
+            block.assembly_exit,
+            Some(AssemblyExitConstraint::HardwareEntryExit(_))
+        ) && !matches!(block.terminator, Terminator::PrivilegeExit { .. })
+        {
+            return Err(
+                "exact-control hardware-entry exit requires a privilege-exit terminator".into(),
+            );
+        }
+    }
+    let is_u64 = |ty: ScalarType| {
+        matches!(
+            ty,
+            ScalarType::Integer(integer)
+                if !integer.is_address()
+                    && integer.sign() == IntegerSign::Unsigned
+                    && integer.bits() == Some(64)
+        )
+    };
+    let is_u64_fixed_array = |ty: semantic_vocabulary::StructuralTypeId, expected_len: u64| {
+        let Some(decl) = module.structural_type(ty) else {
+            return false;
+        };
+        let StructuralTypeShape::FixedArray {
+            element,
+            length: ArrayExtent::Literal(len),
+        } = decl.shape
+        else {
+            return false;
+        };
+        len == expected_len
+            && module.structural_type(element).is_some_and(|elem| {
+                matches!(elem.shape, StructuralTypeShape::PrimitiveScalar(scalar) if is_u64(scalar))
+            })
+    };
+    let is_linear_opaque = |param: &terminal_psi::StructuralParameterDeclaration| {
+        param.access == StructuralAccess::Owned
+            && param.multiplicity == StructuralMultiplicity::Linear
+            && module
+                .structural_type(param.structural_type)
+                .is_some_and(|decl| matches!(decl.shape, StructuralTypeShape::Opaque))
+    };
+    match entry {
+        AssemblyHardwareEntry::IdtNoErrorCode | AssemblyHardwareEntry::IdtErrorCode => {
+            if !machine.parameters.is_empty() {
+                return Err(
+                    "IDT exact-control hardware-entry assembly cannot take scalar register parameters"
+                        .into(),
+                );
+            }
+            let expected_words = entry.idt_frame_words().expect("IDT entry has frame words");
+            let mut saw_frame = false;
+            let mut saw_ack = false;
+            for param in &machine.structural_parameters {
+                let is_frame = matches!(
+                    param.access,
+                    StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+                ) && is_u64_fixed_array(param.structural_type, expected_words);
+                if is_frame && !saw_frame && !saw_ack {
+                    saw_frame = true;
+                } else if is_linear_opaque(param) && !saw_ack {
+                    saw_ack = true;
+                } else {
+                    return Err(
+                        "IDT exact-control hardware-entry parameter disagrees with its hardware arrival frame"
+                            .into(),
+                    );
+                }
+            }
+            if entry == AssemblyHardwareEntry::IdtErrorCode && !saw_frame {
+                return Err(
+                    "6-qword IDT exact-control hardware-entry requires a borrowed `[u64; 6]` arrival frame parameter"
+                        .into(),
+                );
+            }
+        }
+        AssemblyHardwareEntry::Syscall => {
+            if !(machine.parameters.is_empty()
+                || (machine.parameters.len() == 3
+                    && machine
+                        .parameters
+                        .iter()
+                        .all(|param| is_u64(param.scalar_type))))
+            {
+                return Err(
+                    "SYSCALL exact-control hardware-entry takes either no scalar parameters or `(user_rip: u64, user_rflags: u64, user_rsp: u64)`"
+                        .into(),
+                );
+            }
+            if machine.structural_parameters.len() > 1
+                || !machine.structural_parameters.iter().all(is_linear_opaque)
+            {
+                return Err(
+                    "SYSCALL exact-control hardware-entry cannot take unmodeled structural parameters"
+                        .into(),
+                );
+            }
+        }
+    }
+    Ok(Some(target_bound_program::AssemblyHardwareEntryPlan {
+        machine: machine.id,
+        entry,
     }))
 }

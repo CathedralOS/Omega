@@ -11,8 +11,8 @@ mod native_execution_scope;
 
 pub use entry_call::SelectedProgramEntryCall;
 pub use native_execution_scope::{
-    AssemblyCallingPlan, NativeExecutionScope, NativeRoot, NativeScopeBinding, NativeScopeSource,
-    ScopedProviderSelection,
+    AssemblyCallingPlan, AssemblyHardwareEntryPlan, NativeExecutionScope, NativeRoot,
+    NativeScopeBinding, NativeScopeSource, ScopedProviderSelection,
 };
 pub use provider_bindings::{
     SelectedProviderAdapter, SelectedProviderAdapters, retain_selected_provider_adapters,

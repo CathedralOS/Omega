@@ -258,6 +258,10 @@ pub(crate) fn select_function(
         wide_definitions: Vec::new(),
         transport: structural::Transport::default(),
     };
+    let hardware_entry = input
+        .plan()
+        .function_abi(source.machine)
+        .and_then(|abi| abi.assembly_hardware_entry);
     structural::indirect_results::entry(source, environment, &mut builder)?;
     if let Some(abi) = input.plan().function_abi(source.machine) {
         builder.required_values.extend(
@@ -266,97 +270,197 @@ pub(crate) fn select_function(
                 .map(|version| version.value),
         );
     }
-    structural::entry(function, source, environment, &mut builder)?;
-    for (index, parameter) in source.parameters.iter().enumerate() {
-        if wide_integer::is_wide_integer(parameter.scalar_type).is_some() {
-            continue;
-        }
-        if scalar_stack_placement(&parameter.placement).is_some() {
-            continue;
-        }
-        if !builder.required_values.contains(&parameter.value) {
-            continue;
-        }
-        let [
-            ValueLocation::Register {
-                register,
-                value_byte_offset: 0,
-                byte_size,
-            },
-        ] = parameter.placement.locations.as_slice()
-        else {
-            return Err(invalid());
-        };
-        if calling_conventions::ValueShape::for_internal_scalar(parameter.scalar_type).is_none_or(
-            |carrier| carrier.byte_size != *byte_size || carrier != parameter.placement.shape,
-        ) {
+    structural::entry(function, source, hardware_entry, environment, &mut builder)?;
+    if let Some(hardware_entry) = hardware_entry {
+        if environment.target().architecture != target::Architecture::X86_64 {
             return Err(invalid());
         }
-        let fixed = fixed_input_constraint(
-            source.machine,
-            parameter.value,
-            index,
-            *register,
-            &constraints.fixed_inputs,
-        )
-        .ok_or_else(invalid)?;
-        if environment.fixed_register_view(*register) != Some(fixed.fixed_view) {
-            return Err(invalid());
+        match hardware_entry {
+            terminal_psi::AssemblyHardwareEntry::IdtNoErrorCode
+            | terminal_psi::AssemblyHardwareEntry::IdtErrorCode => {
+                if !source.parameters.is_empty() {
+                    return Err(invalid());
+                }
+            }
+            terminal_psi::AssemblyHardwareEntry::Syscall => {
+                if !source.parameters.is_empty() && source.parameters.len() != 3 {
+                    return Err(invalid());
+                }
+                if source.parameters.len() == 3 {
+                    for (index, register) in [
+                        (0usize, target_vocabulary::MachineRegister::X86Rcx),
+                        (1usize, target_vocabulary::MachineRegister::X86R11),
+                    ] {
+                        let parameter = &source.parameters[index];
+                        if calling_conventions::ValueShape::for_internal_scalar(
+                            parameter.scalar_type,
+                        ) != Some(calling_conventions::ValueShape::integer(8, 8))
+                        {
+                            return Err(invalid());
+                        }
+                        if !builder.required_values.contains(&parameter.value) {
+                            continue;
+                        }
+                        let fixed = fixed_input_constraint(
+                            source.machine,
+                            parameter.value,
+                            index,
+                            register,
+                            &constraints.fixed_inputs,
+                        )
+                        .ok_or_else(invalid)?;
+                        if environment.fixed_register_view(register) != Some(fixed.fixed_view) {
+                            return Err(invalid());
+                        }
+                        let id = VirtualRegisterId(
+                            builder.registers.len().try_into().map_err(|_| invalid())?,
+                        );
+                        builder.registers.push(VirtualRegister {
+                            id,
+                            scalar_type: parameter.scalar_type.as_checking(),
+                            class,
+                            origin: VirtualRegisterOrigin::EntryParameter {
+                                source_value: parameter.value,
+                                parameter_index: index,
+                            },
+                            definition_site: Some(parameter.definition_site),
+                            entry_fixed_view: Some(fixed.fixed_view),
+                        });
+                        builder.definitions.push((
+                            parameter.value,
+                            id,
+                            parameter.definition_site,
+                            parameter.scalar_type,
+                        ));
+                    }
+                    for index in 0..builder.definitions.len() {
+                        let (value, input, site, scalar_type) = builder.definitions[index];
+                        let output = builder.copy(input, value, site, scalar_type)?;
+                        builder.definitions[index].1 = output;
+                    }
+                    let rsp_parameter = &source.parameters[2];
+                    if calling_conventions::ValueShape::for_internal_scalar(
+                        rsp_parameter.scalar_type,
+                    ) != Some(calling_conventions::ValueShape::integer(8, 8))
+                    {
+                        return Err(invalid());
+                    }
+                    if builder.required_values.contains(&rsp_parameter.value) {
+                        let output = builder.register(
+                            rsp_parameter.value,
+                            rsp_parameter.definition_site,
+                            rsp_parameter.scalar_type,
+                        )?;
+                        builder.emit_frame_address(
+                            FrameStorageSlotId::ActivationBase,
+                            output,
+                            value_provenance(rsp_parameter.value),
+                        )?;
+                        builder.definitions.push((
+                            rsp_parameter.value,
+                            output,
+                            rsp_parameter.definition_site,
+                            rsp_parameter.scalar_type,
+                        ));
+                    }
+                }
+            }
         }
-        let id = VirtualRegisterId(builder.registers.len().try_into().map_err(|_| invalid())?);
-        let parameter_class = if let Some((_, key)) =
-            incoming_float_transfer(parameter.scalar_type.as_checking(), &constraints.keys)
-        {
-            row(catalog, key)?
-                .operands
-                .first()
-                .ok_or_else(invalid)?
-                .class
-        } else {
-            class
-        };
-        builder.registers.push(VirtualRegister {
-            id,
-            scalar_type: parameter.scalar_type.as_checking(),
-            class: parameter_class,
-            origin: VirtualRegisterOrigin::EntryParameter {
-                source_value: parameter.value,
-                parameter_index: index,
-            },
-            definition_site: Some(parameter.definition_site),
-            entry_fixed_view: Some(fixed.fixed_view),
-        });
-        builder.definitions.push((
-            parameter.value,
-            id,
-            parameter.definition_site,
-            parameter.scalar_type,
-        ));
+    } else {
+        for (index, parameter) in source.parameters.iter().enumerate() {
+            if wide_integer::is_wide_integer(parameter.scalar_type).is_some() {
+                continue;
+            }
+            if scalar_stack_placement(&parameter.placement).is_some() {
+                continue;
+            }
+            if !builder.required_values.contains(&parameter.value) {
+                continue;
+            }
+            let [
+                ValueLocation::Register {
+                    register,
+                    value_byte_offset: 0,
+                    byte_size,
+                },
+            ] = parameter.placement.locations.as_slice()
+            else {
+                return Err(invalid());
+            };
+            if calling_conventions::ValueShape::for_internal_scalar(parameter.scalar_type)
+                .is_none_or(|carrier| {
+                    carrier.byte_size != *byte_size || carrier != parameter.placement.shape
+                })
+            {
+                return Err(invalid());
+            }
+            let fixed = fixed_input_constraint(
+                source.machine,
+                parameter.value,
+                index,
+                *register,
+                &constraints.fixed_inputs,
+            )
+            .ok_or_else(invalid)?;
+            if environment.fixed_register_view(*register) != Some(fixed.fixed_view) {
+                return Err(invalid());
+            }
+            let id = VirtualRegisterId(builder.registers.len().try_into().map_err(|_| invalid())?);
+            let parameter_class = if let Some((_, key)) =
+                incoming_float_transfer(parameter.scalar_type.as_checking(), &constraints.keys)
+            {
+                row(catalog, key)?
+                    .operands
+                    .first()
+                    .ok_or_else(invalid)?
+                    .class
+            } else {
+                class
+            };
+            builder.registers.push(VirtualRegister {
+                id,
+                scalar_type: parameter.scalar_type.as_checking(),
+                class: parameter_class,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: parameter.value,
+                    parameter_index: index,
+                },
+                definition_site: Some(parameter.definition_site),
+                entry_fixed_view: Some(fixed.fixed_view),
+            });
+            builder.definitions.push((
+                parameter.value,
+                id,
+                parameter.definition_site,
+                parameter.scalar_type,
+            ));
+        }
+        for index in 0..builder.definitions.len() {
+            let (value, input, site, scalar_type) = builder.definitions[index];
+            let output = if let Some((kind, key)) =
+                incoming_float_transfer(scalar_type.as_checking(), &constraints.keys)
+            {
+                let output = builder.register(value, site, scalar_type)?;
+                builder.emit(kind, key, &[input, output], value_provenance(value))?;
+                output
+            } else if integer_carrier_normalization(scalar_type) != SelectedInstructionKind::CopyI64
+            {
+                let output = builder.register(value, site, scalar_type)?;
+                let (kind, key) =
+                    crate::instruction_selection::selection::scalar_call_abi::integer_carrier_transfer(
+                        scalar_type,
+                        &constraints.keys,
+                    );
+                builder.emit(kind, key, &[input, output], value_provenance(value))?;
+                output
+            } else {
+                builder.copy(input, value, site, scalar_type)?
+            };
+            builder.definitions[index].1 = output;
+        }
+        scalar_stack::entry(source, &mut builder)?;
+        wide_integer::abi::entry_parameters(source, environment, &mut builder)?;
     }
-    for index in 0..builder.definitions.len() {
-        let (value, input, site, scalar_type) = builder.definitions[index];
-        let output = if let Some((kind, key)) =
-            incoming_float_transfer(scalar_type.as_checking(), &constraints.keys)
-        {
-            let output = builder.register(value, site, scalar_type)?;
-            builder.emit(kind, key, &[input, output], value_provenance(value))?;
-            output
-        } else if integer_carrier_normalization(scalar_type) != SelectedInstructionKind::CopyI64 {
-            let output = builder.register(value, site, scalar_type)?;
-            let (kind, key) =
-                crate::instruction_selection::selection::scalar_call_abi::integer_carrier_transfer(
-                    scalar_type,
-                    &constraints.keys,
-                );
-            builder.emit(kind, key, &[input, output], value_provenance(value))?;
-            output
-        } else {
-            builder.copy(input, value, site, scalar_type)?
-        };
-        builder.definitions[index].1 = output;
-    }
-    scalar_stack::entry(source, &mut builder)?;
-    wide_integer::abi::entry_parameters(source, environment, &mut builder)?;
     for (block_index, source_index) in order.iter().copied().enumerate() {
         let block = &source.blocks[source_index];
         let block_id = SelectedBlockId(u32::try_from(block_index).map_err(|_| invalid())?);

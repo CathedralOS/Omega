@@ -101,6 +101,23 @@ impl<'model> DirectTraversal<'model> {
             });
     }
 
+    /// Exact-control hardware-entry `asm machine`s have no caller ABI and never
+    /// execute an ordinary return, so they incur zero compiler-inserted callee-save
+    /// preservation slots.
+    pub fn walk_hardware_entry_function(
+        &mut self,
+        function: &selected_instructions::SelectedFunction,
+        homes: &register_homes::FunctionRegisterHomes,
+    ) -> Result<(), AllocatedCalleeSavedRequirementError> {
+        if function.machine != homes.machine {
+            return Err(AllocatedCalleeSavedRequirementError::HomeRosterMismatch);
+        }
+        let _ = HomeIndex::new(homes)?;
+        self.function_count = add(self.function_count, 1)?;
+        self.finish(function.machine, BTreeMap::new());
+        Ok(())
+    }
+
     pub fn walk_function(
         &mut self,
         function: &selected_instructions::SelectedFunction,

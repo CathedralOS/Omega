@@ -470,6 +470,15 @@ impl AdmittedLoweringFacts {
             .assembly_call_plan(machine)
     }
 
+    pub fn assembly_hardware_entry(
+        &self,
+        machine: semantic_vocabulary::MachineId,
+    ) -> Option<terminal_psi::AssemblyHardwareEntry> {
+        self.native_execution_scope
+            .as_ref()?
+            .assembly_hardware_entry(machine)
+    }
+
     pub fn require_lowering_context(
         &self,
         plan: &AbstractOperationPlan,

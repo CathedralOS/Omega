@@ -16,6 +16,8 @@ pub struct LegalizedFunctionAbi {
     /// The register named by a checked assembly return. Its physical callee boundary must survive lowering.
     pub assembly_return: Option<terminal_psi::AsmRegisterView>,
     pub assembly_register_versions: Vec<operation_operands::values::AssemblyRegisterVersion>,
+    /// The exact-control hardware-entry arrival contract for an x86-64 `asm machine` entered by hardware.
+    pub assembly_hardware_entry: Option<terminal_psi::AssemblyHardwareEntry>,
     pub machine: MachineId,
     /// The function's own calling plan, whatever its result shape.
     pub call_plan: CallPlan,
