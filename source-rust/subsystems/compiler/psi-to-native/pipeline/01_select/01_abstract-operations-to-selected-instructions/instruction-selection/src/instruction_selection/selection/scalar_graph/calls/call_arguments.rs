@@ -662,7 +662,18 @@ fn place_pointer_argument(
     pointer: VirtualRegisterId,
 ) -> Result<Option<VirtualRegisterId>, SelectedInstructionError> {
     let Some(stack_byte_offset) = stack_pointer_offset(&target.destination) else {
-        return Ok(Some(pointer));
+        // Call operands pin each argument to a fixed ABI register. Give every
+        // register-passed pointer a fresh unpinned virtual register so an
+        // entry-pinned parameter or aliased pointer never acquires two
+        // conflicting fixed views at the same call site; register coalescing
+        // still eliminates the copy when the source already sits in place.
+        let output = super::super::structural::transport_register(
+            builder,
+            pointer_place,
+            target.source_byte_offset,
+        )?;
+        builder.emit_copy_i64(pointer, output, invocation_provenance(operation))?;
+        return Ok(Some(output));
     };
     let slot = selected_instructions::OutgoingArgumentSlotId {
         role: selected_instructions::OutgoingArgumentSlotRole::Argument,
