@@ -584,6 +584,7 @@ mod tests {
         let abi = target_vocabulary::function_abi::LegalizedFunctionAbi {
             assembly_return: None,
             assembly_register_versions: Vec::new(),
+            assembly_hardware_entry: None,
             machine: original.entry,
             call_plan: calling_conventions::evaluate_call_plan(
                 calling_conventions::CallingPolicy::MicrosoftX64,

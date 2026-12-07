@@ -287,6 +287,7 @@ impl<'t> Program<'t> {
                         id,
                         state.symbol,
                         &slots,
+                        signature.parameters.len(),
                         graph,
                         local,
                         signature.result,

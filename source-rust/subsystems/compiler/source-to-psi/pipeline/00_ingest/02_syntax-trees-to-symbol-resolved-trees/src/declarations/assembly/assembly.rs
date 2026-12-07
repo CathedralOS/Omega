@@ -534,6 +534,7 @@ fn expand(
         syntax_trees
             .statements
             .insert_assembly(syntax_trees::statement::AssemblyControlFlow {
+                is_machine_body: contract.is_machine_body,
                 target_requirement,
                 blocks,
                 scratch,

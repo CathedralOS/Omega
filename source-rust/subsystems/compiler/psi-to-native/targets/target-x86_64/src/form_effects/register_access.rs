@@ -353,9 +353,11 @@ pub fn declaration(
         family(operation).expect("x86 register family"),
         if matches!(
             operation,
-            Operation::ProcessorHalt | Operation::SwapGsBase | Operation::InterruptControl(_)
+            Operation::ProcessorHalt | Operation::InterruptControl(_)
         ) {
             MachineSizeKnowledge::ExactBytes(1)
+        } else if operation == Operation::SwapGsBase {
+            MachineSizeKnowledge::ExactBytes(3)
         } else {
             crate::encoder_resolved(
                 1,

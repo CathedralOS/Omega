@@ -14,6 +14,10 @@ pub enum AssemblyExitConstraint {
     },
     /// At return the named register view holds exactly the returned SSA value.
     ScalarReturn(crate::AsmRegisterView),
+    /// Non-returning hardware privilege exit (`iretq` / `sysretq`) of an
+    /// exact-control hardware-entry `asm machine` with its modeled hardware
+    /// arrival frame (`IdtNoErrorCode`, `IdtErrorCode`, or `Syscall`).
+    HardwareEntryExit(crate::AssemblyHardwareEntry),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

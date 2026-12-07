@@ -1005,3 +1005,137 @@ public machine exercise() reaches MachineControl crashes? Trap {
         Some(77u64)
     );
 }
+
+#[test]
+fn exact_control_hardware_entry_emits_zero_prologue_x86_64_image() {
+    use terminal_psi::{AssemblyExitConstraint, AssemblyHardwareEntry};
+
+    let build = r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "syscall_stub_efi" };
+    builder.subsystem = Subsystem::EfiApplication;
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }));
+    Build::bind(builder, uefi_x86_64::PhysicalEntry, |app|::efi_main);
+}
+"#;
+
+    let main = r#"use {omega}/language/core/assembly.omg;
+use {omega}/language/core/assembly_model.omg;
+use {system}/targets/uefi_x86_64/session.omg as session;
+use {system}/uefi_x86_64_entry.omg as firmware;
+use {system}/uefi_x86_64_handoff.omg as boot;
+
+asm machine syscall_entry(user_rip: u64, user_rflags: u64, user_rsp: u64)
+requires user_rip <= 140737488355327u64
+requires user_rflags == 514u64
+requires user_rsp <= 140737488355327u64
+requires |assembly_model|::model_specific_written(3221225601u32, 5348058917240832u64)
+requires |assembly_model|::model_specific_written(3221225602u32, 18446603336221196288u64)
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    swapgs;
+    swapgs;
+    sysretq user_rip, user_rflags;
+}
+
+public machine efi_main(
+    session: |firmware|::EfiBootSession in |session|::EfiBootSession::Active,
+    system_table: @|firmware|::EfiSystemTable in |session|::FirmwareArrival
+) -> |firmware|::EfiReturn in |session|::EfiReturn::PreExitReturn
+reaches |assembly|::MachineControl
+{
+    let _table: u64 = system_table.boot_services;
+    let lstar_msr: u32 = 3221225602;
+    asm { wrmsr lstar_msr, syscall_entry }
+    |firmware|::return_to_firmware(session, |boot|::EFI_SUCCESS)
+}
+"#;
+
+    let scratch = project::stage(
+        "exact-control-hardware-entry",
+        &[("build.omg", build), ("main.omg", main)],
+    );
+
+    // 1. Emit canonical Terminal Psi and confirm the hardware-entry exit constraint survives round-trip.
+    let psi_out = project::omega(
+        scratch.path(),
+        &[
+            "--target",
+            "uefi_x86_64",
+            "--emit-psi",
+            "stub.psi",
+            "build.omg",
+        ],
+    );
+    assert!(
+        psi_out.status.success(),
+        "emit-psi failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&psi_out.stdout),
+        String::from_utf8_lossy(&psi_out.stderr),
+    );
+    let psi_bytes = std::fs::read(scratch.path().join("stub.psi")).unwrap();
+    let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&psi_bytes).unwrap();
+    assert!(
+        artifact.view().module().machines.iter().any(|m| {
+            m.blocks.iter().any(|b| {
+                b.assembly_exit
+                    == Some(AssemblyExitConstraint::HardwareEntryExit(
+                        AssemblyHardwareEntry::Syscall,
+                    ))
+            })
+        }),
+        "published Terminal Psi must carry HardwareEntryExit(Syscall)"
+    );
+
+    // 2. Build the native x86-64 PE32+ image through all 15 native stages (zero-prologue validation + independent preservation replay).
+    let build_out = project::omega(
+        scratch.path(),
+        &[
+            "build",
+            "--target",
+            "uefi_x86_64",
+            "--build-dir",
+            "out",
+            "build.omg",
+        ],
+    );
+    assert!(
+        build_out.status.success(),
+        "uefi_x86_64 native build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build_out.stdout),
+        String::from_utf8_lossy(&build_out.stderr),
+    );
+    let image = std::fs::read(scratch.path().join("out/omega-program.exe")).unwrap();
+    // Emitted machine code must contain `swapgs; swapgs` (`0f 01 f8 0f 01 f8`) and `sysretq` (`48 0f 07`).
+    assert!(
+        image
+            .windows(6)
+            .any(|w| w == [0x0f, 0x01, 0xf8, 0x0f, 0x01, 0xf8]),
+        "native x86-64 image must contain paired `swapgs` bytes"
+    );
+    assert!(
+        image.windows(3).any(|w| w == [0x48, 0x0f, 0x07]),
+        "native x86-64 image must contain `sysretq` (`48 0f 07`) bytes"
+    );
+
+    // 3. Negative twin: omitting the exit `swapgs` before `sysretq` must refuse.
+    let bad_scratch = project::stage(
+        "exact-control-hardware-entry-bad-gs",
+        &[
+            ("build.omg", build),
+            ("main.omg", &main.replace("swapgs;\n    swapgs;", "swapgs;")),
+        ],
+    );
+    let bad_out = project::omega(
+        bad_scratch.path(),
+        &["--check", "--target", "uefi_x86_64", "build.omg"],
+    );
+    assert!(
+        !bad_out.status.success(),
+        "SYSCALL entry forgetting exit swapgs must refuse:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&bad_out.stdout),
+        String::from_utf8_lossy(&bad_out.stderr),
+    );
+}

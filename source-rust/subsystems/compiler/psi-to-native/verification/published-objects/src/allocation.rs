@@ -125,7 +125,15 @@ pub(crate) mod replay {
                 .binary_search_by_key(&function.machine, |(machine, _)| *machine)
                 .map_err(|_| AllocatedCalleeSavedRequirementError::FunctionRosterMismatch)?;
             let homes = ordinary_homes[index].1;
-            traversal.walk_function(function, homes)?;
+            if selected
+                .contracts
+                .function_abi(function.machine)
+                .is_some_and(|abi| abi.assembly_hardware_entry.is_some())
+            {
+                traversal.walk_hardware_entry_function(function, homes)?;
+            } else {
+                traversal.walk_function(function, homes)?;
+            }
         }
         let usage = work::usage(&traversal)?;
         let ceiling = budget.for_extent(work::extent(&traversal)?);

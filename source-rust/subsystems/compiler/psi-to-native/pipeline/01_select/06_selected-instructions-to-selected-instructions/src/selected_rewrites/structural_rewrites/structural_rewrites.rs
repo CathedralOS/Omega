@@ -87,9 +87,9 @@ impl StructuralRewrite {
                     functions,
                     environment,
                     |machine| {
-                        contracts
-                            .function_abi(machine)
-                            .is_some_and(|abi| abi.assembly_return.is_some())
+                        contracts.function_abi(machine).is_some_and(|abi| {
+                            abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some()
+                        })
                     },
                 )
             }

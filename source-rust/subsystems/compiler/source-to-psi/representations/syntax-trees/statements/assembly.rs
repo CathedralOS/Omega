@@ -122,6 +122,7 @@ pub enum AssemblyOperands {
     record_storage::Record,
 )]
 pub struct AssemblyControlFlow {
+    pub is_machine_body: bool,
     pub target_requirement: language_core::inline_assembly::AsmTargetApplicability,
     pub primitives: HandleSpan<ExpressionHandle>,
     pub scratch: [ExpressionHandle; language_core::inline_assembly::ASM_SCRATCH_SLOT_COUNT],
@@ -130,6 +131,7 @@ pub struct AssemblyControlFlow {
 impl Default for AssemblyControlFlow {
     fn default() -> Self {
         Self {
+            is_machine_body: false,
             target_requirement: Default::default(),
             primitives: Default::default(),
             scratch: [ExpressionHandle::invalid();

@@ -365,3 +365,64 @@ fn sealed_msr_entry_write_round_trips_and_rejects_unknown_target_machine() {
     }
     assert!(refusal(&missing_target).contains("sealed MSR entry write names no machine"));
 }
+
+#[test]
+fn hardware_entry_exit_round_trips_and_rejects_mismatched_target_terminator_or_frame() {
+    use terminal_psi::{
+        AssemblyExitConstraint, AssemblyHardwareEntry, RegisterTargetApplicability,
+    };
+
+    let mut idt_module = privilege_exit_module(PrivilegeExitKind::InterruptReturn);
+    idt_module.machines[0].assembly_target_requirement = RegisterTargetApplicability::X86_64;
+    idt_module.machines[0].blocks[0].assembly_exit = Some(
+        AssemblyExitConstraint::HardwareEntryExit(AssemblyHardwareEntry::IdtNoErrorCode),
+    );
+    let bytes = encode_module(&idt_module).unwrap();
+    assert_eq!(decode_module(&bytes).unwrap(), idt_module);
+
+    // Negative twin 1: non-x86_64 target requirement must reject.
+    let mut wrong_target = idt_module.clone();
+    wrong_target.machines[0].assembly_target_requirement = RegisterTargetApplicability::Aarch64;
+    assert!(refusal(&wrong_target).contains("x86-64 target"));
+
+    // Negative twin 2: IdtErrorCode without a borrowed `[u64; 6]` arrival frame must reject.
+    let mut missing_error_frame = idt_module.clone();
+    missing_error_frame.machines[0].blocks[0].assembly_exit = Some(
+        AssemblyExitConstraint::HardwareEntryExit(AssemblyHardwareEntry::IdtErrorCode),
+    );
+    assert!(refusal(&missing_error_frame).contains("[u64; 6]"));
+
+    // Negative twin 3: ordinary return terminator with HardwareEntryExit must reject.
+    let mut non_priv_exit = idt_module;
+    non_priv_exit.machines[0].blocks[0].terminator = unit_machine(MachineId::new(1).unwrap())
+        .blocks[0]
+        .terminator
+        .clone();
+    assert!(refusal(&non_priv_exit).contains("privilege-exit terminator"));
+
+    // Positive twin: Syscall hardware entry with `(user_rip, user_rflags, user_rsp)` u64 params.
+    let mut syscall_module = privilege_exit_module(PrivilegeExitKind::SystemReturn);
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    syscall_module.machines[0].assembly_target_requirement = RegisterTargetApplicability::X86_64;
+    syscall_module.machines[0].contract.parameters = [101u64, 102, 103]
+        .into_iter()
+        .map(|raw| ValueDeclaration {
+            id: ValueId::new(raw).unwrap(),
+            scalar_type: u64_ty,
+            qualifications: Default::default(),
+        })
+        .collect();
+    syscall_module.machines[0].contract.parameter_order =
+        vec![terminal_psi::BoundaryParameterKind::Scalar; 3];
+    syscall_module.machines[0].blocks[0].assembly_exit = Some(
+        AssemblyExitConstraint::HardwareEntryExit(AssemblyHardwareEntry::Syscall),
+    );
+    let bytes = encode_module(&syscall_module).unwrap();
+    assert_eq!(decode_module(&bytes).unwrap(), syscall_module);
+
+    // Negative twin 4: Syscall with 2 scalar parameters (wrong arrival count) must reject.
+    let mut bad_syscall = syscall_module;
+    bad_syscall.machines[0].contract.parameters.pop();
+    bad_syscall.machines[0].contract.parameter_order.pop();
+    assert!(refusal(&bad_syscall).contains("SYSCALL exact-control hardware-entry"));
+}

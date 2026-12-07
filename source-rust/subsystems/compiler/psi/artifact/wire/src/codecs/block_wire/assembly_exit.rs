@@ -2,8 +2,12 @@
 use crate::codec_error::{CodecError, malformed};
 use crate::wire::{Reader, Writer};
 use crate::wire_fields::{Field, Id, List, wire_enum};
-use semantic_vocabulary::{ScalarType, ValueId};
-use terminal_psi::{AsmRegisterView, AssemblyExitConstraint, Block, TerminalMachine, Terminator};
+use semantic_vocabulary::{IntegerSign, ScalarType, ValueId};
+use terminal_psi::{
+    ArrayExtent, AsmRegisterView, AssemblyExitConstraint, AssemblyHardwareEntry, Block,
+    RegisterTargetApplicability, StructuralAccess, StructuralMultiplicity, StructuralTypeShape,
+    TerminalMachine, TerminalMachineResult, TerminalModule, Terminator,
+};
 use terminal_semantics::MachineScalarIndex;
 
 struct RegisterView;
@@ -19,14 +23,29 @@ impl Field<terminal_psi::AsmRegisterView> for RegisterView {
     }
 }
 
+struct HardwareEntry;
+impl Field<AssemblyHardwareEntry> for HardwareEntry {
+    fn write(writer: &mut Writer, entry: &AssemblyHardwareEntry) -> Result<(), CodecError> {
+        writer.u8(entry.wire_tag());
+        Ok(())
+    }
+    fn read(reader: &mut Reader<'_>) -> Result<AssemblyHardwareEntry, CodecError> {
+        let tag = reader.u8()?;
+        AssemblyHardwareEntry::from_wire_tag(tag)
+            .ok_or(CodecError::InvalidTag("AssemblyHardwareEntry", tag))
+    }
+}
+
 wire_enum! {
     AssemblyExit: AssemblyExitConstraint, "AssemblyExitConstraint" {
         1 => Adjacent { target: Id, registers: List<RegisterView> },
         2 => ScalarReturn(view: RegisterView),
+        3 => HardwareEntryExit(entry: HardwareEntry),
     }
 }
 
 pub(crate) fn validate(
+    module: &TerminalModule,
     machine: &TerminalMachine,
     block: &Block,
     scalars: &MachineScalarIndex<'_>,
@@ -99,7 +118,145 @@ pub(crate) fn validate(
             }
             Ok(())
         }
+        Some(AssemblyExitConstraint::HardwareEntryExit(entry)) => {
+            validate_hardware_entry(module, machine, block, *entry)
+        }
     }
+}
+
+fn is_u64_fixed_array(
+    module: &TerminalModule,
+    structural_type: semantic_vocabulary::StructuralTypeId,
+    expected_len: u64,
+) -> bool {
+    let Some(decl) = module.structural_type(structural_type) else {
+        return false;
+    };
+    let StructuralTypeShape::FixedArray {
+        element,
+        length: ArrayExtent::Literal(len),
+    } = decl.shape
+    else {
+        return false;
+    };
+    if len != expected_len {
+        return false;
+    }
+    module.structural_type(element).is_some_and(|elem| {
+        matches!(
+            elem.shape,
+            StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer))
+                if !integer.is_address()
+                    && integer.sign() == IntegerSign::Unsigned
+                    && integer.bits() == Some(64)
+        )
+    })
+}
+
+fn validate_hardware_entry(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    block: &Block,
+    entry: AssemblyHardwareEntry,
+) -> Result<(), CodecError> {
+    if !matches!(block.terminator, Terminator::PrivilegeExit { .. }) {
+        return malformed("exact-control hardware-entry exit requires a privilege-exit terminator");
+    }
+    if machine.assembly_target_requirement != RegisterTargetApplicability::X86_64 {
+        return malformed("exact-control hardware-entry assembly requires the x86-64 target");
+    }
+    if !matches!(machine.result, TerminalMachineResult::Unit) {
+        return malformed("exact-control hardware-entry assembly requires a unit result");
+    }
+    for other in &machine.blocks {
+        if matches!(
+            other.terminator,
+            Terminator::Return { .. }
+                | Terminator::ReturnUnit { .. }
+                | Terminator::ReturnStructural { .. }
+        ) {
+            return malformed(
+                "exact-control hardware-entry assembly cannot mix ordinary returns with privilege exits",
+            );
+        }
+        if let Some(AssemblyExitConstraint::HardwareEntryExit(other_entry)) = other.assembly_exit
+            && other_entry != entry
+        {
+            return malformed(
+                "exact-control hardware-entry exits disagree on the hardware arrival frame",
+            );
+        }
+    }
+    let is_u64_scalar = |ty: ScalarType| {
+        matches!(
+            ty,
+            ScalarType::Integer(integer)
+                if !integer.is_address()
+                    && integer.sign() == IntegerSign::Unsigned
+                    && integer.bits() == Some(64)
+        )
+    };
+    let is_linear_opaque = |param: &terminal_psi::StructuralParameterDeclaration| {
+        param.access == StructuralAccess::Owned
+            && param.multiplicity == StructuralMultiplicity::Linear
+            && module
+                .structural_type(param.structural_type)
+                .is_some_and(|decl| matches!(decl.shape, StructuralTypeShape::Opaque))
+    };
+    match entry {
+        AssemblyHardwareEntry::IdtNoErrorCode | AssemblyHardwareEntry::IdtErrorCode => {
+            if !machine.parameters.is_empty() {
+                return malformed(
+                    "IDT exact-control hardware-entry assembly cannot take scalar register parameters",
+                );
+            }
+            let expected_words = entry.idt_frame_words().expect("IDT entry has frame words");
+            let mut saw_frame = false;
+            let mut saw_ack = false;
+            for param in &machine.structural_parameters {
+                let is_frame =
+                    matches!(
+                        param.access,
+                        StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+                    ) && is_u64_fixed_array(module, param.structural_type, expected_words);
+                if is_frame && !saw_frame && !saw_ack {
+                    saw_frame = true;
+                } else if is_linear_opaque(param) && !saw_ack {
+                    saw_ack = true;
+                } else {
+                    return malformed(
+                        "IDT exact-control hardware-entry parameter disagrees with its hardware arrival frame",
+                    );
+                }
+            }
+            if entry == AssemblyHardwareEntry::IdtErrorCode && !saw_frame {
+                return malformed(
+                    "6-qword IDT exact-control hardware-entry requires a borrowed `[u64; 6]` arrival frame parameter",
+                );
+            }
+        }
+        AssemblyHardwareEntry::Syscall => {
+            if !(machine.parameters.is_empty()
+                || (machine.parameters.len() == 3
+                    && machine
+                        .parameters
+                        .iter()
+                        .all(|param| is_u64_scalar(param.scalar_type))))
+            {
+                return malformed(
+                    "SYSCALL exact-control hardware-entry takes either no scalar parameters or `(user_rip: u64, user_rflags: u64, user_rsp: u64)`",
+                );
+            }
+            if machine.structural_parameters.len() > 1
+                || !machine.structural_parameters.iter().all(is_linear_opaque)
+            {
+                return malformed(
+                    "SYSCALL exact-control hardware-entry cannot take unmodeled structural parameters",
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 fn register_value(
