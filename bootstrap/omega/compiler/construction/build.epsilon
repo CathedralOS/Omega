@@ -299,6 +299,7 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], h
     machine native_slot(slot: OmegaStaticMachineArgumentSyntax) {
         transition slot.kind {
             OmegaStaticMachineArgumentKind::Path{first, count} -> native_path(first, count)
+            OmegaStaticMachineArgumentKind::Application{root} -> native_applied(root)
             _ -> return 0
         }
     }
@@ -306,12 +307,15 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], h
         let owner: OmegaRelativeSpan = self.parser.members[first];
         transition (count == 2) && (self.parser.sources.equal_name(source, handle, owner) == 0) {
             true -> native_service(self.resolve_declaration(source, owner.start, owner.end, OmegaDeclarationKind::Service),
-                self.parser.members[first + 1])
+                self.parser.members[first + 1], 0)
             _ -> return 0
         }
     }
-    machine native_service(service_id: i32, method: OmegaRelativeSpan) {
-        transition (service_id >= 0) && (self.service_has_requirement(source, service_id, method) == 1) {
+    machine native_applied(root: i32) {
+        return self.native_applied_slot(source, handle, root);
+    }
+    machine native_service(service_id: i32, method: OmegaRelativeSpan, required_static_args: i32) {
+        transition (service_id >= 0) && (self.service_has_requirement(source, service_id, method, required_static_args) == 1) {
             true -> return 1
             _ -> return 0
         }
@@ -788,19 +792,90 @@ machine OmegaScalarCompiler::service_has_unsafe_parent(@mutable self, source: @[
     }
 }
 
+// A generic Build::bind_native slot such as Service::create_thread<Entry::run>
+// parses as an Applied type tree whose head spans Service::method. Split the
+// head at its final `::` and verify the service declares a generic requirement.
+machine OmegaScalarCompiler::native_applied_slot(@mutable self, source: @[u8],
+    handle: OmegaRelativeSpan, root: i32) -> i32 {
+    transition true { true -> walk(root, 0) }
+    machine walk(index: i32, args: i32) {
+        let row: OmegaTypeReferenceSyntax = self.parser.type_references[index];
+        transition row.kind {
+            OmegaTypeReferenceKind::Applied -> walk(row.payload0, args + 1)
+            OmegaTypeReferenceKind::AppliedValue -> walk(row.payload0, args + 1)
+            OmegaTypeReferenceKind::Named -> split(row.payload0, row.payload1, args)
+            _ -> return 0
+        }
+    }
+    machine split(start: i32, end: i32, args: i32) {
+        transition (args > 0) && (start >= 0) && (end > start) && (end <= source.len) {
+            true -> scan(start, end, args, start, -1, -1, -1, -1)
+            _ -> return 0
+        }
+    }
+    machine scan(start: i32, end: i32, args: i32, cursor: i32, prev_end: i32,
+        owner_end: i32, method_start: i32, method_end: i32) {
+        let look: OmegaLexScan = self.parser.scan;
+        transition look.scan_significant(source[0..end], cursor) {
+            OmegaParserScanResult::Token -> step(start, end, args, look, prev_end, owner_end, method_start, method_end)
+            OmegaParserScanResult::End -> finish(start, end, args, owner_end, method_start, method_end)
+            _ -> return 0
+        }
+    }
+    machine step(start: i32, end: i32, args: i32, look: OmegaLexScan, prev_end: i32,
+        owner_end: i32, method_start: i32, method_end: i32) {
+        transition look.token_kind {
+            OmegaTokenKind::Punctuation -> punct(start, end, args, look, prev_end, owner_end, method_start, method_end)
+            _ -> scan(start, end, args, look.next_cursor, look.token_end, owner_end, look.token_start, look.token_end)
+        }
+    }
+    machine punct(start: i32, end: i32, args: i32, look: OmegaLexScan, prev_end: i32,
+        owner_end: i32, method_start: i32, method_end: i32) {
+        transition look.punctuation {
+            OmegaPunctuationKind::ColonColon -> scan(start, end, args, look.next_cursor, prev_end, prev_end, -1, -1)
+            _ -> scan(start, end, args, look.next_cursor, look.token_end, owner_end, -1, -1)
+        }
+    }
+    machine finish(start: i32, end: i32, args: i32, owner_end: i32, method_start: i32, method_end: i32) {
+        transition (owner_end > start) && (method_start > owner_end) && (method_end == end) {
+            true -> check_owner(start, owner_end, method_start, method_end, args)
+            _ -> return 0
+        }
+    }
+    machine check_owner(start: i32, owner_end: i32, method_start: i32, method_end: i32, args: i32) {
+        let owner: OmegaRelativeSpan = handle;
+        owner.start = start;
+        owner.end = owner_end;
+        let method: OmegaRelativeSpan = handle;
+        method.start = method_start;
+        method.end = method_end;
+        transition self.parser.sources.equal_name(source, handle, owner) {
+            0 -> check_service(self.resolve_declaration(source, start, owner_end, OmegaDeclarationKind::Service), method, args)
+            _ -> return 0
+        }
+    }
+    machine check_service(service_id: i32, method: OmegaRelativeSpan, args: i32) {
+        transition (service_id >= 0) && (self.service_has_requirement(source, service_id, method, args) == 1) {
+            true -> return 1
+            _ -> return 0
+        }
+    }
+}
+
 machine OmegaScalarCompiler::service_has_requirement(@mutable self, source: @[u8], service_id: i32,
-    method: OmegaRelativeSpan) -> i32 {
+    method: OmegaRelativeSpan, required_static_args: i32) -> i32 {
     let row: OmegaBoundaryTraitSyntax = self.parser.boundary_traits[service_id];
     transition true { true -> scan(0, row.first_requirement, row.requirement_count) }
     machine scan(index: i32, first: i32, count: i32) {
         transition index < count {
-            true -> check(index, first, count, self.parser.callable_signatures[first + index].name)
+            true -> check(index, first, count, self.parser.callable_signatures[first + index])
             _ -> return 0
         }
     }
-    machine check(index: i32, first: i32, count: i32, name: OmegaRelativeSpan) {
-        transition self.parser.sources.equal_name(source, method, name) {
-            1 -> return 1
+    machine check(index: i32, first: i32, count: i32, req: OmegaCallableSignatureSyntax) {
+        transition (self.parser.sources.equal_name(source, method, req.name) == 1) &&
+            ((required_static_args == 0) || (req.static_parameter_count >= required_static_args)) {
+            true -> return 1
             _ -> scan(index + 1, first, count)
         }
     }

@@ -183,7 +183,11 @@ def deployments():
     pkg_surfaces = (
         b'public boundary trait Unsafe {} '
         b'public boundary trait ForeignCodeExecution: Unsafe {} '
-        b'public boundary trait NativeIo { machine ping() -> u8 reaches ForeignCodeExecution; } '
+        b'public boundary trait ThreadEntry { machine run() -> u8 reaches ForeignCodeExecution; } '
+        b'public WorkerEntry satisfies ThreadEntry { machine run() -> u8 reaches ForeignCodeExecution { 1 } } '
+        b'public boundary trait NativeIo { '
+        b'machine ping() -> u8 reaches ForeignCodeExecution; '
+        b'machine spawn<const Entry: ThreadEntry::run>() -> u8 reaches ForeignCodeExecution; } '
         b'public boundary trait Clock { machine now() -> u8 reaches Clock; } '
         b'public boundary trait Other { machine id() -> u8 reaches Other; } '
         b'public LocalClock satisfies Clock { machine now() -> u8 reaches Clock { 1 } } '
@@ -213,6 +217,7 @@ def deployments():
         b'Build::enable_unsafe::<|extra|::ForeignCodeExecution>(builder); '
         b'Build::bind_native::<|extra|::NativeIo::ping>(builder, linux_x86_64, 0); '
         b'Build::bind_native::<|extra|::NativeIo::ping>(builder, uefi_x86_64, 0); '
+        b'Build::bind_native::<|extra|::NativeIo::spawn<|extra|::WorkerEntry::run>>(builder, linux_x86_64, 0); '
         b'Build::select_provider::<|extra|::Clock, |extra|::LocalClock>(builder, alpha_bootstrap); '
         b'Build::select_provider::<|extra|::Clock, |extra|::LocalClock>(builder, linux_x86_64); '
         b'|bindings|::configure_hosted(builder);',
@@ -230,6 +235,12 @@ def deployments():
          None, None, b'use extra.omg;', b'', b''),
         ('build-rejects-bind-native-missing-method',
          b'Build::bind_native::<|extra|::NativeIo::missing>(builder, linux_x86_64, 0);',
+         None, None, b'use extra.omg;', b'', b''),
+        ('build-rejects-bind-native-generic-non-generic',
+         b'Build::bind_native::<|extra|::NativeIo::ping<|extra|::WorkerEntry::run>>(builder, linux_x86_64, 0);',
+         None, None, b'use extra.omg;', b'', b''),
+        ('build-rejects-bind-native-generic-alpha',
+         b'Build::bind_native::<|extra|::NativeIo::spawn<|extra|::WorkerEntry::run>>(builder, alpha_bootstrap, 0);',
          None, None, b'use extra.omg;', b'', b''),
         ('build-rejects-duplicate-other-provider',
          b'Build::select_provider::<|extra|::Clock, |extra|::LocalClock>(builder, linux_x86_64);'
