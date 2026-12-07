@@ -188,6 +188,12 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
             }
             Ok(vec![0xf4])
         }
+        Operation::SwapGs => {
+            if !regs.is_empty() {
+                return Err(Error::OperandCountMismatch);
+            }
+            Ok(vec![0x0f, 0x01, 0xf8])
+        }
         Operation::SystemRead(SystemRegister::Rflags) => {
             let &[dst] = regs else {
                 return Err(Error::OperandCountMismatch);

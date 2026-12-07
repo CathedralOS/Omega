@@ -98,6 +98,7 @@ pub fn classify(kind: &Kind) -> machine_code::fault_origins::FaultOperation {
         Kind::RegisterAccess { operation } => matches!(
             operation,
             terminal_psi::RegisterOperation::ProcessorHalt
+                | terminal_psi::RegisterOperation::SwapGs
                 | terminal_psi::RegisterOperation::InterruptControl(
                     language_core::inline_assembly::AsmInterruptControlKind::Disable
                 )

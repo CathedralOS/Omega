@@ -215,6 +215,12 @@ pub enum BuiltinFunction {
     AsmSystemReturn,
     AsmFxSave64,
     AsmFxRstor64,
+    /*
+        Checked x86-64 privilege-boundary GS.base exchange (`swapgs`). Reaches
+        the canonical `MachineControl` service. Unnameable from source (`asm#`
+        prefix).
+    */
+    AsmSwapgs,
 }
 
 macro_rules! roster {
@@ -224,7 +230,7 @@ macro_rules! roster {
 }
 
 impl BuiltinFunction {
-    pub const COUNT: usize = 116;
+    pub const COUNT: usize = 117;
 
     /*
         The closed inventory in slot order: every compiler-installed builtin
@@ -368,6 +374,7 @@ impl BuiltinFunction {
         (Self::AsmSystemReturn, "asm#sysretq"),
         (Self::AsmFxSave64, "asm#fxsave64"),
         (Self::AsmFxRstor64, "asm#fxrstor64"),
+        (Self::AsmSwapgs, "asm#swapgs"),
     ];
 
     pub fn from_ordinal(ordinal: usize) -> Option<Self> {

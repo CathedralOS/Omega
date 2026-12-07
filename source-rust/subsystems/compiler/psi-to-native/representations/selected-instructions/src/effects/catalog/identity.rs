@@ -618,6 +618,7 @@ macro_rules! effect_tag_arms {
             $enum::ModelSpecificRead => 251,
             $enum::ModelSpecificWrite => 252,
             $enum::ProcessorHalt => 253,
+            $enum::SwapGs => 423,
             $enum::GlobalDescriptorTableLoad => 259,
             $enum::GlobalDescriptorTableStore => 260,
             $enum::FxStateSave => 419,

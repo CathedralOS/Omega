@@ -1031,9 +1031,31 @@ fn interrupt_control_contracts_pin_authority_and_delayed_sti_semantics() {
 }
 
 #[test]
+fn swapgs_contract_pins_x86_64_machine_owner_zero_operands() {
+    let AsmCatalogEntry::Contract(contract) =
+        asm_catalog_entry("swapgs").expect("swapgs catalog contract")
+    else {
+        panic!("swapgs must be contracted");
+    };
+    assert_eq!(
+        contract.availability,
+        AsmInstructionAvailability::UserChecked
+    );
+    assert_eq!(contract.shape, AsmInstructionShape::SwapGs);
+    assert_eq!(contract.target, AsmTargetApplicability::X86_64);
+    assert_eq!(
+        contract.required_authority,
+        AsmAuthorityRequirement::MachineOwner
+    );
+    assert!(contract.operands.is_empty());
+    assert!(contract.clobbers.is_empty());
+}
+
+#[test]
 fn every_intrinsic_name_answers_with_its_contracted_mnemonic() {
     let mut pairs: Vec<(&str, &str)> = vec![
         ("asm#hlt", "hlt"),
+        ("asm#swapgs", "swapgs"),
         ("asm#port_out", "out"),
         ("asm#port_in", "in"),
         ("asm#pushfq", "pushfq"),
@@ -1101,7 +1123,7 @@ fn every_intrinsic_name_answers_with_its_contracted_mnemonic() {
             pairs.push((name, register.write_mnemonic().expect("writable")));
         }
     }
-    assert_eq!(pairs.len(), 47, "one pair per asm intrinsic builtin");
+    assert_eq!(pairs.len(), 48, "one pair per asm intrinsic builtin");
 
     for (intrinsic_name, mnemonic) in pairs {
         assert_eq!(

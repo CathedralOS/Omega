@@ -638,7 +638,10 @@ fn prepares_asm_requires_facts_at_entry_and_exit() {
 
 #[test]
 fn rejects_unknown_asm_mnemonics() {
-    for (block, mnemonic) in [("asm { db 0xF4 }", "db"), ("asm { swapgs }", "swapgs")] {
+    for (block, mnemonic) in [
+        ("asm { db 0xF4 }", "db"),
+        ("asm { invlpg main.value }", "invlpg"),
+    ] {
         let source = format!(
             r#"
             data Main {{
@@ -986,6 +989,75 @@ fn prepares_mov_cr3_privilege_exits_and_fxstate_with_negative_twins() {
                     ))
             }),
             "expected InvalidAssemblyControlFlow for `{exit}`, got {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn prepares_mov_cr2_and_swapgs_with_exact_operand_validation() {
+    use diagnostics::{RefusalKind, ResolutionRefusalKind};
+
+    let positive = r#"
+        machine trap_entry() {
+            mutable fault_addr: u64 = 0;
+            asm {
+                swapgs;
+                mov fault_addr, cr2;
+            }
+        }
+    "#;
+    let parsed = prepare_source(positive).expect("swapgs and mov dst, cr2 must prepare");
+    let machine = root_machine(&parsed);
+    let entry = parsed.items.state_handles(machine.states)[0];
+    let state = parsed.items.state(entry);
+    assert_eq!(
+        state.assembly_target_requirement,
+        language_core::inline_assembly::AsmTargetApplicability::X86_64
+    );
+    let statements = instruction_statements(&parsed, parsed.items.statements(state.statements));
+    assert_eq!(statements.len(), 3, "let + swapgs + mov cr2");
+
+    let StatementNode::Call(swapgs) = parsed.statements.statement(statements[1]).clone() else {
+        panic!("asm {{ swapgs }} should desugar to a call statement");
+    };
+    let swapgs = swapgs.call(&parsed);
+    assert_eq!(swapgs.target.as_str(&parsed), "asm#swapgs");
+    assert!(!swapgs.receiver.is_valid());
+    assert_eq!(swapgs.arguments.count(), 0);
+
+    let StatementNode::Assignment(read_cr2) = parsed.statements.statement(statements[2]).clone()
+    else {
+        panic!("asm {{ mov fault_addr, cr2 }} should desugar to an assignment");
+    };
+    let ExpressionNode::Call(call) = parsed.expressions.expression(read_cr2.value).clone() else {
+        panic!("mov fault_addr, cr2 assignment value must be an intrinsic call");
+    };
+    assert_eq!(call.target.as_str(&parsed), "asm#read_cr2");
+    assert!(!call.receiver.is_valid());
+    assert_eq!(call.arguments.count(), 0);
+
+    // Negative twins: cr2 is read-only, cr2/cr3 direct transfers are refused, and extra operands reject.
+    for bad_asm in [
+        "mov cr2, value",
+        "mov cr2, cr2",
+        "mov cr2, cr3",
+        "mov cr3, cr2",
+        "mov fault_addr, cr2, value",
+        "swapgs value",
+    ] {
+        let source = format!(
+            "machine bad(value: u64) {{ mutable fault_addr: u64 = 0; asm {{ {bad_asm} }} }}"
+        );
+        let errors =
+            prepare_source(&source).expect_err(&format!("expected refusal for `{bad_asm}`"));
+        assert!(
+            errors.iter().any(|e| {
+                e.refusal_kind
+                    == Some(RefusalKind::Resolution(
+                        ResolutionRefusalKind::InvalidAssemblyOperand,
+                    ))
+            }),
+            "for `{bad_asm}`, expected InvalidAssemblyOperand, got {errors:?}"
         );
     }
 }

@@ -71,6 +71,7 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
             model_specific_read: None,
             model_specific_write: None,
             processor_halt: None,
+            swapgs: None,
             interrupt_control: None,
             memory_fence: Some(crate::AARCH64_MEMORY_FENCE),
             atomic_fence: Some(crate::AARCH64_ATOMIC_FENCE),

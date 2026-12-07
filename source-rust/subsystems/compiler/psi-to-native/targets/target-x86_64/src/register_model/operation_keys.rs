@@ -265,6 +265,8 @@ pub const X86_64_MODEL_SPECIFIC_WRITE: Key = Key::instruction(806);
 
 pub const X86_64_PROCESSOR_HALT: Key = Key::instruction(807);
 
+pub const X86_64_SWAPGS: Key = Key::instruction(1070);
+
 pub const X86_64_INTERRUPT_CONTROL: Key = Key::instruction(808);
 
 pub const X86_64_PORT_WRITE: Key = Key::instruction(802);
@@ -302,7 +304,7 @@ pub const X86_64_COMPARE_I64_IMMEDIATE: Key = Key::instruction(10);
 
 pub const X86_64_JUMP: Key = Key::instruction(9);
 
-pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 244] = [
+pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 245] = [
     X86_64_PACKED_CLMUL_XOR_U64X2_REG,
     X86_64_PACKED_CONCAT_U8X8_REG,
     X86_64_PACKED_BIT_SELECT_I16X8_REG,
@@ -527,6 +529,7 @@ pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 244] = [
     X86_64_MODEL_SPECIFIC_READ,
     X86_64_MODEL_SPECIFIC_WRITE,
     X86_64_PROCESSOR_HALT,
+    X86_64_SWAPGS,
     X86_64_INTERRUPT_CONTROL,
     X86_64_ACCESSOR_READ,
     X86_64_ACCESSOR_WRITE,

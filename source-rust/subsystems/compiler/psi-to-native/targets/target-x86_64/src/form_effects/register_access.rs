@@ -55,6 +55,7 @@ pub fn semantic(operation: Operation) -> Option<Semantic> {
             Semantic::MemoryFence
         }
         Operation::ProcessorHalt => Semantic::ProcessorHalt,
+        Operation::SwapGs => Semantic::SwapGs,
         Operation::InterruptControl(_) => Semantic::InterruptControl,
         Operation::SystemRead(SystemRegister::Rflags) => Semantic::SystemRegisterRead,
         Operation::SystemWrite(SystemRegister::Rflags) => Semantic::SystemRegisterWrite,
@@ -95,6 +96,7 @@ pub fn operation(semantic: Semantic) -> Option<Operation> {
         Semantic::ModelSpecificWrite => Operation::ModelSpecificWrite,
         Semantic::MemoryFence => Operation::MemoryFence(MemoryFenceKind::Full),
         Semantic::ProcessorHalt => Operation::ProcessorHalt,
+        Semantic::SwapGs => Operation::SwapGs,
         Semantic::InterruptControl => Operation::InterruptControl(InterruptControlKind::Disable),
         Semantic::SystemRegisterRead => Operation::SystemRead(SystemRegister::Rflags),
         Semantic::SystemRegisterWrite => Operation::SystemWrite(SystemRegister::Rflags),
@@ -310,6 +312,8 @@ pub fn declaration(
             Operation::ProcessorHalt | Operation::InterruptControl(_)
         ) {
             MachineSizeKnowledge::ExactBytes(1)
+        } else if operation == Operation::SwapGs {
+            MachineSizeKnowledge::ExactBytes(3)
         } else {
             crate::encoder_resolved(
                 1,

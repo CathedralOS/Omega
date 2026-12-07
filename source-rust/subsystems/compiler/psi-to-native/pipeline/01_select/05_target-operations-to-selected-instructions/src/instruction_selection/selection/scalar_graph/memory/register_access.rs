@@ -38,6 +38,7 @@ pub(crate) fn emit(
         RegisterOperation::ModelSpecificRead => keys.model_specific_read,
         RegisterOperation::ModelSpecificWrite => keys.model_specific_write,
         RegisterOperation::ProcessorHalt => keys.processor_halt,
+        RegisterOperation::SwapGs => keys.swapgs,
         RegisterOperation::InterruptControl(_) => keys.interrupt_control,
         RegisterOperation::MemoryFence(_) => keys.memory_fence,
     }

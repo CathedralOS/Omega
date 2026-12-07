@@ -35,6 +35,7 @@ impl AsmRegisterCarrier {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum AsmRegisterOperation {
     ProcessorHalt, // Stop instruction execution until the architecture's admitted wake event.
+    SwapGs,        // Exchange active GS.base and IA32_KERNEL_GS_BASE on x86-64.
     InterruptControl(AsmInterruptControlKind),
     MemoryFence(AsmFenceKind), // Ordering event with exact architecture and access mask retained.
     SystemRead(AsmSystemRegister),
@@ -68,6 +69,7 @@ impl AsmRegisterOperation {
             Self::ProcessorHalt => 0x400,
             Self::InterruptControl(AsmInterruptControlKind::Disable) => 0x401,
             Self::InterruptControl(AsmInterruptControlKind::Enable) => 0x402,
+            Self::SwapGs => 0x403,
             Self::MemoryFence(AsmFenceKind::Load) => 0x500,
             Self::MemoryFence(AsmFenceKind::Store) => 0x501,
             Self::MemoryFence(AsmFenceKind::Full) => 0x502,
@@ -116,6 +118,7 @@ impl AsmRegisterOperation {
             0x400 => return Some(Self::ProcessorHalt),
             0x401 => return Some(Self::InterruptControl(AsmInterruptControlKind::Disable)),
             0x402 => return Some(Self::InterruptControl(AsmInterruptControlKind::Enable)),
+            0x403 => return Some(Self::SwapGs),
             0x500 => return Some(Self::MemoryFence(AsmFenceKind::Load)),
             0x501 => return Some(Self::MemoryFence(AsmFenceKind::Store)),
             0x502 => return Some(Self::MemoryFence(AsmFenceKind::Full)),
@@ -141,6 +144,7 @@ impl AsmRegisterOperation {
     pub fn from_intrinsic_name(name: &str) -> Option<Self> {
         match name {
             "asm#hlt" => return Some(Self::ProcessorHalt),
+            "asm#swapgs" => return Some(Self::SwapGs),
             "asm#port_in" => return Some(Self::PortRead),
             "asm#port_out" => return Some(Self::PortWrite),
             "asm#rdmsr" => return Some(Self::ModelSpecificRead),
@@ -181,6 +185,7 @@ impl AsmRegisterOperation {
             Self::SegmentReload(_) => &[U64, U16, U64, U64],
             Self::SystemRead(_)
             | Self::ProcessorHalt
+            | Self::SwapGs
             | Self::InterruptControl(_)
             | Self::MemoryFence(_) => &[],
             Self::SystemWrite(_) | Self::GlobalDescriptorTable(_) | Self::FxState(_) => &[U64],
@@ -219,6 +224,7 @@ impl AsmRegisterOperation {
             | Self::PortWrite
             | Self::ModelSpecificRead
             | Self::ProcessorHalt
+            | Self::SwapGs
             | Self::InterruptControl(_)
             | Self::MemoryFence(_)
             | Self::ModelSpecificWrite

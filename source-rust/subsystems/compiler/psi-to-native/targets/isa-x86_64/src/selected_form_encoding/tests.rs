@@ -708,6 +708,10 @@ fn exhaustive_families_encode_validate_and_reject_corruptions() {
             &["r11", "rcx"],
         ),
         (
+            RegisterOperation::SystemRead(SystemRegister::Control(ControlRegister::Cr2)),
+            &["rax"],
+        ),
+        (
             RegisterOperation::SystemRead(SystemRegister::Control(ControlRegister::Cr3)),
             &["rax"],
         ),
@@ -720,6 +724,7 @@ fn exhaustive_families_encode_validate_and_reject_corruptions() {
             &[],
         ),
         (RegisterOperation::ProcessorHalt, &[]),
+        (RegisterOperation::SwapGs, &[]),
         (
             RegisterOperation::SystemRead(SystemRegister::Rflags),
             &["rax"],
@@ -755,6 +760,9 @@ fn exhaustive_families_encode_validate_and_reject_corruptions() {
         let key = Key { family, variant: 0 };
         let ops = views(p, names);
         let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+        if op == RegisterOperation::SwapGs {
+            assert_eq!(enc.bytes(), &[0x0f, 0x01, 0xf8]);
+        }
         assert_eq!(
             validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
             enc
