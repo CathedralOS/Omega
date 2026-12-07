@@ -650,6 +650,27 @@ impl crate::source_state::TypedTrees {
             .first_position_for_symbol(self.roots.traits, symbol)
     }
 
+    pub fn conformance_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
+        self.tables
+            .conformances
+            .first_position_for_symbol(self.roots.conformances, symbol)
+    }
+
+    pub fn proposition_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
+        self.tables
+            .propositions
+            .first_position_for_symbol(self.roots.propositions, symbol)
+    }
+
+    pub fn mathematical_definition_position_by_symbol(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<usize> {
+        self.tables
+            .mathematical_definitions
+            .first_position_for_symbol(self.roots.mathematical_definitions, symbol)
+    }
+
     pub fn trait_signature_position(&self, symbol: SymbolHandle) -> Option<(usize, usize)> {
         use crate::source_state::spelled_declarations::roster_offset;
         let candidates = self

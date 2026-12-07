@@ -24,9 +24,8 @@ impl TypedTrees {
         &self,
         symbol: symbols::SymbolHandle,
     ) -> Option<&trait_definition::Conformance> {
-        self.conformances()
-            .iter()
-            .find(|conformance| conformance.symbol == symbol)
+        self.conformance_position_by_symbol(symbol)
+            .map(|position| self.conformances().at(position))
     }
 
     /*

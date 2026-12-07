@@ -111,10 +111,8 @@ fn prepare_inner(
                 if call.target_symbol.is_valid()
                     && program.symbols.get(call.target_symbol).kind
                         == symbols::SymbolKind::MathematicalDefinition
-                    && let Some(definition) = program
-                        .mathematical_definitions()
-                        .iter()
-                        .find(|definition| definition.symbol == call.target_symbol)
+                    && let Some(definition) =
+                        program.mathematical_definition_by_symbol(call.target_symbol)
                 {
                     let formals = program.mathematical_parameters(definition.parameters);
                     for (at, &argument) in arguments.iter().enumerate() {

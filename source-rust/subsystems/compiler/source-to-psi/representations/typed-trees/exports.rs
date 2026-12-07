@@ -45,7 +45,8 @@ pub use declaration_reflection::reflection;
 pub use declaration_tables_and_index::declaration_index;
 pub(crate) use declaration_tables_and_index::{
     const_declarations, data_definitions, declaration_tables, machine_declarations,
-    machine_parameter_signatures, spelled_declarations, trait_declarations, type_parameters,
+    machine_parameter_signatures, spelled_declarations, symbol_declarations, trait_declarations,
+    type_parameters,
 };
 pub use evidence_and_inspection::evidence;
 pub use expressions::constant_values::*;
@@ -67,6 +68,7 @@ pub use spelled_declarations::{
     DomainDeclarationTable, DomainMut, OperatorDeclarationTable, OperatorMut,
 };
 pub use storage::{HandleSet, TypedTreeRoots, TypedTreeTableCapacity, TypedTreeTables};
+pub use symbol_declarations::{SymbolDeclarationMut, SymbolDeclarationTable, SymbolKeyed};
 pub use symbol_rebinding::{PreparedSymbolRebinding, SymbolRebinding};
 pub use trait_declarations::{
     TraitDeclarationTable, TraitMut, TraitSignatureMut, TraitSignatureTable,

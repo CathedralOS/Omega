@@ -225,11 +225,10 @@ impl<'t> Program<'t> {
         {
             return None;
         }
-        self.typed
-            .mathematical_definitions()
-            .iter()
-            .enumerate()
-            .find(|(_, definition)| definition.symbol == symbol)
+        let position = self
+            .typed
+            .mathematical_definition_position_by_symbol(symbol)?;
+        Some((position, self.typed.mathematical_definitions().at(position)))
     }
 
     /// A prepared definition spends exactly its retained type arguments.
