@@ -3095,11 +3095,53 @@ machine OmegaScalarCompiler::possible_word_bits(@mutable self, expression: i32) 
     transition self.value_kinds[expression] {
         OmegaCheckedValueKind::Literal -> return self.value_payloads[expression]
         OmegaCheckedValueKind::ExactWordArithmetic -> return self.value_payloads[expression]
+        OmegaCheckedValueKind::WidthBoundArithmetic -> width_arithmetic(self.value_payloads[expression])
+        OmegaCheckedValueKind::ExactAddition -> exact_addition(self.parser.binary_expressions[self.value_payloads[expression]])
         OmegaCheckedValueKind::LowBits -> return self.low_mask(expression)
         OmegaCheckedValueKind::RepresentationCast -> return self.possible_word_bits(self.value_payloads[expression])
         OmegaCheckedValueKind::WordOperation -> word(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
         OmegaCheckedValueKind::Place -> place(self.place_roots[expression])
         _ -> carrier()
+    }
+    machine width_arithmetic(bits: i32) {
+        let width: i32 = omega_unsigned_width(self.cell_types[49152 + expression]);
+        transition (width > 0) && (width <= 32) {
+            true -> width_operator(bits, self.parser.binary_expressions[self.parser.expressions[expression].payload0])
+            _ -> return -1
+        }
+    }
+    machine width_operator(bits: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> disjoint_sum(row, bits)
+            _ -> width_fallback(bits)
+        }
+    }
+    machine exact_addition(row: OmegaBinaryExpressionSyntax) {
+        let width: i32 = omega_unsigned_width(self.cell_types[49152 + expression]);
+        transition (width > 0) && (width <= 32) {
+            true -> disjoint_sum(row, width)
+            _ -> return -1
+        }
+    }
+    machine disjoint_sum(row: OmegaBinaryExpressionSyntax, bits: i32) {
+        let left: i32 = self.possible_word_bits(row.left);
+        let right: i32 = self.possible_word_bits(row.right);
+        transition (left & right) == 0 {
+            true -> return left | right
+            _ -> width_fallback(bits)
+        }
+    }
+    machine width_fallback(bits: i32) {
+        transition bits == 0 {
+            true -> return 0
+            _ -> subword_fallback(bits)
+        }
+    }
+    machine subword_fallback(bits: i32) {
+        transition (bits > 0) && (bits < 32) {
+            true -> return omega_subword_ceiling(bits)
+            _ -> return -1
+        }
     }
     machine word(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
