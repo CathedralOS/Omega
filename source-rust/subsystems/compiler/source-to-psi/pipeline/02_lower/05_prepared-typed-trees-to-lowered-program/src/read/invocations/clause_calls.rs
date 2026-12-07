@@ -194,7 +194,7 @@ impl Program<'_> {
                 crate::read::contracts::formal_place(id, callee.slots, callee.slots.len())?,
                 value_type,
             ),
-            ValueType::Rigid(_) => ResultTerm::Absent("result of a rigid type"),
+            ValueType::Rigid(_) => ResultTerm::Unsupported("result of a rigid type"),
         };
         let exit_callee = ClauseScope {
             owner: entry_state,

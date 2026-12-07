@@ -969,15 +969,22 @@ fn result_is_taken_by_its_owner_identity_never_by_its_spelling() {
             ValueType::plain(u32_type)
         ))
     );
-    let mut detail = |scope: &ClauseScope<'_>, handle| {
+    let mut refusal = |scope: &ClauseScope<'_>, handle| {
         program
             .clause_term(machine(), scope, handle, ClauseUse::Scalar(None))
             .and_then(|term| term.scalar(machine()))
             .unwrap_err()
-            .detail
     };
-    assert_eq!(detail(&exit, theirs), "contract result of another callable");
-    assert_eq!(detail(&entry, mine), "contract result in an entry clause");
+    assert_eq!(
+        refusal(&exit, theirs).detail,
+        "contract result of another callable"
+    );
+    let entry_result = refusal(&entry, mine);
+    assert_eq!(
+        entry_result.reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    assert_eq!(entry_result.detail, "result in an entry clause");
     let spelled_err = program
         .clause_term(machine(), &exit, spelled, ClauseUse::Scalar(None))
         .and_then(|term| term.scalar(machine()))
@@ -1455,9 +1462,22 @@ fn old_retains_the_existing_scalar_or_storage_input_and_its_policy() {
     );
     assert_eq!(literal_refusal.detail, no_input);
     assert_eq!(detail(&mut program, &scope, old_computed), no_input);
+    let old_result_refusal = program
+        .clause_term(
+            machine(),
+            &scope,
+            old_result,
+            ClauseUse::Scalar(Some(scalar_type)),
+        )
+        .and_then(|term| term.scalar(machine()))
+        .unwrap_err();
     assert_eq!(
-        detail(&mut program, &scope, old_result),
-        "contract result has no callable-entry value"
+        old_result_refusal.reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    assert_eq!(
+        old_result_refusal.detail,
+        "result has no callable-entry value"
     );
     assert_eq!(
         detail(&mut program, &scope, old_foreign_result),
