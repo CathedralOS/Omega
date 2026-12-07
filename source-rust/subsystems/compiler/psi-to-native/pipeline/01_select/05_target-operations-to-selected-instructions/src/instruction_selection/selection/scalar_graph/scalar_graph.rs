@@ -69,6 +69,19 @@ impl ValueSequence<'_, '_> {
         )
     }
 
+    pub(in crate::instruction_selection::selection::scalar_graph) fn word_unary(
+        &mut self,
+        kind: SelectedInstructionKind,
+        input: VirtualRegisterId,
+    ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let output = self.word_register()?;
+        let provenance = self.provenance();
+        let key = self.state.constraints.keys.copy_i64;
+        self.state
+            .emit_integer(kind, key, &[input, output], provenance)?;
+        Ok(output)
+    }
+
     pub(in crate::instruction_selection::selection::scalar_graph) fn word_binary(
         &mut self,
         kind: SelectedInstructionKind,
@@ -263,13 +276,26 @@ pub(crate) fn select_function(
         .function_abi(source.machine)
         .and_then(|abi| abi.assembly_hardware_entry);
     structural::indirect_results::entry(source, environment, &mut builder)?;
-    if let Some(abi) = input.plan().function_abi(source.machine) {
-        builder.required_values.extend(
+    let assembly_values: Vec<ValueId> = input
+        .plan()
+        .function_abi(source.machine)
+        .map(|abi| {
             abi.assembly_register_versions
                 .iter()
-                .map(|version| version.value),
-        );
+                .map(|version| version.value)
+                .collect()
+        })
+        .unwrap_or_default();
+    if !assembly_values.is_empty() {
+        builder
+            .required_values
+            .extend(assembly_values.iter().copied());
     }
+    let immediate_constants = integer_arithmetic::ImmediateConstants::analyze(
+        source,
+        environment.target().architecture,
+        &assembly_values,
+    );
     structural::entry(function, source, hardware_entry, environment, &mut builder)?;
     if let Some(hardware_entry) = hardware_entry {
         if environment.target().architecture != target::Architecture::X86_64 {
@@ -529,6 +555,9 @@ pub(crate) fn select_function(
             if literal.is_some() && operation_index + 1 == branch_suffix {
                 continue;
             }
+            if immediate_constants.is_folded_constant(operation.operation) {
+                continue;
+            }
             if let LegalizedScalarInstructionKind::PortWrite {
                 service,
                 port,
@@ -774,7 +803,13 @@ pub(crate) fn select_function(
                     | LegalizedScalarInstructionKind::WrappingShiftLeft { .. }
                     | LegalizedScalarInstructionKind::WrappingShiftRight { .. }
                     | LegalizedScalarInstructionKind::WrappingSubtract { .. } => {
-                        integer_arithmetic::emit(function, environment, operation, &mut builder)?
+                        integer_arithmetic::emit(
+                            function,
+                            environment,
+                            operation,
+                            &immediate_constants,
+                            &mut builder,
+                        )?
                     }
                     LegalizedScalarInstructionKind::InstallStaticInterrupt { .. } => {
                         return Err(SelectedInstructionError::custody_because(

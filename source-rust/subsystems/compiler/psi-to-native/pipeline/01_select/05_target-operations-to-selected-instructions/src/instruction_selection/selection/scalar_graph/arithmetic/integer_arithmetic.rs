@@ -9,10 +9,430 @@ use crate::instruction_selection::selection::construction::scalar_graph::structu
 
 use target_vocabulary::arithmetic::fixed_integer_word;
 
+/// Return the bit width `w` when `mask == (1 << w) - 1` and the target encodes
+/// `BitwiseAndI64Mask { width: w }` directly (`1..=63` on AArch64, `1..=31` on
+/// x86-64 where `and r64, imm32` sign-extends bit 31).
+pub(crate) fn bitwise_and_mask_width(mask: u64, architecture: target::Architecture) -> Option<u8> {
+    if mask == 0 || mask == u64::MAX || (mask & (mask + 1)) != 0 {
+        return None;
+    }
+    let width = (mask + 1).trailing_zeros() as u8;
+    let max_width = match architecture {
+        target::Architecture::Aarch64 => 63,
+        target::Architecture::X86_64 => 31,
+    };
+    (1..=max_width).contains(&width).then_some(width)
+}
+
+struct ConstantEntry<'a> {
+    value: semantic_vocabulary::ValueId,
+    constant: IntegerValue,
+    scalar_type: semantic_vocabulary::ClosedScalarType,
+    block: semantic_vocabulary::BlockId,
+    index: usize,
+    row: &'a legalized_operations::LegalizedScalarInstruction,
+    folded_into: Option<semantic_vocabulary::OperationId>,
+}
+
+/// Function-wide table of fixed-width (`<= 64`-bit) integer constants used to
+/// select immediate shifts and bitmasks in Stage 05 and elide single-use
+/// same-block constant materializations when folded into their consumer.
+#[derive(Default)]
+pub(crate) struct ImmediateConstants<'a> {
+    entries: Vec<ConstantEntry<'a>>,
+    folded_constant_ops: Vec<semantic_vocabulary::OperationId>,
+}
+
+struct FoldedBitwiseAndMask<'a> {
+    other: semantic_vocabulary::ValueId,
+    constant: semantic_vocabulary::ValueId,
+    width: u8,
+    folded_constant: Option<&'a legalized_operations::LegalizedScalarInstruction>,
+}
+
+struct FoldedShiftImmediate<'a> {
+    shift: u8,
+    count_type: semantic_vocabulary::ClosedScalarType,
+    folded_constant: Option<&'a legalized_operations::LegalizedScalarInstruction>,
+}
+
+impl<'a> ImmediateConstants<'a> {
+    pub(crate) fn analyze(
+        source: &'a legalized_operations::LegalizedScalarFunction,
+        architecture: target::Architecture,
+        pinned_values: &[semantic_vocabulary::ValueId],
+    ) -> Self {
+        let mut entries = Vec::new();
+        for block in &source.blocks {
+            for (index, row) in block.instructions.iter().enumerate() {
+                let LegalizedScalarInstructionKind::Constant(constant) = row.kind else {
+                    continue;
+                };
+                let Some(result) = row.result else {
+                    continue;
+                };
+                if fixed_integer_word(result.scalar_type).is_none() {
+                    continue;
+                }
+                entries.push(ConstantEntry {
+                    value: result.value,
+                    constant,
+                    scalar_type: result.scalar_type,
+                    block: block.id,
+                    index,
+                    row,
+                    folded_into: None,
+                });
+            }
+        }
+        if entries.is_empty() {
+            return Self::default();
+        }
+        entries.sort_unstable_by_key(|entry| entry.value);
+
+        let mut use_counts = vec![0u32; entries.len()];
+        let mut single_consumer: Vec<
+            Option<(
+                semantic_vocabulary::BlockId,
+                usize,
+                semantic_vocabulary::OperationId,
+            )>,
+        > = vec![None; entries.len()];
+
+        for value in pinned_values {
+            if let Ok(slot) = entries.binary_search_by_key(value, |entry| entry.value) {
+                use_counts[slot] = use_counts[slot].saturating_add(2);
+            }
+        }
+        for block in &source.blocks {
+            for (index, instruction) in block.instructions.iter().enumerate() {
+                instruction.visit_scalar_operands(|value| {
+                    if let Ok(slot) = entries.binary_search_by_key(&value, |entry| entry.value) {
+                        use_counts[slot] = use_counts[slot].saturating_add(1);
+                        if use_counts[slot] == 1 {
+                            single_consumer[slot] = Some((block.id, index, instruction.operation));
+                        }
+                    }
+                });
+            }
+            visit_terminator_values(&block.terminator, |value| {
+                if let Ok(slot) = entries.binary_search_by_key(&value, |entry| entry.value) {
+                    use_counts[slot] = use_counts[slot].saturating_add(2);
+                }
+            });
+        }
+
+        let mut folded_constant_ops = Vec::new();
+        for block in &source.blocks {
+            for (index, instruction) in block.instructions.iter().enumerate() {
+                let Some(constant_value) =
+                    selected_constant_for(instruction, &entries, architecture)
+                else {
+                    continue;
+                };
+                let Ok(slot) = entries.binary_search_by_key(&constant_value, |entry| entry.value)
+                else {
+                    continue;
+                };
+                if use_counts[slot] == 1
+                    && single_consumer[slot] == Some((block.id, index, instruction.operation))
+                    && entries[slot].block == block.id
+                    && entries[slot].index < index
+                    && entries[slot].row.ownership.is_empty()
+                {
+                    entries[slot].folded_into = Some(instruction.operation);
+                    folded_constant_ops.push(entries[slot].row.operation);
+                }
+            }
+        }
+        folded_constant_ops.sort_unstable();
+        Self {
+            entries,
+            folded_constant_ops,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_folded_constant(&self, operation: semantic_vocabulary::OperationId) -> bool {
+        self.folded_constant_ops.binary_search(&operation).is_ok()
+    }
+
+    fn entry(&self, value: semantic_vocabulary::ValueId) -> Option<&ConstantEntry<'a>> {
+        let slot = self
+            .entries
+            .binary_search_by_key(&value, |entry| entry.value)
+            .ok()?;
+        Some(&self.entries[slot])
+    }
+
+    fn bitwise_and_mask(
+        &self,
+        operation: &legalized_operations::LegalizedScalarInstruction,
+        architecture: target::Architecture,
+    ) -> Option<FoldedBitwiseAndMask<'a>> {
+        let LegalizedScalarInstructionKind::BitwiseAnd { left, right } = operation.kind else {
+            return None;
+        };
+        let result = operation.result?;
+        fixed_integer_word(result.scalar_type)?;
+        for (constant_value, other) in [(right, left), (left, right)] {
+            let Some(entry) = self.entry(constant_value) else {
+                continue;
+            };
+            if entry.scalar_type != result.scalar_type {
+                continue;
+            }
+            let Some(mask) = decode_integer_constant_bits(entry.constant) else {
+                continue;
+            };
+            let Some(width) = bitwise_and_mask_width(mask, architecture) else {
+                continue;
+            };
+            return Some(FoldedBitwiseAndMask {
+                other,
+                constant: constant_value,
+                width,
+                folded_constant: (entry.folded_into == Some(operation.operation))
+                    .then_some(entry.row),
+            });
+        }
+        None
+    }
+
+    fn shift_immediate(
+        &self,
+        operation: &legalized_operations::LegalizedScalarInstruction,
+    ) -> Option<FoldedShiftImmediate<'a>> {
+        let count = match operation.kind {
+            LegalizedScalarInstructionKind::WrappingShiftLeft { count, .. }
+            | LegalizedScalarInstructionKind::WrappingShiftRight { count, .. }
+            | LegalizedScalarInstructionKind::ExactShiftLeft { count, .. }
+            | LegalizedScalarInstructionKind::ExactShiftRight { count, .. } => count,
+            _ => return None,
+        };
+        let result = operation.result?;
+        let value_integer = fixed_integer_word(result.scalar_type)?;
+        let entry = self.entry(count)?;
+        fixed_integer_word(entry.scalar_type)?;
+        let shift = decode_shift_constant(&operation.kind, value_integer.bits(), entry.constant)?;
+        Some(FoldedShiftImmediate {
+            shift,
+            count_type: entry.scalar_type,
+            folded_constant: (entry.folded_into == Some(operation.operation)).then_some(entry.row),
+        })
+    }
+}
+
+fn decode_integer_constant_bits(value: IntegerValue) -> Option<u64> {
+    match value {
+        IntegerValue::Unsigned(bits) => u64::try_from(bits).ok(),
+        IntegerValue::Signed(bits) => i64::try_from(bits).ok().map(|signed| signed as u64),
+    }
+}
+
+fn decode_shift_constant(
+    kind: &LegalizedScalarInstructionKind,
+    value_bits: u16,
+    count_value: IntegerValue,
+) -> Option<u8> {
+    match kind {
+        LegalizedScalarInstructionKind::ExactShiftLeft { .. }
+        | LegalizedScalarInstructionKind::ExactShiftRight { .. } => match count_value {
+            IntegerValue::Unsigned(v) if v < u128::from(value_bits) => Some(v as u8),
+            IntegerValue::Signed(v) if v >= 0 && v < i128::from(value_bits) => Some(v as u8),
+            _ => None,
+        },
+        LegalizedScalarInstructionKind::WrappingShiftLeft { .. }
+        | LegalizedScalarInstructionKind::WrappingShiftRight { .. } => match count_value {
+            IntegerValue::Unsigned(v) => {
+                let v = u64::try_from(v).ok()?;
+                Some((v % u64::from(value_bits)) as u8)
+            }
+            IntegerValue::Signed(v) => {
+                let v = i64::try_from(v).ok()?;
+                Some(i128::from(v).rem_euclid(i128::from(value_bits)) as u8)
+            }
+        },
+        _ => None,
+    }
+}
+
+fn selected_constant_for(
+    instruction: &legalized_operations::LegalizedScalarInstruction,
+    entries: &[ConstantEntry<'_>],
+    architecture: target::Architecture,
+) -> Option<semantic_vocabulary::ValueId> {
+    let result = instruction.result?;
+    let value_integer = fixed_integer_word(result.scalar_type)?;
+    let lookup = |value: semantic_vocabulary::ValueId| -> Option<&ConstantEntry<'_>> {
+        let slot = entries
+            .binary_search_by_key(&value, |entry| entry.value)
+            .ok()?;
+        Some(&entries[slot])
+    };
+    match instruction.kind {
+        LegalizedScalarInstructionKind::BitwiseAnd { left, right } => {
+            for candidate in [right, left] {
+                let Some(entry) = lookup(candidate) else {
+                    continue;
+                };
+                if entry.scalar_type != result.scalar_type {
+                    continue;
+                }
+                let Some(mask) = decode_integer_constant_bits(entry.constant) else {
+                    continue;
+                };
+                if bitwise_and_mask_width(mask, architecture).is_some() {
+                    return Some(candidate);
+                }
+            }
+            None
+        }
+        LegalizedScalarInstructionKind::WrappingShiftLeft { count, .. }
+        | LegalizedScalarInstructionKind::WrappingShiftRight { count, .. }
+        | LegalizedScalarInstructionKind::ExactShiftLeft { count, .. }
+        | LegalizedScalarInstructionKind::ExactShiftRight { count, .. } => {
+            let entry = lookup(count)?;
+            fixed_integer_word(entry.scalar_type)?;
+            decode_shift_constant(&instruction.kind, value_integer.bits(), entry.constant)?;
+            Some(count)
+        }
+        _ => None,
+    }
+}
+
+fn visit_call_values(
+    call: &legalized_operations::LegalizedScalarCall,
+    visit: &mut impl FnMut(semantic_vocabulary::ValueId),
+) {
+    for argument in &call.arguments {
+        if let Some(value) = argument.scalar_source() {
+            visit(value);
+        }
+        if let legalized_operations::LegalizedScalarArgument::Structural { indices, .. } = argument
+        {
+            for index in indices {
+                visit(index.operand.value);
+            }
+        }
+    }
+}
+
+fn visit_successor_values(
+    successor: &legalized_operations::LegalizedScalarSuccessor,
+    visit: &mut impl FnMut(semantic_vocabulary::ValueId),
+) {
+    for binding in &successor.bindings {
+        visit(binding.argument);
+    }
+    for binding in &successor.structural_bindings {
+        for index in &binding.indices {
+            visit(index.operand.value);
+        }
+    }
+}
+
+fn visit_terminator_values(
+    terminator: &legalized_operations::LegalizedScalarTerminator,
+    mut visit: impl FnMut(semantic_vocabulary::ValueId),
+) {
+    use legalized_operations::{
+        LegalizedScalarReturnValue, LegalizedScalarTerminator as Terminator,
+    };
+    for (_, call) in terminator.cleanup_calls() {
+        visit_call_values(call, &mut visit);
+    }
+    match terminator {
+        Terminator::InvokeNoNormal { call, .. } => visit_call_values(call, &mut visit),
+        Terminator::ExternalCompletion { arguments, .. } => {
+            for argument in arguments {
+                visit(argument.source.source_value());
+            }
+        }
+        Terminator::Return(returned) | Terminator::ReturnCleanup { returned, .. } => {
+            if let LegalizedScalarReturnValue::Value { value, .. } = returned.value {
+                visit(value);
+            }
+        }
+        Terminator::Jump { successor, .. } => visit_successor_values(successor, &mut visit),
+        Terminator::Conditional {
+            condition,
+            when_true,
+            when_false,
+            ..
+        } => {
+            visit(*condition);
+            visit_successor_values(when_true, &mut visit);
+            visit_successor_values(when_false, &mut visit);
+        }
+        Terminator::StructuralCase { cases, indices, .. } => {
+            for index in indices {
+                visit(index.operand.value);
+            }
+            for case in cases {
+                for binding in &case.structural_bindings {
+                    for index in &binding.indices {
+                        visit(index.operand.value);
+                    }
+                }
+            }
+        }
+        Terminator::EliminateEmpty { path, .. } => {
+            for segment in path {
+                if let Some((index, _)) = segment.runtime_index() {
+                    visit(index);
+                }
+            }
+        }
+        Terminator::Crash { .. } => {}
+        Terminator::PrivilegeExit {
+            operands,
+            restored_registers,
+            ..
+        } => {
+            for value in operands {
+                visit(*value);
+            }
+            if let Some(regs) = restored_registers {
+                for index in &regs.indices {
+                    visit(index.operand.value);
+                }
+            }
+        }
+    }
+}
+
+fn merged_operation_provenance(
+    folded_constant: Option<&legalized_operations::LegalizedScalarInstruction>,
+    operation: &legalized_operations::LegalizedScalarInstruction,
+    values: Vec<semantic_vocabulary::ValueId>,
+    obligations: Vec<semantic_vocabulary::ObligationId>,
+) -> SelectedInstructionProvenance {
+    let mut operations = Vec::with_capacity(if folded_constant.is_some() { 2 } else { 1 });
+    let mut work =
+        Vec::with_capacity(folded_constant.map_or(0, |row| row.work.len()) + operation.work.len());
+    if let Some(constant_row) = folded_constant {
+        operations.push(constant_row.operation);
+        work.extend(constant_row.work.iter().copied());
+    }
+    operations.push(operation.operation);
+    work.extend(operation.work.iter().copied());
+    SelectedInstructionProvenance::from_data(
+        selected_instructions::SelectedInstructionProvenanceData {
+            operations,
+            values,
+            obligations,
+            work,
+            ..Default::default()
+        },
+    )
+}
+
 pub(crate) fn emit(
     function: usize,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     operation: &legalized_operations::LegalizedScalarInstruction,
+    immediate_constants: &ImmediateConstants<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let invalid = || SelectedInstructionError::unsupported_shape(function);
@@ -77,6 +497,37 @@ pub(crate) fn emit(
         LegalizedScalarInstructionKind::BitwiseAnd { left, right }
         | LegalizedScalarInstructionKind::BitwiseOr { left, right }
         | LegalizedScalarInstructionKind::BitwiseXor { left, right } => {
+            if let Some(folded) =
+                immediate_constants.bitwise_and_mask(operation, environment.target().architecture)
+            {
+                let (_, other_register, _, other_type) =
+                    builder.resolve(folded.other).ok_or_else(invalid)?;
+                if folded.folded_constant.is_none() {
+                    let (_, _, _, constant_type) =
+                        builder.resolve(folded.constant).ok_or_else(invalid)?;
+                    if constant_type != scalar_type {
+                        return Err(invalid());
+                    }
+                }
+                if other_type != scalar_type || fixed_integer_word(scalar_type).is_none() {
+                    return Err(invalid());
+                }
+                let output = builder.register(result.value, result.definition_site, scalar_type)?;
+                builder.emit_integer(
+                    SelectedInstructionKind::BitwiseAndI64Mask {
+                        width: folded.width,
+                    },
+                    constraints.keys.copy_i64,
+                    &[other_register, output],
+                    merged_operation_provenance(
+                        folded.folded_constant,
+                        operation,
+                        vec![*left, *right, result.value],
+                        Vec::new(),
+                    ),
+                )?;
+                return Ok(output);
+            }
             let (_, left_register, _, left_type) = builder.resolve(*left).ok_or_else(invalid)?;
             let (_, right_register, _, right_type) = builder.resolve(*right).ok_or_else(invalid)?;
             if left_type != scalar_type
@@ -419,22 +870,9 @@ pub(crate) fn emit(
         | LegalizedScalarInstructionKind::ExactShiftRight { value, count, .. } => {
             let (_, value_register, _, resolved_value_type) =
                 builder.resolve(*value).ok_or_else(invalid)?;
-            let (_, mut count_register, count_site, count_type) =
-                builder.resolve(*count).ok_or_else(invalid)?;
             let semantic_vocabulary::ClosedScalarType::Integer(value_integer) = scalar_type else {
                 return Err(invalid());
             };
-            let semantic_vocabulary::ClosedScalarType::Integer(count_integer) = count_type else {
-                return Err(invalid());
-            };
-            if resolved_value_type != scalar_type
-                || value_integer.carrier() != semantic_vocabulary::IntegerCarrier::Fixed
-                || !(1..=64).contains(&value_integer.bits())
-                || count_integer.carrier() != semantic_vocabulary::IntegerCarrier::Fixed
-                || !(1..=64).contains(&count_integer.bits())
-            {
-                return Err(invalid());
-            }
             let proof = match operation.kind {
                 LegalizedScalarInstructionKind::ExactShiftLeft {
                     obligation,
@@ -448,6 +886,80 @@ pub(crate) fn emit(
                 } => Some((obligation, accepted_fact)),
                 _ => None,
             };
+            let left_shift = matches!(
+                operation.kind,
+                LegalizedScalarInstructionKind::WrappingShiftLeft { .. }
+                    | LegalizedScalarInstructionKind::ExactShiftLeft { .. }
+            );
+            let signed = value_integer.sign() == IntegerSign::Signed;
+            let normalization = if proof.is_some() {
+                SelectedInstructionKind::CopyI64
+            } else {
+                crate::instruction_selection::selection::scalar_call_abi::integer_carrier_normalization(scalar_type)
+            };
+            if let Some(folded) = immediate_constants.shift_immediate(operation) {
+                let count_type = if folded.folded_constant.is_some() {
+                    folded.count_type
+                } else {
+                    builder.resolve(*count).ok_or_else(invalid)?.3
+                };
+                let semantic_vocabulary::ClosedScalarType::Integer(count_integer) = count_type
+                else {
+                    return Err(invalid());
+                };
+                if resolved_value_type != scalar_type
+                    || value_integer.carrier() != semantic_vocabulary::IntegerCarrier::Fixed
+                    || !(1..=64).contains(&value_integer.bits())
+                    || count_integer.carrier() != semantic_vocabulary::IntegerCarrier::Fixed
+                    || !(1..=64).contains(&count_integer.bits())
+                {
+                    return Err(invalid());
+                }
+                let kind = if folded.shift == 0 {
+                    SelectedInstructionKind::CopyI64
+                } else if left_shift {
+                    SelectedInstructionKind::ShiftLeftI64Immediate {
+                        shift: folded.shift,
+                    }
+                } else if signed {
+                    SelectedInstructionKind::ShiftRightI64Immediate {
+                        shift: folded.shift,
+                    }
+                } else {
+                    SelectedInstructionKind::ShiftRightU64Immediate {
+                        shift: folded.shift,
+                    }
+                };
+                let raw = builder.register(result.value, result.definition_site, scalar_type)?;
+                builder.emit_integer(
+                    kind,
+                    constraints.keys.copy_i64,
+                    &[value_register, raw],
+                    merged_operation_provenance(
+                        folded.folded_constant,
+                        operation,
+                        vec![*value, *count, result.value],
+                        proof
+                            .map(|(obligation, _)| obligation)
+                            .into_iter()
+                            .collect(),
+                    ),
+                )?;
+                return normalized_result(builder, normalization, raw);
+            }
+            let (_, mut count_register, count_site, count_type) =
+                builder.resolve(*count).ok_or_else(invalid)?;
+            let semantic_vocabulary::ClosedScalarType::Integer(count_integer) = count_type else {
+                return Err(invalid());
+            };
+            if resolved_value_type != scalar_type
+                || value_integer.carrier() != semantic_vocabulary::IntegerCarrier::Fixed
+                || !(1..=64).contains(&value_integer.bits())
+                || count_integer.carrier() != semantic_vocabulary::IntegerCarrier::Fixed
+                || !(1..=64).contains(&count_integer.bits())
+            {
+                return Err(invalid());
+            }
             if proof.is_none() && value_integer.bits() < 64 {
                 count_register = super::super::ValueSequence {
                     state: builder,
@@ -461,12 +973,6 @@ pub(crate) fn emit(
                     value_integer.bits(),
                 )?;
             }
-            let left_shift = matches!(
-                operation.kind,
-                LegalizedScalarInstructionKind::WrappingShiftLeft { .. }
-                    | LegalizedScalarInstructionKind::ExactShiftLeft { .. }
-            );
-            let signed = value_integer.sign() == IntegerSign::Signed;
             let kind = match (proof, left_shift) {
                 (None, true) => SelectedInstructionKind::WrappingShiftLeftI64,
                 (None, false) if signed => SelectedInstructionKind::WrappingShiftRightI64,
@@ -515,11 +1021,6 @@ pub(crate) fn emit(
                     },
                 ),
             )?;
-            let normalization = if proof.is_some() {
-                SelectedInstructionKind::CopyI64
-            } else {
-                crate::instruction_selection::selection::scalar_call_abi::integer_carrier_normalization(scalar_type)
-            };
             normalized_result(builder, normalization, raw)?
         }
         LegalizedScalarInstructionKind::ExactBinary {
@@ -691,14 +1192,23 @@ fn power_of_two_remainder(
         return Ok(None);
     };
     let mask = builder.remainder_masks[slot].1;
-    let mask_register = instruction_scratch(builder, 0, IntegerSign::Unsigned)?;
     let provenance = obligated_binary_provenance(operation, left, right, result.value, obligation);
+    let output = builder.register(result.value, result.definition_site, result.scalar_type)?;
+    if let Some(width) = bitwise_and_mask_width(mask, builder.environment.target().architecture) {
+        builder.emit_integer(
+            SelectedInstructionKind::BitwiseAndI64Mask { width },
+            builder.constraints.keys.copy_i64,
+            &[left_register, output],
+            provenance,
+        )?;
+        return Ok(Some(output));
+    }
+    let mask_register = instruction_scratch(builder, 0, IntegerSign::Unsigned)?;
     builder.emit_materialize_i64(
         IntegerValue::Unsigned(u128::from(mask)),
         mask_register,
         provenance.clone(),
     )?;
-    let output = builder.register(result.value, result.definition_site, result.scalar_type)?;
     builder.emit_integer(
         SelectedInstructionKind::BitwiseAndI64,
         builder.constraints.keys.subtract_i64,
@@ -1226,4 +1736,371 @@ pub(crate) fn instruction_scratch(
         operand,
     )
     .ok_or_else(SelectedInstructionError::custody)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use legalized_operations::{
+        LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
+        LegalizedScalarInstructionKind, LegalizedScalarReturn, LegalizedScalarReturnValue,
+        LegalizedScalarTerminator, LegalizedValueDefinition,
+    };
+    use operation_evidence::provenance::{EffectLink, ValueDefinitionSite};
+    use semantic_vocabulary::{
+        BlockId, ClosedIntegerType, ClosedScalarType, EdgeId, MachineId, ObligationId, OperationId,
+        ValueId,
+    };
+
+    fn u64_type() -> ClosedScalarType {
+        ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap())
+    }
+
+    fn i64_type() -> ClosedScalarType {
+        ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Signed, 64).unwrap())
+    }
+
+    fn u8_type() -> ClosedScalarType {
+        ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 8).unwrap())
+    }
+
+    fn def(value: u64, scalar_type: ClosedScalarType) -> LegalizedValueDefinition {
+        LegalizedValueDefinition {
+            value: ValueId::new(value).unwrap(),
+            scalar_type,
+            definition_site: ValueDefinitionSite::Node {
+                block: BlockId::new(1).unwrap(),
+                node: value as u32,
+            },
+        }
+    }
+
+    fn effect() -> EffectLink {
+        EffectLink {
+            input: 0,
+            output: 0,
+        }
+    }
+
+    fn inst(
+        op: u64,
+        result: Option<LegalizedValueDefinition>,
+        kind: LegalizedScalarInstructionKind,
+    ) -> LegalizedScalarInstruction {
+        LegalizedScalarInstruction {
+            operation: OperationId::new(op).unwrap(),
+            result,
+            kind,
+            work: Vec::new(),
+            effect: effect(),
+            ownership: Vec::new(),
+        }
+    }
+
+    fn function_with_instructions(
+        instructions: Vec<LegalizedScalarInstruction>,
+        returned: ValueId,
+    ) -> LegalizedScalarFunction {
+        let entry_block = BlockId::new(1).unwrap();
+        let call_plan = calling_conventions::evaluate_call_plan(
+            calling_conventions::CallingPolicy::native_for_target(target::NativeTarget::host()),
+            &calling_conventions::CallSignature {
+                parameters: Vec::new(),
+                result: Some(calling_conventions::ValueShape::integer(8, 8)),
+            },
+        )
+        .unwrap();
+        LegalizedScalarFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan,
+            structural: None,
+            parameters: Vec::new(),
+            entry_block,
+            blocks: vec![LegalizedScalarBlock {
+                id: entry_block,
+                parameters: Vec::new(),
+                structural_parameters: std::sync::Arc::new([]),
+                instructions,
+                terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                    edge: EdgeId::new(1).unwrap(),
+                    value: LegalizedScalarReturnValue::Value {
+                        value: returned,
+                        scalar_type: u64_type(),
+                    },
+                    work: Vec::new(),
+                    effect: effect(),
+                    ownership: Vec::new(),
+                }),
+            }],
+        }
+    }
+
+    #[test]
+    fn bitwise_and_mask_width_respects_target_immediate_limits() {
+        assert_eq!(
+            bitwise_and_mask_width(0, target::Architecture::Aarch64),
+            None
+        );
+        assert_eq!(
+            bitwise_and_mask_width(0, target::Architecture::X86_64),
+            None
+        );
+        assert_eq!(
+            bitwise_and_mask_width(0xff, target::Architecture::Aarch64),
+            Some(8)
+        );
+        assert_eq!(
+            bitwise_and_mask_width(0xff, target::Architecture::X86_64),
+            Some(8)
+        );
+        assert_eq!(
+            bitwise_and_mask_width(0x7fff_ffff, target::Architecture::X86_64),
+            Some(31)
+        );
+        assert_eq!(
+            bitwise_and_mask_width(0xffff_ffff, target::Architecture::X86_64),
+            None
+        );
+        assert_eq!(
+            bitwise_and_mask_width(0xffff_ffff, target::Architecture::Aarch64),
+            Some(32)
+        );
+        assert_eq!(
+            bitwise_and_mask_width(u64::MAX >> 1, target::Architecture::Aarch64),
+            Some(63)
+        );
+        assert_eq!(
+            bitwise_and_mask_width(u64::MAX, target::Architecture::Aarch64),
+            None
+        );
+        assert_eq!(
+            bitwise_and_mask_width(0x101, target::Architecture::Aarch64),
+            None
+        );
+    }
+
+    #[test]
+    fn decode_shift_constant_handles_wrapping_and_exact_bounds() {
+        let wrap_left = LegalizedScalarInstructionKind::WrappingShiftLeft {
+            value: ValueId::new(1).unwrap(),
+            count: ValueId::new(2).unwrap(),
+        };
+        assert_eq!(
+            decode_shift_constant(&wrap_left, 64, IntegerValue::Unsigned(13)),
+            Some(13)
+        );
+        assert_eq!(
+            decode_shift_constant(&wrap_left, 64, IntegerValue::Unsigned(64)),
+            Some(0)
+        );
+        assert_eq!(
+            decode_shift_constant(&wrap_left, 8, IntegerValue::Unsigned(11)),
+            Some(3)
+        );
+        assert_eq!(
+            decode_shift_constant(&wrap_left, 24, IntegerValue::Signed(-1)),
+            Some(23)
+        );
+
+        let exact_right = LegalizedScalarInstructionKind::ExactShiftRight {
+            value: ValueId::new(1).unwrap(),
+            count: ValueId::new(2).unwrap(),
+            obligation: ObligationId::new(1).unwrap(),
+            accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_canonical_bytes(
+                b"shift",
+            ),
+        };
+        assert_eq!(
+            decode_shift_constant(&exact_right, 64, IntegerValue::Unsigned(51)),
+            Some(51)
+        );
+        assert_eq!(
+            decode_shift_constant(&exact_right, 64, IntegerValue::Unsigned(64)),
+            None
+        );
+        assert_eq!(
+            decode_shift_constant(&exact_right, 64, IntegerValue::Signed(-1)),
+            None
+        );
+        assert_eq!(
+            decode_shift_constant(&exact_right, 8, IntegerValue::Unsigned(8)),
+            None
+        );
+    }
+
+    #[test]
+    fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_constants() {
+        let v_x = ValueId::new(1).unwrap();
+        let v_shift = ValueId::new(2).unwrap();
+        let v_shifted = ValueId::new(3).unwrap();
+        let v_mask_shared = ValueId::new(4).unwrap();
+        let v_and1 = ValueId::new(5).unwrap();
+        let v_and2 = ValueId::new(6).unwrap();
+        let v_c1 = ValueId::new(7).unwrap();
+        let v_c2 = ValueId::new(8).unwrap();
+        let v_and_two_consts = ValueId::new(9).unwrap();
+        let v_self = ValueId::new(10).unwrap();
+        let v_self_shift = ValueId::new(11).unwrap();
+        let v_wide_mask = ValueId::new(12).unwrap();
+        let v_wide_and = ValueId::new(13).unwrap();
+
+        let instructions = vec![
+            inst(
+                1,
+                Some(def(1, u64_type())),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(99)),
+            ),
+            inst(
+                2,
+                Some(def(2, u64_type())),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(13)),
+            ),
+            inst(
+                3,
+                Some(def(3, u64_type())),
+                LegalizedScalarInstructionKind::WrappingShiftLeft {
+                    value: v_x,
+                    count: v_shift,
+                },
+            ),
+            inst(
+                4,
+                Some(def(4, u64_type())),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(0xff)),
+            ),
+            inst(
+                5,
+                Some(def(5, u64_type())),
+                LegalizedScalarInstructionKind::BitwiseAnd {
+                    left: v_shifted,
+                    right: v_mask_shared,
+                },
+            ),
+            inst(
+                6,
+                Some(def(6, u64_type())),
+                LegalizedScalarInstructionKind::BitwiseAnd {
+                    left: v_mask_shared,
+                    right: v_and1,
+                },
+            ),
+            inst(
+                7,
+                Some(def(7, u64_type())),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(0x1f)),
+            ),
+            inst(
+                8,
+                Some(def(8, u64_type())),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(0x7)),
+            ),
+            inst(
+                9,
+                Some(def(9, u64_type())),
+                LegalizedScalarInstructionKind::BitwiseAnd {
+                    left: v_c1,
+                    right: v_c2,
+                },
+            ),
+            inst(
+                10,
+                Some(def(10, u8_type())),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(3)),
+            ),
+            inst(
+                11,
+                Some(def(11, u8_type())),
+                LegalizedScalarInstructionKind::WrappingShiftLeft {
+                    value: v_self,
+                    count: v_self,
+                },
+            ),
+            inst(
+                12,
+                Some(def(12, i64_type())),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(0xffff_ffff)),
+            ),
+            inst(
+                13,
+                Some(def(13, i64_type())),
+                LegalizedScalarInstructionKind::BitwiseAnd {
+                    left: v_wide_mask,
+                    right: v_wide_mask,
+                },
+            ),
+        ];
+        let func = function_with_instructions(instructions, v_and2);
+
+        let aarch64 = ImmediateConstants::analyze(&func, target::Architecture::Aarch64, &[]);
+        // Single-use shift count is folded and skipped.
+        assert!(aarch64.is_folded_constant(OperationId::new(2).unwrap()));
+        let folded_shift = aarch64
+            .shift_immediate(&func.blocks[0].instructions[2])
+            .unwrap();
+        assert_eq!(folded_shift.shift, 13);
+        assert!(folded_shift.folded_constant.is_some());
+
+        // Multi-use mask is NOT skipped, yet still folds at both BitwiseAnd sites (including commutative left).
+        assert!(!aarch64.is_folded_constant(OperationId::new(4).unwrap()));
+        let and1 = aarch64
+            .bitwise_and_mask(
+                &func.blocks[0].instructions[4],
+                target::Architecture::Aarch64,
+            )
+            .unwrap();
+        assert_eq!(and1.width, 8);
+        assert_eq!(and1.other, v_shifted);
+        assert!(and1.folded_constant.is_none());
+        let and2 = aarch64
+            .bitwise_and_mask(
+                &func.blocks[0].instructions[5],
+                target::Architecture::Aarch64,
+            )
+            .unwrap();
+        assert_eq!(and2.width, 8);
+        assert_eq!(and2.other, v_and1);
+        assert!(and2.folded_constant.is_none());
+
+        // When both operands of BitwiseAnd are single-use constants, only the selected right operand is skipped.
+        assert!(!aarch64.is_folded_constant(OperationId::new(7).unwrap()));
+        assert!(aarch64.is_folded_constant(OperationId::new(8).unwrap()));
+        let two_consts = aarch64
+            .bitwise_and_mask(
+                &func.blocks[0].instructions[8],
+                target::Architecture::Aarch64,
+            )
+            .unwrap();
+        assert_eq!(two_consts.other, v_c1);
+        assert_eq!(two_consts.width, 3);
+        assert!(two_consts.folded_constant.is_some());
+
+        // Self-referencing `c << c` has 2 uses, so `c` is NOT skipped, while shift still uses immediate 3.
+        assert!(!aarch64.is_folded_constant(OperationId::new(10).unwrap()));
+        let self_shift = aarch64
+            .shift_immediate(&func.blocks[0].instructions[10])
+            .unwrap();
+        assert_eq!(self_shift.shift, 3);
+        assert!(self_shift.folded_constant.is_none());
+
+        // On x86-64, 0xffff_ffff exceeds the 31-bit immediate mask width.
+        let x86 = ImmediateConstants::analyze(&func, target::Architecture::X86_64, &[]);
+        assert!(
+            x86.bitwise_and_mask(
+                &func.blocks[0].instructions[12],
+                target::Architecture::X86_64
+            )
+            .is_none()
+        );
+        assert!(
+            aarch64
+                .bitwise_and_mask(
+                    &func.blocks[0].instructions[12],
+                    target::Architecture::Aarch64
+                )
+                .is_some()
+        );
+        let _ = (v_and_two_consts, v_self_shift, v_wide_and);
+    }
 }

@@ -1,6 +1,7 @@
 use super::super::{
     Builder, IntegerSign, SelectedInstructionKind, SelectedInstructionProvenance,
-    SelectedMemoryAccessRole, VirtualRegisterId, memory_at_origin, transport_register,
+    SelectedMemoryAccessRole, VirtualRegisterId, memory_at_origin, scale_by_stride,
+    transport_register,
 };
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
@@ -9,7 +10,7 @@ use crate::instruction_selection::selection::established_view_input::{
 };
 use crate::instruction_selection::structural_inputs::structural_reference_input::PointerSlot;
 use legalized_operations::LegalizedRuntimeIndexOperand;
-use semantic_vocabulary::{IntegerValue, PlaceId, ValueId};
+use semantic_vocabulary::{PlaceId, ValueId};
 
 pub(crate) fn projection_base(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
@@ -185,17 +186,13 @@ pub(crate) fn scale_at_site(
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     for index in indices {
         let index_register = index_register(builder, place, byte_offset, index, &provenance)?;
-        let stride = transport_register(builder, place, byte_offset)?;
-        builder.emit_materialize_i64(
-            IntegerValue::Unsigned(u128::from(index.stride)),
-            stride,
+        let scaled = scale_by_stride(
+            builder,
+            place,
+            byte_offset,
+            index_register,
+            u64::from(index.stride),
             provenance.clone(),
-        )?;
-        let scaled = transport_register(builder, place, byte_offset)?;
-        builder.emit(
-            SelectedInstructionKind::WrappingMultiplyI64,
-            builder.constraints.keys.multiply_i64,
-            &[index_register, stride, scaled],
             SelectedInstructionProvenance::from_data(
                 selected_instructions::SelectedInstructionProvenanceData {
                     values: vec![index.operand.value],

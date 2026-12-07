@@ -3,11 +3,10 @@ use super::super::{
     ScalarType, SelectedInstructionKind, SelectedInstructionProvenance, obligation_provenance,
 };
 use crate::instruction_selection::SelectedInstructionError;
-use crate::instruction_selection::selection::construction::scalar_graph::structural::ByteViewHomes;
-use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
-use crate::instruction_selection::selection::construction::scalar_graph::structural::transport_register;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::{
+    ByteViewHomes, invalid, scale_by_stride, transport_register,
+};
 use crate::instruction_selection::selection::element_view_homes::ElementViewHomes;
-use semantic_vocabulary::IntegerValue;
 
 /// Select a byte-sequence or element-view subslice `source[start..end]`.
 /// Both views keep a backing pointer, a byte offset into it and a length;
@@ -155,20 +154,17 @@ pub(crate) fn create(
     };
     let start_offset = match stride {
         Some(stride) => {
-            let stride_register = transport_register(builder, result.place, 0)?;
-            let scaled_start = transport_register(builder, result.place, 0)?;
-            builder.emit_materialize_i64(
-                IntegerValue::Unsigned(u128::from(stride)),
-                stride_register,
-                obligation_provenance(row, &[*start, *end, *length], &[*obligation]),
-            )?;
-            builder.emit(
-                SelectedInstructionKind::WrappingMultiplyI64,
-                builder.constraints.keys.multiply_i64,
-                &[start_register, stride_register, scaled_start],
-                obligation_provenance(row, &[*start, *end, *length], &[*obligation]),
-            )?;
-            scaled_start
+            let scale_provenance =
+                obligation_provenance(row, &[*start, *end, *length], &[*obligation]);
+            scale_by_stride(
+                builder,
+                result.place,
+                0,
+                start_register,
+                u64::from(stride),
+                scale_provenance.clone(),
+                scale_provenance,
+            )?
         }
         None => start_register,
     };

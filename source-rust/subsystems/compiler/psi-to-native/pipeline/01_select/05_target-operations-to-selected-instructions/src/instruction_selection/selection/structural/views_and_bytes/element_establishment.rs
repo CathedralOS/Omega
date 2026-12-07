@@ -6,6 +6,7 @@ use crate::instruction_selection::selection::construction::scalar_graph::structu
 use crate::instruction_selection::selection::construction::scalar_graph::structural::runtime_address::{
     cross_references, footprint, projection_origin, scale,
 };
+use crate::instruction_selection::selection::construction::scalar_graph::structural::scale_by_stride;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::transport_register;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
     Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
@@ -381,19 +382,15 @@ pub(crate) fn establish(
             {
                 return Err(invalid());
             }
-            let length = if geometry.length_scale == 1 {
-                count
-            } else {
-                let factor = constant(builder, row, 8, geometry.length_scale)?;
-                let scaled = transport_register(builder, *destination, 8)?;
-                builder.emit(
-                    SelectedInstructionKind::WrappingMultiplyI64,
-                    builder.constraints.keys.multiply_i64,
-                    &[count, factor, scaled],
-                    obligation_provenance(row, &[*source_length], &[*obligation]),
-                )?;
-                scaled
-            };
+            let length = scale_by_stride(
+                builder,
+                *destination,
+                8,
+                count,
+                geometry.length_scale,
+                provenance(row),
+                obligation_provenance(row, &[*source_length], &[*obligation]),
+            )?;
             (backing, length)
         }
         terminal_psi::ElementViewRegion::RepresentationBytes {
@@ -436,20 +433,35 @@ pub(crate) fn establish(
                 &[end_register, start_register, bytes],
                 region_provenance.clone(),
             )?;
-            let stride = constant(builder, row, 8, u64::from(geometry.stride))?;
-            let length = transport_register(builder, *destination, 8)?;
-            let mut operands = vec![bytes, stride, length];
-            crate::instruction_selection::selection::scalar_graph::integer_arithmetic::BinaryScratch::ZeroHighHalf
-                .on_x86(builder).append(builder, &mut operands)?;
-            builder.emit(
-                SelectedInstructionKind::ExactDivideU64 {
-                    obligation: *obligation,
-                    accepted_fact: fact,
-                },
-                builder.constraints.keys.divide_u64,
-                &operands,
-                region_provenance.clone(),
-            )?;
+            let length = if geometry.stride == 1 {
+                bytes
+            } else if geometry.stride.is_power_of_two() {
+                let shift = geometry.stride.trailing_zeros() as u8;
+                let length = transport_register(builder, *destination, 8)?;
+                builder.emit(
+                    SelectedInstructionKind::ShiftRightU64Immediate { shift },
+                    builder.constraints.keys.copy_i64,
+                    &[bytes, length],
+                    region_provenance.clone(),
+                )?;
+                length
+            } else {
+                let stride = constant(builder, row, 8, u64::from(geometry.stride))?;
+                let length = transport_register(builder, *destination, 8)?;
+                let mut operands = vec![bytes, stride, length];
+                crate::instruction_selection::selection::scalar_graph::integer_arithmetic::BinaryScratch::ZeroHighHalf
+                    .on_x86(builder).append(builder, &mut operands)?;
+                builder.emit(
+                    SelectedInstructionKind::ExactDivideU64 {
+                        obligation: *obligation,
+                        accepted_fact: fact,
+                    },
+                    builder.constraints.keys.divide_u64,
+                    &operands,
+                    region_provenance.clone(),
+                )?;
+                length
+            };
             (selected_backing, length)
         }
     };

@@ -124,8 +124,20 @@ impl Expr {
         if matches!(kind, Binary::Add | Binary::Or | Binary::Xor) && left == Self::constant(0) {
             return right;
         }
-        if kind == Binary::Multiply && right == Self::constant(1) {
-            return left;
+        if kind == Binary::Multiply {
+            if right == Self::constant(1) {
+                return left;
+            }
+            if let Word::Constant(factor) = *right.word()
+                && factor >= 2
+                && factor.is_power_of_two()
+            {
+                return Self::new(Word::Binary(
+                    Binary::Left,
+                    left,
+                    Self::constant(u64::from(factor.trailing_zeros())),
+                ));
+            }
         }
         if kind == Binary::And && right == Self::constant(u64::MAX) {
             return left;
@@ -379,10 +391,25 @@ impl<'a> Expressions<'a> {
             Kind::WrappingSubtractI64 => self.binary(row, Binary::Subtract)?,
             Kind::WrappingMultiplyI64 => self.binary(row, Binary::Multiply)?,
             Kind::BitwiseAndI64 => self.binary(row, Binary::And)?,
+            Kind::BitwiseAndI64Mask { width } if (1..=63).contains(width) => Expr::binary(
+                Binary::And,
+                self.input(row, 0)?,
+                Expr::constant((1u64 << *width) - 1),
+            ),
             Kind::BitwiseOrI64 => self.binary(row, Binary::Or)?,
             Kind::BitwiseXorI64 => self.binary(row, Binary::Xor)?,
             Kind::WrappingShiftLeftI64 => self.binary(row, Binary::Left)?,
+            Kind::ShiftLeftI64Immediate { shift } if (1..=63).contains(shift) => Expr::binary(
+                Binary::Left,
+                self.input(row, 0)?,
+                Expr::constant(u64::from(*shift)),
+            ),
             Kind::WrappingShiftRightU64 => self.binary(row, Binary::Right)?,
+            Kind::ShiftRightU64Immediate { shift } if (1..=63).contains(shift) => Expr::binary(
+                Binary::Right,
+                self.input(row, 0)?,
+                Expr::constant(u64::from(*shift)),
+            ),
             Kind::MaterializeBooleanEqual
             | Kind::MaterializeBooleanU64LessThan
             | Kind::MaterializeBooleanU64LessOrEqual => {
