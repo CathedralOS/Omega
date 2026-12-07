@@ -66,6 +66,11 @@ impl PartialEq for Slots {
 
 impl Eq for Slots {}
 
+pub(super) fn shared_none_value() -> Arc<Value> {
+    static NONE: std::sync::OnceLock<Arc<Value>> = std::sync::OnceLock::new();
+    Arc::clone(NONE.get_or_init(|| Arc::new(None)))
+}
+
 impl Slots {
     pub(in crate::descriptors::replay) fn get(
         &self,
@@ -83,7 +88,11 @@ impl Slots {
         location: DescriptorLocation,
         value: Value,
     ) {
-        let shared = Arc::new(value);
+        let shared = if value.is_none() {
+            shared_none_value()
+        } else {
+            Arc::new(value)
+        };
         self.insert_shared(location, shared);
     }
 
@@ -541,25 +550,34 @@ impl EffectObservations {
     }
 }
 
-pub(super) fn merge_value(
-    state: &mut LocationMap<Value>,
+pub(super) fn merge_assigned_value(
+    assigned: &mut Vec<(DescriptorLocation, Value)>,
     location: DescriptorLocation,
     value: Value,
 ) {
-    match state.get_mut(&location) {
-        None => {
-            state.insert(location, value);
-        }
-        Some(existing) => match (existing.as_mut(), value) {
+    match assigned.binary_search_by(|(existing, _)| existing.cmp(&location)) {
+        Err(index) => assigned.insert(index, (location, value)),
+        Ok(index) => match (assigned[index].1.as_mut(), value) {
             (Some(existing), Some(value)) => existing.extend(value),
-            _ => *existing = None,
+            _ => assigned[index].1 = None,
         },
     }
 }
+
 pub(super) fn merge_state(existing: &mut State, incoming: &State) -> bool {
+    if Arc::ptr_eq(&existing.slots, &incoming.slots)
+        && Arc::ptr_eq(&existing.arrival_backing, &incoming.arrival_backing)
+        && Arc::ptr_eq(&existing.cases, &incoming.cases)
+        && existing.contents_invalidated == incoming.contents_invalidated
+        && existing.contents.is_empty()
+        && incoming.contents.is_empty()
+    {
+        return false;
+    }
     let mut changed = !existing.contents_invalidated && incoming.contents_invalidated;
-    let prior_cases = Arc::clone(&existing.cases);
-    if !Arc::ptr_eq(&existing.cases, &incoming.cases) {
+    let prior_cases =
+        (!Arc::ptr_eq(&existing.slots, &incoming.slots)).then(|| Arc::clone(&existing.cases));
+    if !existing.cases.is_empty() && !Arc::ptr_eq(&existing.cases, &incoming.cases) {
         let cases = super::super::case_flow::join(&existing.cases, &incoming.cases);
         if cases != *existing.cases {
             existing.cases = Arc::new(cases);
@@ -620,11 +638,13 @@ pub(super) fn merge_state(existing: &mut State, incoming: &State) -> bool {
             changed = true;
         }
     }
-    changed |= merge_slots(
-        &mut existing.slots,
-        &incoming.slots,
-        Some((&prior_cases, &incoming.cases)),
-    );
+    if let Some(prior_cases) = prior_cases {
+        changed |= merge_slots(
+            &mut existing.slots,
+            &incoming.slots,
+            Some((&prior_cases, &incoming.cases)),
+        );
+    }
     changed |= merge_slots(
         &mut existing.arrival_backing,
         &incoming.arrival_backing,
@@ -652,7 +672,6 @@ pub(super) fn merge_slots(
         return false;
     }
     let mut updates = Vec::new();
-    let mut unknown = None;
     existing
         .values
         .for_each_difference_shared(&incoming.values, |location, previous, arriving| {
@@ -681,7 +700,7 @@ pub(super) fn merge_slots(
                         Arc::new(Some(left.union_with(right)))
                     }
                 }
-                _ => Arc::clone(unknown.get_or_insert_with(|| Arc::new(None))),
+                _ => shared_none_value(),
             };
             updates.push((location.clone(), joined));
         });

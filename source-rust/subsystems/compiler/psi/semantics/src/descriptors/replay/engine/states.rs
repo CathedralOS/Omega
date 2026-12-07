@@ -198,12 +198,13 @@ impl<'a> Replay<'a> {
         let mut pruned_edges: BTreeMap<(DescriptorPosition, usize), State> = BTreeMap::new();
         // Visit a branch join after its acyclic predecessors. A backedge still
         // requeues a changed state, and several arrivals only queue it once.
-        let ranks: BTreeMap<_, _> = order
-            .iter()
-            .copied()
-            .enumerate()
-            .map(|(rank, point)| (point, rank))
-            .collect();
+        let mut ranks = std::collections::HashMap::with_capacity_and_hasher(
+            order.len(),
+            arena::BuildIndexHasher,
+        );
+        for (rank, &point) in order.iter().enumerate() {
+            ranks.insert(point, rank);
+        }
         let mut pending = PendingRanks::with_len(order.len());
         pending.insert(ranks[&machine.entry]);
         let mut visits = 0usize;
@@ -478,13 +479,13 @@ impl<'a> Replay<'a> {
                     let reads = DescriptorReadDepth::at(machine, &selected, Some(&states));
                     self.transfer_edge(machine, &selected, &completed, edge, &case_storage, &reads)?
                 };
-                match states.get_mut(&edge.target) {
-                    None => {
-                        states.insert(edge.target, carried);
+                match states.entry(edge.target) {
+                    std::collections::btree_map::Entry::Vacant(slot) => {
+                        slot.insert(carried);
                         pending.insert(ranks[&edge.target]);
                     }
-                    Some(existing) => {
-                        if merge_state(existing, &carried) {
+                    std::collections::btree_map::Entry::Occupied(mut slot) => {
+                        if merge_state(slot.get_mut(), &carried) {
                             pending.insert(ranks[&edge.target]);
                         }
                     }
@@ -536,7 +537,7 @@ impl<'a> Replay<'a> {
         &mut self,
         machine: &DescriptorMachine,
         order: &[DescriptorPosition],
-        ranks: &BTreeMap<DescriptorPosition, usize>,
+        ranks: &std::collections::HashMap<DescriptorPosition, usize, arena::BuildIndexHasher>,
         reachable: &States,
         pruned_edges: BTreeMap<(DescriptorPosition, usize), State>,
         depth: usize,

@@ -23,7 +23,7 @@ impl<'a> Replay<'a> {
             independent: Arc::clone(&independent),
             indirect: Arc::default(),
         };
-        let none: Arc<Value> = Arc::new(None);
+        let none = shared_none_value();
         let mut root_entries = Vec::with_capacity(machine.places.len());
         let mut indirect = Vec::new();
         let mut unknown_projected_roots = Vec::new();
@@ -665,36 +665,44 @@ impl<'a> Replay<'a> {
             }
             std::borrow::Cow::Owned(filtered)
         };
-        let mut definitions = Vec::with_capacity(overwritten.len());
         let mut unlocated_write = false;
         let mut invalidate_contents = false;
         let mut target_definitions = Vec::new();
-        for definition in overwritten.as_ref() {
-            match canonical(definition)? {
-                TransferDestination::Slot(slot) => definitions.push(slot),
-                TransferDestination::ProjectedSlot {
-                    slot,
-                    targets,
-                    relative_slots,
-                } => {
-                    definitions.push(slot);
-                    target_definitions.push((definition.clone(), targets, relative_slots));
+        let definitions: std::borrow::Cow<'_, [DescriptorLocation]> = if overwritten
+            .iter()
+            .all(|definition| position.is_none() || before.slots.is_direct_storage(definition))
+        {
+            overwritten
+        } else {
+            let mut definitions = Vec::with_capacity(overwritten.len());
+            for definition in overwritten.as_ref() {
+                match canonical(definition)? {
+                    TransferDestination::Slot(slot) => definitions.push(slot),
+                    TransferDestination::ProjectedSlot {
+                        slot,
+                        targets,
+                        relative_slots,
+                    } => {
+                        definitions.push(slot);
+                        target_definitions.push((definition.clone(), targets, relative_slots));
+                    }
+                    TransferDestination::UnresolvedProjectedSlot(slot) => {
+                        definitions.push(slot);
+                        invalidate_contents = true;
+                    }
+                    TransferDestination::TargetFamily {
+                        targets,
+                        relative_slots,
+                    } => {
+                        unlocated_write = true;
+                        target_definitions.push((definition.clone(), targets, relative_slots));
+                    }
+                    TransferDestination::UntrackedFamily => unlocated_write = true,
                 }
-                TransferDestination::UnresolvedProjectedSlot(slot) => {
-                    definitions.push(slot);
-                    invalidate_contents = true;
-                }
-                TransferDestination::TargetFamily {
-                    targets,
-                    relative_slots,
-                } => {
-                    unlocated_write = true;
-                    target_definitions.push((definition.clone(), targets, relative_slots));
-                }
-                TransferDestination::UntrackedFamily => unlocated_write = true,
             }
-        }
-        let mut assigned = LocationMap::new();
+            std::borrow::Cow::Owned(definitions)
+        };
+        let mut assigned: Vec<(DescriptorLocation, Value)> = Vec::new();
         let mut target_replacements = BTreeMap::new();
         let mut assigned_target_slots = BTreeSet::new();
         let has_derivation_metadata = position.is_some()
@@ -771,7 +779,7 @@ impl<'a> Replay<'a> {
             };
             if is_storage_derivation {
                 let value = self.capture_storage(machine, before, source, reads);
-                merge_value(
+                merge_assigned_value(
                     &mut assigned,
                     slot,
                     self.project(machine, value, projection),
@@ -784,7 +792,7 @@ impl<'a> Replay<'a> {
             };
             let value = self.project(machine, value, projection);
             let destination = slot;
-            merge_value(&mut assigned, destination.clone(), value);
+            merge_assigned_value(&mut assigned, destination.clone(), value);
             if contents_query.is_some() {
                 continue;
             }
@@ -792,7 +800,7 @@ impl<'a> Replay<'a> {
                 if location != source
                     && let Some(target) = location.transported(source, &destination)
                 {
-                    merge_value(
+                    merge_assigned_value(
                         &mut assigned,
                         target,
                         self.project(
@@ -830,20 +838,24 @@ impl<'a> Replay<'a> {
             self,
             machine,
             (before, base),
-            (!unlocated_write).then_some(definitions.as_slice()),
+            (!unlocated_write).then_some(definitions.as_ref()),
             derivations,
             transfer,
             case_storage,
         )?;
+        let assigned_contains = |location: &DescriptorLocation| {
+            assigned
+                .binary_search_by(|(existing, _)| existing.cmp(location))
+                .is_ok()
+        };
         if !definitions.is_empty() {
-            for definition in &definitions {
+            for definition in definitions.as_ref() {
                 for (location, value) in base.slots.values.descendants(definition) {
-                    if value.is_some() && !assigned.contains_key(location) {
+                    if value.is_some() && !assigned_contains(location) {
                         after.slots_mut().insert(location.clone(), None);
                     }
                 }
-                if !assigned.contains_key(definition) && after.slots.get(definition) != Some(&None)
-                {
+                if !assigned_contains(definition) && after.slots.get(definition) != Some(&None) {
                     after.slots_mut().insert(definition.clone(), None);
                 }
             }
