@@ -848,6 +848,7 @@ machine Main::main(@mutable self) {
     self.check_nested_transition_arm_blocks();
     self.check_stack_demand_and_generic_invokes();
     self.check_false_first_match_and_guarded_crashes();
+    self.check_build_designator_arena_reclamation();
     self.parser.parse_view("machine p(){machine self(){}}");
     self.check_syntax_refused(20, 24);
     self.parser.parse_view("machine p(){machine 7(){}}");
@@ -3865,5 +3866,33 @@ machine Main::check_false_first_match_and_guarded_crashes(@mutable self) {
     self.parser.parse_view("machine bad(x: i32) crashes? Trap x == 0;");
     self.check_refused();
     self.parser.parse_view("public boundary machine bad(x: i32) crashes? Trap x == 0,;");
+    self.check_refused();
+}
+
+machine Main::check_build_designator_arena_reclamation(@mutable self) {
+    let source: @[u8] = "data Never requires false {} data Pair requires a + b == c { a: u64; b: u64; c: u64; } const LIMIT: u64 = 1 + 2 + 3; machine lemma(x: u64, y: u64) requires x + y > 0 ensures x + y == y + x crashes? Trap x == 0 terminates by x + y { } NativeExit satisfies ProcessExit { public machine exit_process(code: i32) -> Never { ProcessExitPrimitive(code); } } Hosted satisfies Host { public machine work(x: u64) -> u64 { let a: u64 = x + 1; let b: u64 = a + 2; b machine helper<T>(v: T) -> T { v } } }";
+    self.parser.sources.single(source.len);
+    self.parser.parse_build_designators(source);
+    self.check_complete();
+    // Only the Never `false` literal and the single-call exit_process argument remain.
+    assert self.parser.expression_count == 2;
+    assert self.parser.statement_count == 1;
+    assert self.parser.binary_expression_count == 0;
+    assert self.parser.machine_state_count == 3;
+    // Never retains its `false` literal; lemma retains its requirement and guard counts.
+    assert self.parser.requirements[0].expression >= 0;
+    assert self.parser.machine_states[0].requirement_count == 3;
+    // Hosted::work collapsed its nested state while hoisting the nested generic binder.
+    assert self.parser.owned_machines[1].state_count == 1;
+    assert self.parser.machine_states[self.parser.owned_machines[1].first_state].static_parameter_count == 1;
+
+    let bad_contract: @[u8] = "machine bad(x: u64) requires x + {}";
+    self.parser.sources.single(bad_contract.len);
+    self.parser.parse_build_designators(bad_contract);
+    self.check_refused();
+
+    let bad_impl: @[u8] = "Hosted satisfies Host { public machine work() { let x: u64 = ; } }";
+    self.parser.sources.single(bad_impl.len);
+    self.parser.parse_build_designators(bad_impl);
     self.check_refused();
 }
