@@ -20,12 +20,25 @@ const ROOTS_PER_PAGE: u64 = 4;
 type PageRows<Value> = Vec<(DescriptorLocation, Value)>;
 type Page<Value> = (u64, Arc<PageRows<Value>>);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) struct LocationMap<Value> {
     // Sorted page coordinates preserve ordinary location ordering. Keeping
     // only actual pages also bounds storage for sparse, untrusted root IDs.
     pages: Vec<Page<Value>>,
 }
+
+impl<Value: PartialEq> PartialEq for LocationMap<Value> {
+    fn eq(&self, other: &Self) -> bool {
+        self.pages.len() == other.pages.len()
+            && self
+                .pages
+                .iter()
+                .zip(&other.pages)
+                .all(|((ln, lp), (rn, rp))| ln == rn && (Arc::ptr_eq(lp, rp) || lp == rp))
+    }
+}
+
+impl<Value: Eq> Eq for LocationMap<Value> {}
 
 impl<Value> Default for LocationMap<Value> {
     fn default() -> Self {
@@ -66,6 +79,22 @@ impl<Value> LocationMap<Value> {
 
     pub(super) fn contains_key(&self, location: &DescriptorLocation) -> bool {
         self.get(location).is_some()
+    }
+
+    /// Borrow all non-empty projected rows stored under `root` in path order.
+    pub(super) fn projected_rows(&self, root: PlaceId) -> &[(DescriptorLocation, Value)] {
+        let Ok(index) = self.page_for_root(root) else {
+            return &[];
+        };
+        let rows = self.pages[index].1.as_slice();
+        let start = rows.partition_point(|(key, _)| {
+            key.root < root || (key.root == root && key.path.is_empty())
+        });
+        let mut end = start;
+        while end < rows.len() && rows[end].0.root == root {
+            end += 1;
+        }
+        &rows[start..end]
     }
 
     /// All descendants are consecutive in the page ordered by (root, path).
@@ -136,6 +165,72 @@ impl<Value> LocationMap<Value> {
     pub(super) fn keys(&self) -> impl Iterator<Item = &DescriptorLocation> {
         self.iter().map(|(location, _)| location)
     }
+
+    /// Construct a `LocationMap` directly from per-root entries, sorting once
+    /// and packing consecutive roots into pages without per-slot `Vec::insert`.
+    pub(super) fn from_root_entries(
+        mut roots: Vec<(PlaceId, Option<Value>, Vec<(DescriptorLocation, Value)>)>,
+    ) -> Self {
+        roots.sort_by_key(|(root, _, _)| *root);
+        let mut pages: Vec<Page<Value>> =
+            Vec::with_capacity(roots.len().div_ceil(ROOTS_PER_PAGE as usize));
+        for (root, whole, mut projected) in roots {
+            if !projected.is_empty() {
+                projected.sort_by(|(a, _), (b, _)| a.path.cmp(&b.path));
+                let mut deduped: Vec<(DescriptorLocation, Value)> =
+                    Vec::with_capacity(projected.len());
+                for entry in projected {
+                    if let Some(last) = deduped.last_mut()
+                        && last.0.path == entry.0.path
+                    {
+                        *last = entry;
+                    } else {
+                        deduped.push(entry);
+                    }
+                }
+                projected = deduped;
+            }
+            let page_num = (root.get() - 1) / ROOTS_PER_PAGE;
+            let total = usize::from(whole.is_some()) + projected.len();
+            if total == 0 {
+                continue;
+            }
+            let target_rows: &mut PageRows<Value> = if let Some((last_num, last_page)) =
+                pages.last_mut()
+                && *last_num == page_num
+            {
+                Arc::get_mut(last_page).expect("newly constructed page has unique ownership")
+            } else {
+                pages.push((page_num, Arc::new(Vec::with_capacity(total))));
+                Arc::get_mut(&mut pages.last_mut().unwrap().1)
+                    .expect("newly constructed page has unique ownership")
+            };
+            let duplicate_root = target_rows
+                .last()
+                .is_some_and(|(last_loc, _)| last_loc.root >= root);
+            if !duplicate_root {
+                if let Some(val) = whole {
+                    target_rows.push((DescriptorLocation::whole(root), val));
+                }
+                target_rows.extend(projected);
+            } else {
+                if let Some(val) = whole {
+                    let loc = DescriptorLocation::whole(root);
+                    match target_rows.binary_search_by(|(k, _)| k.cmp(&loc)) {
+                        Ok(pos) => target_rows[pos].1 = val,
+                        Err(pos) => target_rows.insert(pos, (loc, val)),
+                    }
+                }
+                for (loc, val) in projected {
+                    match target_rows.binary_search_by(|(k, _)| k.cmp(&loc)) {
+                        Ok(pos) => target_rows[pos].1 = val,
+                        Err(pos) => target_rows.insert(pos, (loc, val)),
+                    }
+                }
+            }
+        }
+        Self { pages }
+    }
 }
 
 /// Walk two ordered maps once, pairing entries with the same key.
@@ -196,9 +291,21 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
     }
 
     pub(super) fn insert(&mut self, location: DescriptorLocation, value: Value) -> Option<Value> {
+        self.insert_tracking_new(location, value, |_| {})
+    }
+
+    /// Insert or update `location`, invoking `on_new` only when the key was
+    /// not previously present. Avoids a separate `contains_key` lookup.
+    pub(super) fn insert_tracking_new(
+        &mut self,
+        location: DescriptorLocation,
+        value: Value,
+        on_new: impl FnOnce(&DescriptorLocation),
+    ) -> Option<Value> {
         let index = match self.page(&location) {
             Ok(index) => index,
             Err(index) => {
+                on_new(&location);
                 let page_num = (location.root.get() - 1) / ROOTS_PER_PAGE;
                 self.pages
                     .insert(index, (page_num, Arc::new(vec![(location, value)])));
@@ -216,10 +323,57 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
                 Some(std::mem::replace(&mut Arc::make_mut(page)[pos].1, value))
             }
             Err(pos) => {
+                on_new(&location);
                 Arc::make_mut(page).insert(pos, (location, value));
                 None
             }
         }
+    }
+
+    /// Replace `root` with `value` and remove all strict descendants of `root`
+    /// in a single contiguous drain. Returns `true` if any strict descendants
+    /// were removed.
+    pub(super) fn replace_subtree(
+        &mut self,
+        root: DescriptorLocation,
+        value: Value,
+        on_new_root: impl FnOnce(&DescriptorLocation),
+    ) -> bool {
+        let index = match self.page(&root) {
+            Ok(index) => index,
+            Err(index) => {
+                on_new_root(&root);
+                let page_num = (root.root.get() - 1) / ROOTS_PER_PAGE;
+                self.pages
+                    .insert(index, (page_num, Arc::new(vec![(root, value)])));
+                return false;
+            }
+        };
+        let page = &mut self.pages[index].1;
+        let start = page.partition_point(|(key, _)| key < &root);
+        let has_exact = page.get(start).is_some_and(|(key, _)| key == &root);
+        let desc_start = start + usize::from(has_exact);
+        let mut desc_end = desc_start;
+        while desc_end < page.len() && root.contains(&page[desc_end].0) {
+            desc_end += 1;
+        }
+        let had_descendants = desc_end > desc_start;
+        if !had_descendants && has_exact && Arc::get_mut(page).is_none() && page[start].1 == value {
+            return false;
+        }
+        if !has_exact {
+            on_new_root(&root);
+        }
+        let mutable = Arc::make_mut(page);
+        if had_descendants {
+            mutable.drain(desc_start..desc_end);
+        }
+        if has_exact {
+            mutable[start].1 = value;
+        } else {
+            mutable.insert(start, (root, value));
+        }
+        had_descendants
     }
 
     pub(super) fn retain(&mut self, mut keep: impl FnMut(&DescriptorLocation, &Value) -> bool) {
@@ -400,6 +554,14 @@ mod tests {
 
     fn root(id: u64) -> DescriptorLocation {
         DescriptorLocation::whole(PlaceId::new(id).unwrap())
+    }
+
+    fn field(id: u64, f: u64) -> DescriptorLocation {
+        let mut loc = root(id);
+        loc.path.push(DescriptorPathSegment::Field(
+            StructuralFieldId::new(f).unwrap(),
+        ));
+        loc
     }
 
     #[test]
@@ -587,6 +749,38 @@ mod tests {
         assert!(after.get(&projected).is_none());
         assert_eq!(last.get(&projected).unwrap().value, 9);
         assert_eq!(last.get(&root(65)).unwrap().value, 700);
+    }
+
+    #[test]
+    fn replace_subtree_drains_strict_descendants_and_keeps_siblings() {
+        let mut deep = field(1, 1);
+        deep.path.push(DescriptorPathSegment::FixedIndex(0));
+        let mut deeper = field(1, 1);
+        deeper.path.push(DescriptorPathSegment::FixedIndex(1));
+        let sibling = field(1, 2);
+
+        let mut map = LocationMap::from([
+            (root(1), 10),
+            (field(1, 1), 11),
+            (deep.clone(), 110),
+            (deeper.clone(), 111),
+            (sibling.clone(), 12),
+        ]);
+        let before = map.clone();
+        let mut newly_added = false;
+        assert!(map.replace_subtree(field(1, 1), 99, |_| newly_added = true));
+        assert!(!newly_added);
+        assert_eq!(map.get(&root(1)), Some(&10));
+        assert_eq!(map.get(&field(1, 1)), Some(&99));
+        assert_eq!(map.get(&deep), None);
+        assert_eq!(map.get(&deeper), None);
+        assert_eq!(map.get(&sibling), Some(&12));
+        assert!(map.replace_subtree(root(1), 77, |_| newly_added = true));
+        assert!(!newly_added);
+        assert_eq!(map.get_whole(PlaceId::new(1).unwrap()), Some(&77));
+        assert!(map.projected_rows(PlaceId::new(1).unwrap()).is_empty());
+        assert_eq!(before.get(&deep), Some(&110));
+        assert_eq!(before.get(&sibling), Some(&12));
     }
 
     #[test]
