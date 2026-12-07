@@ -21,6 +21,7 @@ machine OmegaScalarCompiler::decode_entry_bounds(@mutable self, source: @[u8], s
             OmegaPredicateDirection::Entry -> predicate(offset, row.expression, row.start)
             OmegaPredicateDirection::Exit -> postcondition(offset, row.start,
                 self.parser.machine_states[self.local_state_row(state_index)])
+            OmegaPredicateDirection::CrashGuard -> unsupported_exit(row.start)
         }
     }
     // A transition checks every result, including fallbacks and unselected arms.

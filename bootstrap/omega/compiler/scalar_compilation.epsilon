@@ -3903,12 +3903,18 @@ machine OmegaScalarCompiler::emit_dynamic_transition(
 }
 
 // Both root and nested signatures publish the same per-state cause mask.
+// Guarded crash clauses remain incomplete until route-guard coverage is checked.
 machine OmegaScalarCompiler::retain_crash_contract(@mutable self, source: @[u8], state: i32, clause: i32) -> i32 {
     let row: OmegaMachineClauseSyntax = self.parser.machine_clauses[clause];
-    let name: OmegaRelativeSpan = self.parser.members[row.first_member];
-    transition self.span_equals(source, name.start, name.end, "Trap") {
-        1 -> modality(2)
-        _ -> modality(4)
+    transition row.guard_count > 0 {
+        true -> unsupported()
+        _ -> cause_name(self.parser.members[row.first_member])
+    }
+    machine cause_name(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "Trap") {
+            1 -> modality(2)
+            _ -> modality(4)
+        }
     }
     machine modality(cause: i32) {
         transition self.parser.machine_clauses[clause].kind {
