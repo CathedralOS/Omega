@@ -5,12 +5,19 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 fn core_sources() -> Vec<(PathBuf, Arc<str>)> {
+    fn collect(dir: &std::path::Path, paths: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("bundled core is readable") {
+            let path = entry.expect("core entry").path();
+            if path.is_dir() {
+                collect(&path, paths);
+            } else if path.extension().is_some_and(|extension| extension == "omg") {
+                paths.push(path);
+            }
+        }
+    }
     let core = crate::test_support::fixture_repository::root().join("source/library/core");
-    let mut paths = std::fs::read_dir(&core)
-        .expect("bundled core is readable")
-        .map(|entry| entry.expect("core entry").path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "omg"))
-        .collect::<Vec<_>>();
+    let mut paths = Vec::new();
+    collect(&core, &mut paths);
     paths.sort();
     paths
         .into_iter()
