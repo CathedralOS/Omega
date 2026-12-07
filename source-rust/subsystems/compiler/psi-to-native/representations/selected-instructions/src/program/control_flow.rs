@@ -307,6 +307,16 @@ pub enum SelectedTerminator {
         when_less: SelectedSuccessor,
         when_not_less: SelectedSuccessor,
     },
+    ConditionalBranchU64GreaterOrEqual {
+        instruction: SelectedInstruction,
+        when_not_less: SelectedSuccessor,
+        when_less: SelectedSuccessor,
+    },
+    ConditionalBranchI64GreaterOrEqual {
+        instruction: SelectedInstruction,
+        when_not_less: SelectedSuccessor,
+        when_less: SelectedSuccessor,
+    },
     Return {
         instruction: SelectedInstruction,
         psi_return_edge: EdgeId,
@@ -412,6 +422,8 @@ macro_rules! terminator_instruction_match {
             | SelectedTerminator::ConditionalBranchZero { instruction, .. }
             | SelectedTerminator::ConditionalBranchU64LessThan { instruction, .. }
             | SelectedTerminator::ConditionalBranchI64LessThan { instruction, .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { instruction, .. }
+            | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { instruction, .. }
             | SelectedTerminator::Jump { instruction, .. }
             | SelectedTerminator::Return { instruction, .. }
             | SelectedTerminator::TailCall { instruction, .. }
@@ -467,6 +479,16 @@ macro_rules! terminator_successors_match {
                 when_not_less,
                 ..
             } => vec![when_less, when_not_less],
+            SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                when_not_less,
+                when_less,
+                ..
+            }
+            | SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
+                when_not_less,
+                when_less,
+                ..
+            } => vec![when_not_less, when_less],
             SelectedTerminator::EliminateEmpty { .. }
             | SelectedTerminator::InvokeNoNormal { .. }
             | SelectedTerminator::OperationInvokeNoNormal { .. }
@@ -510,5 +532,13 @@ macro_rules! conditional_branch_less_pair_pattern {
     ($($fields:tt)*) => {
         $crate::SelectedTerminator::ConditionalBranchI64LessThan { $($fields)* }
             | $crate::SelectedTerminator::ConditionalBranchU64LessThan { $($fields)* }
+    };
+}
+
+#[macro_export]
+macro_rules! conditional_branch_greater_or_equal_pair_pattern {
+    ($($fields:tt)*) => {
+        $crate::SelectedTerminator::ConditionalBranchI64GreaterOrEqual { $($fields)* }
+            | $crate::SelectedTerminator::ConditionalBranchU64GreaterOrEqual { $($fields)* }
     };
 }

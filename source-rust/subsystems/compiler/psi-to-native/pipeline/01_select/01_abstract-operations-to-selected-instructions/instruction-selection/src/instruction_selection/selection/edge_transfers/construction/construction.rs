@@ -43,7 +43,7 @@ pub(crate) fn prepare(
     });
     let contracts = std::sync::Arc::make_mut(&mut function.contracts);
     for source in &mut function.blocks {
-        maybe_invert_zero_branch_for_fallthrough(
+        maybe_invert_branch_for_fallthrough(
             source,
             entry_block,
             &edge_work,
@@ -55,6 +55,7 @@ pub(crate) fn prepare(
             SelectedTerminator::ConditionalBranch { .. }
                 | SelectedTerminator::ConditionalBranchZero { .. }
                 | selected_instructions::conditional_branch_less_pair_pattern!(..)
+                | selected_instructions::conditional_branch_greater_or_equal_pair_pattern!(..)
         );
         for (position, successor) in terminator_successors_mut(&mut source.terminator)
             .into_iter()
@@ -408,77 +409,89 @@ fn can_fall_through_directly(
     !closes_cycle
 }
 
-// When a `ConditionalBranch` (`b.ne` / `jne`) or `ConditionalBranchZero`
-// (`b.eq` / `je`) would otherwise have to insert a trampoline bridge on its
-// fallthrough edge, flip it to its exact inverse whenever the taken successor
-// can fall through directly with no edge-transfer work.
-fn maybe_invert_zero_branch_for_fallthrough(
+// When a conditional branch (`b.ne`/`b.eq`/`b.lo`/`b.hs`/`b.lt`/`b.ge` and
+// x86-64 equivalents) would otherwise have to insert a trampoline bridge on
+// its fallthrough edge, flip it to its exact inverse whenever the taken
+// successor can fall through directly with no edge-transfer work.
+fn maybe_invert_branch_for_fallthrough(
     source: &mut SelectedBlock,
     entry_block: SelectedBlockId,
     edge_work: &[super::EdgeWork],
     unbridged_fallthroughs: &[SelectedBlockId],
     fallthrough_next: &[(SelectedBlockId, SelectedBlockId)],
 ) {
-    let should_flip = match &source.terminator {
+    let pair = match &source.terminator {
         SelectedTerminator::ConditionalBranch {
             instruction,
             when_nonzero: taken,
             when_zero: fallthrough,
         } if instruction.kind == SelectedInstructionKind::ConditionalBranchNonZero => {
-            let fallthrough_ok = successor_needs_no_work(fallthrough, edge_work)
-                && can_fall_through_directly(
-                    source.id,
-                    fallthrough.block,
-                    entry_block,
-                    unbridged_fallthroughs,
-                    fallthrough_next,
-                );
-            !fallthrough_ok
-                && successor_needs_no_work(taken, edge_work)
-                && can_fall_through_directly(
-                    source.id,
-                    taken.block,
-                    entry_block,
-                    unbridged_fallthroughs,
-                    fallthrough_next,
-                )
+            Some((taken, fallthrough))
         }
         SelectedTerminator::ConditionalBranchZero {
             instruction,
             when_zero: taken,
             when_nonzero: fallthrough,
         } if instruction.kind == SelectedInstructionKind::ConditionalBranchZero => {
-            let fallthrough_ok = successor_needs_no_work(fallthrough, edge_work)
-                && can_fall_through_directly(
-                    source.id,
-                    fallthrough.block,
-                    entry_block,
-                    unbridged_fallthroughs,
-                    fallthrough_next,
-                );
-            !fallthrough_ok
-                && successor_needs_no_work(taken, edge_work)
-                && can_fall_through_directly(
-                    source.id,
-                    taken.block,
-                    entry_block,
-                    unbridged_fallthroughs,
-                    fallthrough_next,
-                )
+            Some((taken, fallthrough))
         }
-        _ => false,
+        SelectedTerminator::ConditionalBranchU64LessThan {
+            instruction,
+            when_less: taken,
+            when_not_less: fallthrough,
+        } if instruction.kind == SelectedInstructionKind::ConditionalBranchU64LessThan => {
+            Some((taken, fallthrough))
+        }
+        SelectedTerminator::ConditionalBranchI64LessThan {
+            instruction,
+            when_less: taken,
+            when_not_less: fallthrough,
+        } if instruction.kind == SelectedInstructionKind::ConditionalBranchI64LessThan => {
+            Some((taken, fallthrough))
+        }
+        SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+            instruction,
+            when_not_less: taken,
+            when_less: fallthrough,
+        } if instruction.kind == SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual => {
+            Some((taken, fallthrough))
+        }
+        SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
+            instruction,
+            when_not_less: taken,
+            when_less: fallthrough,
+        } if instruction.kind == SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual => {
+            Some((taken, fallthrough))
+        }
+        _ => None,
     };
-    if !should_flip {
+    let Some((taken, fallthrough)) = pair else {
+        return;
+    };
+    let fallthrough_ok = successor_needs_no_work(fallthrough, edge_work)
+        && can_fall_through_directly(
+            source.id,
+            fallthrough.block,
+            entry_block,
+            unbridged_fallthroughs,
+            fallthrough_next,
+        );
+    if fallthrough_ok
+        || !successor_needs_no_work(taken, edge_work)
+        || !can_fall_through_directly(
+            source.id,
+            taken.block,
+            entry_block,
+            unbridged_fallthroughs,
+            fallthrough_next,
+        )
+    {
         return;
     }
 
     let placeholder = SelectedTerminator::Jump {
         instruction: selected_instructions::terminator_instruction(&source.terminator).clone(),
-        successor: match &source.terminator {
-            SelectedTerminator::ConditionalBranch { when_zero, .. } => when_zero.clone(),
-            SelectedTerminator::ConditionalBranchZero { when_nonzero, .. } => when_nonzero.clone(),
-            _ => unreachable!(),
-        },
+        successor: fallthrough.clone(),
     };
     let old = std::mem::replace(&mut source.terminator, placeholder);
     source.terminator = match old {
@@ -506,13 +519,61 @@ fn maybe_invert_zero_branch_for_fallthrough(
                 when_zero,
             }
         }
+        SelectedTerminator::ConditionalBranchU64LessThan {
+            mut instruction,
+            when_less,
+            when_not_less,
+        } => {
+            instruction.kind = SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual;
+            SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                instruction,
+                when_not_less,
+                when_less,
+            }
+        }
+        SelectedTerminator::ConditionalBranchI64LessThan {
+            mut instruction,
+            when_less,
+            when_not_less,
+        } => {
+            instruction.kind = SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual;
+            SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
+                instruction,
+                when_not_less,
+                when_less,
+            }
+        }
+        SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+            mut instruction,
+            when_not_less,
+            when_less,
+        } => {
+            instruction.kind = SelectedInstructionKind::ConditionalBranchU64LessThan;
+            SelectedTerminator::ConditionalBranchU64LessThan {
+                instruction,
+                when_less,
+                when_not_less,
+            }
+        }
+        SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
+            mut instruction,
+            when_not_less,
+            when_less,
+        } => {
+            instruction.kind = SelectedInstructionKind::ConditionalBranchI64LessThan;
+            SelectedTerminator::ConditionalBranchI64LessThan {
+                instruction,
+                when_less,
+                when_not_less,
+            }
+        }
         _ => unreachable!(),
     };
 }
 
 #[cfg(test)]
 mod tests {
-    use super::maybe_invert_zero_branch_for_fallthrough;
+    use super::maybe_invert_branch_for_fallthrough;
     use register_model::RegisterConstraintKey;
     use selected_instructions::{
         SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedInstruction,
@@ -566,7 +627,7 @@ mod tests {
         let claimed = vec![SelectedBlockId(3)];
         let next = vec![(SelectedBlockId(0), SelectedBlockId(3))];
 
-        maybe_invert_zero_branch_for_fallthrough(&mut block, entry, &[], &claimed, &next);
+        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &claimed, &next);
 
         match block.terminator {
             SelectedTerminator::ConditionalBranchZero {
@@ -599,11 +660,49 @@ mod tests {
         };
         let entry = SelectedBlockId(0);
 
-        maybe_invert_zero_branch_for_fallthrough(&mut block, entry, &[], &[], &[]);
+        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &[], &[]);
 
         assert!(matches!(
             block.terminator,
             SelectedTerminator::ConditionalBranchZero { .. }
         ));
+    }
+
+    #[test]
+    fn flips_u64_less_than_branch_to_greater_or_equal_when_fallthrough_is_claimed() {
+        let mut block = SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: Vec::new(),
+            terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+                instruction: branch_instruction(
+                    0,
+                    SelectedInstructionKind::ConditionalBranchU64LessThan,
+                ),
+                when_less: plain_successor(2),
+                when_not_less: plain_successor(3),
+            },
+        };
+        let entry = SelectedBlockId(0);
+        let claimed = vec![SelectedBlockId(3)];
+        let next = vec![(SelectedBlockId(0), SelectedBlockId(3))];
+
+        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &claimed, &next);
+
+        match block.terminator {
+            SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                instruction,
+                when_not_less,
+                when_less,
+            } => {
+                assert_eq!(
+                    instruction.kind,
+                    SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual
+                );
+                assert_eq!(when_not_less.block, SelectedBlockId(3));
+                assert_eq!(when_less.block, SelectedBlockId(2));
+            }
+            other => panic!("expected flipped ConditionalBranchU64GreaterOrEqual, got {other:?}"),
+        }
     }
 }

@@ -178,6 +178,8 @@ fn fixture_controls(
                     MachineAlternativeFamily::ConditionalBranchZero => isa_x86_64::encode_x86_64_selected_zero_branch_form(physical, key, 0),
                     MachineAlternativeFamily::ConditionalBranchU64LessThan => isa_x86_64::encode_x86_64_selected_u64_less_than_branch_form(physical, key, 0),
                     MachineAlternativeFamily::ConditionalBranchI64LessThan => isa_x86_64::encode_x86_64_selected_i64_less_than_branch_form(physical, key, 0),
+                    MachineAlternativeFamily::ConditionalBranchU64GreaterOrEqual => isa_x86_64::encode_x86_64_selected_u64_greater_or_equal_branch_form(physical, key, 0),
+                    MachineAlternativeFamily::ConditionalBranchI64GreaterOrEqual => isa_x86_64::encode_x86_64_selected_i64_greater_or_equal_branch_form(physical, key, 0),
                     _ => panic!("fixture requires a conditional branch"),
                 };
                 if !matches!(key.family, MachineAlternativeFamily::ConditionalBranchNonZero | MachineAlternativeFamily::ConditionalBranchZero) { key.variant = 0; }
@@ -535,6 +537,20 @@ fn frame_epilogue_growth_widens_out_of_range_rel8_and_preserves_in_range_rel8() 
                 }
                 FunctionFragmentConditionalBranchPredicate::I64LessThanV1 => {
                     isa_x86_64::encode_x86_64_selected_i64_less_than_branch_form(
+                        physical,
+                        alternative,
+                        padding + 1,
+                    )
+                }
+                FunctionFragmentConditionalBranchPredicate::U64GreaterOrEqualV1 => {
+                    isa_x86_64::encode_x86_64_selected_u64_greater_or_equal_branch_form(
+                        physical,
+                        alternative,
+                        padding + 1,
+                    )
+                }
+                FunctionFragmentConditionalBranchPredicate::I64GreaterOrEqualV1 => {
+                    isa_x86_64::encode_x86_64_selected_i64_greater_or_equal_branch_form(
                         physical,
                         alternative,
                         padding + 1,

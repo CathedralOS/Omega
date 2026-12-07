@@ -333,6 +333,16 @@ mod tests {
                             physical, key, 0,
                         )
                     }
+                    MachineAlternativeFamily::ConditionalBranchU64GreaterOrEqual => {
+                        isa_x86_64::encode_x86_64_selected_u64_greater_or_equal_branch_form(
+                            physical, key, 0,
+                        )
+                    }
+                    MachineAlternativeFamily::ConditionalBranchI64GreaterOrEqual => {
+                        isa_x86_64::encode_x86_64_selected_i64_greater_or_equal_branch_form(
+                            physical, key, 0,
+                        )
+                    }
                     _ => panic!("fixture requires a conditional branch"),
                 };
                 let short = MachineAlternativeKey {
@@ -412,6 +422,7 @@ mod tests {
                 SelectedTerminator::ConditionalBranch { .. }
                 | SelectedTerminator::ConditionalBranchZero { .. }
                 | selected_instructions::conditional_branch_less_pair_pattern!(..)
+                | selected_instructions::conditional_branch_greater_or_equal_pair_pattern!(..)
                 | SelectedTerminator::Jump { .. } => deferred_row(terminator, alternatives),
                 _ => encoded_row(terminator, footprint, encoded),
             });
@@ -505,6 +516,8 @@ mod tests {
             ResolvedConditionalBranchPredicate::ZeroV1,
             ResolvedConditionalBranchPredicate::U64LessThanV1,
             ResolvedConditionalBranchPredicate::I64LessThanV1,
+            ResolvedConditionalBranchPredicate::U64GreaterOrEqualV1,
+            ResolvedConditionalBranchPredicate::I64GreaterOrEqualV1,
         ] {
             let (kind, family) = match predicate {
                 ResolvedConditionalBranchPredicate::NonZeroV1 => (
@@ -522,6 +535,14 @@ mod tests {
                 ResolvedConditionalBranchPredicate::I64LessThanV1 => (
                     SelectedInstructionKind::ConditionalBranchI64LessThan,
                     MachineAlternativeFamily::ConditionalBranchI64LessThan,
+                ),
+                ResolvedConditionalBranchPredicate::U64GreaterOrEqualV1 => (
+                    SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual,
+                    MachineAlternativeFamily::ConditionalBranchU64GreaterOrEqual,
+                ),
+                ResolvedConditionalBranchPredicate::I64GreaterOrEqualV1 => (
+                    SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual,
+                    MachineAlternativeFamily::ConditionalBranchI64GreaterOrEqual,
                 ),
             };
             let instruction = instruction(0, kind);
@@ -554,6 +575,20 @@ mod tests {
                         when_not_less: successor(1),
                     }
                 }
+                ResolvedConditionalBranchPredicate::U64GreaterOrEqualV1 => {
+                    SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                        instruction: instruction.clone(),
+                        when_not_less: successor(2),
+                        when_less: successor(1),
+                    }
+                }
+                ResolvedConditionalBranchPredicate::I64GreaterOrEqualV1 => {
+                    SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
+                        instruction: instruction.clone(),
+                        when_not_less: successor(2),
+                        when_less: successor(1),
+                    }
+                }
             };
             let block = block(0, terminator);
             let near_key = MachineAlternativeKey { family, variant: 0 };
@@ -582,6 +617,16 @@ mod tests {
                         physical, near_key, 1,
                     )
                 }
+                ResolvedConditionalBranchPredicate::U64GreaterOrEqualV1 => {
+                    isa_x86_64::encode_x86_64_selected_u64_greater_or_equal_branch_form(
+                        physical, near_key, 1,
+                    )
+                }
+                ResolvedConditionalBranchPredicate::I64GreaterOrEqualV1 => {
+                    isa_x86_64::encode_x86_64_selected_i64_greater_or_equal_branch_form(
+                        physical, near_key, 1,
+                    )
+                }
             }
             .unwrap();
             let short = match predicate {
@@ -602,6 +647,16 @@ mod tests {
                 }
                 ResolvedConditionalBranchPredicate::I64LessThanV1 => {
                     isa_x86_64::encode_x86_64_selected_i64_less_than_branch_form(
+                        physical, short_key, 1,
+                    )
+                }
+                ResolvedConditionalBranchPredicate::U64GreaterOrEqualV1 => {
+                    isa_x86_64::encode_x86_64_selected_u64_greater_or_equal_branch_form(
+                        physical, short_key, 1,
+                    )
+                }
+                ResolvedConditionalBranchPredicate::I64GreaterOrEqualV1 => {
+                    isa_x86_64::encode_x86_64_selected_i64_greater_or_equal_branch_form(
                         physical, short_key, 1,
                     )
                 }

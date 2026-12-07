@@ -588,6 +588,8 @@ pub enum SelectedInstructionKind {
     ConditionalBranchZero,
     ConditionalBranchU64LessThan,
     ConditionalBranchI64LessThan,
+    ConditionalBranchU64GreaterOrEqual,
+    ConditionalBranchI64GreaterOrEqual,
     Jump,
     ReturnScalar,
     ReturnAggregate {
@@ -693,6 +695,8 @@ macro_rules! layout_dependent_selected_transfers {
             | $crate::SelectedInstructionKind::ConditionalBranchZero
             | $crate::SelectedInstructionKind::ConditionalBranchU64LessThan
             | $crate::SelectedInstructionKind::ConditionalBranchI64LessThan
+            | $crate::SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual
+            | $crate::SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual
             | $crate::SelectedInstructionKind::Jump
     };
 }

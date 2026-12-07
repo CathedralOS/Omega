@@ -245,6 +245,12 @@ pub(crate) fn control(
             when_not_less,
             ..
         ) => (instruction, [Some(when_less), Some(when_not_less)]),
+        selected_instructions::conditional_branch_greater_or_equal_pair_pattern!(
+            instruction,
+            when_not_less,
+            when_less,
+            ..
+        ) => (instruction, [Some(when_not_less), Some(when_less)]),
     }
 }
 
@@ -288,5 +294,10 @@ pub(crate) fn control_successors_mut(
             when_not_less,
             ..
         ) => [Some(when_less), Some(when_not_less)],
+        selected_instructions::conditional_branch_greater_or_equal_pair_pattern!(
+            when_not_less,
+            when_less,
+            ..
+        ) => [Some(when_not_less), Some(when_less)],
     }
 }

@@ -810,7 +810,9 @@ pub(crate) fn footprint(
         Kind::ConditionalBranchNonZero
         | Kind::ConditionalBranchZero
         | Kind::ConditionalBranchU64LessThan
-        | Kind::ConditionalBranchI64LessThan => MachineEncodedEffects {
+        | Kind::ConditionalBranchI64LessThan
+        | Kind::ConditionalBranchU64GreaterOrEqual
+        | Kind::ConditionalBranchI64GreaterOrEqual => MachineEncodedEffects {
             external_operand_reads: vec![],
             external_operand_writes: vec![],
             implicit_unit_uses: units_of(&["condition_flags", "rip"]),

@@ -279,6 +279,24 @@ fn control_provenance(
             when_taken: Box::new(successor_provenance(when_less)),
             when_fallthrough: Box::new(successor_provenance(when_not_less)),
         },
+        SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+            instruction: branch,
+            when_not_less,
+            when_less,
+        } if branch.id == instruction.id => FunctionFragmentControlProvenance::ConditionalBranch {
+            predicate: FunctionFragmentConditionalBranchPredicate::U64GreaterOrEqualV1,
+            when_taken: Box::new(successor_provenance(when_not_less)),
+            when_fallthrough: Box::new(successor_provenance(when_less)),
+        },
+        SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
+            instruction: branch,
+            when_not_less,
+            when_less,
+        } if branch.id == instruction.id => FunctionFragmentControlProvenance::ConditionalBranch {
+            predicate: FunctionFragmentConditionalBranchPredicate::I64GreaterOrEqualV1,
+            when_taken: Box::new(successor_provenance(when_not_less)),
+            when_fallthrough: Box::new(successor_provenance(when_less)),
+        },
         SelectedTerminator::HostedExitProcess {
             instruction: exited,
             completion_edge,
@@ -517,6 +535,24 @@ fn check_control_provenance(
             instruction,
             Predicate::I64LessThanV1,
             (when_less, when_not_less),
+        ),
+        SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+            instruction,
+            when_not_less,
+            when_less,
+        } => (
+            instruction,
+            Predicate::U64GreaterOrEqualV1,
+            (when_not_less, when_less),
+        ),
+        SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
+            instruction,
+            when_not_less,
+            when_less,
+        } => (
+            instruction,
+            Predicate::I64GreaterOrEqualV1,
+            (when_not_less, when_less),
         ),
         SelectedTerminator::HostedExitProcess {
             instruction: terminal,

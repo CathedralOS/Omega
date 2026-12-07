@@ -19,6 +19,11 @@ pub(super) fn successors(
             when_not_less,
             ..
         ) => [Some(when_less), Some(when_not_less)],
+        selected_instructions::conditional_branch_greater_or_equal_pair_pattern!(
+            when_not_less,
+            when_less,
+            ..
+        ) => [Some(when_not_less), Some(when_less)],
         SelectedTerminator::Jump { successor, .. } => [Some(successor), None],
         selected_instructions::terminator_no_successor_pattern!(..) => [None, None],
     };

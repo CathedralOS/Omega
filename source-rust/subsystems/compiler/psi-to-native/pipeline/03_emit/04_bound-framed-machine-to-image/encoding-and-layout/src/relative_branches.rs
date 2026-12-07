@@ -185,6 +185,12 @@ const fn conditional_branch_family(
         FunctionFragmentConditionalBranchPredicate::I64LessThanV1 => {
             MachineAlternativeFamily::ConditionalBranchI64LessThan
         }
+        FunctionFragmentConditionalBranchPredicate::U64GreaterOrEqualV1 => {
+            MachineAlternativeFamily::ConditionalBranchU64GreaterOrEqual
+        }
+        FunctionFragmentConditionalBranchPredicate::I64GreaterOrEqualV1 => {
+            MachineAlternativeFamily::ConditionalBranchI64GreaterOrEqual
+        }
     }
 }
 
