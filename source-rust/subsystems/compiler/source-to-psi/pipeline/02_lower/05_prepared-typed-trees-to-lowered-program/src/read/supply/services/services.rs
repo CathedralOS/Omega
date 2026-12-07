@@ -49,10 +49,16 @@ pub(crate) fn finite_reach(
 ) -> Checked<Vec<ServiceReachId>> {
     let mut active = Vec::new();
     loop {
-        if row.0 == 0 || row.0 as usize > typed.service_reach_rows.len() || active.contains(&row) {
-            return Err(unavailable(
+        if row.0 == 0 {
+            return Err(unavailable(context, "callable has an open service ceiling"));
+        }
+        if row.0 as usize > typed.service_reach_rows.len() {
+            return Err(foreign(context, "callable has a stale service ceiling row"));
+        }
+        if active.contains(&row) {
+            return Err(foreign(
                 context,
-                "callable has an open, stale or cyclic service ceiling",
+                "callable has a cyclic service ceiling row",
             ));
         }
         active.push(row);
@@ -108,6 +114,12 @@ pub(in crate::read) fn invocations(
                 }
                 Invocation::Parameter(coord)
             }
+            AuthoredInvocationTarget::Parameter { .. } => {
+                return Err(foreign(
+                    context,
+                    "invocation permission has no exact formal origin",
+                ));
+            }
             AuthoredInvocationTarget::AppliedService(id) => {
                 Invocation::Service(service(typed, context, id)?)
             }
@@ -120,7 +132,23 @@ pub(in crate::read) fn invocations(
                 })?;
                 Invocation::Service(service(typed, context, id)?)
             }
-            _ => {
+            AuthoredInvocationTarget::Service(_) => {
+                return Err(foreign(
+                    context,
+                    "invocation permission has no exact service declaration",
+                ));
+            }
+            AuthoredInvocationTarget::Undeclared => {
+                return Err(crate::reject(
+                    context,
+                    crate::SourceOrigin::of(invocation.source_span),
+                    format!(
+                        "`invokes {}` names no parameter and no requirement",
+                        invocation.name.as_str()
+                    ),
+                ));
+            }
+            AuthoredInvocationTarget::Unresolved => {
                 return Err(unavailable(
                     context,
                     "invocation permission has an unresolved target",
@@ -239,5 +267,67 @@ mod tests {
         let err = service(&typed, MachineId::new(1).unwrap(), ServiceReachId(99)).unwrap_err();
         assert_eq!(err.reason, RefusalReason::ForeignIdentity);
         assert_eq!(err.detail, "service permission names an absent declaration");
+    }
+
+    #[test]
+    fn finite_reach_and_invocations_classify_open_stale_undeclared_and_unresolved() {
+        let mut typed = TypedTrees::default();
+        let id = MachineId::new(1).unwrap();
+
+        // Open service ceiling (NULL row) stays Unsupported.
+        let open = finite_reach(&typed, id, ServiceReachRowId::NULL).unwrap_err();
+        assert_eq!(open.reason, RefusalReason::Unsupported);
+
+        // Stale out-of-range service row refuses as ForeignIdentity.
+        let stale = finite_reach(&typed, id, ServiceReachRowId(99)).unwrap_err();
+        assert_eq!(stale.reason, RefusalReason::ForeignIdentity);
+
+        // Cyclic abstract-bound service row refuses as ForeignIdentity.
+        let cyclic_row = ServiceReachRowId(typed.service_reach_rows.len().max(1) as u32 + 1);
+        let inserted = typed.service_reach_rows.intern_abstract(cyclic_row);
+        assert_eq!(inserted, cyclic_row);
+        let cyclic = finite_reach(&typed, id, cyclic_row).unwrap_err();
+        assert_eq!(cyclic.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(cyclic.detail, "callable has a cyclic service ceiling row");
+
+        // Invocations: invalid parameter and invalid service -> ForeignIdentity;
+        // Undeclared -> Violation; Unresolved -> Unsupported.
+        for (label, target, expected) in [
+            (
+                "invalid parameter origin",
+                AuthoredInvocationTarget::Parameter {
+                    ordinal: 0,
+                    symbol: symbols::SymbolHandle::invalid(),
+                },
+                RefusalReason::ForeignIdentity,
+            ),
+            (
+                "invalid service symbol",
+                AuthoredInvocationTarget::Service(symbols::SymbolHandle::invalid()),
+                RefusalReason::ForeignIdentity,
+            ),
+            (
+                "undeclared target",
+                AuthoredInvocationTarget::Undeclared,
+                RefusalReason::Violation,
+            ),
+            (
+                "unresolved target",
+                AuthoredInvocationTarget::Unresolved,
+                RefusalReason::Unsupported,
+            ),
+        ] {
+            let span = typed.signature_invokes.insert_many([AuthoredInvocation {
+                name: crate::source_state::name::Identifier::generated("Missing"),
+                target,
+                source_span: Default::default(),
+            }]);
+            let empty_params = typed
+                .state_parameters
+                .span_or_empty(arena::HandleSpan::empty());
+            let authored = typed.signature_invokes.span_or_empty(span);
+            let err = invocations(&typed, id, authored, empty_params).unwrap_err();
+            assert_eq!(err.reason, expected, "{label}: {err:?}");
+        }
     }
 }
