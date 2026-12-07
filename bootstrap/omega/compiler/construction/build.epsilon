@@ -35,9 +35,12 @@ data ConstructionBuildResult {
     registration_count: i32;
     machine_end: i32;
     calls_active: [i32; 4096];
-    selected_targets: [i32; 7];
-    selected_console_targets: [i32; 7];
-    bound_targets: [i32; 7];
+    selected_targets: [i32; 8];
+    selected_console_targets: [i32; 8];
+    bound_targets: [i32; 8];
+    selected_other_services: [i32; 256];
+    selected_other_targets: [i32; 256];
+    selected_other_count: i32;
     console_installed: i32;
     exit_service_granted: i32;
     entry: OmegaRelativeSpan;
@@ -60,7 +63,8 @@ machine OmegaScalarCompiler::build_target(@mutable self, source: @[u8], name: Om
     machine linux_arm() { transition self.build_spelling(source, name, "linux_arm64") { 1 -> return 3 _ -> mac_arm() } }
     machine mac_arm() { transition self.build_spelling(source, name, "macos_arm64") { 1 -> return 4 _ -> mac_x64() } }
     machine mac_x64() { transition self.build_spelling(source, name, "macos_x86_64") { 1 -> return 5 _ -> windows_arm() } }
-    machine windows_arm() { transition self.build_spelling(source, name, "windows_arm64") { 1 -> return 6 _ -> return -1 } }
+    machine windows_arm() { transition self.build_spelling(source, name, "windows_arm64") { 1 -> return 6 _ -> uefi_x64() } }
+    machine uefi_x64() { transition self.build_spelling(source, name, "uefi_x86_64") { 1 -> return 7 _ -> return -1 } }
 }
 
 // The accepted activation must have the ordinary ground Build signature and
@@ -236,9 +240,79 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], h
     }
     machine save_entry(site: OmegaRelativeSpan) { self.build.entry = site; return 1; }
     machine selection(name: OmegaRelativeSpan) {
-        transition (self.build_spelling(source, name, "select_provider") == 1) &&
-            (call.argument_count == 2) && (call.machine_argument_count == 2) {
+        transition self.build_spelling(source, name, "select_provider") {
+            1 -> selection_arity()
+            _ -> unsafe_op(name)
+        }
+    }
+    machine selection_arity() {
+        transition (call.argument_count == 2) && (call.machine_argument_count == 2) {
             true -> selected(self.build_path_argument(call.first_argument + 1, 1))
+            _ -> return 0
+        }
+    }
+    machine unsafe_op(name: OmegaRelativeSpan) {
+        transition self.build_spelling(source, name, "enable_unsafe") {
+            1 -> enable_unsafe()
+            _ -> native_op(name)
+        }
+    }
+    machine enable_unsafe() {
+        transition (call.argument_count == 1) && (call.machine_argument_count == 1) {
+            true -> unsafe_arg(self.parser.static_machine_arguments[call.first_machine_argument])
+            _ -> return 0
+        }
+    }
+    machine unsafe_arg(slot: OmegaStaticMachineArgumentSyntax) {
+        transition self.provider_path(source, handle, slot) {
+            1 -> unsafe_service(self.resolve_declaration(source, slot.start, slot.end, OmegaDeclarationKind::Service))
+            _ -> return 0
+        }
+    }
+    machine unsafe_service(service_id: i32) {
+        transition (service_id >= 0) && (self.parser.boundary_traits[service_id].static_parameter_count == 0) &&
+            (self.service_has_unsafe_parent(source, service_id) == 1) {
+            true -> return 1
+            _ -> return 0
+        }
+    }
+    machine native_op(name: OmegaRelativeSpan) {
+        transition (self.build_spelling(source, name, "bind_native") == 1) &&
+            (call.argument_count == 3) && (call.machine_argument_count == 1) {
+            true -> native_target(self.build_path_argument(call.first_argument + 1, 1))
+            _ -> return 0
+        }
+    }
+    machine native_target(target_id: i32) {
+        transition target_id >= 0 {
+            true -> native_non_alpha(self.build_target(source, self.parser.members[target_id]))
+            _ -> return 0
+        }
+    }
+    machine native_non_alpha(target: i32) {
+        // Alpha bytecode has no native foreign-binding surface; refuse target 0.
+        transition target > 0 {
+            true -> native_slot(self.parser.static_machine_arguments[call.first_machine_argument])
+            _ -> return 0
+        }
+    }
+    machine native_slot(slot: OmegaStaticMachineArgumentSyntax) {
+        transition slot.kind {
+            OmegaStaticMachineArgumentKind::Path{first, count} -> native_path(first, count)
+            _ -> return 0
+        }
+    }
+    machine native_path(first: i32, count: i32) {
+        let owner: OmegaRelativeSpan = self.parser.members[first];
+        transition (count == 2) && (self.parser.sources.equal_name(source, handle, owner) == 0) {
+            true -> native_service(self.resolve_declaration(source, owner.start, owner.end, OmegaDeclarationKind::Service),
+                self.parser.members[first + 1])
+            _ -> return 0
+        }
+    }
+    machine native_service(service_id: i32, method: OmegaRelativeSpan) {
+        transition (service_id >= 0) && (self.service_has_requirement(source, service_id, method) == 1) {
+            true -> return 1
             _ -> return 0
         }
     }
@@ -269,38 +343,51 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], h
     }
     machine exit_choice(target: i32, provider: OmegaStaticMachineArgumentSyntax) {
         transition (execute == 0) || (self.build.selected_targets[target] == 0) {
-            true -> provider_id(target, 0, self.resolve_declaration(source, provider.start, provider.end,
+            true -> provider_id(target, 0, self.exit_service, self.resolve_declaration(source, provider.start, provider.end,
                 OmegaDeclarationKind::Implementation))
             _ -> return 0
         }
     }
     machine console_choice(target: i32, service_id: i32, provider: OmegaStaticMachineArgumentSyntax) {
-        transition (self.console_service >= 0) && (service_id == self.console_service) &&
-            ((execute == 0) || (self.build.selected_console_targets[target] == 0)) {
-            true -> provider_id(target, 1, self.resolve_declaration(source, provider.start, provider.end,
+        transition (self.console_service >= 0) && (service_id == self.console_service) {
+            true -> console_unique(target, provider)
+            _ -> other_choice(target, service_id, provider)
+        }
+    }
+    machine console_unique(target: i32, provider: OmegaStaticMachineArgumentSyntax) {
+        transition (execute == 0) || (self.build.selected_console_targets[target] == 0) {
+            true -> provider_id(target, 1, self.console_service, self.resolve_declaration(source, provider.start, provider.end,
                 OmegaDeclarationKind::Implementation))
             _ -> return 0
         }
     }
-    machine provider_id(target: i32, is_console: i32, implementation: i32) {
+    machine other_choice(target: i32, service_id: i32, provider: OmegaStaticMachineArgumentSyntax) {
+        transition (service_id >= 0) && ((execute == 0) || (self.other_target_selected(service_id, target) == 0)) {
+            true -> provider_id(target, 2, service_id, self.resolve_declaration(source, provider.start, provider.end,
+                OmegaDeclarationKind::Implementation))
+            _ -> return 0
+        }
+    }
+    machine provider_id(target: i32, role: i32, service_id: i32, implementation: i32) {
         transition implementation >= 0 {
-            true -> supplies(target, is_console, implementation, self.implementation_service(source, self.parser.implementations[implementation]))
+            true -> supplies(target, role, service_id, implementation,
+                self.implementation_service(source, self.parser.implementations[implementation]))
             _ -> return 0
         }
     }
-    machine supplies(target: i32, is_console: i32, implementation: i32, resolved: i32) {
-        transition ((is_console == 0) && (resolved == self.exit_service)) ||
-            ((is_console == 1) && (resolved == self.console_service)) {
-            true -> checked(target, is_console, implementation)
+    machine supplies(target: i32, role: i32, service_id: i32, implementation: i32, resolved: i32) {
+        transition resolved == service_id {
+            true -> checked(target, role, service_id, implementation)
             _ -> return 0
         }
     }
-    machine checked(target: i32, is_console: i32, implementation: i32) {
-        transition execute { 1 -> selected_target(target, is_console, implementation) _ -> return 1 }
+    machine checked(target: i32, role: i32, service_id: i32, implementation: i32) {
+        transition execute { 1 -> selected_target(target, role, service_id, implementation) _ -> return 1 }
     }
-    machine selected_target(target: i32, is_console: i32, implementation: i32) {
-        transition is_console {
+    machine selected_target(target: i32, role: i32, service_id: i32, implementation: i32) {
+        transition role {
             1 -> selected_console(target)
+            2 -> return self.record_other_selection(service_id, target)
             _ -> selected_exit(target, implementation)
         }
     }
@@ -359,6 +446,7 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
     self.build.product_parse_failed = 0;
     self.build.registration_count = 0;
     self.build.service_count = 0;
+    self.build.selected_other_count = 0;
     self.build.console_installed = 0;
     self.build.exit_service_granted = 0;
     self.build.name.end = 0;
@@ -455,7 +543,8 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
     }
     machine reset_choices(entry: i32, target: i32) {
         self.build.service_count = 0;
-        transition target < 7 { true -> reset(entry, target) _ -> activate(entry) }
+        self.build.selected_other_count = 0;
+        transition target < 8 { true -> reset(entry, target) _ -> activate(entry) }
     }
     machine reset(entry: i32, target: i32) {
         self.build.selected_targets[target] = 0;
@@ -595,14 +684,27 @@ machine OmegaScalarCompiler::visit_build_statements(@mutable self, source: @[u8]
         transition (site.receiver_member_count == 0) && (site.receiver_starts_at_self == 0) &&
             (site.acknowledgements == 0) && (site.machine_argument_count == 0) && (site.argument_count == 1) &&
             (self.parser.sources.equal_name(source, handle, name) == 0) {
-            true -> argument(offset, self.local_build_machine(source, name), self.build_path_argument(site.first_argument, 1))
+            true -> target_helper(offset, name, self.build_path_argument(site.first_argument, 1))
             _ -> finish(0)
         }
     }
-    machine argument(offset: i32, callee: i32, member: i32) {
-        transition (callee >= 0) && (member >= 0) &&
-            (self.parser.sources.equal_name(source, handle, self.parser.members[member]) == 1) {
+    machine target_helper(offset: i32, name: OmegaRelativeSpan, member: i32) {
+        transition (member >= 0) && (self.parser.sources.equal_name(source, handle, self.parser.members[member]) == 1) {
+            true -> resolve_helper(offset, name, self.local_build_machine(source, name))
+            _ -> finish(0)
+        }
+    }
+    machine resolve_helper(offset: i32, name: OmegaRelativeSpan, callee: i32) {
+        transition callee >= 0 {
             true -> dispatch(offset, callee)
+            _ -> imported_helper(offset, name, callee)
+        }
+    }
+    machine imported_helper(offset: i32, name: OmegaRelativeSpan, local_result: i32) {
+        transition (local_result == -1) && (source[name.start] == '|') &&
+            (self.same_package_deferred_build_helper(source, package,
+                self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Machine)) == 1) {
+            true -> next(offset + 1)
             _ -> finish(0)
         }
     }
@@ -620,5 +722,142 @@ machine OmegaScalarCompiler::provider_path(@mutable self, source: @[u8], handle:
         OmegaStaticMachineArgumentKind::Path{first, count} -> return (count > 0) &&
             (self.parser.sources.equal_name(source, handle, self.parser.members[first]) == 0)
         _ -> return 0
+    }
+}
+
+machine OmegaScalarCompiler::other_target_selected(@mutable self, service_id: i32, target: i32) -> i32 {
+    transition true { true -> scan(0) }
+    machine scan(index: i32) {
+        transition index < self.build.selected_other_count {
+            true -> check(index)
+            _ -> return 0
+        }
+    }
+    machine check(index: i32) {
+        transition (self.build.selected_other_services[index] == service_id) &&
+            (self.build.selected_other_targets[index] == target) {
+            true -> return 1
+            _ -> scan(index + 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::record_other_selection(@mutable self, service_id: i32, target: i32) -> i32 {
+    transition self.build.selected_other_count < 256 {
+        true -> store(self.build.selected_other_count)
+        _ -> return 0
+    }
+    machine store(index: i32) {
+        self.build.selected_other_services[index] = service_id;
+        self.build.selected_other_targets[index] = target;
+        self.build.selected_other_count = index + 1;
+        return 1;
+    }
+}
+
+// Build::enable_unsafe enables a specific child atom of Unsafe, never the
+// root reporting boundary trait Unsafe itself.
+machine OmegaScalarCompiler::service_has_unsafe_parent(@mutable self, source: @[u8], service_id: i32) -> i32 {
+    let row: OmegaBoundaryTraitSyntax = self.parser.boundary_traits[service_id];
+    transition true { true -> scan(0, row.first_parent, row.parent_count) }
+    machine scan(index: i32, first: i32, count: i32) {
+        transition index < count {
+            true -> parent(index, first, count, self.parser.trait_parents[first + index])
+            _ -> return 0
+        }
+    }
+    machine parent(index: i32, first: i32, count: i32, item: OmegaTraitParentSyntax) {
+        transition item.argument_count == 0 {
+            true -> resolved(index, first, count,
+                self.resolve_declaration(source, item.name.start, item.name.end, OmegaDeclarationKind::Service))
+            _ -> scan(index + 1, first, count)
+        }
+    }
+    machine resolved(index: i32, first: i32, count: i32, target: i32) {
+        transition target >= 0 {
+            true -> check(index, first, count, self.parser.boundary_traits[target])
+            _ -> scan(index + 1, first, count)
+        }
+    }
+    machine check(index: i32, first: i32, count: i32, parent_row: OmegaBoundaryTraitSyntax) {
+        transition (parent_row.parent_count == 0) &&
+            (self.build_spelling(source, parent_row.name, "Unsafe") == 1) {
+            true -> return 1
+            _ -> scan(index + 1, first, count)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::service_has_requirement(@mutable self, source: @[u8], service_id: i32,
+    method: OmegaRelativeSpan) -> i32 {
+    let row: OmegaBoundaryTraitSyntax = self.parser.boundary_traits[service_id];
+    transition true { true -> scan(0, row.first_requirement, row.requirement_count) }
+    machine scan(index: i32, first: i32, count: i32) {
+        transition index < count {
+            true -> check(index, first, count, self.parser.callable_signatures[first + index].name)
+            _ -> return 0
+        }
+    }
+    machine check(index: i32, first: i32, count: i32, name: OmegaRelativeSpan) {
+        transition self.parser.sources.equal_name(source, method, name) {
+            1 -> return 1
+            _ -> scan(index + 1, first, count)
+        }
+    }
+}
+
+// A package Build can split hosted/UEFI native bindings into same-package
+// helper files whose bodies were deferred during designator parsing. Verify
+// the helper has the exact BuildPlan signature, belongs to the same package,
+// and contains no Alpha or deployment-affecting Build operations.
+machine OmegaScalarCompiler::same_package_deferred_build_helper(@mutable self, source: @[u8],
+    package: i32, callee: i32) -> i32 {
+    transition (callee >= 0) && (callee < self.build.first_machine) {
+        true -> check_unit(self.parser.machine_items[callee])
+        _ -> return 0
+    }
+    machine check_unit(row: OmegaMachineSyntax) {
+        let unit: i32 = self.parser.sources.unit_at(row.start);
+        transition (unit >= 0) && (self.parser.sources.units[unit].package == package) &&
+            (row.deferred_body.start < row.deferred_body.end) &&
+            (self.ground_builder(source, callee) >= 0) {
+            true -> return self.deferred_helper_unit_non_alpha(source, unit)
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::deferred_helper_unit_non_alpha(@mutable self, source: @[u8], unit: i32) -> i32 {
+    let row: OmegaSourceUnit = self.parser.sources.units[unit];
+    self.parser.cursor = row.start;
+    transition true { true -> next(row.end) }
+    machine next(end: i32) {
+        transition self.parser.scan_significant_token(source[0..end]) {
+            OmegaParserScanResult::Token -> token(end)
+            OmegaParserScanResult::End -> return 1
+            _ -> return 0
+        }
+    }
+    machine token(end: i32) {
+        transition self.parser.scan.token_kind {
+            OmegaTokenKind::Identifier -> identifier(end, self.parser.scan.token_start, self.parser.scan.token_end)
+            _ -> advance(end)
+        }
+    }
+    machine identifier(end: i32, start: i32, stop: i32) {
+        transition (self.span_equals(source, start, stop, "alpha_bootstrap") == 1) ||
+            (self.span_equals(source, start, stop, "select_provider") == 1) ||
+            (self.span_equals(source, start, stop, "dependency") == 1) ||
+            (self.span_equals(source, start, stop, "ProgramEntry") == 1) ||
+            (self.span_equals(source, start, stop, "PhysicalEntry") == 1) ||
+            (self.span_equals(source, start, stop, "product") == 1) ||
+            (self.span_equals(source, start, stop, "enable_unsafe") == 1) {
+            true -> return 0
+            _ -> advance(end)
+        }
+    }
+    machine advance(end: i32) {
+        self.parser.cursor = self.parser.scan.next_cursor;
+        transition true { true -> next(end) }
     }
 }
