@@ -446,6 +446,7 @@ fn declaration(
         } else if matches!(
             semantic,
             MachineSemanticKind::ConditionalBranchNonZero
+                | MachineSemanticKind::ConditionalBranchZero
                 | MachineSemanticKind::ConditionalBranchU64LessThan
                 | MachineSemanticKind::ConditionalBranchI64LessThan
                 | MachineSemanticKind::ReturnScalar
@@ -720,6 +721,7 @@ fn encoded_effects(
         | S::ExactMultiplyI64 => plain(vec![0, 1], vec![2]),
         S::Jump
         | S::ConditionalBranchNonZero
+        | S::ConditionalBranchZero
         | S::ConditionalBranchU64LessThan
         | S::ConditionalBranchI64LessThan => {
             let mut effects = plain(vec![], vec![]);
@@ -1482,6 +1484,7 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
             maximum_bytes: Some(crate::form_effects::MAX_ADDRESS_BYTES),
         },
         MachineSemanticKind::ConditionalBranchNonZero
+        | MachineSemanticKind::ConditionalBranchZero
         | MachineSemanticKind::ConditionalBranchU64LessThan
         | MachineSemanticKind::ConditionalBranchI64LessThan => {
             MachineSizeKnowledge::EncoderResolved {

@@ -1529,3 +1529,33 @@ fn encodes_cr3_privilege_exits_and_fxsave64_exact_opcodes() {
     );
     assert_eq!(sysret_full.bytes().len(), 12 + 11 * 4 + 13);
 }
+
+#[test]
+fn conditional_branch_zero_encodes_je_near_and_short_forms() {
+    let p = phys();
+    let k = Key {
+        family: Family::ConditionalBranchZero,
+        variant: 0,
+    };
+
+    let near = encode_x86_64_selected_zero_branch_form(p, k, 0x1234).unwrap();
+    assert_eq!(near.bytes(), &[0x0f, 0x84, 0x34, 0x12, 0x00, 0x00]);
+    assert_eq!(
+        validate_x86_64_selected_zero_branch_form(p, k, 0x1234, near.bytes()).unwrap(),
+        near
+    );
+    // Negative: `jne rel32` bytes must not validate as `ConditionalBranchZero`.
+    assert!(
+        validate_x86_64_selected_zero_branch_form(p, k, 0x1234, &[0x0f, 0x85, 0x34, 0x12, 0, 0])
+            .is_err()
+    );
+
+    let short = encode_x86_64_selected_short_zero_branch_form(p, k, 16).unwrap();
+    assert_eq!(short.bytes(), &[0x74, 0x10]);
+    assert_eq!(
+        validate_x86_64_selected_short_zero_branch_form(p, k, 16, short.bytes()).unwrap(),
+        short
+    );
+    // Negative: `jne rel8` bytes must not validate as `ConditionalBranchZero`.
+    assert!(validate_x86_64_selected_short_zero_branch_form(p, k, 16, &[0x75, 0x10]).is_err());
+}

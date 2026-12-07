@@ -537,6 +537,9 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::ConditionalBranchNonZero => {
             MachineSemanticKind::ConditionalBranchNonZero
         }
+        SelectedInstructionKind::ConditionalBranchZero => {
+            MachineSemanticKind::ConditionalBranchZero
+        }
         SelectedInstructionKind::ConditionalBranchU64LessThan => {
             MachineSemanticKind::ConditionalBranchU64LessThan
         }

@@ -680,6 +680,7 @@ fn validate_non_return_effects(
         } => MachineEncodedControlEffect::FallThroughOrTrapV1,
         SelectedInstructionKind::Jump => MachineEncodedControlEffect::UnconditionalRelativeBranchV1,
         SelectedInstructionKind::ConditionalBranchNonZero
+        | SelectedInstructionKind::ConditionalBranchZero
         | SelectedInstructionKind::ConditionalBranchU64LessThan
         | SelectedInstructionKind::ConditionalBranchI64LessThan => {
             MachineEncodedControlEffect::ConditionalRelativeBranchV1

@@ -183,6 +183,7 @@ fn route_of(kind: SelectedInstructionKind) -> RowRoute {
         Kind::NormalizedForeignCall { .. } => RowRoute::NormalizedForeignCallTemplate,
         Kind::ImageAddress { .. } => RowRoute::ByteLiteralAddress,
         Kind::ConditionalBranchNonZero
+        | Kind::ConditionalBranchZero
         | Kind::ConditionalBranchU64LessThan
         | Kind::ConditionalBranchI64LessThan
         | Kind::Jump => RowRoute::DeferredControlFlow,

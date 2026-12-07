@@ -381,6 +381,7 @@ fn widening_candidate(instruction: &EncodedLayoutRow, row: &SelectedFormEncoding
     matches!(
         instruction.kind,
         EncodedLayoutOperation::ConditionalBranchNonZero
+            | EncodedLayoutOperation::ConditionalBranchZero
             | EncodedLayoutOperation::ConditionalBranchU64LessThan
             | EncodedLayoutOperation::ConditionalBranchI64LessThan
     ) && matches!(
@@ -513,6 +514,16 @@ pub fn conditional_branch_descriptor(
             when_taken: when_nonzero,
             when_fallthrough: when_zero,
         }),
+        EncodedLayoutTerminator::ConditionalBranchZero {
+            instruction,
+            when_zero,
+            when_nonzero,
+        } => Some(ConditionalBranchDescriptor {
+            predicate: ResolvedConditionalBranchPredicate::ZeroV1,
+            terminator: instruction,
+            when_taken: when_zero,
+            when_fallthrough: when_nonzero,
+        }),
         EncodedLayoutTerminator::ConditionalBranchU64LessThan {
             instruction,
             when_less,
@@ -545,6 +556,9 @@ pub const fn conditional_branch_family(
     match predicate {
         ResolvedConditionalBranchPredicate::NonZeroV1 => {
             MachineAlternativeFamily::ConditionalBranchNonZero
+        }
+        ResolvedConditionalBranchPredicate::ZeroV1 => {
+            MachineAlternativeFamily::ConditionalBranchZero
         }
         ResolvedConditionalBranchPredicate::U64LessThanV1 => {
             MachineAlternativeFamily::ConditionalBranchU64LessThan

@@ -576,14 +576,7 @@ fn encode_stepup_f32x64(
     Ok(bytes)
 }
 
-fn encode_sincdot2_f32x8(
-    buf: u8,
-    sinc: u8,
-    idx: u8,
-    dst: u8,
-    s0: u8,
-    s1: u8,
-) -> Vec<u8> {
+fn encode_sincdot2_f32x8(buf: u8, sinc: u8, idx: u8, dst: u8, s0: u8, s1: u8) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(200);
     // Load packed idx[0] into s0; s1 = &sinc[((idx[0] >> 32) & 255) * 8]
     emit_mov_r64_mem(&mut bytes, s0, idx, 0);
@@ -695,7 +688,8 @@ pub(super) fn encode(
     ];
     match kind {
         Kind::PackedDot1F32x8 => {
-            let [a, b, dst] = loop_regs::<3>(physical, alternative, Family::PackedDot1F32x8, operands, 3)?;
+            let [a, b, dst] =
+                loop_regs::<3>(physical, alternative, Family::PackedDot1F32x8, operands, 3)?;
             let bytes = encode_dot1_f32x8(a, b, dst);
             build_validated(physical, bytes, operands, 3, XMM01, false, BINARY_MEM)
         }
@@ -717,14 +711,24 @@ pub(super) fn encode(
             build_validated(physical, bytes, operands, 4, XMM05_FLAGS, true, TERNARY_MEM)
         }
         Kind::PackedStepUpF32x64 => {
-            let [refl, order_ptr, dst, s0, s1, s2, s3] =
-                loop_regs::<7>(physical, alternative, Family::PackedStepUpF32x64, operands, 3)?;
+            let [refl, order_ptr, dst, s0, s1, s2, s3] = loop_regs::<7>(
+                physical,
+                alternative,
+                Family::PackedStepUpF32x64,
+                operands,
+                3,
+            )?;
             let bytes = encode_stepup_f32x64(refl, order_ptr, dst, s0, s1, s2, s3)?;
             build_validated(physical, bytes, operands, 3, XMM05_FLAGS, true, BINARY_MEM)
         }
         Kind::PackedSincDot2F32x8 => {
-            let [buf, sinc, idx, dst, s0, s1] =
-                loop_regs::<6>(physical, alternative, Family::PackedSincDot2F32x8, operands, 4)?;
+            let [buf, sinc, idx, dst, s0, s1] = loop_regs::<6>(
+                physical,
+                alternative,
+                Family::PackedSincDot2F32x8,
+                operands,
+                4,
+            )?;
             let bytes = encode_sincdot2_f32x8(buf, sinc, idx, dst, s0, s1);
             build_validated(physical, bytes, operands, 4, XMM05_FLAGS, true, TERNARY_MEM)
         }

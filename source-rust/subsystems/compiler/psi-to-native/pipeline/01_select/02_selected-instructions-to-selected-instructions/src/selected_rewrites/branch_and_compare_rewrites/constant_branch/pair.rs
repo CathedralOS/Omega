@@ -44,6 +44,10 @@ impl TerminatorPairRule {
     };
 
     pub(crate) const COMPARE_BRANCH_NONZERO: Self = Self::DECIDED_BRANCH;
+    pub(crate) const COMPARE_BRANCH_ZERO: Self = Self {
+        consumer: MachineSemanticKind::ConditionalBranchZero,
+        ..Self::DECIDED_BRANCH
+    };
     pub(crate) const COMPARE_BRANCH_U64_LESS_THAN: Self = Self {
         consumer: MachineSemanticKind::ConditionalBranchU64LessThan,
         ..Self::DECIDED_BRANCH
@@ -57,6 +61,10 @@ impl TerminatorPairRule {
         operand_resolution: ConditionOperandResolution::RegisterAndKindImmediate,
         ..Self::DECIDED_BRANCH
     };
+    pub(crate) const COMPARE_IMMEDIATE_BRANCH_ZERO: Self = Self {
+        consumer: MachineSemanticKind::ConditionalBranchZero,
+        ..Self::COMPARE_IMMEDIATE_BRANCH_NONZERO
+    };
     pub(crate) const COMPARE_IMMEDIATE_BRANCH_U64_LESS_THAN: Self = Self {
         consumer: MachineSemanticKind::ConditionalBranchU64LessThan,
         ..Self::COMPARE_IMMEDIATE_BRANCH_NONZERO
@@ -69,6 +77,10 @@ impl TerminatorPairRule {
         producer: MachineSemanticKind::CompareI64Zero,
         operand_resolution: ConditionOperandResolution::RegisterAndZeroBound,
         ..Self::DECIDED_BRANCH
+    };
+    pub(crate) const COMPARE_ZERO_BRANCH_ZERO: Self = Self {
+        consumer: MachineSemanticKind::ConditionalBranchZero,
+        ..Self::COMPARE_ZERO_BRANCH_NONZERO
     };
     pub(crate) const COMPARE_ZERO_BRANCH_U64_LESS_THAN: Self = Self {
         consumer: MachineSemanticKind::ConditionalBranchU64LessThan,
@@ -105,6 +117,9 @@ impl TerminatorPairRule {
                 MachineSemanticKind::ConditionalBranchNonZero,
                 SelectedTerminator::ConditionalBranch { .. }
             ) | (
+                MachineSemanticKind::ConditionalBranchZero,
+                SelectedTerminator::ConditionalBranchZero { .. }
+            ) | (
                 MachineSemanticKind::ConditionalBranchU64LessThan,
                 SelectedTerminator::ConditionalBranchU64LessThan { .. }
             ) | (
@@ -132,6 +147,18 @@ impl TerminatorPairRule {
                 when_nonzero
             } else {
                 when_zero
+            }),
+            (
+                MachineSemanticKind::ConditionalBranchZero,
+                SelectedTerminator::ConditionalBranchZero {
+                    when_zero,
+                    when_nonzero,
+                    ..
+                },
+            ) => Some(if left == right {
+                when_zero
+            } else {
+                when_nonzero
             }),
             (
                 MachineSemanticKind::ConditionalBranchU64LessThan,
@@ -199,12 +226,15 @@ impl TerminatorPairRule {
 
 pub(crate) const TERMINATOR_PAIR_RULES: &[TerminatorPairRule] = &[
     TerminatorPairRule::COMPARE_BRANCH_NONZERO,
+    TerminatorPairRule::COMPARE_BRANCH_ZERO,
     TerminatorPairRule::COMPARE_BRANCH_U64_LESS_THAN,
     TerminatorPairRule::COMPARE_BRANCH_I64_LESS_THAN,
     TerminatorPairRule::COMPARE_IMMEDIATE_BRANCH_NONZERO,
+    TerminatorPairRule::COMPARE_IMMEDIATE_BRANCH_ZERO,
     TerminatorPairRule::COMPARE_IMMEDIATE_BRANCH_U64_LESS_THAN,
     TerminatorPairRule::COMPARE_IMMEDIATE_BRANCH_I64_LESS_THAN,
     TerminatorPairRule::COMPARE_ZERO_BRANCH_NONZERO,
+    TerminatorPairRule::COMPARE_ZERO_BRANCH_ZERO,
     TerminatorPairRule::COMPARE_ZERO_BRANCH_U64_LESS_THAN,
     TerminatorPairRule::COMPARE_ZERO_BRANCH_I64_LESS_THAN,
 ];

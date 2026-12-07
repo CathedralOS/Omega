@@ -176,6 +176,9 @@ const fn conditional_branch_family(
         FunctionFragmentConditionalBranchPredicate::NonZeroV1 => {
             MachineAlternativeFamily::ConditionalBranchNonZero
         }
+        FunctionFragmentConditionalBranchPredicate::ZeroV1 => {
+            MachineAlternativeFamily::ConditionalBranchZero
+        }
         FunctionFragmentConditionalBranchPredicate::U64LessThanV1 => {
             MachineAlternativeFamily::ConditionalBranchU64LessThan
         }

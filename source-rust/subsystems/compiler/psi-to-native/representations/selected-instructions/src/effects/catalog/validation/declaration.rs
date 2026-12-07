@@ -33,6 +33,7 @@ pub(super) fn validate_declaration_header(
         MachineSemanticKind::Crash
             | MachineSemanticKind::PrivilegedCrash
             | MachineSemanticKind::ConditionalBranchNonZero
+            | MachineSemanticKind::ConditionalBranchZero
             | MachineSemanticKind::Jump
             | MachineSemanticKind::ConditionalBranchU64LessThan
             | MachineSemanticKind::ConditionalBranchI64LessThan

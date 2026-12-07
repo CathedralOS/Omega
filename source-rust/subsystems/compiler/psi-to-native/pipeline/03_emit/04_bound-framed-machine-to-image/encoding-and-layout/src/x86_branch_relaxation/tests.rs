@@ -2,7 +2,8 @@ use isa_x86_64::{
     ValidatedX86_64SelectedFormEncoding, encode_x86_64_selected_i64_less_than_branch_form,
     encode_x86_64_selected_jump_form, encode_x86_64_selected_nonzero_branch_form,
     encode_x86_64_selected_short_nonzero_branch_form,
-    encode_x86_64_selected_u64_less_than_branch_form,
+    encode_x86_64_selected_short_zero_branch_form,
+    encode_x86_64_selected_u64_less_than_branch_form, encode_x86_64_selected_zero_branch_form,
 };
 use machine_code::layout::evidence::X86BranchRelaxationIdentity;
 use machine_code::{
@@ -32,7 +33,8 @@ fn selected_alternative(
 ) -> MachineAlternativeKey {
     let variant = if near { 0 } else { 1 };
     match predicate {
-        ResolvedConditionalBranchPredicate::NonZeroV1 => alternative,
+        ResolvedConditionalBranchPredicate::NonZeroV1
+        | ResolvedConditionalBranchPredicate::ZeroV1 => alternative,
         ResolvedConditionalBranchPredicate::U64LessThanV1 => key(
             MachineAlternativeFamily::ConditionalBranchU64LessThan,
             variant,
@@ -64,6 +66,12 @@ fn encode_lane(
         }
         ResolvedConditionalBranchPredicate::NonZeroV1 => {
             encode_x86_64_selected_short_nonzero_branch_form(physical, alternative, displacement)
+        }
+        ResolvedConditionalBranchPredicate::ZeroV1 if near => {
+            encode_x86_64_selected_zero_branch_form(physical, alternative, displacement)
+        }
+        ResolvedConditionalBranchPredicate::ZeroV1 => {
+            encode_x86_64_selected_short_zero_branch_form(physical, alternative, displacement)
         }
         ResolvedConditionalBranchPredicate::U64LessThanV1 => {
             encode_x86_64_selected_u64_less_than_branch_form(physical, alternative, displacement)

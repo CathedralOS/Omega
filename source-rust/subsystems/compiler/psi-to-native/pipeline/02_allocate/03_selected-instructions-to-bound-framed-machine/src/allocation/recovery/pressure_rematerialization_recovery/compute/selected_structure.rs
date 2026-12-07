@@ -13,6 +13,7 @@ pub(crate) fn find_instruction(
 ) -> Option<&SelectedInstruction> {
     block.instruction(id).or_else(|| match &block.terminator {
         SelectedTerminator::ConditionalBranch { instruction, .. }
+        | SelectedTerminator::ConditionalBranchZero { instruction, .. }
         | SelectedTerminator::Jump { instruction, .. }
         | selected_instructions::terminator_no_successor_pattern!(instruction, ..)
             if instruction.id == id =>

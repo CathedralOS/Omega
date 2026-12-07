@@ -230,6 +230,11 @@ pub(crate) fn control(
             when_nonzero,
             when_zero,
         } => (instruction, [Some(when_nonzero), Some(when_zero)]),
+        SelectedTerminator::ConditionalBranchZero {
+            instruction,
+            when_zero,
+            when_nonzero,
+        } => (instruction, [Some(when_zero), Some(when_nonzero)]),
         selected_instructions::conditional_branch_less_pair_pattern!(
             instruction,
             when_less,
@@ -269,6 +274,11 @@ pub(crate) fn control_successors_mut(
             when_zero,
             ..
         } => [Some(when_nonzero), Some(when_zero)],
+        SelectedTerminator::ConditionalBranchZero {
+            when_zero,
+            when_nonzero,
+            ..
+        } => [Some(when_zero), Some(when_nonzero)],
         selected_instructions::conditional_branch_less_pair_pattern!(
             when_less,
             when_not_less,

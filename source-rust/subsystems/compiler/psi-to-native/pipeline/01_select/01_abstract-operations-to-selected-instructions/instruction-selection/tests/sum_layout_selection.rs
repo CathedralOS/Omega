@@ -760,6 +760,7 @@ fn term_instruction(terminator: &SelectedTerminator) -> &SelectedInstruction {
         | SelectedTerminator::HostedExitProcess { instruction, .. }
         | SelectedTerminator::Jump { instruction, .. }
         | SelectedTerminator::ConditionalBranch { instruction, .. }
+        | SelectedTerminator::ConditionalBranchZero { instruction, .. }
         | SelectedTerminator::ConditionalBranchU64LessThan { instruction, .. }
         | SelectedTerminator::ConditionalBranchI64LessThan { instruction, .. }
         | SelectedTerminator::Return { instruction, .. } => instruction,
@@ -772,6 +773,11 @@ fn term_successors(terminator: &SelectedTerminator) -> Vec<&SelectedSuccessor> {
         SelectedTerminator::ConditionalBranch {
             when_nonzero,
             when_zero,
+            ..
+        }
+        | SelectedTerminator::ConditionalBranchZero {
+            when_zero: when_nonzero,
+            when_nonzero: when_zero,
             ..
         }
         | SelectedTerminator::ConditionalBranchU64LessThan {

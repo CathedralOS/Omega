@@ -292,6 +292,11 @@ pub enum SelectedTerminator {
         when_nonzero: SelectedSuccessor,
         when_zero: SelectedSuccessor,
     },
+    ConditionalBranchZero {
+        instruction: SelectedInstruction,
+        when_zero: SelectedSuccessor,
+        when_nonzero: SelectedSuccessor,
+    },
     ConditionalBranchU64LessThan {
         instruction: SelectedInstruction,
         when_less: SelectedSuccessor,
@@ -400,6 +405,7 @@ macro_rules! terminator_instruction_match {
             | SelectedTerminator::InvokeNoNormal { instruction, .. }
             | SelectedTerminator::OperationInvokeNoNormal { instruction, .. }
             | SelectedTerminator::ConditionalBranch { instruction, .. }
+            | SelectedTerminator::ConditionalBranchZero { instruction, .. }
             | SelectedTerminator::ConditionalBranchU64LessThan { instruction, .. }
             | SelectedTerminator::ConditionalBranchI64LessThan { instruction, .. }
             | SelectedTerminator::Jump { instruction, .. }
@@ -438,6 +444,11 @@ macro_rules! terminator_successors_match {
                 when_zero,
                 ..
             } => vec![when_nonzero, when_zero],
+            SelectedTerminator::ConditionalBranchZero {
+                when_zero,
+                when_nonzero,
+                ..
+            } => vec![when_zero, when_nonzero],
             SelectedTerminator::ConditionalBranchU64LessThan {
                 when_less,
                 when_not_less,

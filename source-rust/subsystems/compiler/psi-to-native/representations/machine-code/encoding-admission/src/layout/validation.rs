@@ -342,6 +342,7 @@ pub fn validate_row(
         && !matches!(
             instruction.kind,
             EncodedLayoutOperation::ConditionalBranchNonZero
+                | EncodedLayoutOperation::ConditionalBranchZero
         )
     {
         expected_alternative.variant = 1;
@@ -588,6 +589,19 @@ fn validate_branch(
                         isa_x86_64::validate_x86_64_selected_short_nonzero_branch_form
                     } else {
                         isa_x86_64::validate_x86_64_selected_nonzero_branch_form
+                    };
+                    validate(
+                        physical,
+                        candidate.alternative,
+                        displacement,
+                        &candidate.bytes,
+                    )
+                }
+                ResolvedConditionalBranchPredicate::ZeroV1 => {
+                    let validate = if short_branch {
+                        isa_x86_64::validate_x86_64_selected_short_zero_branch_form
+                    } else {
+                        isa_x86_64::validate_x86_64_selected_zero_branch_form
                     };
                     validate(
                         physical,

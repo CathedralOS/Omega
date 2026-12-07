@@ -174,12 +174,14 @@ fn fixture_controls(
                 let encode = |key: MachineAlternativeKey, short| match key.family {
                     MachineAlternativeFamily::ConditionalBranchNonZero if short => isa_x86_64::encode_x86_64_selected_short_nonzero_branch_form(physical, key, 0),
                     MachineAlternativeFamily::ConditionalBranchNonZero => isa_x86_64::encode_x86_64_selected_nonzero_branch_form(physical, key, 0),
+                    MachineAlternativeFamily::ConditionalBranchZero if short => isa_x86_64::encode_x86_64_selected_short_zero_branch_form(physical, key, 0),
+                    MachineAlternativeFamily::ConditionalBranchZero => isa_x86_64::encode_x86_64_selected_zero_branch_form(physical, key, 0),
                     MachineAlternativeFamily::ConditionalBranchU64LessThan => isa_x86_64::encode_x86_64_selected_u64_less_than_branch_form(physical, key, 0),
                     MachineAlternativeFamily::ConditionalBranchI64LessThan => isa_x86_64::encode_x86_64_selected_i64_less_than_branch_form(physical, key, 0),
                     _ => panic!("fixture requires a conditional branch"),
                 };
-                if key.family != MachineAlternativeFamily::ConditionalBranchNonZero { key.variant = 0; }
-                let short = MachineAlternativeKey { variant: u32::from(key.family != MachineAlternativeFamily::ConditionalBranchNonZero), ..key };
+                if !matches!(key.family, MachineAlternativeFamily::ConditionalBranchNonZero | MachineAlternativeFamily::ConditionalBranchZero) { key.variant = 0; }
+                let short = MachineAlternativeKey { variant: u32::from(!matches!(key.family, MachineAlternativeFamily::ConditionalBranchNonZero | MachineAlternativeFamily::ConditionalBranchZero)), ..key };
                 EncodedControlAlternatives {
                     baseline: form!(encode(key, false), key, Field::Relative32, 2, 6),
                     shortened: Some(form!(encode(short, true), short, Field::Relative8, 1, 2)), widened: None,
@@ -475,6 +477,12 @@ fn frame_epilogue_growth_widens_out_of_range_rel8_and_preserves_in_range_rel8() 
             0x85,
         ),
         (
+            FunctionFragmentConditionalBranchPredicate::ZeroV1,
+            MachineAlternativeFamily::ConditionalBranchZero,
+            0x74,
+            0x84,
+        ),
+        (
             FunctionFragmentConditionalBranchPredicate::U64LessThanV1,
             MachineAlternativeFamily::ConditionalBranchU64LessThan,
             0x72,
@@ -497,13 +505,22 @@ fn frame_epilogue_growth_widens_out_of_range_rel8_and_preserves_in_range_rel8() 
             let physical = physical();
             let alternative = MachineAlternativeKey {
                 family,
-                variant: u32::from(
-                    predicate != FunctionFragmentConditionalBranchPredicate::NonZeroV1,
-                ),
+                variant: u32::from(!matches!(
+                    predicate,
+                    FunctionFragmentConditionalBranchPredicate::NonZeroV1
+                        | FunctionFragmentConditionalBranchPredicate::ZeroV1
+                )),
             };
             let encoded = match predicate {
                 FunctionFragmentConditionalBranchPredicate::NonZeroV1 => {
                     isa_x86_64::encode_x86_64_selected_short_nonzero_branch_form(
+                        physical,
+                        alternative,
+                        padding + 1,
+                    )
+                }
+                FunctionFragmentConditionalBranchPredicate::ZeroV1 => {
+                    isa_x86_64::encode_x86_64_selected_short_zero_branch_form(
                         physical,
                         alternative,
                         padding + 1,

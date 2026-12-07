@@ -482,8 +482,10 @@ pub(crate) fn build(
                     ..
                 } = row.kind
             {
+                inverted ^= std::mem::take(&mut builder.branch_compare_inverted);
                 (predicate, operand_type)
             } else {
+                builder.branch_compare_inverted = false;
                 let (_, input, _, scalar_type) = builder.resolve(base).ok_or_else(invalid)?;
                 if scalar_type != semantic_vocabulary::ClosedScalarType::Boolean {
                     return Err(invalid());
@@ -520,15 +522,33 @@ pub(crate) fn build(
                         ..Default::default()
                     },
                 );
-            let when_true = successor(source, selected_positions, builder, when_true)?;
-            let when_false = successor(source, selected_positions, builder, when_false)?;
+            let when_true = successor_with_known_condition(
+                source,
+                selected_positions,
+                builder,
+                when_true,
+                Some((*condition, true)),
+            )?;
+            let when_false = successor_with_known_condition(
+                source,
+                selected_positions,
+                builder,
+                when_false,
+                Some((*condition, false)),
+            )?;
             let (when_true, when_false) = if inverted {
                 (when_false, when_true)
             } else {
                 (when_true, when_false)
             };
             let signed = matches!(operand_type, semantic_vocabulary::ClosedScalarType::Integer(integer) if integer.sign() == IntegerSign::Signed);
+            // Keep `orig_true` as the taken branch and `orig_false` as the fallthrough
+            // so guard clauses and short-circuit `||` chains keep the continuation inline.
+            let prefer_branch_on_zero = predicate == Comparison::Equal && !inverted;
             let kind = match predicate {
+                Comparison::Equal if prefer_branch_on_zero => {
+                    SelectedInstructionKind::ConditionalBranchZero
+                }
                 Comparison::Equal => SelectedInstructionKind::ConditionalBranchNonZero,
                 _ if signed => SelectedInstructionKind::ConditionalBranchI64LessThan,
                 _ => SelectedInstructionKind::ConditionalBranchU64LessThan,
@@ -541,6 +561,13 @@ pub(crate) fn build(
                 branch_provenance,
             )?;
             Ok(match predicate {
+                Comparison::Equal if prefer_branch_on_zero => {
+                    SelectedTerminator::ConditionalBranchZero {
+                        instruction,
+                        when_zero: when_true,
+                        when_nonzero: when_false,
+                    }
+                }
                 Comparison::Equal => SelectedTerminator::ConditionalBranch {
                     instruction,
                     when_nonzero: when_false,
@@ -591,6 +618,16 @@ pub(crate) fn successor(
     selected_positions: &[usize],
     builder: &mut Builder<'_>,
     next: &LegalizedScalarSuccessor,
+) -> Result<SelectedSuccessor, SelectedInstructionError> {
+    successor_with_known_condition(source, selected_positions, builder, next, None)
+}
+
+fn successor_with_known_condition(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    selected_positions: &[usize],
+    builder: &mut Builder<'_>,
+    next: &LegalizedScalarSuccessor,
+    known_condition: Option<(semantic_vocabulary::ValueId, bool)>,
 ) -> Result<SelectedSuccessor, SelectedInstructionError> {
     let preparation_start = builder.instructions.len();
     builder.block_body_end.get_or_insert(preparation_start);
@@ -670,6 +707,57 @@ pub(crate) fn successor(
                             builder,
                         )?;
                         SelectedValueTransport::Unused
+                    } else if let Some((cond_val, bool_val)) = known_condition
+                        && semantic.argument == cond_val
+                        && semantic.scalar_type == semantic_vocabulary::ScalarType::Boolean
+                        && builder.resolve(semantic.argument).is_none()
+                    {
+                        let (_, parameter, _, parameter_type) = builder
+                            .resolve(semantic.parameter)
+                            .ok_or(SelectedInstructionError::custody())?;
+                        if parameter_type != semantic_vocabulary::ClosedScalarType::Boolean {
+                            return Err(SelectedInstructionError::custody());
+                        }
+                        let argument = VirtualRegisterId(
+                            builder
+                                .registers
+                                .len()
+                                .try_into()
+                                .map_err(|_| SelectedInstructionError::custody())?,
+                        );
+                        let instruction = selected_instructions::SelectedInstructionId(
+                            builder
+                                .instructions
+                                .len()
+                                .try_into()
+                                .map_err(|_| SelectedInstructionError::custody())?,
+                        );
+                        builder.registers.push(selected_instructions::VirtualRegister {
+                            id: argument,
+                            scalar_type: semantic_vocabulary::ScalarType::Boolean,
+                            class: builder.class,
+                            origin: selected_instructions::VirtualRegisterOrigin::InstructionScratch {
+                                instruction,
+                                operand: 0,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        });
+                        builder.emit_materialize_i64(
+                            semantic_vocabulary::IntegerValue::Unsigned(u128::from(bool_val)),
+                            argument,
+                            SelectedInstructionProvenance::from_data(
+                                selected_instructions::SelectedInstructionProvenanceData {
+                                    edges: vec![next.edge],
+                                    values: vec![semantic.argument],
+                                    ..Default::default()
+                                },
+                            ),
+                        )?;
+                        SelectedValueTransport::Registers {
+                            argument,
+                            parameter,
+                        }
                     } else {
                         let (_, argument, _, argument_type) = builder
                             .resolve(semantic.argument)
@@ -841,11 +929,22 @@ pub(crate) fn branch_suffix_start(
     else {
         return start;
     };
-    if [when_true, when_false]
-        .into_iter()
-        .flat_map(|edge| &edge.bindings)
-        .any(|binding| is_required(binding.parameter) && binding.argument == *condition)
-    {
+    // Scalar Boolean bindings of `*condition` on `when_true` / `when_false`
+    // (short-circuit `&&` / `||` joins) materialize constant `1` / `0` on the
+    // taken/fallthrough edge bridge without keeping `*condition` in a register.
+    // Non-Boolean bindings or structural index uses still prevent fusion.
+    if [when_true, when_false].into_iter().any(|edge| {
+        edge.bindings.iter().any(|binding| {
+            is_required(binding.parameter)
+                && binding.argument == *condition
+                && binding.scalar_type != semantic_vocabulary::ScalarType::Boolean
+        }) || edge.structural_bindings.iter().any(|binding| {
+            binding
+                .indices
+                .iter()
+                .any(|index| index.operand.value == *condition)
+        })
+    }) {
         return start;
     }
     let mut required = *condition;
@@ -1015,8 +1114,49 @@ mod tests {
         // Positive: `v_param` is unused in the join block, so `Compare(LessOrEqual)` fuses into the branch suffix.
         assert_eq!(branch_suffix_start(&source, &block, |_| false), 0);
 
-        // Negative: when `v_param` is required, `Compare` must materialize the boolean value first.
-        assert_eq!(branch_suffix_start(&source, &block, |v| v == v_param), 1);
+        // Positive (short-circuit): `v_param` is required, and `v_cond` is only forwarded as a
+        // `Boolean` binding on `when_true`, so Stage 05 materializes `1` on that edge and fuses `Compare`.
+        assert_eq!(branch_suffix_start(&source, &block, |v| v == v_param), 0);
+
+        // Negative: when another block reads `v_cond` directly outside the conditional edge bindings,
+        // `Compare` must materialize the boolean value first.
+        let mut with_external_use = function.clone();
+        with_external_use.blocks.push(LegalizedScalarBlock {
+            id: BlockId::new(2).unwrap(),
+            parameters: vec![],
+            structural_parameters: Vec::new().into(),
+            instructions: vec![LegalizedScalarInstruction {
+                operation: OperationId::new(2).unwrap(),
+                result: Some(LegalizedValueDefinition {
+                    value: ValueId::new(5).unwrap(),
+                    scalar_type: bool_ty,
+                    definition_site: operation_evidence::provenance::ValueDefinitionSite::Node {
+                        block: BlockId::new(2).unwrap(),
+                        node: 0,
+                    },
+                }),
+                kind: LegalizedScalarInstructionKind::BooleanNot { operand: v_cond },
+                work: vec![],
+                effect,
+                ownership: vec![],
+            }],
+            terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                edge: EdgeId::new(3).unwrap(),
+                value: LegalizedScalarReturnValue::Value {
+                    value: ValueId::new(5).unwrap(),
+                    scalar_type: bool_ty,
+                },
+                work: vec![],
+                effect,
+                ownership: vec![],
+            }),
+        });
+        let external_source = NativeFunction::new(&with_external_use, &geometry);
+        let v_ext = ValueId::new(5).unwrap();
+        assert_eq!(
+            branch_suffix_start(&external_source, &block, |v| v == v_param || v == v_ext),
+            1
+        );
     }
 
     #[test]

@@ -398,6 +398,7 @@ fn declaration(semantic: MachineSemanticKind) -> MachineEffectDeclaration {
         } else if matches!(
             semantic,
             MachineSemanticKind::ConditionalBranchNonZero
+                | MachineSemanticKind::ConditionalBranchZero
                 | MachineSemanticKind::ConditionalBranchU64LessThan
                 | MachineSemanticKind::ConditionalBranchI64LessThan
                 | MachineSemanticKind::ReturnScalar
@@ -915,7 +916,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 305] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 306] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1204,6 +1205,7 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 305] = [
     (MachineAlternativeFamily::ExactDivideU64, 56),
     (MachineAlternativeFamily::ExactSubtractI64Immediate, 8),
     (MachineAlternativeFamily::ConditionalBranchNonZero, 6),
+    (MachineAlternativeFamily::ConditionalBranchZero, 429),
     (MachineAlternativeFamily::ReturnScalar, 7),
     (MachineAlternativeFamily::ReturnUnit, 9),
     (MachineAlternativeFamily::CompareI64, 10),

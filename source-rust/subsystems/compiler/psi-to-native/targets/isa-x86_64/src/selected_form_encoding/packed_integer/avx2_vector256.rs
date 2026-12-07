@@ -34,10 +34,7 @@ pub(super) fn ymm_high_units(
             .model()
             .view_named(&name)
             .ok_or(Error::NonCanonicalPhysicalModel)?;
-        let &high = view
-            .units
-            .get(1)
-            .ok_or(Error::NonCanonicalPhysicalModel)?;
+        let &high = view.units.get(1).ok_or(Error::NonCanonicalPhysicalModel)?;
         units.push(high);
     }
     Ok(register_model::sorted_units(units))
@@ -294,11 +291,7 @@ fn spec(
             };
             let src = resolve_ymm(physical, src_id)?;
             let dst = resolve_xmm(physical, dst_id)?;
-            let hi = if dst != src {
-                dst
-            } else {
-                u8::from(src == 0)
-            };
+            let hi = if dst != src { dst } else { u8::from(src == 0) };
             let insns = vec![
                 Insn::Vextractf128Hi {
                     destination_xmm: hi,

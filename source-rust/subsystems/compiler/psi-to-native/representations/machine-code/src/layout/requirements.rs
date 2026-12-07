@@ -43,6 +43,7 @@ pub enum EncodedLayoutOperation {
     CompareI64Zero,
     CopyI64,
     ConditionalBranchNonZero,
+    ConditionalBranchZero,
     ConditionalBranchU64LessThan,
     ConditionalBranchI64LessThan,
     Call {
@@ -87,6 +88,11 @@ pub enum EncodedLayoutTerminator {
         when_nonzero: EncodedLayoutSuccessor,
         when_zero: EncodedLayoutSuccessor,
     },
+    ConditionalBranchZero {
+        instruction: EncodedLayoutRow,
+        when_zero: EncodedLayoutSuccessor,
+        when_nonzero: EncodedLayoutSuccessor,
+    },
     ConditionalBranchU64LessThan {
         instruction: EncodedLayoutRow,
         when_less: EncodedLayoutSuccessor,
@@ -105,6 +111,7 @@ impl EncodedLayoutTerminator {
             | Self::Stop { instruction }
             | Self::Jump { instruction, .. }
             | Self::ConditionalBranch { instruction, .. }
+            | Self::ConditionalBranchZero { instruction, .. }
             | Self::ConditionalBranchU64LessThan { instruction, .. }
             | Self::ConditionalBranchI64LessThan { instruction, .. } => instruction,
         }

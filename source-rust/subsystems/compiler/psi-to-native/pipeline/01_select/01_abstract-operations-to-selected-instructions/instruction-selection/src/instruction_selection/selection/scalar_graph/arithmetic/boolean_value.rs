@@ -206,6 +206,7 @@ pub(crate) fn emit_branch_comparison(
                 builder.constraints.keys.compare_i64_immediate,
             )
         };
+        builder.branch_compare_inverted = folded.invert_branch;
         return builder.emit(
             kind,
             key,
@@ -218,6 +219,7 @@ pub(crate) fn emit_branch_comparison(
             ),
         );
     }
+    builder.branch_compare_inverted = false;
     let (_, left_register, _, left_type) = builder.resolve(*left).ok_or_else(invalid)?;
     let (_, right_register, _, right_type) = builder.resolve(*right).ok_or_else(invalid)?;
     if left_type != *operand_type

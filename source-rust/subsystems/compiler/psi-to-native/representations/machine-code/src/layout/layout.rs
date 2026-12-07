@@ -101,6 +101,7 @@ pub struct ResolvedJumpEvidence {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolvedConditionalBranchPredicate {
     NonZeroV1,
+    ZeroV1,
     U64LessThanV1,
     I64LessThanV1,
 }
@@ -111,6 +112,7 @@ impl ResolvedConditionalBranchPredicate {
             Self::NonZeroV1 => 0,
             Self::U64LessThanV1 => 1,
             Self::I64LessThanV1 => 2,
+            Self::ZeroV1 => 3,
         }
     }
 }

@@ -233,6 +233,15 @@ fn control_provenance(
             when_taken: Box::new(successor_provenance(when_nonzero)),
             when_fallthrough: Box::new(successor_provenance(when_zero)),
         },
+        SelectedTerminator::ConditionalBranchZero {
+            instruction: branch,
+            when_zero,
+            when_nonzero,
+        } if branch.id == instruction.id => FunctionFragmentControlProvenance::ConditionalBranch {
+            predicate: FunctionFragmentConditionalBranchPredicate::ZeroV1,
+            when_taken: Box::new(successor_provenance(when_zero)),
+            when_fallthrough: Box::new(successor_provenance(when_nonzero)),
+        },
         SelectedTerminator::ConditionalBranchU64LessThan {
             instruction: branch,
             when_less,
@@ -442,6 +451,11 @@ fn check_control_provenance(
             when_nonzero,
             when_zero,
         } => (instruction, Predicate::NonZeroV1, (when_nonzero, when_zero)),
+        SelectedTerminator::ConditionalBranchZero {
+            instruction,
+            when_zero,
+            when_nonzero,
+        } => (instruction, Predicate::ZeroV1, (when_zero, when_nonzero)),
         SelectedTerminator::ConditionalBranchU64LessThan {
             instruction,
             when_less,

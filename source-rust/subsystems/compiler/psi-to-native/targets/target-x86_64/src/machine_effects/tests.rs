@@ -542,6 +542,7 @@ fn catalog_declares_alias_safe_subtraction_and_control_barriers() {
             | Semantic::ReturnAggregate
             | Semantic::Jump
             | Semantic::ReturnUnit
+            | Semantic::ConditionalBranchZero
             | Semantic::Crash
             | Semantic::PrivilegedCrash => MachineBarrier::ControlFlow,
             Semantic::CallScalar
