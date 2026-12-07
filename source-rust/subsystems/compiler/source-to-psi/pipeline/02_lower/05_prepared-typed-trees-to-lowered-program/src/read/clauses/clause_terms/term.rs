@@ -37,6 +37,36 @@ impl Program<'_> {
         {
             return self.clause_term(id, scope, subject, usage);
         }
+        if let ExpressionNode::Block(block) = table.expression(expression) {
+            return self.read_clause_block(
+                id,
+                scope,
+                block,
+                origin,
+                "a contract block used as a term must end with a value expression",
+                |program, block_scope, tail| program.clause_term(id, block_scope, tail, usage),
+            );
+        }
+        if let ExpressionNode::Match(matched) = table.expression(expression) {
+            let mut slot = Some(usage);
+            if let Some(term) = self.unconditional_contract_match_term(
+                id,
+                scope,
+                expression,
+                matched,
+                |program, arm_value| {
+                    program.clause_term(
+                        id,
+                        scope,
+                        arm_value,
+                        slot.take().expect("unconditional arm runs once"),
+                    )
+                },
+            )? {
+                return Ok(term);
+            }
+            usage = slot.expect("usage preserved when match is conditional");
+        }
 
         let build_zero = |program: &mut Self,
                           root_ty: ValueType,
@@ -1919,8 +1949,12 @@ impl Program<'_> {
                     ExpressionNode::SavedSubject(_) => {
                         return Err(identity("saved match subject outside its match"));
                     }
+                    ExpressionNode::Block(_) => {
+                        return Err(identity(
+                            "block expression was not lowered at clause_term entry",
+                        ));
+                    }
                     ExpressionNode::Match(_)
-                    | ExpressionNode::Block(_)
                     | ExpressionNode::MachineValue(_)
                     | ExpressionNode::UndeterminedNaN(_) => {
                         return Err(unavailable("expression with no carrier value term"));
@@ -3623,7 +3657,6 @@ impl Program<'_> {
                         table.expression(expression),
                         ExpressionNode::StructLiteral(_)
                             | ExpressionNode::Match(_)
-                            | ExpressionNode::Block(_)
                             | ExpressionNode::Name(_)
                     ) =>
                 {

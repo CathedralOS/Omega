@@ -1352,3 +1352,219 @@ machine build_entry() -> u32 {
         "`~x` violations: {violations:?}"
     );
 }
+
+#[test]
+fn contract_block_value_terms_are_judged_and_executed() {
+    const POSITIVE: &str = r#"
+data Pair [copy] {
+    first: u32;
+    second: u32;
+}
+data Maybe [copy] {
+    case Some(value: u32);
+    case None;
+}
+machine make_step_pair(x: u32) -> Pair
+requires x <= 100
+{
+    match x {
+        v -> {
+            let next: u32 = v + 1;
+            Pair { first: v, second: next }
+        }
+    }
+}
+machine step_twice(x: u32) -> u32
+requires x <= 100
+{
+    match x {
+        v -> {
+            let step: u32 = v + 1;
+            let twice: u32 = step + step;
+            twice
+        }
+    }
+}
+machine sum_pair(p: Pair) -> u32
+requires p.first <= 100, p.second <= 101
+{
+    match p {
+        Pair { first, second } -> {
+            let total: u32 = first + second;
+            total
+        }
+    }
+}
+machine nested_scalar_block(x: u32) -> u32
+requires x <= 100
+ensures result == step_twice(x) + 1
+ensures embed(result) == embed(step_twice(x)) + 1
+{
+    let step: u32 = x + 1;
+    step + step + 1
+}
+machine guarded_check(m: Maybe, r: u32) -> bool
+requires match m {
+    Maybe::Some { value } -> value > 0,
+    Maybe::None -> true
+}
+{
+    match m {
+        Maybe::Some { value } -> {
+            let q: u32 = 100 / value;
+            r == q +% 1
+        },
+        Maybe::None -> { r == 0 }
+    }
+}
+machine guarded_arm_block(m: Maybe) -> u32
+requires match m {
+    Maybe::Some { value } -> value > 0,
+    Maybe::None -> true
+}
+ensures guarded_check(m, result)
+{
+    transition m {
+        Maybe::Some { value } -> {
+            let q: u32 = 100 / value;
+            q +% 1
+        },
+        Maybe::None -> 0
+    }
+}
+machine pair_second(x: u32) -> u32
+requires x <= 100
+ensures result == make_step_pair(x).second
+{ x + 1 }
+machine pair_sum(p: Pair) -> u32
+requires p.first <= 100, p.second <= 101
+ensures result == sum_pair(p) + 1
+{ p.first + p.second + 1 }
+machine build_entry() -> u32
+ensures result == 53
+{
+    let a: u32 = nested_scalar_block(5);
+    let b: u32 = guarded_arm_block(Maybe::Some { value: 5 });
+    let c: u32 = guarded_arm_block(Maybe::None);
+    let d: u32 = pair_second(8);
+    let e: u32 = pair_sum(Pair { first: 4, second: 5 });
+    a + b + c + d + e
+}
+"#;
+    let publication = accepted_source(POSITIVE).publish_invocation().unwrap();
+    let program =
+        terminal_interpreter::TerminalProgram::borrow(publication.artifact.view()).unwrap();
+    let mut instance = program.instantiate(Default::default()).unwrap();
+    let status = instance
+        .invoke(&mut terminal_work::WorkMeter::with_budget(10_000))
+        .unwrap();
+    assert!(matches!(
+        status,
+        terminal_interpreter::TerminalExecutionStatus::Complete(
+            terminal_interpreter::TerminalExecutionResult::Scalar(
+                terminal_interpreter::TerminalScalarValue::Integer {
+                    value: IntegerValue::Unsigned(53),
+                    ..
+                }
+            )
+        )
+    ));
+
+    // Negative twin 1: wrong arithmetic result against nested scalar block helper postcondition.
+    let wrong_scalar = POSITIVE.replace("step + step + 1", "step + step + 2");
+    let verdict = source_result(&wrong_scalar);
+    assert!(
+        matches!(verdict, RouteVerdict::Rejected { .. }),
+        "violated nested scalar block postcondition must reject: {verdict:?}"
+    );
+
+    // Negative twin 2: wrong record field result against constructed-record block helper.
+    let wrong_pair = POSITIVE.replace(
+        "ensures result == make_step_pair(x).second\n{ x + 1 }",
+        "ensures result == make_step_pair(x).second\n{ x + 2 }",
+    );
+    let pair_verdict = source_result(&wrong_pair);
+    assert!(
+        matches!(pair_verdict, RouteVerdict::Rejected { .. }),
+        "violated constructed-record block postcondition must reject: {pair_verdict:?}"
+    );
+
+    // Negative twin 3: wrong result against record-destructuring block helper.
+    let wrong_sum = POSITIVE.replace(
+        "ensures result == sum_pair(p) + 1\n{ p.first + p.second + 1 }",
+        "ensures result == sum_pair(p) + 1\n{ p.first + p.second + 2 }",
+    );
+    let sum_verdict = source_result(&wrong_sum);
+    assert!(
+        matches!(sum_verdict, RouteVerdict::Rejected { .. }),
+        "violated record-destructuring block postcondition must reject: {sum_verdict:?}"
+    );
+
+    // Negative twin 4: dropping the positive divisor guard in `guarded_check` must reject.
+    let unguarded_arm = POSITIVE.replace(
+        "Maybe::Some { value } -> value > 0,",
+        "Maybe::Some { value } -> true,",
+    );
+    let unguarded_verdict = source_result(&unguarded_arm);
+    assert!(
+        matches!(unguarded_verdict, RouteVerdict::Rejected { .. }),
+        "unguarded division in match-arm block must reject: {unguarded_verdict:?}"
+    );
+
+    // Negative twin 5: unproved division in an unused local inside a value-returning
+    // block arm must still fail well-formedness.
+    const UNSAFE_NESTED_BLOCK: &str = r#"
+machine bad_div_helper(x: u32, d: u32) -> u32
+requires x <= 100
+{
+    match x {
+        v -> {
+            let unused: u32 = 100 / d;
+            v + 1
+        }
+    }
+}
+machine bad_div(x: u32, d: u32) -> u32
+requires x <= 100
+ensures result == bad_div_helper(x, d) + 1
+{ x + 2 }
+machine build_entry() -> u32 {
+    bad_div(5, 2)
+}
+"#;
+    let div_verdict = source_result(UNSAFE_NESTED_BLOCK);
+    assert!(
+        matches!(div_verdict, RouteVerdict::Rejected { .. }),
+        "unproved division in unused local of a value block must reject: {div_verdict:?}"
+    );
+
+    // Negative twin 6: mutable local inside a value-returning contract block rejects as Violation.
+    const MUTABLE_VALUE_BLOCK: &str = r#"
+machine bad_mut_helper(x: u32) -> u32
+requires x <= 100
+{
+    match x {
+        v -> {
+            mutable y: u32 = v;
+            y
+        }
+    }
+}
+machine bad_mut_value(x: u32) -> u32
+requires x <= 100
+ensures result == bad_mut_helper(x) + 1
+{ x + 1 }
+machine build_entry() -> u32 {
+    bad_mut_value(5)
+}
+"#;
+    let RouteVerdict::Rejected { violations, .. } = source_result(MUTABLE_VALUE_BLOCK) else {
+        panic!("mutable local in a value contract block must reject as Violation");
+    };
+    assert!(
+        violations
+            .iter()
+            .any(|row| row.statement.contains("mutable local in a contract block")),
+        "{violations:?}"
+    );
+}
