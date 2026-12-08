@@ -119,7 +119,17 @@ impl ProductDeclarationSource {
         host: &'static str,
         authority: Option<Arc<PackageDeclarationScope>>,
     ) -> Result<crate::compile_product::ProductDeclarations, Vec<Diagnostic>> {
-        self.prepare_for_entry_files(preparation, host, authority, Vec::new())
+        self.prepare_with_timings(preparation, host, authority, &mut CompileTimings::default())
+    }
+
+    pub fn prepare_with_timings(
+        self,
+        preparation: &SourcePreparation,
+        host: &'static str,
+        authority: Option<Arc<PackageDeclarationScope>>,
+        timings: &mut CompileTimings,
+    ) -> Result<crate::compile_product::ProductDeclarations, Vec<Diagnostic>> {
+        self.prepare_for_entry_files_with_timings(preparation, host, authority, Vec::new(), timings)
     }
 
     /// Resolve and type declarations for Product queries, completing machine
@@ -127,10 +137,27 @@ impl ProductDeclarationSource {
     /// provider selection occurrences for successor admission).
     pub fn prepare_for_entry_files(
         self,
+        preparation: &SourcePreparation,
+        host: &'static str,
+        authority: Option<Arc<PackageDeclarationScope>>,
+        entry_files: Vec<SourceId>,
+    ) -> Result<crate::compile_product::ProductDeclarations, Vec<Diagnostic>> {
+        self.prepare_for_entry_files_with_timings(
+            preparation,
+            host,
+            authority,
+            entry_files,
+            &mut CompileTimings::default(),
+        )
+    }
+
+    pub fn prepare_for_entry_files_with_timings(
+        self,
         _preparation: &SourcePreparation,
         host: &'static str,
         authority: Option<Arc<PackageDeclarationScope>>,
         entry_files: Vec<SourceId>,
+        timings: &mut CompileTimings,
     ) -> Result<crate::compile_product::ProductDeclarations, Vec<Diagnostic>> {
         let entry = self.0.entry_declaration();
         let _ = imports::DeferredBuildImports::new(self.0.pending_imports)?;
@@ -144,7 +171,7 @@ impl ProductDeclarationSource {
             crate::driver::resolve_and_type::BodyDemandRequest::DeclarationEntryFiles(entry_files);
         let checkpoint = request
             .with_build_entry(entry.as_ref())
-            .prepare_declarations(&mut CompileTimings::default())?;
+            .prepare_declarations(timings)?;
         Ok(crate::compile_product::ProductDeclarations::new(
             checkpoint.shared_typed(),
         ))
@@ -159,13 +186,24 @@ impl BuildStageSource {
         authority: Option<Arc<PackageDeclarationScope>>,
         check: BuildSourceCheck<'_>,
     ) -> Result<TypedBuildInterval, Vec<Diagnostic>> {
-        let program = self.typed_source_scoped(
+        self.prepare_with_timings(
             preparation,
             host,
             authority,
             check,
             &mut CompileTimings::default(),
-        )?;
+        )
+    }
+
+    pub fn prepare_with_timings(
+        self,
+        preparation: &SourcePreparation,
+        host: &'static str,
+        authority: Option<Arc<PackageDeclarationScope>>,
+        check: BuildSourceCheck<'_>,
+        timings: &mut CompileTimings,
+    ) -> Result<TypedBuildInterval, Vec<Diagnostic>> {
+        let program = self.typed_source_scoped(preparation, host, authority, check, timings)?;
         program
             .check_build_provider_declarations()
             .map_err(|error| vec![error])?;
@@ -305,6 +343,26 @@ impl CheckedBuildInvocation {
         invocation_sources: Option<Arc<dyn InvocationSourceConsent>>,
         providers: &crate::InterpretedProviderSelections,
     ) -> Result<BuildInvocationJudgment, SourcePreparationFailure> {
+        Self::judge_with_timings(
+            typed,
+            entry,
+            subjects,
+            declaration_scope,
+            invocation_sources,
+            providers,
+            &mut CompileTimings::default(),
+        )
+    }
+
+    pub fn judge_with_timings(
+        typed: &TypedTrees,
+        entry: SymbolHandle,
+        subjects: &[Option<PackageKeyIdentity>],
+        declaration_scope: Option<Arc<PackageDeclarationScope>>,
+        invocation_sources: Option<Arc<dyn InvocationSourceConsent>>,
+        providers: &crate::InterpretedProviderSelections,
+        timings: &mut CompileTimings,
+    ) -> Result<BuildInvocationJudgment, SourcePreparationFailure> {
         use crate::compile_product::provider_declarations;
         use source_provenance::DependencyScope;
 
@@ -367,7 +425,7 @@ impl CheckedBuildInvocation {
             },
             compilation,
         };
-        let judged = request.judge(
+        let judged = request.judge_with_timings(
             terminal_codec::TerminalPublication::Invocation,
             InvocationProviders {
                 targets: &[
@@ -377,25 +435,35 @@ impl CheckedBuildInvocation {
                 overrides: &overrides,
                 defaults: &defaults,
             },
+            timings,
         )?;
         let constants = judged.accepted.constants_read();
         let mut build_roots = Vec::with_capacity(1 + roots.len());
         build_roots.push(entry);
         build_roots.extend(roots.iter().copied());
         let mut declaration_usage = crate::DeclarationUsageAdvisories::default();
-        declaration_usage
-            .observe(
-                judged.accepted.source(),
-                subjects,
-                DependencyScope::Build,
-                &build_roots,
-                &[],
-            )
-            .map_err(|reason| {
-                uncharged(vec![Diagnostic::error(reason).with_refusal_kind(
-                    DriverRefusalKind::DeclarationUsageObservationFailed,
-                )])
-            })?;
+        timings.record_result(
+            artifacts::compile_timings::StageMeta::new(
+                "Build/declaration usage",
+                "AcceptedTerminalSource",
+                "DeclarationUsageAdvisories",
+            ),
+            || {
+                declaration_usage
+                    .observe(
+                        judged.accepted.source(),
+                        subjects,
+                        DependencyScope::Build,
+                        &build_roots,
+                        &[],
+                    )
+                    .map_err(|reason| {
+                        uncharged(vec![Diagnostic::error(reason).with_refusal_kind(
+                            DriverRefusalKind::DeclarationUsageObservationFailed,
+                        )])
+                    })
+            },
+        )?;
         Ok(BuildInvocationJudgment {
             invocation: Self {
                 accepted: judged.accepted,
@@ -412,9 +480,16 @@ impl CheckedBuildInvocation {
     }
 
     pub fn prepare_publication(self) -> Result<PreparedBuildInvocation, Vec<Diagnostic>> {
+        self.prepare_publication_with_timings(&mut CompileTimings::default())
+    }
+
+    pub fn prepare_publication_with_timings(
+        self,
+        timings: &mut CompileTimings,
+    ) -> Result<PreparedBuildInvocation, Vec<Diagnostic>> {
         let publication = self
             .accepted
-            .prepare_publication(self.invocation_sources.as_deref())?;
+            .prepare_publication_timed(self.invocation_sources.as_deref(), timings)?;
         Ok(PreparedBuildInvocation {
             accepted: self.accepted,
             publication,
@@ -436,7 +511,14 @@ impl PreparedBuildInvocation {
     pub fn publish(
         self,
     ) -> Result<(AcceptedTerminalSource, ProducedTerminalProgram), Vec<Diagnostic>> {
-        let produced = self.publication.publish(&mut CompileTimings::default())?;
+        self.publish_with_timings(&mut CompileTimings::default())
+    }
+
+    pub fn publish_with_timings(
+        self,
+        timings: &mut CompileTimings,
+    ) -> Result<(AcceptedTerminalSource, ProducedTerminalProgram), Vec<Diagnostic>> {
+        let produced = self.publication.publish(timings)?;
         Ok((self.accepted, produced))
     }
 }

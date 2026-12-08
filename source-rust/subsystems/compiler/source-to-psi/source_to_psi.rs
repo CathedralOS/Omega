@@ -15,6 +15,7 @@ pub use driver::compile_build::{
 pub use driver::declaration_usage::DeclarationUsageAdvisories;
 pub use driver::package_handoff::{
     InterpretedProviderSelections, PackageHandoffDeclarations, package_handoff_declarations,
+    package_handoff_declarations_with_timings,
 };
 pub use driver::parse_source_batch::{
     CompilationSources, FileImportAdvisories, ParsedSourceBatch, ParsedSourceSummary,

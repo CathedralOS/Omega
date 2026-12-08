@@ -16,9 +16,9 @@ use crate::resolution::source::{
 };
 use crate::{PackageBuildSession, PackageCommandError};
 use artifacts::compile_timings::{CompileTimings, StageMeta};
-use package_compilation::build_declarations::DependencyPurpose;
 use dependency_executions::{SettledRegistration, SettledSource, require_programs};
 use diagnostics::Diagnostic;
+use package_compilation::build_declarations::DependencyPurpose;
 use package_compilation::{BuildSnapshotRequest, PackageCompilationInputs};
 use project_build::ReturnedPlanningStage;
 use std::cell::RefCell;
@@ -50,7 +50,8 @@ impl PackageReviewBuilds {
     pub(crate) fn product(
         &self,
         inputs: &PackageCompilationInputs,
-    ) -> Result<project_build::PlannedProduct, project_build::build_evaluation_result::CompileFailure> {
+    ) -> Result<project_build::PlannedProduct, project_build::build_evaluation_result::CompileFailure>
+    {
         let source = inputs.source_inputs();
         let mut matching = self.0.iter().filter(|settled| {
             settled.inputs().root() == inputs.root() && settled.inputs().source_inputs() == source
@@ -255,7 +256,10 @@ impl SourceHost<'_, '_> {
         entry: &Path,
         acquired: &AcquiredBuildSource,
         snapshot: Option<BuildSnapshotRequest>,
-        dependency: Option<(DependencyPurpose, &project_build::build_execution::DependencyBacking)>,
+        dependency: Option<(
+            DependencyPurpose,
+            &project_build::build_execution::DependencyBacking,
+        )>,
         libraries: &[BuildLibraryRequest],
     ) -> Result<ExecutedBuild, PackageCommandError> {
         self.acquisitions
@@ -671,7 +675,10 @@ enum OpenPurpose<'a> {
 }
 
 enum OpenedRoot {
-    Product(ProjectProducts, Option<package_compilation::build_declarations::ProjectName>),
+    Product(
+        ProjectProducts,
+        Option<package_compilation::build_declarations::ProjectName>,
+    ),
     Catalog(project_build::build_execution::SourceBuildDeclaration),
 }
 
@@ -694,6 +701,21 @@ const OPEN_ACQUIRE_ROOT: StageMeta =
 const OPEN_EXECUTE_BUILD: StageMeta = StageMeta::new("execute Build", "CapturedRoot", "BuildStage");
 const OPEN_RESOLVE_SOURCES: StageMeta =
     StageMeta::new("resolve sources", "BuildStage", "ProjectSources");
+const OPEN_RESOLVE_JOIN: StageMeta = StageMeta::new(
+    "resolve sources / join dependency Builds",
+    "BuildStage",
+    "ResolvedProject",
+);
+const OPEN_RESOLVE_LOCKFILE: StageMeta = StageMeta::new(
+    "resolve sources / lockfile resolution",
+    "ResolvedProject",
+    "ResolvedProject",
+);
+const OPEN_RESOLVE_POLICY: StageMeta = StageMeta::new(
+    "resolve sources / deployment policy",
+    "ResolvedProject",
+    "ProjectSources",
+);
 const OPEN_DEPENDENCY_HANDOFF: StageMeta =
     StageMeta::new("dependency handoff", "ProjectSources", "PlannedProducts");
 const OPEN_DISPOSE_SESSION: StageMeta =
@@ -822,35 +844,37 @@ fn open_products_with(
         let acquired = executed.receiving;
         let returned = executed.stage;
         let name = match returned.returned().declaration() {
-            Some(package_compilation::build_declarations::BuildDeclaration::Workspace(_)) => match purpose {
-                OpenPurpose::Check(_) => {
-                    preparation.require_unlocked_anonymous()?;
-                    return Ok(OpenedRoot::Catalog(
-                        returned.settle_workspace_declaration()?,
-                    ));
-                }
-                OpenPurpose::Member(..) => {
-                    return Err("a workspace member cannot itself be a catalog"
-                        .to_owned()
-                        .into());
-                }
-                OpenPurpose::Product => {
-                    return Err(
-                        "a workspace declaration does not name a Product source owner"
+            Some(package_compilation::build_declarations::BuildDeclaration::Workspace(_)) => {
+                match purpose {
+                    OpenPurpose::Check(_) => {
+                        preparation.require_unlocked_anonymous()?;
+                        return Ok(OpenedRoot::Catalog(
+                            returned.settle_workspace_declaration()?,
+                        ));
+                    }
+                    OpenPurpose::Member(..) => {
+                        return Err("a workspace member cannot itself be a catalog"
                             .to_owned()
-                            .into(),
-                    );
+                            .into());
+                    }
+                    OpenPurpose::Product => {
+                        return Err(
+                            "a workspace declaration does not name a Product source owner"
+                                .to_owned()
+                                .into(),
+                        );
+                    }
                 }
-            },
+            }
             Some(package_compilation::build_declarations::BuildDeclaration::Package(package)) => {
                 Some(package.name.clone())
             }
-            Some(package_compilation::build_declarations::BuildDeclaration::Application(application)) => {
-                Some(application.name.clone())
-            }
-            Some(package_compilation::build_declarations::BuildDeclaration::SharedLibrary(library)) => {
-                Some(library.name.clone())
-            }
+            Some(package_compilation::build_declarations::BuildDeclaration::Application(
+                application,
+            )) => Some(application.name.clone()),
+            Some(package_compilation::build_declarations::BuildDeclaration::SharedLibrary(
+                library,
+            )) => Some(library.name.clone()),
             None if matches!(purpose, OpenPurpose::Member(..)) => {
                 return Err(
                     "a workspace member must declare a package or application name"
@@ -874,12 +898,16 @@ fn open_products_with(
             ));
         }
         let step = timings.then(std::time::Instant::now);
-        let resolved = host.join(acquired, returned)?;
+        let resolved =
+            open_timings.record_result(OPEN_RESOLVE_JOIN, || host.join(acquired, returned))?;
         let settled = host.settled;
-        let project = preparation.complete_source_resolution(resolved.sources)?;
+        let project = open_timings.record_result(OPEN_RESOLVE_LOCKFILE, || {
+            preparation.complete_source_resolution(resolved.sources)
+        })?;
         // Source acquisition follows the lockfile pins. Checking starts from
         // captured source without installing recorded trust approvals; runtime
         // consent is separate.
+        let policy_step = timings.then(std::time::Instant::now);
         let mut accepted_deployment = project.deployment_validator();
         let mut decisions = Vec::with_capacity(profiles.len());
         let mut policies = Vec::new();
@@ -904,6 +932,9 @@ fn open_products_with(
             }
         }
         let policies = Arc::from(policies);
+        if let Some(started) = policy_step {
+            open_timings.add_completed(OPEN_RESOLVE_POLICY, started.elapsed().as_micros());
+        }
         if let Some(started) = step {
             open_timings.add_completed(OPEN_RESOLVE_SOURCES, started.elapsed().as_micros());
         }
@@ -938,11 +969,12 @@ fn open_products_with(
                         profile,
                         settled: &settled,
                         accepted,
+                        timings,
                     };
                     // The same Build host can have different accepted bindings per section.
                     let mut dependencies = sources.deployment_products(&root, target);
                     sources
-                        .validate_dependencies(&root, target)
+                        .validate_dependencies(&root, target, &mut dependencies)
                         .map_err(|failure| error(failure.into()))?;
                     let (planned, rechecks) = sources
                         .dependency_product(
@@ -960,6 +992,7 @@ fn open_products_with(
                     ));
                     let planned = planned
                         .with_dependency_timings(dependencies.take_timings())
+                        .with_handoff_timings(dependencies.take_handoff_timings())
                         .with_component_suppliers(dependencies.into_suppliers());
                     Ok(Rc::new(if accepted.is_some() {
                         planned.with_runtime_consents(Arc::clone(&policies))

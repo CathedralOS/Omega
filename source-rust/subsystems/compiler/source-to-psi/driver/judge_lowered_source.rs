@@ -168,6 +168,21 @@ impl FrozenSource {
         publication: terminal_codec::TerminalPublication,
         providers: prepare_typed_source::InvocationProviders<'_>,
     ) -> Result<JudgedSource, prepare_typed_source::SourcePreparationFailure> {
+        self.judge_with_timings(
+            compilation,
+            publication,
+            providers,
+            &mut CompileTimings::default(),
+        )
+    }
+
+    pub(super) fn judge_with_timings(
+        self,
+        compilation: TerminalSourceCompilation<'_>,
+        publication: terminal_codec::TerminalPublication,
+        providers: prepare_typed_source::InvocationProviders<'_>,
+        timings: &mut CompileTimings,
+    ) -> Result<JudgedSource, prepare_typed_source::SourcePreparationFailure> {
         let FrozenSource {
             program,
             accounting,
@@ -204,7 +219,7 @@ impl FrozenSource {
                         ),
                         ..compilation
                     });
-            judge_terminal_source(program, compilation, publication)
+            judge_terminal_source_with_timings(program, compilation, publication, timings)
         })();
         match judgment {
             Ok(accepted) => Ok(JudgedSource {
@@ -287,10 +302,25 @@ fn judge_selected_source(
         .map_err(|rows| DiagnosticStage::Checking.attribute(rows))
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn judge_terminal_source(
     source: PreparedTypedTrees,
     compilation: TerminalSourceCompilation<'_>,
     publication: terminal_codec::TerminalPublication,
+) -> Result<AcceptedTerminalSource, Vec<Diagnostic>> {
+    judge_terminal_source_with_timings(
+        source,
+        compilation,
+        publication,
+        &mut CompileTimings::default(),
+    )
+}
+
+pub(super) fn judge_terminal_source_with_timings(
+    source: PreparedTypedTrees,
+    compilation: TerminalSourceCompilation<'_>,
+    publication: terminal_codec::TerminalPublication,
+    timings: &mut CompileTimings,
 ) -> Result<AcceptedTerminalSource, Vec<Diagnostic>> {
     // A selected invocation is used and never reported, so its advisories are not read.
     let (judgment, _) = judge_selected_source(
@@ -298,9 +328,27 @@ pub fn judge_terminal_source(
         compilation,
         publication,
         Default::default(),
-        &mut CompileTimings::default(),
+        timings,
     )?;
-    AcceptedTerminalSource::from_judgment(judgment)
+    let checked_instructions = timings
+        .is_enabled()
+        .then(|| judgment.checked_instruction_count());
+    timings.record_result_counted(
+        stages::ACCEPT,
+        || AcceptedTerminalSource::from_judgment(judgment),
+        |result| {
+            let input = checked_instructions.unwrap_or(0);
+            match result {
+                Ok(accepted) => BoundaryCounts::new(
+                    input,
+                    "checked_instructions",
+                    accepted.closure().elaboration().lowered_instruction_count(),
+                    "lowered_instructions",
+                ),
+                Err(_) => BoundaryCounts::input(input, "checked_instructions"),
+            }
+        },
+    )
 }
 
 /// Source preparation may judge a new roster before the fixed product is published.

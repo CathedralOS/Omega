@@ -167,6 +167,34 @@ fn check_timings_tsv_emits_split_lex_parse_and_matching_stage_counts() {
         "Psi 00 output tokens must equal Psi 01 input tokens"
     );
 
+    let build_resolve = find_row(&rows, "Build", "Psi 02: SyntaxTrees -> SymbolResolvedTrees");
+    let build_type = find_row(&rows, "Build", "Psi 03: SymbolResolvedTrees -> TypedTrees");
+    let build_prepare = find_row(
+        &rows,
+        "Build",
+        "typed-source-preparation: TypedTrees -> PreparedTypedTrees",
+    );
+    let build_lower = find_row(
+        &rows,
+        "Build",
+        "Psi 05: PreparedTypedTrees -> LoweredProgram",
+    );
+    let build_check = find_row(&rows, "Build", "Psi 06: LoweredProgram -> CheckedProgram");
+    let _build_interpret = find_row(
+        &rows,
+        "Build",
+        "Build/interpret: ProducedTerminalProgram -> ReturnedBuild",
+    );
+    assert_nonzero_counts(build_resolve, "syntax_nodes", "symbols");
+    assert_nonzero_counts(build_type, "symbols", "typed_nodes");
+    assert_nonzero_counts(build_prepare, "typed_nodes", "prepared_bodies");
+    assert_nonzero_counts(build_lower, "prepared_bodies", "lowered_instructions");
+    assert_nonzero_counts(build_check, "lowered_instructions", "checked_instructions");
+    assert_eq!(
+        build_lower.output_units, build_check.input_units,
+        "Build Stage 05 output lowered_instructions must equal Build Stage 06 input lowered_instructions"
+    );
+
     let resolve = find_row(
         &rows,
         "Product (source)",

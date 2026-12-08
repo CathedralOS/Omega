@@ -1,8 +1,8 @@
 //! Check the complete inventory of each dependency the Build explicitly selected.
 use super::services::HandoffSources;
-use project_build::build_execution::CompileFailure;
 use diagnostics::Diagnostic;
 use project_build::SettledDependency;
+use project_build::build_execution::CompileFailure;
 use target::TargetProfile;
 
 impl HandoffSources<'_> {
@@ -10,6 +10,7 @@ impl HandoffSources<'_> {
         &self,
         settled: &SettledDependency,
         target: TargetProfile,
+        parent_products: &mut super::services::DependencyProducts,
     ) -> Result<(), CompileFailure> {
         for subject in &settled.evaluated().dependency_validation {
             let supplier = self
@@ -45,12 +46,15 @@ impl HandoffSources<'_> {
                 project_build::DependencyCheck::FullPackage,
                 false,
             )?;
-            rechecks.settle()?;
+            let recheck_timings = rechecks.settle()?;
+            parent_products.extend_timings(&recheck_timings);
+            parent_products.extend_timings(&dependencies.take_timings());
             let validated = validated.with_component_suppliers(dependencies.into_suppliers());
-            let mut timings = artifacts::compile_timings::CompileTimings::default();
+            let mut timings = super::planning_timings(self.timings);
             let result = validated
                 .product_stage(&[deployment])?
                 .check(deployment, &mut timings);
+            parent_products.extend_timings(&timings);
             if let Err(mut diagnostics) = result {
                 validated.attribute_diagnostics(&mut diagnostics);
                 return Err(diagnostics.into());

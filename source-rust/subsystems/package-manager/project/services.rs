@@ -2,16 +2,16 @@
 use super::{PreparedRequest, SettledRegistration, SettledSource, SourceHost};
 use crate::PackageCommandError;
 use crate::resolution::source::{AcquiredBuildSource, AcquiredSourceSelection};
+use diagnostics::Diagnostic;
 use package_compilation::build_declarations::{BuildRequest, DependencyPurpose};
+use package_compilation::source_imports::ProductQueryDependency;
+use package_compilation::{PackageBuildHandoff, PackageCompilationInputs};
+use project_build::PlanningServices;
 use project_build::build_execution::host::bindings::BuildProductQuery;
 use project_build::build_execution::host::requests::{
     BuildDependencyPreparation, BuildValidationRequest, IssuedBuildRequest,
 };
 use project_build::build_execution::{CompileFailure, TerminalBuildActivation};
-use diagnostics::Diagnostic;
-use package_compilation::source_imports::ProductQueryDependency;
-use package_compilation::{PackageBuildHandoff, PackageCompilationInputs};
-use project_build::PlanningServices;
 use std::collections::BTreeMap;
 
 pub(super) struct SourceServices<'a, 's, 'p> {
@@ -325,11 +325,13 @@ impl PlanningServices for SourceServices<'_, '_, '_> {
             }
         };
         let build = &self.host.settled[index].build;
-        Ok(project_build::build_execution::DependencyValidationSubject {
-            purpose: request.purpose(),
-            inputs: build.inputs().clone(),
-            configuration: std::sync::Arc::clone(&build.evaluated().configuration),
-        })
+        Ok(
+            project_build::build_execution::DependencyValidationSubject {
+                purpose: request.purpose(),
+                inputs: build.inputs().clone(),
+                configuration: std::sync::Arc::clone(&build.evaluated().configuration),
+            },
+        )
     }
 
     fn prepare_dependency(
@@ -424,6 +426,7 @@ pub(super) struct HandoffSources<'a> {
     pub accepted: Option<crate::operations::AcceptedDeployment<'a>>,
     pub profile: target::TargetProfile,
     pub settled: &'a [super::SettledSource],
+    pub timings: bool,
 }
 
 impl SourceHost<'_, '_> {
@@ -432,6 +435,7 @@ impl SourceHost<'_, '_> {
             accepted: None,
             profile: self.profile,
             settled: &self.settled,
+            timings: self.timings,
         }
     }
 }
@@ -444,6 +448,8 @@ pub(super) struct DependencyProducts {
     independent_target: Option<target::TargetProfile>,
     /// Measured Build timings for every dependency Product opened in this walk.
     timings: Option<artifacts::compile_timings::CompileTimings>,
+    /// Measured timings for dependency Build handoff declaration resolution/capture.
+    handoff_timings: Option<artifacts::compile_timings::CompileTimings>,
     /// Products opened in this walk, in opening order, with in-flight Build rechecks.
     pending: Vec<PendingDependency>,
 }
@@ -523,8 +529,31 @@ impl DependencyProducts {
         }
     }
 
+    pub(super) fn extend_timings(&mut self, measured: &artifacts::compile_timings::CompileTimings) {
+        if measured.is_enabled() {
+            self.timings
+                .get_or_insert_with(artifacts::compile_timings::CompileTimings::enabled)
+                .extend(measured);
+        }
+    }
+
+    pub(super) fn extend_handoff_timings(
+        &mut self,
+        measured: &artifacts::compile_timings::CompileTimings,
+    ) {
+        if measured.is_enabled() {
+            self.handoff_timings
+                .get_or_insert_with(artifacts::compile_timings::CompileTimings::enabled)
+                .extend(measured);
+        }
+    }
+
     pub(super) fn take_timings(&mut self) -> artifacts::compile_timings::CompileTimings {
         self.timings.take().unwrap_or_default()
+    }
+
+    pub(super) fn take_handoff_timings(&mut self) -> artifacts::compile_timings::CompileTimings {
+        self.handoff_timings.take().unwrap_or_default()
     }
 
     pub(super) fn into_suppliers(
@@ -655,7 +684,9 @@ impl HandoffSources<'_> {
                             project_build::DependencyCheck::DemandedClosure,
                         )?,
                     };
-                    let handoff = pending.build_handoff(target);
+                    let mut handoff_timings = super::planning_timings(self.timings);
+                    let handoff = pending.build_handoff_with_timings(target, &mut handoff_timings);
+                    products.extend_handoff_timings(&handoff_timings);
                     Ok((pending, handoff))
                 });
             products.settle()?;
@@ -721,7 +752,9 @@ impl HandoffSources<'_> {
             } else {
                 child.build.open_pending_for_handoff(child_inputs)?
             };
-            let bundle = product.build_handoff(deployment);
+            let mut handoff_timings = super::planning_timings(self.timings);
+            let bundle = product.build_handoff_with_timings(deployment, &mut handoff_timings);
+            products.extend_handoff_timings(&handoff_timings);
             // Track the Product before checking `bundle` so its recheck still
             // completes and reports first on failure.
             let index = products.pending.len();

@@ -16,10 +16,12 @@ use compiler::stage_validators::{
 use compiler::{Artifact, CompileRequest, CompilerRequestOutcome};
 use diagnostics::Diagnostic;
 use installation_conditions::InstallationEnvironmentAssumption;
-use package_compilation::optimization_requests::{OptimizationRollback, OptimizationRollbackReceipt};
 use package_compilation::BuildSourceCaptureRequest;
 use package_compilation::build_execution::{
     BuildNetworkInvocation, BuildProgramInvocation, BuildSnapshotRequest, RetainedBuildOutputs,
+};
+use package_compilation::optimization_requests::{
+    OptimizationRollback, OptimizationRollbackReceipt,
 };
 use platform_custody::directory_mappings::DirectoryMappings;
 use preparation::{PreparedProduct, PreparedTarget};
@@ -689,6 +691,7 @@ fn compile_subject(
         if let Some(target) = prepared.iter().find_map(|(_, result)| result.as_ref().ok()) {
             observer.on_phase_timings("Build", target.planned.timings());
             observer.on_phase_timings("Dependency Builds", target.planned.dependency_timings());
+            observer.on_phase_timings("Dependency Handoff", target.planned.handoff_timings());
         }
     }
 

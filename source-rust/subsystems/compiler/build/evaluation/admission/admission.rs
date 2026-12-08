@@ -11,20 +11,23 @@ structural protocol rows and independently admitted host grants each retain
 separate authority; an old checked result cannot replace any of them.
 */
 
-use package_compilation::build_declarations::DependencyPurpose;
 use build_model::accounting::BuildEvaluationSponsor;
 use declaration_scope::DeclarationSelectionAuthority;
 use diagnostics::Diagnostic;
 use package_compilation::BuildMachineFilesystemScope;
+use package_compilation::build_declarations::DependencyPurpose;
 use package_compilation::build_execution::RestrictedBuildRequest;
-use package_compilation::build_execution::{SelectedBuildMachine, admit_build_machine};
+use package_compilation::build_execution::{
+    SelectedBuildMachine, admit_build_machine_with_timings,
+};
 use psi_authorization::selection_questions::SelectionAuthorities;
 use symbols::SymbolHandle;
 
 #[must_use = "an admitted build program must prepare its execution"]
 pub(crate) struct AdmittedBuildProgram {
     pub(crate) network: package_compilation::build_execution::BuildNetworkInvocation,
-    pub(crate) programs: std::sync::Arc<crate::build_execution::host::programs::ProgramInstallation>,
+    pub(crate) programs:
+        std::sync::Arc<crate::build_execution::host::programs::ProgramInstallation>,
     pub(crate) prepared: std::sync::Arc<source_compiler::publication::AcceptedTerminalSource>,
     pub(crate) produced: std::sync::Arc<source_compiler::publication::ProducedTerminalProgram>,
     pub(crate) providers: provider_execution::BuildProviderInstallation,
@@ -85,6 +88,7 @@ pub(crate) fn admit_build_program(
     programs: &package_compilation::build_execution::BuildProgramInvocation,
     network: package_compilation::build_execution::BuildNetworkInvocation,
     root_path: &std::path::Path,
+    timings: &mut artifacts::compile_timings::CompileTimings,
 ) -> Result<AdmittedBuildProgram, Vec<Diagnostic>> {
     let prepared = invocation.accepted();
     let typed = prepared.source();
@@ -100,61 +104,78 @@ pub(crate) fn admit_build_program(
         })?;
     let _ = entry_span;
     let mut filesystem_scope = filesystem_scope.clone();
-    let (machine, publication) =
-        admit_build_machine(invocation, machine_symbol, &mut filesystem_scope)?;
-    let (prepared, produced) = publication.publish()?;
-    let build_authority = providers.selection_scope(DependencyPurpose::Build);
-    let product_authority = providers.selection_scope(DependencyPurpose::Product);
-    let selections = produced.source_selections().ok_or_else(|| {
-        vec![
-            Diagnostic::error(
-                "Build invocation has no source-owned declaration-selection companion",
-            )
-            .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
-        ]
-    })?;
-    selections
-        .admit(
-            produced.view(),
-            &SelectionAuthorities {
-                build: build_authority
-                    .as_ref()
-                    .map(|authority| authority as &dyn DeclarationSelectionAuthority),
-                product: product_authority
-                    .as_ref()
-                    .map(|authority| authority as &dyn DeclarationSelectionAuthority),
-            },
-        )
-        .map_err(|reason| {
-            vec![
-                Diagnostic::error(format!("Build declaration-selection admission: {reason}"))
+    let (machine, publication) = admit_build_machine_with_timings(
+        invocation,
+        machine_symbol,
+        &mut filesystem_scope,
+        timings,
+    )?;
+    let (prepared, produced) = publication.publish_with_timings(timings)?;
+    let (providers, programs) = timings.record_result(
+        artifacts::compile_timings::StageMeta::new(
+            "Build/admit",
+            "ProducedTerminalProgram",
+            "AdmittedBuildProgram",
+        ),
+        || {
+            let build_authority = providers.selection_scope(DependencyPurpose::Build);
+            let product_authority = providers.selection_scope(DependencyPurpose::Product);
+            let selections = produced.source_selections().ok_or_else(|| {
+                vec![
+                    Diagnostic::error(
+                        "Build invocation has no source-owned declaration-selection companion",
+                    )
                     .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
-            ]
-        })?;
-    let providers = providers
-        .admit(
-            &produced,
-            &prepared,
-            diagnostic_output_bytes,
-            &filesystem_scope,
-            &network,
-            root_path,
-        )
-        .map_err(|mut errors| {
-            if let Some(span) = prepared.source().symbols.symbol_source_span(machine.symbol) {
-                for error in &mut errors {
-                    error.source_span.get_or_insert(span);
-                }
-            }
-            errors
-        })?;
+                ]
+            })?;
+            selections
+                .admit(
+                    produced.view(),
+                    &SelectionAuthorities {
+                        build: build_authority
+                            .as_ref()
+                            .map(|authority| authority as &dyn DeclarationSelectionAuthority),
+                        product: product_authority
+                            .as_ref()
+                            .map(|authority| authority as &dyn DeclarationSelectionAuthority),
+                    },
+                )
+                .map_err(|reason| {
+                    vec![
+                        Diagnostic::error(format!(
+                            "Build declaration-selection admission: {reason}"
+                        ))
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
+                    ]
+                })?;
+            let providers = providers
+                .admit(
+                    &produced,
+                    &prepared,
+                    diagnostic_output_bytes,
+                    &filesystem_scope,
+                    &network,
+                    root_path,
+                )
+                .map_err(|mut errors| {
+                    if let Some(span) = prepared.source().symbols.symbol_source_span(machine.symbol)
+                    {
+                        for error in &mut errors {
+                            error.source_span.get_or_insert(span);
+                        }
+                    }
+                    errors
+                })?;
 
-    let programs = crate::build_execution::host::programs::ProgramInstallation::admit(
-        &produced,
-        programs,
-        &machine.name,
-        &filesystem_scope,
-        &providers.imports,
+            let programs = crate::build_execution::host::programs::ProgramInstallation::admit(
+                &produced,
+                programs,
+                &machine.name,
+                &filesystem_scope,
+                &providers.imports,
+            )?;
+            Ok::<_, Vec<Diagnostic>>((providers, programs))
+        },
     )?;
     Ok(AdmittedBuildProgram {
         programs,

@@ -489,7 +489,7 @@ impl AcceptedTerminalSource {
         self.prepare_publication_timed(invocation_sources, &mut Default::default())
     }
 
-    fn prepare_publication_timed(
+    pub fn prepare_publication_timed(
         &self,
         invocation_sources: Option<&dyn crate::source_inputs::InvocationSourceConsent>,
         timings: &mut artifacts::compile_timings::CompileTimings,

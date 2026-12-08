@@ -7,7 +7,7 @@ public const PSI_STAGE_COUNT: u64 = 8;
 public const NATIVE_STAGE_COUNT: u64 = 14;
 public const TOTAL_STAGES: u64 = 22;
 public const OVERHEAD_STAGE_COUNT: u64 = 5;
-public const SUB_STAGE_COUNT: u64 = 7;
+public const SUB_STAGE_COUNT: u64 = 10;
 public const MAX_WORKLOADS: u64 = 24;
 public const MAX_RUNTIME_ROWS: u64 = 16;
 public const MAX_SCOPES: u64 = 8;
@@ -51,9 +51,10 @@ public data WorkloadEntry [copy] {
     overhead_present: [bool; 5];
     build_psi_us: u64;
     dep_psi_us: u64;
+    dep_handoff_psi_us: u64;
     has_sub_stages: bool;
-    sub_us: [u64; 7];
-    sub_present: [bool; 7];
+    sub_us: [u64; 10];
+    sub_present: [bool; 10];
 }
 
 public data CompileSummary {
@@ -134,7 +135,10 @@ requires idx < SUB_STAGE_COUNT terminates? {
         3 -> "psi04_access_plans",
         4 -> "psi04_discover",
         5 -> "psi04_freeze",
-        _ -> "psi04_share_callers"
+        6 -> "psi04_share_callers",
+        7 -> "build_interpret",
+        8 -> "build_admit",
+        _ -> "dep_handoff_capture"
     }
 }
 
@@ -145,13 +149,18 @@ public machine sat_sub(a: u64, b: u64) -> u64 terminates? {
     }
 }
 
-// Non-overlapping microseconds for overhead bucket `idx`, subtracting `Build` /
-// `Dependency Builds` Psi 00+01 time that is already counted in `psi_stages`.
+// Non-overlapping microseconds for Build & Dependencies bucket `idx`, subtracting
+// `Build` / `Dependency Builds` / `Dependency Handoff` Psi 00..07 time that is
+// already attributed in `psi_stages`.
 public machine overhead_net_us(w: @WorkloadEntry, idx: u64) -> u64
 requires idx < OVERHEAD_STAGE_COUNT terminates? {
     transition idx {
         0 -> sat_sub(w.overhead_us[0], w.build_psi_us),
         1 -> sat_sub(w.overhead_us[1], w.dep_psi_us),
+        2 -> {
+            let overflow: u64 = sat_sub(w.dep_psi_us, w.overhead_us[1]);
+            sat_sub(w.overhead_us[2], sat_add(w.dep_handoff_psi_us, overflow))
+        },
         _ -> w.overhead_us[idx]
     }
 }
@@ -242,7 +251,16 @@ ensures result <= SUB_STAGE_COUNT terminates? {
         transition |text|::bytes_starts_with(s, "preparation / freeze:") { true -> 5, false -> s5(s) }
     }
     machine s5(s: @[u8]) -> u64 ensures result <= SUB_STAGE_COUNT terminates? {
-        transition |text|::bytes_starts_with(s, "preparation / share round callers:") { true -> 6, false -> SUB_STAGE_COUNT }
+        transition |text|::bytes_starts_with(s, "preparation / share round callers:") { true -> 6, false -> s6(s) }
+    }
+    machine s6(s: @[u8]) -> u64 ensures result <= SUB_STAGE_COUNT terminates? {
+        transition |text|::bytes_starts_with(s, "Build/interpret:") { true -> 7, false -> s7(s) }
+    }
+    machine s7(s: @[u8]) -> u64 ensures result <= SUB_STAGE_COUNT terminates? {
+        transition |text|::bytes_starts_with(s, "Build/admit:") { true -> 8, false -> s8(s) }
+    }
+    machine s8(s: @[u8]) -> u64 ensures result <= SUB_STAGE_COUNT terminates? {
+        transition |text|::bytes_starts_with(s, "dependency handoff / capture declarations:") { true -> 9, false -> SUB_STAGE_COUNT }
     }
 }
 
@@ -574,6 +592,7 @@ machine clear_workload(w: @mutable WorkloadEntry) terminates? {
     w.has_overhead = false;
     w.build_psi_us = 0;
     w.dep_psi_us = 0;
+    w.dep_handoff_psi_us = 0;
     w.has_sub_stages = false;
     clear_stages(w, 0);
     clear_overhead(w, 0);
@@ -1122,7 +1141,7 @@ public machine parse_compile_tsv(src: @[u8], out: @mutable CompileSummary) termi
                     out_u,
                     @line[out_k_start..out_k_end]
                 );
-                match key == 0 || key == 1 {
+                match key < PSI_STAGE_COUNT {
                     true -> {
                         match |text|::bytes_eq(scope, "Build") {
                             true -> {
@@ -1133,7 +1152,14 @@ public machine parse_compile_tsv(src: @[u8], out: @mutable CompileSummary) termi
                                     true -> {
                                         out.workloads[widx].dep_psi_us = sat_add(out.workloads[widx].dep_psi_us, elapsed_us);
                                     },
-                                    false -> {}
+                                    false -> {
+                                        match |text|::bytes_eq(scope, "Dependency Handoff") {
+                                            true -> {
+                                                out.workloads[widx].dep_handoff_psi_us = sat_add(out.workloads[widx].dep_handoff_psi_us, elapsed_us);
+                                            },
+                                            false -> {}
+                                        }
+                                    }
                                 }
                             }
                         }
