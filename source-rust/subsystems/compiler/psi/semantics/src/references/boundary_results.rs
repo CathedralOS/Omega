@@ -586,6 +586,9 @@ pub fn boundary_result_lifetimes_match(
 
     fn path<'a>(
         module: &'a terminal_psi::TerminalModule,
+        types: &std::cell::OnceCell<
+            crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'a>,
+        >,
         root: semantic_vocabulary::StructuralTypeId,
         path: &[terminal_psi::StructuralPathSegment],
     ) -> Result<Path<'a>, &'static str> {
@@ -595,12 +598,14 @@ pub fn boundary_result_lifetimes_match(
             let (tag, identity, index) = match segment {
                 StructuralPathSegment::Field(identity) => (0, Some(*identity), 0),
                 StructuralPathSegment::Case(case) => {
-                    let selected = crate::runtime_structural_path_tip(
-                        module.types.structural_types.iter(),
-                        root,
-                        &path[..position],
-                    )
-                    .ok_or("boundary lifetime case has no containing storage type")?;
+                    let type_index = types.get_or_init(|| {
+                        crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(
+                            &module.types.structural_types,
+                        )
+                    });
+                    let selected =
+                        crate::runtime_structural_path_tip(type_index, root, &path[..position])
+                            .ok_or("boundary lifetime case has no containing storage type")?;
                     let identity = selected
                         .shape
                         .sum_cases()
@@ -632,6 +637,7 @@ pub fn boundary_result_lifetimes_match(
         boundary: &BoundaryMachineDeclaration,
     ) -> Result<Vec<Group<'a>>, &'static str> {
         let declared = boundary_result_lifetimes(&module.types.structural_types, boundary)?;
+        let types = std::cell::OnceCell::new();
         let mut groups = Vec::with_capacity(declared.len());
         for group in declared {
             let mut inputs = Vec::with_capacity(group.inputs.len());
@@ -654,7 +660,7 @@ pub fn boundary_result_lifetimes_match(
                             1,
                             *argument_index,
                             *access,
-                            path(module, parameter.structural_type, stored)?,
+                            path(module, &types, parameter.structural_type, stored)?,
                         )
                     }
                 });
@@ -664,7 +670,7 @@ pub fn boundary_result_lifetimes_match(
                 let BoundaryMachineResult::Structural(root) = &boundary.result else {
                     return Err("boundary lifetime comparison lost its structural result");
                 };
-                results.push(path(module, root.structural_type, result)?);
+                results.push(path(module, &types, root.structural_type, result)?);
             }
             inputs.sort_unstable();
             results.sort_unstable();

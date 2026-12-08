@@ -224,8 +224,11 @@ fn check_view_layouts(
         return Err("a reference view cannot own its backing");
     }
     validate_reference_view_target(module, reference, stored)?;
+    let types = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(
+        &module.types.structural_types,
+    );
     if *access != terminal_psi::StructuralAccess::SharedBorrow
-        && !viewed_source_is_total(module, source, path)?
+        && !viewed_source_is_total(module, &types, source, path)?
     {
         return Err("writable reference view cannot preserve the source's validity");
     }
@@ -234,10 +237,9 @@ fn check_view_layouts(
         applications,
     } = view_layouts(module, source, *referent)?;
     let Some(inputs) = inputs else {
-        let mut geometry =
-            ReferenceStorageGeometry::new(module.types.structural_types.iter(), |application| {
-                Err(StorageGeometryError::UnresolvedExtent(application))
-            });
+        let mut geometry = ReferenceStorageGeometry::new(&types, |application| {
+            Err(StorageGeometryError::UnresolvedExtent(application))
+        });
         if let Some(windows) = windows {
             let Some(window) = geometry.byte_window_recast(source, path, reference) else {
                 return Ok(false);
@@ -265,12 +267,11 @@ fn check_view_layouts(
         // target, even when only the viewed record has a selected layout.
         let carriers =
             target_carriers(input).ok_or("reference geometry descriptor footprint overflows")?;
-        let mut geometry =
-            ReferenceStorageGeometry::new(module.types.structural_types.iter(), |application| {
-                Err(StorageGeometryError::UnresolvedExtent(application))
-            })
-            .with_target_carriers(Some(carriers))
-            .with_record_storage(records);
+        let mut geometry = ReferenceStorageGeometry::new(&types, |application| {
+            Err(StorageGeometryError::UnresolvedExtent(application))
+        })
+        .with_target_carriers(Some(carriers))
+        .with_record_storage(records);
         if let Some(windows) = &mut windows {
             let Some(window) = geometry.byte_window_recast(source, path, reference) else {
                 return Ok(false);
@@ -281,11 +282,7 @@ fn check_view_layouts(
             continue;
         }
         if !geometry.view_source_compatible(source, path, reference, stored) {
-            if let Some(tip) = crate::runtime_structural_path_tip(
-                module.types.structural_types.iter(),
-                source,
-                path,
-            ) {
+            if let Some(tip) = crate::runtime_structural_path_tip(&types, source, path) {
                 if *access == terminal_psi::StructuralAccess::SharedBorrow
                     && geometry.sum_bytes_are_initialized(tip.id) == Some(false)
                 {
@@ -345,15 +342,17 @@ pub fn guaranteed_module_storage_alignment(
     source: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Option<u64> {
+    let types = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(
+        &module.types.structural_types,
+    );
     let ViewLayouts {
         inputs,
         applications,
     } = view_layouts(module, source, source).ok()?;
     let Some(inputs) = inputs else {
-        let mut geometry =
-            ReferenceStorageGeometry::new(module.types.structural_types.iter(), |application| {
-                Err(StorageGeometryError::UnresolvedExtent(application))
-            });
+        let mut geometry = ReferenceStorageGeometry::new(&types, |application| {
+            Err(StorageGeometryError::UnresolvedExtent(application))
+        });
         return geometry.guaranteed_storage_alignment(source, path);
     };
     if inputs.is_empty() {
@@ -372,12 +371,11 @@ pub fn guaranteed_module_storage_alignment(
             }
         }
         let carriers = target_carriers(input)?;
-        let mut geometry =
-            ReferenceStorageGeometry::new(module.types.structural_types.iter(), |application| {
-                Err(StorageGeometryError::UnresolvedExtent(application))
-            })
-            .with_target_carriers(Some(carriers))
-            .with_record_storage(records);
+        let mut geometry = ReferenceStorageGeometry::new(&types, |application| {
+            Err(StorageGeometryError::UnresolvedExtent(application))
+        })
+        .with_target_carriers(Some(carriers))
+        .with_record_storage(records);
         let aligned = geometry.guaranteed_storage_alignment(source, path)?;
         minimum = Some(minimum.map_or(aligned, |prev| prev.min(aligned)));
     }
@@ -494,6 +492,7 @@ impl RecordStorageResolver for RetainedLayout<'_> {
 /// separately as parent restoration obligations on writes through the view.
 fn viewed_source_is_total(
     module: &TerminalModule,
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
     source: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Result<bool, &'static str> {
@@ -515,7 +514,7 @@ fn viewed_source_is_total(
         matches!(scalar, ScalarType::Integer(integer) if !integer.is_address())
             || matches!(scalar, ScalarType::IeeeFloat(_))
     };
-    match crate::runtime_read_projection_tip(module.types.structural_types.iter(), source, path) {
+    match crate::runtime_read_projection_tip(types, source, path) {
         Some(crate::Position::Declared(ty)) => all_bit_patterns_are_valid(
             &module.types.structural_types,
             &module.types.scalar_qualifications,
@@ -528,11 +527,9 @@ fn viewed_source_is_total(
             let Some((StructuralPathSegment::Field(identity), prefix)) = path.split_last() else {
                 return Ok(false);
             };
-            let Some(crate::Position::Declared(owner)) = crate::runtime_read_projection_tip(
-                module.types.structural_types.iter(),
-                source,
-                prefix,
-            ) else {
+            let Some(crate::Position::Declared(owner)) =
+                crate::runtime_read_projection_tip(types, source, prefix)
+            else {
                 return Ok(false);
             };
             let declaration = module
@@ -625,8 +622,11 @@ pub fn all_bit_patterns_are_valid(
         let declaration = terminal_psi::find_structural_type(declarations, current)
             .ok_or("representation validity lost its declaration")?;
         if matches!(declaration.shape, StructuralTypeShape::Sum { .. })
-            && terminal_psi::sum_zero_sentinel_total_integer(declarations.iter(), declaration)
-                .is_some()
+            && terminal_psi::sum_zero_sentinel_total_integer_by(
+                |id| terminal_psi::find_structural_type(declarations, id),
+                declaration,
+            )
+            .is_some()
         {
             continue;
         }
@@ -797,10 +797,22 @@ mod tests {
             ),
         ];
         let path = [StructuralPathSegment::FixedRange { start: 1, end: 2 }];
-        assert_eq!(viewed_source_is_total(&module, ty(2), &path), Ok(true));
+        let types = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(
+            &module.types.structural_types,
+        );
+        assert_eq!(
+            viewed_source_is_total(&module, &types, ty(2), &path),
+            Ok(true)
+        );
         module.types.structural_types[0].shape =
             StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean);
-        assert_eq!(viewed_source_is_total(&module, ty(2), &path), Ok(false));
+        let types = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(
+            &module.types.structural_types,
+        );
+        assert_eq!(
+            viewed_source_is_total(&module, &types, ty(2), &path),
+            Ok(false)
+        );
     }
 
     #[test]

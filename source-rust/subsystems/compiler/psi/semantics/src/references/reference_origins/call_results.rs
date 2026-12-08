@@ -3,7 +3,7 @@ use semantic_vocabulary::{ReferenceOriginExtent, StructuralTypeId};
 use terminal_psi::TerminalDynamicReferenceOrigin;
 use terminal_psi::{
     ReferenceOriginProjection, StructuralArgument, StructuralParameterDeclaration,
-    StructuralPathSegment, StructuralReferenceResultSource, StructuralTypeDeclaration,
+    StructuralPathSegment, StructuralReferenceResultSource,
 };
 
 pub enum ReferenceCallContract<'declaration> {
@@ -52,7 +52,7 @@ impl ReferenceCallSource {
     /// so later reads and writes still address the original backing.
     pub fn projected_origin_suffix<'types>(
         &self,
-        types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+        types: impl crate::StructuralDeclarations<'types>,
         source_root: StructuralTypeId,
         expected: StructuralTypeId,
         access: terminal_psi::StructuralAccess,

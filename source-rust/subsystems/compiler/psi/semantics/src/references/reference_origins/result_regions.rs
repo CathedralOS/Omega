@@ -5,7 +5,7 @@ use terminal_psi::{
 };
 
 pub(crate) fn validate_input_region<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     access: StructuralAccess,
     path: &[StructuralPathSegment],
@@ -90,7 +90,7 @@ pub(crate) fn validate_input_region<'types>(
 
 /// Enumerating known references never proves an unknown packet empty.
 pub(crate) fn reference_leaves<'types>(
-    types: impl Iterator<Item = &'types terminal_psi::StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     maximum_leaves: usize,
 ) -> Option<Vec<ReferenceLeaf>> {
@@ -116,7 +116,7 @@ pub(crate) struct UnknownReferenceContents {
 /// References stored in a value. A slice descriptor borrows its
 /// elements from separate storage, and descriptor flow tracks that loan.
 pub(crate) fn reference_inventory<'types>(
-    types: impl Iterator<Item = &'types terminal_psi::StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     maximum_leaves: usize,
 ) -> Option<ReferenceInventory> {
@@ -174,16 +174,16 @@ impl ReferenceInventory {
 }
 
 fn collect_reference_inventory<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     maximum_leaves: usize,
     shared_input: bool,
 ) -> Option<ReferenceInventory> {
     collect_reference_inventory_with(
-        |id| types.clone().find(|row| row.id == id),
+        |id| types.find_declaration(id),
         |root| {
             terminal_psi::structural_type_contains_reference_by(
-                |id| types.clone().find(|row| row.id == id),
+                |id| types.find_declaration(id),
                 root,
             )
         },

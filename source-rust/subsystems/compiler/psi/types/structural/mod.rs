@@ -12,8 +12,8 @@ mod tests;
 pub use atomic_outcomes::{atomic_once_outcome_cases, atomic_once_result_is_plain};
 pub use fields::{ByteSequenceCarrier, StructuralFieldType};
 pub use home_layout::{
-    ZeroSentinelSumInfo, sum_uses_zero_sentinel, sum_zero_sentinel_info,
-    sum_zero_sentinel_total_integer,
+    ZeroSentinelSumInfo, sum_uses_zero_sentinel, sum_uses_zero_sentinel_by, sum_zero_sentinel_info,
+    sum_zero_sentinel_info_by, sum_zero_sentinel_total_integer, sum_zero_sentinel_total_integer_by,
 };
 pub use portable_propositions::{
     hash_proposition_for_commitment, hash_structural_path_for_commitment,

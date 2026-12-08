@@ -1,4 +1,3 @@
-use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{BoundedIntegerType, IntegerValue, ScalarType, StructuralTypeId};
 use terminal_psi::{
     StructuralAccess, StructuralFieldType, StructuralPathSegment, StructuralTypeDeclaration,
@@ -59,11 +58,11 @@ fn scalar_layout(
     })
 }
 pub(crate) fn element_representation_layout<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     element: StructuralTypeId,
 ) -> Option<ElementRepresentationLayout> {
     fn visit<'a>(
-        types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+        types: impl crate::StructuralDeclarations<'a>,
         element: StructuralTypeId,
         active: &mut Vec<StructuralTypeId>,
         budget: &mut usize,
@@ -72,7 +71,7 @@ pub(crate) fn element_representation_layout<'a>(
         if active.len() >= 128 || active.contains(&element) {
             return None;
         }
-        let row = exactly_one(types.clone(), |row| row.id == element)?;
+        let row = types.unique(element)?;
         active.push(element);
         let mut layout = match &row.shape {
             StructuralTypeShape::PrimitiveScalar(scalar) => scalar_layout(*scalar, None)?,

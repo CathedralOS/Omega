@@ -137,7 +137,7 @@ pub fn scalar_field_storage_geometry(
 }
 
 fn field_geometry<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     owner: StructuralTypeId,
     field: &StructuralFieldDeclaration,
     storage: Option<&AuthoredFieldStorage>,
@@ -200,7 +200,7 @@ impl RecordStorageResolver for UnselectedRecordStorage {
 /// Source bits an explicit fragment recipe must cover. A refinement limits
 /// the admissible values of its declared scalar carrier and preserves its width.
 pub(crate) fn reference_field_representation_width<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     field: &StructuralFieldType,
 ) -> Option<u64> {
     let scalar = field.scalar_type().or_else(|| {
@@ -227,7 +227,7 @@ pub(crate) fn reference_field_representation_width<'types>(
 /// The caller supplies child geometry from its own immutable target and
 /// selected-layout context; foreign validation keeps its boundary policy.
 pub fn authored_field_storage_extent<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     field: &terminal_psi::StructuralFieldDeclaration,
     storage: &AuthoredFieldStorage,
     record_size: u64,
@@ -323,7 +323,7 @@ pub fn authored_field_storage_extent<'types>(
 }
 
 fn validate_storage_fragments<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     field: &terminal_psi::StructuralFieldDeclaration,
     recipe: &semantic_vocabulary::AuthoredBitFragments,
     record_size: u64,
@@ -418,7 +418,7 @@ pub struct ReferenceStorageGeometry<Types, Extents, Records = UnselectedRecordSt
 
 impl<'types, Types, Extents> ReferenceStorageGeometry<Types, Extents, UnselectedRecordStorage>
 where
-    Types: Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    Types: crate::StructuralDeclarations<'types>,
     Extents: FnMut(ScalarApplicationId) -> Result<u64, StorageGeometryError>,
 {
     pub fn new(types: Types, extents: Extents) -> Self {
@@ -433,7 +433,7 @@ where
 
 impl<'types, Types, Extents, Records> ReferenceStorageGeometry<Types, Extents, Records>
 where
-    Types: Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    Types: crate::StructuralDeclarations<'types>,
     Extents: FnMut(ScalarApplicationId) -> Result<u64, StorageGeometryError>,
     Records: RecordStorageResolver,
 {
@@ -1198,7 +1198,7 @@ where
 
 #[cfg(test)]
 pub(crate) fn reference_storage_dependencies<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
 ) -> Result<Vec<ScalarApplicationId>, StorageGeometryError> {
     ReferenceStorageGeometry::new(types, |application| {
@@ -1208,7 +1208,7 @@ pub(crate) fn reference_storage_dependencies<'types>(
 }
 
 fn geometry<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     active: &mut Vec<StructuralTypeId>,
     carriers: Option<TargetCarrierLayout>,
@@ -1361,7 +1361,7 @@ fn physical_carrier_geometry(
 }
 
 fn sum_geometry<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     owner: StructuralTypeId,
     common_fields: &[StructuralFieldDeclaration],
     cases: &[terminal_psi::StructuralCaseDeclaration],
@@ -1384,7 +1384,7 @@ fn sum_geometry<'types>(
 }
 
 fn sum_layout<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     owner: StructuralTypeId,
     common_fields: &[StructuralFieldDeclaration],
     cases: &[terminal_psi::StructuralCaseDeclaration],
@@ -1448,10 +1448,9 @@ fn sum_layout<'types>(
         && payloads.len() == 2
         && payloads[0].is_empty()
         && payloads[1].len() == 1
-        && types
-            .clone()
-            .find(|decl| decl.id == owner)
-            .is_some_and(|decl| terminal_psi::sum_uses_zero_sentinel(types.clone(), decl));
+        && types.find_declaration(owner).is_some_and(|decl| {
+            terminal_psi::sum_uses_zero_sentinel_by(|id| types.find_declaration(id), decl)
+        });
     let geometry = if use_zero_sentinel {
         layout_plans::packing::zero_sentinel_sum_geometry(shape(payloads[1][0]))
     } else {
@@ -1500,14 +1499,14 @@ fn byte_sequence_geometry(
 }
 
 pub fn reference_storage_size<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
 ) -> Option<u64> {
     reference_storage_layout(types, root).map(|(size, _)| size)
 }
 
 pub fn reference_storage_layout<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
 ) -> Option<(u64, u64)> {
     ReferenceStorageGeometry::new(types, |application| {
@@ -1518,7 +1517,7 @@ pub fn reference_storage_layout<'types>(
 }
 
 pub fn reference_storage_projection<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Option<ReferenceStorageProjection> {
@@ -1526,7 +1525,7 @@ pub fn reference_storage_projection<'types>(
 }
 
 pub fn reference_storage_region<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Option<ReferenceStorageRegion> {
@@ -1537,7 +1536,7 @@ pub fn reference_storage_region<'types>(
 }
 
 fn storage_region<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
     records: &impl RecordStorageResolver,
@@ -1582,7 +1581,7 @@ fn storage_region<'types>(
 }
 
 fn selected_storage_layout<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     records: &impl RecordStorageResolver,
     carriers: Option<TargetCarrierLayout>,
@@ -1600,7 +1599,7 @@ fn selected_storage_layout<'types>(
 }
 
 pub fn reference_scalar_storage<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Option<ReferenceScalarStorage<'types>> {
@@ -1637,7 +1636,7 @@ struct StoragePathProjection<'recipe> {
 }
 
 fn storage_path<'types, 'storage>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
     records: &'storage impl RecordStorageResolver,
@@ -1686,11 +1685,7 @@ where
                     },
                 }
             };
-            let view = crate::representation_view_declaration(
-                types.clone(),
-                *structural_type,
-                *stored_scalar,
-            )?;
+            let view = types.representation_view(*structural_type, *stored_scalar)?;
             let view_size = match stored_scalar {
                 Some(scalar) => scalar_geometry(*scalar)?.0,
                 None => {

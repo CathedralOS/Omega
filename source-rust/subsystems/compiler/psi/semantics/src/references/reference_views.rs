@@ -1,4 +1,4 @@
-use crate::descriptors::descriptor_results::descriptor_value_access;
+use crate::descriptors::descriptor_results::descriptor_value_access_in;
 use crate::runtime_structural_path_tip;
 use semantic_vocabulary::IntegerSign;
 use semantic_vocabulary::{ScalarType, StructuralTypeId};
@@ -8,7 +8,7 @@ use terminal_psi::types::representation_views::{
 };
 
 pub fn shared_descriptor_copy_matches<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     source: StructuralTypeId,
     occurrence_access: Option<StructuralAccess>,
     destination: StructuralTypeId,
@@ -25,20 +25,21 @@ pub fn shared_descriptor_copy_matches<'types>(
             .flatten()
             .or(occurrence_access)
             == Some(StructuralAccess::SharedBorrow)
-        && descriptor_value_access(types, destination.id, destination_multiplicity)
+        && descriptor_value_access_in(types, destination.id, destination_multiplicity)
             == Some(StructuralAccess::SharedBorrow)
 }
 
 pub fn descriptor_value_transfer_matches<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     source: StructuralTypeId,
     destination: StructuralTypeId,
     multiplicity: terminal_psi::StructuralMultiplicity,
 ) -> bool {
-    let Some(source_access) = descriptor_value_access(types.clone(), source, multiplicity) else {
+    let Some(source_access) = descriptor_value_access_in(types.clone(), source, multiplicity)
+    else {
         return false;
     };
-    descriptor_value_access(types.clone(), destination, multiplicity) == Some(source_access)
+    descriptor_value_access_in(types.clone(), destination, multiplicity) == Some(source_access)
         && crate::borrowed_referent_presentation(types, source, destination)
             == Some(crate::BorrowedReferentPresentation::Unchanged)
 }
@@ -125,7 +126,7 @@ pub(crate) fn structural_actual_matches(
 }
 
 pub fn descriptor_reborrow_matches<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     source: StructuralTypeId,
     source_access: StructuralAccess,
     source_occurrence_access: Option<StructuralAccess>,
@@ -268,27 +269,25 @@ pub fn descriptor_geometry_matches(
 }
 
 pub fn is_copyable_carrier<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     structural_type: StructuralTypeId,
 ) -> bool {
-    let mut declarations = types.clone().filter(|row| row.id == structural_type);
-    let declared_copyable = declarations
-        .next()
-        .is_some_and(|row| row.is_copyable() && !row.owns_linear_claim)
-        && declarations.next().is_none();
+    let declared_copyable = types
+        .unique(structural_type)
+        .is_some_and(|row| row.is_copyable() && !row.owns_linear_claim);
     declared_copyable || is_shared_reference_carrier(types, structural_type)
 }
 
 pub(crate) fn is_shared_reference_carrier<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     mut structural_type: StructuralTypeId,
 ) -> bool {
-    for _ in 0..types.clone().count() {
-        let mut matching = types.clone().filter(|row| row.id == structural_type);
-        let Some(declaration) = matching.next() else {
+    let mut visited = Vec::new();
+    loop {
+        let Some(declaration) = types.unique(structural_type) else {
             return false;
         };
-        if matching.next().is_some() || declaration.quotient_carrier.is_some() {
+        if declaration.quotient_carrier.is_some() {
             return false;
         }
         match declaration.shape {
@@ -310,11 +309,16 @@ pub(crate) fn is_shared_reference_carrier<'types>(
             ) => {
                 return access == StructuralAccess::SharedBorrow;
             }
-            StructuralTypeShape::FixedArray { element, .. } => structural_type = element,
+            StructuralTypeShape::FixedArray { element, .. } => {
+                if element == structural_type || visited.contains(&element) {
+                    return false;
+                }
+                visited.push(structural_type);
+                structural_type = element;
+            }
             _ => return false,
         }
     }
-    false
 }
 
 pub fn reference_source_storage_path<'types, 'path>(
@@ -537,7 +541,7 @@ pub fn descriptor_source_projection_accessible<'types>(
 }
 
 pub fn reference_byte_field_compatible<'types, 'domains>(
-    types: impl Iterator<Item = &'types terminal_psi::StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     domains: impl Iterator<Item = &'domains terminal_psi::StructuralDomainDeclaration> + Clone,
     root: StructuralTypeId,
     path: &[terminal_psi::StructuralPathSegment],
@@ -611,7 +615,7 @@ pub fn reference_storage_export_byte_width(
 }
 
 pub fn reference_storage_source_compatible<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     source: StructuralTypeId,
     reference: StructuralTypeId,
     stored: Option<ScalarType>,
@@ -623,7 +627,7 @@ pub fn reference_storage_source_compatible<'types>(
 }
 
 pub(crate) fn plain_storage<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     active: &mut Vec<StructuralTypeId>,
 ) -> bool {
@@ -638,7 +642,7 @@ pub(super) fn is_byte_scalar(scalar: ScalarType) -> bool {
 }
 
 pub(super) fn storage_scalars_satisfy<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     active: &mut Vec<StructuralTypeId>,
     accepts: &impl Fn(ScalarType) -> bool,
@@ -655,10 +659,11 @@ pub(super) fn storage_scalars_satisfy<'types>(
         StructuralTypeShape::FixedArray { element, .. } => {
             storage_scalars_satisfy(types.clone(), *element, active, accepts)
         }
-        StructuralTypeShape::Sum { .. } => {
-            terminal_psi::sum_zero_sentinel_total_integer(types.clone(), declaration)
-                .is_some_and(|integer| accepts(ScalarType::Integer(integer)))
-        }
+        StructuralTypeShape::Sum { .. } => terminal_psi::sum_zero_sentinel_total_integer_by(
+            |id| types.find_declaration(id),
+            declaration,
+        )
+        .is_some_and(|integer| accepts(ScalarType::Integer(integer))),
         StructuralTypeShape::Record { fields, .. } => fields
             .iter()
             .filter(|field| !field.relevance.is_erased())
@@ -765,10 +770,11 @@ pub fn shared_direct_byte_descriptor_source(
         return None;
     }
     let root = machine.structural_place_type(source.place)?;
-    let path =
-        reference_source_storage_path(module.types.structural_types.iter(), root, &source.path);
-    let actual =
-        crate::runtime_structural_path_tip(module.types.structural_types.iter(), root, path)?;
+    let types = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(
+        &module.types.structural_types,
+    );
+    let path = reference_source_storage_path(&types, root, &source.path);
+    let actual = crate::runtime_structural_path_tip(&types, root, path)?;
     if actual.shape != direct_byte_view {
         return None;
     }

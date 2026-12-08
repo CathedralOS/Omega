@@ -99,15 +99,12 @@ impl<'module, 'r> ReferenceResultMemberships<'module, 'r> {
             block,
             u32::try_from(ordinal).map_err(|_| "call ordinal overflows")?,
         );
+        let types = self.rows.type_index();
         let mappings = if let Some(public) = &public {
-            super::bind_public_reference_call_results(
-                self.module.types.structural_types.iter(),
-                public,
-                structural_arguments,
-            )?
+            super::bind_public_reference_call_results(types, public, structural_arguments)?
         } else {
             super::bind_reference_call_results(
-                self.module.types.structural_types.iter(),
+                types,
                 ReferenceCallContract::Machine {
                     parameters: &contract.structural_parameters,
                     sources: &signature.reference_sources,

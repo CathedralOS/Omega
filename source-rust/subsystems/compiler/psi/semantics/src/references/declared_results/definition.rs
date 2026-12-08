@@ -54,7 +54,10 @@ pub(super) fn signature_result_lifetimes(
     result_type: StructuralTypeId,
     structural_formals: impl Iterator<Item = (usize, StructuralTypeId, StructuralAccess)>,
 ) -> Result<Vec<DeclaredResultLifetime>, &'static str> {
-    let results = occurrences(module, result_type, result, lifetimes, false)?;
+    let types = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(
+        &module.types.structural_types,
+    );
+    let results = occurrences(&types, result_type, result, lifetimes, false)?;
     let mut inputs = Vec::new();
     for (lane, (position, formal_type, formal_access)) in structural_formals.enumerate() {
         let declared = parameters
@@ -62,28 +65,23 @@ pub(super) fn signature_result_lifetimes(
             .map(AsRef::as_ref)
             .ok_or("public structural formal has no original declared type")?;
         let lane = u32::try_from(lane).map_err(|_| "public structural input roster exceeds u32")?;
-        let stored_view_carrier = module
-            .types
-            .structural_types
-            .iter()
-            .find(|decl| decl.id == formal_type)
-            .is_some_and(|decl| {
-                matches!(
-                    decl.shape,
-                    StructuralTypeShape::ElementView {
-                        access: Some(_),
-                        ..
-                    } | StructuralTypeShape::ByteSequence(
-                        terminal_psi::ByteSequenceCarrier::BorrowedView { access: Some(_) }
-                            | terminal_psi::ByteSequenceCarrier::BoundedView {
-                                access: Some(_),
-                                ..
-                            }
-                    )
+        let stored_view_carrier = types.find(formal_type).is_some_and(|decl| {
+            matches!(
+                decl.shape,
+                StructuralTypeShape::ElementView {
+                    access: Some(_),
+                    ..
+                } | StructuralTypeShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BorrowedView { access: Some(_) }
+                        | terminal_psi::ByteSequenceCarrier::BoundedView {
+                            access: Some(_),
+                            ..
+                        }
                 )
-            });
+            )
+        });
         for (lifetime, path, access, referent) in occurrences(
-            module,
+            &types,
             formal_type,
             declared,
             lifetimes,
@@ -149,14 +147,14 @@ pub(super) fn signature_result_lifetimes(
 }
 
 fn occurrences(
-    module: &TerminalModule,
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
     root: StructuralTypeId,
     identity: &str,
     lifetimes: u32,
     borrowed_formal: bool,
 ) -> Result<Vec<Occurrence>, &'static str> {
     let mut visitor = DeclaredTypeWalk {
-        module,
+        types,
         root,
         lifetimes,
         borrowed_formal,
@@ -192,7 +190,7 @@ fn occurrences(
         if *referent {
             continue; // The caller checks the formal's separate access column.
         }
-        let actual = family_path_tip(module.types.structural_types.iter(), root, path)
+        let actual = family_path_tip(types, root, path)
             .and_then(|tip| crate::stored_reference_access(&tip.shape));
         if actual != Some(*access) {
             return Err("public reference path or access differs from its original declared type");
@@ -238,8 +236,8 @@ fn family_path_tip<'a>(
     }
 }
 
-struct DeclaredTypeWalk<'module> {
-    module: &'module TerminalModule,
+struct DeclaredTypeWalk<'index, 'module> {
+    types: &'index crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'module>,
     root: StructuralTypeId,
     lifetimes: u32,
     borrowed_formal: bool,
@@ -252,7 +250,7 @@ struct DeclaredTypeWalk<'module> {
     occurrences: Vec<Occurrence>,
 }
 
-impl TypeIdentityPackageOwnerVisitor for DeclaredTypeWalk<'_> {
+impl TypeIdentityPackageOwnerVisitor for DeclaredTypeWalk<'_, '_> {
     fn enter(&mut self) -> Result<(), TypeIdentityVisitError> {
         if self.depth == 128 {
             return Err(TypeIdentityVisitError::ResourceLimitExceeded);
@@ -299,12 +297,8 @@ impl TypeIdentityPackageOwnerVisitor for DeclaredTypeWalk<'_> {
                 TypeForm::Reference | TypeForm::MutableReference | TypeForm::WriteOnlyReference
                     if !(self.borrowed_formal && self.outer_reference()) =>
                 {
-                    let tip = family_path_tip(
-                        self.module.types.structural_types.iter(),
-                        self.root,
-                        &self.path,
-                    )
-                    .ok_or(TypeIdentityVisitError::MalformedIdentity)?;
+                    let tip = family_path_tip(self.types, self.root, &self.path)
+                        .ok_or(TypeIdentityVisitError::MalformedIdentity)?;
                     if matches!(tip.shape, StructuralTypeShape::Reference { .. }) {
                         self.path.push(StructuralPathSegment::Referent);
                     }
@@ -322,30 +316,21 @@ impl TypeIdentityPackageOwnerVisitor for DeclaredTypeWalk<'_> {
                 TypeForm::Nominal | TypeForm::Named | TypeForm::Generic
             )
         {
-            let tip = family_path_tip(
-                self.module.types.structural_types.iter(),
-                self.root,
-                &self.path,
-            );
+            let tip = family_path_tip(self.types, self.root, &self.path);
             let is_byte_element = tip.is_none()
                 && self.path.last() == Some(&StructuralPathSegment::AllElements)
-                && family_path_tip(
-                    self.module.types.structural_types.iter(),
-                    self.root,
-                    &self.path[..self.path.len() - 1],
-                )
-                .is_some_and(|parent| {
-                    matches!(parent.shape, StructuralTypeShape::ByteSequence(..))
-                });
+                && family_path_tip(self.types, self.root, &self.path[..self.path.len() - 1])
+                    .is_some_and(|parent| {
+                        matches!(parent.shape, StructuralTypeShape::ByteSequence(..))
+                    });
             if !is_byte_element {
                 let tip = tip.ok_or(TypeIdentityVisitError::MalformedIdentity)?;
                 // A nominal application's lifetime arguments do not identify
                 // its fields. Missing declaration-owned field correspondence
                 // cannot be interpreted as an empty borrowed frontier, including
                 // behind an outer reference that stops an ordinary leaf walk.
-                if !crate::descriptors::descriptor_results::owned_shape::plain_owned_shape(
-                    self.module.types.structural_types.iter(),
-                    tip.id,
+                if !crate::descriptors::descriptor_results::owned_shape::plain_owned_shape_indexed(
+                    self.types, tip.id,
                 ) {
                     return Err(TypeIdentityVisitError::UnsupportedEmbeddedName);
                 }
@@ -404,7 +389,7 @@ impl TypeIdentityPackageOwnerVisitor for DeclaredTypeWalk<'_> {
     }
 }
 
-impl DeclaredTypeWalk<'_> {
+impl DeclaredTypeWalk<'_, '_> {
     fn outer_reference(&self) -> bool {
         self.stack
             .iter()
@@ -491,15 +476,18 @@ mod tests {
     #[test]
     fn reference_access_and_nested_paths_match_the_original_declaration() {
         let module = module();
+        let types = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(
+            &module.types.structural_types,
+        );
         let scalar = "compiler-type(atom(bool))";
         let reference = format!("ref-mut({scalar},region(owner(schema),ordinal(0)))");
         assert_eq!(
-            occurrences(&module, id(2), &reference, 1, false).unwrap(),
+            occurrences(&types, id(2), &reference, 1, false).unwrap(),
             vec![(0, Vec::new(), StructuralAccess::MutableBorrow, false)],
         );
         let nested = format!("ref-mut({reference},region(owner(schema),ordinal(0)))");
         assert_eq!(
-            occurrences(&module, id(5), &nested, 1, false).unwrap(),
+            occurrences(&types, id(5), &nested, 1, false).unwrap(),
             vec![
                 (0, Vec::new(), StructuralAccess::MutableBorrow, false),
                 (
@@ -512,7 +500,7 @@ mod tests {
         );
         assert_eq!(
             occurrences(
-                &module,
+                &types,
                 id(2),
                 &reference.replace("ref-mut(", "ref("),
                 1,
@@ -521,7 +509,7 @@ mod tests {
             Err("public reference path or access differs from its original declared type"),
         );
         assert_eq!(
-            occurrences(&module, id(2), &nested, 1, false),
+            occurrences(&types, id(2), &nested, 1, false),
             Err("public reference path or access differs from its original declared type"),
             "flattening a nested result cannot retain its original paths",
         );
@@ -567,11 +555,14 @@ mod tests {
     #[test]
     fn a_nominal_reference_frontier_needs_its_field_definition() {
         let module = module();
+        let types = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(
+            &module.types.structural_types,
+        );
         let nominal = format!("nominal(package-owner(32:{}),path(Pair))", "11".repeat(32));
         let outer = format!("ref-mut({nominal},region(owner(schema),ordinal(0)))");
         for (root, identity) in [(id(3), nominal.as_str()), (id(4), outer.as_str())] {
             assert_eq!(
-                occurrences(&module, root, identity, 2, false),
+                occurrences(&types, root, identity, 2, false),
                 Err("original public type has an unserved embedded declaration"),
                 "neither missing fields nor an outer reference may hide the inner lifetimes",
             );

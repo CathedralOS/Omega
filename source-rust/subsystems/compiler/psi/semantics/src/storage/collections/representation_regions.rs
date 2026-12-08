@@ -41,7 +41,7 @@ impl RepresentationElementLayout {
 }
 
 pub fn representation_element_layout<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     element: StructuralTypeId,
 ) -> Option<RepresentationElementLayout> {
     let layout = crate::element_representation_layout(types, element)?;
