@@ -1,0 +1,1191 @@
+//! Ergonomic single-command driver and schema validator for Omega's
+//! pure-Omega benchmark harness (`tools/bench/`) and GitHub Pages dashboard
+//! (`wiki/benchmarks/`).
+//!
+//! Subcommands:
+//! - `cargo xtask bench suite [options]`    — run `suite/v1` via `tools/bench/build.omg`
+//! - `cargo xtask bench runtime [options]`  — build kernels, stage `rust_lexer`, run `runtime/v1`
+//! - `cargo xtask bench collect [options]`  — compute SHA-256 in Rust, run `collect-dashboard`, validate JSON
+//! - `cargo xtask bench all [options]`      — run `suite`, `runtime`, optional `collect`, and `validate`
+//! - `cargo xtask bench validate [options]` — validate `wiki/benchmarks/data/*.json` and dashboard JS
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde_json::Value;
+
+use crate::execution::digest;
+use crate::repo_root;
+use crate::repository::git;
+
+const PSI_WORK_BUDGET: &str = "100000000";
+const RUNTIME_KERNELS: &[&str] = &[
+    "omega_lexer",
+    "numerical",
+    "aggregate_memory",
+    "call_heavy",
+    "simd",
+    "prism_dsp",
+];
+
+fn usage() -> &'static str {
+    "\
+usage: cargo xtask bench <subcommand> [options]
+
+subcommands:
+  suite      Run compiler throughput benchmarks (suite/v1) via tools/bench/build.omg
+  runtime    Build frozen kernels, stage rust_lexer if present, and run runtime/v1
+  collect    Compute binary SHA-256 natively, update dashboard JSON, and validate
+  all        Run suite -> runtime -> optional collect -> validate in one command
+  validate   Validate wiki/benchmarks/data/index.json, host JSONs, and dashboard JS
+
+common options:
+  --omega <path>          Path to omega binary (default: target/release/omega[.exe])
+  --out-dir <dir>         Output directory for TSVs and kernel binaries (default: build/bench-out)
+  --only <name>           Filter to one workload/family (suite) or kernel (runtime)
+  --runs <1..15>          Measured repetitions (suite default: 3; runtime default: 5)
+  --warmup <0..5>         Untimed warmup runs discarded before measurement
+  --stage-runs <1..15>    Instrumented --timings-tsv runs (suite only)
+  --mode <check|build>    Suite mode (default: build)
+  --target <target>       Explicit hosted target (suite only)
+  --iters <N>             Override kernel iteration count (runtime only)
+  --rust-lexer <path>     Path to Rust Psi 00 lexing_lexer_timing binary
+  --build-rust-lexer      Build lexing_lexer_timing via mbx bench --no-run if absent
+  --skip-verify           Skip native/Psi verification before runtime timing
+  --skip-rust-lexer       Skip Rust Psi 00 head-to-head comparison
+  --skip-kernel-build     Reuse prebuilt kernels in <out-dir>/bins/
+  --data-file <path>      Target host JSON under wiki/benchmarks/data/ (collect/all)
+  --compile-tsv <path>    Input # omega-bench-results/1 TSV (collect)
+  --runtime-tsv <path>    Input # omega-runtime-bench-results/1 TSV (collect)
+  --build-wall-s <sec>    Compiler release build wall seconds (collect/all)
+  --revision <sha>        Git revision recorded in JSON (default: HEAD short-11)
+  --date <YYYY-MM-DD>     UTC date recorded in JSON (default: HEAD commit date)
+  --profile <id>          Dashboard profile id (default: omega-in-rust)
+  --profile-name <name>   Dashboard profile display name
+  --app-json <path>       Repeatable app benchmark carveout JSON (collect/all)
+  --replace-apps          Replace existing app carveouts instead of merging
+  --data-dir <dir>        Directory to validate (default: wiki/benchmarks/data)
+  --skip-js-check         Skip deno/node syntax check of wiki/benchmarks/benchmarks.js"
+}
+
+#[derive(Debug, Default)]
+struct BenchArgs {
+    omega: Option<PathBuf>,
+    out_dir: Option<PathBuf>,
+    out_file: Option<String>,
+    mode: Option<String>,
+    runs: Option<u64>,
+    runtime_runs: Option<u64>,
+    warmup: Option<u64>,
+    stage_runs: Option<u64>,
+    only: Option<String>,
+    target: Option<String>,
+    iters: Option<u64>,
+    timeout_ms: Option<u64>,
+    rust_lexer: Option<PathBuf>,
+    build_rust_lexer: bool,
+    skip_verify: bool,
+    skip_rust_lexer: bool,
+    skip_kernel_build: bool,
+    data_file: Option<PathBuf>,
+    compile_tsv: Option<PathBuf>,
+    runtime_tsv: Option<PathBuf>,
+    build_wall_s: Option<String>,
+    revision: Option<String>,
+    date: Option<String>,
+    profile: Option<String>,
+    profile_name: Option<String>,
+    app_jsons: Vec<PathBuf>,
+    replace_apps: bool,
+    data_dir: Option<PathBuf>,
+    skip_js_check: bool,
+}
+
+fn parse_args(args: &[String]) -> Result<BenchArgs, String> {
+    let mut parsed = BenchArgs::default();
+    let mut i = 0;
+    while i < args.len() {
+        let flag = args[i].as_str();
+        let next = |i: &mut usize, name: &str| -> Result<String, String> {
+            *i += 1;
+            args.get(*i)
+                .cloned()
+                .ok_or_else(|| format!("missing value for `{name}`"))
+        };
+        match flag {
+            "--omega" => parsed.omega = Some(PathBuf::from(next(&mut i, flag)?)),
+            "--out-dir" => parsed.out_dir = Some(PathBuf::from(next(&mut i, flag)?)),
+            "--out" => parsed.out_file = Some(next(&mut i, flag)?),
+            "--mode" => {
+                let m = next(&mut i, flag)?;
+                if m != "check" && m != "build" {
+                    return Err(format!(
+                        "invalid --mode `{m}` (expected `check` or `build`)"
+                    ));
+                }
+                parsed.mode = Some(m);
+            }
+            "--runs" => parsed.runs = Some(parse_range(&next(&mut i, flag)?, flag, 1, 15)?),
+            "--runtime-runs" => {
+                parsed.runtime_runs = Some(parse_range(&next(&mut i, flag)?, flag, 1, 15)?)
+            }
+            "--warmup" => parsed.warmup = Some(parse_range(&next(&mut i, flag)?, flag, 0, 5)?),
+            "--stage-runs" => {
+                parsed.stage_runs = Some(parse_range(&next(&mut i, flag)?, flag, 1, 15)?)
+            }
+            "--only" => parsed.only = Some(next(&mut i, flag)?),
+            "--target" => parsed.target = Some(next(&mut i, flag)?),
+            "--iters" => parsed.iters = Some(parse_range(&next(&mut i, flag)?, flag, 1, u64::MAX)?),
+            "--timeout-ms" => {
+                parsed.timeout_ms = Some(parse_range(&next(&mut i, flag)?, flag, 1_000, 3_600_000)?)
+            }
+            "--rust-lexer" => parsed.rust_lexer = Some(PathBuf::from(next(&mut i, flag)?)),
+            "--build-rust-lexer" => parsed.build_rust_lexer = true,
+            "--skip-verify" => parsed.skip_verify = true,
+            "--skip-rust-lexer" => parsed.skip_rust_lexer = true,
+            "--skip-kernel-build" => parsed.skip_kernel_build = true,
+            "--data-file" => parsed.data_file = Some(PathBuf::from(next(&mut i, flag)?)),
+            "--compile-tsv" => parsed.compile_tsv = Some(PathBuf::from(next(&mut i, flag)?)),
+            "--runtime-tsv" => parsed.runtime_tsv = Some(PathBuf::from(next(&mut i, flag)?)),
+            "--build-wall-s" => parsed.build_wall_s = Some(next(&mut i, flag)?),
+            "--revision" => parsed.revision = Some(next(&mut i, flag)?),
+            "--date" => parsed.date = Some(next(&mut i, flag)?),
+            "--profile" => parsed.profile = Some(next(&mut i, flag)?),
+            "--profile-name" => parsed.profile_name = Some(next(&mut i, flag)?),
+            "--app-json" => parsed.app_jsons.push(PathBuf::from(next(&mut i, flag)?)),
+            "--replace-apps" => parsed.replace_apps = true,
+            "--data-dir" => parsed.data_dir = Some(PathBuf::from(next(&mut i, flag)?)),
+            "--skip-js-check" => parsed.skip_js_check = true,
+            other => return Err(format!("unknown flag `{other}`")),
+        }
+        i += 1;
+    }
+    Ok(parsed)
+}
+
+fn parse_range(raw: &str, flag: &str, lo: u64, hi: u64) -> Result<u64, String> {
+    let val = raw
+        .parse::<u64>()
+        .map_err(|_| format!("{flag}: `{raw}` is not a non-negative integer"))?;
+    if val < lo || val > hi {
+        return Err(format!(
+            "{flag}: `{val}` is outside allowed range {lo}..={hi}"
+        ));
+    }
+    Ok(val)
+}
+
+pub fn run(args: &[String]) -> Result<(), u8> {
+    if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help" | "help") {
+        println!("{}", usage());
+        return Ok(());
+    }
+    let sub = args[0].as_str();
+    let parsed = parse_args(&args[1..]).map_err(|e| {
+        eprintln!("xtask bench {sub}: {e}\n\n{}", usage());
+        2u8
+    })?;
+    let root = repo_root()?;
+    let res = match sub {
+        "suite" => run_suite(&root, &parsed).map(|_| ()),
+        "runtime" => run_runtime(&root, &parsed).map(|_| ()),
+        "collect" => run_collect(&root, &parsed),
+        "all" => run_all(&root, &parsed),
+        "validate" => run_validate(&root, &parsed),
+        other => {
+            eprintln!("xtask bench: unknown subcommand `{other}`\n\n{}", usage());
+            return Err(2);
+        }
+    };
+    res.map_err(|e| {
+        eprintln!("xtask bench {sub}: {e}");
+        1
+    })
+}
+
+fn exe_suffix() -> &'static str {
+    if cfg!(windows) { ".exe" } else { "" }
+}
+
+fn resolve_path(root: &Path, raw: &Path) -> PathBuf {
+    if raw.is_absolute() {
+        raw.to_path_buf()
+    } else {
+        root.join(raw)
+    }
+}
+
+fn resolve_omega(root: &Path, explicit: Option<&Path>) -> Result<PathBuf, String> {
+    let candidate = match explicit {
+        Some(p) => resolve_path(root, p),
+        None => root
+            .join("target/release")
+            .join(format!("omega{}", exe_suffix())),
+    };
+    if !candidate.is_file() {
+        return Err(format!(
+            "omega binary not found at `{}` (build it with `mbx build --release -p omega` or pass `--omega <path>`)",
+            candidate.display()
+        ));
+    }
+    candidate
+        .canonicalize()
+        .map_err(|e| format!("canonicalize {}: {e}", candidate.display()))
+}
+
+fn discover_rust_lexer(root: &Path, explicit: Option<&Path>) -> Option<PathBuf> {
+    if let Some(p) = explicit {
+        let resolved = resolve_path(root, p);
+        return resolved.is_file().then_some(resolved);
+    }
+    let deps_dir = root.join("target/release/deps");
+    let entries = fs::read_dir(&deps_dir).ok()?;
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !name.starts_with("lexing_lexer_timing-") {
+            continue;
+        }
+        if name.ends_with(".d")
+            || name.ends_with(".pdb")
+            || name.ends_with(".rlib")
+            || name.ends_with(".rmeta")
+        {
+            continue;
+        }
+        if cfg!(windows) && !name.ends_with(".exe") {
+            continue;
+        }
+        let mtime = entry
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .unwrap_or(std::time::UNIX_EPOCH);
+        if best.as_ref().is_none_or(|(prev, _)| mtime > *prev) {
+            best = Some((mtime, path));
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+fn ensure_rust_lexer(
+    root: &Path,
+    explicit: Option<&Path>,
+    build_if_missing: bool,
+) -> Result<Option<PathBuf>, String> {
+    if let Some(found) = discover_rust_lexer(root, explicit) {
+        return Ok(Some(found));
+    }
+    if !build_if_missing {
+        return Ok(None);
+    }
+    let status = Command::new("mbx")
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .args([
+            "bench",
+            "-p",
+            "source-compiler",
+            "--features",
+            "test-support",
+            "--bench",
+            "lexing_lexer_timing",
+            "--no-run",
+        ])
+        .status()
+        .map_err(|e| format!("failed to launch `mbx bench` for lexing_lexer_timing: {e}"))?;
+    if !status.success() {
+        return Err(format!(
+            "`mbx bench` failed building lexing_lexer_timing (status {status})"
+        ));
+    }
+    Ok(discover_rust_lexer(root, None))
+}
+
+fn mount_spec(host: &Path, logical: &str) -> String {
+    format!("{}::{logical}", host.display())
+}
+
+fn run_status(cmd: &mut Command, label: &str) -> Result<(), String> {
+    let status = cmd
+        .stdin(Stdio::null())
+        .status()
+        .map_err(|e| format!("failed to spawn {label}: {e}"))?;
+    if !status.success() {
+        return Err(format!("{label} exited with {status}"));
+    }
+    Ok(())
+}
+
+fn run_suite(root: &Path, args: &BenchArgs) -> Result<PathBuf, String> {
+    let omega = resolve_omega(root, args.omega.as_deref())?;
+    let out_dir = resolve_path(
+        root,
+        args.out_dir
+            .as_deref()
+            .unwrap_or_else(|| Path::new("build/bench-out")),
+    );
+    fs::create_dir_all(&out_dir)
+        .map_err(|e| format!("create output dir {}: {e}", out_dir.display()))?;
+    let out_dir_abs = out_dir
+        .canonicalize()
+        .map_err(|e| format!("canonicalize {}: {e}", out_dir.display()))?;
+
+    let mode = args.mode.as_deref().unwrap_or("build");
+    let runs = args.runs.unwrap_or(3);
+    let timeout = args.timeout_ms.unwrap_or(300_000).to_string();
+    let tsv_name = args
+        .out_file
+        .clone()
+        .unwrap_or_else(|| format!("suite_{mode}.tsv"));
+    let tsv_logical = format!("/out/{tsv_name}");
+    let tsv_host = out_dir_abs.join(&tsv_name);
+
+    let workloads = root
+        .join("tools/bench/workloads")
+        .canonicalize()
+        .map_err(|e| format!("missing tools/bench/workloads: {e}"))?;
+
+    let mut cmd = Command::new(&omega);
+    cmd.current_dir(root)
+        .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
+        .args([
+            "run",
+            "--psi-work-budget",
+            PSI_WORK_BUDGET,
+            "--run-directories-readonly",
+            &mount_spec(&workloads, "/workloads"),
+            "--run-directories-readwrite",
+            &mount_spec(&out_dir_abs, "/out"),
+            "--run-allow",
+            "ProgramLaunch",
+            "--run-program",
+            "/tools/omega",
+            omega.to_str().ok_or("non-UTF-8 omega path")?,
+            "--run-program-read",
+            "workloads",
+            "--run-program-read",
+            "out/generated",
+            "--run-program-timeout",
+            &timeout,
+        ])
+        .arg(root.join("tools/bench/build.omg"))
+        .args([
+            "--",
+            "run",
+            "--mode",
+            mode,
+            "--runs",
+            &runs.to_string(),
+            "--out",
+            &tsv_logical,
+        ]);
+    if let Some(w) = args.warmup {
+        cmd.args(["--warmup", &w.to_string()]);
+    }
+    if let Some(sr) = args.stage_runs {
+        cmd.args(["--stage-runs", &sr.to_string()]);
+    }
+    if let Some(only) = &args.only {
+        cmd.args(["--only", only]);
+    }
+    if let Some(target) = &args.target {
+        cmd.args(["--target", target]);
+    }
+
+    run_status(&mut cmd, "tools/bench suite/v1")?;
+    Ok(tsv_host)
+}
+
+fn run_runtime(root: &Path, args: &BenchArgs) -> Result<PathBuf, String> {
+    let omega = resolve_omega(root, args.omega.as_deref())?;
+    let out_dir = resolve_path(
+        root,
+        args.out_dir
+            .as_deref()
+            .unwrap_or_else(|| Path::new("build/bench-out")),
+    );
+    let bins_dir = out_dir.join("bins");
+    fs::create_dir_all(&bins_dir)
+        .map_err(|e| format!("create bins dir {}: {e}", bins_dir.display()))?;
+    let out_dir_abs = out_dir
+        .canonicalize()
+        .map_err(|e| format!("canonicalize {}: {e}", out_dir.display()))?;
+    let bins_abs = out_dir_abs.join("bins");
+
+    let selected_kernels: Vec<&str> = match &args.only {
+        Some(name) => {
+            if !RUNTIME_KERNELS.contains(&name.as_str()) {
+                return Err(format!(
+                    "unknown runtime kernel `{name}` (expected one of: {})",
+                    RUNTIME_KERNELS.join(", ")
+                ));
+            }
+            vec![name.as_str()]
+        }
+        None => RUNTIME_KERNELS.to_vec(),
+    };
+
+    let exe_name = format!("omega-program{}", exe_suffix());
+    if !args.skip_kernel_build {
+        for kernel in &selected_kernels {
+            let build_dir = out_dir_abs.join(format!("build_{kernel}"));
+            let manifest = root.join(format!("tools/bench/runtime/{kernel}/build.omg"));
+            let mut build_cmd = Command::new(&omega);
+            build_cmd
+                .current_dir(root)
+                .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
+                .args(["build", "--build-dir"])
+                .arg(&build_dir)
+                .arg(&manifest);
+            run_status(&mut build_cmd, &format!("omega build runtime/{kernel}"))?;
+            let src_bin = build_dir.join(&exe_name);
+            let dst_bin = bins_abs.join(format!("bench_runtime_{kernel}{}", exe_suffix()));
+            fs::copy(&src_bin, &dst_bin)
+                .map_err(|e| format!("copy {} -> {}: {e}", src_bin.display(), dst_bin.display()))?;
+        }
+    }
+
+    let staged_rust_lexer = if args.skip_rust_lexer {
+        None
+    } else if let Some(found) =
+        ensure_rust_lexer(root, args.rust_lexer.as_deref(), args.build_rust_lexer)?
+    {
+        let dst = bins_abs.join(format!("rust_lexer{}", exe_suffix()));
+        fs::copy(&found, &dst).map_err(|e| {
+            format!(
+                "copy rust_lexer {} -> {}: {e}",
+                found.display(),
+                dst.display()
+            )
+        })?;
+        Some(dst)
+    } else {
+        eprintln!(
+            "xtask bench runtime: note: Rust Psi 00 comparator (`lexing_lexer_timing`) not found; pass `--build-rust-lexer` or `--rust-lexer <path>` for head-to-head parity"
+        );
+        None
+    };
+
+    let runs = args.runtime_runs.or(args.runs).unwrap_or(5);
+    let timeout = args.timeout_ms.unwrap_or(180_000).to_string();
+    let tsv_name = args
+        .out_file
+        .clone()
+        .unwrap_or_else(|| "runtime.tsv".to_owned());
+    let tsv_logical = format!("/out/{tsv_name}");
+    let tsv_host = out_dir_abs.join(&tsv_name);
+
+    let workloads = root
+        .join("tools/bench/workloads")
+        .canonicalize()
+        .map_err(|e| format!("missing tools/bench/workloads: {e}"))?;
+    let runtime_dir = root
+        .join("tools/bench/runtime")
+        .canonicalize()
+        .map_err(|e| format!("missing tools/bench/runtime: {e}"))?;
+    let source_dir = root
+        .join("source/subsystems/source")
+        .canonicalize()
+        .map_err(|e| format!("missing source/subsystems/source: {e}"))?;
+
+    let mut cmd = Command::new(&omega);
+    cmd.current_dir(root)
+        .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
+        .args([
+            "run",
+            "--psi-work-budget",
+            PSI_WORK_BUDGET,
+            "--run-directories-readonly",
+            &mount_spec(&workloads, "/workloads"),
+            "--run-directories-readonly",
+            &mount_spec(&runtime_dir, "/tools/bench/runtime"),
+            "--run-directories-readonly",
+            &mount_spec(&source_dir, "/source/subsystems/source"),
+            "--run-directories-readwrite",
+            &mount_spec(&out_dir_abs, "/out"),
+            "--run-allow",
+            "ProgramLaunch",
+            "--run-program",
+            "/tools/omega",
+            omega.to_str().ok_or("non-UTF-8 omega path")?,
+            "--run-program-read",
+            "workloads",
+            "--run-program-read",
+            "tools/bench/runtime",
+            "--run-program-read",
+            "source/subsystems/source",
+            "--run-program-timeout",
+            &timeout,
+        ]);
+
+    if let Some(rust_bin) = &staged_rust_lexer {
+        cmd.args([
+            "--run-program",
+            "/tools/rust_lexer",
+            rust_bin.to_str().ok_or("non-UTF-8 rust_lexer path")?,
+            "--run-program-read",
+            "workloads",
+            "--run-program-timeout",
+            "120000",
+        ]);
+    }
+
+    for kernel in &selected_kernels {
+        let bin_path = bins_abs.join(format!("bench_runtime_{kernel}{}", exe_suffix()));
+        if !bin_path.is_file() {
+            return Err(format!(
+                "missing kernel binary `{}` (omit --skip-kernel-build to build it)",
+                bin_path.display()
+            ));
+        }
+        cmd.args([
+            "--run-program",
+            &format!("/kernels/{kernel}"),
+            bin_path.to_str().ok_or("non-UTF-8 kernel binary path")?,
+        ]);
+        if *kernel == "omega_lexer" {
+            cmd.args(["--run-program-read", "workloads"]);
+        }
+        cmd.args(["--run-program-timeout", "120000"]);
+    }
+
+    cmd.arg(root.join("tools/bench/build.omg")).args([
+        "--",
+        "runtime",
+        "--runs",
+        &runs.to_string(),
+        "--out",
+        &tsv_logical,
+    ]);
+    if let Some(w) = args.warmup {
+        cmd.args(["--warmup", &w.to_string()]);
+    }
+    if let Some(iters) = args.iters {
+        cmd.args(["--iters", &iters.to_string()]);
+    }
+    if let Some(only) = &args.only {
+        cmd.args(["--only", only]);
+    }
+    if args.skip_verify {
+        cmd.arg("--skip-verify");
+    }
+    if args.skip_rust_lexer {
+        cmd.arg("--skip-rust-lexer");
+    }
+
+    run_status(&mut cmd, "tools/bench runtime/v1")?;
+    Ok(tsv_host)
+}
+
+fn run_collect(root: &Path, args: &BenchArgs) -> Result<(), String> {
+    let omega = resolve_omega(root, args.omega.as_deref())?;
+    let data_file = resolve_path(
+        root,
+        args.data_file
+            .as_deref()
+            .ok_or("collect requires --data-file <path>")?,
+    );
+    let compile_tsv = resolve_path(
+        root,
+        args.compile_tsv
+            .as_deref()
+            .ok_or("collect requires --compile-tsv <path>")?,
+    );
+    let runtime_tsv = resolve_path(
+        root,
+        args.runtime_tsv
+            .as_deref()
+            .ok_or("collect requires --runtime-tsv <path>")?,
+    );
+    let build_wall_s = args
+        .build_wall_s
+        .as_deref()
+        .ok_or("collect requires --build-wall-s <sec>")?;
+
+    let data_abs = data_file
+        .canonicalize()
+        .map_err(|e| format!("data file {}: {e}", data_file.display()))?;
+    let data_dir = data_abs.parent().ok_or("data file has no parent dir")?;
+    let data_name = data_abs
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("non-UTF-8 data file name")?;
+
+    let compile_abs = compile_tsv
+        .canonicalize()
+        .map_err(|e| format!("compile TSV {}: {e}", compile_tsv.display()))?;
+    let compile_dir = compile_abs
+        .parent()
+        .ok_or("compile TSV has no parent dir")?;
+    let compile_name = compile_abs
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("non-UTF-8 compile TSV name")?;
+
+    let runtime_abs = runtime_tsv
+        .canonicalize()
+        .map_err(|e| format!("runtime TSV {}: {e}", runtime_tsv.display()))?;
+    let runtime_dir = runtime_abs
+        .parent()
+        .ok_or("runtime TSV has no parent dir")?;
+    let runtime_name = runtime_abs
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("non-UTF-8 runtime TSV name")?;
+
+    let revision = match &args.revision {
+        Some(r) => r.clone(),
+        None => git(root, &["rev-parse", "--short=11", "HEAD"])?
+            .trim()
+            .to_owned(),
+    };
+    let date = match &args.date {
+        Some(d) => d.clone(),
+        None => git(root, &["show", "-s", "--format=%cs", "HEAD"])?
+            .trim()
+            .to_owned(),
+    };
+
+    // Hash binaries natively in Rust (~0.1s vs ~31s in interpreted Psi).
+    let omega_sha = digest(&omega)?;
+    let rust_sha = discover_rust_lexer(root, args.rust_lexer.as_deref())
+        .map(|p| digest(&p))
+        .transpose()?;
+
+    let mut cmd = Command::new(&omega);
+    cmd.current_dir(root)
+        .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
+        .args([
+            "run",
+            "--psi-work-budget",
+            PSI_WORK_BUDGET,
+            "--run-allow",
+            "ProgramLaunch",
+            "--run-directories-readonly",
+            &mount_spec(compile_dir, "/compile"),
+            "--run-directories-readonly",
+            &mount_spec(runtime_dir, "/runtime"),
+            "--run-directories-readwrite",
+            &mount_spec(data_dir, "/data"),
+        ]);
+
+    let mut app_logical_paths = Vec::new();
+    for (idx, app_path) in args.app_jsons.iter().enumerate() {
+        let abs = resolve_path(root, app_path)
+            .canonicalize()
+            .map_err(|e| format!("app JSON {}: {e}", app_path.display()))?;
+        let parent = abs.parent().ok_or("app JSON has no parent dir")?;
+        let fname = abs
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or("non-UTF-8 app JSON file name")?;
+        let mount = format!("/app_{idx}");
+        cmd.args(["--run-directories-readonly", &mount_spec(parent, &mount)]);
+        app_logical_paths.push(format!("{mount}/{fname}"));
+    }
+
+    cmd.arg(root.join("tools/bench/build.omg")).args([
+        "--",
+        "collect-dashboard",
+        "--data-file",
+        &format!("/data/{data_name}"),
+        "--revision",
+        &revision,
+        "--date",
+        &date,
+        "--build-wall-s",
+        build_wall_s,
+        "--compile-tsv",
+        &format!("/compile/{compile_name}"),
+        "--runtime-tsv",
+        &format!("/runtime/{runtime_name}"),
+        "--omega-sha256",
+        &omega_sha,
+    ]);
+
+    if let Some(rsha) = &rust_sha {
+        cmd.args(["--rust-lexer-sha256", rsha]);
+    }
+    if let Some(p) = &args.profile {
+        cmd.args(["--profile", p]);
+    }
+    if let Some(pn) = &args.profile_name {
+        cmd.args(["--profile-name", pn]);
+    }
+    for lp in &app_logical_paths {
+        cmd.args(["--app-json", lp]);
+    }
+    if args.replace_apps {
+        cmd.arg("--replace-apps");
+    }
+
+    run_status(&mut cmd, "tools/bench collect-dashboard")?;
+
+    // Validate the updated JSON immediately so broken output never slips through.
+    validate_host_json(&data_abs)?;
+    println!("Validated {}", data_abs.display());
+    Ok(())
+}
+
+fn run_all(root: &Path, args: &BenchArgs) -> Result<(), String> {
+    let compile_tsv = run_suite(root, args)?;
+    let runtime_tsv = run_runtime(root, args)?;
+    if args.data_file.is_some() {
+        let mut collect_args = BenchArgs {
+            omega: args.omega.clone(),
+            rust_lexer: args.rust_lexer.clone(),
+            data_file: args.data_file.clone(),
+            compile_tsv: Some(compile_tsv),
+            runtime_tsv: Some(runtime_tsv),
+            build_wall_s: args.build_wall_s.clone(),
+            revision: args.revision.clone(),
+            date: args.date.clone(),
+            profile: args.profile.clone(),
+            profile_name: args.profile_name.clone(),
+            app_jsons: args.app_jsons.clone(),
+            replace_apps: args.replace_apps,
+            ..BenchArgs::default()
+        };
+        if collect_args.build_wall_s.is_none() {
+            return Err("`all` with `--data-file` also requires `--build-wall-s <sec>`".to_owned());
+        }
+        // Prefer the staged rust_lexer if discovered in out-dir/bins.
+        if collect_args.rust_lexer.is_none() {
+            let out_dir = resolve_path(
+                root,
+                args.out_dir
+                    .as_deref()
+                    .unwrap_or_else(|| Path::new("build/bench-out")),
+            );
+            let staged = out_dir
+                .join("bins")
+                .join(format!("rust_lexer{}", exe_suffix()));
+            if staged.is_file() {
+                collect_args.rust_lexer = Some(staged);
+            }
+        }
+        run_collect(root, &collect_args)?;
+    }
+    run_validate(root, args)
+}
+
+fn run_validate(root: &Path, args: &BenchArgs) -> Result<(), String> {
+    let data_dir = resolve_path(
+        root,
+        args.data_dir
+            .as_deref()
+            .unwrap_or_else(|| Path::new("wiki/benchmarks/data")),
+    );
+    let count = validate_data_dir(&data_dir)?;
+    println!(
+        "Validated benchmark data directory {}: {count} host file(s) OK",
+        data_dir.display()
+    );
+
+    if !args.skip_js_check {
+        let js_path = root.join("wiki/benchmarks/benchmarks.js");
+        if js_path.is_file() {
+            check_dashboard_js(&js_path)?;
+        }
+    }
+    Ok(())
+}
+
+fn check_dashboard_js(js_path: &Path) -> Result<(), String> {
+    if let Ok(status) = Command::new("node")
+        .args(["--check"])
+        .arg(js_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .status()
+    {
+        if status.success() {
+            println!("Validated {} (node --check)", js_path.display());
+            return Ok(());
+        }
+        return Err(format!(
+            "node --check {} failed ({status})",
+            js_path.display()
+        ));
+    }
+    if let Ok(status) = Command::new("deno")
+        .args(["check"])
+        .arg(js_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .status()
+    {
+        if status.success() {
+            println!("Validated {} (deno check)", js_path.display());
+            return Ok(());
+        }
+        return Err(format!(
+            "deno check {} failed ({status})",
+            js_path.display()
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_data_dir(data_dir: &Path) -> Result<usize, String> {
+    let index_path = data_dir.join("index.json");
+    let raw = fs::read_to_string(&index_path)
+        .map_err(|e| format!("read {}: {e}", index_path.display()))?;
+    let idx: Value =
+        serde_json::from_str(&raw).map_err(|e| format!("parse {}: {e}", index_path.display()))?;
+    let targets = idx
+        .get("targets")
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("{}: missing `targets` array", index_path.display()))?;
+
+    let mut seen_files = BTreeSet::new();
+    let mut validated = 0usize;
+    for t in targets {
+        let target_id = t
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("{}: target entry missing string `id`", index_path.display()))?;
+        let machines = t.get("machines").and_then(Value::as_array).ok_or_else(|| {
+            format!(
+                "{}: target `{target_id}` missing `machines` array",
+                index_path.display()
+            )
+        })?;
+        for m in machines {
+            let mid = m.get("id").and_then(Value::as_str).ok_or_else(|| {
+                format!(
+                    "{}: machine under `{target_id}` missing string `id`",
+                    index_path.display()
+                )
+            })?;
+            let file = m.get("file").and_then(Value::as_str).ok_or_else(|| {
+                format!(
+                    "{}: machine `{target_id}/{mid}` missing string `file`",
+                    index_path.display()
+                )
+            })?;
+            if !seen_files.insert(file.to_owned()) {
+                return Err(format!(
+                    "{}: duplicate host data file `{file}`",
+                    index_path.display()
+                ));
+            }
+            let host_path = data_dir.join(file);
+            let host_doc = validate_host_json(&host_path)?;
+            if host_doc.get("target").and_then(Value::as_str) != Some(target_id) {
+                return Err(format!(
+                    "{}: `target` does not match index.json `{target_id}`",
+                    host_path.display()
+                ));
+            }
+            if host_doc.get("machine_id").and_then(Value::as_str) != Some(mid) {
+                return Err(format!(
+                    "{}: `machine_id` does not match index.json `{mid}`",
+                    host_path.display()
+                ));
+            }
+            validated += 1;
+        }
+    }
+    Ok(validated)
+}
+
+fn is_hex64(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn check_non_neg(v: &Value, ctx: &str) -> Result<(), String> {
+    let n = v
+        .as_f64()
+        .ok_or_else(|| format!("{ctx}: expected number, got {v}"))?;
+    if !n.is_finite() || n < 0.0 {
+        return Err(format!(
+            "{ctx}: expected finite non-negative number, got {n}"
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_host_json(path: &Path) -> Result<Value, String> {
+    let raw = fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let doc: Value =
+        serde_json::from_str(&raw).map_err(|e| format!("parse {}: {e}", path.display()))?;
+    let label = path.display().to_string();
+
+    for req in ["target", "machine_id", "revision", "date"] {
+        let s = doc
+            .get(req)
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("{label}: missing string field `{req}`"))?;
+        if s.is_empty() {
+            return Err(format!("{label}: `{req}` must be non-empty"));
+        }
+    }
+    for sha_key in ["omega_sha256", "rust_lexer_sha256"] {
+        if let Some(sha_val) = doc.get(sha_key)
+            && !sha_val.is_null()
+        {
+            let s = sha_val
+                .as_str()
+                .ok_or_else(|| format!("{label}: `{sha_key}` must be a string"))?;
+            if !is_hex64(s) {
+                return Err(format!(
+                    "{label}: `{sha_key}` must be 64 hex chars (got `{s}`)"
+                ));
+            }
+        }
+    }
+
+    let profiles = doc
+        .get("profiles")
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("{label}: missing `profiles` array"))?;
+    if profiles.is_empty() {
+        return Err(format!(
+            "{label}: `profiles` must contain at least one profile"
+        ));
+    }
+
+    for prof in profiles {
+        let pid = prof
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("{label}: profile missing string `id`"))?;
+        if let Some(bw) = prof.get("build_wall_s")
+            && !bw.is_null()
+        {
+            check_non_neg(bw, &format!("{label} profile `{pid}` build_wall_s"))?;
+        }
+        if let Some(cmp) = prof.get("compile").and_then(Value::as_object) {
+            let passed = cmp
+                .get("passed")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| format!("{label} profile `{pid}`: compile.passed must be u64"))?;
+            let total = cmp
+                .get("total")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| format!("{label} profile `{pid}`: compile.total must be u64"))?;
+            if passed > total {
+                return Err(format!(
+                    "{label} profile `{pid}`: compile.passed ({passed}) > total ({total})"
+                ));
+            }
+            let wls = cmp
+                .get("workloads")
+                .and_then(Value::as_array)
+                .ok_or_else(|| format!("{label} profile `{pid}`: missing compile.workloads"))?;
+            for w in wls {
+                let wname = w.get("name").and_then(Value::as_str).unwrap_or("?");
+                let status = w.get("status").and_then(Value::as_str).unwrap_or("");
+                if status == "PASS" {
+                    check_non_neg(
+                        w.get("wall_ms").unwrap_or(&Value::Null),
+                        &format!("{label} {pid}/{wname} wall_ms"),
+                    )?;
+                    if let Some(ov) = w.get("overhead_stages").and_then(Value::as_object) {
+                        for (k, v) in ov {
+                            check_non_neg(
+                                v,
+                                &format!("{label} {pid}/{wname} overhead_stages.{k}"),
+                            )?;
+                        }
+                    }
+                    if let Some(unacc) = w.get("unaccounted_ms") {
+                        check_non_neg(unacc, &format!("{label} {pid}/{wname} unaccounted_ms"))?;
+                    }
+                    if let Some(sp) = w.get("wall_spread_pct") {
+                        check_non_neg(sp, &format!("{label} {pid}/{wname} wall_spread_pct"))?;
+                    }
+                }
+            }
+        }
+        if let Some(rt) = prof.get("runtime").and_then(Value::as_object) {
+            let passed = rt
+                .get("passed")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| format!("{label} profile `{pid}`: runtime.passed must be u64"))?;
+            let total = rt
+                .get("total")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| format!("{label} profile `{pid}`: runtime.total must be u64"))?;
+            if passed > total {
+                return Err(format!(
+                    "{label} profile `{pid}`: runtime.passed ({passed}) > total ({total})"
+                ));
+            }
+        }
+    }
+
+    let history = doc
+        .get("history")
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("{label}: missing `history` array"))?;
+    for (idx, pt) in history.iter().enumerate() {
+        for req in ["date", "revision", "profile"] {
+            if pt
+                .get(req)
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty)
+            {
+                return Err(format!(
+                    "{label}: history[{idx}] missing non-empty string `{req}`"
+                ));
+            }
+        }
+        for sha_key in ["omega_sha256", "rust_lexer_sha256"] {
+            if let Some(sha_val) = pt.get(sha_key)
+                && !sha_val.is_null()
+            {
+                let s = sha_val
+                    .as_str()
+                    .ok_or_else(|| format!("{label}: history[{idx}].{sha_key} must be string"))?;
+                if !is_hex64(s) {
+                    return Err(format!(
+                        "{label}: history[{idx}].{sha_key} invalid 64-hex `{s}`"
+                    ));
+                }
+            }
+        }
+    }
+
+    Ok(doc)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_args, validate_data_dir, validate_host_json};
+    use crate::repo_root;
+    use std::fs;
+
+    #[test]
+    fn existing_dashboard_data_validates_cleanly() {
+        let root = repo_root().expect("repo root");
+        let data_dir = root.join("wiki/benchmarks/data");
+        let count = validate_data_dir(&data_dir).expect("existing dashboard JSONs must validate");
+        assert!(count >= 1, "expected at least one host data JSON");
+    }
+
+    #[test]
+    fn validator_rejects_corrupt_and_invalid_host_json() {
+        let tmp =
+            std::env::temp_dir().join(format!("omega-bench-validate-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        let bad_passed = tmp.join("bad_passed.json");
+        fs::write(
+            &bad_passed,
+            r#"{
+              "target": "linux_x86_64",
+              "machine_id": "test",
+              "revision": "abcdef12345",
+              "date": "2026-12-08",
+              "profiles": [{
+                "id": "omega-in-rust",
+                "compile": { "passed": 5, "total": 3, "workloads": [] }
+              }],
+              "history": []
+            }"#,
+        )
+        .unwrap();
+        let err = validate_host_json(&bad_passed).unwrap_err();
+        assert!(err.contains("compile.passed (5) > total (3)"), "{err}");
+
+        let bad_sha = tmp.join("bad_sha.json");
+        fs::write(
+            &bad_sha,
+            r#"{
+              "target": "linux_x86_64",
+              "machine_id": "test",
+              "revision": "abcdef12345",
+              "date": "2026-12-08",
+              "omega_sha256": "not-a-sha",
+              "profiles": [{ "id": "omega-in-rust" }],
+              "history": []
+            }"#,
+        )
+        .unwrap();
+        let err = validate_host_json(&bad_sha).unwrap_err();
+        assert!(err.contains("64 hex chars"), "{err}");
+
+        let upgraded = tmp.join("upgraded.json");
+        fs::write(
+            &upgraded,
+            r#"{
+              "target": "linux_x86_64",
+              "machine_id": "test",
+              "revision": "abcdef12345",
+              "date": "2026-12-08",
+              "omega_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+              "rust_lexer_sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+              "profiles": [{
+                "id": "omega-in-rust",
+                "build_wall_s": 120.0,
+                "compile": {
+                  "passed": 1,
+                  "total": 1,
+                  "workloads": [{
+                    "name": "proof_heavy",
+                    "status": "PASS",
+                    "wall_ms": 3792.5,
+                    "wall_min_ms": 3750.0,
+                    "wall_max_ms": 3840.0,
+                    "wall_spread_pct": 2.4,
+                    "overhead_stages": {
+                      "open_execute_build": 210.0,
+                      "open_resolve_sources": 1350.0,
+                      "open_dep_handoff": 620.0,
+                      "product_advisories": 45.0,
+                      "product_overhead": 20.0
+                    },
+                    "unaccounted_ms": 35.0
+                  }]
+                }
+              }],
+              "history": [{
+                "date": "2026-12-08",
+                "revision": "abcdef12345",
+                "profile": "omega-in-rust",
+                "omega_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                "rust_lexer_sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+              }]
+            }"#,
+        )
+        .unwrap();
+        validate_host_json(&upgraded).expect("upgraded host JSON must validate");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn cli_parser_checks_bounds_and_modes() {
+        let ok = parse_args(&[
+            "--mode".into(),
+            "build".into(),
+            "--runs".into(),
+            "5".into(),
+            "--warmup".into(),
+            "1".into(),
+            "--stage-runs".into(),
+            "3".into(),
+        ])
+        .unwrap();
+        assert_eq!(ok.mode.as_deref(), Some("build"));
+        assert_eq!(ok.runs, Some(5));
+        assert_eq!(ok.warmup, Some(1));
+        assert_eq!(ok.stage_runs, Some(3));
+
+        assert!(parse_args(&["--warmup".into(), "9".into()]).is_err());
+        assert!(parse_args(&["--mode".into(), "invalid".into()]).is_err());
+        assert!(parse_args(&["--runs".into(), "0".into()]).is_err());
+    }
+}

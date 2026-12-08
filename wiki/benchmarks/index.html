@@ -56,8 +56,33 @@
           </div>
         </div>
 
-        <div class="fused-head">
+        <div class="fused-head fused-head-3">
           <div class="fused-col-label">Workload</div>
+
+          <div class="fused-side-head">
+            <span class="side-title">Open &amp; Overhead</span>
+            <details class="stage-menu" id="overheadStageMenu">
+              <summary class="ctrl-btn compact-btn" id="overheadStageSummary">Stages (6/6)</summary>
+              <div class="stage-popover psi-pop">
+                <div class="stage-pop-head">
+                  <span>Open &amp; Overhead</span>
+                  <div class="stage-bulk">
+                    <button class="text-btn" id="overheadAll" type="button">All</button>
+                    <span class="sep">/</span>
+                    <button class="text-btn" id="overheadNone" type="button">None</button>
+                  </div>
+                </div>
+                <div class="stage-grid-8x1" id="overheadStageGrid"></div>
+              </div>
+            </details>
+            <div class="mode-switch" role="group" aria-label="Overhead scale mode">
+              <button class="mode-btn active" data-panel="overhead" data-mode="log" type="button">Log</button>
+              <button class="mode-btn" data-panel="overhead" data-mode="linear" type="button">Linear</button>
+              <button class="mode-btn" data-panel="overhead" data-mode="pct" type="button">100%</button>
+            </div>
+          </div>
+
+          <div class="fused-divider" aria-hidden="true"></div>
 
           <div class="fused-side-head">
             <span class="side-title">Psi</span>
@@ -163,9 +188,16 @@
       <section class="panel">
         <div class="panel-head">
           <span class="panel-title">Runtime Benchmarks · <span id="runtimeProfileLabel" class="accent"></span></span>
-          <span class="panel-sub">native/Psi AGREE</span>
+          <div class="head-controls">
+            <div class="mode-switch" role="group" aria-label="Runtime normalization">
+              <button class="mode-btn active" data-rt-norm="raw" type="button" title="Raw throughput (MiB/s or M/s)">Raw</button>
+              <button class="mode-btn" data-rt-norm="rust" type="button" title="Normalize each host by its Rust Psi 00 lexer speed to isolate ISA/codegen parity">÷ Rust Psi 00</button>
+            </div>
+            <span class="panel-sub" id="runtimeSubLabel">native/Psi AGREE</span>
+          </div>
         </div>
         <div class="kernel-grid" id="kernelRows"></div>
+        <div class="scaling-strip" id="isaParityStrip" hidden></div>
       </section>
 
       <!-- Row 6: Binary Sizes (History + Snapshot + Category/Item Filter) -->

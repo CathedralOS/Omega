@@ -35,6 +35,7 @@ const CMD_COLLECT_DASHBOARD: u64 = 8;
 const MAX_TOKENS: u64 = 64;
 const TOKEN_CAP: u64 = 128;
 const MAX_RUNS: u64 = 15;
+const MAX_WARMUP: u64 = 5;
 const CAPTURE_STDERR_CAP: u64 = 65536;
 // One TSV header plus at most one serialized TextBuf per frozen workload.
 const DIFF_FILE_CAP: u64 = 24 + |wl|::WORKLOAD_COUNT * |text|::TEXT_BUF_CAP;
@@ -55,6 +56,9 @@ data RunConfig {
     cmd: u64;
     runs: u64;
     stage_runs: u64;
+    stage_runs_explicit: bool;
+    warmup: u64;
+    warmup_explicit: bool;
     mode_build: bool;
     iters_override: u64;
     skip_verify: bool;
@@ -216,7 +220,10 @@ machine apply_one_flag(flag: @[u8], val: @[u8], cfg: @mutable RunConfig) -> bool
         transition parsed.ok && parsed.value >= 1 && parsed.value <= MAX_RUNS {
             true -> {
                 match stage {
-                    true -> { cfg.stage_runs = parsed.value; },
+                    true -> {
+                        cfg.stage_runs = parsed.value;
+                        cfg.stage_runs_explicit = true;
+                    },
                     false -> { cfg.runs = parsed.value; }
                 };
                 true
@@ -225,6 +232,23 @@ machine apply_one_flag(flag: @[u8], val: @[u8], cfg: @mutable RunConfig) -> bool
         }
     }
     machine f_target(flag: @[u8], val: @[u8], cfg: @mutable RunConfig) -> bool terminates? {
+        transition |text|::bytes_eq(flag, "--warmup") {
+            true -> set_warmup(val, cfg),
+            false -> f_target_inner(flag, val, cfg)
+        }
+    }
+    machine set_warmup(val: @[u8], cfg: @mutable RunConfig) -> bool terminates? {
+        let parsed: |text|::ParsedU64 = |text|::parse_u64(val);
+        transition parsed.ok && parsed.value <= MAX_WARMUP {
+            true -> {
+                cfg.warmup = parsed.value;
+                cfg.warmup_explicit = true;
+                true
+            },
+            false -> false
+        }
+    }
+    machine f_target_inner(flag: @[u8], val: @[u8], cfg: @mutable RunConfig) -> bool terminates? {
         transition |text|::bytes_eq(flag, "--target") {
             true -> {
                 cfg.target_len = |text|::copy_slice_clamped(val, @mutable cfg.target[..]);
@@ -288,6 +312,9 @@ machine parse_args(args: @ArgList, cfg: @mutable RunConfig) terminates? {
     cfg.cmd = CMD_HELP;
     cfg.runs = 3;
     cfg.stage_runs = 1;
+    cfg.stage_runs_explicit = false;
+    cfg.warmup = 0;
+    cfg.warmup_explicit = false;
     cfg.mode_build = false;
     cfg.iters_override = 0;
     cfg.skip_verify = false;
@@ -543,12 +570,12 @@ terminates? {
     |console|::Console::write_line("Omega Psi Benchmark Runner (suite/v1 + runtime/v1)");
     |console|::Console::write_line("Usage (via `omega run ... tools/bench/build.omg -- <subcommand>`):");
     |console|::Console::write_line("  list");
-    |console|::Console::write_line("  run [--only <workload|scale_files|scale_joins>] [--runs <1..15>] [--stage-runs <1..15>] [--target <target>] [--out </out/results.tsv>] [--mode check|build]");
+    |console|::Console::write_line("  run [--only <workload|scale_files|scale_joins>] [--runs <1..15>] [--warmup <0..5>] [--stage-runs <1..15>] [--target <target>] [--out </out/results.tsv>] [--mode check|build]");
     |console|::Console::write_line("  diff </out/baseline.tsv> </out/candidate.tsv>");
     |console|::Console::write_line("  runtime-list");
-    |console|::Console::write_line("  runtime [--only <kernel>] [--runs <1..15>] [--iters <N>] [--out </out/runtime.tsv>] [--skip-verify] [--skip-rust-lexer]");
+    |console|::Console::write_line("  runtime [--only <kernel>] [--runs <1..15>] [--warmup <0..5>] [--iters <N>] [--out </out/runtime.tsv>] [--skip-verify] [--skip-rust-lexer]");
     |console|::Console::write_line("  runtime-diff </out/baseline.tsv> </out/candidate.tsv>");
-    |console|::Console::write_line("  collect-dashboard --data-file <json> --revision <sha> --date <YYYY-MM-DD> --build-wall-s <sec> --compile-tsv <tsv> --runtime-tsv <tsv> [--profile <id>] [--profile-name <name>] [--omega-bin <path>] [--app-json <json>]... [--replace-apps]");
+    |console|::Console::write_line("  collect-dashboard --data-file <json> --revision <sha> --date <YYYY-MM-DD> --build-wall-s <sec> --compile-tsv <tsv> --runtime-tsv <tsv> [--profile <id>] [--profile-name <name>] [--omega-bin <path> | --omega-sha256 <hex>] [--rust-lexer-bin <path> | --rust-lexer-sha256 <hex>] [--app-json <json>]... [--replace-apps]");
 }
 
 machine cmd_list(buf: @mutable |text|::TextBuf)
@@ -774,13 +801,25 @@ terminates? {
         false -> "check"
     };
 
+    let eff_warmup: u64 = match cfg.warmup_explicit {
+        true -> match cfg.warmup <= MAX_WARMUP { true -> cfg.warmup, false -> MAX_WARMUP },
+        false -> match cfg.runs >= 2 { true -> 1, false -> 0 }
+    };
+    let eff_stage_runs: u64 = match cfg.stage_runs_explicit {
+        true -> cfg.stage_runs,
+        false -> match cfg.runs >= 3 { true -> 3, false -> cfg.runs }
+    };
+
     let gen_ok: bool = blocks? prepare_workload_if_generated(idx, @mutable st.text_buf);
     |tsv|::profile_clear(@mutable st.profile);
     mutable meas: |report|::WorkloadMeasurement;
     meas.ok = false;
     meas.runs = cfg.runs;
-    meas.stage_runs = cfg.stage_runs;
+    meas.stage_runs = eff_stage_runs;
+    meas.warmup = eff_warmup;
     meas.wall_ns = 0;
+    meas.wall_min_ns = 0;
+    meas.wall_max_ns = 0;
     meas.cpu_ns = 0;
     meas.rss_bytes = 0;
     meas.outcome_kind = |report|::OUTCOME_START_FAILED;
@@ -791,8 +830,14 @@ terminates? {
     mutable rsss: [u64; 16];
     mutable last_err_len: u64 = 0;
 
+    // Untimed warmup runs (discarded before Pass 1).
+    let warmup_ok: bool = match gen_ok {
+        true -> blocks? warmup_loop(cfg, idx, 0, eff_warmup, @mutable meas, @mutable last_err_len, st),
+        false -> false
+    };
+
     // Pass 1: N uninstrumented runs (fresh build_out each run).
-    let pass1_ok: bool = match gen_ok {
+    let pass1_ok: bool = match warmup_ok {
         true -> blocks? pass1_loop(cfg, idx, 0, cfg.runs, @mutable walls, @mutable cpus, @mutable rsss, @mutable meas, @mutable last_err_len, st),
         false -> false
     };
@@ -803,11 +848,13 @@ terminates? {
             |text|::sort_u64_prefix(@mutable cpus, cfg.runs);
             |text|::sort_u64_prefix(@mutable rsss, cfg.runs);
             let mid: u64 = cfg.runs / 2;
+            meas.wall_min_ns = walls[0];
             meas.wall_ns = walls[mid];
+            meas.wall_max_ns = walls[cfg.runs - 1];
             meas.cpu_ns = cpus[mid];
             meas.rss_bytes = rsss[mid];
 
-            let n: u64 = cfg.stage_runs;
+            let n: u64 = eff_stage_runs;
             let stages_ok: bool = match n >= 1 && n <= MAX_RUNS {
                 true -> blocks? collect_stages(cfg, idx, 0, n, @mutable meas, @mutable last_err_len, st),
                 false -> false
@@ -855,9 +902,36 @@ terminates? {
 
     // Track scaling families (`1x -> 4x -> 16x`) and print the ratio table on `16x`.
     match spec.scale_family != |wl|::SCALE_NONE && meas.ok {
-        true -> track_scaling(spec.scale_family, spec.scale_tier, st),
+        true -> track_scaling(spec.scale_family, spec.scale_tier, meas.stage_runs, st),
         false -> {}
     };
+
+    machine warmup_loop(
+        cfg: @RunConfig,
+        idx: u64,
+        k: u64,
+        w: u64,
+        meas: @mutable |report|::WorkloadMeasurement,
+        last_err_len: @mutable u64,
+        st: @mutable RunnerState
+    ) -> bool
+    requires idx < |wl|::WORKLOAD_COUNT && w <= MAX_WARMUP && k <= w
+    blocks?
+    reaches |prog_auth|::ProgramLaunch
+    terminates? {
+        transition k < w {
+            true -> {
+                let cap: |plaunch|::CapturedRunResult = blocks? invoke_omega(cfg, idx, false, st);
+                $last_err_len = cap.stderr_len;
+                let ok: bool = classify_outcome(cap.outcome, meas);
+                transition ok {
+                    true -> blocks? warmup_loop(cfg, idx, k + 1, w, meas, last_err_len, st),
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
 
     machine pass1_loop(
         cfg: @RunConfig,
@@ -995,7 +1069,7 @@ terminates? {
         }
     }
 
-    machine track_scaling(family: u64, tier: u64, st: @mutable RunnerState)
+    machine track_scaling(family: u64, tier: u64, stage_runs: u64, st: @mutable RunnerState)
     reaches |proc_auth|::StandardOutput
     terminates? {
         match st.scale_family_active != family {
@@ -1015,17 +1089,17 @@ terminates? {
                 st.scale_p4 = st.profile;
                 st.scale_has_4 = true;
             },
-            2 -> emit_scaling(family, st),
+            2 -> emit_scaling(family, stage_runs, st),
             _ -> {}
         }
     }
 
-    machine emit_scaling(family: u64, st: @mutable RunnerState)
+    machine emit_scaling(family: u64, stage_runs: u64, st: @mutable RunnerState)
     reaches |proc_auth|::StandardOutput
     terminates? {
         transition st.scale_has_1 && st.scale_has_4 {
             true -> {
-                |report|::render_scaling_summary(|wl|::scale_family_name(family), @st.scale_p1, @st.scale_p4, @st.profile, @mutable st.text_buf);
+                |report|::render_scaling_summary(|wl|::scale_family_name(family), stage_runs, @st.scale_p1, @st.scale_p4, @st.profile, @mutable st.text_buf);
                 |console|::Console::write(@st.text_buf.bytes[0..st.text_buf.len]);
             },
             false -> {}
@@ -1274,8 +1348,13 @@ terminates? {
     terminates? {
         transition cfg.runs >= 1 && cfg.runs <= MAX_RUNS {
             true -> {
+                let eff_warmup: u64 = match cfg.warmup_explicit {
+                    true -> match cfg.warmup <= MAX_WARMUP { true -> cfg.warmup, false -> MAX_WARMUP },
+                    false -> match cfg.runs >= 2 { true -> 1, false -> 0 }
+                };
                 let rcfg: |rbench|::RuntimeConfig = |rbench|::RuntimeConfig {
                     runs: cfg.runs,
+                    warmup: eff_warmup,
                     iters_override: cfg.iters_override,
                     skip_verify: cfg.skip_verify,
                     skip_rust_lexer: cfg.skip_rust_lexer,

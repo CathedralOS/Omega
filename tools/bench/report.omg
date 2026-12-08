@@ -14,11 +14,23 @@ public data WorkloadMeasurement [copy] {
     ok: bool;
     runs: u64;
     stage_runs: u64;
+    warmup: u64;
     wall_ns: u64;
+    wall_min_ns: u64;
+    wall_max_ns: u64;
     cpu_ns: u64;
     rss_bytes: u64;
     outcome_kind: u64;
     exit_code: u32;
+}
+
+// Compute dispersion spread `(max - min) / median` in tenths of a percent (per-mille).
+// Returns 0 when `med_v == 0` or `max_v < min_v`.
+public machine spread_per_mille(min_v: u64, max_v: u64, med_v: u64) -> u64 terminates? {
+    transition med_v > 0 && max_v >= min_v {
+        true -> |text|::scaled_per_mille(max_v - min_v, med_v),
+        false -> 0
+    }
 }
 
 // Push a compact one-screen stage label padded/truncated to `width` into `buf`,
@@ -204,7 +216,33 @@ public machine render_workload_screen(
     |text|::buf_push_tenths(buf, meas.wall_ns / 100000);
     |text|::buf_push_bytes(buf, " ms (median of ");
     |text|::buf_push_u64(buf, meas.runs);
-    |text|::buf_push_bytes(buf, ") | cpu: ");
+    match meas.warmup > 0 {
+        true -> {
+            |text|::buf_push_bytes(buf, ", +");
+            |text|::buf_push_u64(buf, meas.warmup);
+            |text|::buf_push_bytes(buf, " warmup");
+        },
+        false -> {}
+    };
+    |text|::buf_push_bytes(buf, ")");
+    match meas.ok && meas.runs >= 2 && meas.wall_ns > 0 && meas.wall_max_ns >= meas.wall_min_ns {
+        true -> {
+            let spread_pm: u64 = spread_per_mille(meas.wall_min_ns, meas.wall_max_ns, meas.wall_ns);
+            |text|::buf_push_bytes(buf, " [");
+            |text|::buf_push_tenths(buf, meas.wall_min_ns / 100000);
+            |text|::buf_push_bytes(buf, "..");
+            |text|::buf_push_tenths(buf, meas.wall_max_ns / 100000);
+            |text|::buf_push_bytes(buf, " ms, spread ");
+            |text|::buf_push_tenths(buf, spread_pm);
+            |text|::buf_push_bytes(buf, "%]");
+            match spread_pm > 100 {
+                true -> |text|::buf_push_bytes(buf, " NOISY"),
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+    |text|::buf_push_bytes(buf, " | cpu: ");
     |text|::buf_push_tenths(buf, meas.cpu_ns / 100000);
     |text|::buf_push_bytes(buf, " ms (");
     let ratio_hundredths: u64 = |text|::scaled_hundredths(meas.cpu_ns, meas.wall_ns);
@@ -458,13 +496,12 @@ public machine render_tsv_workload(
     |text|::buf_push_u64(buf, profile.counters.compile_time_judgments);
     |text|::buf_push(buf, 9);
     |text|::buf_push_u64(buf, profile.counters.lowered_machines);
-    match meas.stage_runs > 1 {
-        true -> {
-            |text|::buf_push(buf, 9);
-            |text|::buf_push_u64(buf, meas.stage_runs);
-        },
-        false -> {}
-    };
+    |text|::buf_push(buf, 9);
+    |text|::buf_push_u64(buf, meas.stage_runs);
+    |text|::buf_push(buf, 9);
+    |text|::buf_push_u64(buf, meas.wall_min_ns);
+    |text|::buf_push(buf, 9);
+    |text|::buf_push_u64(buf, meas.wall_max_ns);
     |text|::buf_push(buf, 10);
 
     walk_stages(name, profile, 0, buf)
@@ -594,9 +631,11 @@ public machine exceeds_fivefold(later: u64, earlier: u64) -> bool terminates? {
 }
 
 // Render the scaling-ratio summary table for a completed `1x / 4x / 16x` family,
-// flagging any stage with `t(4x)/t(1x) > 5.0x` or `t(16x)/t(4x) > 5.0x`.
+// flagging any stage with `t(4x)/t(1x) > 5.0x` or `t(16x)/t(4x) > 5.0x` (with a
+// 5.0 ms target floor to prevent sub-5ms scheduling jitter false positives).
 public machine render_scaling_summary(
     family_name: @[u8],
+    stage_runs: u64,
     p1: @|tsv|::TimingsProfile,
     p4: @|tsv|::TimingsProfile,
     p16: @|tsv|::TimingsProfile,
@@ -605,7 +644,16 @@ public machine render_scaling_summary(
     |text|::buf_clear(buf);
     |text|::buf_push_bytes(buf, "[suite/v1] ");
     |text|::buf_push_bytes(buf, family_name);
-    |text|::buf_push_bytes(buf, " scaling ratios (flag > 5.0x)\n");
+    |text|::buf_push_bytes(buf, " scaling ratios (flag > 5.0x, >= 5.0 ms");
+    match stage_runs <= 1 {
+        true -> |text|::buf_push_bytes(buf, "; 1 stage run"),
+        false -> {
+            |text|::buf_push_bytes(buf, "; median of ");
+            |text|::buf_push_u64(buf, stage_runs);
+            |text|::buf_push_bytes(buf, " stage runs");
+        }
+    };
+    |text|::buf_push_bytes(buf, ")\n");
     |text|::buf_push_bytes(buf, "  Scope                 | Stage                                  |    1x ms |    4x ms |   16x ms | 4x/1x | 16x/4x | Flag\n");
     |text|::buf_push_bytes(buf, "  ----------------------+----------------------------------------+----------+----------+----------+-------+--------+---------------------\n");
     walk(p1, p4, p16, 0, buf)
@@ -661,12 +709,17 @@ public machine render_scaling_summary(
         push_ratio_col(buf, r16_4, t4 > 0, 6);
         |text|::buf_push_bytes(buf, " | ");
         // Flag > 5.0x superlinear jumps when baseline duration is >= 0.5 ms (500 us)
-        // to avoid sub-millisecond timer quantization false positives.
-        let bad_1: bool = t1 >= 500 && exceeds_fivefold(t4, t1);
-        let bad_2: bool = t4 >= 500 && exceeds_fivefold(t16, t4);
+        // AND the scaled duration is >= 5.0 ms (5000 us) to avoid sub-5ms jitter false positives.
+        let jump_1: bool = t1 >= 500 && exceeds_fivefold(t4, t1);
+        let jump_2: bool = t4 >= 500 && exceeds_fivefold(t16, t4);
+        let bad_1: bool = jump_1 && t4 >= 5000;
+        let bad_2: bool = jump_2 && t16 >= 5000;
         match bad_1 || bad_2 {
             true -> |text|::buf_push_bytes(buf, "SUPERLINEAR (>5.0x)"),
-            false -> |text|::buf_push_bytes(buf, "ok")
+            false -> match jump_1 || jump_2 {
+                true -> |text|::buf_push_bytes(buf, "noisy (>5x, <5ms)"),
+                false -> |text|::buf_push_bytes(buf, "ok")
+            }
         };
         |text|::buf_push(buf, 10);
     }
