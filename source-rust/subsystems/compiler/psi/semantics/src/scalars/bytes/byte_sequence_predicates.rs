@@ -202,7 +202,7 @@ pub fn byte_predicate_carrier<'types>(
 }
 
 pub fn pure_byte_qualifications<'types, 'domain>(
-    types: impl Iterator<Item = &'types terminal_psi::StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     domains: impl Iterator<Item = &'domain terminal_psi::StructuralDomainDeclaration> + Clone,
     root: StructuralTypeId,
     whole: &[semantic_vocabulary::StructuralDomainId],
@@ -298,9 +298,10 @@ pub fn byte_owned_result_predicates(
     else {
         return None;
     };
-    if !module.types.structural_types.iter().any(|declaration| {
-        declaration.id == structural_type && declaration.is_bounded_owned_byte_sequence()
-    }) {
+    if !module
+        .structural_type(structural_type)
+        .is_some_and(|declaration| declaration.is_bounded_owned_byte_sequence())
+    {
         return None;
     }
     byte_result_predicates(module, machine, source)
@@ -327,9 +328,10 @@ fn byte_result_predicates(
             && result.claims.is_empty())
         .then_some(result)?
     };
-    if !module.types.structural_types.iter().any(|declaration| {
-        declaration.id == structural_type && declaration.shape.is_owned_or_shared_byte_carrier()
-    }) {
+    if !module
+        .structural_type(structural_type)
+        .is_some_and(|declaration| declaration.shape.is_owned_or_shared_byte_carrier())
+    {
         return None;
     }
     byte_qualification_predicates_in(
@@ -340,7 +342,7 @@ fn byte_result_predicates(
 }
 
 pub fn shared_byte_field_copy_predicates<'a>(
-    types: impl Iterator<Item = &'a terminal_psi::StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Option<ByteSequencePredicateSet> {
@@ -523,6 +525,11 @@ pub fn byte_transfer_qualifications_hold(
         .result
         .structural()
         .ok_or("byte transfer has no structural result")?;
+    let type_index = std::cell::LazyCell::new(|| {
+        crate::descriptor_lifetimes::locations::StructuralTypeIndex::new(
+            &module.types.structural_types,
+        )
+    });
     let mut checked = false;
     for (path, id) in result.qualifications.iter().map(|id| (&[][..], id)).chain(
         result
@@ -542,13 +549,10 @@ pub fn byte_transfer_qualifications_hold(
         if domain.byte_predicate.is_none() {
             continue;
         }
-        let carrier = crate::qualification_path_carrier(
-            module.types.structural_types.iter(),
-            result.structural_type,
-            path,
-        )
-        .ok_or("byte transfer qualification has no exact carrier")?;
-        if !byte_predicate_carrier(module.types.structural_types.iter(), carrier) {
+        let types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_> = &type_index;
+        let carrier = crate::qualification_path_carrier(types, result.structural_type, path)
+            .ok_or("byte transfer qualification has no exact carrier")?;
+        if !byte_predicate_carrier(types, carrier) {
             return Err("byte transfer qualification carrier is not bytes");
         }
         let required = byte_qualification_predicates_in(
@@ -800,10 +804,9 @@ fn byte_sequence_source_predicates_with(
                 // A join owns its shared descriptor, whose byte facts
                 // arrive with the parameter just as a buffer's do.
                 let owned_readable = parameter.access == StructuralAccess::Owned
-                    && module.types.structural_types.iter().any(|row| {
-                        row.id == parameter.structural_type
-                            && row.shape.is_owned_or_shared_byte_carrier()
-                    });
+                    && module
+                        .structural_type(parameter.structural_type)
+                        .is_some_and(|row| row.shape.is_owned_or_shared_byte_carrier());
                 if !owned_readable
                     && !matches!(
                         parameter.access,
@@ -815,10 +818,9 @@ fn byte_sequence_source_predicates_with(
                 let mut predicates = byte_parameter_predicates(module, parameter)?;
                 if matches!(place.kind, StructuralPlaceKind::Parameter { .. })
                     && parameter.access == StructuralAccess::SharedBorrow
-                    && module.types.structural_types.iter().any(|declaration| {
-                        declaration.id == parameter.structural_type
-                            && declaration.shape.is_shared_readable_byte_view()
-                    })
+                    && module
+                        .structural_type(parameter.structural_type)
+                        .is_some_and(|declaration| declaration.shape.is_shared_readable_byte_view())
                 {
                     shared_entry_byte_predicates(machine, source, &mut predicates);
                 }
@@ -940,10 +942,11 @@ fn byte_sequence_source_predicates_with(
                         || !result.projected_qualifications.is_empty()
                         || !result.qualification_establishments.is_empty()
                         || !result.claims.is_empty()
-                        || !module.types.structural_types.iter().any(|declaration| {
-                            declaration.id == structural_type
-                                && declaration.shape.is_shared_readable_byte_view()
-                        })
+                        || !module
+                            .structural_type(structural_type)
+                            .is_some_and(|declaration| {
+                                declaration.shape.is_shared_readable_byte_view()
+                            })
                     {
                         return None;
                     }
@@ -981,10 +984,9 @@ fn byte_sequence_source_predicates_with(
                     _ => None,
                 };
                 if let Some((backing, path)) = copy
-                    && module.types.structural_types.iter().any(|declaration| {
-                        declaration.id == structural_type
-                            && declaration.shape.is_borrowed_byte_view()
-                    })
+                    && module
+                        .structural_type(structural_type)
+                        .is_some_and(|declaration| declaration.shape.is_borrowed_byte_view())
                 {
                     let captured = if path.is_empty() {
                         source_predicates(

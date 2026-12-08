@@ -1,7 +1,6 @@
 use semantic_vocabulary::{CanonicalStructuralPathSegment, StructuralTypeId};
 use terminal_psi::{
-    ByteSequenceCarrier, StructuralAccess, StructuralFieldType, StructuralTypeDeclaration,
-    StructuralTypeShape,
+    ByteSequenceCarrier, StructuralAccess, StructuralFieldType, StructuralTypeShape,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -12,7 +11,7 @@ pub enum SharedMutation {
 }
 
 pub fn shared_mutation<'types>(
-    declarations: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    declarations: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     path: &[CanonicalStructuralPathSegment],
 ) -> SharedMutation {
@@ -41,15 +40,14 @@ pub fn shared_mutation_indexed(
         return type_mutation_indexed_root(types, root);
     }
     if let Some((CanonicalStructuralPathSegment::Field(field), prefix)) = path.split_last() {
-        return crate::observed_field_declaration(types.types().iter(), root, prefix, *field)
+        return crate::observed_field_declaration(types, root, prefix, *field)
             .map(|field| {
                 let mut cycle_hit = false;
                 field_mutation_indexed(types, &field.field_type, &mut Vec::new(), &mut cycle_hit)
             })
             .unwrap_or(SharedMutation::Unbounded);
     }
-    let Some(selected) = crate::canonical_structural_path_tip(types.types().iter(), root, path)
-    else {
+    let Some(selected) = crate::canonical_structural_path_tip(types, root, path) else {
         return SharedMutation::Unbounded;
     };
     type_mutation_indexed_root(types, selected.id)
@@ -197,22 +195,16 @@ fn field_mutation_indexed(
 }
 
 fn type_mutation<'types>(
-    declarations: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    declarations: impl crate::StructuralDeclarations<'types>,
     identity: StructuralTypeId,
     active: &mut Vec<StructuralTypeId>,
 ) -> SharedMutation {
     if active.contains(&identity) {
         return SharedMutation::None;
     }
-    let mut matching = declarations
-        .clone()
-        .filter(|candidate| candidate.id == identity);
-    let Some(declaration) = matching.next() else {
+    let Some(declaration) = crate::structural_declaration(declarations.clone(), identity) else {
         return SharedMutation::Unbounded;
     };
-    if matching.next().is_some() {
-        return SharedMutation::Unbounded;
-    }
     active.push(identity);
     let result = match &declaration.shape {
         // Hidden fields cannot prove absence of shared interior mutation.
@@ -267,7 +259,7 @@ fn type_mutation<'types>(
 }
 
 fn fields_mutation<'types, 'fields>(
-    declarations: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    declarations: impl crate::StructuralDeclarations<'types>,
     fields: impl Iterator<Item = &'fields terminal_psi::StructuralFieldDeclaration>,
     active: &mut Vec<StructuralTypeId>,
 ) -> SharedMutation {
@@ -279,7 +271,7 @@ fn fields_mutation<'types, 'fields>(
 }
 
 fn field_mutation<'types>(
-    declarations: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    declarations: impl crate::StructuralDeclarations<'types>,
     field: &StructuralFieldType,
     active: &mut Vec<StructuralTypeId>,
 ) -> SharedMutation {
