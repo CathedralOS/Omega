@@ -136,6 +136,61 @@ machine is_unsigned_scalar(ty: u16) -> bool terminates? {
         || ty == |fir|::TY_U32_WRAP || ty == |fir|::TY_U64_WRAP
 }
 
+machine is_exact_unsigned_int(ty: u16) -> bool terminates? {
+    ty == |fir|::TY_U8 || ty == |fir|::TY_U16 || ty == |fir|::TY_U32 || ty == |fir|::TY_U64
+}
+
+machine pow2_log2(v: u64) -> u64 terminates? {
+    walk(v, 0)
+    machine walk(x: u64, k: u64) -> u64 terminates? {
+        transition x > 1 && k < 64 {
+            true -> walk(x >> 1, k + 1),
+            _ -> k
+        }
+    }
+}
+
+// Conservatively checks that `vid` is referenced at most once across all
+// instructions and call arguments so an in-place OP_CONST_INT rewrite cannot
+// disturb any other consumer or proof obligation.
+machine is_single_use_val(ir: @|fir|::FlatIR, vid: u64) -> bool terminates? {
+    let ic_refs: u64 = scan_insts(ir, vid, 1, 0);
+    transition ic_refs <= 1 {
+        true -> (scan_call_args(ir, vid, 1, ic_refs) == 1),
+        _ -> false
+    }
+    machine scan_insts(ir: @|fir|::FlatIR, vid: u64, idx: u64, acc: u64) -> u64 terminates? {
+        transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS && acc <= 1 {
+            true -> step_si(ir, vid, idx, acc),
+            _ -> acc
+        }
+    }
+    machine step_si(ir: @|fir|::FlatIR, vid: u64, idx: u64, acc: u64) -> u64
+    requires idx < |fir|::MAX_INSTS, acc <= 1 terminates? {
+        let ins: |fir|::Inst = ir.insts[idx];
+        let op: u8 = ins.op;
+        let skip: bool = op == |fir|::OP_NOP || op == |fir|::OP_CONST_INT || op == |fir|::OP_JUMP;
+        let n1: u64 = match !skip && op != |fir|::OP_READ && op != |fir|::OP_BORROW && op != |fir|::OP_CALL && ins.arg0 == vid { true -> acc + 1, _ -> acc };
+        let n2: u64 = match !skip && op != |fir|::OP_BRANCH && op != |fir|::OP_CALL && op != |fir|::OP_RETURN && op != |fir|::OP_STORE && ins.arg1 == vid { true -> n1 + 1, _ -> n1 };
+        let n3: u64 = match !skip && ((op == |fir|::OP_SELECT && ins.imm == vid)
+            || (op == |fir|::OP_FFMA && ins.imm == vid)
+            || (op == |fir|::OP_SIMD_PACKED && |fir|::simd_pk_shape(ins.imm & 255) == 4 && (ins.imm >> 8) == vid)
+            || (op == |fir|::OP_MAKE_SUBSLICE && (((ins.imm >> 16) & 65535) == vid || (ins.imm & 65535) == vid))) { true -> n2 + 1, _ -> n2 };
+        transition { _ -> scan_insts(ir, vid, idx + 1, n3) }
+    }
+    machine scan_call_args(ir: @|fir|::FlatIR, vid: u64, ca: u64, acc: u64) -> u64 terminates? {
+        transition ca <= ir.call_arg_count && ca < |fir|::MAX_CALL_ARGS && acc <= 1 {
+            true -> step_ca(ir, vid, ca, acc),
+            _ -> acc
+        }
+    }
+    machine step_ca(ir: @|fir|::FlatIR, vid: u64, ca: u64, acc: u64) -> u64
+    requires ca < |fir|::MAX_CALL_ARGS, acc <= 1 terminates? {
+        let next_acc: u64 = match ir.call_args[ca] == vid { true -> acc + 1, _ -> acc };
+        transition { _ -> scan_call_args(ir, vid, ca + 1, next_acc) }
+    }
+}
+
 machine is_pure_dce_op(op: u8) -> bool terminates? {
     transition op {
         1  -> true, // OP_CONST_INT
@@ -895,10 +950,11 @@ public machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable Psi
         }
     }
     machine try_rhs_const(ir: @mutable |fir|::FlatIR, ic: @mutable [u8], cv: @mutable [u64], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst, v1: u64)
-    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS, ic.length >= |fir|::MAX_VALS, cv.length >= |fir|::MAX_VALS terminates? {
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS, ins.arg1 < |fir|::MAX_VALS, ic.length >= |fir|::MAX_VALS, cv.length >= |fir|::MAX_VALS terminates? {
         let op: u8 = ins.op;
         let same_ty: bool = ir.vals[ins.dst].type_id == ir.vals[ins.arg0].type_id;
         let max_v: u64 = max_u64_for_ty(ins.type_id);
+        let is_pow2: bool = is_exact_unsigned_int(ins.type_id) && ins.imm == 0 && v1 >= 2 && v1 <= max_v && (v1 & (v1 - 1)) == 0;
         transition {
             // Absorbing constants (exact ops only; never eliminate a potential trap):
             same_ty && ((op == |fir|::OP_MUL_TRAP && ins.imm == 0 && v1 == 0)
@@ -911,14 +967,19 @@ public machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable Psi
                 || op == |fir|::OP_BIT_OR || op == |fir|::OP_LOG_OR || op == |fir|::OP_BIT_XOR) && v1 == 0) -> rewrite_to_copy(ir, stats, idx, ins.arg0),
             same_ty && (((op == |fir|::OP_MUL_TRAP || op == |fir|::OP_DIV_TRAP) && ins.imm == 0 && v1 == 1)
                 || (max_v > 0 && (op == |fir|::OP_BIT_AND || op == |fir|::OP_LOG_AND) && v1 == max_v)) -> rewrite_to_copy(ir, stats, idx, ins.arg0),
+            // Unsigned power-of-two strength reduction (x % 2^k -> x & (2^k - 1), x / 2^k -> x >> k, x * 2^k -> x << k):
+            same_ty && is_pow2 && op == |fir|::OP_MOD_TRAP -> try_pow2_strength_reduce(ir, cv, stats, idx, ins.arg0, ins.arg1, |fir|::OP_BIT_AND, v1, v1 - 1),
+            same_ty && is_pow2 && op == |fir|::OP_DIV_TRAP -> try_pow2_strength_reduce(ir, cv, stats, idx, ins.arg0, ins.arg1, |fir|::OP_SHR, v1, pow2_log2(v1)),
+            same_ty && is_pow2 && op == |fir|::OP_MUL_TRAP -> try_pow2_strength_reduce(ir, cv, stats, idx, ins.arg0, ins.arg1, |fir|::OP_SHL, v1, pow2_log2(v1)),
             _ -> {}
         }
     }
     machine try_lhs_const(ir: @mutable |fir|::FlatIR, ic: @mutable [u8], cv: @mutable [u64], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst, v0: u64)
-    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg1 < |fir|::MAX_VALS, ic.length >= |fir|::MAX_VALS, cv.length >= |fir|::MAX_VALS terminates? {
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS, ins.arg1 < |fir|::MAX_VALS, ic.length >= |fir|::MAX_VALS, cv.length >= |fir|::MAX_VALS terminates? {
         let op: u8 = ins.op;
         let same_ty: bool = ir.vals[ins.dst].type_id == ir.vals[ins.arg1].type_id;
         let max_v: u64 = max_u64_for_ty(ins.type_id);
+        let is_pow2: bool = is_exact_unsigned_int(ins.type_id) && ins.imm == 0 && v0 >= 2 && v0 <= max_v && (v0 & (v0 - 1)) == 0;
         transition {
             // Absorbing constants (commutative only; 0 / x and 0 % x may trap if x == 0):
             same_ty && ((op == |fir|::OP_MUL_TRAP && ins.imm == 0 && v0 == 0)
@@ -929,8 +990,38 @@ public machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable Psi
                 || op == |fir|::OP_BIT_OR || op == |fir|::OP_LOG_OR || op == |fir|::OP_BIT_XOR) && v0 == 0)
                 || (op == |fir|::OP_MUL_TRAP && ins.imm == 0 && v0 == 1)
                 || (max_v > 0 && (op == |fir|::OP_BIT_AND || op == |fir|::OP_LOG_AND) && v0 == max_v)) -> rewrite_to_copy(ir, stats, idx, ins.arg1),
+            // Commutative unsigned power-of-two multiply (2^k * x -> x << k):
+            same_ty && is_pow2 && op == |fir|::OP_MUL_TRAP -> try_pow2_strength_reduce(ir, cv, stats, idx, ins.arg1, ins.arg0, |fir|::OP_SHL, v0, pow2_log2(v0)),
             _ -> {}
         }
+    }
+    machine try_pow2_strength_reduce(ir: @mutable |fir|::FlatIR, cv: @mutable [u64], stats: @mutable PsiOptStats, idx: u64, val_arg: u64, const_arg: u64, new_op: u8, old_imm: u64, new_imm: u64)
+    requires idx < |fir|::MAX_INSTS, val_arg < |fir|::MAX_VALS, const_arg < |fir|::MAX_VALS, cv.length >= |fir|::MAX_VALS terminates? {
+        let def_idx: u64 = ir.vals[const_arg].def_inst;
+        let ty_ok: bool = ir.vals[const_arg].type_id == ir.insts[idx].type_id;
+        let sh_ok: bool = new_op == |fir|::OP_BIT_AND || new_imm < shift_width_for_ty(ir.insts[idx].type_id);
+        transition ty_ok && sh_ok && def_idx > 0 && def_idx < |fir|::MAX_INSTS {
+            true -> chk_const_def(ir, cv, stats, idx, def_idx, val_arg, const_arg, new_op, old_imm, new_imm),
+            _ -> {}
+        }
+    }
+    machine chk_const_def(ir: @mutable |fir|::FlatIR, cv: @mutable [u64], stats: @mutable PsiOptStats, idx: u64, def_idx: u64, val_arg: u64, const_arg: u64, new_op: u8, old_imm: u64, new_imm: u64)
+    requires idx < |fir|::MAX_INSTS, def_idx < |fir|::MAX_INSTS, const_arg < |fir|::MAX_VALS, cv.length >= |fir|::MAX_VALS terminates? {
+        let def: |fir|::Inst = ir.insts[def_idx];
+        let is_er: bool = (ir.inst_flags[def_idx] & |fir|::INST_ERASED) != 0;
+        let def_ok: bool = !is_er && def.op == |fir|::OP_CONST_INT && def.arg0 == 0 && def.imm == old_imm;
+        match def_ok && is_single_use_val(ir, const_arg) {
+            true -> {
+                ir.insts[def_idx].imm = new_imm;
+                cv[const_arg] = new_imm;
+                ir.insts[idx].op = new_op;
+                ir.insts[idx].arg0 = val_arg;
+                ir.insts[idx].arg1 = const_arg;
+                ir.insts[idx].imm = 0;
+                stats.sccp_folded = match stats.sccp_folded < 1000000 { true -> stats.sccp_folded + 1, _ -> stats.sccp_folded };
+            },
+            _ -> {}
+        };
     }
     machine rewrite_to_copy(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, src: u64)
     requires idx < |fir|::MAX_INSTS terminates? {
