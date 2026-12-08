@@ -187,15 +187,31 @@ impl<'artifact> TerminalExecution<'artifact> {
         }
 
         let program = std::sync::Arc::clone(&self.program);
+        let compiled = program.compiled();
+        let resolve_block = |machine_id: MachineId, block_id: BlockId| -> Result<
+            (
+                &terminal_psi::Block,
+                Option<&crate::instructions::vm::CompiledBlock>,
+            ),
+            TerminalInterpretError,
+        > {
+            if let Some(cp) = compiled
+                && let Some(m_idx) = cp.machine_index(machine_id)
+                && let Some(machine) = program.catalogs.machines.get(m_idx)
+                && machine.id == machine_id
+                && let Some(b_idx) = cp.machines[m_idx].block_index(machine, block_id)
+            {
+                return Ok((&machine.blocks[b_idx], Some(&cp.machines[m_idx].blocks[b_idx])));
+            }
+            Ok((program.verified_block(machine_id, block_id)?, None))
+        };
         loop {
             self.reclaim_orphan_scalar_records();
-            // `TerminalMachine::block` scans the machine's blocks, so the
-            // loop finds the current block once and again only after an
-            // operation returns `Redispatch`, the one flow that moves
-            // execution to another machine or block.
-            let mut block = program.verified_block(self.current_machine, self.current)?;
+            let (mut block, mut compiled_block) = resolve_block(self.current_machine, self.current)?;
             while let Some(operation) = block.operations.get(self.next_operation) {
-                self.collect_retired_descriptor_storage(None);
+                if self.retired_storage_dirty || self.account.is_some() {
+                    self.collect_retired_descriptor_storage(None);
+                }
                 let pending_component = matches!(
                     &operation.kind,
                     terminal_psi::OperationKind::BoundaryCall { boundary, .. }
@@ -226,6 +242,37 @@ impl<'artifact> TerminalExecution<'artifact> {
                     && let Err(error) = meter.charge_operation(operation)
                 {
                     return meter_status(error);
+                }
+                if let (Some(cp), Some(cb)) = (compiled, compiled_block)
+                    && let Some(compiled_op) = cb.ops.get(self.next_operation)
+                    && self.call_observations.is_none()
+                    && self.awaiting_effect.is_none()
+                    && self.owned_step.is_none()
+                    && let Some(flow) = self.try_execute_compiled_op(compiled_op, cp)?
+                {
+                    match flow {
+                        OperationFlow::Advance => {
+                            if self.entry_results.is_some()
+                                && let Some(result) = operation.result.scalar()
+                            {
+                                self.observe_completed_entry_result(result.id)?;
+                            }
+                        }
+                        OperationFlow::Redispatch => {
+                            let resolved = resolve_block(self.current_machine, self.current)?;
+                            block = resolved.0;
+                            compiled_block = resolved.1;
+                            continue;
+                        }
+                        OperationFlow::Yield(status) => {
+                            if matches!(status, TerminalExecutionStatus::Complete(_)) {
+                                self.retire_access_view_occurrences();
+                            }
+                            return Ok(status);
+                        }
+                    }
+                    self.next_operation += 1;
+                    continue;
                 }
                 let selected = self.select_operation_projections(operation)?;
                 let operation = selected.as_ref();
@@ -520,7 +567,9 @@ impl<'artifact> TerminalExecution<'artifact> {
                         }
                     }
                     OperationFlow::Redispatch => {
-                        block = program.verified_block(self.current_machine, self.current)?;
+                        let resolved = resolve_block(self.current_machine, self.current)?;
+                        block = resolved.0;
+                        compiled_block = resolved.1;
                         continue;
                     }
                     OperationFlow::Yield(status) => {
@@ -532,8 +581,49 @@ impl<'artifact> TerminalExecution<'artifact> {
                 }
                 self.next_operation += 1;
             }
-            self.collect_retired_descriptor_storage(None);
+            if self.retired_storage_dirty || self.account.is_some() {
+                self.collect_retired_descriptor_storage(None);
+            }
             let terminator = &block.terminator;
+            if let Some(cb) = compiled_block {
+                let fast_flow = match &cb.terminator {
+                    crate::instructions::vm::CompiledTerminator::FastJump(edge) => {
+                        self.try_execute_fast_edge(edge, terminator, meter)?
+                    }
+                    crate::instructions::vm::CompiledTerminator::FastConditional {
+                        cond_slot,
+                        when_true,
+                        when_false,
+                    } => {
+                        if let Some(TerminalScalarValue::Boolean(cond)) =
+                            self.values.get_dense(*cond_slot)
+                        {
+                            let selected = if *cond { when_true } else { when_false };
+                            self.try_execute_fast_edge(selected, terminator, meter)?
+                        } else {
+                            None
+                        }
+                    }
+                    crate::instructions::vm::CompiledTerminator::FastReturnScalar {
+                        value_slot,
+                    } => self.try_execute_fast_return(Some(*value_slot), terminator, meter)?,
+                    crate::instructions::vm::CompiledTerminator::FastReturnUnit => {
+                        self.try_execute_fast_return(None, terminator, meter)?
+                    }
+                    crate::instructions::vm::CompiledTerminator::Generic => None,
+                };
+                if let Some(flow) = fast_flow {
+                    match flow {
+                        TerminatorFlow::Continue => continue,
+                        TerminatorFlow::Yield(status) => {
+                            if matches!(status, TerminalExecutionStatus::Complete(_)) {
+                                self.retire_access_view_occurrences();
+                            }
+                            return Ok(status);
+                        }
+                    }
+                }
+            }
             self.trace_scalar_state(format_args!("before terminator {terminator:?}"));
             let flow = match &terminator {
                 // The checked actual storage path has no admitted value.
@@ -580,5 +670,21 @@ impl<'artifact> TerminalExecution<'artifact> {
 
     fn retire_access_view_occurrences(&mut self) {
         self.access_view_occurrences.clear();
+    }
+
+    pub(crate) fn record_retired_structural_home(
+        &mut self,
+        place: PlaceId,
+        value: TerminalStructuralValue,
+        origin: Option<ReferenceReferent>,
+    ) {
+        let machine = self.program.machines().get(&self.current_machine);
+        crate::storage::reference::push_retired_structural_home(
+            &mut self.retired_structural_homes,
+            machine,
+            place,
+            value,
+            origin,
+        );
     }
 }

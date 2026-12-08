@@ -16,7 +16,7 @@ use crate::storage::scalar_storage::ScalarCell;
 use std::collections::BTreeSet;
 
 use semantic_vocabulary::{
-    BlockId, ClaimId, EdgeId, PlaceId, StructuralPlaceKind, StructuralTypeId, ValueId,
+    BlockId, ClaimId, EdgeId, PlaceId, StructuralPlaceKind, StructuralTypeId,
 };
 use terminal_psi::{
     StructuralAccess, StructuralAffineDiscard, StructuralArgument, StructuralMultiplicity,
@@ -36,7 +36,7 @@ pub(super) enum CleanupExit<'a> {
 }
 
 pub(crate) struct BlockBindings {
-    scalars: RuntimeRows<ValueId, TerminalScalarValue>,
+    scalars: crate::storage::scalar_slots::ScalarSlots,
     structural: RuntimeRows<PlaceId, TerminalStructuralValue>,
     aggregate_backings: RuntimeRows<PlaceId, crate::storage::reference::AggregateBacking>,
     byte_sequences: RuntimeRows<PlaceId, ByteSequenceBinding>,
@@ -53,7 +53,7 @@ pub(crate) struct BlockBindings {
 impl Default for BlockBindings {
     fn default() -> Self {
         Self {
-            scalars: RuntimeRows::new(None),
+            scalars: crate::storage::scalar_slots::ScalarSlots::new(None),
             structural: RuntimeRows::new(None),
             aggregate_backings: RuntimeRows::new(None),
             byte_sequences: RuntimeRows::new(None),
@@ -114,9 +114,7 @@ impl BlockBindings {
                         &retired,
                     ))
                     .cloned();
-                execution
-                    .retired_structural_homes
-                    .push((*source, retired, origin));
+                execution.record_retired_structural_home(*source, retired, origin);
             }
             execution.aggregate_argument_backings.remove(source);
             execution.byte_sequence_values.remove(source);
@@ -136,9 +134,7 @@ impl BlockBindings {
                         &previous,
                     ))
                     .cloned();
-                execution
-                    .retired_structural_homes
-                    .push((*destination, previous.clone(), origin));
+                execution.record_retired_structural_home(*destination, previous.clone(), origin);
                 execution.queue_retired_descriptor_home((&previous).into());
             }
             execution.aggregate_argument_backings.remove(destination);

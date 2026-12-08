@@ -426,8 +426,7 @@ impl TerminalExecution<'_> {
                     &retired,
                 ))
                 .cloned();
-            self.retired_structural_homes
-                .push((*source, retired, origin));
+            self.record_retired_structural_home(*source, retired, origin);
         }
         self.scalar_array_values.remove(source);
         self.byte_sequence_values.remove(source);

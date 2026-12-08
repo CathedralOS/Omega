@@ -57,6 +57,7 @@ impl OwnedActivations {
         }
     }
 
+    #[allow(dead_code)]
     pub(crate) fn has_retained_backing(&self) -> bool {
         !self.parked.is_empty() || !self.running.is_empty()
     }

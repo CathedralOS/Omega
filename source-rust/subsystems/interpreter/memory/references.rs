@@ -128,6 +128,35 @@ pub(crate) struct ReferenceByteRegion {
     pub(crate) byte_length: usize,
 }
 
+pub(crate) fn push_retired_structural_home(
+    retired: &mut Vec<(
+        PlaceId,
+        TerminalStructuralValue,
+        Option<Box<ReferenceReferent>>,
+    )>,
+    machine: Option<&terminal_psi::TerminalMachine>,
+    place: PlaceId,
+    value: TerminalStructuralValue,
+    origin: Option<ReferenceReferent>,
+) {
+    // Only machines with a structural result ever consult `retired_structural_homes`
+    // (`memory/references/returns.rs`), and only for places produced by an operation.
+    if machine.is_some_and(|machine| {
+        machine.result.structural().is_none() || machine.producing_operation(place).is_none()
+    }) {
+        return;
+    }
+    let boxed = origin.map(Box::new);
+    if let Some((_, existing_value, existing_origin)) =
+        retired.iter_mut().find(|(p, _, _)| *p == place)
+    {
+        *existing_value = value;
+        *existing_origin = boxed;
+        return;
+    }
+    retired.push((place, value, boxed));
+}
+
 pub(crate) fn discard_structural_value(
     values: &mut RuntimeRows<PlaceId, TerminalStructuralValue>,
     referents: &mut RuntimeRows<StructuralRuntimePlace, ReferenceReferent>,
@@ -135,7 +164,11 @@ pub(crate) fn discard_structural_value(
         StructuralRuntimePlace,
         crate::storage::element_views::ElementView,
     >,
-    retired: &mut Vec<(PlaceId, TerminalStructuralValue, Option<ReferenceReferent>)>,
+    retired: &mut Vec<(
+        PlaceId,
+        TerminalStructuralValue,
+        Option<Box<ReferenceReferent>>,
+    )>,
     place: PlaceId,
     machine: &terminal_psi::TerminalMachine,
 ) -> Option<TerminalStructuralValue> {
@@ -143,7 +176,7 @@ pub(crate) fn discard_structural_value(
     let origin = referents
         .get(&StructuralRuntimePlace::from(&value))
         .cloned();
-    retired.push((place, value.clone(), origin));
+    push_retired_structural_home(retired, Some(machine), place, value.clone(), origin);
     if machine
         .structural_parameter(place)
         .is_some_and(|parameter| parameter.access != StructuralAccess::Owned)

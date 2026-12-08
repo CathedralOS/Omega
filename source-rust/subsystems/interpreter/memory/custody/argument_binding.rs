@@ -4,14 +4,14 @@ pub(crate) fn bind_arguments(
     parameters: &[terminal_psi::ValueDeclaration],
     arguments: &[TerminalScalarValue],
     account: Option<&EvaluationInvocationAccount>,
-) -> Result<RuntimeRows<ValueId, TerminalScalarValue>, TerminalInterpretError> {
+) -> Result<crate::storage::scalar_slots::ScalarSlots, TerminalInterpretError> {
     if arguments.len() != parameters.len() {
         return Err(TerminalInterpretError::ArgumentCount {
             expected: parameters.len(),
             actual: arguments.len(),
         });
     }
-    let mut values = RuntimeRows::new(account);
+    let mut values = crate::storage::scalar_slots::ScalarSlots::new(account);
     for (parameter, argument) in parameters.iter().zip(arguments) {
         if parameter.scalar_type != argument.scalar_type() {
             return Err(TerminalInterpretError::ArgumentType {

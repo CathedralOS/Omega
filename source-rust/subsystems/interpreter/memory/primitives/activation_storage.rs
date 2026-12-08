@@ -141,6 +141,10 @@ impl RuntimeActivationStorage {
         Ok(())
     }
 
+    pub(crate) fn has_ledgers(&self) -> bool {
+        !self.ledgers.is_empty()
+    }
+
     pub(crate) fn new(account: Option<&EvaluationInvocationAccount>) -> Self {
         Self {
             ledgers: RuntimeRows::new(account),

@@ -1,0 +1,307 @@
+//! Dense register-slot storage for per-frame `ValueId -> TerminalScalarValue`
+//! bindings, with exact `EvaluationStorageLease` accounting and slab recycling.
+//!
+//! `ValueId`s in a `TerminalMachine` are dense `NonZeroU32`s starting at 1.
+//! Storing them in a flat `Vec<Option<TerminalScalarValue>>` replaces O(log N)
+//! `BTreeMap` lookups and node allocations on every instruction with an O(1)
+//! slice index, while keeping a flat sorted overflow `Vec` for synthetic test
+//! IDs above `DENSE_LIMIT`.
+
+use crate::boundary::errors::TerminalInterpretError;
+use crate::boundary::values::TerminalScalarValue;
+use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
+use build_model::contracts::EvaluationAccountingError;
+use semantic_vocabulary::ValueId;
+
+const DENSE_LIMIT: u64 = 65_536;
+const MAX_POOLED_SLABS: usize = 64;
+const MAX_POOLED_SLAB_CAP: usize = 4096;
+
+fn reserve_row(
+    lease: &mut Option<EvaluationStorageLease>,
+    account: Option<&EvaluationInvocationAccount>,
+) -> Result<(), TerminalInterpretError> {
+    if let Some(lease) = lease {
+        lease.grow(1, 0).map_err(TerminalInterpretError::Storage)?;
+    } else if let Some(account) = account {
+        *lease = Some(
+            account
+                .reserve_storage(1, 0)
+                .map_err(TerminalInterpretError::Storage)?,
+        );
+    }
+    Ok(())
+}
+
+#[derive(Debug)]
+pub(crate) struct ScalarSlots {
+    slots: Vec<Option<TerminalScalarValue>>,
+    overflow: Vec<(ValueId, TerminalScalarValue)>,
+    live_count: usize,
+    lease: Option<EvaluationStorageLease>,
+    account: Option<EvaluationInvocationAccount>,
+}
+
+impl ScalarSlots {
+    pub(crate) fn new(account: Option<&EvaluationInvocationAccount>) -> Self {
+        Self {
+            slots: Vec::new(),
+            overflow: Vec::new(),
+            live_count: 0,
+            lease: None,
+            account: account.cloned(),
+        }
+    }
+
+    pub(crate) fn with_recycled_slab(
+        account: Option<&EvaluationInvocationAccount>,
+        mut slab: Vec<Option<TerminalScalarValue>>,
+    ) -> Self {
+        slab.clear();
+        Self {
+            slots: slab,
+            overflow: Vec::new(),
+            live_count: 0,
+            lease: None,
+            account: account.cloned(),
+        }
+    }
+
+    pub(crate) fn recycle_into(mut self, pool: &mut Vec<Vec<Option<TerminalScalarValue>>>) {
+        if pool.len() < MAX_POOLED_SLABS
+            && self.slots.capacity() > 0
+            && self.slots.capacity() <= MAX_POOLED_SLAB_CAP
+        {
+            self.slots.clear();
+            pool.push(self.slots);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn dense_index(key: ValueId) -> Option<usize> {
+        let raw = key.get();
+        if raw <= DENSE_LIMIT {
+            Some((raw - 1) as usize)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub(crate) fn get(&self, key: &ValueId) -> Option<&TerminalScalarValue> {
+        if let Some(idx) = Self::dense_index(*key) {
+            self.slots.get(idx).and_then(Option::as_ref)
+        } else {
+            self.overflow
+                .binary_search_by_key(key, |(k, _)| *k)
+                .ok()
+                .map(|pos| &self.overflow[pos].1)
+        }
+    }
+
+    #[inline]
+    pub(crate) fn get_dense(&self, idx: usize) -> Option<&TerminalScalarValue> {
+        self.slots.get(idx).and_then(Option::as_ref)
+    }
+
+    #[inline]
+    pub(crate) fn set_dense(
+        &mut self,
+        idx: usize,
+        value: TerminalScalarValue,
+    ) -> Result<Option<TerminalScalarValue>, TerminalInterpretError> {
+        if idx < self.slots.len() {
+            if let Some(existing) = &mut self.slots[idx] {
+                return Ok(Some(std::mem::replace(existing, value)));
+            }
+            if self.account.is_some() {
+                reserve_row(&mut self.lease, self.account.as_ref())?;
+            }
+            self.slots[idx] = Some(value);
+            self.live_count += 1;
+            return Ok(None);
+        }
+        if self.account.is_some() {
+            reserve_row(&mut self.lease, self.account.as_ref())?;
+        }
+        self.slots.resize(idx + 1, None);
+        self.slots[idx] = Some(value);
+        self.live_count += 1;
+        Ok(None)
+    }
+
+    #[inline]
+    pub(crate) fn insert_vacant(
+        &mut self,
+        key: ValueId,
+        value: TerminalScalarValue,
+    ) -> Result<&mut TerminalScalarValue, TerminalInterpretError> {
+        if let Some(idx) = Self::dense_index(key) {
+            if idx < self.slots.len() && self.slots[idx].is_some() {
+                return Err(crate::boundary::errors::malformed());
+            }
+            if self.account.is_some() {
+                reserve_row(&mut self.lease, self.account.as_ref())?;
+            }
+            if idx >= self.slots.len() {
+                self.slots.resize(idx + 1, None);
+            }
+            self.live_count += 1;
+            Ok(self.slots[idx].insert(value))
+        } else {
+            match self.overflow.binary_search_by_key(&key, |(k, _)| *k) {
+                Ok(_) => Err(crate::boundary::errors::malformed()),
+                Err(pos) => {
+                    if self.account.is_some() {
+                        reserve_row(&mut self.lease, self.account.as_ref())?;
+                    }
+                    self.overflow.insert(pos, (key, value));
+                    self.live_count += 1;
+                    Ok(&mut self.overflow[pos].1)
+                }
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn insert(
+        &mut self,
+        key: ValueId,
+        value: TerminalScalarValue,
+    ) -> Result<Option<TerminalScalarValue>, TerminalInterpretError> {
+        if let Some(idx) = Self::dense_index(key) {
+            self.set_dense(idx, value)
+        } else {
+            match self.overflow.binary_search_by_key(&key, |(k, _)| *k) {
+                Ok(pos) => Ok(Some(std::mem::replace(&mut self.overflow[pos].1, value))),
+                Err(pos) => {
+                    if self.account.is_some() {
+                        reserve_row(&mut self.lease, self.account.as_ref())?;
+                    }
+                    self.overflow.insert(pos, (key, value));
+                    self.live_count += 1;
+                    Ok(None)
+                }
+            }
+        }
+    }
+
+    fn retire_removed_rows(&mut self) {
+        if let Some(lease) = &mut self.lease {
+            lease.truncate_cells(u64::try_from(self.live_count).unwrap_or(u64::MAX));
+        }
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn remove(&mut self, key: &ValueId) -> Option<TerminalScalarValue> {
+        let removed = if let Some(idx) = Self::dense_index(*key) {
+            self.slots.get_mut(idx).and_then(Option::take)
+        } else {
+            self.overflow
+                .binary_search_by_key(key, |(k, _)| *k)
+                .ok()
+                .map(|pos| self.overflow.remove(pos).1)
+        };
+        if removed.is_some() {
+            self.live_count -= 1;
+            self.retire_removed_rows();
+        }
+        removed
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn clear(&mut self) {
+        self.slots.clear();
+        self.overflow.clear();
+        self.live_count = 0;
+        self.lease = None;
+    }
+
+    pub(crate) fn take(&mut self) -> Self {
+        let empty = Self::new(self.account.as_ref());
+        std::mem::replace(self, empty)
+    }
+
+    pub(crate) fn take_with_slab(&mut self, slab: Vec<Option<TerminalScalarValue>>) -> Self {
+        let empty = Self::with_recycled_slab(self.account.as_ref(), slab);
+        std::mem::replace(self, empty)
+    }
+
+    pub(crate) fn validate_append(&self, other: &Self) -> Result<(), TerminalInterpretError> {
+        if other.live_count == 0 {
+            return Ok(());
+        }
+        let compatible = match (&self.account, &other.account) {
+            (Some(left), Some(right)) => left.same_invocation(right),
+            (None, None) => true,
+            _ => false,
+        };
+        if !compatible {
+            return Err(TerminalInterpretError::Storage(
+                EvaluationAccountingError::LeaseAccountMismatch,
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn append(&mut self, other: &mut Self) -> Result<(), TerminalInterpretError> {
+        self.validate_append(other)?;
+        if other.live_count == 0 {
+            return Ok(());
+        }
+        match (&mut self.lease, &mut other.lease) {
+            (Some(destination), Some(source)) => destination
+                .absorb(source)
+                .map_err(TerminalInterpretError::Storage)?,
+            (None, _) => self.lease = other.lease.take(),
+            _ => {}
+        }
+        if other.slots.len() > self.slots.len() {
+            self.slots.resize(other.slots.len(), None);
+        }
+        for (idx, entry) in other.slots.iter_mut().enumerate() {
+            if let Some(value) = entry.take()
+                && self.slots[idx].replace(value).is_none()
+            {
+                self.live_count += 1;
+            }
+        }
+        for (k, v) in other.overflow.drain(..) {
+            match self.overflow.binary_search_by_key(&k, |(key, _)| *key) {
+                Ok(pos) => self.overflow[pos].1 = v,
+                Err(pos) => {
+                    self.overflow.insert(pos, (k, v));
+                    self.live_count += 1;
+                }
+            }
+        }
+        other.live_count = 0;
+        self.retire_removed_rows();
+        Ok(())
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn len(&self) -> usize {
+        self.live_count
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.live_count == 0
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn contains_key(&self, key: &ValueId) -> bool {
+        self.get(key).is_some()
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (ValueId, &TerminalScalarValue)> + '_ {
+        let dense = self.slots.iter().enumerate().filter_map(|(idx, slot)| {
+            let value = slot.as_ref()?;
+            let id = ValueId::new(u64::try_from(idx + 1).ok()?)?;
+            Some((id, value))
+        });
+        let overflow = self.overflow.iter().map(|(k, v)| (*k, v));
+        dense.chain(overflow)
+    }
+}

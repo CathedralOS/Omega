@@ -82,7 +82,7 @@ impl TerminalExecution<'_> {
                         &retired,
                     ))
                     .cloned();
-                self.retired_structural_homes.push((place, retired, origin));
+                self.record_retired_structural_home(place, retired, origin);
             }
             self.byte_sequence_values.remove(&place);
             self.element_view_values.remove(&place);

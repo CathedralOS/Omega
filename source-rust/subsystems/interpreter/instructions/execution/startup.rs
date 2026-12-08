@@ -167,6 +167,7 @@ impl<'artifact> TerminalExecution<'artifact> {
             native_code_layouts: installation
                 .and_then(|supplies| supplies.native_code_layouts.clone()),
             values,
+            free_scalar_slabs: Vec::new(),
             borrowed_entry_storage,
             structural_values,
             linear_homes: RuntimeRows::new(account.as_ref()),
@@ -181,6 +182,7 @@ impl<'artifact> TerminalExecution<'artifact> {
             local_structural_identities,
             next_scalar_collection_identity: 1024,
             retired_descriptor_homes: Vec::new(),
+            retired_storage_dirty: false,
             retired_on_block_entry: BTreeMap::new(),
             retired_structural_homes: Vec::new(),
             structural_scalar_fields: ScalarStorageRows::new(account.as_ref()),
