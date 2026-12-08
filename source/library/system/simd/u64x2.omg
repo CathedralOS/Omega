@@ -121,6 +121,20 @@ public machine wrapping_sub(
     |simd|::Lanes { values: values }
 }
 
+public machine shift_left<const Count: u64>(source: @|simd|::Lanes<u64, 2>) -> |simd|::Lanes<u64, 2>
+requires Count < 64u64 {
+    mutable values: [u64; 2];
+    asm { vpsllq values, source.values, Count }
+    |simd|::Lanes { values: values }
+}
+
+public machine shift_right<const Count: u64>(source: @|simd|::Lanes<u64, 2>) -> |simd|::Lanes<u64, 2>
+requires Count < 64u64 {
+    mutable values: [u64; 2];
+    asm { vpsrlq values, source.values, Count }
+    |simd|::Lanes { values: values }
+}
+
 public machine wrapping_mul(
     left: @|simd|::Lanes<u64, 2>,
     right: @|simd|::Lanes<u64, 2>

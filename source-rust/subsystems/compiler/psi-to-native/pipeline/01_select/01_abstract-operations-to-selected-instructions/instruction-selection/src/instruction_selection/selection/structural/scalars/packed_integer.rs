@@ -700,6 +700,42 @@ pub(crate) fn emit(
                         .packed_shift_right_logical_u32x4
                         .ok_or_else(invalid)?,
                 ),
+                PackedIntegerUnaryOperation::ShiftLeftI16x8 { count } => (
+                    16,
+                    SelectedInstructionKind::PackedShiftLeftI16x8 { count: *count },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_shift_left_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::ShiftRightLogicalI16x8 { count } => (
+                    16,
+                    SelectedInstructionKind::PackedShiftRightLogicalI16x8 { count: *count },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_shift_right_logical_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::ShiftLeftU64x2 { count } => (
+                    16,
+                    SelectedInstructionKind::PackedShiftLeftU64x2 { count: *count },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_shift_left_u64x2
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::ShiftRightLogicalU64x2 { count } => (
+                    16,
+                    SelectedInstructionKind::PackedShiftRightLogicalU64x2 { count: *count },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_shift_right_logical_u64x2
+                        .ok_or_else(invalid)?,
+                ),
                 PackedIntegerUnaryOperation::WidenI16x4ToI32x4 => (
                     8,
                     SelectedInstructionKind::PackedWidenI16x4ToI32x4,
@@ -1543,6 +1579,22 @@ fn packed_reg_equivalent(
             K::PackedShiftRightLogicalU32x4Reg { count },
             keys.packed_shift_right_logical_u32x4_reg?,
         )),
+        K::PackedShiftLeftI16x8 { count } => Some((
+            K::PackedShiftLeftI16x8Reg { count },
+            keys.packed_shift_left_i16x8_reg?,
+        )),
+        K::PackedShiftRightLogicalI16x8 { count } => Some((
+            K::PackedShiftRightLogicalI16x8Reg { count },
+            keys.packed_shift_right_logical_i16x8_reg?,
+        )),
+        K::PackedShiftLeftU64x2 { count } => Some((
+            K::PackedShiftLeftU64x2Reg { count },
+            keys.packed_shift_left_u64x2_reg?,
+        )),
+        K::PackedShiftRightLogicalU64x2 { count } => Some((
+            K::PackedShiftRightLogicalU64x2Reg { count },
+            keys.packed_shift_right_logical_u64x2_reg?,
+        )),
         K::PackedShiftRightArithmeticI32x4 { count } => Some((
             K::PackedShiftRightArithmeticI32x4Reg { count },
             keys.packed_shift_right_i32x4_reg?,
@@ -1935,6 +1987,22 @@ fn packed_consumer_admits_aarch64_vector(
                 ),
                 PackedIntegerUnaryOperation::ShiftRightLogicalU32x4 { count } => (
                     SelectedInstructionKind::PackedShiftRightLogicalU32x4 { count: *count },
+                    16,
+                ),
+                PackedIntegerUnaryOperation::ShiftLeftI16x8 { count } => (
+                    SelectedInstructionKind::PackedShiftLeftI16x8 { count: *count },
+                    16,
+                ),
+                PackedIntegerUnaryOperation::ShiftRightLogicalI16x8 { count } => (
+                    SelectedInstructionKind::PackedShiftRightLogicalI16x8 { count: *count },
+                    16,
+                ),
+                PackedIntegerUnaryOperation::ShiftLeftU64x2 { count } => (
+                    SelectedInstructionKind::PackedShiftLeftU64x2 { count: *count },
+                    16,
+                ),
+                PackedIntegerUnaryOperation::ShiftRightLogicalU64x2 { count } => (
+                    SelectedInstructionKind::PackedShiftRightLogicalU64x2 { count: *count },
                     16,
                 ),
                 PackedIntegerUnaryOperation::WidenI16x4ToI32x4 => {

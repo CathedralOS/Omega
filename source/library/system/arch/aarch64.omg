@@ -749,6 +749,31 @@ requires Count < 16u64 {
     Int16x8 { lanes: out }
 }
 
+public machine vshlq_n_s16<const Count: u64>(a: @Int16x8) -> Int16x8
+requires Count < 16u64 {
+    mutable out: [i16; 8];
+    asm { vpsllw out, a.lanes, Count }
+    Int16x8 { lanes: out }
+}
+
+public machine vshlq_n_u16<const Count: u64>(a: @Uint16x8) -> Uint16x8
+requires Count < 16u64 {
+    let sa: Int16x8 = vreinterpretq_s16_u16(a);
+    mutable out: [i16; 8];
+    asm { vpsllw out, sa.lanes, Count }
+    let packed: Int16x8 = Int16x8 { lanes: out };
+    vreinterpretq_u16_s16(@packed)
+}
+
+public machine vshrq_n_u16<const Count: u64>(a: @Uint16x8) -> Uint16x8
+requires Count < 16u64 {
+    let sa: Int16x8 = vreinterpretq_s16_u16(a);
+    mutable out: [i16; 8];
+    asm { vpsrlw out, sa.lanes, Count }
+    let packed: Int16x8 = Int16x8 { lanes: out };
+    vreinterpretq_u16_s16(@packed)
+}
+
 // --- NEON 32-bit, DotProd, and rounding shifts ---
 
 public machine vaddq_u32(a: @Uint32x4, b: @Uint32x4) -> Uint32x4 {
@@ -891,6 +916,27 @@ public machine vcgtq_s64(a: @Int64x2, b: @Int64x2) -> Uint64x2 {
     let ub: Uint64x2 = vreinterpretq_u64_s64(b);
     mutable out: [u64; 2];
     asm { vpcmpgtq out, ua.lanes, ub.lanes }
+    Uint64x2 { lanes: out }
+}
+
+public machine vshlq_n_u64<const Count: u64>(a: @Uint64x2) -> Uint64x2
+requires Count < 64u64 {
+    mutable out: [u64; 2];
+    asm { vpsllq out, a.lanes, Count }
+    Uint64x2 { lanes: out }
+}
+
+public machine vshlq_n_s64<const Count: u64>(a: @Int64x2) -> Int64x2
+requires Count < 64u64 {
+    let ua: Uint64x2 = vreinterpretq_u64_s64(a);
+    let shifted: Uint64x2 = vshlq_n_u64::<Count>(@ua);
+    vreinterpretq_s64_u64(@shifted)
+}
+
+public machine vshrq_n_u64<const Count: u64>(a: @Uint64x2) -> Uint64x2
+requires Count < 64u64 {
+    mutable out: [u64; 2];
+    asm { vpsrlq out, a.lanes, Count }
     Uint64x2 { lanes: out }
 }
 

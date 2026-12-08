@@ -322,6 +322,14 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedAbsI16x8 => return self.rows.packed_abs_i16x8,
             MachineSemanticKind::PackedSqrtF32x4 => return self.rows.packed_sqrt_f32x4,
             MachineSemanticKind::PackedSqrtF64x2 => return self.rows.packed_sqrt_f64x2,
+            MachineSemanticKind::PackedShiftLeftI16x8 => return self.rows.packed_shift_left_i16x8,
+            MachineSemanticKind::PackedShiftRightLogicalI16x8 => {
+                return self.rows.packed_shift_right_logical_i16x8;
+            }
+            MachineSemanticKind::PackedShiftLeftU64x2 => return self.rows.packed_shift_left_u64x2,
+            MachineSemanticKind::PackedShiftRightLogicalU64x2 => {
+                return self.rows.packed_shift_right_logical_u64x2;
+            }
             MachineSemanticKind::PackedAddU32x4 => return self.rows.packed_add_u32x4,
             MachineSemanticKind::PackedUdotU8x16ToU32x4 => {
                 return self.rows.packed_udot_u8x16_to_u32x4;
@@ -513,6 +521,18 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedAbsI16x8Reg => return self.rows.packed_abs_i16x8_reg,
             MachineSemanticKind::PackedSqrtF32x4Reg => return self.rows.packed_sqrt_f32x4_reg,
             MachineSemanticKind::PackedSqrtF64x2Reg => return self.rows.packed_sqrt_f64x2_reg,
+            MachineSemanticKind::PackedShiftLeftI16x8Reg => {
+                return self.rows.packed_shift_left_i16x8_reg;
+            }
+            MachineSemanticKind::PackedShiftRightLogicalI16x8Reg => {
+                return self.rows.packed_shift_right_logical_i16x8_reg;
+            }
+            MachineSemanticKind::PackedShiftLeftU64x2Reg => {
+                return self.rows.packed_shift_left_u64x2_reg;
+            }
+            MachineSemanticKind::PackedShiftRightLogicalU64x2Reg => {
+                return self.rows.packed_shift_right_logical_u64x2_reg;
+            }
             MachineSemanticKind::PackedAddU32x4Reg => return self.rows.packed_add_u32x4_reg,
             MachineSemanticKind::PackedUdotU8x16ToU32x4Reg => {
                 return self.rows.packed_udot_u8x16_to_u32x4_reg;

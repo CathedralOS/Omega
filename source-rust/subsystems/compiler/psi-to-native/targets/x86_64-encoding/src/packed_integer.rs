@@ -264,6 +264,18 @@ pub enum Instruction {
         xmm: u8,
         count: u8,
     },
+    ShiftRightLogicalWords {
+        xmm: u8,
+        count: u8,
+    },
+    ShiftLeftQuadwords {
+        xmm: u8,
+        count: u8,
+    },
+    ShiftRightLogicalQuadwords {
+        xmm: u8,
+        count: u8,
+    },
     ShiftLeftDoublewords {
         xmm: u8,
         count: u8,
@@ -571,6 +583,21 @@ pub enum Instruction {
         count: u8,
     },
     VpsllwImm {
+        destination_xmm: u8,
+        source_xmm: u8,
+        count: u8,
+    },
+    VpsrlwImm {
+        destination_xmm: u8,
+        source_xmm: u8,
+        count: u8,
+    },
+    VpsllqImm {
+        destination_xmm: u8,
+        source_xmm: u8,
+        count: u8,
+    },
+    VpsrlqImm {
         destination_xmm: u8,
         source_xmm: u8,
         count: u8,
@@ -1341,6 +1368,51 @@ impl Instruction {
                 mem_disp: None,
                 imm8: Some(count),
             }),
+            Self::VpsrlwImm {
+                destination_xmm,
+                source_xmm,
+                count,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: destination_xmm,
+                opcode: 0x71,
+                reg: 2,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: Some(count),
+            }),
+            Self::VpsllqImm {
+                destination_xmm,
+                source_xmm,
+                count,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: destination_xmm,
+                opcode: 0x73,
+                reg: 6,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: Some(count),
+            }),
+            Self::VpsrlqImm {
+                destination_xmm,
+                source_xmm,
+                count,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: destination_xmm,
+                opcode: 0x73,
+                reg: 2,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: Some(count),
+            }),
             Self::VpslldImm {
                 destination_xmm,
                 source_xmm,
@@ -1810,7 +1882,9 @@ impl Instruction {
             return None;
         }
         match spec.opcode {
-            0x71 | 0x73 if spec.imm8.is_some_and(|c| c >= 16) => return None,
+            0x71 if spec.imm8.is_some_and(|c| c >= 16) => return None,
+            0x73 if matches!(spec.reg, 3 | 7) && spec.imm8.is_some_and(|c| c >= 16) => return None,
+            0x73 if matches!(spec.reg, 2 | 6) && spec.imm8.is_some_and(|c| c >= 64) => return None,
             0x72 if spec.imm8.is_some_and(|c| c >= 32) => return None,
             0xc4 | 0xc5 if spec.imm8.is_some_and(|l| l >= 8) => return None,
             0x22 if spec.imm8.is_some_and(|l| l >= 2) => return None,
@@ -2598,6 +2672,48 @@ impl Instruction {
                         tail,
                     )
                 }
+                (1, 1, false, 0x71) if reg == 2 => {
+                    let (&count, tail) = after_modrm.split_first()?;
+                    if count >= 16 {
+                        return None;
+                    }
+                    (
+                        Self::VpsrlwImm {
+                            destination_xmm: vvvv,
+                            source_xmm: rm,
+                            count,
+                        },
+                        tail,
+                    )
+                }
+                (1, 1, false, 0x73) if reg == 6 => {
+                    let (&count, tail) = after_modrm.split_first()?;
+                    if count >= 64 {
+                        return None;
+                    }
+                    (
+                        Self::VpsllqImm {
+                            destination_xmm: vvvv,
+                            source_xmm: rm,
+                            count,
+                        },
+                        tail,
+                    )
+                }
+                (1, 1, false, 0x73) if reg == 2 => {
+                    let (&count, tail) = after_modrm.split_first()?;
+                    if count >= 64 {
+                        return None;
+                    }
+                    (
+                        Self::VpsrlqImm {
+                            destination_xmm: vvvv,
+                            source_xmm: rm,
+                            count,
+                        },
+                        tail,
+                    )
+                }
                 (1, 1, false, 0x72) if reg == 6 => {
                     let (&count, tail) = after_modrm.split_first()?;
                     if count >= 32 {
@@ -3181,6 +3297,24 @@ impl Instruction {
                 }
                 (0x66, 0x71, 6, xmm, true, Some(count))
             }
+            Self::ShiftRightLogicalWords { xmm, count } => {
+                if count >= 16 {
+                    return None;
+                }
+                (0x66, 0x71, 2, xmm, true, Some(count))
+            }
+            Self::ShiftLeftQuadwords { xmm, count } => {
+                if count >= 64 {
+                    return None;
+                }
+                (0x66, 0x73, 6, xmm, true, Some(count))
+            }
+            Self::ShiftRightLogicalQuadwords { xmm, count } => {
+                if count >= 64 {
+                    return None;
+                }
+                (0x66, 0x73, 2, xmm, true, Some(count))
+            }
             Self::ShiftLeftDoublewords { xmm, count } => {
                 if count >= 32 {
                     return None;
@@ -3693,6 +3827,19 @@ impl Instruction {
                 0x71 if reg == 6 => {
                     let (&count, tail) = rest.split_first()?;
                     (count < 16).then_some((Self::ShiftLeftWords { xmm: rm, count }, tail))
+                }
+                0x71 if reg == 2 => {
+                    let (&count, tail) = rest.split_first()?;
+                    (count < 16).then_some((Self::ShiftRightLogicalWords { xmm: rm, count }, tail))
+                }
+                0x73 if reg == 6 => {
+                    let (&count, tail) = rest.split_first()?;
+                    (count < 64).then_some((Self::ShiftLeftQuadwords { xmm: rm, count }, tail))
+                }
+                0x73 if reg == 2 => {
+                    let (&count, tail) = rest.split_first()?;
+                    (count < 64)
+                        .then_some((Self::ShiftRightLogicalQuadwords { xmm: rm, count }, tail))
                 }
                 0x72 if reg == 6 => {
                     let (&count, tail) = rest.split_first()?;
@@ -4527,9 +4674,48 @@ mod tests {
             }),
             [0xc5, 0xf9, 0x72, 0xd1, 0x1f]
         );
+        assert_eq!(
+            encode_check(ShiftRightLogicalWords { xmm: 0, count: 15 }),
+            [0x66, 0x0f, 0x71, 0xd0, 0x0f]
+        );
+        assert_eq!(
+            encode_check(ShiftLeftQuadwords { xmm: 0, count: 40 }),
+            [0x66, 0x0f, 0x73, 0xf0, 0x28]
+        );
+        assert_eq!(
+            encode_check(ShiftRightLogicalQuadwords { xmm: 0, count: 63 }),
+            [0x66, 0x0f, 0x73, 0xd0, 0x3f]
+        );
+        assert_eq!(
+            encode_check(VpsrlwImm {
+                destination_xmm: 0,
+                source_xmm: 1,
+                count: 15,
+            }),
+            [0xc5, 0xf9, 0x71, 0xd1, 0x0f]
+        );
+        assert_eq!(
+            encode_check(VpsllqImm {
+                destination_xmm: 0,
+                source_xmm: 1,
+                count: 40,
+            }),
+            [0xc5, 0xf9, 0x73, 0xf1, 0x28]
+        );
+        assert_eq!(
+            encode_check(VpsrlqImm {
+                destination_xmm: 0,
+                source_xmm: 1,
+                count: 63,
+            }),
+            [0xc5, 0xf9, 0x73, 0xd1, 0x3f]
+        );
         for invalid in [
             ShiftLeftDoublewords { xmm: 0, count: 32 },
             ShiftRightLogicalDoublewords { xmm: 0, count: 32 },
+            ShiftRightLogicalWords { xmm: 0, count: 16 },
+            ShiftLeftQuadwords { xmm: 0, count: 64 },
+            ShiftRightLogicalQuadwords { xmm: 0, count: 64 },
             VpslldImm {
                 destination_xmm: 0,
                 source_xmm: 1,
@@ -4539,6 +4725,21 @@ mod tests {
                 destination_xmm: 0,
                 source_xmm: 1,
                 count: 32,
+            },
+            VpsrlwImm {
+                destination_xmm: 0,
+                source_xmm: 1,
+                count: 16,
+            },
+            VpsllqImm {
+                destination_xmm: 0,
+                source_xmm: 1,
+                count: 64,
+            },
+            VpsrlqImm {
+                destination_xmm: 0,
+                source_xmm: 1,
+                count: 64,
             },
         ] {
             let mut out = Vec::new();

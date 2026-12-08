@@ -1696,6 +1696,62 @@ impl<'a> BlockCtx<'a> {
                 self.vec_high8_zero.insert(v, false);
                 (Some(id), v)
             }
+            SelectedInstructionKind::PackedShiftLeftI16x8 { count } => {
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedShiftLeftI16x8Reg { count: *count },
+                    self.packed_keys
+                        .shift_left_i16x8_reg
+                        .ok_or_else(StructuralRewriteError::custody)?,
+                    &[inputs[0]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
+            SelectedInstructionKind::PackedShiftRightLogicalI16x8 { count } => {
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedShiftRightLogicalI16x8Reg { count: *count },
+                    self.packed_keys
+                        .shift_right_logical_i16x8_reg
+                        .ok_or_else(StructuralRewriteError::custody)?,
+                    &[inputs[0]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
+            SelectedInstructionKind::PackedShiftLeftU64x2 { count } => {
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedShiftLeftU64x2Reg { count: *count },
+                    self.packed_keys
+                        .shift_left_u64x2_reg
+                        .ok_or_else(StructuralRewriteError::custody)?,
+                    &[inputs[0]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
+            SelectedInstructionKind::PackedShiftRightLogicalU64x2 { count } => {
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedShiftRightLogicalU64x2Reg { count: *count },
+                    self.packed_keys
+                        .shift_right_logical_u64x2_reg
+                        .ok_or_else(StructuralRewriteError::custody)?,
+                    &[inputs[0]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
             SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 { count } => {
                 let (id, v) = self.emit_def_inst(
                     out,

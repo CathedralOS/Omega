@@ -6596,9 +6596,11 @@ machine emit_simd_packed(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64
 
     machine check_shape(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, pk: u64, aux: u64, shape: u64) -> bool
     requires vb <= 16777216, ins.dst <= |fir|::MAX_VALS, ins.arg0 <= |fir|::MAX_VALS terminates? {
+        let is_w16: bool = pk == 21 || pk == 112 || pk == 113;
+        let is_q64: bool = pk == 114 || pk == 115;
         let shape_ok: bool = shape == 1
             || (shape == 2 && ins.arg1 > 0 && ins.arg1 <= |fir|::MAX_VALS)
-            || (shape == 3 && ((pk == 21 && aux < 16) || (pk != 21 && aux < 32)))
+            || (shape == 3 && ((is_w16 && aux < 16) || (is_q64 && aux < 64) || (!is_w16 && !is_q64 && aux < 32)))
             || (shape == 4 && ins.arg1 > 0 && ins.arg1 <= |fir|::MAX_VALS && aux > 0 && aux <= |fir|::MAX_VALS)
             || (shape == 5 && ins.arg1 > 0 && ins.arg1 <= |fir|::MAX_VALS && aux < 32);
         transition shape > 0 && shape_ok {
@@ -6756,6 +6758,10 @@ machine emit_simd_packed(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64
             109 -> emit_ssse3_rr(out, 55, 193), // vpcmpgtq: pcmpgtq xmm0, xmm1 (66 0F 38 37 C1)
             110 -> emit_sse_ps_rr(out, 81, 192), // vsqrtps: sqrtps xmm0, xmm0 (0F 51 C0)
             111 -> emit_sse2_rr(out, 81, 192),   // vsqrtpd: sqrtpd xmm0, xmm0 (66 0F 51 C0)
+            112 -> emit_sse2_sh_imm(out, 113, 240, (aux & 15) as u8), // vpsllw: psllw xmm0, imm8 (66 0F 71 F0 ib)
+            113 -> emit_sse2_sh_imm(out, 113, 208, (aux & 15) as u8), // vpsrlw: psrlw xmm0, imm8 (66 0F 71 D0 ib)
+            114 -> emit_sse2_sh_imm(out, 115, 240, (aux & 63) as u8), // vpsllq: psllq xmm0, imm8 (66 0F 73 F0 ib)
+            115 -> emit_sse2_sh_imm(out, 115, 208, (aux & 63) as u8), // vpsrlq: psrlq xmm0, imm8 (66 0F 73 D0 ib)
             _ -> false
         }
     }

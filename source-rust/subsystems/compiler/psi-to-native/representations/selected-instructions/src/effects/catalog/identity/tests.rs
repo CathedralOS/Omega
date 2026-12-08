@@ -313,6 +313,14 @@ fn keys() -> SelectedConstraintKeys {
             packed_sqrt_f64x2: Some(instruction(1177)),
             packed_sqrt_f32x4_reg: Some(instruction(1178)),
             packed_sqrt_f64x2_reg: Some(instruction(1179)),
+            packed_shift_left_i16x8: Some(instruction(1180)),
+            packed_shift_right_logical_i16x8: Some(instruction(1181)),
+            packed_shift_left_u64x2: Some(instruction(1182)),
+            packed_shift_right_logical_u64x2: Some(instruction(1183)),
+            packed_shift_left_i16x8_reg: Some(instruction(1184)),
+            packed_shift_right_logical_i16x8_reg: Some(instruction(1185)),
+            packed_shift_left_u64x2_reg: Some(instruction(1186)),
+            packed_shift_right_logical_u64x2_reg: Some(instruction(1187)),
             copy_bytes: Some(instruction(40)),
             zero_bytes: Some(instruction(60)),
             scan_byte_sequence: Some(instruction(41)),
@@ -1002,7 +1010,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 395] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 403] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1346,6 +1354,20 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 395] = [
     (MachineAlternativeFamily::PackedSqrtF64x2, 521),
     (MachineAlternativeFamily::PackedSqrtF32x4Reg, 522),
     (MachineAlternativeFamily::PackedSqrtF64x2Reg, 523),
+    (MachineAlternativeFamily::PackedShiftLeftI16x8, 524),
+    (MachineAlternativeFamily::PackedShiftRightLogicalI16x8, 525),
+    (MachineAlternativeFamily::PackedShiftLeftU64x2, 526),
+    (MachineAlternativeFamily::PackedShiftRightLogicalU64x2, 527),
+    (MachineAlternativeFamily::PackedShiftLeftI16x8Reg, 528),
+    (
+        MachineAlternativeFamily::PackedShiftRightLogicalI16x8Reg,
+        529,
+    ),
+    (MachineAlternativeFamily::PackedShiftLeftU64x2Reg, 530),
+    (
+        MachineAlternativeFamily::PackedShiftRightLogicalU64x2Reg,
+        531,
+    ),
     (MachineAlternativeFamily::CopyBytes, 59),
     (MachineAlternativeFamily::BitwiseAndI64, 51),
     (MachineAlternativeFamily::BitwiseXorI64, 52),

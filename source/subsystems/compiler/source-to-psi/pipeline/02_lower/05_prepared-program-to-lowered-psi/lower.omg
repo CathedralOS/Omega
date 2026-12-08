@@ -10524,6 +10524,10 @@ machine lookup_simd_packed_op(src: @[u8], s: u64, l: u64) -> u64 terminates? {
     let m109: [u8; 8] = "vpcmpgtq";
     let m110: [u8; 7] = "vsqrtps";
     let m111: [u8; 7] = "vsqrtpd";
+    let m112: [u8; 6] = "vpsllw";
+    let m113: [u8; 6] = "vpsrlw";
+    let m114: [u8; 6] = "vpsllq";
+    let m115: [u8; 6] = "vpsrlq";
     transition {
         span_eq(src, s, l, @m36[..]) -> |fir|::SIMD_PK_VCLMUL_STEP,
         span_eq(src, s, l, @m37[..]) -> |fir|::SIMD_PK_VADDPS,
@@ -10596,6 +10600,10 @@ machine lookup_simd_packed_op(src: @[u8], s: u64, l: u64) -> u64 terminates? {
         span_eq(src, s, l, @m109[..]) -> |fir|::SIMD_PK_VPCMPGTQ,
         span_eq(src, s, l, @m110[..]) -> |fir|::SIMD_PK_VSQRTPS,
         span_eq(src, s, l, @m111[..]) -> |fir|::SIMD_PK_VSQRTPD,
+        span_eq(src, s, l, @m112[..]) -> |fir|::SIMD_PK_VPSLLW,
+        span_eq(src, s, l, @m113[..]) -> |fir|::SIMD_PK_VPSRLW,
+        span_eq(src, s, l, @m114[..]) -> |fir|::SIMD_PK_VPSLLQ,
+        span_eq(src, s, l, @m115[..]) -> |fir|::SIMD_PK_VPSRLQ,
         _ -> 0
     }
     }
@@ -10747,7 +10755,9 @@ requires i < 4090 terminates? {
     ) -> u64
     requires op2_i < 4094, dst_pid < |fir|::MAX_PLACES terminates? {
         let pi: |lex|::ParsedInt = |lex|::parse_int_span(src, tok_abs_start(ts, op2_i, base), tok_len(ts, op2_i));
-        let ok_b: bool = pi.ok && ((pk == |fir|::SIMD_PK_VPSRAW && pi.val < 16) || (pk != |fir|::SIMD_PK_VPSRAW && pi.val < 32));
+        let is_w16: bool = pk == |fir|::SIMD_PK_VPSRAW || pk == |fir|::SIMD_PK_VPSLLW || pk == |fir|::SIMD_PK_VPSRLW;
+        let is_q64: bool = pk == |fir|::SIMD_PK_VPSLLQ || pk == |fir|::SIMD_PK_VPSRLQ;
+        let ok_b: bool = pi.ok && ((is_w16 && pi.val < 16) || (is_q64 && pi.val < 64) || (!is_w16 && !is_q64 && pi.val < 32));
         transition ok_b && emit_packed_and_store(dst_pid, pk, v0, 0, pi.val, pos, ir) {
             true -> after_one_asm(src, prog, mono, prov, ts, op2_i + 1, pos, base, ir),
             _ -> 0
@@ -10801,7 +10811,9 @@ requires i < 4090 terminates? {
         requires di < |fir|::MAX_INSTS, dst_pid < |fir|::MAX_PLACES terminates? {
             let is_c: bool = ir.insts[di].op == |fir|::OP_CONST_INT;
             let cnt: u64 = ir.insts[di].imm;
-            let ok_b: bool = is_c && ((pk == |fir|::SIMD_PK_VPSRAW && cnt < 16) || (pk != |fir|::SIMD_PK_VPSRAW && cnt < 32));
+            let is_w16: bool = pk == |fir|::SIMD_PK_VPSRAW || pk == |fir|::SIMD_PK_VPSLLW || pk == |fir|::SIMD_PK_VPSRLW;
+            let is_q64: bool = pk == |fir|::SIMD_PK_VPSLLQ || pk == |fir|::SIMD_PK_VPSRLQ;
+            let ok_b: bool = is_c && ((is_w16 && cnt < 16) || (is_q64 && cnt < 64) || (!is_w16 && !is_q64 && cnt < 32));
             transition ok_b && emit_packed_and_store(dst_pid, pk, v0, 0, cnt, pos, ir) {
                 true -> after_one_asm(src, prog, mono, prov, ts, e1.next_tok, pos, base, ir),
                 _ -> 0

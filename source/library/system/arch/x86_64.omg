@@ -579,6 +579,22 @@ requires Count < 16u64 {
     i16x8_to_m128i(@out)
 }
 
+public machine mm_slli_epi16<const Count: u64>(a: @M128i) -> M128i
+requires Count < 16u64 {
+    let la: [i16; 8] = m128i_to_i16x8(a);
+    mutable out: [i16; 8];
+    asm { vpsllw out, la, Count }
+    i16x8_to_m128i(@out)
+}
+
+public machine mm_srli_epi16<const Count: u64>(a: @M128i) -> M128i
+requires Count < 16u64 {
+    let la: [i16; 8] = m128i_to_i16x8(a);
+    mutable out: [i16; 8];
+    asm { vpsrlw out, la, Count }
+    i16x8_to_m128i(@out)
+}
+
 public machine mm_add_epi32(a: @M128i, b: @M128i) -> M128i {
     let la: [i32; 4] = m128i_to_i32x4(a);
     let lb: [i32; 4] = m128i_to_i32x4(b);
@@ -652,6 +668,22 @@ public machine mm_sub_epi64(a: @M128i, b: @M128i) -> M128i {
     let lb: [u64; 2] = m128i_to_u64x2(b);
     mutable out: [u64; 2];
     asm { vpsubq out, la, lb }
+    u64x2_to_m128i(@out)
+}
+
+public machine mm_slli_epi64<const Count: u64>(a: @M128i) -> M128i
+requires Count < 64u64 {
+    let la: [u64; 2] = m128i_to_u64x2(a);
+    mutable out: [u64; 2];
+    asm { vpsllq out, la, Count }
+    u64x2_to_m128i(@out)
+}
+
+public machine mm_srli_epi64<const Count: u64>(a: @M128i) -> M128i
+requires Count < 64u64 {
+    let la: [u64; 2] = m128i_to_u64x2(a);
+    mutable out: [u64; 2];
+    asm { vpsrlq out, la, Count }
     u64x2_to_m128i(@out)
 }
 

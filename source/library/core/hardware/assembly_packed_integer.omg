@@ -562,3 +562,27 @@ reaches none
 public machine vsqrtpd<'source>(source: @'source [f64; 2]) -> [f64; 2]
 reaches none
 ;
+
+// Lane-wise logical left shift on eight 16-bit lanes by a constant count in 0..16.
+public machine vpsllw<'input, const Count: u64>(source: @'input [i16; 8]) -> [i16; 8]
+reaches none
+requires Count < 16u64
+;
+
+// Lane-wise logical right shift on eight 16-bit lanes by a constant count in 0..16.
+public machine vpsrlw<'input, const Count: u64>(source: @'input [i16; 8]) -> [i16; 8]
+reaches none
+requires Count < 16u64
+;
+
+// Lane-wise logical left shift on two 64-bit unsigned lanes by a constant count in 0..64.
+public machine vpsllq<'input, const Count: u64>(source: @'input [u64; 2]) -> [u64; 2]
+reaches none
+requires Count < 64u64
+;
+
+// Lane-wise logical right shift on two 64-bit unsigned lanes by a constant count in 0..64.
+public machine vpsrlq<'input, const Count: u64>(source: @'input [u64; 2]) -> [u64; 2]
+reaches none
+requires Count < 64u64
+;

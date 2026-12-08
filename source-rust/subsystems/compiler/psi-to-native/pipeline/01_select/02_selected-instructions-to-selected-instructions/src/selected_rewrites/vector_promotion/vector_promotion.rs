@@ -155,6 +155,10 @@ struct PackedRegKeys {
     div_f64x2_reg: Option<RegisterConstraintKey>,
     sqrt_f32x4_reg: Option<RegisterConstraintKey>,
     sqrt_f64x2_reg: Option<RegisterConstraintKey>,
+    shift_left_i16x8_reg: Option<RegisterConstraintKey>,
+    shift_right_logical_i16x8_reg: Option<RegisterConstraintKey>,
+    shift_left_u64x2_reg: Option<RegisterConstraintKey>,
+    shift_right_logical_u64x2_reg: Option<RegisterConstraintKey>,
     mul_high_i16x8_reg: Option<RegisterConstraintKey>,
     mul_high_round_scale_i16x8_reg: Option<RegisterConstraintKey>,
     add_u64x2_reg: Option<RegisterConstraintKey>,
@@ -266,6 +270,10 @@ impl PackedRegKeys {
             div_f64x2_reg: keys.packed_div_f64x2_reg,
             sqrt_f32x4_reg: keys.packed_sqrt_f32x4_reg,
             sqrt_f64x2_reg: keys.packed_sqrt_f64x2_reg,
+            shift_left_i16x8_reg: keys.packed_shift_left_i16x8_reg,
+            shift_right_logical_i16x8_reg: keys.packed_shift_right_logical_i16x8_reg,
+            shift_left_u64x2_reg: keys.packed_shift_left_u64x2_reg,
+            shift_right_logical_u64x2_reg: keys.packed_shift_right_logical_u64x2_reg,
             mul_high_i16x8_reg: keys.packed_mul_high_i16x8_reg,
             mul_high_round_scale_i16x8_reg: keys.packed_mul_high_round_scale_i16x8_reg,
             add_u64x2_reg: keys.packed_add_u64x2_reg,
@@ -538,6 +546,10 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         | SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 { .. }
         | SelectedInstructionKind::PackedShiftLeftU32x4 { .. }
         | SelectedInstructionKind::PackedShiftRightLogicalU32x4 { .. }
+        | SelectedInstructionKind::PackedShiftLeftI16x8 { .. }
+        | SelectedInstructionKind::PackedShiftRightLogicalI16x8 { .. }
+        | SelectedInstructionKind::PackedShiftLeftU64x2 { .. }
+        | SelectedInstructionKind::PackedShiftRightLogicalU64x2 { .. }
         | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
         | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
         | SelectedInstructionKind::PackedAbsI16x8

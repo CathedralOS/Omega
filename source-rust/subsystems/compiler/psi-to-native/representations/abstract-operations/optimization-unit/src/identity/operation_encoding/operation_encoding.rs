@@ -219,6 +219,22 @@ field!(
             bytes.u8(*count);
         }
         semantic_vocabulary::PackedIntegerUnaryOperation::LoadLeU32x4 => bytes.u8(22),
+        semantic_vocabulary::PackedIntegerUnaryOperation::ShiftLeftI16x8 { count } => {
+            bytes.u8(23);
+            bytes.u8(*count);
+        }
+        semantic_vocabulary::PackedIntegerUnaryOperation::ShiftRightLogicalI16x8 { count } => {
+            bytes.u8(24);
+            bytes.u8(*count);
+        }
+        semantic_vocabulary::PackedIntegerUnaryOperation::ShiftLeftU64x2 { count } => {
+            bytes.u8(25);
+            bytes.u8(*count);
+        }
+        semantic_vocabulary::PackedIntegerUnaryOperation::ShiftRightLogicalU64x2 { count } => {
+            bytes.u8(26);
+            bytes.u8(*count);
+        }
     }
 );
 field!(

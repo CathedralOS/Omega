@@ -219,6 +219,10 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         unary(ShiftLeftU32x4 { count: 31 }),
         unary(ShiftRightLogicalU32x4 { count: 0 }),
         unary(LoadLeU32x4),
+        unary(ShiftLeftI16x8 { count: 15 }),
+        unary(ShiftRightLogicalI16x8 { count: 15 }),
+        unary(ShiftLeftU64x2 { count: 63 }),
+        unary(ShiftRightLogicalU64x2 { count: 63 }),
         OperationKind::PackedFloatBinary {
             operation: semantic_vocabulary::PackedFloatBinaryOperation::DivF32x4,
             left: operand.clone(),
@@ -255,6 +259,10 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         unary(ShiftRightArithmeticI16x8 { count: 16 }),
         unary(ShiftLeftU32x4 { count: 32 }),
         unary(ShiftRightLogicalU32x4 { count: 32 }),
+        unary(ShiftLeftI16x8 { count: 16 }),
+        unary(ShiftRightLogicalI16x8 { count: 16 }),
+        unary(ShiftLeftU64x2 { count: 64 }),
+        unary(ShiftRightLogicalU64x2 { count: 64 }),
         binary(ShuffleI16x8 { lanes: [16; 8] }),
     ] {
         assert!(super::decode_operation_kind(&mut Reader::new(&bytes(kind))).is_err());

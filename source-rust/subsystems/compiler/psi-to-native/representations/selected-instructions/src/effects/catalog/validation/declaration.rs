@@ -234,6 +234,10 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4
         | MachineSemanticKind::PackedShiftLeftU32x4
         | MachineSemanticKind::PackedShiftRightLogicalU32x4
+        | MachineSemanticKind::PackedShiftLeftI16x8
+        | MachineSemanticKind::PackedShiftRightLogicalI16x8
+        | MachineSemanticKind::PackedShiftLeftU64x2
+        | MachineSemanticKind::PackedShiftRightLogicalU64x2
         | MachineSemanticKind::PackedAbsI16x8
         | MachineSemanticKind::PackedSqrtF32x4
         | MachineSemanticKind::PackedSqrtF64x2
@@ -431,6 +435,10 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedShiftRightArithmeticI32x4
         | MachineSemanticKind::PackedShiftLeftU32x4
         | MachineSemanticKind::PackedShiftRightLogicalU32x4
+        | MachineSemanticKind::PackedShiftLeftI16x8
+        | MachineSemanticKind::PackedShiftRightLogicalI16x8
+        | MachineSemanticKind::PackedShiftLeftU64x2
+        | MachineSemanticKind::PackedShiftRightLogicalU64x2
         | MachineSemanticKind::PackedWidenI16x4ToI32x4
         | MachineSemanticKind::PackedNarrowI32x4ToI16x4Saturating
         | MachineSemanticKind::PackedSubI32x4

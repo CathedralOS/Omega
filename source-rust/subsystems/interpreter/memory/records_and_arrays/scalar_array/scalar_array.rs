@@ -1767,6 +1767,48 @@ impl TerminalExecution<'_> {
         }
         if let OperationKind::PackedIntegerUnary {
             operation:
+                op @ (PackedIntegerUnaryOperation::ShiftLeftU64x2 { .. }
+                | PackedIntegerUnaryOperation::ShiftRightLogicalU64x2 { .. }),
+            source,
+        } = &operation.kind
+        {
+            let check = |ty, role| {
+                terminal_semantics::packed_integer_unary_array_type(types.values(), ty, *op, role)
+            };
+            let result_int =
+                check(result.structural_type, PackedArrayRole::Result).ok_or(malformed())?;
+            let in_arr: [u64; 2] =
+                self.packed_input_u64_lanes(source, |ty| check(ty, PackedArrayRole::Input))?;
+            let out_vals: [u64; 2] = match *op {
+                PackedIntegerUnaryOperation::ShiftLeftU64x2 { count: c @ 0..=63 } => {
+                    std::array::from_fn(|i| in_arr[i] << c)
+                }
+                PackedIntegerUnaryOperation::ShiftRightLogicalU64x2 { count: c @ 0..=63 } => {
+                    std::array::from_fn(|i| in_arr[i] >> c)
+                }
+                PackedIntegerUnaryOperation::ShiftLeftU64x2 { .. }
+                | PackedIntegerUnaryOperation::ShiftRightLogicalU64x2 { .. } => {
+                    return Err(malformed());
+                }
+                _ => unreachable!(),
+            };
+            let elements = out_vals.into_iter().map(|v| {
+                Ok(TerminalScalarValue::Integer {
+                    scalar_type: result_int,
+                    value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(v)),
+                })
+            });
+            let snapshot = TerminalScalarArrayValue::collect(
+                result.structural_type,
+                Vec::new(),
+                2,
+                elements,
+                self.account.as_ref(),
+            )?;
+            return self.scalar_array_values.publish(result.place, snapshot);
+        }
+        if let OperationKind::PackedIntegerUnary {
+            operation:
                 op @ (PackedIntegerUnaryOperation::ShiftRightArithmeticI32x4 { .. }
                 | PackedIntegerUnaryOperation::RoundingShiftRightArithmeticI32x4 { .. }
                 | PackedIntegerUnaryOperation::WidenI16x4ToI32x4
@@ -2089,7 +2131,15 @@ fn packed_unary_lanes(
         ShiftRightArithmeticI16x8 {
             count: count @ 0..=15,
         } => input.map(|lane| lane >> count),
-        ShiftRightArithmeticI16x8 { .. } => return Err(malformed()),
+        ShiftLeftI16x8 {
+            count: count @ 0..=15,
+        } => input.map(|lane| ((lane as u16) << count) as i16),
+        ShiftRightLogicalI16x8 {
+            count: count @ 0..=15,
+        } => input.map(|lane| ((lane as u16) >> count) as i16),
+        ShiftRightArithmeticI16x8 { .. }
+        | ShiftLeftI16x8 { .. }
+        | ShiftRightLogicalI16x8 { .. } => return Err(malformed()),
         WidenU8x8ToI16x8 => input,
         NarrowI16x8ToU8x8Saturating => input.map(|lane| lane.clamp(0, 255)),
         LoadI16x4ZeroExtend | WidenU8x4ToI16x8 => {
@@ -2123,6 +2173,8 @@ fn packed_unary_lanes(
         | MovemaskU8x16
         | ShiftLeftU32x4 { .. }
         | ShiftRightLogicalU32x4 { .. }
+        | ShiftLeftU64x2 { .. }
+        | ShiftRightLogicalU64x2 { .. }
         | LoadLeU32x4 => return Err(malformed()),
     })
 }
