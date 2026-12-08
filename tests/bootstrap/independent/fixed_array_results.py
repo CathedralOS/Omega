@@ -5,18 +5,25 @@ from file_local_constants import constants
 
 def block_words():
     source = (ROOT / "source/library/core/crypto/blake3.omg").read_text()
-    start = source.index("machine read_le_u32(")
-    end = source.index("\n}", source.index("machine load_block_words(", start)) + 2
+    hasher = source[source.index("public data Hasher {"):source.index("\n}", source.index("public data Hasher {")) + 2]
+    start = source.index("machine read_le_u32_hasher(")
+    end = source.index("\n}", source.index("machine load_block_words_into(", start)) + 2
     data = bytes(range(64))
-    values = ", ".join(str(byte) for byte in data)
+    inits = " ".join(f"h.block[{i}] = {byte}u8;" for i, byte in enumerate(data))
     checks = " && ".join(
         f"words[{offset // 4}] == {int.from_bytes(data[offset:offset + 4], 'little')}u32"
         for offset in range(0, len(data), 4)
     )
-    return source[start:end] + f"""
+    return hasher + "\n" + source[start:end] + f"""
+machine load_block_words(hasher: @Hasher) -> [u32; 16] {{
+    mutable out: [u32; 16];
+    load_block_words_into(hasher, @mutable out);
+    out
+}}
 machine main() -> u8 {{
-    let input: [u8; 64] = [{values}];
-    let words: [u32; 16] = load_block_words(@input);
+    mutable h: Hasher;
+    {inits}
+    let words: [u32; 16] = load_block_words(@h);
     match {checks} {{ true -> 42, _ -> 7 }}
 }}
 """
