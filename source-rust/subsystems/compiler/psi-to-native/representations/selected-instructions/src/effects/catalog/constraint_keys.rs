@@ -517,6 +517,9 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedFromGpr64ZeroExtend => {
                 return self.rows.packed_from_gpr64_zero_extend;
             }
+            MachineSemanticKind::PackedBroadcastGpr => {
+                return self.rows.packed_broadcast_gpr;
+            }
             MachineSemanticKind::PackedToGpr64 => {
                 return self.rows.packed_to_gpr64;
             }

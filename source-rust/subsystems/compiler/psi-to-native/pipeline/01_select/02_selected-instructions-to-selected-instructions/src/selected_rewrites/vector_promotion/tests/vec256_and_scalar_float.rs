@@ -264,16 +264,26 @@ fn folds_quad_external_load32_and_splat_to_packed_f32x4_on_x86_64_and_aarch64() 
             "{target:?}: expected 4x Load32 to coalesce into PackedLoad128: kinds={kinds:?}"
         );
         assert!(
-            kinds.contains(&SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset: 0 })
-                && kinds.contains(&SelectedInstructionKind::PackedTblU8x16Reg),
-            "{target:?}: expected 4-lane splat to promote to PackedLoad32ZeroExtend + PackedTblU8x16Reg: kinds={kinds:?}"
+            kinds.contains(&SelectedInstructionKind::PackedBroadcastGpr { lane_bytes: 4 }),
+            "{target:?}: expected 4-lane splat to promote to PackedBroadcastGpr(4): kinds={kinds:?}"
         );
         assert!(
-            !kinds.iter().any(|k| matches!(
-                k,
-                SelectedInstructionKind::Load32 { .. } | SelectedInstructionKind::Store { .. }
-            )),
-            "{target:?}: expected all dead scalar Load32 and local Store instructions to be eliminated: kinds={kinds:?}"
+            !kinds.contains(&SelectedInstructionKind::PackedTblU8x16Reg),
+            "{target:?}: expected 4-lane splat not to emit PackedTblU8x16Reg: kinds={kinds:?}"
+        );
+        let load32_count = kinds
+            .iter()
+            .filter(|k| matches!(k, SelectedInstructionKind::Load32 { .. }))
+            .count();
+        assert_eq!(
+            load32_count, 1,
+            "{target:?}: expected only the single splatted scalar Load32 to remain: kinds={kinds:?}"
+        );
+        assert!(
+            !kinds
+                .iter()
+                .any(|k| matches!(k, SelectedInstructionKind::Store { .. })),
+            "{target:?}: expected all dead local Store instructions to be eliminated: kinds={kinds:?}"
         );
     }
 }
@@ -2240,6 +2250,140 @@ fn aarch64_scalar_f64_loop_promotes_to_neon_hoists_constants_and_lowers_constant
                     block.id, inst.kind, op.class, vr_class
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn promotes_local_gpr_splat_for_1_2_4_8_byte_lanes_to_packed_broadcast_gpr() {
+    for target in [NativeTarget::linux_x64(), NativeTarget::macos_arm64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let frame_key = keys.frame_address.unwrap();
+        let store_key = keys.store.unwrap();
+        let add_key = keys.packed_add_i16x8.unwrap();
+        let ret_key = keys.return_unit;
+        let frame_row = env.constraint(frame_key).unwrap();
+        let store_row = env.constraint(store_key).unwrap();
+        let add_row = env.constraint(add_key).unwrap();
+        let gpr_class = frame_row.operands[0].class;
+
+        let mk = |id,
+                  kind,
+                  constraint,
+                  row: &RegisterInstructionConstraint,
+                  ops: &[VirtualRegisterId]| {
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint,
+                operands: ops
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &v)| op_from(row, i, v))
+                    .collect(),
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            }
+        };
+
+        for lane_bytes in [1u8, 2, 4, 8] {
+            let scalar_in = VirtualRegisterId(0);
+            let other_ptr = VirtualRegisterId(1);
+            let out_ptr = VirtualRegisterId(2);
+            let slot_ptr = VirtualRegisterId(3);
+            let slot = LocalStorageSlotId::Structural {
+                operation: semantic_vocabulary::OperationId::new(1).unwrap(),
+                place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+            };
+
+            let mut vregs: Vec<VirtualRegister> = [scalar_in, other_ptr, out_ptr]
+                .into_iter()
+                .enumerate()
+                .map(|(i, id)| VirtualRegister {
+                    id,
+                    scalar_type: i64_ty(),
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        source_value: ValueId::new(i as u64 + 1).unwrap(),
+                        parameter_index: i,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                })
+                .collect();
+            vregs.push(VirtualRegister {
+                id: slot_ptr,
+                scalar_type: i64_ty(),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(0),
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            });
+
+            let mut insts = vec![mk(
+                0,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                frame_key,
+                frame_row,
+                &[slot_ptr],
+            )];
+            let mut next_id = 1u32;
+            let count = 16 / u32::from(lane_bytes);
+            for lane in 0..count {
+                insts.push(mk(
+                    next_id,
+                    SelectedInstructionKind::Store {
+                        byte_offset: lane * u32::from(lane_bytes),
+                        byte_size: lane_bytes,
+                    },
+                    store_key,
+                    store_row,
+                    &[slot_ptr, scalar_in],
+                ));
+                next_id += 1;
+            }
+            insts.push(mk(
+                next_id,
+                SelectedInstructionKind::PackedAddI16x8,
+                add_key,
+                add_row,
+                &[slot_ptr, other_ptr, out_ptr],
+            ));
+            next_id += 1;
+
+            let mut func = base_function(
+                vec![SelectedLocalStorageSlot {
+                    id: slot,
+                    byte_size: 16,
+                    alignment: 16,
+                }],
+                vregs,
+                insts,
+                SelectedInstructionId(next_id),
+                ret_key,
+            );
+            promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
+
+            let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();
+            assert!(
+                kinds.contains(&SelectedInstructionKind::PackedBroadcastGpr { lane_bytes }),
+                "{target:?} lane_bytes={lane_bytes}: expected PackedBroadcastGpr({lane_bytes}): kinds={kinds:?}"
+            );
+            assert!(
+                !kinds
+                    .iter()
+                    .any(|k| matches!(k, SelectedInstructionKind::Store { .. })),
+                "{target:?} lane_bytes={lane_bytes}: expected all local Store instructions eliminated: kinds={kinds:?}"
+            );
         }
     }
 }

@@ -207,6 +207,8 @@ pub const AARCH64_PACKED_MATERIALIZE_ZERO: RegisterConstraintKey =
     RegisterConstraintKey::instruction(983);
 pub const AARCH64_PACKED_FROM_GPR64_ZERO_EXTEND: RegisterConstraintKey =
     RegisterConstraintKey::instruction(984);
+pub const AARCH64_PACKED_BROADCAST_GPR: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1242);
 pub const AARCH64_PACKED_FROM_GPR64_PAIR: RegisterConstraintKey =
     RegisterConstraintKey::instruction(985);
 pub const AARCH64_PACKED_ADD_I16X8_REG: RegisterConstraintKey =
@@ -709,7 +711,7 @@ pub const AARCH64_FRAME_ADDRESS: RegisterConstraintKey = RegisterConstraintKey::
 pub const AARCH64_BYTE_LITERAL_IMAGE_ADDRESS: RegisterConstraintKey =
     RegisterConstraintKey::instruction(791);
 
-pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 398] = [
+pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 399] = [
     AARCH64_AAPCS64_CALL,
     AARCH64_DARWIN_CALL,
     AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64,
@@ -1108,6 +1110,7 @@ pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 398] = 
     AARCH64_PACKED_STORE32_INDEXED,
     AARCH64_LOAD_INDEXED,
     AARCH64_STORE_INDEXED,
+    AARCH64_PACKED_BROADCAST_GPR,
 ];
 
 pub const AARCH64_SYSTEM_REGISTER_READ: RegisterConstraintKey =

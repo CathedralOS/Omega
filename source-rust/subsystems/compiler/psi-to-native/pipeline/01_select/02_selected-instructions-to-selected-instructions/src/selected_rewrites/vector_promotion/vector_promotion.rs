@@ -173,6 +173,7 @@ struct PackedRegKeys {
     store_32: RegisterConstraintKey,
     materialize_zero: RegisterConstraintKey,
     from_gpr64_zero_extend: RegisterConstraintKey,
+    broadcast_gpr: Option<RegisterConstraintKey>,
     from_gpr64_pair: RegisterConstraintKey,
     add_reg: RegisterConstraintKey,
     sub_reg: RegisterConstraintKey,
@@ -310,6 +311,7 @@ impl PackedRegKeys {
             store_32: keys.packed_store_32?,
             materialize_zero: keys.packed_materialize_zero?,
             from_gpr64_zero_extend: keys.packed_from_gpr64_zero_extend?,
+            broadcast_gpr: keys.packed_broadcast_gpr,
             from_gpr64_pair: keys.packed_from_gpr64_pair?,
             add_reg: keys.packed_add_i16x8_reg?,
             sub_reg: keys.packed_sub_i16x8_reg?,
@@ -459,6 +461,7 @@ impl PackedRegKeys {
             environment.constraint(key)?;
         }
         for opt_key in [
+            out.broadcast_gpr,
             out.copy_128_reg,
             out.concat_u8x8_reg,
             out.shuffle_general_i16x8_reg,
@@ -1671,7 +1674,7 @@ fn promote_function(
             ext_load_pair_vec: HashMap::new(),
             ext_load_single_vec: HashMap::new(),
             ext_load4_quad_vec: HashMap::new(),
-            ext_load4_splat_vec: HashMap::new(),
+            gpr_splat_vec: HashMap::new(),
             bits_to_f32_origin: HashMap::new(),
             clmul_origin: HashMap::new(),
             bit_and_origin: HashMap::new(),

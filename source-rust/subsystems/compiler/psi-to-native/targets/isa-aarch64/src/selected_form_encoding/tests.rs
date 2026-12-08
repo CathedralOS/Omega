@@ -2208,6 +2208,84 @@ fn packed_to_gpr64_encodes_fmov_x_from_d_and_rejects_bad_operands() {
 }
 
 #[test]
+fn packed_broadcast_gpr_encodes_dup_for_all_lane_widths_and_rejects_bad_inputs() {
+    let p = phys();
+    for (lane_bytes, names, word) in [
+        (1u8, &["x0", "q0"][..], 0x4e01_0c00_u32),
+        (1u8, &["x5", "q3"], 0x4e01_0ca3),
+        (2u8, &["x0", "q0"], 0x4e02_0c00),
+        (2u8, &["x19", "q15"], 0x4e02_0e6f),
+        (4u8, &["x1", "q2"], 0x4e04_0c22),
+        (8u8, &["x7", "q4"], 0x4e08_0ce4),
+    ] {
+        let kind = Kind::PackedBroadcastGpr { lane_bytes };
+        let ops = vs(p, names);
+        let expected = word.to_le_bytes();
+        let encoded =
+            encode_aarch64_selected_form(p, kind, key(Fam::PackedBroadcastGpr), &ops).unwrap();
+        assert_eq!(encoded.bytes(), expected.as_slice());
+        assert_eq!(
+            validate_aarch64_selected_form_encoding(
+                p,
+                kind,
+                key(Fam::PackedBroadcastGpr),
+                &ops,
+                &expected,
+            )
+            .unwrap(),
+            encoded
+        );
+        for bit in 0..32 {
+            let mut mutated = expected;
+            mutated[bit / 8] ^= 1 << (bit % 8);
+            assert!(
+                validate_aarch64_selected_form_encoding(
+                    p,
+                    kind,
+                    key(Fam::PackedBroadcastGpr),
+                    &ops,
+                    &mutated,
+                )
+                .is_err()
+            );
+        }
+    }
+    for bad_width in [0u8, 3, 16] {
+        assert_eq!(
+            encode_aarch64_selected_form(
+                p,
+                Kind::PackedBroadcastGpr {
+                    lane_bytes: bad_width,
+                },
+                key(Fam::PackedBroadcastGpr),
+                &vs(p, &["x0", "q0"]),
+            ),
+            Err(Aarch64SelectedFormEncodingError::MalformedEncoding)
+        );
+    }
+    assert_eq!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::PackedBroadcastGpr { lane_bytes: 2 },
+            key(Fam::PackedBroadcastGpr),
+            &vs(p, &["q0", "x0"]),
+        ),
+        Err(Aarch64SelectedFormEncodingError::UnknownOrNonGpr64View(
+            vs(p, &["q0"])[0]
+        ))
+    );
+    assert_eq!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::PackedBroadcastGpr { lane_bytes: 2 },
+            key(Fam::PackedBroadcastGpr),
+            &vs(p, &["x0"]),
+        ),
+        Err(Aarch64SelectedFormEncodingError::OperandCountMismatch)
+    );
+}
+
+#[test]
 fn packed_high_to_gpr64_encodes_umov_x_from_vd1_and_rejects_bad_operands() {
     let p = phys();
     for (names, word) in [

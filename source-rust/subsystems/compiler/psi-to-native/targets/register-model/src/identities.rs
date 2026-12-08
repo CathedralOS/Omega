@@ -248,6 +248,7 @@ pub fn target_register_environment_identity(
         selected_keys.packed_store_32,
         selected_keys.packed_materialize_zero,
         selected_keys.packed_from_gpr64_zero_extend,
+        selected_keys.packed_broadcast_gpr,
         selected_keys.packed_to_gpr64,
         selected_keys.packed_high_to_gpr64,
         selected_keys.float64_to_vector128,

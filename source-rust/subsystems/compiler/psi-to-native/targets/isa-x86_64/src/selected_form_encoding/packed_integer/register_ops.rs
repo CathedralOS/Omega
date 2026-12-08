@@ -396,6 +396,77 @@ pub(super) fn spec(
                 1,
             ))
         }
+        Kind::PackedBroadcastGpr { lane_bytes } => {
+            check_alt(physical, alternative, Family::PackedBroadcastGpr)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let src = resolve_gpr(physical, src_id)?;
+            let dst = resolve_xmm(physical, dst_id)?;
+            let insns = match lane_bytes {
+                1 => vec![
+                    Insn::VmovqFromGpr {
+                        destination_xmm: dst,
+                        source_gpr: src,
+                    },
+                    Insn::Vpunpcklbw {
+                        destination_xmm: dst,
+                        left_xmm: dst,
+                        right_xmm: dst,
+                    },
+                    Insn::Vpunpcklwd {
+                        destination_xmm: dst,
+                        left_xmm: dst,
+                        right_xmm: dst,
+                    },
+                    Insn::Vpshufd {
+                        destination_xmm: dst,
+                        source_xmm: dst,
+                        control: 0x00,
+                    },
+                ],
+                2 => vec![
+                    Insn::VmovqFromGpr {
+                        destination_xmm: dst,
+                        source_gpr: src,
+                    },
+                    Insn::Vpunpcklwd {
+                        destination_xmm: dst,
+                        left_xmm: dst,
+                        right_xmm: dst,
+                    },
+                    Insn::Vpshufd {
+                        destination_xmm: dst,
+                        source_xmm: dst,
+                        control: 0x00,
+                    },
+                ],
+                4 => vec![
+                    Insn::VmovqFromGpr {
+                        destination_xmm: dst,
+                        source_gpr: src,
+                    },
+                    Insn::Vpshufd {
+                        destination_xmm: dst,
+                        source_xmm: dst,
+                        control: 0x00,
+                    },
+                ],
+                8 => vec![
+                    Insn::VmovqFromGpr {
+                        destination_xmm: dst,
+                        source_gpr: src,
+                    },
+                    Insn::Vpunpcklqdq {
+                        destination_xmm: dst,
+                        left_xmm: dst,
+                        right_xmm: dst,
+                    },
+                ],
+                _ => return Err(Error::MalformedEncoding),
+            };
+            Ok(pure_spec(insns, operands, 1))
+        }
         Kind::PackedToGpr64 => {
             check_alt(physical, alternative, Family::PackedToGpr64)?;
             let &[src_id, dst_id] = operands else {

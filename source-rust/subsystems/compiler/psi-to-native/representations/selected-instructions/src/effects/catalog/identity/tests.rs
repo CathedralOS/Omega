@@ -114,6 +114,7 @@ fn keys() -> SelectedConstraintKeys {
             packed_store_32: Some(instruction(935)),
             packed_materialize_zero: Some(instruction(936)),
             packed_from_gpr64_zero_extend: Some(instruction(937)),
+            packed_broadcast_gpr: Some(instruction(1237)),
             packed_to_gpr64: Some(instruction(1057)),
             packed_high_to_gpr64: Some(instruction(1120)),
             float64_to_vector128: Some(instruction(1058)),
@@ -1075,7 +1076,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 476] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 477] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1147,6 +1148,7 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 476] = [
     (MachineAlternativeFamily::PackedStore32, 288),
     (MachineAlternativeFamily::PackedMaterializeZero, 289),
     (MachineAlternativeFamily::PackedFromGpr64ZeroExtend, 290),
+    (MachineAlternativeFamily::PackedBroadcastGpr, 605),
     (MachineAlternativeFamily::PackedFromGpr64Pair, 291),
     (MachineAlternativeFamily::PackedAddI16x8Reg, 292),
     (MachineAlternativeFamily::PackedSubI16x8Reg, 293),

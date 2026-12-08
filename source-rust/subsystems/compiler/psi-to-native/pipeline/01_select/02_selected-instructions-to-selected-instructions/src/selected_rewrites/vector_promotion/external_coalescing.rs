@@ -686,6 +686,7 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
         | SelectedInstructionKind::BitsToFloat64 => Some(true),
         SelectedInstructionKind::PackedMaterializeZero
         | SelectedInstructionKind::PackedFromGpr64ZeroExtend
+        | SelectedInstructionKind::PackedBroadcastGpr { .. }
         | SelectedInstructionKind::PackedToGpr64
         | SelectedInstructionKind::PackedHighToGpr64
         | SelectedInstructionKind::Float64ToVector128

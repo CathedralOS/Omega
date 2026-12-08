@@ -45,7 +45,7 @@ pub(super) struct BlockCtx<'a> {
         ),
         VirtualRegisterId,
     >,
-    pub(super) ext_load4_splat_vec: HashMap<VirtualRegisterId, VirtualRegisterId>,
+    pub(super) gpr_splat_vec: HashMap<(VirtualRegisterId, u8), VirtualRegisterId>,
     pub(super) bits_to_f32_origin: HashMap<VirtualRegisterId, VirtualRegisterId>,
     pub(super) clmul_origin: HashMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId)>,
     pub(super) bit_and_origin: HashMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId)>,
@@ -89,7 +89,7 @@ pub(super) struct SavedBlockCtxState {
         ),
         VirtualRegisterId,
     >,
-    pub(super) ext_load4_splat_vec: HashMap<VirtualRegisterId, VirtualRegisterId>,
+    pub(super) gpr_splat_vec: HashMap<(VirtualRegisterId, u8), VirtualRegisterId>,
     pub(super) bits_to_f32_origin: HashMap<VirtualRegisterId, VirtualRegisterId>,
     pub(super) clmul_origin: HashMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId)>,
     pub(super) bit_and_origin: HashMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId)>,
@@ -120,7 +120,7 @@ impl<'a> BlockCtx<'a> {
             ext_load_pair_vec: self.ext_load_pair_vec.clone(),
             ext_load_single_vec: self.ext_load_single_vec.clone(),
             ext_load4_quad_vec: self.ext_load4_quad_vec.clone(),
-            ext_load4_splat_vec: self.ext_load4_splat_vec.clone(),
+            gpr_splat_vec: self.gpr_splat_vec.clone(),
             bits_to_f32_origin: self.bits_to_f32_origin.clone(),
             clmul_origin: self.clmul_origin.clone(),
             bit_and_origin: self.bit_and_origin.clone(),
@@ -149,7 +149,7 @@ impl<'a> BlockCtx<'a> {
         self.ext_load_pair_vec = state.ext_load_pair_vec;
         self.ext_load_single_vec = state.ext_load_single_vec;
         self.ext_load4_quad_vec = state.ext_load4_quad_vec;
-        self.ext_load4_splat_vec = state.ext_load4_splat_vec;
+        self.gpr_splat_vec = state.gpr_splat_vec;
         self.bits_to_f32_origin = state.bits_to_f32_origin;
         self.clmul_origin = state.clmul_origin;
         self.bit_and_origin = state.bit_and_origin;
@@ -196,7 +196,6 @@ impl<'a> BlockCtx<'a> {
         self.ext_load_pair_vec.clear();
         self.ext_load_single_vec.clear();
         self.ext_load4_quad_vec.clear();
-        self.ext_load4_splat_vec.clear();
     }
 
     pub(super) fn alloc_vreg(
@@ -466,6 +465,7 @@ impl<'a> BlockCtx<'a> {
         self.materialized_zero_xmm = None;
         self.materialized_const_xmm.clear();
         self.materialized_const_gpr.clear();
+        self.gpr_splat_vec.clear();
         self.materialized_local_addr.clear();
         self.clmul_origin.clear();
         self.bit_and_origin.clear();
@@ -822,6 +822,31 @@ impl<'a> BlockCtx<'a> {
             }
         }
 
+        // 2b. Single-GPR splat across all 16 bytes (16x8, 8x16, 4x32, or 2x64) ->
+        //     single `PackedBroadcastGpr` (AArch64 `dup.{16b,8h,4s,2d}`; x86-64 `vmovq` +
+        //     unpack/shuffle), avoiding stack stores, STLF stalls, and shuffle masks.
+        if width == 16
+            && let Some(broadcast_key) = self.packed_keys.broadcast_gpr
+            && let Some((g, lane_bytes)) = match_gpr_splat(&slice)
+        {
+            if p_pure && let Some(&v) = self.gpr_splat_vec.get(&(g, lane_bytes)) {
+                return Ok((None, v));
+            }
+            let (id, v) = self.emit_def_inst(
+                out,
+                SelectedInstructionKind::PackedBroadcastGpr { lane_bytes },
+                broadcast_key,
+                &[g],
+                true,
+                prov_for_only_op.unwrap_or_default(),
+            )?;
+            self.vec_high8_zero.insert(v, false);
+            if p_pure {
+                self.gpr_splat_vec.insert((g, lane_bytes), v);
+            }
+            return Ok((Some(id), v));
+        }
+
         // 3. Exact GprByte match (only when upper bytes zero if width == 4).
         if width == 8
             && let Some(g) = match_gpr_bytes(&slice[..8])
@@ -966,8 +991,8 @@ impl<'a> BlockCtx<'a> {
 
         // 3b. Four 32-bit GPR lanes (e.g. `[f32; 4]` / `[u32; 4]` packed into a local slot):
         //     (a) 4 contiguous external Load32 -> single PackedLoad128 (zero stack stores / zero STLF)
-        //     (b) 4-way splat `[x, x, x, x]` -> PackedLoad32ZeroExtend / PackedFromGpr64ZeroExtend
-        //         + PackedTblU8x16Reg broadcast mask (zero stack stores / zero STLF).
+        //     (b) General 4x32-bit GPR lanes [g0, g1, g2, g3] -> pack into two 64-bit GPRs
+        //         and assemble with PackedFromGpr64Pair.
         if width == 16
             && let (Some(g0), Some(g1), Some(g2), Some(g3)) = (
                 match_gpr_bytes(&slice[0..4]),
@@ -1014,65 +1039,7 @@ impl<'a> BlockCtx<'a> {
                     ));
                 return Ok((Some(id), v));
             }
-            if g0 == g1
-                && g1 == g2
-                && g2 == g3
-                && let Some(tbl_key) = self.packed_keys.tbl_u8x16_reg
-            {
-                if p_pure && let Some(&v) = self.ext_load4_splat_vec.get(&g0) {
-                    return Ok((None, v));
-                }
-                let v_lo = if let Some(&o0) = self.ext_load4_origin.get(&g0)
-                    && packed_mem_offset_supported(arch, o0.offset, 4)
-                {
-                    let (load_id, v) = self.emit_def_inst(
-                        out,
-                        SelectedInstructionKind::PackedLoad32ZeroExtend {
-                            byte_offset: o0.offset,
-                        },
-                        self.packed_keys.load_32,
-                        &[o0.base],
-                        true,
-                        SelectedInstructionProvenance::default(),
-                    )?;
-                    self.vec_high8_zero.insert(v, true);
-                    self.folded_ext_load_groups
-                        .push(FoldedExtLoadGroup::from_pair(o0.inst_id, None, load_id));
-                    v
-                } else {
-                    let (_id, v) = self.emit_def_inst(
-                        out,
-                        SelectedInstructionKind::PackedFromGpr64ZeroExtend,
-                        self.packed_keys.from_gpr64_zero_extend,
-                        &[g0],
-                        true,
-                        SelectedInstructionProvenance::default(),
-                    )?;
-                    self.vec_high8_zero.insert(v, true);
-                    v
-                };
-                const SPLAT32_MASK_HALF: u64 = 0x0302_0100_0302_0100;
-                let (_, v_mask) = self.get_or_materialize_vec_const(
-                    out,
-                    SPLAT32_MASK_HALF,
-                    SPLAT32_MASK_HALF,
-                    None,
-                )?;
-                let (id, v) = self.emit_def_inst(
-                    out,
-                    SelectedInstructionKind::PackedTblU8x16Reg,
-                    tbl_key,
-                    &[v_lo, v_mask],
-                    true,
-                    prov_for_only_op.unwrap_or_default(),
-                )?;
-                self.vec_high8_zero.insert(v, false);
-                if p_pure {
-                    self.ext_load4_splat_vec.insert(g0, v);
-                }
-                return Ok((Some(id), v));
-            }
-            // (c) General 4x32-bit GPR lanes [g0, g1, g2, g3] -> pack into two 64-bit GPRs
+            // (b) General 4x32-bit GPR lanes [g0, g1, g2, g3] -> pack into two 64-bit GPRs
             //     and assemble with PackedFromGpr64Pair (fmov d, lo; ins v.d[1], hi on AArch64;
             //     movq + pinsrq on x86-64). Avoids 4x str w + ldr q partial store-forwarding
             //     stalls; cleanup.rs elides ZeroExtendU32 when g0/g2 are already 32-bit clean.
@@ -1175,4 +1142,23 @@ impl<'a> BlockCtx<'a> {
         self.vec_high8_zero.insert(v, high_zero);
         Ok((Some(id), v))
     }
+}
+
+/// Match a 16-byte slice that repeats the low `1`, `2`, `4`, or `8` bytes of a
+/// single GPR across all lanes (`[x; 16]`, `[x; 8]`, `[x; 4]`, `[x; 2]`).
+fn match_gpr_splat(slice: &[SymByte]) -> Option<(VirtualRegisterId, u8)> {
+    if slice.len() != 16 {
+        return None;
+    }
+    for lane_bytes in [1usize, 2, 4, 8] {
+        if let Some(g) = match_gpr_bytes(&slice[..lane_bytes])
+            && slice
+                .chunks_exact(lane_bytes)
+                .skip(1)
+                .all(|chunk| match_gpr_bytes(chunk) == Some(g))
+        {
+            return Some((g, lane_bytes as u8));
+        }
+    }
+    None
 }

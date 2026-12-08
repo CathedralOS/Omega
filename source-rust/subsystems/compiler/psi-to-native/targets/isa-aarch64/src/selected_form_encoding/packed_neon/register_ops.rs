@@ -148,6 +148,31 @@ pub(super) fn encode(
                 Trap::NeverV1,
             ))
         }
+        Kind::PackedBroadcastGpr { lane_bytes } => {
+            check_alt(physical, alternative, Fam::PackedBroadcastGpr)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let s = resolve_gpr(physical, src_id)?;
+            let d = resolve_vec(physical, dst_id)?;
+            // dup v(d).<16b|8h|4s|2d>, <w|x>(s)
+            let opcode = match lane_bytes {
+                1 => 0x4e01_0c00,
+                2 => 0x4e02_0c00,
+                4 => 0x4e04_0c00,
+                8 => 0x4e08_0c00,
+                _ => return Err(Error::MalformedEncoding),
+            };
+            Ok(make_encoded(
+                &[neon_rr(opcode, d, s)],
+                operands,
+                vec![0],
+                vec![1],
+                &[],
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
         Kind::PackedToGpr64 => {
             check_alt(physical, alternative, Fam::PackedToGpr64)?;
             let &[src_id, dst_id] = operands else {
