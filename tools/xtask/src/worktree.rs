@@ -25,14 +25,18 @@
 //!   also prunes registrations whose checkout directory is gone; the other
 //!   subcommands skip prunable registrations with a notice. Locked archives keep
 //!   their registration and ownership even when their checkout is offline.
+//! - `cargo xtask worktree prune [--keep-warm <N>] [--dry-run] [--keep <name>]...`
+//!   — remove excess unassigned, clean `worker-N` pool slots beyond the warm pool
+//!   cap (default 8), refusing to touch any assigned, current, locked, dirty,
+//!   unsaved, or open-PR worktree.
 //!
 //! Several sessions share this pool, and a reset (`checkout --detach origin/main` plus
 //! `clean -fd`) or a removal destroys whatever a worktree holds. So nothing is reset,
 //! moved or removed unless [`reset_refusal`] finds it safe: not locked, no tracked or
 //! untracked changes, and no commit that exists only in that worktree. A slot with a
 //! topic belongs to the session that acquired it until `release` clears the topic, so
-//! `acquire` and `clean` never take an assigned checkout. A pool slot's own topic
-//! can resume it explicitly.
+//! `acquire`, `clean`, and `prune` never take an assigned checkout. A pool slot's own
+//! topic can resume it explicitly.
 //! Those commands run one at a time under [`PoolLock`], so two sessions can never
 //! both pick the same idle slot before either has written its topic.
 
@@ -728,6 +732,124 @@ fn remove_dir_all_force(path: &Path) -> bool {
     !path.exists()
 }
 
+const DEFAULT_WARM_POOL_SIZE: usize = 8;
+
+#[derive(Debug, PartialEq, Eq)]
+struct PruneArgs {
+    keep_warm: usize,
+    dry_run: bool,
+    keep: BTreeSet<String>,
+}
+
+fn parse_prune_args(args: &[String]) -> Result<PruneArgs, String> {
+    let mut keep_warm = DEFAULT_WARM_POOL_SIZE;
+    let mut dry_run = false;
+    let mut keep = BTreeSet::new();
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--dry-run" => dry_run = true,
+            "--keep-warm" => {
+                i += 1;
+                let Some(raw) = args.get(i) else {
+                    return Err("--keep-warm requires a non-negative integer".to_owned());
+                };
+                keep_warm = raw
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid --keep-warm value `{raw}`"))?;
+            }
+            "--keep" => {
+                i += 1;
+                let Some(name) = args
+                    .get(i)
+                    .filter(|name| !name.is_empty() && !name.starts_with("--"))
+                else {
+                    return Err("--keep requires a worktree name".to_owned());
+                };
+                keep.insert(name.clone());
+            }
+            other => return Err(format!("unknown argument `{other}`")),
+        }
+        i += 1;
+    }
+    Ok(PruneArgs {
+        keep_warm,
+        dry_run,
+        keep,
+    })
+}
+
+struct PruneSelection<'a> {
+    keep_warm: Vec<&'a WorktreeInfo>,
+    remove: Vec<&'a WorktreeInfo>,
+    protected: Vec<(&'a WorktreeInfo, &'static str)>,
+}
+
+fn select_prune_targets<'a>(
+    items: &'a [WorktreeInfo],
+    keep: &BTreeSet<String>,
+    keep_warm_limit: usize,
+    mut refusal: impl FnMut(&WorktreeInfo) -> Option<&'static str>,
+) -> PruneSelection<'a> {
+    let mut eligible = Vec::new();
+    let mut protected = Vec::new();
+    for wt in items {
+        if wt.slot_index.is_none() {
+            continue;
+        }
+        if keep.contains(&wt.name) {
+            protected.push((wt, "it is protected"));
+            continue;
+        }
+        if wt.open_pr {
+            protected.push((wt, "it has an open PR"));
+            continue;
+        }
+        if !wt.is_unassigned() {
+            protected.push((wt, "its topic is assigned"));
+            continue;
+        }
+        if let Some(reason) = refusal(wt) {
+            protected.push((wt, reason));
+            continue;
+        }
+        eligible.push(wt);
+    }
+    eligible.sort_by_key(|w| (!w.has_warm_target, w.slot_index.unwrap_or(usize::MAX)));
+    let split = eligible.len().min(keep_warm_limit);
+    let remove = eligible.split_off(split);
+    PruneSelection {
+        keep_warm: eligible,
+        remove,
+        protected,
+    }
+}
+
+fn remove_directories_parallel(main_root: &Path, to_delete_dirs: &[(String, PathBuf)]) {
+    if to_delete_dirs.is_empty() {
+        return;
+    }
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get().min(16))
+        .unwrap_or(8);
+    let chunk_size = to_delete_dirs.len().div_ceil(workers);
+    std::thread::scope(|scope| {
+        for chunk in to_delete_dirs.chunks(chunk_size) {
+            scope.spawn(move || {
+                for (name, path) in chunk {
+                    remove_dir_all_force(path);
+                    println!("removed `{name}`");
+                }
+            });
+        }
+    });
+    let _ = Command::new("git")
+        .args(["worktree", "prune"])
+        .current_dir(main_root)
+        .stdin(Stdio::null())
+        .status();
+}
+
 fn next_free_slot_index(items: &[WorktreeInfo], wt_base: &Path) -> usize {
     let used: BTreeSet<usize> = items.iter().filter_map(|w| w.slot_index).collect();
     let mut idx = 1usize;
@@ -751,7 +873,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
     match sub {
         "-h" | "--help" | "help" => {
             println!(
-                "usage:\n  cargo xtask worktree status\n  cargo xtask worktree acquire [<lane>-<topic>]\n  cargo xtask worktree begin\n  cargo xtask worktree release [worker-N]\n  cargo xtask worktree clean [--dry-run] [--keep <name>]..."
+                "usage:\n  cargo xtask worktree status\n  cargo xtask worktree acquire [<lane>-<topic>]\n  cargo xtask worktree begin\n  cargo xtask worktree release [worker-N]\n  cargo xtask worktree clean [--dry-run] [--keep <name>]...\n  cargo xtask worktree prune [--keep-warm <N>] [--dry-run] [--keep <name>]..."
             );
             Ok(())
         }
@@ -1176,26 +1298,8 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             }
 
             let deleted_count = to_delete_dirs.len();
-            if !dry_run && !to_delete_dirs.is_empty() {
-                let workers = std::thread::available_parallelism()
-                    .map(|n| n.get().min(16))
-                    .unwrap_or(8);
-                let chunk_size = to_delete_dirs.len().div_ceil(workers);
-                std::thread::scope(|scope| {
-                    for chunk in to_delete_dirs.chunks(chunk_size) {
-                        scope.spawn(move || {
-                            for (name, path) in chunk {
-                                remove_dir_all_force(path);
-                                println!("removed `{name}`");
-                            }
-                        });
-                    }
-                });
-                let _ = Command::new("git")
-                    .args(["worktree", "prune"])
-                    .current_dir(&main_root)
-                    .stdin(Stdio::null())
-                    .status();
+            if !dry_run {
+                remove_directories_parallel(&main_root, &to_delete_dirs);
             }
 
             println!(
@@ -1203,6 +1307,63 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                 deleted_count,
                 if dry_run { "selected" } else { "removed" },
                 reset_slots
+            );
+            Ok(())
+        }
+        "prune" => {
+            let mut parsed = parse_prune_args(args).map_err(|error| {
+                eprintln!("worktree prune: {error}");
+                2u8
+            })?;
+            if !current_name.is_empty() {
+                parsed.keep.insert(current_name.clone());
+            }
+            let _pool = lock_pool(&main_root).map_err(report_error)?;
+            let items = list_worktrees(&main_root).map_err(report_error)?;
+            let selection = select_prune_targets(&items, &parsed.keep, parsed.keep_warm, |wt| {
+                refusal_for(&main_root, wt)
+            });
+
+            for (wt, reason) in &selection.protected {
+                println!("kept pool slot `{}` because {reason}", wt.name);
+            }
+            for wt in &selection.keep_warm {
+                println!("kept warm pool slot `{}`", wt.name);
+            }
+
+            let mut to_delete_dirs: Vec<(String, PathBuf)> = Vec::new();
+            for wt in &selection.remove {
+                if parsed.dry_run {
+                    println!(
+                        "would remove idle pool slot `{}` ({})",
+                        wt.name,
+                        wt.path.display()
+                    );
+                } else {
+                    fs::remove_dir_all(&wt.git_dir).map_err(|error| {
+                        report_error(format!(
+                            "cannot remove Git directory {}: {error}",
+                            wt.git_dir.display(),
+                        ))
+                    })?;
+                    to_delete_dirs.push((wt.name.clone(), wt.path.clone()));
+                }
+            }
+
+            if !parsed.dry_run {
+                remove_directories_parallel(&main_root, &to_delete_dirs);
+            }
+
+            println!(
+                "worktree prune: {} idle pool slot(s) {}, {} kept warm, {} protected",
+                selection.remove.len(),
+                if parsed.dry_run {
+                    "selected"
+                } else {
+                    "removed"
+                },
+                selection.keep_warm.len(),
+                selection.protected.len(),
             );
             Ok(())
         }
@@ -1889,5 +2050,138 @@ mod tests {
         ] {
             assert!(reset_refusal(locked, dirty, unsaved).is_some());
         }
+    }
+
+    #[test]
+    fn prune_keeps_warmest_lowest_idle_slots_and_protects_active_or_dirty_slots() {
+        use std::collections::BTreeSet;
+        use std::path::PathBuf;
+
+        let slot = |name: &str,
+                    slot_index: Option<usize>,
+                    topic: Option<&str>,
+                    open_pr: bool,
+                    has_warm_target: bool| super::WorktreeInfo {
+            path: PathBuf::from(format!("/repo/.agents/worktree/{name}")),
+            git_dir: PathBuf::from(format!("/repo/.git/worktrees/{name}")),
+            name: name.to_owned(),
+            slot_index,
+            topic: topic.map(str::to_owned),
+            head: "aaaa".to_owned(),
+            locked: false,
+            at_main: true,
+            open_pr,
+            has_warm_target,
+        };
+
+        let items = vec![
+            slot("worker-1", Some(1), None, false, false), // idle, cold
+            slot("worker-2", Some(2), Some("active-task"), false, true), // assigned
+            slot("worker-3", Some(3), None, false, true),  // idle, warm
+            slot("worker-4", Some(4), None, true, true),   // open PR
+            slot("worker-5", Some(5), None, false, true),  // idle, warm (dirty via refusal)
+            slot("worker-6", Some(6), None, false, true),  // idle, warm
+            slot("worker-7", Some(7), None, false, false), // idle, cold (protected by --keep)
+            slot("worker-8", Some(8), None, false, false), // idle, cold
+            slot("legacy-wt", None, None, false, false),   // non-pool: ignored
+        ];
+
+        let keep: BTreeSet<String> = ["worker-7".to_owned()].into_iter().collect();
+        let selection = super::select_prune_targets(&items, &keep, 2, |wt| {
+            if wt.name == "worker-5" {
+                Some("it has uncommitted or untracked changes")
+            } else {
+                None
+            }
+        });
+
+        let kept_names: Vec<&str> = selection
+            .keep_warm
+            .iter()
+            .map(|w| w.name.as_str())
+            .collect();
+        let removed_names: Vec<&str> = selection.remove.iter().map(|w| w.name.as_str()).collect();
+        let protected_names: Vec<(&str, &str)> = selection
+            .protected
+            .iter()
+            .map(|(w, reason)| (w.name.as_str(), *reason))
+            .collect();
+
+        // Warm idle slots worker-3 and worker-6 fill the cap of 2; cold idle worker-1 and worker-8 are pruned.
+        assert_eq!(kept_names, vec!["worker-3", "worker-6"]);
+        assert_eq!(removed_names, vec!["worker-1", "worker-8"]);
+        assert_eq!(
+            protected_names,
+            vec![
+                ("worker-2", "its topic is assigned"),
+                ("worker-4", "it has an open PR"),
+                ("worker-5", "it has uncommitted or untracked changes"),
+                ("worker-7", "it is protected"),
+            ]
+        );
+    }
+
+    #[test]
+    fn prune_with_zero_cap_removes_all_eligible_idle_slots_but_never_protected_ones() {
+        use std::collections::BTreeSet;
+        use std::path::PathBuf;
+
+        let slot = |name: &str, slot_index: usize, topic: Option<&str>| super::WorktreeInfo {
+            path: PathBuf::from(format!("/repo/.agents/worktree/{name}")),
+            git_dir: PathBuf::from(format!("/repo/.git/worktrees/{name}")),
+            name: name.to_owned(),
+            slot_index: Some(slot_index),
+            topic: topic.map(str::to_owned),
+            head: "aaaa".to_owned(),
+            locked: false,
+            at_main: true,
+            open_pr: false,
+            has_warm_target: true,
+        };
+
+        let items = vec![
+            slot("worker-1", 1, None),
+            slot("worker-2", 2, Some("leased")),
+            slot("worker-3", 3, None),
+        ];
+        let selection = super::select_prune_targets(&items, &BTreeSet::new(), 0, |_| None);
+        assert!(selection.keep_warm.is_empty());
+        assert_eq!(
+            selection
+                .remove
+                .iter()
+                .map(|w| w.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["worker-1", "worker-3"]
+        );
+        assert_eq!(selection.protected.len(), 1);
+        assert_eq!(selection.protected[0].0.name, "worker-2");
+    }
+
+    #[test]
+    fn parse_prune_args_validates_flags() {
+        let args = |xs: &[&str]| xs.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let default = super::parse_prune_args(&args(&["prune"])).unwrap();
+        assert_eq!(default.keep_warm, super::DEFAULT_WARM_POOL_SIZE);
+        assert!(!default.dry_run);
+        assert!(default.keep.is_empty());
+
+        let custom = super::parse_prune_args(&args(&[
+            "prune",
+            "--keep-warm",
+            "4",
+            "--dry-run",
+            "--keep",
+            "worker-2",
+        ]))
+        .unwrap();
+        assert_eq!(custom.keep_warm, 4);
+        assert!(custom.dry_run);
+        assert!(custom.keep.contains("worker-2"));
+
+        assert!(super::parse_prune_args(&args(&["prune", "--keep-warm"])).is_err());
+        assert!(super::parse_prune_args(&args(&["prune", "--keep-warm", "abc"])).is_err());
+        assert!(super::parse_prune_args(&args(&["prune", "--keep"])).is_err());
+        assert!(super::parse_prune_args(&args(&["prune", "--unknown"])).is_err());
     }
 }
