@@ -1,6 +1,6 @@
 //! Source validity is decided before the rewrite. The artifact binds the
 //! selected pass and the evidence to the actual rechecked program.
-use ::optimization::{PsiOptimization, PsiOptimizationSelections};
+use optimization::{PsiOptimization, PsiOptimizationSelections};
 use terminal_psi::OperationKind;
 
 fn publish(
@@ -830,5 +830,68 @@ fn control_flow_cleanup_preserves_canonical_rank_edge_order_when_swapping_negate
 
     assert_eq!(count_negated_conditionals(&original.artifact), 1);
     assert_eq!(count_negated_conditionals(&selected.artifact), 0);
+    assert_eq!(selected.artifact.optimization().selections(), &selection);
+}
+
+#[test]
+fn copy_propagation_and_elision_simplify_boolean_false_eq_and_zero_shifts() {
+    let source = "machine entry(a: u64, b: u64, flag: bool, shift: u64) -> u64 {
+        let f1: bool = !(flag == false);
+        let f2: bool = (!flag) == false;
+        let f3: bool = (flag == false) == false;
+        let ord_eq_false: bool = (a < b) == false;
+        let z_shl: u64 = 0u64 <<% shift;
+        let z_shr: u64 = 0u64 >>% shift;
+        // Negative twin: `shift <<% 1u64` and `1u64 <<% shift` must NOT collapse to 0.
+        let kept_shl: u64 = 1u64 <<% shift;
+        let base: u64 = z_shl +% z_shr +% kept_shl;
+        match f1 == f2 && f3 == ord_eq_false {
+            true -> base +% 1u64,
+            false -> base
+        }
+    }";
+    let selection = PsiOptimizationSelections::new([
+        PsiOptimization::ProofCheckElision,
+        PsiOptimization::CopyPropagation,
+        PsiOptimization::DeadPureScalarElimination,
+    ])
+    .unwrap();
+    let original = publish(source, Default::default()).unwrap();
+    let selected = publish(source, selection.clone()).unwrap();
+
+    let count = |artifact: &terminal_codec::CanonicalTerminalArtifact,
+                 pred: fn(&OperationKind) -> bool| {
+        artifact
+            .view()
+            .module()
+            .machines
+            .iter()
+            .flat_map(|machine| machine.operations())
+            .filter(|operation| pred(&operation.kind))
+            .count()
+    };
+
+    let is_shl = |k: &OperationKind| matches!(k, OperationKind::WrappingIntegerShiftLeft { .. });
+    let is_shr = |k: &OperationKind| matches!(k, OperationKind::WrappingIntegerShiftRight { .. });
+    let is_not = |k: &OperationKind| matches!(k, OperationKind::BooleanNot { .. });
+
+    assert_eq!(count(&original.artifact, is_shl), 2);
+    assert_eq!(count(&original.artifact, is_shr), 1);
+    assert_eq!(count(&original.artifact, is_not), 2);
+
+    // `0u64 <<% shift` and `0u64 >>% shift` collapse to 0; `1u64 <<% shift` stays.
+    assert_eq!(count(&selected.artifact, is_shl), 1);
+    assert_eq!(count(&selected.artifact, is_shr), 0);
+    // `!(flag == false)`, `(!flag) == false`, `(flag == false) == false`, and `(a < b) == false`
+    // all simplify without any surviving `BooleanNot` ops.
+    assert_eq!(count(&selected.artifact, is_not), 0);
+
+    let machine = &selected.artifact.view().module().machines[0];
+    let a = machine.parameters[0].id;
+    let b = machine.parameters[1].id;
+    assert!(machine.operations().any(|op| matches!(
+        op.kind,
+        OperationKind::IntegerLessOrEqual { left, right } if left == b && right == a
+    )));
     assert_eq!(selected.artifact.optimization().selections(), &selection);
 }
