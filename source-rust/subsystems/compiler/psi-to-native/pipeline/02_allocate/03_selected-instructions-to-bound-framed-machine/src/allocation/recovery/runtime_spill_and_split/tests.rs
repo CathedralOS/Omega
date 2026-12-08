@@ -2634,3 +2634,131 @@ fn local_structural_case_payload_parameters_spill_across_widths_and_refuse_misma
         );
     }
 }
+
+#[test]
+fn batched_local_addresses_keep_their_initializing_stores_and_require_unique_evidence() {
+    let environment = environment();
+    let keys = environment.selected_keys();
+    let frame_address = keys.frame_address.unwrap();
+    let class = environment.constraint(frame_address).unwrap().operands[0].class;
+    let build = |duplicate_write| {
+        let mut body = Body {
+            environment: &environment,
+            instructions: Vec::new(),
+        };
+        let mut slots = Vec::new();
+        let mut registers = vec![scratch(0, class, unsigned(64))];
+        let mut evidence = Vec::new();
+        body.push(
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(17),
+            },
+            keys.materialize_i64,
+            &[0],
+        );
+        for register in [1, 2] {
+            let operation = OperationId::new(u64::from(register)).unwrap();
+            let place = PlaceId::new(u64::from(register)).unwrap();
+            let slot = LocalStorageSlotId::Structural { operation, place };
+            slots.push(SelectedLocalStorageSlot {
+                id: slot,
+                byte_size: 8,
+                alignment: 8,
+            });
+            let address = body.push(
+                SelectedInstructionKind::FrameAddress {
+                    slot: slot_of(slot),
+                    byte_offset: 0,
+                },
+                frame_address,
+                &[register],
+            );
+            registers.push(VirtualRegister {
+                id: VirtualRegisterId(register),
+                origin: VirtualRegisterOrigin::AbiTransport {
+                    instruction: address,
+                    place,
+                    byte_offset: 0,
+                },
+                ..scratch(register, class, unsigned(64))
+            });
+            let store = body.push(
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                keys.store.unwrap(),
+                &[register, 0],
+            );
+            let write = SelectedMemoryAccess {
+                instruction: store,
+                origin: SelectedMemoryAccessOrigin::Operation(operation),
+                place,
+                byte_offset: 0,
+                byte_count: 8,
+                role: SelectedMemoryAccessRole::WritePlace,
+            };
+            evidence.push(SelectedMemoryAccess {
+                instruction: address,
+                role: SelectedMemoryAccessRole::AddressLocal { slot },
+                ..write
+            });
+            evidence.push(write.clone());
+            if duplicate_write && register == 1 {
+                evidence.push(write);
+            }
+        }
+        for register in [1, 2] {
+            body.push(
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                keys.store.unwrap(),
+                &[register, 0],
+            );
+        }
+        program(&environment, slots, registers, body, evidence)
+    };
+    for duplicate_write in [false, true] {
+        let selected = build(duplicate_write);
+        let function = &selected.plan.functions[0];
+        let dominance = BlockDominance::of_function(0, function).unwrap();
+        let result = super::runtime_rematerialization::rewrite::rematerialize_local_batch(
+            &selected,
+            0,
+            [VirtualRegisterId(1), VirtualRegisterId(2)].into_iter(),
+            &environment,
+            budget(),
+            &dominance,
+        );
+        if duplicate_write {
+            assert!(result.is_none());
+            continue;
+        }
+        let (rewrite, victims) = result.unwrap();
+        assert_eq!(victims, [VirtualRegisterId(1), VirtualRegisterId(2)]);
+        let rewritten = &rewrite.transformed().functions[0];
+        assert_eq!(rewritten.memory_accesses, function.memory_accesses);
+        let instructions = &rewritten.blocks[0].instructions;
+        assert_eq!(&instructions[..5], &function.blocks[0].instructions[..5]);
+        for (i, register) in [1, 2].into_iter().enumerate() {
+            let address = &instructions[5 + i * 2];
+            let store = &instructions[6 + i * 2];
+            assert_eq!(
+                address.kind,
+                function.blocks[0].instructions[register * 2 - 1].kind
+            );
+            assert_eq!(store.id, function.blocks[0].instructions[5 + i].id);
+            assert_eq!(
+                address.operands[0].virtual_register,
+                store.operands[0].virtual_register
+            );
+            assert_ne!(
+                store.operands[0].virtual_register,
+                VirtualRegisterId(register as u32)
+            );
+        }
+        assign(&environment, &rewrite).unwrap();
+    }
+}

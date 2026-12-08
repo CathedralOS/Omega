@@ -19,9 +19,6 @@ Measured by [tools/bench](tools/bench/README.md) (`suite/v1`) using a release-pr
 - **COMPILER-STAGE-THROUGHPUT.** Raise sustained stage throughput (`input_units/s`) and lower peak RSS on the hot `suite/v1` stages (`Psi 06` checking, `Psi 03` typing, `Psi 05` lowering, `Psi 02` resolution, and `Native 05–08` selection/allocation) across `compiler_snapshot`, `filesystem`, `numerical`, `proof_heavy`, `generics_heavy`, and `codegen_heavy`.
   - Pair every change against a clean baseline on the same host with `tools/bench` `run` + `diff`, keeping `floor` fixed overhead visible and verifying every workload still passes its check/run oracle.
 
-- **COMPILER-SCALING-LINEARITY.** Keep `scale_files` (single file vs. 4 and 16 files) and `scale_joins` (1×, 4×, and 16× live values across control-flow joins) near linear per stage in [tools/bench](tools/bench/README.md).
-  - Eliminate any superlinear stage cliff (`> 5×` wall-time growth on a `4×` input increase) without weakening proof discharge, loan tracking, or module checks.
-
 ## Generated code quality
 
 Measured on runtime-input Omega programs across hosted `x86_64` and `aarch64` targets, comparing native and Psi outputs alongside emitted code size and runtime wall time.

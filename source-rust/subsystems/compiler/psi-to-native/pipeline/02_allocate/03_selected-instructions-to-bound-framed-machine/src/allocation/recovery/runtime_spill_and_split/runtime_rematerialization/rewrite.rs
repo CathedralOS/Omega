@@ -31,6 +31,7 @@ pub fn rematerialize_selected_runtime_value(
         environment,
         budget,
         dominance,
+        None,
     )?;
     let mut transformed = source.selected_plan().clone();
     transformed.functions.function_parts_mut(
@@ -193,5 +194,142 @@ pub fn rematerialize_selected_runtime_value(
         RuntimeRematerializationReceipt,
         source,
         transformed
+    ))
+}
+
+/// Shorten independent, operation-backed local addresses together. Each copy
+/// uses the same fixed frame base and cannot clobber an input to another copy.
+/// Admission keeps address establishment and its initializing store intact.
+pub(crate) fn rematerialize_local_batch(
+    source: &impl ValidatedSelectedAnalysis,
+    function_index: usize,
+    candidates: impl Iterator<Item = VirtualRegisterId>,
+    environment: &ValidatedTargetRegisterEnvironment,
+    budget: OptimizationWorkBudget,
+    dominance: &BlockDominance,
+) -> Option<(ValidatedRuntimeRematerialization, Vec<VirtualRegisterId>)> {
+    let plan = source.selected_plan();
+    let function = plan.functions.get(function_index)?;
+    let mut by_register = vec![None; function.virtual_registers.len()];
+    let mut admissions = Vec::new();
+    let mut batch_uses: Vec<_> = (0..function.blocks.len())
+        .map(|_| crate::allocation::rewrites::runtime_spill::slot::BlockUsePositions::default())
+        .collect();
+    let mut affected = vec![false; function.blocks.len()];
+    let mut uses = 0usize;
+    for register in candidates {
+        let index = by_register.get_mut(register.0 as usize)?;
+        if index.is_some() {
+            continue;
+        }
+        let Ok(admitted) = admission::admit(
+            source,
+            function_index,
+            register,
+            environment,
+            budget,
+            dominance,
+            Some(&mut batch_uses),
+        ) else {
+            continue;
+        };
+        *index = Some(admissions.len());
+        uses = uses.checked_add(admitted.uses)?;
+        for &block in &admitted.use_blocks {
+            affected[block] = true;
+        }
+        admissions.push(admitted);
+    }
+    if admissions.len() < 2 {
+        return None;
+    }
+    let steps = crate::allocation::rewrites::rewrite_scan(plan, function)?
+        .checked_add(uses.checked_mul(2)?)?
+        .checked_add(function.blocks.len().checked_mul(2)?)?;
+    crate::allocation::rewrites::charge_steps(
+        steps,
+        crate::allocation::rewrites::required_rewrite_budget(plan, function, budget)?,
+        || (),
+        || (),
+    )
+    .ok()?;
+    // Every copy uses the same target frame-address row. Check all insertion
+    // points against physical-unit liveness computed from the original function.
+    crate::allocation::rewrites::runtime_spill::unit_effects::preserve_live_units(
+        function_index,
+        function,
+        &[],
+        &batch_uses,
+        &admissions[0].row.clobbers,
+        &[],
+    )
+    .ok()?;
+    let mut next_instruction = admissions[0].first_instruction;
+    let mut next_register = admissions[0].first_register;
+    let mut transformed = plan.clone();
+    transformed.functions.function_parts_mut(
+        function_index,
+        |_, registers, settlements, blocks| -> Option<()> {
+            for (block_index, active) in affected.into_iter().enumerate() {
+                if !active {
+                    continue;
+                }
+                let block = &function.blocks[block_index];
+                let has_settlements = settlements.iter().any(|row| row.block == block.id);
+                let (mut boundaries, mut positions) = gap_tables(has_settlements, block);
+                let mut instructions = Vec::with_capacity(block.instructions.len());
+                for original in &block.instructions {
+                    push_position(&mut boundaries, has_settlements, instructions.len())?;
+                    let mut rewritten = original.clone();
+                    for operand in &mut rewritten.operands {
+                        if operand.access != RegisterOperandAccess::Use {
+                            continue;
+                        }
+                        let Some(index) = by_register
+                            .get(operand.virtual_register.0 as usize)
+                            .copied()
+                            .flatten()
+                        else {
+                            continue;
+                        };
+                        let admitted = &admissions[index];
+                        if admitted.initializer == Some(original.id) {
+                            continue;
+                        }
+                        let copy = admission::materialization(
+                            admitted,
+                            &mut next_instruction,
+                            &mut next_register,
+                        )
+                        .ok()?;
+                        operand.virtual_register = copy.register.id;
+                        registers.push(copy.register);
+                        instructions.push(copy.instruction);
+                    }
+                    push_position(&mut positions, has_settlements, instructions.len())?;
+                    instructions.push(rewritten);
+                }
+                push_position(&mut boundaries, has_settlements, instructions.len())?;
+                push_position(&mut positions, has_settlements, instructions.len())?;
+                if has_settlements {
+                    remap(settlements, &boundaries, &positions, block.id)?;
+                }
+                blocks.replace_block_contents(block_index, instructions, block.terminator.clone());
+            }
+            Some(())
+        },
+    )?;
+    let victims = admissions
+        .iter()
+        .map(|admitted| admitted.victim.id)
+        .collect();
+    Some((
+        sealed!(
+            ValidatedRuntimeRematerialization,
+            RuntimeRematerializationReceipt,
+            source,
+            transformed
+        ),
+        victims,
     ))
 }

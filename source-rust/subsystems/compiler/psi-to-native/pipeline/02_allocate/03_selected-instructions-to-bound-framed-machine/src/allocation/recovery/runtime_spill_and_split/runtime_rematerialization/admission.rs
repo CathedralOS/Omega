@@ -33,6 +33,8 @@ pub(crate) struct Admission<'source> {
     pub function: &'source SelectedFunction,
     /// Ascending, one entry per block that uses the victim.
     pub use_blocks: Vec<usize>,
+    pub uses: usize,
+    pub initializer: Option<SelectedInstructionId>,
     pub victim: &'source VirtualRegister,
     pub lineage: Lineage,
     /// The definition each use regenerates: `MaterializeI64` or `FrameAddress`.
@@ -50,7 +52,9 @@ pub(crate) fn admit<'source>(
     environment: &'source ValidatedTargetRegisterEnvironment,
     budget: OptimizationWorkBudget,
     dominance: &BlockDominance,
+    batch_uses: Option<&mut [BlockUsePositions]>,
 ) -> Result<Admission<'source>, RuntimeRematerializationError> {
+    let local_batch = batch_uses.is_some();
     let (plan, function) =
         crate::allocation::rewrites::plan_function(source, function_index, environment, || {
             RuntimeRematerializationError::SourceMismatch
@@ -86,6 +90,7 @@ pub(crate) fn admit<'source>(
         .and_then(|idx| function.blocks[block_index].instructions.get(idx))
         .ok_or(RuntimeRematerializationError::UnsupportedValue)?;
     let keys = environment.selected_keys();
+    let mut initializer = None;
     let row_key = match defined_instruction.kind {
         SelectedInstructionKind::MaterializeI64 { .. } => {
             let scalar_payload = match victim.scalar_type {
@@ -125,30 +130,74 @@ pub(crate) fn admit<'source>(
             // it sits (`frame_address::resolve`). Keep the original block
             // address and its unique evidence row. Copies at uses compute
             // the same address without creating another establishment.
-            if !matches!(victim.scalar_type, ScalarType::Integer(integer)
-                if integer.bits() == Some(64))
-                || function
-                    .memory_accesses
-                    .iter()
-                    .filter(|access| access.instruction == definition)
-                    .any(|access| {
-                        !matches!(
-                            (lineage, access.origin, access.role),
-                            (Lineage::AbiTransport { place, byte_offset: offset },
-                             SelectedMemoryAccessOrigin::Block(_),
-                             SelectedMemoryAccessRole::AddressLocal { slot: established })
-                            if place == access.place && offset == access.byte_offset
-                                && offset == byte_offset && established == slot
-                        )
-                    })
+            if !matches!(victim.scalar_type, ScalarType::Integer(integer) if integer.bits() == Some(64))
             {
                 return Err(RuntimeRematerializationError::UnsupportedValue);
+            }
+            for access in function
+                .memory_accesses
+                .iter()
+                .filter(|access| access.instruction == definition)
+            {
+                if !matches!((lineage, access.role),
+                    (Lineage::AbiTransport { place, byte_offset: offset }, SelectedMemoryAccessRole::AddressLocal { slot: established })
+                    if place == access.place && offset == access.byte_offset && offset == byte_offset && established == slot)
+                {
+                    return Err(RuntimeRematerializationError::UnsupportedValue);
+                }
+                match access.origin {
+                    SelectedMemoryAccessOrigin::Block(_) => {}
+                    SelectedMemoryAccessOrigin::Operation(operation)
+                        if local_batch
+                            && initializer.is_none()
+                            && byte_offset == 0
+                            && slot
+                                == (LocalStorageSlotId::Structural {
+                                    operation,
+                                    place: access.place,
+                                }) =>
+                    {
+                        let mut writes = function.memory_accesses.iter().filter(|write| {
+                            write.origin == access.origin
+                                && write.role == SelectedMemoryAccessRole::WritePlace
+                                && write.place == access.place
+                        });
+                        let write = writes
+                            .next()
+                            .ok_or(RuntimeRematerializationError::UnsupportedValue)?;
+                        if writes.next().is_some()
+                            || write.byte_offset != 0
+                            || write.byte_count != access.byte_count
+                        {
+                            return Err(RuntimeRematerializationError::UnsupportedValue);
+                        }
+                        let position = function
+                            .blocks
+                            .instruction_index_in_block(block_index, write.instruction)
+                            .ok_or(RuntimeRematerializationError::UnsupportedValue)?;
+                        let store = &function.blocks[block_index].instructions[position];
+                        if !matches!(store.kind, SelectedInstructionKind::Store { byte_offset: 0, byte_size } if u32::from(byte_size) == write.byte_count)
+                            || !store.operands.first().is_some_and(|op| {
+                                op.operand == 0
+                                    && op.virtual_register == register
+                                    && op.access == RegisterOperandAccess::Use
+                            })
+                        {
+                            return Err(RuntimeRematerializationError::UnsupportedValue);
+                        }
+                        initializer = Some(write.instruction);
+                    }
+                    _ => return Err(RuntimeRematerializationError::UnsupportedValue),
+                }
             }
             keys.frame_address
                 .ok_or(RuntimeRematerializationError::ConstraintMismatch)?
         }
         _ => return Err(RuntimeRematerializationError::UnsupportedValue),
     };
+    if local_batch && initializer.is_none() {
+        return Err(RuntimeRematerializationError::UnsupportedValue);
+    }
     let row = environment
         .constraint(row_key)
         .ok_or(RuntimeRematerializationError::ConstraintMismatch)?;
@@ -165,6 +214,7 @@ pub(crate) fn admit<'source>(
     });
     if !row.implicit_defs.is_empty()
         || !reads_only_fixed_units
+        || (local_batch && row.implicit_uses.iter().any(|u| row.clobbers.contains(u)))
         || (row_key == keys.materialize_i64
             && (!row.implicit_uses.is_empty() || !row.clobbers.is_empty()))
         || row_operand.access != RegisterOperandAccess::Def
@@ -219,6 +269,9 @@ pub(crate) fn admit<'source>(
             if operand.virtual_register != register {
                 continue;
             }
+            if local_batch {
+                return Err(RuntimeRematerializationError::UnsupportedUse);
+            }
             match operand.access {
                 RegisterOperandAccess::Use
                     if operand.tied_to.is_none()
@@ -258,7 +311,8 @@ pub(crate) fn admit<'source>(
                 if argument != register {
                     continue;
                 }
-                if !matches!(lineage, Lineage::Value(source_value) if source_value == binding.semantic.argument)
+                if local_batch
+                    || !matches!(lineage, Lineage::Value(source_value) if source_value == binding.semantic.argument)
                     || binding.semantic.scalar_type != victim.scalar_type
                 {
                     return Err(RuntimeRematerializationError::UnsupportedUse);
@@ -309,8 +363,9 @@ pub(crate) fn admit<'source>(
                             if argument != register {
                                 continue;
                             }
-                            if payload.semantic.parameter.scalar_type.as_checking()
-                                != victim.scalar_type
+                            if local_batch
+                                || payload.semantic.parameter.scalar_type.as_checking()
+                                    != victim.scalar_type
                             {
                                 return Err(RuntimeRematerializationError::UnsupportedUse);
                             }
@@ -366,6 +421,15 @@ pub(crate) fn admit<'source>(
                             {
                                 return Err(RuntimeRematerializationError::UnsupportedUse);
                             }
+                            if Some(instruction.id) == initializer {
+                                if operand.operand != 0 {
+                                    return Err(RuntimeRematerializationError::UnsupportedUse);
+                                }
+                                continue;
+                            }
+                            if local_batch && operand.fixed_view.is_some() {
+                                return Err(RuntimeRematerializationError::UnsupportedUse);
+                            }
                             if track_positions {
                                 let recorded = if operand.fixed_view.is_some() {
                                     &mut use_positions[current_block_index].pinned
@@ -417,7 +481,11 @@ pub(crate) fn admit<'source>(
         &use_blocks,
     )
     .map_err(spill_error)?;
-    if track_positions {
+    if let Some(batch) = batch_uses {
+        for (block, positions) in batch.iter_mut().zip(use_positions) {
+            block.unpinned.extend(positions.unpinned);
+        }
+    } else if track_positions {
         // x86-64 `FrameAddress` clobbers the condition flags, so no copy
         // may land where a flag value is still live.
         unit_effects::preserve_live_units(
@@ -437,6 +505,8 @@ pub(crate) fn admit<'source>(
     Ok(Admission {
         function,
         use_blocks,
+        initializer,
+        uses,
         victim,
         lineage,
         kind: defined_instruction.kind,
@@ -448,6 +518,9 @@ pub(crate) fn admit<'source>(
                         ..Default::default()
                     },
                 )
+            }
+            _ if initializer.is_some() => {
+                SelectedInstructionProvenance::from_data(Default::default())
             }
             _ => defined_instruction.provenance.clone(),
         },
