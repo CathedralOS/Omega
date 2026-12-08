@@ -1221,141 +1221,288 @@ fn propagate_copies(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum PureExprKey {
-    BooleanConstant(bool),
-    IntegerConstant(IntegerValue),
-    BooleanNot(ValueId),
-    BooleanEqual(ValueId, ValueId),
-    IntegerEqual(ValueId, ValueId),
-    IntegerLessThan(ValueId, ValueId),
-    IntegerLessOrEqual(ValueId, ValueId),
-    IntegerBitwiseNot(ValueId),
-    IntegerBitOp(semantic_vocabulary::ScalarBitOperation, ValueId),
-    IntegerBitwiseAnd(ValueId, ValueId),
-    IntegerBitwiseOr(ValueId, ValueId),
-    IntegerBitwiseXor(ValueId, ValueId),
-    WrappingIntegerAdd(ValueId, ValueId),
-    WrappingIntegerSubtract(ValueId, ValueId),
-    WrappingIntegerMultiply(ValueId, ValueId),
-    WrappingIntegerShiftLeft(ValueId, ValueId),
-    WrappingIntegerShiftRight(ValueId, ValueId),
-    SaturatingIntegerAdd(ValueId, ValueId),
-    SaturatingIntegerSubtract(ValueId, ValueId),
-    SaturatingIntegerMultiply(ValueId, ValueId),
+enum GvnOperand {
+    Value(ValueId),
+    Bool(bool),
+    Int(ScalarType, IntegerValue),
 }
 
-fn ordered_pair(left: ValueId, right: ValueId) -> (ValueId, ValueId) {
-    if left <= right {
+fn gvn_operand_ord_key(operand: GvnOperand) -> (u8, u64, u128) {
+    match operand {
+        GvnOperand::Value(id) => (0, id.get(), 0),
+        GvnOperand::Bool(value) => (1, u64::from(value), 0),
+        GvnOperand::Int(_, IntegerValue::Unsigned(value)) => (2, 0, value),
+        GvnOperand::Int(_, IntegerValue::Signed(value)) => (3, 0, value as u128),
+    }
+}
+
+fn ordered_pair(left: GvnOperand, right: GvnOperand) -> (GvnOperand, GvnOperand) {
+    if gvn_operand_ord_key(left) <= gvn_operand_ord_key(right) {
         (left, right)
     } else {
         (right, left)
     }
 }
 
-fn pure_expr_key(kind: &OperationKind) -> Option<PureExprKey> {
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum PureExprKey {
+    BooleanConstant(bool),
+    IntegerConstant(IntegerValue),
+    BooleanNot(GvnOperand),
+    BooleanEqual(GvnOperand, GvnOperand),
+    IntegerEqual(GvnOperand, GvnOperand),
+    IntegerLessThan(GvnOperand, GvnOperand),
+    IntegerLessOrEqual(GvnOperand, GvnOperand),
+    IntegerBitwiseNot(GvnOperand),
+    IntegerBitOp(semantic_vocabulary::ScalarBitOperation, GvnOperand),
+    IntegerBitwiseAnd(GvnOperand, GvnOperand),
+    IntegerBitwiseOr(GvnOperand, GvnOperand),
+    IntegerBitwiseXor(GvnOperand, GvnOperand),
+    IntegerWiden(GvnOperand),
+    ScalarRepresentationView(GvnOperand),
+    WrappingIntegerAdd(GvnOperand, GvnOperand),
+    WrappingIntegerSubtract(GvnOperand, GvnOperand),
+    WrappingIntegerMultiply(GvnOperand, GvnOperand),
+    WrappingIntegerShiftLeft(GvnOperand, GvnOperand),
+    WrappingIntegerShiftRight(GvnOperand, GvnOperand),
+    SaturatingIntegerAdd(GvnOperand, GvnOperand),
+    SaturatingIntegerSubtract(GvnOperand, GvnOperand),
+    SaturatingIntegerMultiply(GvnOperand, GvnOperand),
+}
+
+impl PureExprKey {
+    fn is_constant(self) -> bool {
+        matches!(self, Self::BooleanConstant(_) | Self::IntegerConstant(_))
+    }
+}
+
+fn pure_expr_key(
+    kind: &OperationKind,
+    resolve: impl Fn(ValueId) -> GvnOperand,
+) -> Option<PureExprKey> {
     use OperationKind as Op;
     Some(match *kind {
         Op::BooleanConstant { value } => PureExprKey::BooleanConstant(value),
         Op::IntegerConstant { value } => PureExprKey::IntegerConstant(value),
-        Op::BooleanNot { operand } => PureExprKey::BooleanNot(operand),
+        Op::BooleanNot { operand } => PureExprKey::BooleanNot(resolve(operand)),
         Op::BooleanEqual { left, right } => {
-            let (a, b) = ordered_pair(left, right);
+            let (a, b) = ordered_pair(resolve(left), resolve(right));
             PureExprKey::BooleanEqual(a, b)
         }
         Op::IntegerEqual { left, right } => {
-            let (a, b) = ordered_pair(left, right);
+            let (a, b) = ordered_pair(resolve(left), resolve(right));
             PureExprKey::IntegerEqual(a, b)
         }
-        Op::IntegerLessThan { left, right } => PureExprKey::IntegerLessThan(left, right),
-        Op::IntegerLessOrEqual { left, right } => PureExprKey::IntegerLessOrEqual(left, right),
-        Op::IntegerBitwiseNot { operand } => PureExprKey::IntegerBitwiseNot(operand),
-        Op::IntegerBitOp { operation, operand } => PureExprKey::IntegerBitOp(operation, operand),
+        Op::IntegerLessThan { left, right } => {
+            PureExprKey::IntegerLessThan(resolve(left), resolve(right))
+        }
+        Op::IntegerLessOrEqual { left, right } => {
+            PureExprKey::IntegerLessOrEqual(resolve(left), resolve(right))
+        }
+        Op::IntegerBitwiseNot { operand } => PureExprKey::IntegerBitwiseNot(resolve(operand)),
+        Op::IntegerBitOp { operation, operand } => {
+            PureExprKey::IntegerBitOp(operation, resolve(operand))
+        }
         Op::IntegerBitwiseAnd { left, right } => {
-            let (a, b) = ordered_pair(left, right);
+            let (a, b) = ordered_pair(resolve(left), resolve(right));
             PureExprKey::IntegerBitwiseAnd(a, b)
         }
         Op::IntegerBitwiseOr { left, right } => {
-            let (a, b) = ordered_pair(left, right);
+            let (a, b) = ordered_pair(resolve(left), resolve(right));
             PureExprKey::IntegerBitwiseOr(a, b)
         }
         Op::IntegerBitwiseXor { left, right } => {
-            let (a, b) = ordered_pair(left, right);
+            let (a, b) = ordered_pair(resolve(left), resolve(right));
             PureExprKey::IntegerBitwiseXor(a, b)
         }
+        Op::IntegerWiden { operand } => PureExprKey::IntegerWiden(resolve(operand)),
+        Op::ScalarRepresentationView {
+            operand,
+            landing_obligation: None,
+        } => PureExprKey::ScalarRepresentationView(resolve(operand)),
         Op::WrappingIntegerAdd { left, right } => {
-            let (a, b) = ordered_pair(left, right);
+            let (a, b) = ordered_pair(resolve(left), resolve(right));
             PureExprKey::WrappingIntegerAdd(a, b)
         }
         Op::WrappingIntegerSubtract { left, right } => {
-            PureExprKey::WrappingIntegerSubtract(left, right)
+            PureExprKey::WrappingIntegerSubtract(resolve(left), resolve(right))
         }
         Op::WrappingIntegerMultiply { left, right } => {
-            let (a, b) = ordered_pair(left, right);
+            let (a, b) = ordered_pair(resolve(left), resolve(right));
             PureExprKey::WrappingIntegerMultiply(a, b)
         }
         Op::WrappingIntegerShiftLeft { value, count } => {
-            PureExprKey::WrappingIntegerShiftLeft(value, count)
+            PureExprKey::WrappingIntegerShiftLeft(resolve(value), resolve(count))
         }
         Op::WrappingIntegerShiftRight { value, count } => {
-            PureExprKey::WrappingIntegerShiftRight(value, count)
+            PureExprKey::WrappingIntegerShiftRight(resolve(value), resolve(count))
         }
         Op::SaturatingIntegerAdd { left, right } => {
-            let (a, b) = ordered_pair(left, right);
+            let (a, b) = ordered_pair(resolve(left), resolve(right));
             PureExprKey::SaturatingIntegerAdd(a, b)
         }
         Op::SaturatingIntegerSubtract { left, right } => {
-            PureExprKey::SaturatingIntegerSubtract(left, right)
+            PureExprKey::SaturatingIntegerSubtract(resolve(left), resolve(right))
         }
         Op::SaturatingIntegerMultiply { left, right } => {
-            let (a, b) = ordered_pair(left, right);
+            let (a, b) = ordered_pair(resolve(left), resolve(right));
             PureExprKey::SaturatingIntegerMultiply(a, b)
         }
         _ => return None,
     })
 }
 
-/// Deduplicates identical pure, check-free scalar expressions within each block
-/// by forwarding later duplicates to the earlier value.
+/// Deduplicates identical pure, check-free scalar expressions across the
+/// dominator tree by forwarding dominated duplicates to the dominating value.
+/// Bare constants stay block-local so live ranges do not stretch across loops.
 fn number_global_values(
     machine: &mut TerminalMachine,
     tables: &MachineTables,
     scalar_qualifications: &terminal_psi::ScalarQualificationCatalog,
 ) {
     let protected = protected_values(machine, tables, scalar_qualifications);
-    let mut aliases: IdTable<ValueId, Option<ValueId>> = tables.values.map(|_, _| None);
-    let mut has_aliases = false;
-    let mut seen: arena::HandleKeyMap<(PureExprKey, QualifiedScalarType), ValueId> =
-        arena::HandleKeyMap::default();
+    let mut const_operands: IdTable<ValueId, Option<GvnOperand>> = tables.values.map(|_, _| None);
     for block in &machine.blocks {
-        seen.clear();
         for operation in &block.operations {
             let Some(result) = operation.result.scalar() else {
                 continue;
             };
-            if result.qualifications != ScalarQualificationSetId::ZERO
-                || protected.contains(result.id)
-            {
+            if result.qualifications != ScalarQualificationSetId::ZERO {
                 continue;
             }
-            let Some(key) = pure_expr_key(&operation.kind) else {
-                continue;
-            };
-            let entry = (key, result.value_type());
-            if let Some(&earlier) = seen.get(&entry) {
-                if let Some(slot) = aliases.get_mut(result.id) {
-                    *slot = Some(earlier);
-                    has_aliases = true;
+            let literal = match operation.kind {
+                OperationKind::BooleanConstant { value } => Some(GvnOperand::Bool(value)),
+                OperationKind::IntegerConstant { value } => {
+                    Some(GvnOperand::Int(result.scalar_type, value))
                 }
-            } else {
-                seen.insert(entry, result.id);
+                _ => None,
+            };
+            if let (Some(literal), Some(slot)) = (literal, const_operands.get_mut(result.id)) {
+                *slot = Some(literal);
             }
+        }
+    }
+
+    let mut aliases: IdTable<ValueId, Option<ValueId>> = tables.values.map(|_, _| None);
+    let mut has_aliases = false;
+    let mut seen: arena::HandleKeyMap<(PureExprKey, QualifiedScalarType), ValueId> =
+        arena::HandleKeyMap::default();
+    let mut local_consts: arena::HandleKeyMap<(PureExprKey, QualifiedScalarType), ValueId> =
+        arena::HandleKeyMap::default();
+    let mut inserted: Vec<(PureExprKey, QualifiedScalarType)> = Vec::new();
+
+    let process_block =
+        |block: &Block,
+         seen: &mut arena::HandleKeyMap<(PureExprKey, QualifiedScalarType), ValueId>,
+         local_consts: &mut arena::HandleKeyMap<(PureExprKey, QualifiedScalarType), ValueId>,
+         inserted: &mut Vec<(PureExprKey, QualifiedScalarType)>,
+         aliases: &mut IdTable<ValueId, Option<ValueId>>,
+         has_aliases: &mut bool| {
+            local_consts.clear();
+            for operation in &block.operations {
+                let Some(result) = operation.result.scalar() else {
+                    continue;
+                };
+                if result.qualifications != ScalarQualificationSetId::ZERO {
+                    continue;
+                }
+                let Some(key) = pure_expr_key(&operation.kind, |id| {
+                    let resolved = resolve_alias(id, aliases);
+                    const_operands
+                        .get(resolved)
+                        .copied()
+                        .flatten()
+                        .unwrap_or(GvnOperand::Value(resolved))
+                }) else {
+                    continue;
+                };
+                let entry = (key, result.value_type());
+                if key.is_constant() {
+                    if let Some(&earlier) = local_consts.get(&entry) {
+                        if !protected.contains(result.id)
+                            && let Some(slot) = aliases.get_mut(result.id)
+                        {
+                            *slot = Some(earlier);
+                            *has_aliases = true;
+                        }
+                    } else {
+                        local_consts.insert(entry, result.id);
+                    }
+                } else if let Some(&earlier) = seen.get(&entry) {
+                    if !protected.contains(result.id)
+                        && let Some(slot) = aliases.get_mut(result.id)
+                    {
+                        *slot = Some(earlier);
+                        *has_aliases = true;
+                    }
+                } else {
+                    seen.insert(entry, result.id);
+                    inserted.push(entry);
+                }
+            }
+        };
+
+    if let Ok(graph) = crate::Graph::new(machine.id, machine, tables) {
+        let mut dom_children: Vec<Vec<BlockId>> = vec![Vec::new(); machine.blocks.len()];
+        for block in &machine.blocks {
+            if block.id == machine.entry {
+                continue;
+            }
+            if let Ok(Some(idom)) = graph.immediate_dominator(block.id) {
+                dom_children[block_index(idom)].push(block.id);
+            }
+        }
+        enum Visit {
+            Enter(BlockId),
+            Leave(usize),
+        }
+        let mut stack = vec![Visit::Enter(machine.entry)];
+        while let Some(step) = stack.pop() {
+            match step {
+                Visit::Enter(block_id) => {
+                    let mark = inserted.len();
+                    stack.push(Visit::Leave(mark));
+                    let slot = block_index(block_id);
+                    process_block(
+                        &machine.blocks[slot],
+                        &mut seen,
+                        &mut local_consts,
+                        &mut inserted,
+                        &mut aliases,
+                        &mut has_aliases,
+                    );
+                    for &child in dom_children[slot].iter().rev() {
+                        stack.push(Visit::Enter(child));
+                    }
+                }
+                Visit::Leave(mark) => {
+                    while inserted.len() > mark {
+                        if let Some(entry) = inserted.pop() {
+                            seen.remove(&entry);
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        for block in &machine.blocks {
+            seen.clear();
+            inserted.clear();
+            process_block(
+                block,
+                &mut seen,
+                &mut local_consts,
+                &mut inserted,
+                &mut aliases,
+                &mut has_aliases,
+            );
         }
     }
     apply_substitutions(machine, &aliases, has_aliases);
 }
 
 fn is_dead_eliminable_pure_scalar(kind: &OperationKind) -> bool {
-    pure_expr_key(kind).is_some()
+    pure_expr_key(kind, GvnOperand::Value).is_some()
         && !matches!(
             kind,
             OperationKind::BooleanConstant { .. } | OperationKind::IntegerConstant { .. }

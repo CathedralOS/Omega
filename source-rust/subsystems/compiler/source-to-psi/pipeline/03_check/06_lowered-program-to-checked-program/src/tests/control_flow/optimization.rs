@@ -895,3 +895,61 @@ fn copy_propagation_and_elision_simplify_boolean_false_eq_and_zero_shifts() {
     )));
     assert_eq!(selected.artifact.optimization().selections(), &selection);
 }
+
+#[test]
+fn global_value_numbering_deduplicates_across_dominated_blocks_without_leaking_to_siblings() {
+    let source = "machine entry(x: u64, y: u64, flag: bool) -> u64 {
+        let dom_xor: u64 = x ^ 17u64;
+        let dom_and: u64 = dom_xor & 255u64;
+        match flag {
+            true -> {
+                // Recomputed in dominated arm with fresh literal constants and chained op:
+                let dup_xor: u64 = 17u64 ^ x;
+                let dup_and: u64 = dup_xor & 255u64;
+                let sib_true: u64 = y ^ 99u64;
+                dom_and +% dup_and +% sib_true
+            },
+            false -> {
+                // Sibling arm must NOT reuse `sib_true` from the `true` arm,
+                // but MUST still reuse `dom_and` from the dominating entry block.
+                let dup_xor2: u64 = x ^ 17u64;
+                let dup_and2: u64 = dup_xor2 & 255u64;
+                let sib_false: u64 = y ^ 99u64;
+                dup_and2 +% sib_false
+            }
+        }
+    }";
+    let selection = PsiOptimizationSelections::new([
+        PsiOptimization::GlobalValueNumbering,
+        PsiOptimization::DeadPureScalarElimination,
+    ])
+    .unwrap();
+    let original = publish(source, Default::default()).unwrap();
+    let selected = publish(source, selection.clone()).unwrap();
+
+    let count = |artifact: &terminal_codec::CanonicalTerminalArtifact,
+                 pred: fn(&OperationKind) -> bool| {
+        artifact
+            .view()
+            .module()
+            .machines
+            .iter()
+            .flat_map(|machine| machine.operations())
+            .filter(|operation| pred(&operation.kind))
+            .count()
+    };
+
+    let is_xor = |k: &OperationKind| matches!(k, OperationKind::IntegerBitwiseXor { .. });
+    let is_and = |k: &OperationKind| matches!(k, OperationKind::IntegerBitwiseAnd { .. });
+
+    // Original has 5 xors (`dom_xor`, `dup_xor`, `sib_true`, `dup_xor2`, `sib_false`)
+    // and 3 ands (`dom_and`, `dup_and`, `dup_and2`).
+    assert_eq!(count(&original.artifact, is_xor), 5);
+    assert_eq!(count(&original.artifact, is_and), 3);
+
+    // Dominator-tree GVN collapses `dup_xor`/`dup_xor2` and chained `dup_and`/`dup_and2`
+    // in a single pass while preserving both sibling `y ^ 99u64` ops (3 xors, 1 and).
+    assert_eq!(count(&selected.artifact, is_xor), 3);
+    assert_eq!(count(&selected.artifact, is_and), 1);
+    assert_eq!(selected.artifact.optimization().selections(), &selection);
+}
