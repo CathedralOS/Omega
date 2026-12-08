@@ -82,6 +82,15 @@ struct FoldedExactAddSubImmediate<'a> {
     folded_constant: Option<&'a legalized_operations::LegalizedScalarInstruction>,
 }
 
+struct FoldedPowerOfTwoShift<'a> {
+    other: semantic_vocabulary::ValueId,
+    constant: semantic_vocabulary::ValueId,
+    constant_type: semantic_vocabulary::ClosedScalarType,
+    shift: u8,
+    is_divide: bool,
+    folded_constant: Option<&'a legalized_operations::LegalizedScalarInstruction>,
+}
+
 pub(crate) struct FoldedCompareImmediate<'a> {
     pub operand: semantic_vocabulary::ValueId,
     pub constant: semantic_vocabulary::ValueId,
@@ -403,6 +412,22 @@ impl<'a> ImmediateConstants<'a> {
         })
     }
 
+    fn power_of_two_multiply_or_divide(
+        &self,
+        operation: &legalized_operations::LegalizedScalarInstruction,
+    ) -> Option<FoldedPowerOfTwoShift<'a>> {
+        let (other, constant, entry, shift, is_divide) =
+            match_power_of_two_multiply_or_divide(operation, &self.entries)?;
+        Some(FoldedPowerOfTwoShift {
+            other,
+            constant,
+            constant_type: entry.scalar_type,
+            shift,
+            is_divide,
+            folded_constant: (entry.folded_into == Some(operation.operation)).then_some(entry.row),
+        })
+    }
+
     pub(crate) fn compare_immediate(
         &self,
         operation: &legalized_operations::LegalizedScalarInstruction,
@@ -680,6 +705,70 @@ fn match_byte_subslice_index<'a>(
     Some(index)
 }
 
+fn decode_power_of_two_shift(value: IntegerValue, value_bits: u16) -> Option<u8> {
+    let magnitude = match value {
+        IntegerValue::Unsigned(v) if v >= 1 && v.is_power_of_two() => v,
+        IntegerValue::Signed(v) if v >= 1 && (v as u128).is_power_of_two() => v as u128,
+        _ => return None,
+    };
+    let shift = magnitude.trailing_zeros() as u8;
+    (u16::from(shift) < value_bits && shift <= 63).then_some(shift)
+}
+
+#[allow(clippy::type_complexity)]
+fn match_power_of_two_multiply_or_divide<'b, 'a>(
+    instruction: &legalized_operations::LegalizedScalarInstruction,
+    entries: &'b [ConstantEntry<'a>],
+) -> Option<(
+    semantic_vocabulary::ValueId,
+    semantic_vocabulary::ValueId,
+    &'b ConstantEntry<'a>,
+    u8,
+    bool,
+)> {
+    let result = instruction.result?;
+    let value_integer = fixed_integer_word(result.scalar_type)?;
+    let (is_divide, candidates): (
+        bool,
+        [(semantic_vocabulary::ValueId, semantic_vocabulary::ValueId); 2],
+    ) = match instruction.kind {
+        LegalizedScalarInstructionKind::WrappingMultiply { left, right }
+        | LegalizedScalarInstructionKind::ExactBinary {
+            operator: legalized_operations::LegalizedExactIntegerOperator::Multiply,
+            left,
+            right,
+            ..
+        } => (false, [(right, left), (left, right)]),
+        LegalizedScalarInstructionKind::ExactBinary {
+            operator: legalized_operations::LegalizedExactIntegerOperator::Divide,
+            left,
+            right,
+            ..
+        } if value_integer.sign() == IntegerSign::Unsigned => {
+            (true, [(right, left), (right, left)])
+        }
+        _ => return None,
+    };
+    let candidates = if is_divide {
+        &candidates[..1]
+    } else {
+        &candidates[..]
+    };
+    for &(constant_value, other) in candidates {
+        let Some(entry) = lookup_constant_entry(entries, constant_value) else {
+            continue;
+        };
+        if entry.scalar_type != result.scalar_type {
+            continue;
+        }
+        let Some(shift) = decode_power_of_two_shift(entry.constant, value_integer.bits()) else {
+            continue;
+        };
+        return Some((other, constant_value, entry, shift, is_divide));
+    }
+    None
+}
+
 fn selected_constant_for(
     instruction: &legalized_operations::LegalizedScalarInstruction,
     entries: &[ConstantEntry<'_>],
@@ -689,6 +778,11 @@ fn selected_constant_for(
 ) -> Option<semantic_vocabulary::ValueId> {
     if let Some((_, constant, _, _, _, _)) =
         match_exact_add_subtract_immediate(instruction, entries, capabilities)
+    {
+        return Some(constant);
+    }
+    if let Some((_, constant, _, _, _)) =
+        match_power_of_two_multiply_or_divide(instruction, entries)
     {
         return Some(constant);
     }
@@ -1310,6 +1404,43 @@ pub(crate) fn emit(
         LegalizedScalarInstructionKind::WrappingAdd { left, right }
         | LegalizedScalarInstructionKind::WrappingSubtract { left, right }
         | LegalizedScalarInstructionKind::WrappingMultiply { left, right } => {
+            if let Some(folded) = immediate_constants.power_of_two_multiply_or_divide(operation) {
+                let (_, other_register, _, other_type) =
+                    builder.resolve(folded.other).ok_or_else(invalid)?;
+                let constant_type = if folded.folded_constant.is_some() {
+                    folded.constant_type
+                } else {
+                    builder.resolve(folded.constant).ok_or_else(invalid)?.3
+                };
+                if other_type != scalar_type
+                    || constant_type != scalar_type
+                    || fixed_integer_word(scalar_type).is_none()
+                {
+                    return Err(invalid());
+                }
+                let raw = builder.register(result.value, result.definition_site, scalar_type)?;
+                let kind = if folded.shift == 0 {
+                    SelectedInstructionKind::CopyI64
+                } else {
+                    SelectedInstructionKind::ShiftLeftI64Immediate {
+                        shift: folded.shift,
+                    }
+                };
+                builder.emit_integer(
+                    kind,
+                    constraints.keys.copy_i64,
+                    &[other_register, raw],
+                    merged_operation_provenance(
+                        folded.folded_constant,
+                        operation,
+                        vec![*left, *right, result.value],
+                        Vec::new(),
+                    ),
+                )?;
+                let normalization =
+                    crate::instruction_selection::selection::scalar_call_abi::integer_carrier_normalization(scalar_type);
+                return normalized_result(builder, normalization, raw);
+            }
             let (_, left_register, _, left_type) = builder.resolve(*left).ok_or_else(invalid)?;
             let (_, right_register, _, right_type) = builder.resolve(*right).ok_or_else(invalid)?;
             if left_type != scalar_type
@@ -1583,6 +1714,45 @@ pub(crate) fn emit(
                 builder.emit_integer(
                     kind,
                     key,
+                    &[other_register, output],
+                    merged_operation_provenance(
+                        folded.folded_constant,
+                        operation,
+                        vec![*left, *right, result.value],
+                        vec![*obligation],
+                    ),
+                )?;
+                return Ok(output);
+            }
+            if let Some(folded) = immediate_constants.power_of_two_multiply_or_divide(operation) {
+                let (_, other_register, _, other_type) =
+                    builder.resolve(folded.other).ok_or_else(invalid)?;
+                let constant_type = if folded.folded_constant.is_some() {
+                    folded.constant_type
+                } else {
+                    builder.resolve(folded.constant).ok_or_else(invalid)?.3
+                };
+                if other_type != scalar_type
+                    || constant_type != scalar_type
+                    || fixed_integer_word(scalar_type).is_none()
+                {
+                    return Err(invalid());
+                }
+                let output = builder.register(result.value, result.definition_site, scalar_type)?;
+                let kind = if folded.shift == 0 {
+                    SelectedInstructionKind::CopyI64
+                } else if folded.is_divide {
+                    SelectedInstructionKind::ShiftRightU64Immediate {
+                        shift: folded.shift,
+                    }
+                } else {
+                    SelectedInstructionKind::ShiftLeftI64Immediate {
+                        shift: folded.shift,
+                    }
+                };
+                builder.emit_integer(
+                    kind,
+                    constraints.keys.copy_i64,
                     &[other_register, output],
                     merged_operation_provenance(
                         folded.folded_constant,
@@ -2302,941 +2472,4 @@ pub(crate) fn instruction_scratch(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use legalized_operations::{
-        LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
-        LegalizedScalarInstructionKind, LegalizedScalarReturn, LegalizedScalarReturnValue,
-        LegalizedScalarTerminator, LegalizedValueDefinition,
-    };
-    use operation_evidence::provenance::{EffectLink, ValueDefinitionSite};
-    use semantic_vocabulary::{
-        BlockId, ClosedIntegerType, ClosedScalarType, EdgeId, MachineId, ObligationId, OperationId,
-        ValueId,
-    };
-
-    fn u64_type() -> ClosedScalarType {
-        ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap())
-    }
-
-    fn i64_type() -> ClosedScalarType {
-        ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Signed, 64).unwrap())
-    }
-
-    fn u8_type() -> ClosedScalarType {
-        ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 8).unwrap())
-    }
-
-    fn def(value: u64, scalar_type: ClosedScalarType) -> LegalizedValueDefinition {
-        LegalizedValueDefinition {
-            value: ValueId::new(value).unwrap(),
-            scalar_type,
-            definition_site: ValueDefinitionSite::Node {
-                block: BlockId::new(1).unwrap(),
-                node: value as u32,
-            },
-        }
-    }
-
-    fn effect() -> EffectLink {
-        EffectLink {
-            input: 0,
-            output: 0,
-        }
-    }
-
-    fn inst(
-        op: u64,
-        result: Option<LegalizedValueDefinition>,
-        kind: LegalizedScalarInstructionKind,
-    ) -> LegalizedScalarInstruction {
-        LegalizedScalarInstruction {
-            operation: OperationId::new(op).unwrap(),
-            result,
-            kind,
-            work: Vec::new(),
-            effect: effect(),
-            ownership: Vec::new(),
-        }
-    }
-
-    fn function_with_instructions(
-        instructions: Vec<LegalizedScalarInstruction>,
-        returned: ValueId,
-    ) -> LegalizedScalarFunction {
-        let entry_block = BlockId::new(1).unwrap();
-        let call_plan = calling_conventions::evaluate_call_plan(
-            calling_conventions::CallingPolicy::native_for_target(target::NativeTarget::host()),
-            &calling_conventions::CallSignature {
-                parameters: Vec::new(),
-                result: Some(calling_conventions::ValueShape::integer(8, 8)),
-            },
-        )
-        .unwrap();
-        LegalizedScalarFunction {
-            machine: MachineId::new(1).unwrap(),
-            attachment: None,
-            provenance: Default::default(),
-            call_plan,
-            structural: None,
-            parameters: Vec::new(),
-            entry_block,
-            blocks: vec![LegalizedScalarBlock {
-                id: entry_block,
-                parameters: Vec::new(),
-                structural_parameters: std::sync::Arc::new([]),
-                instructions,
-                terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
-                    edge: EdgeId::new(1).unwrap(),
-                    value: LegalizedScalarReturnValue::Value {
-                        value: returned,
-                        scalar_type: u64_type(),
-                    },
-                    work: Vec::new(),
-                    effect: effect(),
-                    ownership: Vec::new(),
-                }),
-            }],
-        }
-    }
-
-    #[test]
-    fn bitwise_and_mask_width_respects_target_immediate_limits() {
-        assert_eq!(
-            bitwise_and_mask_width(0, target::Architecture::Aarch64),
-            None
-        );
-        assert_eq!(
-            bitwise_and_mask_width(0, target::Architecture::X86_64),
-            None
-        );
-        assert_eq!(
-            bitwise_and_mask_width(0xff, target::Architecture::Aarch64),
-            Some(8)
-        );
-        assert_eq!(
-            bitwise_and_mask_width(0xff, target::Architecture::X86_64),
-            Some(8)
-        );
-        assert_eq!(
-            bitwise_and_mask_width(0x7fff_ffff, target::Architecture::X86_64),
-            Some(31)
-        );
-        assert_eq!(
-            bitwise_and_mask_width(0xffff_ffff, target::Architecture::X86_64),
-            None
-        );
-        assert_eq!(
-            bitwise_and_mask_width(0xffff_ffff, target::Architecture::Aarch64),
-            Some(32)
-        );
-        assert_eq!(
-            bitwise_and_mask_width(u64::MAX >> 1, target::Architecture::Aarch64),
-            Some(63)
-        );
-        assert_eq!(
-            bitwise_and_mask_width(u64::MAX, target::Architecture::Aarch64),
-            None
-        );
-        assert_eq!(
-            bitwise_and_mask_width(0x101, target::Architecture::Aarch64),
-            None
-        );
-    }
-
-    #[test]
-    fn decode_shift_constant_handles_wrapping_and_exact_bounds() {
-        let wrap_left = LegalizedScalarInstructionKind::WrappingShiftLeft {
-            value: ValueId::new(1).unwrap(),
-            count: ValueId::new(2).unwrap(),
-        };
-        assert_eq!(
-            decode_shift_constant(&wrap_left, 64, IntegerValue::Unsigned(13)),
-            Some(13)
-        );
-        assert_eq!(
-            decode_shift_constant(&wrap_left, 64, IntegerValue::Unsigned(64)),
-            Some(0)
-        );
-        assert_eq!(
-            decode_shift_constant(&wrap_left, 8, IntegerValue::Unsigned(11)),
-            Some(3)
-        );
-        assert_eq!(
-            decode_shift_constant(&wrap_left, 24, IntegerValue::Signed(-1)),
-            Some(23)
-        );
-
-        let exact_right = LegalizedScalarInstructionKind::ExactShiftRight {
-            value: ValueId::new(1).unwrap(),
-            count: ValueId::new(2).unwrap(),
-            obligation: ObligationId::new(1).unwrap(),
-            accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_canonical_bytes(
-                b"shift",
-            ),
-        };
-        assert_eq!(
-            decode_shift_constant(&exact_right, 64, IntegerValue::Unsigned(51)),
-            Some(51)
-        );
-        assert_eq!(
-            decode_shift_constant(&exact_right, 64, IntegerValue::Unsigned(64)),
-            None
-        );
-        assert_eq!(
-            decode_shift_constant(&exact_right, 64, IntegerValue::Signed(-1)),
-            None
-        );
-        assert_eq!(
-            decode_shift_constant(&exact_right, 8, IntegerValue::Unsigned(8)),
-            None
-        );
-    }
-
-    #[test]
-    fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_constants() {
-        let v_x = ValueId::new(1).unwrap();
-        let v_shift = ValueId::new(2).unwrap();
-        let v_shifted = ValueId::new(3).unwrap();
-        let v_mask_shared = ValueId::new(4).unwrap();
-        let v_and1 = ValueId::new(5).unwrap();
-        let v_and2 = ValueId::new(6).unwrap();
-        let v_c1 = ValueId::new(7).unwrap();
-        let v_c2 = ValueId::new(8).unwrap();
-        let v_and_two_consts = ValueId::new(9).unwrap();
-        let v_self = ValueId::new(10).unwrap();
-        let v_self_shift = ValueId::new(11).unwrap();
-        let v_wide_mask = ValueId::new(12).unwrap();
-        let v_wide_and = ValueId::new(13).unwrap();
-
-        let instructions = vec![
-            inst(
-                1,
-                Some(def(1, u64_type())),
-                LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(99)),
-            ),
-            inst(
-                2,
-                Some(def(2, u64_type())),
-                LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(13)),
-            ),
-            inst(
-                3,
-                Some(def(3, u64_type())),
-                LegalizedScalarInstructionKind::WrappingShiftLeft {
-                    value: v_x,
-                    count: v_shift,
-                },
-            ),
-            inst(
-                4,
-                Some(def(4, u64_type())),
-                LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(0xff)),
-            ),
-            inst(
-                5,
-                Some(def(5, u64_type())),
-                LegalizedScalarInstructionKind::BitwiseAnd {
-                    left: v_shifted,
-                    right: v_mask_shared,
-                },
-            ),
-            inst(
-                6,
-                Some(def(6, u64_type())),
-                LegalizedScalarInstructionKind::BitwiseAnd {
-                    left: v_mask_shared,
-                    right: v_and1,
-                },
-            ),
-            inst(
-                7,
-                Some(def(7, u64_type())),
-                LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(0x1f)),
-            ),
-            inst(
-                8,
-                Some(def(8, u64_type())),
-                LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(0x7)),
-            ),
-            inst(
-                9,
-                Some(def(9, u64_type())),
-                LegalizedScalarInstructionKind::BitwiseAnd {
-                    left: v_c1,
-                    right: v_c2,
-                },
-            ),
-            inst(
-                10,
-                Some(def(10, u8_type())),
-                LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(3)),
-            ),
-            inst(
-                11,
-                Some(def(11, u8_type())),
-                LegalizedScalarInstructionKind::WrappingShiftLeft {
-                    value: v_self,
-                    count: v_self,
-                },
-            ),
-            inst(
-                12,
-                Some(def(12, i64_type())),
-                LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(0xffff_ffff)),
-            ),
-            inst(
-                13,
-                Some(def(13, i64_type())),
-                LegalizedScalarInstructionKind::BitwiseAnd {
-                    left: v_wide_mask,
-                    right: v_wide_mask,
-                },
-            ),
-        ];
-        let func = function_with_instructions(instructions, v_and2);
-
-        let caps = |architecture| ImmediateCapabilities {
-            architecture,
-            add_i64_immediate: true,
-            subtract_i64_immediate: true,
-            compare_i64_immediate: true,
-        };
-        let no_branch = [func.blocks[0].instructions.len()];
-        let all_results: Vec<ValueId> = func.blocks[0]
-            .instructions
-            .iter()
-            .filter_map(|instruction| instruction.result.map(|result| result.value))
-            .collect();
-        let required_values =
-            crate::instruction_selection::selection::value_transport::required_values(
-                &func,
-                &all_results,
-            );
-        let aarch64 = ImmediateConstants::analyze(
-            &func,
-            caps(target::Architecture::Aarch64),
-            &no_branch,
-            &[],
-            &required_values,
-            None,
-        );
-        // Single-use shift count is folded and skipped.
-        assert!(aarch64.is_folded_constant(OperationId::new(2).unwrap()));
-        let folded_shift = aarch64
-            .shift_immediate(&func.blocks[0].instructions[2])
-            .unwrap();
-        assert_eq!(folded_shift.shift, 13);
-        assert!(folded_shift.folded_constant.is_some());
-
-        // Multi-use mask is NOT skipped, yet still folds at both BitwiseAnd sites (including commutative left).
-        assert!(!aarch64.is_folded_constant(OperationId::new(4).unwrap()));
-        let and1 = aarch64
-            .bitwise_and_mask(
-                &func.blocks[0].instructions[4],
-                target::Architecture::Aarch64,
-            )
-            .unwrap();
-        assert_eq!(and1.width, 8);
-        assert_eq!(and1.other, v_shifted);
-        assert!(and1.folded_constant.is_none());
-        let and2 = aarch64
-            .bitwise_and_mask(
-                &func.blocks[0].instructions[5],
-                target::Architecture::Aarch64,
-            )
-            .unwrap();
-        assert_eq!(and2.width, 8);
-        assert_eq!(and2.other, v_and1);
-        assert!(and2.folded_constant.is_none());
-
-        // When both operands of BitwiseAnd are single-use constants, only the selected right operand is skipped.
-        assert!(!aarch64.is_folded_constant(OperationId::new(7).unwrap()));
-        assert!(aarch64.is_folded_constant(OperationId::new(8).unwrap()));
-        let two_consts = aarch64
-            .bitwise_and_mask(
-                &func.blocks[0].instructions[8],
-                target::Architecture::Aarch64,
-            )
-            .unwrap();
-        assert_eq!(two_consts.other, v_c1);
-        assert_eq!(two_consts.width, 3);
-        assert!(two_consts.folded_constant.is_some());
-
-        // Self-referencing `c << c` has 2 uses, so `c` is NOT skipped, while shift still uses immediate 3.
-        assert!(!aarch64.is_folded_constant(OperationId::new(10).unwrap()));
-        let self_shift = aarch64
-            .shift_immediate(&func.blocks[0].instructions[10])
-            .unwrap();
-        assert_eq!(self_shift.shift, 3);
-        assert!(self_shift.folded_constant.is_none());
-
-        // On x86-64, 0xffff_ffff exceeds the 31-bit immediate mask width.
-        let x86 = ImmediateConstants::analyze(
-            &func,
-            caps(target::Architecture::X86_64),
-            &no_branch,
-            &[],
-            &required_values,
-            None,
-        );
-        assert!(
-            x86.bitwise_and_mask(
-                &func.blocks[0].instructions[12],
-                target::Architecture::X86_64
-            )
-            .is_none()
-        );
-        assert!(
-            aarch64
-                .bitwise_and_mask(
-                    &func.blocks[0].instructions[12],
-                    target::Architecture::Aarch64
-                )
-                .is_some()
-        );
-        let _ = (v_and_two_consts, v_self_shift, v_wide_and);
-    }
-
-    #[test]
-    fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predicates() {
-        let u8_type =
-            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 8).unwrap());
-        let i32_type =
-            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Signed, 32).unwrap());
-        let bool_type = ClosedScalarType::Boolean;
-        let ob = ObligationId::new(1).unwrap();
-        let fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]);
-
-        let v_x = ValueId::new(1).unwrap();
-        let v_neg5 = ValueId::new(2).unwrap();
-        let v_add_neg = ValueId::new(3).unwrap();
-        let v_pos7 = ValueId::new(4).unwrap();
-        let v_sub_left = ValueId::new(5).unwrap();
-        let v_big = ValueId::new(6).unwrap();
-        let v_add_big = ValueId::new(7).unwrap();
-        let v_byte = ValueId::new(8).unwrap();
-        let v_space = ValueId::new(9).unwrap();
-        let v_cmp_eq = ValueId::new(10).unwrap();
-        let v_limit = ValueId::new(11).unwrap();
-        let v_cmp_le = ValueId::new(12).unwrap();
-
-        let instructions = vec![
-            // 0: v_x (non-constant via bitwise not of itself placeholder? use Copy-like: BitwiseNot on v_byte? no, just a large constant >= 4096)
-            inst(
-                1,
-                Some(def(1, i32_type)),
-                LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(100_000)),
-            ),
-            // 1: v_neg5 = -5i32
-            inst(
-                2,
-                Some(def(2, i32_type)),
-                LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(-5)),
-            ),
-            // 2: v_add_neg = v_neg5 + v_x (commutative negative constant -> ExactSubtractI64Immediate(5))
-            inst(
-                3,
-                Some(def(3, i32_type)),
-                LegalizedScalarInstructionKind::ExactBinary {
-                    operator: legalized_operations::LegalizedExactIntegerOperator::Add,
-                    left: v_neg5,
-                    right: v_x,
-                    obligation: ob,
-                    accepted_fact: fact,
-                },
-            ),
-            // 3: v_pos7 = 7i32
-            inst(
-                4,
-                Some(def(4, i32_type)),
-                LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(7)),
-            ),
-            // 4: v_sub_left = v_pos7 - v_x (left constant on Subtract must NOT fold)
-            inst(
-                5,
-                Some(def(5, i32_type)),
-                LegalizedScalarInstructionKind::ExactBinary {
-                    operator: legalized_operations::LegalizedExactIntegerOperator::Subtract,
-                    left: v_pos7,
-                    right: v_x,
-                    obligation: ob,
-                    accepted_fact: fact,
-                },
-            ),
-            // 5: v_big = 4096i32 (out of u12 range)
-            inst(
-                6,
-                Some(def(6, i32_type)),
-                LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(4096)),
-            ),
-            // 6: v_add_big = v_x + v_big
-            inst(
-                7,
-                Some(def(7, i32_type)),
-                LegalizedScalarInstructionKind::ExactBinary {
-                    operator: legalized_operations::LegalizedExactIntegerOperator::Add,
-                    left: v_x,
-                    right: v_big,
-                    obligation: ob,
-                    accepted_fact: fact,
-                },
-            ),
-            // 7: v_byte = 65u8 (also used as non-folded operand since we test u8 compare)
-            inst(
-                8,
-                Some(def(8, u8_type)),
-                LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(65)),
-            ),
-            // 8: v_space = 32u8
-            inst(
-                9,
-                Some(def(9, u8_type)),
-                LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(32)),
-            ),
-            // 9: v_cmp_eq = (v_byte == v_space) (u8 equality folds right constant 32)
-            inst(
-                10,
-                Some(def(10, bool_type)),
-                LegalizedScalarInstructionKind::Compare {
-                    predicate: legalized_operations::LegalizedScalarComparison::Equal,
-                    operand_type: u8_type,
-                    right_operand_type: u8_type,
-                    left: v_byte,
-                    right: v_space,
-                },
-            ),
-            // 10: v_limit = 10i32
-            inst(
-                11,
-                Some(def(11, i32_type)),
-                LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(10)),
-            ),
-            // 11: v_cmp_le = (v_limit <= v_x) as branch suffix (swaps operands -> folds left constant 10)
-            inst(
-                12,
-                Some(def(12, bool_type)),
-                LegalizedScalarInstructionKind::Compare {
-                    predicate: legalized_operations::LegalizedScalarComparison::LessOrEqual,
-                    operand_type: i32_type,
-                    right_operand_type: i32_type,
-                    left: v_limit,
-                    right: v_x,
-                },
-            ),
-        ];
-        let func = function_with_instructions(instructions, v_add_neg);
-        let caps = ImmediateCapabilities {
-            architecture: target::Architecture::Aarch64,
-            add_i64_immediate: true,
-            subtract_i64_immediate: true,
-            compare_i64_immediate: true,
-        };
-        let branch_suffix = [11usize];
-        let all_results: Vec<ValueId> = func.blocks[0]
-            .instructions
-            .iter()
-            .filter_map(|instruction| instruction.result.map(|result| result.value))
-            .collect();
-        let required_values =
-            crate::instruction_selection::selection::value_transport::required_values(
-                &func,
-                &all_results,
-            );
-        let analyzed = ImmediateConstants::analyze(
-            &func,
-            caps,
-            &branch_suffix,
-            &[v_byte],
-            &required_values,
-            None,
-        );
-
-        // v_neg5 + v_x folds to ExactSubtractI64Immediate(5) and elides v_neg5.
-        assert!(analyzed.is_folded_constant(OperationId::new(2).unwrap()));
-        let add_neg = analyzed
-            .exact_add_subtract_immediate(&func.blocks[0].instructions[2], caps)
-            .unwrap();
-        assert!(!add_neg.is_add);
-        assert_eq!(add_neg.immediate, 5);
-        assert_eq!(add_neg.other, v_x);
-        assert!(add_neg.folded_constant.is_some());
-
-        // 7 - v_x does NOT fold left constant on Subtract.
-        assert!(!analyzed.is_folded_constant(OperationId::new(4).unwrap()));
-        assert!(
-            analyzed
-                .exact_add_subtract_immediate(&func.blocks[0].instructions[4], caps)
-                .is_none()
-        );
-
-        // 4096 exceeds u12 range and does NOT fold.
-        assert!(!analyzed.is_folded_constant(OperationId::new(6).unwrap()));
-        assert!(
-            analyzed
-                .exact_add_subtract_immediate(&func.blocks[0].instructions[6], caps)
-                .is_none()
-        );
-
-        // u8 equality folds right constant 32 and elides v_space (while pinned v_byte stays).
-        assert!(!analyzed.is_folded_constant(OperationId::new(8).unwrap()));
-        assert!(analyzed.is_folded_constant(OperationId::new(9).unwrap()));
-        let cmp_eq = analyzed
-            .compare_immediate(&func.blocks[0].instructions[9], caps, false)
-            .unwrap();
-        assert_eq!(cmp_eq.operand, v_byte);
-        assert_eq!(cmp_eq.immediate, 32);
-        assert!(cmp_eq.folded_constant.is_some());
-
-        // Branch-suffix LessOrEqual folds left constant 10 (and does NOT fold as non-branch compare).
-        assert!(analyzed.is_folded_constant(OperationId::new(11).unwrap()));
-        let cmp_le = analyzed
-            .compare_immediate(&func.blocks[0].instructions[11], caps, true)
-            .unwrap();
-        assert_eq!(cmp_le.operand, v_x);
-        assert_eq!(cmp_le.immediate, 10);
-        assert!(cmp_le.folded_constant.is_some());
-        assert!(
-            analyzed
-                .compare_immediate(&func.blocks[0].instructions[11], caps, false)
-                .is_none()
-        );
-        let _ = (v_sub_left, v_add_big, v_cmp_eq, v_cmp_le);
-    }
-
-    #[test]
-    fn branch_compare_folds_left_constant_less_than_and_right_constant_less_or_equal() {
-        let i64_type =
-            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Signed, 64).unwrap());
-        let u64_type =
-            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-        let bool_type = ClosedScalarType::Boolean;
-        let v_x = ValueId::new(1).unwrap();
-        let v_u = ValueId::new(2).unwrap();
-        let v_k20 = ValueId::new(3).unwrap();
-        let v_cmp_left_lt = ValueId::new(4).unwrap();
-        let v_km1 = ValueId::new(5).unwrap();
-        let v_cmp_neg_lt = ValueId::new(6).unwrap();
-        let v_k4094 = ValueId::new(7).unwrap();
-        let v_cmp_right_le = ValueId::new(8).unwrap();
-        let v_k4095 = ValueId::new(9).unwrap();
-        let v_cmp_overflow = ValueId::new(10).unwrap();
-
-        let instructions = vec![
-            inst(
-                1,
-                Some(def(3, i64_type)),
-                LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(20)),
-            ),
-            inst(
-                2,
-                Some(def(4, bool_type)),
-                LegalizedScalarInstructionKind::Compare {
-                    predicate: legalized_operations::LegalizedScalarComparison::LessThan,
-                    operand_type: i64_type,
-                    right_operand_type: i64_type,
-                    left: v_k20,
-                    right: v_x,
-                },
-            ),
-            inst(
-                3,
-                Some(def(5, i64_type)),
-                LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(-1)),
-            ),
-            inst(
-                4,
-                Some(def(6, bool_type)),
-                LegalizedScalarInstructionKind::Compare {
-                    predicate: legalized_operations::LegalizedScalarComparison::LessThan,
-                    operand_type: i64_type,
-                    right_operand_type: i64_type,
-                    left: v_km1,
-                    right: v_x,
-                },
-            ),
-            inst(
-                5,
-                Some(def(7, u64_type)),
-                LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(4094)),
-            ),
-            inst(
-                6,
-                Some(def(8, bool_type)),
-                LegalizedScalarInstructionKind::Compare {
-                    predicate: legalized_operations::LegalizedScalarComparison::LessOrEqual,
-                    operand_type: u64_type,
-                    right_operand_type: u64_type,
-                    left: v_u,
-                    right: v_k4094,
-                },
-            ),
-            inst(
-                7,
-                Some(def(9, u64_type)),
-                LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(4095)),
-            ),
-            inst(
-                8,
-                Some(def(10, bool_type)),
-                LegalizedScalarInstructionKind::Compare {
-                    predicate: legalized_operations::LegalizedScalarComparison::LessOrEqual,
-                    operand_type: u64_type,
-                    right_operand_type: u64_type,
-                    left: v_u,
-                    right: v_k4095,
-                },
-            ),
-        ];
-        let _ = (v_cmp_left_lt, v_cmp_neg_lt, v_cmp_right_le);
-        let func = function_with_instructions(instructions, v_cmp_overflow);
-        let caps = ImmediateCapabilities {
-            architecture: target::Architecture::Aarch64,
-            add_i64_immediate: true,
-            subtract_i64_immediate: true,
-            compare_i64_immediate: true,
-        };
-        let all_results: Vec<ValueId> = func.blocks[0]
-            .instructions
-            .iter()
-            .filter_map(|instruction| instruction.result.map(|result| result.value))
-            .collect();
-        let required_values =
-            crate::instruction_selection::selection::value_transport::required_values(
-                &func,
-                &all_results,
-            );
-        let analyzed =
-            ImmediateConstants::analyze(&func, caps, &[0usize], &[], &required_values, None);
-
-        // Positive: `20 < x` folds to `!(x < 21)` for branch compares only.
-        let left_lt = analyzed
-            .compare_immediate(&func.blocks[0].instructions[1], caps, true)
-            .unwrap();
-        assert_eq!(left_lt.operand, v_x);
-        assert_eq!(left_lt.immediate, 21);
-        assert!(left_lt.invert_branch);
-        assert!(
-            analyzed
-                .compare_immediate(&func.blocks[0].instructions[1], caps, false)
-                .is_none()
-        );
-
-        // Positive: `-1 < x` folds to `!(x < 0)` for signed branch compares.
-        let neg_lt = analyzed
-            .compare_immediate(&func.blocks[0].instructions[3], caps, true)
-            .unwrap();
-        assert_eq!(neg_lt.operand, v_x);
-        assert_eq!(neg_lt.immediate, 0);
-        assert!(neg_lt.invert_branch);
-
-        // Positive: `u <= 4094` folds to `u < 4095` with `invert_branch` canceling `LessOrEqual`'s
-        // normal `(when_false, when_true)` polarity swap.
-        let right_le = analyzed
-            .compare_immediate(&func.blocks[0].instructions[5], caps, true)
-            .unwrap();
-        assert_eq!(right_le.operand, v_u);
-        assert_eq!(right_le.immediate, 4095);
-        assert!(right_le.invert_branch);
-        // Non-branch `u <= 4094` uses `4094` directly with `MaterializeBooleanU64LessOrEqual`.
-        let non_branch_le = analyzed
-            .compare_immediate(&func.blocks[0].instructions[5], caps, false)
-            .unwrap();
-        assert_eq!(non_branch_le.operand, v_u);
-        assert_eq!(non_branch_le.immediate, 4094);
-        assert!(!non_branch_le.invert_branch);
-
-        // Negative: `u <= 4095` would need `4096`, exceeding the 12-bit immediate range.
-        assert!(
-            analyzed
-                .compare_immediate(&func.blocks[0].instructions[7], caps, true)
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
-        use legalized_operations::{
-            LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
-            LegalizedScalarInstructionKind as Kind, LegalizedScalarReturn,
-            LegalizedScalarReturnValue, LegalizedScalarTerminator, LegalizedValueDefinition,
-        };
-        use operation_evidence::provenance::{EffectLink, ValueDefinitionSite};
-        use semantic_vocabulary::{
-            BlockId, ClosedIntegerType, ClosedScalarType, EdgeId, MachineId, ObligationId,
-            OperationId, PlaceId, StructuralTypeId, ValueId,
-        };
-        use terminal_psi::{
-            StructuralAccess, StructuralArgument, StructuralMultiplicity, StructuralOperationResult,
-        };
-
-        let u8_ty =
-            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 8).unwrap());
-        let u64_ty =
-            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-        let b1 = BlockId::new(1).unwrap();
-        let effect = EffectLink {
-            input: 0,
-            output: 0,
-        };
-        let root_place = PlaceId::new(1).unwrap();
-        let sub_place = PlaceId::new(2).unwrap();
-        let slice_ty = StructuralTypeId::new(1).unwrap();
-        let ob = ObligationId::new(1).unwrap();
-        let fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]);
-        let v_start = ValueId::new(1).unwrap();
-        let v_end = ValueId::new(2).unwrap();
-        let v_len = ValueId::new(3).unwrap();
-        let v_zero = ValueId::new(4).unwrap();
-        let v_fifteen = ValueId::new(5).unwrap();
-        let v_big = ValueId::new(6).unwrap();
-        let v_unsliced_idx = ValueId::new(7).unwrap();
-        let v_b0 = ValueId::new(8).unwrap();
-        let v_b15 = ValueId::new(9).unwrap();
-        let v_bbig = ValueId::new(10).unwrap();
-        let v_bunsliced = ValueId::new(11).unwrap();
-
-        let mk_const = |op: u64, node: u32, value: ValueId, imm: u128| LegalizedScalarInstruction {
-            operation: OperationId::new(op).unwrap(),
-            kind: Kind::Constant(IntegerValue::Unsigned(imm)),
-            result: Some(LegalizedValueDefinition {
-                value,
-                definition_site: ValueDefinitionSite::Node { block: b1, node },
-                scalar_type: u64_ty,
-            }),
-            work: vec![],
-            effect,
-            ownership: vec![],
-        };
-        let mk_read = |op: u64, node: u32, place: PlaceId, index: ValueId, out: ValueId| {
-            LegalizedScalarInstruction {
-                operation: OperationId::new(op).unwrap(),
-                kind: Kind::ByteSequenceRead {
-                    source: StructuralArgument {
-                        place,
-                        path: vec![],
-                        access: StructuralAccess::SharedBorrow,
-                    },
-                    indices: vec![],
-                    index,
-                    length: v_len,
-                    obligation: ob,
-                    accepted_fact: fact,
-                },
-                result: Some(LegalizedValueDefinition {
-                    value: out,
-                    definition_site: ValueDefinitionSite::Node { block: b1, node },
-                    scalar_type: u8_ty,
-                }),
-                work: vec![],
-                effect,
-                ownership: vec![],
-            }
-        };
-
-        let func = LegalizedScalarFunction {
-            machine: MachineId::new(1).unwrap(),
-            attachment: None,
-            provenance: Default::default(),
-            call_plan: calling_conventions::evaluate_call_plan(
-                calling_conventions::CallingPolicy::native_for_target(
-                    target::NativeTarget::macos_arm64(),
-                ),
-                &calling_conventions::CallSignature {
-                    parameters: vec![],
-                    result: None,
-                },
-            )
-            .unwrap(),
-            parameters: vec![],
-            entry_block: b1,
-            structural: None,
-            blocks: vec![LegalizedScalarBlock {
-                id: b1,
-                parameters: vec![],
-                structural_parameters: Default::default(),
-                instructions: vec![
-                    LegalizedScalarInstruction {
-                        operation: OperationId::new(1).unwrap(),
-                        kind: Kind::ByteSequenceSubslice {
-                            result: StructuralOperationResult {
-                                place: sub_place,
-                                structural_type: slice_ty,
-                                multiplicity: StructuralMultiplicity::Unrestricted,
-                                qualifications: Vec::new(),
-                                projected_qualifications: Vec::new(),
-                                additional_input_qualifications: Vec::new(),
-                                qualification_establishments: Vec::new(),
-                                claims: Vec::new(),
-                            },
-                            source: StructuralArgument {
-                                place: root_place,
-                                path: vec![],
-                                access: StructuralAccess::SharedBorrow,
-                            },
-                            indices: vec![],
-                            start: v_start,
-                            end: v_end,
-                            length: v_len,
-                            obligation: ob,
-                            accepted_fact: fact,
-                        },
-                        result: None,
-                        work: vec![],
-                        effect,
-                        ownership: vec![],
-                    },
-                    mk_const(2, 1, v_zero, 0),
-                    mk_read(3, 2, sub_place, v_zero, v_b0),
-                    mk_const(4, 3, v_fifteen, 15),
-                    mk_read(5, 4, sub_place, v_fifteen, v_b15),
-                    mk_const(6, 5, v_big, 4096),
-                    mk_read(7, 6, sub_place, v_big, v_bbig),
-                    mk_const(8, 7, v_unsliced_idx, 3),
-                    mk_read(9, 8, root_place, v_unsliced_idx, v_bunsliced),
-                ],
-                terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
-                    edge: EdgeId::new(1).unwrap(),
-                    value: LegalizedScalarReturnValue::Unit,
-                    work: vec![],
-                    effect,
-                    ownership: vec![],
-                }),
-            }],
-        };
-        let caps = ImmediateCapabilities {
-            architecture: target::Architecture::Aarch64,
-            add_i64_immediate: true,
-            subtract_i64_immediate: true,
-            compare_i64_immediate: true,
-        };
-        let required =
-            crate::instruction_selection::selection::value_transport::required_values(&func, &[]);
-        let analyzed =
-            ImmediateConstants::analyze(&func, caps, &[usize::MAX], &[], &required, None);
-
-        // Positive: subslice indices 0 and 15 fold and elide their single-use constants.
-        let zero = analyzed
-            .byte_subslice_index(&func.blocks[0].instructions[2])
-            .unwrap();
-        assert_eq!(zero.immediate, 0);
-        assert!(zero.folded_constant.is_some());
-        assert!(analyzed.is_folded_constant(OperationId::new(2).unwrap()));
-
-        let fifteen = analyzed
-            .byte_subslice_index(&func.blocks[0].instructions[4])
-            .unwrap();
-        assert_eq!(fifteen.immediate, 15);
-        assert!(fifteen.folded_constant.is_some());
-        assert!(analyzed.is_folded_constant(OperationId::new(4).unwrap()));
-
-        // Negative: 4096 exceeds u12, and unsliced root_place is not elided.
-        assert!(
-            analyzed
-                .byte_subslice_index(&func.blocks[0].instructions[6])
-                .is_none()
-        );
-        assert!(!analyzed.is_folded_constant(OperationId::new(6).unwrap()));
-        assert!(!analyzed.is_folded_constant(OperationId::new(8).unwrap()));
-    }
-}
+mod tests;
