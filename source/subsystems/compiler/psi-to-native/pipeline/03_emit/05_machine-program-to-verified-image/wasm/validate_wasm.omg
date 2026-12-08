@@ -1291,10 +1291,12 @@ public machine validate_core_wasm_binary(
                         },
                         sub == 82 -> { stk_pop(cs, 123) && stk_pop(cs, 123) && stk_pop(cs, 123) && stk_push(cs, 123) },
                         sub == 100 || sub == 131 || sub == 163 || sub == 195 -> { stk_pop(cs, 123) && stk_push(cs, 127) },
-                        sub == 140 || sub == 141 || sub == 171 || sub == 172 || sub == 173 || sub == 203 || sub == 204 || sub == 205 -> {
+                        sub == 139 || sub == 140 || sub == 141 || sub == 171 || sub == 172 || sub == 173 || sub == 203 || sub == 204 || sub == 205 -> {
                             stk_pop(cs, 127) && stk_pop(cs, 123) && stk_push(cs, 123)
                         },
-                        sub == 125 || sub == 128 || sub == 167 -> { stk_pop(cs, 123) && stk_push(cs, 123) },
+                        sub == 96 || sub == 125 || sub == 128 || sub == 137 || sub == 160 || sub == 167 || sub == 168
+                            || sub == 224 || sub == 225 || sub == 227 || sub == 236 || sub == 237 || sub == 239
+                            || sub == 248 || sub == 250 -> { stk_pop(cs, 123) && stk_push(cs, 123) },
                         _ -> { stk_pop(cs, 123) && stk_pop(cs, 123) && stk_push(cs, 123) }
                     }
                 }

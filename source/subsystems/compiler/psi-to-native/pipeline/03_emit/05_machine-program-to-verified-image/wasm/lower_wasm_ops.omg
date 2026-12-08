@@ -1736,3 +1736,132 @@ public machine emit_int_bit_op(ctx: WasmValCtx, bop: u64, ov: @mutable |slab|::O
     }
 }
 
+// Binary packed-SIMD (`SIMD_PK_*`) -> Wasm 0xFD sub-opcode table (matches Rust wasm/src/simd.rs).
+public machine simd_pk_wasm_binop(pk: u64) -> u32 terminates? {
+    transition pk {
+        1  -> |codec|::SIMD_I16X8_ADD,
+        2  -> |codec|::SIMD_I16X8_SUB,
+        3  -> |codec|::SIMD_I8X16_ADD,
+        4  -> |codec|::SIMD_I16X8_MIN_S,
+        5  -> |codec|::SIMD_I16X8_GT_S,
+        6  -> |codec|::SIMD_V128_AND,
+        7  -> |codec|::SIMD_V128_ANDNOT,
+        10 -> |codec|::SIMD_I16X8_MUL,
+        11 -> |codec|::SIMD_I8X16_SWIZZLE,
+        12 -> |codec|::SIMD_V128_OR,
+        13 -> |codec|::SIMD_I32X4_ADD,
+        14 -> |codec|::SIMD_I32X4_MUL,
+        18 -> |codec|::SIMD_I32X4_SUB,
+        19 -> |codec|::SIMD_I16X8_NARROW_I32X4_S,
+        29 -> |codec|::SIMD_I8X16_NARROW_I16X8_U,
+        33 -> |codec|::SIMD_I32X4_ADD,
+        35 -> |codec|::SIMD_V128_XOR,
+        37 -> |codec|::SIMD_F32X4_ADD,
+        38 -> |codec|::SIMD_F32X4_SUB,
+        39 -> |codec|::SIMD_F32X4_MUL,
+        41 -> |codec|::SIMD_I8X16_NARROW_I16X8_U,
+        56 -> |codec|::SIMD_I8X16_EQ,
+        57 -> |codec|::SIMD_I8X16_GT_S,
+        58 -> |codec|::SIMD_V128_AND,
+        62 -> |codec|::SIMD_V128_AND,
+        63 -> |codec|::SIMD_V128_ANDNOT,
+        64 -> |codec|::SIMD_V128_XOR,
+        65 -> |codec|::SIMD_V128_OR,
+        71 -> |codec|::SIMD_I8X16_SUB,
+        72 -> |codec|::SIMD_I8X16_MIN_U,
+        73 -> |codec|::SIMD_I8X16_MAX_U,
+        74 -> |codec|::SIMD_I32X4_EQ,
+        75 -> |codec|::SIMD_I32X4_GT_S,
+        76 -> |codec|::SIMD_F32X4_DIV,
+        77 -> |codec|::SIMD_F64X2_ADD,
+        78 -> |codec|::SIMD_F64X2_SUB,
+        79 -> |codec|::SIMD_F64X2_MUL,
+        80 -> |codec|::SIMD_F64X2_DIV,
+        82 -> |codec|::SIMD_I16X8_Q15MULR_SAT_S,
+        83 -> |codec|::SIMD_I64X2_ADD,
+        84 -> |codec|::SIMD_I64X2_SUB,
+        85 -> |codec|::SIMD_I16X8_MAX_S,
+        86 -> |codec|::SIMD_I16X8_EQ,
+        87 -> |codec|::SIMD_I32X4_SUB,
+        88 -> |codec|::SIMD_I8X16_ADD_SAT_U,
+        89 -> |codec|::SIMD_I8X16_SUB_SAT_U,
+        90 -> |codec|::SIMD_I8X16_ADD_SAT_S,
+        91 -> |codec|::SIMD_I8X16_SUB_SAT_S,
+        92 -> |codec|::SIMD_I16X8_ADD_SAT_S,
+        93 -> |codec|::SIMD_I16X8_SUB_SAT_S,
+        94 -> |codec|::SIMD_I16X8_ADD_SAT_U,
+        95 -> |codec|::SIMD_I16X8_SUB_SAT_U,
+        96 -> |codec|::SIMD_I8X16_MIN_S,
+        97 -> |codec|::SIMD_I8X16_MAX_S,
+        98 -> |codec|::SIMD_I16X8_MIN_U,
+        99 -> |codec|::SIMD_I16X8_MAX_U,
+        100 -> |codec|::SIMD_I32X4_MIN_S,
+        101 -> |codec|::SIMD_I32X4_MAX_S,
+        102 -> |codec|::SIMD_I32X4_MIN_U,
+        103 -> |codec|::SIMD_I32X4_MAX_U,
+        104 -> |codec|::SIMD_I8X16_AVGR_U,
+        105 -> |codec|::SIMD_I16X8_AVGR_U,
+        107 -> |codec|::SIMD_I32X4_DOT_I16X8_S,
+        108 -> |codec|::SIMD_I64X2_EQ,
+        109 -> |codec|::SIMD_I64X2_GT_S,
+        116 -> |codec|::SIMD_F32X4_EQ,
+        117 -> |codec|::SIMD_F32X4_LT,
+        118 -> |codec|::SIMD_F32X4_LE,
+        119 -> |codec|::SIMD_F64X2_EQ,
+        120 -> |codec|::SIMD_F64X2_LT,
+        121 -> |codec|::SIMD_F64X2_LE,
+        133 -> |codec|::SIMD_F32X4_MIN,
+        134 -> |codec|::SIMD_F32X4_MAX,
+        135 -> |codec|::SIMD_F64X2_MIN,
+        136 -> |codec|::SIMD_F64X2_MAX,
+        _ -> 0u32
+    }
+}
+
+// Unary packed-SIMD (`SIMD_PK_*`) -> Wasm 0xFD sub-opcode table.
+public machine simd_pk_wasm_unop(pk: u64) -> u32 terminates? {
+    transition pk {
+        8   -> |codec|::SIMD_I16X8_ABS,
+        16  -> |codec|::SIMD_I32X4_EXTEND_LOW_I16X8_S,
+        17  -> |codec|::SIMD_I32X4_EXTEND_HIGH_I16X8_S,
+        28  -> |codec|::SIMD_I16X8_EXTEND_LOW_I8X16_U,
+        44  -> |codec|::SIMD_I32X4_EXTEND_LOW_I16X8_S,
+        45  -> |codec|::SIMD_I32X4_EXTEND_HIGH_I16X8_S,
+        110 -> |codec|::SIMD_F32X4_SQRT,
+        111 -> |codec|::SIMD_F64X2_SQRT,
+        123 -> |codec|::SIMD_I8X16_ABS,
+        124 -> |codec|::SIMD_I32X4_ABS,
+        127 -> |codec|::SIMD_F32X4_CONVERT_I32X4_S,
+        128 -> |codec|::SIMD_I32X4_TRUNC_SAT_F32X4_S,
+        138 -> |codec|::SIMD_F32X4_NEG,
+        _   -> 0u32
+    }
+}
+
+// Immediate-shift packed-SIMD (`SIMD_PK_*`) -> Wasm 0xFD sub-opcode table.
+public machine simd_pk_wasm_shift_op(pk: u64) -> u32 terminates? {
+    transition pk {
+        15  -> |codec|::SIMD_I32X4_SHR_S,
+        21  -> |codec|::SIMD_I16X8_SHR_S,
+        60  -> |codec|::SIMD_I32X4_SHL,
+        61  -> |codec|::SIMD_I32X4_SHR_U,
+        112 -> |codec|::SIMD_I16X8_SHL,
+        113 -> |codec|::SIMD_I16X8_SHR_U,
+        114 -> |codec|::SIMD_I64X2_SHL,
+        115 -> |codec|::SIMD_I64X2_SHR_U,
+        _   -> 0u32
+    }
+}
+
+public machine simd_pk_wasm_shift_mask(pk: u64) -> u64 terminates? {
+    transition pk {
+        21  -> 15,
+        112 -> 15,
+        113 -> 15,
+        114 -> 63,
+        115 -> 63,
+        _   -> 31
+    }
+}
+
+
