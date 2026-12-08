@@ -37,6 +37,13 @@ pub fn sum_uses_zero_sentinel<'types>(
     sum_zero_sentinel_info(types, declaration).is_some()
 }
 
+pub fn sum_uses_zero_sentinel_by<'types>(
+    find: impl Fn(StructuralTypeId) -> Option<&'types StructuralTypeDeclaration>,
+    declaration: &StructuralTypeDeclaration,
+) -> bool {
+    sum_zero_sentinel_info_by(&find, declaration).is_some()
+}
+
 /// If `declaration` is a zero-sentinel sum whose valid bit patterns cover every
 /// bit pattern of its integer carrier (0 = case 0, every nonzero pattern = case 1),
 /// returns that integer carrier.
@@ -49,11 +56,27 @@ pub fn sum_zero_sentinel_total_integer<'types>(
         .map(|info| info.integer_type)
 }
 
+pub fn sum_zero_sentinel_total_integer_by<'types>(
+    find: impl Fn(StructuralTypeId) -> Option<&'types StructuralTypeDeclaration>,
+    declaration: &StructuralTypeDeclaration,
+) -> Option<IntegerType> {
+    sum_zero_sentinel_info_by(&find, declaration)
+        .filter(|info| info.total)
+        .map(|info| info.integer_type)
+}
+
 /// Inspect `declaration` and return its zero-sentinel encoding info when
 /// encoding disjointness is statically proved by the declaration's types and
 /// `requires` clauses.
 pub fn sum_zero_sentinel_info<'types>(
     types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    declaration: &StructuralTypeDeclaration,
+) -> Option<ZeroSentinelSumInfo> {
+    sum_zero_sentinel_info_by(&|id| types.clone().find(|decl| decl.id == id), declaration)
+}
+
+pub fn sum_zero_sentinel_info_by<'types>(
+    find: &impl Fn(StructuralTypeId) -> Option<&'types StructuralTypeDeclaration>,
     declaration: &StructuralTypeDeclaration,
 ) -> Option<ZeroSentinelSumInfo> {
     let StructuralTypeShape::Sum { cases } = &declaration.shape else {
@@ -83,7 +106,7 @@ pub fn sum_zero_sentinel_info<'types>(
     ];
     let mut visited = vec![declaration.id];
     let mut info = field_nonzero_info(
-        types,
+        find,
         payload_field,
         &declaration.requires,
         payload_case.id,
@@ -97,7 +120,7 @@ pub fn sum_zero_sentinel_info<'types>(
 }
 
 fn field_nonzero_info<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    find: &impl Fn(StructuralTypeId) -> Option<&'types StructuralTypeDeclaration>,
     field: &StructuralFieldDeclaration,
     sum_requires: &[Proposition],
     payload_case: StructuralCaseId,
@@ -172,7 +195,7 @@ fn field_nonzero_info<'types>(
             if visited.len() > MAX_WRAPPER_DEPTH || visited.contains(child_id) {
                 return None;
             }
-            let child = types.clone().find(|decl| decl.id == *child_id)?;
+            let child = find(*child_id)?;
             let StructuralTypeShape::Record { fields, storage } = &child.shape else {
                 return None;
             };
@@ -233,7 +256,7 @@ fn field_nonzero_info<'types>(
                 }
                 _ => {
                     let mut nested = field_nonzero_info(
-                        types,
+                        find,
                         inner,
                         sum_requires,
                         payload_case,

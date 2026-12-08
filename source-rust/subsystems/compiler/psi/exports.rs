@@ -129,13 +129,24 @@ pub use crate::types::{
     structural_initializer_declarations, structural_initializer_path, structural_type_by_identity,
     structural_type_contains_concrete_reference_by, structural_type_contains_reference,
     structural_type_contains_reference_by, structural_type_has_borrowed_storage_by,
-    sum_uses_zero_sentinel, sum_zero_sentinel_info, sum_zero_sentinel_total_integer,
+    sum_uses_zero_sentinel, sum_uses_zero_sentinel_by, sum_zero_sentinel_info,
+    sum_zero_sentinel_info_by, sum_zero_sentinel_total_integer, sum_zero_sentinel_total_integer_by,
     uninitialized_constructor_member, unique_structural_declaration,
 };
 pub use crate::types::{
     OpaqueStorageShapes, TypeDeclarations, quotients, structural_path_encoding, values,
 };
 
+pub use crate::effect_contracts::{
+    ContractDependency, PortableWriteEntry, PortableWriteFrameDependency,
+    PortableWriteFrameMapping, PortableWriteFrameTarget, WriteFrameBinderMapping,
+    WriteFrameDependency, WriteFrameTarget, commit_published_write_frame,
+    evaluate_write_frame_dependency, hash_portable_write_frame_dependency,
+    is_normalized_write_frame_dependency, is_normalized_write_frame_paths,
+    join_write_frame_dependency, normalize_write_frame_dependency, normalize_write_frame_paths,
+    substitute_write_frame_dependency, template_contract_commitment, validate_published_dependency,
+    validate_published_set_dependency, validate_published_write_frame_dependency,
+};
 pub use application_identity::const_value::FiniteScalarValue;
 pub use language_core::BindingRelevance;
 pub use language_core::descriptor_tables::{SegmentRegister, SegmentReload};
@@ -147,16 +158,6 @@ pub use language_core::inline_assembly::{
     AsmRegisterCarrier as RegisterCarrier, AsmRegisterOperation as RegisterOperation,
     AsmRegisterView, AsmSystemRegister as SystemRegister,
     AsmTargetApplicability as RegisterTargetApplicability, AssemblyHardwareEntry,
-};
-pub use crate::effect_contracts::{
-    ContractDependency, PortableWriteEntry, PortableWriteFrameDependency,
-    PortableWriteFrameMapping, PortableWriteFrameTarget, WriteFrameBinderMapping,
-    WriteFrameDependency, WriteFrameTarget, commit_published_write_frame,
-    evaluate_write_frame_dependency, hash_portable_write_frame_dependency,
-    is_normalized_write_frame_dependency, is_normalized_write_frame_paths,
-    join_write_frame_dependency, normalize_write_frame_dependency, normalize_write_frame_paths,
-    substitute_write_frame_dependency, template_contract_commitment, validate_published_dependency,
-    validate_published_set_dependency, validate_published_write_frame_dependency,
 };
 pub use semantic_vocabulary::byte_predicates::ByteSequencePredicate;
 pub use semantic_vocabulary::byte_predicates::ByteSequencePredicateSet;

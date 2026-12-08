@@ -29,16 +29,17 @@ pub fn borrowed_referent_matches<'types>(
 }
 
 pub fn borrowed_referent_presentation<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     actual: semantic_vocabulary::StructuralTypeId,
     expected: semantic_vocabulary::StructuralTypeId,
 ) -> Option<BorrowedReferentPresentation> {
-    let expected_type = types.clone().find(|row| row.id == expected)?;
+    let expected_type = types.find_declaration(expected)?;
     if actual == expected {
         return Some(BorrowedReferentPresentation::Unchanged);
     }
+    let actual_type = types.find_declaration(actual)?;
     if crate::references::reference_views::descriptor_geometry_matches(
-        &types.clone().find(|row| row.id == actual)?.shape,
+        &actual_type.shape,
         &expected_type.shape,
     ) {
         return Some(BorrowedReferentPresentation::Unchanged);
@@ -48,10 +49,10 @@ pub fn borrowed_referent_presentation<'types>(
     else {
         return None;
     };
-    if fixed_byte_extent(types.clone(), actual) != Some(capacity) {
+    if fixed_byte_extent(types, actual) != Some(capacity) {
         return None;
     }
-    match types.clone().find(|row| row.id == actual)?.shape {
+    match actual_type.shape {
         StructuralTypeShape::FixedArray { .. } => {
             Some(BorrowedReferentPresentation::AddressOfBacking {
                 byte_count: capacity,
