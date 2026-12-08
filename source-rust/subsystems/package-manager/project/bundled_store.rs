@@ -37,6 +37,19 @@ const INPUTS_DOMAIN: &[u8] = b"omega-bundled-compilation-inputs-v1";
 const PAYLOAD_DOMAIN: &[u8] = b"omega-bundled-store-payload-v1";
 const MAXIMUM_ENTRY_BYTES: usize = 64 * 1024 * 1024;
 
+/// Record limits aligned with `MAXIMUM_ENTRY_BYTES`.
+///
+/// `RecordLimits::default().elements` is 4 MiB, which `String`/`Vec<u8>` byte
+/// lengths exhaust on bundled packages like `{system}` (~4.5 MiB) even though
+/// `bytes` already allows 64 MiB.
+fn bundled_record_limits() -> RecordLimits {
+    RecordLimits {
+        bytes: MAXIMUM_ENTRY_BYTES,
+        elements: MAXIMUM_ENTRY_BYTES,
+        ..RecordLimits::default()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct StoredBundledChild {
     pub(super) package_name: String,
@@ -308,7 +321,7 @@ pub(super) fn compute_bundled_store_key(
 pub(super) fn compilation_inputs_digest(
     inputs: &PackageCompilationInputs,
 ) -> Result<[u8; 32], String> {
-    let mut writer = RecordWriter::new(RecordLimits::default());
+    let mut writer = RecordWriter::new(bundled_record_limits());
     write_compilation_inputs(inputs, &mut writer)
         .map_err(|error| format!("cannot digest compilation inputs: {error}"))?;
     let bytes = writer.finish();
@@ -327,7 +340,7 @@ pub(super) fn encode_verified_entry(
     key: [u8; 32],
     record: &BundledStoreRecord,
 ) -> Result<Vec<u8>, String> {
-    let mut payload_writer = RecordWriter::new(RecordLimits::default());
+    let mut payload_writer = RecordWriter::new(bundled_record_limits());
     payload_writer
         .record(|output| {
             record.declaration.write(output)?;
@@ -379,7 +392,7 @@ pub(super) fn decode_verified_entry(
     if payload_digest(payload) != expected_digest {
         return Err("bundled store entry failed payload digest verification".to_owned());
     }
-    let mut reader = RecordReader::<()>::new(payload, RecordLimits::default())
+    let mut reader = RecordReader::<()>::new(payload, bundled_record_limits())
         .map_err(|error| format!("bundled store entry payload header invalid: {error}"))?;
     let record = reader
         .record(|input| {
@@ -597,6 +610,68 @@ machine build(builder: @mutable BuildPlan) {
             false,
             false,
             &build_dir_2,
+            Default::default(),
+        )
+        .unwrap();
+        assert!(products_2.select(host).is_ok());
+    }
+
+    #[test]
+    fn bundled_store_persists_and_round_trips_system_package() {
+        let host = TargetProfile::host_if_supported().unwrap();
+        let library =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../source/library");
+        package_compilation::toolchain_library::configure(&library).unwrap();
+        let temp = TemporaryDirectory::create("bundled-sys-roundtrip", false).unwrap();
+        let fs_build = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../tools/bench/workloads/filesystem/build.omg");
+        let lib_id = package_compilation::toolchain_library::identity().unwrap();
+        let lib_root = package_compilation::toolchain_library::root().unwrap();
+        let preparation = begin_local_project_preparation(&fs_build, &[host], false).unwrap();
+        let mut acquisitions = preparation.source_acquisitions().unwrap();
+        let system = acquisitions
+            .acquire_bundled_package("system", Default::default())
+            .unwrap();
+        let key = compute_bundled_store_key(
+            &system,
+            DependencyPurpose::Product,
+            host,
+            host,
+            &[host],
+            false,
+            &lib_id,
+            &lib_root,
+            &Default::default(),
+        )
+        .unwrap();
+
+        let products_1 = crate::project::open_products(
+            crate::project::ProjectInput::File(&fs_build),
+            &[host],
+            false,
+            false,
+            &temp.path().join("out-1"),
+            Default::default(),
+        )
+        .unwrap();
+        assert!(products_1.select(host).is_ok());
+
+        let loaded = load_record(key).expect("bundled system store entry must exist after open");
+        let encoded = encode_verified_entry(key, &loaded)
+            .expect("bundled system store entry must encode within limits");
+        let decoded = decode_verified_entry(key, &encoded)
+            .expect("bundled system store entry must decode cleanly");
+        assert_eq!(decoded.declaration, loaded.declaration);
+        assert_eq!(decoded.inputs, loaded.inputs);
+        assert_eq!(decoded.stored_handoffs, loaded.stored_handoffs);
+
+        // Second open must hit the restored `{system}` entry cleanly.
+        let products_2 = crate::project::open_products(
+            crate::project::ProjectInput::File(&fs_build),
+            &[host],
+            false,
+            false,
+            &temp.path().join("out-2"),
             Default::default(),
         )
         .unwrap();
