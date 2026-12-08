@@ -353,7 +353,7 @@ pub fn descriptor_value_access<'a>(
     descriptor_value_access_declaration(declaration, multiplicity)
 }
 
-pub(crate) fn descriptor_value_access_in<'a>(
+pub fn descriptor_value_access_in<'a>(
     types: impl crate::StructuralDeclarations<'a>,
     structural_type: StructuralTypeId,
     multiplicity: StructuralMultiplicity,
@@ -380,10 +380,10 @@ pub(crate) fn is_shared_descriptor<'a>(
 }
 
 pub fn result_access<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     result: &terminal_psi::StructuralOperationResult,
 ) -> Option<StructuralAccess> {
-    descriptor_value_access(types, result.structural_type, result.multiplicity)
+    descriptor_value_access_in(types, result.structural_type, result.multiplicity)
         .filter(|access| matches!(access, terminal_psi::reading_borrow_pair_pattern!()))
 }
 

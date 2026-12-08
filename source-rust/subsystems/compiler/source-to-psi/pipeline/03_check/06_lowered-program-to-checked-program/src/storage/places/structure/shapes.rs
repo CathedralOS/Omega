@@ -931,7 +931,7 @@ impl<'a> Storage<'a> {
                     ));
                 };
             let Some(Some(restriction)) = terminal_semantics::primitive_store_restriction(
-                self.types.iter(),
+                self.type_index,
                 self.module.types.structural_domains.iter(),
                 root_type,
                 whole,
@@ -1196,7 +1196,7 @@ impl<'a> Storage<'a> {
             }
             let mut duplicate = false;
             terminal_semantics::visit_runtime_index_goals(
-                self.types.iter(),
+                self.type_index,
                 |id| self.declaration(id, concerns).ok(),
                 root,
                 projection.path,

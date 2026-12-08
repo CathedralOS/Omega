@@ -293,7 +293,7 @@ impl<'a> Storage<'a> {
         let mut view_elements = Vec::new();
         let mut references = Vec::new();
         let scalar_type = terminal_semantics::structural_read_type_with_crossings(
-            self.types.iter(),
+            self.type_index,
             root_type,
             &observed,
             |position, extent| {

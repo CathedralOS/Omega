@@ -142,7 +142,7 @@ impl IntrinsicMemberships {
 }
 
 pub fn primitive_store_restriction<'types, 'domain>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     domains: impl Iterator<Item = &'domain StructuralDomainDeclaration> + Clone,
     root: StructuralTypeId,
     whole: &[StructuralDomainId],
@@ -196,7 +196,7 @@ pub fn primitive_store_restriction<'types, 'domain>(
 }
 
 fn enclosing_byte_predicates<'types, 'domain>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     domains: impl Iterator<Item = &'domain StructuralDomainDeclaration> + Clone,
     root: StructuralTypeId,
     whole: &[StructuralDomainId],
@@ -252,12 +252,12 @@ fn enclosing_byte_predicates<'types, 'domain>(
         ) {
             return None;
         }
-        let carrier = types.clone().find(|row| row.id == carrier_id)?;
+        let carrier = types.find_declaration(carrier_id)?;
         let StructuralTypeShape::FixedArray { element, .. } = carrier.shape else {
             return None;
         };
         let byte = IntegerType::new(IntegerSign::Unsigned, 8).ok()?;
-        if types.clone().find(|row| row.id == element)?.shape
+        if types.find_declaration(element)?.shape
             != StructuralTypeShape::PrimitiveScalar(semantic_vocabulary::ScalarType::Integer(byte))
         {
             return None;
@@ -272,7 +272,7 @@ fn enclosing_byte_predicates<'types, 'domain>(
 }
 
 pub fn primitive_store_byte_predicates<'types, 'domain>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     domains: impl Iterator<Item = &'domain StructuralDomainDeclaration> + Clone,
     root: StructuralTypeId,
     whole: &[StructuralDomainId],

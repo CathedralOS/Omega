@@ -16,7 +16,7 @@ use terminal_psi::{
     OperationKind as Op, TerminalMachine, TerminalMachineResult, TerminalModule, Terminator,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum IndexSelector {
     Fixed(u64),
     Runtime(ValueId),

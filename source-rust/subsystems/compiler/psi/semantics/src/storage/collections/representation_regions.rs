@@ -108,7 +108,7 @@ pub enum ElementViewRegionGeometry {
     },
 }
 pub fn element_view_shape_region_geometry<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     shape: &StructuralTypeShape,
     element: StructuralTypeId,
     region: ElementViewRegion,

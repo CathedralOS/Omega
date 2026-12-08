@@ -772,7 +772,7 @@ impl<'a> Storage<'a> {
                 })?;
                 let expected = result.structural_type;
                 if terminal_semantics::packed_integer_array_type(
-                    self.types.iter(),
+                    self.type_index,
                     expected,
                     *primitive,
                     terminal_semantics::PackedArrayRole::Result,
@@ -797,7 +797,7 @@ impl<'a> Storage<'a> {
                     if argument.access != StructuralAccess::SharedBorrow
                         || self.projection_type(&place, concerns).is_none_or(|ty| {
                             terminal_semantics::packed_integer_array_type(
-                                self.types.iter(),
+                                self.type_index,
                                 ty,
                                 *primitive,
                                 role,
@@ -823,7 +823,7 @@ impl<'a> Storage<'a> {
                     self.foreign(concerns, "packed float operation has no owned array result")
                 })?;
                 if terminal_semantics::packed_float_binary_operand_type(
-                    self.types.iter(),
+                    self.type_index,
                     result.structural_type,
                     *primitive,
                     PackedFloatRole::Result,
@@ -846,7 +846,7 @@ impl<'a> Storage<'a> {
                     if argument.access != StructuralAccess::SharedBorrow
                         || self.projection_type(&place, concerns).is_none_or(|ty| {
                             terminal_semantics::packed_float_binary_operand_type(
-                                self.types.iter(),
+                                self.type_index,
                                 ty,
                                 *primitive,
                                 role,
@@ -871,7 +871,7 @@ impl<'a> Storage<'a> {
                     self.foreign(concerns, "packed float operation has no owned array result")
                 })?;
                 if terminal_semantics::packed_float_unary_operand_type(
-                    self.types.iter(),
+                    self.type_index,
                     result.structural_type,
                     *primitive,
                     PackedFloatRole::Result,
@@ -889,7 +889,7 @@ impl<'a> Storage<'a> {
                 if source.access != StructuralAccess::SharedBorrow
                     || self.projection_type(&place, concerns).is_none_or(|ty| {
                         terminal_semantics::packed_float_unary_operand_type(
-                            self.types.iter(),
+                            self.type_index,
                             ty,
                             *primitive,
                             PackedFloatRole::FirstInput,
@@ -964,7 +964,7 @@ impl<'a> Storage<'a> {
                     self.foreign(concerns, "packed float operation has no owned array result")
                 })?;
                 if terminal_semantics::packed_float_ternary_operand_type(
-                    self.types.iter(),
+                    self.type_index,
                     result.structural_type,
                     *primitive,
                     PackedFloatRole::Result,
@@ -988,7 +988,7 @@ impl<'a> Storage<'a> {
                     if argument.access != StructuralAccess::SharedBorrow
                         || self.projection_type(&place, concerns).is_none_or(|ty| {
                             terminal_semantics::packed_float_ternary_operand_type(
-                                self.types.iter(),
+                                self.type_index,
                                 ty,
                                 *primitive,
                                 role,
@@ -1013,7 +1013,7 @@ impl<'a> Storage<'a> {
                 })?;
                 let expected = result.structural_type;
                 if terminal_semantics::packed_integer_unary_array_type(
-                    self.types.iter(),
+                    self.type_index,
                     expected,
                     *primitive,
                     terminal_semantics::PackedArrayRole::Result,
@@ -1037,7 +1037,7 @@ impl<'a> Storage<'a> {
                 };
                 if source.access != StructuralAccess::SharedBorrow
                     || terminal_semantics::packed_integer_unary_array_type(
-                        self.types.iter(),
+                        self.type_index,
                         input_type,
                         *primitive,
                         terminal_semantics::PackedArrayRole::Input,

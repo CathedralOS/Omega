@@ -824,7 +824,7 @@ pub(super) struct StorageIndexOracle<'a, 'b> {
     machine: MachineId,
     concerns: Construct,
     activity: &'b mut ProofSearchActivity,
-    relations: std::collections::BTreeMap<
+    relations: arena::HandleKeyMap<
         (
             ProgramPoint,
             places::IndexRelation,
@@ -855,7 +855,7 @@ impl<'a, 'b> StorageIndexOracle<'a, 'b> {
             machine,
             concerns,
             activity,
-            relations: std::collections::BTreeMap::new(),
+            relations: arena::HandleKeyMap::default(),
             fixed_indices: arena::HandleKeyMap::default(),
         }
     }

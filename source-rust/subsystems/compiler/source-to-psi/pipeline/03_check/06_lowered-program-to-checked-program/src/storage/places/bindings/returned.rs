@@ -342,7 +342,7 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
                 let mut crosses_view = false;
                 let mut crosses_reference = false;
                 let _ = terminal_semantics::structural_read_type_with_crossings(
-                    self.storage.types.iter(),
+                    self.storage.type_index,
                     formal_type,
                     path,
                     |_, extent| {

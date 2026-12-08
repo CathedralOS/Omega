@@ -1,7 +1,6 @@
 use semantic_vocabulary::{BoundedIntegerType, IntegerValue, ScalarType, StructuralTypeId};
 use terminal_psi::{
-    StructuralAccess, StructuralFieldType, StructuralPathSegment, StructuralTypeDeclaration,
-    StructuralTypeShape,
+    StructuralAccess, StructuralFieldType, StructuralPathSegment, StructuralTypeShape,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -208,7 +207,7 @@ fn bit_intervals(leaf: &ElementRepresentationLeaf) -> Option<Vec<(u64, u64)>> {
     Some(intervals)
 }
 pub fn element_representation_relation<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     source: StructuralTypeId,
     target: StructuralTypeId,
     access: StructuralAccess,
