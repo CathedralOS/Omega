@@ -271,15 +271,15 @@ fn expected_size(
             | MaterializeBooleanU64LessThan
             | MaterializeBooleanI64LessThan
             | MaterializeBooleanU64LessOrEqual
-            | MaterializeBooleanI64LessOrEqual => MachineSizeKnowledge::ExactBytes(8),
+            | MaterializeBooleanI64LessOrEqual => resolved(6, 8),
             // The encoder emits nothing for a copy between the same register.
             CopyI64 => resolved(0, 3),
-            ZeroExtendU32 | SignExtendI32 | CompareI64Zero | CompareI64 | ExactDivideU64 => {
+            ZeroExtendU32 => resolved(2, 3),
+            SignExtendI32 | CompareI64Zero | CompareI64 | ExactDivideU64 => {
                 MachineSizeKnowledge::ExactBytes(3)
             }
-            ZeroExtendU8 | ZeroExtendU16 | SignExtendI8 | SignExtendI16 => {
-                MachineSizeKnowledge::ExactBytes(4)
-            }
+            ZeroExtendU8 | ZeroExtendU16 => resolved(3, 4),
+            SignExtendI8 | SignExtendI16 => MachineSizeKnowledge::ExactBytes(4),
             Float32ToBits | BitsToFloat32 => resolved(4, 5),
             Float64ToBits | BitsToFloat64 => MachineSizeKnowledge::ExactBytes(5),
             WrappingRemainderI64 => MachineSizeKnowledge::ExactBytes(17),
@@ -377,7 +377,10 @@ fn arithmetic_contract(
                     applicability: ExpectedApplicability::OptimizationClobberingFlags(
                         "X86SelectXorZeroI64Materialization",
                     ),
-                    size: MachineSizeKnowledge::ExactBytes(3),
+                    size: MachineSizeKnowledge::EncoderResolved {
+                        minimum_bytes: 2,
+                        maximum_bytes: Some(3),
+                    },
                     reads: &[],
                     writes: &[0],
                 });
@@ -416,7 +419,15 @@ fn arithmetic_contract(
             flags: flag_custody(x86, FlagsCustody::None),
             alternatives: if x86 {
                 vec![
-                    result_alternative(RESULT_ALIASES_BOTH, 3, &[]),
+                    AlternativeContract {
+                        applicability: ExpectedApplicability::Window(RESULT_ALIASES_BOTH),
+                        size: MachineSizeKnowledge::EncoderResolved {
+                            minimum_bytes: 2,
+                            maximum_bytes: Some(3),
+                        },
+                        reads: &[],
+                        writes: &[2],
+                    },
                     result_alternative(RESULT_ALIASES_LEFT, 3, &[0, 1]),
                     result_alternative(RESULT_ALIASES_RIGHT, 6, &[0, 1]),
                     result_alternative(RESULT_ALIASES_NEITHER, 6, &[0, 1]),

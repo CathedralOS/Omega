@@ -668,20 +668,22 @@ fn expected_size(
     };
     match architecture {
         Architecture::X86_64 => match semantic {
-            CopyBytes => MachineSizeKnowledge::ExactBytes(36),
-            ZeroBytes => MachineSizeKnowledge::ExactBytes(25),
+            CopyBytes => resolved(24, 30),
+            ZeroBytes => resolved(19, 22),
             LoadPacked3 | LoadPacked5 | LoadPacked6 | LoadPacked7 => {
                 let width = packed_load_width(semantic);
                 resolved(width * 8 + (width - 1) * 7, width * 9 + (width - 1) * 7)
             }
             StorePacked => resolved(32, 83),
-            Store => resolved(3, 9),
-            AddressOffset | Load32 | Load64 => resolved(3, 8),
-            Load8 | Load16 => resolved(4, 9),
-            // REX, opcode, ModRM and SIB, plus a zero disp8 for an rbp or r13
+            Store => resolved(2, 9),
+            AddressOffset => resolved(3, 8),
+            Load32 | Load64 => resolved(2, 8),
+            Load8 | Load16 => resolved(3, 9),
+            // Optional REX, opcode, ModRM and SIB, plus a zero disp8 for an rbp or r13
             // base; the 8-bit and 16-bit forms add the 0F escape byte.
-            Load8Indexed | Load16Indexed => resolved(5, 6),
-            Load32Indexed | Load64Indexed => resolved(4, 5),
+            Load8Indexed | Load16Indexed => resolved(4, 6),
+            Load32Indexed => resolved(3, 5),
+            Load64Indexed => resolved(4, 5),
             LoadIndexed8 | LoadIndexed16 => resolved(4, 10),
             LoadIndexed32 => resolved(3, 9),
             LoadIndexed64 => resolved(4, 9),

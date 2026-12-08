@@ -1,24 +1,24 @@
 use super::*;
 
 fn encode_bytes([dst, count, cursor]: [u8; 3]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(25);
+    let mut bytes = Vec::with_capacity(22);
     append_self_clear(&mut bytes, cursor);
     append_self_test(&mut bytes, count);
-    bytes.extend([0x74, 17]);
-    bytes.extend([
-        rex(false, 0, cursor, dst),
-        0xc6,
-        modrm(2, 0, 4),
-        ((cursor & 7) << 3) | (dst & 7),
-        0,
-        0,
-        0,
-        0,
-        0,
-    ]);
+    bytes.extend([0x74, 0]);
+    let jz_patch = bytes.len() - 1;
+    let loop_start = bytes.len();
+    let store_rex = rex(false, 0, cursor, dst);
+    if store_rex != 0x40 {
+        bytes.push(store_rex);
+    }
+    bytes.push(0xc6);
+    append_indexed_displacement(&mut bytes, 0, dst, cursor, 0);
+    bytes.push(0);
     append_inc(&mut bytes, cursor);
     rr64(&mut bytes, 0x39, count, cursor);
-    bytes.extend([0x72, (-17i8) as u8]);
+    let back_disp = (loop_start as isize - (bytes.len() as isize + 2)) as i8;
+    bytes.extend([0x72, back_disp as u8]);
+    bytes[jz_patch] = (bytes.len() - loop_start) as u8;
     bytes
 }
 

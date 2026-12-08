@@ -493,7 +493,10 @@ pub(crate) fn encode_unchecked(
             } else {
                 (regs[1], regs[0])
             };
-            bytes.push(rex(wide, reg, 0, rm));
+            let rex_byte = rex(wide, reg, 0, rm);
+            if rex_byte != 0x40 || (matches!(kind, Kind::ZeroExtendU8) && rm >= 4) {
+                bytes.push(rex_byte);
+            }
             if let Some(p) = op1 {
                 bytes.push(p);
             }
