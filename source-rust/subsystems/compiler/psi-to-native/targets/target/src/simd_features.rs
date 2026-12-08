@@ -177,6 +177,7 @@ pub const fn packed_primitive_features(
         | P::AbsI8x16
         | P::AbsI32x4
         | P::ShuffleBytesU8x16
+        | P::AlignRightBytesU8x16
         | P::MulHighRoundScaleI16x8 => SimdTargetFeatureRequirement {
             x86_64: ssse3,
             aarch64: neon,

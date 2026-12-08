@@ -1178,6 +1178,7 @@ impl TerminalExecution<'_> {
                 | PackedIntegerBinaryOperation::BitXorU64x2
                 | PackedIntegerBinaryOperation::ClmulStepU64x2
                 | PackedIntegerBinaryOperation::ShuffleBytesU8x16
+                | PackedIntegerBinaryOperation::AlignRightBytesU8x16 { .. }
                 | PackedIntegerBinaryOperation::BitOrU8x16
                 | PackedIntegerBinaryOperation::CmpEqU8x16
                 | PackedIntegerBinaryOperation::CmpGtI8x16
@@ -1508,6 +1509,20 @@ impl TerminalExecution<'_> {
                             if idx < 16 { l[idx] & 0xff } else { 0 }
                         })
                         .collect()
+                }
+                PackedIntegerBinaryOperation::AlignRightBytesU8x16 { count: c @ 0..=15 } => {
+                    let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
+                    let shift = usize::from(*c);
+                    (0..16)
+                        .map(|i| {
+                            let idx = i + shift;
+                            (if idx < 16 { r[idx] } else { l[idx - 16] }) & 0xff
+                        })
+                        .collect()
+                }
+                PackedIntegerBinaryOperation::AlignRightBytesU8x16 { .. } => {
+                    return Err(malformed());
                 }
                 PackedIntegerBinaryOperation::ClmulStepU64x2 => {
                     let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
@@ -2384,6 +2399,7 @@ fn packed_binary_lanes(
         | BitXorU64x2
         | ClmulStepU64x2
         | ShuffleBytesU8x16
+        | AlignRightBytesU8x16 { .. }
         | BitOrU8x16
         | CmpEqU8x16
         | CmpGtI8x16

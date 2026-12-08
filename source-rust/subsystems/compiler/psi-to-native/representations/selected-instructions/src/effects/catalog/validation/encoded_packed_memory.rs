@@ -91,6 +91,7 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
                 | MachineSemanticKind::PackedAbsDiffI16x8
                 | MachineSemanticKind::PackedMulI16x8
                 | MachineSemanticKind::PackedTblU8x16
+                | MachineSemanticKind::PackedAlignRightBytesU8x16
                 | MachineSemanticKind::PackedBitOrU8x16
                 | MachineSemanticKind::PackedCmpEqU8x16
                 | MachineSemanticKind::PackedCmpGtI8x16

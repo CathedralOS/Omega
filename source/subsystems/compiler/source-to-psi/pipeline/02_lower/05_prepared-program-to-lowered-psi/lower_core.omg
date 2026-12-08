@@ -1662,6 +1662,7 @@ public machine lookup_simd_packed_op(src: @[u8], s: u64, l: u64) -> u64 terminat
     let m126: [u8; 7] = "vpsrldq";
     let m127: [u8; 9] = "vcvtdq2ps";
     let m128: [u8; 10] = "vcvttps2dq";
+    let m129: [u8; 8] = "vpalignr";
     transition {
         span_eq(src, s, l, @m36[..]) -> |fir|::SIMD_PK_VCLMUL_STEP,
         span_eq(src, s, l, @m37[..]) -> |fir|::SIMD_PK_VADDPS,
@@ -1751,6 +1752,7 @@ public machine lookup_simd_packed_op(src: @[u8], s: u64, l: u64) -> u64 terminat
         span_eq(src, s, l, @m126[..]) -> |fir|::SIMD_PK_VPSRLDQ,
         span_eq(src, s, l, @m127[..]) -> |fir|::SIMD_PK_VCVTDQ2PS,
         span_eq(src, s, l, @m128[..]) -> |fir|::SIMD_PK_VCVTTPS2DQ,
+        span_eq(src, s, l, @m129[..]) -> |fir|::SIMD_PK_VPALIGNR,
         _ -> 0
     }
     }

@@ -143,6 +143,7 @@ machine_semantic_kinds! {
     { fixed PackedSqrtF64x2 },
     { fixed PackedConvertI32x4ToF32x4 },
     { fixed PackedConvertF32x4ToI32x4Saturating },
+    { fixed PackedAlignRightBytesU8x16 },
     { fixed PackedShiftLeftI16x8 },
     { fixed PackedShiftRightLogicalI16x8 },
     { fixed PackedShiftLeftU64x2 },
@@ -181,6 +182,7 @@ machine_semantic_kinds! {
     { fixed PackedSqrtF64x2Reg },
     { fixed PackedConvertI32x4ToF32x4Reg },
     { fixed PackedConvertF32x4ToI32x4SaturatingReg },
+    { fixed PackedAlignRightBytesU8x16Reg },
     { fixed PackedShiftLeftI16x8Reg },
     { fixed PackedShiftRightLogicalI16x8Reg },
     { fixed PackedShiftLeftU64x2Reg },
@@ -655,6 +657,7 @@ pub enum MachineAlternativeFamily {
     PackedSqrtF64x2,
     PackedConvertI32x4ToF32x4,
     PackedConvertF32x4ToI32x4Saturating,
+    PackedAlignRightBytesU8x16,
     PackedShiftLeftI16x8,
     PackedShiftRightLogicalI16x8,
     PackedShiftLeftU64x2,
@@ -693,6 +696,7 @@ pub enum MachineAlternativeFamily {
     PackedSqrtF64x2Reg,
     PackedConvertI32x4ToF32x4Reg,
     PackedConvertF32x4ToI32x4SaturatingReg,
+    PackedAlignRightBytesU8x16Reg,
     PackedShiftLeftI16x8Reg,
     PackedShiftRightLogicalI16x8Reg,
     PackedShiftLeftU64x2Reg,
@@ -1071,6 +1075,7 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedConvertF32x4ToI32x4Saturating => {
                 Self::PackedConvertF32x4ToI32x4Saturating
             }
+            MachineSemanticKind::PackedAlignRightBytesU8x16 => Self::PackedAlignRightBytesU8x16,
             MachineSemanticKind::PackedShiftLeftI16x8 => Self::PackedShiftLeftI16x8,
             MachineSemanticKind::PackedShiftRightLogicalI16x8 => Self::PackedShiftRightLogicalI16x8,
             MachineSemanticKind::PackedShiftLeftU64x2 => Self::PackedShiftLeftU64x2,
@@ -1116,6 +1121,9 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedConvertI32x4ToF32x4Reg => Self::PackedConvertI32x4ToF32x4Reg,
             MachineSemanticKind::PackedConvertF32x4ToI32x4SaturatingReg => {
                 Self::PackedConvertF32x4ToI32x4SaturatingReg
+            }
+            MachineSemanticKind::PackedAlignRightBytesU8x16Reg => {
+                Self::PackedAlignRightBytesU8x16Reg
             }
             MachineSemanticKind::PackedShiftLeftI16x8Reg => Self::PackedShiftLeftI16x8Reg,
             MachineSemanticKind::PackedShiftRightLogicalI16x8Reg => {

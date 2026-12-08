@@ -392,6 +392,14 @@ pub(crate) fn emit(
                         .packed_tbl_u8x16
                         .ok_or_else(invalid)?,
                 ),
+                PackedIntegerBinaryOperation::AlignRightBytesU8x16 { count } => (
+                    SelectedInstructionKind::PackedAlignRightBytesU8x16 { count: *count },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_align_right_bytes_u8x16
+                        .ok_or_else(invalid)?,
+                ),
                 PackedIntegerBinaryOperation::BitOrU8x16 => (
                     SelectedInstructionKind::PackedBitOrU8x16,
                     builder
@@ -1672,6 +1680,10 @@ fn packed_reg_equivalent(
         K::PackedBitAndU8x16 => Some((K::PackedBitAndU8x16Reg, keys.packed_bit_and_u8x16_reg?)),
         K::PackedBitOrU8x16 => Some((K::PackedBitOrU8x16Reg, keys.packed_bit_or_u8x16_reg?)),
         K::PackedTblU8x16 => Some((K::PackedTblU8x16Reg, keys.packed_tbl_u8x16_reg?)),
+        K::PackedAlignRightBytesU8x16 { count } => Some((
+            K::PackedAlignRightBytesU8x16Reg { count },
+            keys.packed_align_right_bytes_u8x16_reg?,
+        )),
         K::PackedMinI16x8 => Some((K::PackedMinI16x8Reg, keys.packed_min_i16x8_reg?)),
         K::PackedCmpGtI16x8 => Some((K::PackedCmpGtI16x8Reg, keys.packed_cmpgt_i16x8_reg?)),
         K::PackedBitAndI16x8 => Some((K::PackedBitAndI16x8Reg, keys.packed_bit_and_i16x8_reg?)),
@@ -1929,6 +1941,11 @@ fn packed_consumer_admits_aarch64_vector(
                 PackedIntegerBinaryOperation::ShuffleBytesU8x16 => {
                     (SelectedInstructionKind::PackedTblU8x16, 16, 16)
                 }
+                PackedIntegerBinaryOperation::AlignRightBytesU8x16 { count } => (
+                    SelectedInstructionKind::PackedAlignRightBytesU8x16 { count: *count },
+                    16,
+                    16,
+                ),
                 PackedIntegerBinaryOperation::BitOrU8x16 => {
                     (SelectedInstructionKind::PackedBitOrU8x16, 16, 16)
                 }

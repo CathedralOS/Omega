@@ -1334,6 +1334,7 @@ public const SIMD_PK_VPSLLDQ: u64                     = 125;
 public const SIMD_PK_VPSRLDQ: u64                     = 126;
 public const SIMD_PK_VCVTDQ2PS: u64                   = 127;
 public const SIMD_PK_VCVTTPS2DQ: u64                  = 128;
+public const SIMD_PK_VPALIGNR: u64                    = 129;
 
 // Packed SIMD operand shape: 1 = unary, 2 = binary, 3 = shift-imm, 4 = ternary, 5 = binary+shift, 0 = invalid.
 public machine simd_pk_shape(pk: u64) -> u64 terminates? {
@@ -1354,7 +1355,7 @@ public machine simd_pk_shape(pk: u64) -> u64 terminates? {
         116 -> 2, 117 -> 2, 118 -> 2, 119 -> 2, 120 -> 2, 121 -> 2,
         15 -> 3, 21 -> 3, 43 -> 3, 60 -> 3, 61 -> 3, 112 -> 3, 113 -> 3, 114 -> 3, 115 -> 3, 125 -> 3, 126 -> 3,
         40 -> 4, 53 -> 4, 54 -> 4, 122 -> 4,
-        55 -> 5,
+        55 -> 5, 129 -> 5,
         _ -> match pk >= 1 && pk <= 45 { true -> 2, _ -> 0 }
     }
 }

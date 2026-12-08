@@ -330,6 +330,9 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedConvertF32x4ToI32x4Saturating => {
                 return self.rows.packed_convert_f32x4_to_i32x4_saturating;
             }
+            MachineSemanticKind::PackedAlignRightBytesU8x16 => {
+                return self.rows.packed_align_right_bytes_u8x16;
+            }
             MachineSemanticKind::PackedShiftLeftI16x8 => return self.rows.packed_shift_left_i16x8,
             MachineSemanticKind::PackedShiftRightLogicalI16x8 => {
                 return self.rows.packed_shift_right_logical_i16x8;
@@ -549,6 +552,9 @@ impl SelectedConstraintKeys {
             }
             MachineSemanticKind::PackedConvertF32x4ToI32x4SaturatingReg => {
                 return self.rows.packed_convert_f32x4_to_i32x4_saturating_reg;
+            }
+            MachineSemanticKind::PackedAlignRightBytesU8x16Reg => {
+                return self.rows.packed_align_right_bytes_u8x16_reg;
             }
             MachineSemanticKind::PackedShiftLeftI16x8Reg => {
                 return self.rows.packed_shift_left_i16x8_reg;

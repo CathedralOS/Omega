@@ -503,6 +503,13 @@ impl<'t> Program<'t> {
                     },
                 )
             }
+            PackedIntegerPrimitive::AlignRightBytesU8x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::AlignRightBytesU8x16 {
+                        count: shift_count("vpalignr")?,
+                    },
+                )
+            }
             PackedIntegerPrimitive::MulHighI16x8 => crate::body::PackedIntegerOperation::Binary(
                 PackedIntegerBinaryOperation::MulHighI16x8,
             ),

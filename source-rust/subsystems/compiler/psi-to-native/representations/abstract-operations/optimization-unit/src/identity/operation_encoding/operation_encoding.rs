@@ -342,6 +342,10 @@ field!(
         semantic_vocabulary::PackedIntegerBinaryOperation::MulAddWordsToI32x4 => bytes.u8(64),
         semantic_vocabulary::PackedIntegerBinaryOperation::CmpEqU64x2 => bytes.u8(65),
         semantic_vocabulary::PackedIntegerBinaryOperation::CmpGtI64x2 => bytes.u8(66),
+        semantic_vocabulary::PackedIntegerBinaryOperation::AlignRightBytesU8x16 { count } => {
+            bytes.u8(67);
+            bytes.u8(*count);
+        }
     }
 );
 field!(

@@ -640,6 +640,10 @@ pub const AARCH64_PACKED_CONVERT_I32X4_TO_F32X4_REG: RegisterConstraintKey =
     RegisterConstraintKey::instruction(1206);
 pub const AARCH64_PACKED_CONVERT_F32X4_TO_I32X4_SATURATING_REG: RegisterConstraintKey =
     RegisterConstraintKey::instruction(1207);
+pub const AARCH64_PACKED_ALIGN_RIGHT_BYTES_U8X16: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1208);
+pub const AARCH64_PACKED_ALIGN_RIGHT_BYTES_U8X16_REG: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1209);
 
 pub const AARCH64_STORE: RegisterConstraintKey = RegisterConstraintKey::instruction(15);
 
@@ -652,7 +656,7 @@ pub const AARCH64_FRAME_ADDRESS: RegisterConstraintKey = RegisterConstraintKey::
 pub const AARCH64_BYTE_LITERAL_IMAGE_ADDRESS: RegisterConstraintKey =
     RegisterConstraintKey::instruction(791);
 
-pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 364] = [
+pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 366] = [
     AARCH64_AAPCS64_CALL,
     AARCH64_DARWIN_CALL,
     AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64,
@@ -1017,6 +1021,8 @@ pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 364] = 
     AARCH64_PACKED_CONVERT_F32X4_TO_I32X4_SATURATING,
     AARCH64_PACKED_CONVERT_I32X4_TO_F32X4_REG,
     AARCH64_PACKED_CONVERT_F32X4_TO_I32X4_SATURATING_REG,
+    AARCH64_PACKED_ALIGN_RIGHT_BYTES_U8X16,
+    AARCH64_PACKED_ALIGN_RIGHT_BYTES_U8X16_REG,
 ];
 
 pub const AARCH64_SYSTEM_REGISTER_READ: RegisterConstraintKey =

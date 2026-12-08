@@ -17,10 +17,25 @@ pub fn packed_integer_array_type<'types>(
     use semantic_vocabulary::{IntegerSign, PackedIntegerBinaryOperation::*};
     let (sign, bits, lanes) = match (operation, role) {
         (
-            WrappingAddU8x16 | WrappingSubU8x16 | MinU8x16 | MaxU8x16 | BitXorU64x2
-            | ClmulStepU64x2 | ShuffleBytesU8x16 | BitOrU8x16 | CmpEqU8x16 | CmpGtI8x16
-            | BitAndU8x16 | SaturatingAddU8x16 | SaturatingSubU8x16 | SaturatingAddI8x16
-            | SaturatingSubI8x16 | MinI8x16 | MaxI8x16 | AvgU8x16,
+            WrappingAddU8x16
+            | WrappingSubU8x16
+            | MinU8x16
+            | MaxU8x16
+            | BitXorU64x2
+            | ClmulStepU64x2
+            | ShuffleBytesU8x16
+            | BitOrU8x16
+            | CmpEqU8x16
+            | CmpGtI8x16
+            | BitAndU8x16
+            | SaturatingAddU8x16
+            | SaturatingSubU8x16
+            | SaturatingAddI8x16
+            | SaturatingSubI8x16
+            | MinI8x16
+            | MaxI8x16
+            | AvgU8x16
+            | AlignRightBytesU8x16 { count: 0..=15 },
             _,
         )
         | (UdotU8x16ToU32x4, PackedArrayRole::Input | PackedArrayRole::RightInput)
@@ -90,7 +105,7 @@ pub fn packed_integer_array_type<'types>(
         (ShuffleI16x8 { lanes }, _) if lanes.iter().all(|&index| index < 16) => {
             (IntegerSign::Signed, 16, 8)
         }
-        (ShuffleI16x8 { .. }, _) => return None,
+        (ShuffleI16x8 { .. } | AlignRightBytesU8x16 { .. }, _) => return None,
     };
     packed_array_lane_type(types, root, sign, bits, lanes)
 }

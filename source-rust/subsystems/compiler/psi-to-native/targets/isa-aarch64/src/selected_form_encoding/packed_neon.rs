@@ -67,6 +67,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedAbsDiffI16x8
             | Kind::PackedMulI16x8
             | Kind::PackedTblU8x16
+            | Kind::PackedAlignRightBytesU8x16 { .. }
             | Kind::PackedBitOrU8x16
             | Kind::PackedMulI32x4
             | Kind::PackedShiftRightArithmeticI32x4 { .. }
@@ -192,6 +193,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedBitSelectI16x8Reg
             | Kind::PackedMulI16x8Reg
             | Kind::PackedTblU8x16Reg
+            | Kind::PackedAlignRightBytesU8x16Reg { .. }
             | Kind::PackedBitOrU8x16Reg
             | Kind::PackedMulI32x4Reg
             | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
@@ -500,7 +502,8 @@ fn encode(
         | Kind::PackedAvgU8x16
         | Kind::PackedAvgU16x8
         | Kind::PackedCmpEqU64x2
-        | Kind::PackedCmpGtI64x2 => {
+        | Kind::PackedCmpGtI64x2
+        | Kind::PackedAlignRightBytesU8x16 { .. } => {
             let (family, op) = match kind {
                 Kind::PackedAddU8x16 => (Fam::PackedAddU8x16, 0x4e21_8400_u32),
                 Kind::PackedAddI16x8 => (Fam::PackedAddI16x8, 0x4e61_8400_u32),
@@ -571,6 +574,16 @@ fn encode(
                 Kind::PackedAvgU16x8 => (Fam::PackedAvgU16x8, 0x6e61_1400_u32),
                 Kind::PackedCmpEqU64x2 => (Fam::PackedCmpEqU64x2, 0x6ee1_8c00_u32),
                 Kind::PackedCmpGtI64x2 => (Fam::PackedCmpGtI64x2, 0x4ee1_3400_u32),
+                // ext v0.16b, v1.16b (low=right), v0.16b (high=left), #count
+                Kind::PackedAlignRightBytesU8x16 { count } => {
+                    if count >= 16 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    (
+                        Fam::PackedAlignRightBytesU8x16,
+                        0x6e00_0020_u32 | (u32::from(count) << 11),
+                    )
+                }
                 _ => unreachable!(),
             };
             check_alt(physical, alternative, family)?;
@@ -1725,7 +1738,8 @@ fn encode(
         | Kind::PackedAvgU8x16Reg
         | Kind::PackedAvgU16x8Reg
         | Kind::PackedCmpEqU64x2Reg
-        | Kind::PackedCmpGtI64x2Reg => {
+        | Kind::PackedCmpGtI64x2Reg
+        | Kind::PackedAlignRightBytesU8x16Reg { .. } => {
             let family = match kind {
                 Kind::PackedAddI16x8Reg => Fam::PackedAddI16x8Reg,
                 Kind::PackedSubI16x8Reg => Fam::PackedSubI16x8Reg,
@@ -1792,6 +1806,7 @@ fn encode(
                 Kind::PackedAvgU16x8Reg => Fam::PackedAvgU16x8Reg,
                 Kind::PackedCmpEqU64x2Reg => Fam::PackedCmpEqU64x2Reg,
                 Kind::PackedCmpGtI64x2Reg => Fam::PackedCmpGtI64x2Reg,
+                Kind::PackedAlignRightBytesU8x16Reg { .. } => Fam::PackedAlignRightBytesU8x16Reg,
                 _ => Fam::PackedBitAndNotI16x8Reg,
             };
             check_alt(physical, alternative, family)?;
@@ -1871,6 +1886,17 @@ fn encode(
                 Kind::PackedAvgU16x8Reg => neon_rrr(0x6e60_1400, d, l, r),
                 Kind::PackedCmpEqU64x2Reg => neon_rrr(0x6ee0_8c00, d, l, r),
                 Kind::PackedCmpGtI64x2Reg => neon_rrr(0x4ee0_3400, d, l, r),
+                // ext vd.16b, vr.16b (low=right), vl.16b (high=left), #count
+                Kind::PackedAlignRightBytesU8x16Reg { count } => {
+                    if count >= 16 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    0x6e00_0000
+                        | (u32::from(l) << 16)
+                        | (u32::from(count) << 11)
+                        | (u32::from(r) << 5)
+                        | u32::from(d)
+                }
                 _ => unreachable!(),
             };
             Ok(make_encoded(
