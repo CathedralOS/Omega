@@ -3,7 +3,7 @@ use crate::{
     callable_entry::{PlannedCallableEntryTransport, PlannedPrivateEntry},
 };
 use bound_framed_machine::entries::{self, BoundEntry};
-use installation_binding_issuer::BINDER;
+use bound_framed_machine::issuer::BINDER;
 use physical_recipes::{
     callable_entry::CallableInstructions, hosted_program::HostedProgram,
     native_foreign_bridge::ForeignAdapterPlan, physical_entry::PhysicalEntryProgram,

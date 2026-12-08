@@ -5,7 +5,7 @@ use diagnostics::Diagnostic;
 use encoded_body::entries::{EncodedHostedProgramEntry, EncodedPhysicalEntry};
 use machine_code::hosted_entry::{EntryFixupKind, EntrySymbol};
 use published_object::{HostedProgramObject, PhysicalProgramObject};
-use published_object_issuer::OBJECT_PUBLISHER;
+use published_object::issuer::OBJECT_PUBLISHER;
 use target::Architecture;
 
 impl<Context> EncodedFormSealed for EncodedHostedProgramEntry<Context> {

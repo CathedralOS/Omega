@@ -503,7 +503,7 @@ pub fn plan_call(
         },
     );
     Ok(bound_framed_machine::entries::BoundEntry::from_binding(
-        installation_binding_issuer::BINDER,
+        bound_framed_machine::issuer::BINDER,
         plan,
     ))
 }

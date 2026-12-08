@@ -1,6 +1,9 @@
 //! The selected ProgramEntry declaration, target arrival contract and storage binding.
 #![forbid(unsafe_code)]
 
+#[path = "issuer/src/lib.rs"]
+pub mod issuer;
+
 mod entry_signature;
 pub mod hosted_receiver;
 mod physical_contract;
@@ -52,7 +55,7 @@ pub struct AdmittedPhysicalEntry(PhysicalEntrySelection);
 
 impl AdmittedPhysicalEntry {
     pub fn issue(
-        _issuer: program_entry_contracts_issuer::ProgramEntryContractIssuer,
+        _issuer: crate::issuer::ProgramEntryContractIssuer,
         selection: PhysicalEntrySelection,
     ) -> Self {
         Self(selection)

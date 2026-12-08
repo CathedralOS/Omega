@@ -74,7 +74,7 @@ fn encode_bound_function_body<FrameOrigin, ImportOrigin, Installations, Publicat
         .finish(&current, original)
         .map_err(FunctionBodyEncodingError::BodyContracts)?;
     Ok(EncodedFunctionBody::from_encoding(
-        encoded_body_issuer::ENCODER,
+        encoded_body::issuer::ENCODER,
         current,
         contracts,
         fixed_activations,

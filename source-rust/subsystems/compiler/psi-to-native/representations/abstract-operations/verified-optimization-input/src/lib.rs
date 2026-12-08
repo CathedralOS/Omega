@@ -423,7 +423,7 @@ impl VerifiedPsiOptimizationInput {
     /// takes ownership of the executable program.
     pub fn runtime_input(&self) -> published_runtime_input::AdmittedRuntimeInput<'_> {
         published_runtime_input::AdmittedRuntimeInput::issue(
-            published_runtime_input_issuer::RUNTIME_INPUT_ISSUER,
+            published_runtime_input::issuer::RUNTIME_INPUT_ISSUER,
             published_runtime_input::AdmittedRuntimeInputParts {
                 artifact: &self.context.artifact,
                 entry: self.plan.entry,

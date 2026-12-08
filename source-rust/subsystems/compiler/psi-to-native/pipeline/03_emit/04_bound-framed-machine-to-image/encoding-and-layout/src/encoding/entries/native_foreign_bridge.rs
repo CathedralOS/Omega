@@ -15,7 +15,7 @@ pub fn encode_foreign_adapter<Origin>(
         application,
     } = plan.into_parts();
     Ok(EncodedForeignAdapter::from_encoding(
-        encoded_body_issuer::ENCODER,
+        encoded_body::issuer::ENCODER,
         ForeignAdapterParts {
             bridge: encode_native_foreign_bridge(bridge)?.into_code(),
             imports: super::imports::encode_import_program(imports),

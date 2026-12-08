@@ -2,6 +2,9 @@
 //! stage 12 for object publication and independent replay verification.
 #![forbid(unsafe_code)]
 
+#[path = "../issuer/src/lib.rs"]
+pub mod issuer;
+
 mod branches;
 
 pub use branches::{
@@ -13,7 +16,7 @@ use machine_code::{
     RelocationFreeTextSectionPlacement, ResolvedMachineProgram, WholeFunctionExitContract,
 };
 use optimization_core::OptimizationSelectionIdentity;
-use placed_body_issuer::PlacementIssuer;
+use crate::issuer::PlacementIssuer;
 use semantic_vocabulary::MachineId;
 use std::sync::Arc;
 

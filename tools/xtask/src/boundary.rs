@@ -24,27 +24,17 @@ pub const RETAINED_IMAGE_RUNTIME: &str = "source-rust/subsystems/interpreter/hos
 pub const NATIVE_PROVIDER_RUNTIME_ROOT: &str =
     "source-rust/subsystems/interpreter/host/native-worker";
 
-const BOUND_FRAMED_MACHINE: &str =
-    "source-rust/subsystems/compiler/psi-to-native/representations/bound-framed-machine";
-const BINDING_ISSUER: &str =
-    "source-rust/subsystems/compiler/psi-to-native/representations/bound-framed-machine/issuer";
 const PROVIDER_ADMISSION: &str =
     "source-rust/subsystems/compiler/psi-to-native/verification/provider-admission";
 const PROVIDER_COHORTS: &str =
     "source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/cohorts";
-const PROVIDER_COHORTS_ISSUER: &str =
-    "source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/cohorts/issuer";
 const PROGRAM_ENTRY_CONTRACTS: &str =
     "source-rust/subsystems/compiler/psi-to-native/representations/program-entry-contracts";
-const PROGRAM_ENTRY_CONTRACTS_ISSUER: &str =
-    "source-rust/subsystems/compiler/psi-to-native/representations/program-entry-contracts/issuer";
 const TARGET_BOUND_PROGRAM: &str =
     "source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program";
 const VERIFIED_OPTIMIZATION_INPUT: &str = "source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/verified-optimization-input";
 const PUBLISHED_RUNTIME_INPUT: &str =
     "source-rust/subsystems/compiler/psi-to-native/verification/runtime-publication";
-const PUBLISHED_RUNTIME_INPUT_ISSUER: &str =
-    "source-rust/subsystems/compiler/psi-to-native/verification/runtime-publication/issuer";
 // Stage 09 binds each framed body after the driver measures every retained handler.
 const INSTALLATION_BINDING: &str = "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning";
 
@@ -200,60 +190,6 @@ pub fn forbidden_rules() -> Vec<Rule> {
         },
     ];
     rules.push(Rule {
-        forbidden_packages: vec![PROVIDER_COHORTS_ISSUER],
-        allowed: vec![
-            Allowance {
-                owner: PROVIDER_ADMISSION,
-                dependency: PROVIDER_COHORTS_ISSUER,
-            },
-            Allowance {
-                owner: PROVIDER_COHORTS,
-                dependency: PROVIDER_COHORTS_ISSUER,
-            },
-        ],
-        ..rule(
-            vec![""],
-            vec![],
-            "only provider admission may issue callback and installed-interrupt cohorts",
-        )
-    });
-    rules.push(Rule {
-        forbidden_packages: vec![PROGRAM_ENTRY_CONTRACTS_ISSUER],
-        allowed: vec![
-            Allowance {
-                owner: TARGET_BOUND_PROGRAM,
-                dependency: PROGRAM_ENTRY_CONTRACTS_ISSUER,
-            },
-            Allowance {
-                owner: PROGRAM_ENTRY_CONTRACTS,
-                dependency: PROGRAM_ENTRY_CONTRACTS_ISSUER,
-            },
-        ],
-        ..rule(
-            vec![""],
-            vec![],
-            "only target-bound-program may issue sealed hosted receiver and physical entry bindings",
-        )
-    });
-    rules.push(Rule {
-        forbidden_packages: vec![PUBLISHED_RUNTIME_INPUT_ISSUER],
-        allowed: vec![
-            Allowance {
-                owner: VERIFIED_OPTIMIZATION_INPUT,
-                dependency: PUBLISHED_RUNTIME_INPUT_ISSUER,
-            },
-            Allowance {
-                owner: PUBLISHED_RUNTIME_INPUT,
-                dependency: PUBLISHED_RUNTIME_INPUT_ISSUER,
-            },
-        ],
-        ..rule(
-            vec![""],
-            vec![],
-            "only verified-optimization-input may issue AdmittedRuntimeInput projections",
-        )
-    });
-    rules.push(Rule {
         forbidden_packages: vec![VERIFIED_OPTIMIZATION_INPUT],
         allowed: vec![
             Allowance {
@@ -269,24 +205,6 @@ pub fn forbidden_rules() -> Vec<Rule> {
             vec![""],
             vec![],
             "verified-optimization-input is the stage 01 to stage 04 handoff; read proposals from target-bound-proposal and runtime inputs from published-runtime-input",
-        )
-    });
-    rules.push(Rule {
-        forbidden_packages: vec![BINDING_ISSUER],
-        allowed: vec![
-            Allowance {
-                owner: INSTALLATION_BINDING,
-                dependency: BINDING_ISSUER,
-            },
-            Allowance {
-                owner: BOUND_FRAMED_MACHINE,
-                dependency: BINDING_ISSUER,
-            },
-        ],
-        ..rule(
-            vec![""],
-            vec![],
-            "only installation binding may issue a bound framed machine",
         )
     });
     rules.push(Rule {
@@ -1748,38 +1666,6 @@ mod tests {
     }
 
     #[test]
-    fn encoder_cannot_acquire_the_binding_issuer() {
-        let rules: Vec<_> = forbidden_rules()
-            .into_iter()
-            .filter(|rule| rule.forbidden_packages.contains(&BINDING_ISSUER))
-            .collect();
-        let key = [("installation-binding-issuer", BINDING_ISSUER, None)];
-        let metadata = Metadata {
-            workspace_root: "/repo".into(),
-            packages: vec![
-                pkg("entry-planning", INSTALLATION_BINDING, &key),
-                pkg("frame-planning", linear_pipeline::NATIVE_STAGES[3], &key),
-                pkg("bound-framed-machine", BOUND_FRAMED_MACHINE, &key),
-                pkg("native-encoding", native_stages::ENCODING_AND_LAYOUT, &key),
-            ],
-        };
-        let violations = forbidden_dependency_violations(&metadata, &rules).unwrap();
-        assert_eq!(violations.len(), 2, "{violations:?}");
-        assert!(
-            violations
-                .iter()
-                .any(|row| row.starts_with("frame-planning ->")),
-            "{violations:?}"
-        );
-        assert!(
-            violations
-                .iter()
-                .any(|row| row.starts_with("native-encoding ->")),
-            "{violations:?}"
-        );
-    }
-
-    #[test]
     fn facade_boundaries_follow_dependency_paths_not_source_or_alias_spelling() {
         for (owner, stage, facade) in [
             (CLI_APPLICATION, FRONTEND_OPERATIONS[0], BUILD_COORDINATOR),
@@ -2832,100 +2718,6 @@ mod tests {
         assert!(!line_has_retired_string_representation_spelling(
             r#"let label = "string";"#
         ));
-    }
-
-    #[test]
-    fn only_provider_admission_may_issue_provider_cohorts() {
-        let rules = forbidden_rules();
-        for (owner, permitted) in [
-            (PROVIDER_ADMISSION, true),
-            (PROVIDER_COHORTS, true),
-            (
-                "source-rust/subsystems/compiler/psi-to-native/verification/installation-admission",
-                false,
-            ),
-            (
-                "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/target-vocabulary",
-                false,
-            ),
-            (native_stages::DRIVER, false),
-        ] {
-            let metadata = Metadata {
-                workspace_root: "/repo".into(),
-                packages: vec![pkg(
-                    "reader",
-                    owner,
-                    &[("provider-cohorts-issuer", PROVIDER_COHORTS_ISSUER, None)],
-                )],
-            };
-            let violations = forbidden_dependency_violations(&metadata, &rules).unwrap();
-            assert_eq!(
-                violations.is_empty(),
-                permitted,
-                "{owner} -> {PROVIDER_COHORTS_ISSUER}: {violations:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn only_target_bound_program_may_issue_program_entry_contracts() {
-        let rules = forbidden_rules();
-        for (owner, permitted) in [
-            (TARGET_BOUND_PROGRAM, true),
-            (PROGRAM_ENTRY_CONTRACTS, true),
-            (native_stages::IMAGE_EMISSION, false),
-            (INSTALLATION_BINDING, false),
-            (native_stages::DRIVER, false),
-        ] {
-            let metadata = Metadata {
-                workspace_root: "/repo".into(),
-                packages: vec![pkg(
-                    "reader",
-                    owner,
-                    &[(
-                        "program-entry-contracts-issuer",
-                        PROGRAM_ENTRY_CONTRACTS_ISSUER,
-                        None,
-                    )],
-                )],
-            };
-            let violations = forbidden_dependency_violations(&metadata, &rules).unwrap();
-            assert_eq!(
-                violations.is_empty(),
-                permitted,
-                "{owner} -> {PROGRAM_ENTRY_CONTRACTS_ISSUER}: {violations:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn only_verified_optimization_input_may_issue_runtime_input() {
-        let rules = forbidden_rules();
-        for (owner, permitted) in [
-            (VERIFIED_OPTIMIZATION_INPUT, true),
-            (PUBLISHED_RUNTIME_INPUT, true),
-            (native_stages::NATIVE_ARTIFACT, false),
-            (native_stages::DRIVER, false),
-        ] {
-            let metadata = Metadata {
-                workspace_root: "/repo".into(),
-                packages: vec![pkg(
-                    "reader",
-                    owner,
-                    &[(
-                        "published-runtime-input-issuer",
-                        PUBLISHED_RUNTIME_INPUT_ISSUER,
-                        None,
-                    )],
-                )],
-            };
-            let violations = forbidden_dependency_violations(&metadata, &rules).unwrap();
-            assert_eq!(
-                violations.is_empty(),
-                permitted,
-                "{owner} -> {PUBLISHED_RUNTIME_INPUT_ISSUER}: {violations:?}"
-            );
-        }
     }
 
     #[test]

@@ -20,7 +20,6 @@ psi-entry-memory = { path = "../../../psi/execution-inputs/entry-memory" }
 psi-provider-selections = { path = "../../../psi/execution-inputs/providers" }
 psi-scalar-applications = { path = "../../../psi/execution-inputs/scalar-applications" }
 psi-target-layouts = { path = "../../../psi/execution-inputs/target-layouts" }
-published-runtime-input-issuer = { path = "issuer" }
 runtime-abi = { path = "../../targets/runtime-abi" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 target = { path = "../../targets/target" }

@@ -1,7 +1,7 @@
 //! Join a hosted receiver's sealed semantic entry and private RAM to its physical ABI.
 use crate::{ProgramEntryPhysicalContractPlan, SelectedProgramEntrySignature};
 use diagnostics::Diagnostic;
-use program_entry_contracts_issuer::ProgramEntryContractIssuer;
+use crate::issuer::ProgramEntryContractIssuer;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdmittedHostedReceiver {

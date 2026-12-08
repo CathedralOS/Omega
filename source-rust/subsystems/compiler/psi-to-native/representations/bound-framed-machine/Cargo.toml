@@ -8,7 +8,6 @@ version.workspace = true
 path = "bound_framed_machine.rs"
 
 [dependencies]
-installation-binding-issuer = { path = "issuer" }
 physical-recipes = { path = "../selected-instructions/physical-recipes" }
 function-identity = { path = "../function-identity" }
 machine-code = { path = "../machine-code" }

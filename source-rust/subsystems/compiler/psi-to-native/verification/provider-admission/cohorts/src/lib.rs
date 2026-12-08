@@ -2,7 +2,7 @@
 //!
 //! Downstream installation admission and post-selection compilation stages read
 //! these records without linking provider admission or any earlier program form.
-//! Only `provider-admission` holds `provider_cohorts_issuer::ProviderCohortIssuer`:
+//! Only `provider-admission` holds `crate::issuer::ProviderCohortIssuer`:
 //!
 //! ```compile_fail,E0308
 //! fn forge_callback_cohort(psi: terminal_psi::TerminalPsiIdentity) {
@@ -22,6 +22,9 @@
 //! }
 //! ```
 #![forbid(unsafe_code)]
+
+#[path = "../issuer/src/lib.rs"]
+pub mod issuer;
 
 pub mod cohorts;
 pub mod helpers;

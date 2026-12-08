@@ -14,7 +14,6 @@ native-object = { path = ".." }
 physical-program = { path = "../../post-allocation-machine/body-facts" }
 physical-recipes = { path = "../../selected-instructions/physical-recipes" }
 placed-body = { path = "../../machine-code/placed" }
-published-object-issuer = { path = "issuer" }
 selected-instructions = { path = "../../selected-instructions" }
 semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
 target = { path = "../../../targets/target" }

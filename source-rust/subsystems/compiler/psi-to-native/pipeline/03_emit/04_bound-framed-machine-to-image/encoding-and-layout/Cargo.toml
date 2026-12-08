@@ -20,10 +20,8 @@ target-x86_64 = { path = "../../../../targets/target-x86_64" }
 physical-recipes = { path = "../../../../representations/selected-instructions/physical-recipes" }
 encoded-body = { path = "../../../../representations/machine-code/encoded" }
 placed-body = { path = "../../../../representations/machine-code/placed" }
-placed-body-issuer = { path = "../../../../representations/machine-code/placed/issuer" }
 native-object = { path = "../../../../representations/object-file" }
 published-object = { path = "../../../../representations/object-file/published" }
-published-object-issuer = { path = "../../../../representations/object-file/published/issuer" }
 runtime-abi = { path = "../../../../targets/runtime-abi" }
 calling-conventions = { path = "../../../../targets/calling-conventions" }
 function-identity = { path = "../../../../representations/function-identity" }
@@ -42,7 +40,6 @@ semantic-vocabulary = { path = "../../../../../foundation/semantic-records" }
 encoding-admission = { path = "../../../../representations/machine-code/encoding-admission" }
 bound-framed-machine = { path = "../../../../representations/bound-framed-machine" }
 arena = { path = "../../../../../../../foundation/arena" }
-encoded-body-issuer = { path = "../../../../representations/machine-code/encoded/issuer" }
 isa-aarch64 = { path = "../../../../targets/isa-aarch64" }
 isa-x86_64 = { path = "../../../../targets/isa-x86_64" }
 

@@ -101,7 +101,7 @@ pub(crate) fn admit_entries(
             }
             let entry = entries.admit(callback, occurrence)?;
             Ok(AdmittedNativeCallbackArgument::admit(
-                provider_cohorts_issuer::PROVIDER_COHORT_ISSUER,
+                provider_cohorts::issuer::PROVIDER_COHORT_ISSUER,
                 proposal.clone(),
                 entry,
             ))
@@ -323,7 +323,7 @@ impl<'a> PreparedEntries<'a> {
             })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(AdmittedCallbackEntry::issue(
-            provider_cohorts_issuer::PROVIDER_COHORT_ISSUER,
+            provider_cohorts::issuer::PROVIDER_COHORT_ISSUER,
             std::sync::Arc::new(bound_installations::BoundCallbackEntry {
                 psi: self.input.plan().psi,
                 target: self.request.target(),
