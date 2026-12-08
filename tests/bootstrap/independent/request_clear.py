@@ -23,7 +23,7 @@ from conformance.vectors import epsilon_request
 CALLER = b"""machine main() -> u8 {
     mutable request: Request;
     request.length = 1;
-    request.observed = 7 as +Trapping;
+    request.observed = 7;
     request.bytes[65535] = 42;
     clear(@mutable request);
     let canary: u8 = request.bytes[65535];
@@ -37,20 +37,22 @@ machine remember(request: @mutable Request, canary: u8) -> bool {
 }
 """
 
-STAGE_CALLER = b"""machine main() -> u8 crashes? Trap {
-    mutable request: Request;
-    clear(@mutable request);
-    request_stage(@mutable request, 42);
-    request_byte(@request, 0 as +Trapping)
+STAGE_CALLER = b"""use request.omg as req;
+machine main() -> u8 {
+    mutable request: |req|::Request;
+    |req|::clear(@mutable request);
+    |req|::request_stage(@mutable request, 42);
+    |req|::request_byte(@request, 0)
 }
 """
 
-FULL_BUFFER_CALLER = b"""machine main() -> u8 crashes? Trap {
-    mutable request: Request;
+FULL_BUFFER_CALLER = b"""use request.omg as req;
+machine main() -> u8 {
+    mutable request: |req|::Request;
     request.length = 65536;
-    request.observed = 65536 as +Trapping;
+    request.observed = 65536;
     request.bytes[65535] = 42;
-    request_stage(@mutable request, 7);
+    |req|::request_stage(@mutable request, 7);
     let last: u8 = request.bytes[65535];
     transition request.length == 65536 && request.observed == 65537 && last == 42 {
         true -> pass(),
@@ -61,20 +63,96 @@ FULL_BUFFER_CALLER = b"""machine main() -> u8 crashes? Trap {
 }
 """
 
+ARM_DISJOINT_WRITE_CALLER = b"""use request.omg as req;
+machine main() -> u8 {
+    mutable request: |req|::Request;
+    |req|::clear(@mutable request);
+    match request.observed < 2147483648 {
+        true -> {
+            request.length = 1;
+            request.observed = request.observed + 1;
+        },
+        _ -> {}
+    };
+    transition request.length == 1 && request.observed == 1 {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() -> u8 { 42 }
+    machine fail() -> u8 { 7 }
+}
+"""
+
+ARM_OTHERWISE_CALLER = b"""use request.omg as req;
+machine main() -> u8 {
+    mutable request: |req|::Request;
+    |req|::clear(@mutable request);
+    match request.observed >= 2147483648 {
+        true -> {
+            request.observed = 0;
+        },
+        _ -> {
+            request.observed = request.observed + 1;
+        }
+    };
+    transition request.observed == 1 {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() -> u8 { 42 }
+    machine fail() -> u8 { 7 }
+}
+"""
+
+ARM_OVERWRITE_REFUSED_CALLER = b"""use request.omg as req;
+machine main() -> u8 {
+    mutable request: |req|::Request;
+    |req|::clear(@mutable request);
+    match request.observed < 2147483648 {
+        true -> {
+            request.observed = 2147483648;
+            request.observed = request.observed + 1;
+        },
+        _ -> {}
+    };
+    42
+}
+"""
+
+ARM_CALL_REFUSED_CALLER = b"""use request.omg as req;
+machine main() -> u8 {
+    mutable request: |req|::Request;
+    |req|::clear(@mutable request);
+    match request.observed < 2147483648 {
+        true -> {
+            |req|::clear(@mutable request);
+            request.observed = request.observed + 1;
+        },
+        _ -> {}
+    };
+    42
+}
+"""
+
 
 def staging_cases(product):
     encode = runpy.run_path(str(ROOT / "tests/bootstrap/independent/construct.py"))["encode"]
     callers = (
-        ("stage-first", STAGE_CALLER, 42),
-        ("read-past-end", STAGE_CALLER.replace(b"0 as +Trapping", b"1 as +Trapping"), -signal.SIGILL),
-        ("wrong-byte", STAGE_CALLER.replace(b"request, 42", b"request, true"), None),
-        ("full-buffer", FULL_BUFFER_CALLER, 42),
+        ("stage-first", STAGE_CALLER, 42, None),
+        ("read-past-end", STAGE_CALLER.replace(b"@request, 0)", b"@request, 1)"), 0, None),
+        ("wrong-byte", STAGE_CALLER.replace(b"request, 42", b"request, true"), (1, b"true"), None),
+        ("full-buffer", FULL_BUFFER_CALLER, 42, None),
+        ("arm-disjoint-write", ARM_DISJOINT_WRITE_CALLER, 42, None),
+        ("arm-otherwise-ceiling", ARM_OTHERWISE_CALLER, 42, None),
+        ("arm-overwrite-refused", ARM_OVERWRITE_REFUSED_CALLER, (2, b"+ 1"), None),
+        ("arm-call-invalidates-refused", ARM_CALL_REFUSED_CALLER, (2, b"+ 1"), None),
     )
-    for name, caller, expected in callers:
+    for name, caller, expected, _ in callers:
         packet, _, _, units = encode([("compiler_request", 0)], [], [(0, caller), (0, product)],
                                       0, b"main", paths=["main.omg", "request.omg"])
-        if expected is None:
-            expected = struct.pack("<BII", 0, 1, units[0][1] + caller.index(b"true"))
+        if isinstance(expected, tuple):
+            status, marker = expected
+            expected = struct.pack("<BII", 0, status, units[0][1] + caller.index(marker))
         yield name, packet, expected
 
 
@@ -124,7 +202,7 @@ def main() -> None:
                         help="require a byte-identical observation from a second executable of the same kind")
     add_invocation_budget(parser, "--timeout")
     args = parser.parse_args()
-    product = (ROOT / "source/subsystems/compiler/request/request.omg").read_bytes()
+    product = (ROOT / "source/application/ocreq/request.omg").read_bytes()
     with TemporaryDirectory() as directory:
         work = Path(directory)
         if args.staging_constructor:

@@ -525,8 +525,12 @@ A match requiring ownership transfer still reports Incomplete.
 
 A selected Boolean match or transition arm can use its predicate for exact
 arithmetic and fixed-array indexing. The final match fallback can use the last
-failed predicate. The checker scopes this fact to evaluation of the arm and
-requires its predicate and operands to preserve the compared values.
+failed predicate. Statement-level `match` arms also supply interval and 64-bit
+unsigned word-ceiling bounds for a mutable or borrowed place while no
+intervening assignment, call effect, or inner branch inside the active arm
+overlaps that place; immutable by-value integers keep those facts across
+enclosing statement matches. The checker scopes this fact to evaluation of the
+arm and requires its predicate and operands to preserve the compared values.
 An unproved entry bound points at the invoking call or terminal target.
 An unsupported entry predicate points at its authored requirement.
 [Branch checking](checking/branch_facts.epsilon) ·
