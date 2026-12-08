@@ -372,6 +372,7 @@ fn extract_conditional_branch(
     SelectI64Condition,
     &selected_instructions::SelectedSuccessor,
     &selected_instructions::SelectedSuccessor,
+    Option<VirtualRegisterId>,
 )> {
     match terminator {
         SelectedTerminator::ConditionalBranch {
@@ -383,7 +384,26 @@ fn extract_conditional_branch(
             SelectI64Condition::NotEqual,
             when_nonzero,
             when_zero,
+            None,
         )),
+        SelectedTerminator::ConditionalBranch {
+            instruction,
+            when_nonzero,
+            when_zero,
+        } if instruction.kind == SelectedInstructionKind::BranchIfNonZeroI64
+            && instruction.operands.len() == 1
+            && instruction.operands[0].access == RegisterOperandAccess::Use
+            && instruction.operands[0].fixed_view.is_none()
+            && instruction.operands[0].tied_to.is_none() =>
+        {
+            Some((
+                instruction,
+                SelectI64Condition::NotEqual,
+                when_nonzero,
+                when_zero,
+                Some(instruction.operands[0].virtual_register),
+            ))
+        }
         SelectedTerminator::ConditionalBranchZero {
             instruction,
             when_zero,
@@ -393,7 +413,26 @@ fn extract_conditional_branch(
             SelectI64Condition::Equal,
             when_zero,
             when_nonzero,
+            None,
         )),
+        SelectedTerminator::ConditionalBranchZero {
+            instruction,
+            when_zero,
+            when_nonzero,
+        } if instruction.kind == SelectedInstructionKind::BranchIfZeroI64
+            && instruction.operands.len() == 1
+            && instruction.operands[0].access == RegisterOperandAccess::Use
+            && instruction.operands[0].fixed_view.is_none()
+            && instruction.operands[0].tied_to.is_none() =>
+        {
+            Some((
+                instruction,
+                SelectI64Condition::Equal,
+                when_zero,
+                when_nonzero,
+                Some(instruction.operands[0].virtual_register),
+            ))
+        }
         SelectedTerminator::ConditionalBranchU64LessThan {
             instruction,
             when_less,
@@ -403,6 +442,7 @@ fn extract_conditional_branch(
             SelectI64Condition::U64LessThan,
             when_less,
             when_not_less,
+            None,
         )),
         SelectedTerminator::ConditionalBranchI64LessThan {
             instruction,
@@ -413,6 +453,7 @@ fn extract_conditional_branch(
             SelectI64Condition::I64LessThan,
             when_less,
             when_not_less,
+            None,
         )),
         SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
             instruction,
@@ -423,6 +464,7 @@ fn extract_conditional_branch(
             SelectI64Condition::U64GreaterOrEqual,
             when_not_less,
             when_less,
+            None,
         )),
         SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
             instruction,
@@ -433,6 +475,7 @@ fn extract_conditional_branch(
             SelectI64Condition::I64GreaterOrEqual,
             when_not_less,
             when_less,
+            None,
         )),
         _ => None,
     }
@@ -686,6 +729,13 @@ pub(super) fn if_convert_diamonds(
         return false;
     }
     let nzcv_units = select_row.implicit_uses.clone();
+    let cmp0_row = environment.constraint(keys.compare_i64_zero).filter(|row| {
+        row.operands.len() == 1
+            && row.operands[0].class == gpr64_class
+            && row.operands[0].fixed_view.is_none()
+            && row.operands[0].tied_to.is_none()
+            && nzcv_units.iter().all(|u| row.implicit_defs.contains(u))
+    });
     let jump_implicit_uses = jump_row.implicit_uses.clone();
     let jump_implicit_defs = jump_row.implicit_defs.clone();
     let jump_clobbers = jump_row.clobbers.clone();
@@ -762,14 +812,23 @@ pub(super) fn if_convert_diamonds(
         if removed[header_idx] || touched[header_idx] {
             continue;
         }
-        let Some((branch_inst, cond, taken, fallthrough)) =
+        let Some((branch_inst, cond, taken, fallthrough, zero_cmp_vreg)) =
             extract_conditional_branch(&function.blocks[header_idx].terminator)
         else {
             continue;
         };
-        if !nzcv_units
-            .iter()
-            .all(|u| branch_inst.implicit_uses.contains(u))
+        let cond_flags_ok = match zero_cmp_vreg {
+            None => nzcv_units
+                .iter()
+                .all(|u| branch_inst.implicit_uses.contains(u)),
+            Some(cond_vreg) => {
+                cmp0_row.is_some()
+                    && vreg_info
+                        .get(&cond_vreg)
+                        .is_some_and(|&(class, _)| class == gpr64_class)
+            }
+        };
+        if !cond_flags_ok
             || !branch_inst.provenance.obligations.is_empty()
             || !successor_is_plain(taken)
             || !successor_is_plain(fallthrough)
@@ -820,30 +879,65 @@ pub(super) fn if_convert_diamonds(
             .or(else_join_succ.psi_edge)
             .or(taken.psi_edge)
             .or(fallthrough.psi_edge);
-        let join_origin_ok = match function.blocks[join_idx].origin {
-            SelectedBlockOrigin::Source(_) => join_psi_edge.is_some(),
+        let join_edge_plan = match function.blocks[join_idx].origin {
+            SelectedBlockOrigin::Source(_) if join_psi_edge.is_some() => {
+                Some((SelectedSuccessorRole::Semantic, join_psi_edge))
+            }
             SelectedBlockOrigin::EdgeTransfer {
                 edge: owner,
                 target,
-            } => {
-                join_psi_edge == Some(owner)
-                    && target == then_join_succ.source_target
-                    && then_join_succ
-                        .bindings
-                        .iter()
-                        .all(|b| b.transport == SelectedValueTransport::Unused)
-                    && else_join_succ
-                        .bindings
-                        .iter()
-                        .all(|b| b.transport == SelectedValueTransport::Unused)
+            } if join_psi_edge == Some(owner)
+                && target == then_join_succ.source_target
+                && then_join_succ
+                    .bindings
+                    .iter()
+                    .all(|b| b.transport == SelectedValueTransport::Unused)
+                && else_join_succ
+                    .bindings
+                    .iter()
+                    .all(|b| b.transport == SelectedValueTransport::Unused) =>
+            {
+                Some((SelectedSuccessorRole::Semantic, Some(owner)))
             }
-            SelectedBlockOrigin::Operation { .. } | SelectedBlockOrigin::CaseDispatch { .. } => {
-                false
+            SelectedBlockOrigin::Operation { source, operation }
+                if matches!(
+                    function.blocks[header_idx].origin,
+                    SelectedBlockOrigin::Source(_) | SelectedBlockOrigin::Operation { .. }
+                ) && source == function.blocks[header_idx].source_block()
+                    && source == then_join_succ.source_target
+                    && then_join_succ.bindings.is_empty()
+                    && else_join_succ.bindings.is_empty()
+                    && then_join_succ.structural_bindings.is_empty()
+                    && branch_inst.provenance.edges.is_empty()
+                    && branch_inst.provenance.work.is_empty()
+                    && then_blocks.iter().chain(else_blocks.iter()).all(|&idx| {
+                        let term = terminator_instruction(&function.blocks[idx].terminator);
+                        term.provenance.edges.is_empty()
+                            && term.provenance.work.is_empty()
+                            && function.blocks[idx].instructions.iter().all(|inst| {
+                                !matches!(inst.kind, SelectedInstructionKind::CopyI64)
+                                    || (inst.provenance.edges.is_empty()
+                                        && inst.provenance.work.is_empty())
+                            })
+                    })
+                    && (branch_inst.provenance.operations.contains(&operation)
+                        || then_blocks.iter().chain(else_blocks.iter()).any(|&idx| {
+                            terminator_instruction(&function.blocks[idx].terminator)
+                                .provenance
+                                .operations
+                                .contains(&operation)
+                        })) =>
+            {
+                Some((
+                    SelectedSuccessorRole::OperationContinuation { operation },
+                    None,
+                ))
             }
+            _ => None,
         };
-        if !join_origin_ok {
+        let Some((join_role, join_psi_edge)) = join_edge_plan else {
             continue;
-        }
+        };
 
         let total_non_copy: usize = then_blocks
             .iter()
@@ -994,17 +1088,21 @@ pub(super) fn if_convert_diamonds(
         };
         let then_path_work = collect_path_work(taken, &then_blocks);
         let else_path_work = collect_path_work(fallthrough, &else_blocks);
-        if work_units(&then_path_work) != work_units(&else_path_work) {
+        if work_units(&then_path_work) != work_units(&else_path_work)
+            || (matches!(
+                join_role,
+                SelectedSuccessorRole::OperationContinuation { .. }
+            ) && !then_path_work.is_empty())
+        {
             continue;
         }
 
         // All checks passed! Perform the rewrite.
         // The header had a `ConditionalBranch`, so its origin is `Source`, `CaseDispatch`, or
-        // `Operation` (never `EdgeTransfer`). Its replacement `Jump` must therefore carry
-        // `SelectedSuccessorRole::Semantic` rather than inheriting `EdgeTransferContinuation`
-        // from an absorbed `EdgeTransfer` arm block.
+        // `Operation` (never `EdgeTransfer`). `join_role` is `Semantic` for `Source`/`EdgeTransfer`
+        // joins and `OperationContinuation { operation }` for `Operation` joins, matching
+        // `liveness::edge_values::validate_transports`.
         let mut new_bindings = then_join_succ.bindings.clone();
-        let join_role = SelectedSuccessorRole::Semantic;
         let join_source_target = then_join_succ.source_target;
         let join_structural_bindings = then_join_succ.structural_bindings.clone();
 
@@ -1340,17 +1438,49 @@ pub(super) fn if_convert_diamonds(
         function.virtual_registers.extend(new_vregs);
 
         let header = &mut function.blocks[header_idx];
-        let trailing_cmp = header
-            .instructions
-            .last()
-            .is_some_and(is_pure_flag_setter)
-            .then(|| header.instructions.pop().unwrap());
-        header.instructions.extend(moved_then);
-        header.instructions.extend(moved_else);
-        if let Some(cmp_inst) = trailing_cmp {
-            header.instructions.push(cmp_inst);
+        if let Some(cond_vreg) = zero_cmp_vreg {
+            header.instructions.extend(moved_then);
+            header.instructions.extend(moved_else);
+            if select_insts
+                .iter()
+                .any(|inst| matches!(inst.kind, SelectedInstructionKind::SelectI64 { .. }))
+            {
+                let cmp0 = cmp0_row.expect("checked above");
+                let cmp_inst_id = SelectedInstructionId(next_inst_id);
+                next_inst_id += 1;
+                header.instructions.push(SelectedInstruction {
+                    id: cmp_inst_id,
+                    kind: SelectedInstructionKind::CompareI64Zero,
+                    constraint: keys.compare_i64_zero,
+                    operands: vec![SelectedOperand {
+                        operand: 0,
+                        virtual_register: cond_vreg,
+                        access: RegisterOperandAccess::Use,
+                        class: gpr64_class,
+                        fixed_view: None,
+                        tied_to: None,
+                        early_clobber: false,
+                    }],
+                    implicit_uses: cmp0.implicit_uses.clone(),
+                    implicit_defs: cmp0.implicit_defs.clone(),
+                    clobbers: cmp0.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                });
+            }
+            header.instructions.extend(select_insts);
+        } else {
+            let trailing_cmp = header
+                .instructions
+                .last()
+                .is_some_and(is_pure_flag_setter)
+                .then(|| header.instructions.pop().unwrap());
+            header.instructions.extend(moved_then);
+            header.instructions.extend(moved_else);
+            if let Some(cmp_inst) = trailing_cmp {
+                header.instructions.push(cmp_inst);
+            }
+            header.instructions.extend(select_insts);
         }
-        header.instructions.extend(select_insts);
 
         header.terminator = SelectedTerminator::Jump {
             instruction: SelectedInstruction {
