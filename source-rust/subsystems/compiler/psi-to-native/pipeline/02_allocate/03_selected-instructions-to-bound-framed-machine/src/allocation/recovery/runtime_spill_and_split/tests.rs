@@ -5413,3 +5413,302 @@ fn runtime_spill_retains_immediate_post_def_use_unless_per_use_or_sole_use() {
         );
     }
 }
+
+#[test]
+fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_later_reload() {
+    use selected_instructions::{FrameStorageSlotId, SelectedLocalStorageSlot, SelectedOperand};
+    use semantic_vocabulary::ValueId;
+
+    for target in [NativeTarget::linux_x64(), NativeTarget::macos_arm64()] {
+        let environment = baseline_target_register_environment(target).unwrap();
+        let keys = environment.selected_keys();
+        let mat_row = environment.constraint(keys.materialize_i64).unwrap();
+        let cmp_row = environment.constraint(keys.compare_i64_zero).unwrap();
+        let copy_row = environment.constraint(keys.copy_i64).unwrap();
+        let store64_row = environment
+            .constraint(keys.store64.expect("target has store64"))
+            .unwrap();
+        let load64_frame_row = environment
+            .constraint(keys.load64_frame.expect("target has load64_frame"))
+            .unwrap();
+        let jump_row = environment.constraint(keys.jump).unwrap();
+        let ret_row = environment.constraint(keys.return_unit).unwrap();
+        let gpr = mat_row.operands[0].class;
+
+        let make_inst = |id: u32,
+                         kind: SelectedInstructionKind,
+                         row: &register_model::RegisterInstructionConstraint,
+                         vregs: &[VirtualRegisterId]| {
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint: row.key,
+                operands: row
+                    .operands
+                    .iter()
+                    .zip(vregs)
+                    .map(|(spec, &vr)| SelectedOperand {
+                        operand: spec.operand,
+                        virtual_register: vr,
+                        access: spec.access,
+                        class: spec.class,
+                        fixed_view: spec.fixed_view,
+                        tied_to: spec.tied_to,
+                        early_clobber: spec.early_clobber,
+                    })
+                    .collect(),
+                implicit_uses: row.implicit_uses.clone(),
+                implicit_defs: row.implicit_defs.clone(),
+                clobbers: row.clobbers.clone(),
+                provenance: Default::default(),
+            }
+        };
+
+        let v_victim = VirtualRegisterId(0);
+        let v_other = VirtualRegisterId(1);
+        let v_copy_dst = VirtualRegisterId(2);
+        let v_other_reload = VirtualRegisterId(3);
+        let existing_slot = LocalStorageSlotId::Spill { register: v_other };
+
+        let build = |store_before_later_use: bool| -> SelectedProgram {
+            let mut b0_insts = vec![
+                make_inst(
+                    0,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: semantic_vocabulary::IntegerValue::Unsigned(42),
+                    },
+                    mat_row,
+                    &[v_victim],
+                ),
+                make_inst(
+                    1,
+                    SelectedInstructionKind::CompareI64Zero,
+                    cmp_row,
+                    &[v_victim],
+                ),
+                make_inst(
+                    2,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: semantic_vocabulary::IntegerValue::Unsigned(99),
+                    },
+                    mat_row,
+                    &[v_other],
+                ),
+            ];
+            let store_other = make_inst(
+                3,
+                SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(existing_slot),
+                    byte_offset: 0,
+                },
+                store64_row,
+                &[v_other],
+            );
+            let later_victim_use = make_inst(
+                4,
+                SelectedInstructionKind::CopyI64,
+                copy_row,
+                &[v_victim, v_copy_dst],
+            );
+            if store_before_later_use {
+                b0_insts.push(store_other);
+                b0_insts.push(later_victim_use);
+            } else {
+                b0_insts.push(later_victim_use);
+                b0_insts.push(store_other);
+            }
+            let b0 = SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: b0_insts,
+                terminator: SelectedTerminator::Jump {
+                    instruction: make_inst(5, SelectedInstructionKind::Jump, jump_row, &[]),
+                    successor: SelectedSuccessor {
+                        role: SelectedSuccessorRole::Semantic,
+                        psi_edge: Some(EdgeId::new(1).unwrap()),
+                        block: SelectedBlockId(1),
+                        source_target: BlockId::new(2).unwrap(),
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                        work: Vec::new(),
+                    },
+                },
+            };
+            let b1 = SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                instructions: vec![make_inst(
+                    6,
+                    SelectedInstructionKind::Load64Frame {
+                        slot: FrameStorageSlotId::Local(existing_slot),
+                        byte_offset: 0,
+                    },
+                    load64_frame_row,
+                    &[v_other_reload],
+                )],
+                terminator: SelectedTerminator::Return {
+                    psi_return_edge: EdgeId::new(2).unwrap(),
+                    instruction: make_inst(7, SelectedInstructionKind::ReturnUnit, ret_row, &[]),
+                },
+            };
+            let virtual_registers = vec![
+                VirtualRegister {
+                    id: v_victim,
+                    class: gpr,
+                    scalar_type: unsigned(64),
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(0),
+                        source_value: ValueId::new(1).unwrap(),
+                    },
+                    definition_site: Some(
+                        operation_evidence::provenance::ValueDefinitionSite::Node {
+                            block: BlockId::new(1).unwrap(),
+                            node: 0,
+                        },
+                    ),
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: v_other,
+                    class: gpr,
+                    scalar_type: unsigned(64),
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(2),
+                        source_value: ValueId::new(2).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: v_copy_dst,
+                    class: gpr,
+                    scalar_type: unsigned(64),
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(4),
+                        source_value: ValueId::new(3).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: v_other_reload,
+                    class: gpr,
+                    scalar_type: unsigned(64),
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(6),
+                        source_value: ValueId::new(4).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+            ];
+            let function = SelectedFunction {
+                contracts: Arc::new(SelectedFunctionContracts {
+                    structural_block_parameters: Vec::new(),
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: Default::default(),
+                    structural: None,
+                    local_storage_slots: vec![SelectedLocalStorageSlot {
+                        id: existing_slot,
+                        byte_size: 8,
+                        alignment: 8,
+                    }],
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    virtual_registers,
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: vec![b0, b1].into(),
+            };
+            SelectedProgram {
+                plan: Arc::new(SelectedInstructionPlan {
+                    contracts: Default::default(),
+                    psi: TerminalPsiIdentity {
+                        vocabulary_marker: VocabularyMarker::CURRENT,
+                        program_fingerprint: SemanticFingerprint::from_bytes([13; 32]),
+                    },
+                    work_schedule: WorkScheduleIdentity::new(1).unwrap(),
+                    target: environment.target(),
+                    entry: MachineId::new(1).unwrap(),
+                    functions: vec![function].into(),
+                }),
+                optimization_unit: OptimizationUnitIdentity::from_bytes([8; 32]),
+                work_schedule: WorkScheduleIdentity::new(1).unwrap(),
+            }
+        };
+
+        // Negative twin: existing_slot is overwritten between the retained immediate
+        // use (CompareI64Zero) and the later reloaded use (CopyI64). Spilling v_victim
+        // must NOT reuse existing_slot.
+        let interfering = build(true);
+        let (spilled_interfering, _) = spill_selected_runtime_value_with_crossing_status(
+            &interfering,
+            0,
+            v_victim,
+            &environment,
+            budget(),
+            RuntimeSpillSpanPolicy::UnitWriteBounded,
+            &dominance(&interfering),
+        )
+        .expect("interfering spill succeeds");
+        assign(&environment, &spilled_interfering)
+            .expect("allocation succeeds after non-aliasing spill");
+        let b0_interfering = &spilled_interfering.transformed().functions[0].blocks[0];
+        let b0_reload_slots: Vec<_> = b0_interfering
+            .instructions
+            .iter()
+            .filter_map(|inst| match inst.kind {
+                SelectedInstructionKind::Load64Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    ..
+                } => Some(slot),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            b0_reload_slots,
+            vec![LocalStorageSlotId::Spill { register: v_victim }],
+            "{target:?}: v_victim reload must use a private slot instead of aliased existing_slot, got {:?}",
+            b0_interfering.instructions
+        );
+
+        // Positive twin: when existing_slot is written AFTER v_victim's later reload,
+        // v_victim can still safely reuse existing_slot.
+        let disjoint = build(false);
+        let (spilled_disjoint, _) = spill_selected_runtime_value_with_crossing_status(
+            &disjoint,
+            0,
+            v_victim,
+            &environment,
+            budget(),
+            RuntimeSpillSpanPolicy::UnitWriteBounded,
+            &dominance(&disjoint),
+        )
+        .expect("disjoint spill succeeds");
+        assign(&environment, &spilled_disjoint)
+            .expect("allocation succeeds after disjoint slot reuse");
+        let b0_disjoint = &spilled_disjoint.transformed().functions[0].blocks[0];
+        let b0_disjoint_reload_slots: Vec<_> = b0_disjoint
+            .instructions
+            .iter()
+            .filter_map(|inst| match inst.kind {
+                SelectedInstructionKind::Load64Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    ..
+                } => Some(slot),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            b0_disjoint_reload_slots,
+            vec![existing_slot],
+            "{target:?}: disjoint v_victim reload should still reuse existing_slot, got {:?}",
+            b0_disjoint.instructions
+        );
+    }
+}
