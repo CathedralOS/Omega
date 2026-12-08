@@ -681,6 +681,23 @@ pub(crate) fn contract(
     if removed.iter().any(|&r| r) {
         remove_blocks(&mut function.blocks, &removed);
     }
+    // `thread_boolean_joins` can retarget an `EdgeTransfer` block onto a
+    // `Semantic` successor (for example when the threaded target carries live
+    // block parameter bindings so `BypassEmptyBranchEdge` cannot eliminate it).
+    // Promote any surviving block in that state to `Source(target)` so
+    // `validate_transports` sees a valid `(Source, Semantic)` edge.
+    for block in function.blocks.iter_mut() {
+        if let SelectedBlockOrigin::EdgeTransfer { target, .. } = block.origin
+            && matches!(
+                &block.terminator,
+                SelectedTerminator::Jump { successor, .. }
+                    if successor.role == SelectedSuccessorRole::Semantic
+            )
+        {
+            block.origin = SelectedBlockOrigin::Source(target);
+            any_changed = true;
+        }
+    }
     if any_pruned_vregs {
         selected_instructions::compaction::prune_dead_metadata(function);
     }

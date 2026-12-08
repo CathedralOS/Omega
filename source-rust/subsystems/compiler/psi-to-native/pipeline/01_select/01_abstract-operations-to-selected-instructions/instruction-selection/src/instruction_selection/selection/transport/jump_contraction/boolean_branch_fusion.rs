@@ -346,7 +346,13 @@ pub(super) fn thread_boolean_joins(
             else {
                 continue;
             };
-            if !jump_instruction_is_plain(p_jump, has_mem_access)
+            // Only thread `Semantic` jumps or `EdgeTransferContinuation` jumps from
+            // `EdgeTransfer` blocks (never `OperationContinuation` / `CaseDispatchContinuation`).
+            let role_ok = p_succ.role == SelectedSuccessorRole::Semantic
+                || (matches!(p_block.origin, SelectedBlockOrigin::EdgeTransfer { .. })
+                    && p_succ.role == SelectedSuccessorRole::EdgeTransferContinuation);
+            if !role_ok
+                || !jump_instruction_is_plain(p_jump, has_mem_access)
                 || has_live_structural_bindings(p_succ)
                 || p_succ.structural_case.is_some()
             {
@@ -697,11 +703,25 @@ pub(super) fn fuse_materialized_boolean_branches(
         if removed[pos] {
             continue;
         }
-        if !matches!(
-            block.terminator,
-            SelectedTerminator::ConditionalBranch { .. }
-                | SelectedTerminator::ConditionalBranchZero { .. }
-        ) {
+        // `CaseDispatchContinuation` only permits `ConditionalBranch`/`ConditionalBranchZero`,
+        // and `OperationContinuation` forbids merging `work`/`edges` provenance onto the terminator.
+        let both_semantic = match &block.terminator {
+            SelectedTerminator::ConditionalBranch {
+                when_nonzero,
+                when_zero,
+                ..
+            }
+            | SelectedTerminator::ConditionalBranchZero {
+                when_zero,
+                when_nonzero,
+                ..
+            } => {
+                when_nonzero.role == SelectedSuccessorRole::Semantic
+                    && when_zero.role == SelectedSuccessorRole::Semantic
+            }
+            _ => false,
+        };
+        if !both_semantic {
             continue;
         }
         let Some(cmp_zero_idx) = block.instructions.len().checked_sub(1) else {
