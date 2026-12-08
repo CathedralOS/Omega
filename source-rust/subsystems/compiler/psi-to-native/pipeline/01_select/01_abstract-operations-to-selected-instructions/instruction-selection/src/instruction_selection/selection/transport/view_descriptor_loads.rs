@@ -660,6 +660,7 @@ fn hoist_entry_parameter_descriptor_loads(
                 if !is_entry_fixed(function, dst)
                     && usage.is_ssa_value(dst)
                     && !usage.has_tied_use(dst)
+                    && !usage.has_fixed_operand(dst)
                     && usage.uses_of(dst) > 0
                     && let Some((place, None)) = base_view.get(base.0 as usize).copied().flatten()
                     && let Ok(param_idx) = entry_params.binary_search_by_key(&place, |&(p, _)| p)
@@ -900,6 +901,7 @@ fn reuse_in_block(
             if !is_entry_fixed(function, dst)
                 && usage.is_ssa_value(dst)
                 && !usage.has_tied_use(dst)
+                && !usage.has_fixed_operand(dst)
                 && (usage.uses_of(dst) > 0 || hoisted)
                 && let Some((place, slot_opt)) = base_view.get(base.0 as usize).copied().flatten()
                 && is_pure_descriptor_read(
@@ -1171,6 +1173,7 @@ struct RegisterUsage {
     uses: Vec<u32>,
     use_def: Vec<bool>,
     tied_use: Vec<bool>,
+    fixed_operand: Vec<bool>,
 }
 
 impl RegisterUsage {
@@ -1192,6 +1195,9 @@ impl RegisterUsage {
         let idx = op.virtual_register.0 as usize;
         if idx >= self.defs.len() {
             return;
+        }
+        if op.fixed_view.is_some() {
+            self.fixed_operand[idx] = true;
         }
         match op.access {
             RegisterOperandAccess::Use => {
@@ -1218,6 +1224,7 @@ impl RegisterUsage {
             uses: vec![0u32; n],
             use_def: vec![false; n],
             tied_use: vec![false; n],
+            fixed_operand: vec![false; n],
         };
         for block in &function.blocks {
             for inst in &block.instructions {
@@ -1319,6 +1326,13 @@ impl RegisterUsage {
 
     fn has_tied_use(&self, reg: VirtualRegisterId) -> bool {
         self.tied_use.get(reg.0 as usize).copied().unwrap_or(false)
+    }
+
+    fn has_fixed_operand(&self, reg: VirtualRegisterId) -> bool {
+        self.fixed_operand
+            .get(reg.0 as usize)
+            .copied()
+            .unwrap_or(true)
     }
 
     fn uses_of(&self, reg: VirtualRegisterId) -> u32 {
@@ -1776,6 +1790,7 @@ fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool {
                         if (usage.is_ssa_value(val) || usage.is_edge_only_parameter(val))
                             && !is_entry_fixed(function, val)
                             && !usage.has_tied_use(val)
+                            && !usage.has_fixed_operand(val)
                         {
                             stored.push(((slot, byte_offset), val));
                         }
@@ -1808,6 +1823,7 @@ fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool {
                         && usage.is_ssa_value(dst)
                         && !is_entry_fixed(function, dst)
                         && !usage.has_tied_use(dst)
+                        && !usage.has_fixed_operand(dst)
                         && !edge_transported
                             .get(dst.0 as usize)
                             .copied()
@@ -2389,6 +2405,7 @@ fn reuse_pure_expressions(function: &mut SelectedFunction) -> bool {
                 && ctx.usage.is_ssa_value(dst)
                 && !is_entry_fixed(ctx.function, dst)
                 && !ctx.usage.has_tied_use(dst)
+                && !ctx.usage.has_fixed_operand(dst)
             {
                 let existing = if expr.is_same_block_only() {
                     local_exprs
@@ -4008,6 +4025,157 @@ mod tests {
         assert_eq!(
             b3_adds, 1,
             "merge block 3 reachable via call in block 2 must not reuse entry's `v0 + 4` across the call"
+        );
+    }
+
+    #[test]
+    fn reuse_pure_expressions_preserves_distinct_fixed_view_uses() {
+        let f64_vreg = |id: u32, inst_id: u32, val_id: u64| -> VirtualRegister {
+            let mut reg = vreg(
+                id,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(inst_id),
+                    source_value: ValueId::new(val_id).unwrap(),
+                },
+            );
+            reg.scalar_type = ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary64);
+            reg.class = RegisterClassId(1);
+            reg
+        };
+
+        let mut arg0 = op(0, 1, RegisterOperandAccess::Use);
+        arg0.class = RegisterClassId(1);
+        arg0.fixed_view = Some(register_model::RegisterViewId(71));
+        let mut arg1 = op(1, 2, RegisterOperandAccess::Use);
+        arg1.class = RegisterClassId(1);
+        arg1.fixed_view = Some(register_model::RegisterViewId(72));
+
+        let fp_def = |operand: u16, reg: u32| {
+            let mut operand_desc = op(operand, reg, RegisterOperandAccess::Def);
+            operand_desc.class = RegisterClassId(1);
+            operand_desc
+        };
+        let fp_use = |operand: u16, reg: u32| {
+            let mut operand_desc = op(operand, reg, RegisterOperandAccess::Use);
+            operand_desc.class = RegisterClassId(1);
+            operand_desc
+        };
+
+        let instructions = vec![
+            inst(
+                0,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(0x3ff0_0000_0000_0000),
+                },
+                vec![op(0, 0, RegisterOperandAccess::Def)],
+            ),
+            // Two identical `BitsToFloat64` defs feeding distinct fixed call argument views.
+            inst(
+                1,
+                SelectedInstructionKind::BitsToFloat64,
+                vec![op(0, 0, RegisterOperandAccess::Use), fp_def(1, 1)],
+            ),
+            inst(
+                2,
+                SelectedInstructionKind::BitsToFloat64,
+                vec![op(0, 0, RegisterOperandAccess::Use), fp_def(1, 2)],
+            ),
+            inst(
+                3,
+                SelectedInstructionKind::CallUnit {
+                    target: selected_instructions::SelectedCallTarget::Machine(
+                        MachineId::new(2).unwrap(),
+                    ),
+                },
+                vec![arg0, arg1],
+            ),
+            // Two identical unpinned `BitsToFloat64` defs after the call must still merge.
+            inst(
+                4,
+                SelectedInstructionKind::BitsToFloat64,
+                vec![op(0, 0, RegisterOperandAccess::Use), fp_def(1, 3)],
+            ),
+            inst(
+                5,
+                SelectedInstructionKind::BitsToFloat64,
+                vec![op(0, 0, RegisterOperandAccess::Use), fp_def(1, 4)],
+            ),
+            inst(
+                6,
+                SelectedInstructionKind::Float64ToBits,
+                vec![fp_use(0, 3), op(1, 5, RegisterOperandAccess::Def)],
+            ),
+            inst(
+                7,
+                SelectedInstructionKind::Float64ToBits,
+                vec![fp_use(0, 4), op(1, 6, RegisterOperandAccess::Def)],
+            ),
+            inst(
+                8,
+                SelectedInstructionKind::WrappingAddI64,
+                vec![
+                    op(0, 5, RegisterOperandAccess::Use),
+                    op(1, 6, RegisterOperandAccess::Use),
+                    op(2, 7, RegisterOperandAccess::Def),
+                ],
+            ),
+        ];
+
+        let vregs = vec![
+            vreg(
+                0,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(0),
+                    source_value: ValueId::new(1).unwrap(),
+                },
+            ),
+            f64_vreg(1, 1, 2),
+            f64_vreg(2, 2, 3),
+            f64_vreg(3, 4, 4),
+            f64_vreg(4, 5, 5),
+            vreg(
+                5,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(6),
+                    source_value: ValueId::new(6).unwrap(),
+                },
+            ),
+            vreg(
+                6,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(7),
+                    source_value: ValueId::new(7).unwrap(),
+                },
+            ),
+            vreg(
+                7,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(8),
+                    source_value: ValueId::new(8).unwrap(),
+                },
+            ),
+        ];
+
+        let mut function = make_view_function(instructions, vregs, Vec::new(), 7);
+        cleanup(&mut function);
+
+        let call = function.blocks[0]
+            .instructions
+            .iter()
+            .find(|i| matches!(i.kind, SelectedInstructionKind::CallUnit { .. }))
+            .expect("call must remain");
+        assert_ne!(
+            call.operands[0].virtual_register, call.operands[1].virtual_register,
+            "CSE must not merge registers pinned to distinct fixed views on the same call"
+        );
+        let bitcasts = function.blocks[0]
+            .instructions
+            .iter()
+            .filter(|i| matches!(i.kind, SelectedInstructionKind::BitsToFloat64))
+            .count();
+        assert_eq!(
+            bitcasts, 3,
+            "the two fixed-view bitcasts must stay distinct while the two unpinned post-call bitcasts merge into one"
         );
     }
 }
