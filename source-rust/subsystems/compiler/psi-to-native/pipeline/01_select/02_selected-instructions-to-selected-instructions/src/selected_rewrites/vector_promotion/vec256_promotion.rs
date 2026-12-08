@@ -156,31 +156,27 @@ fn analyze_vec256_slots(
                         escaped.insert(*s);
                     }
                 }
-                SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(s),
-                    byte_offset,
-                } => {
-                    touched_slots.insert(*s);
-                    let size = slot_sizes.get(s).copied().unwrap_or(0);
-                    if (*byte_offset as usize).saturating_add(8) > size {
-                        escaped.insert(*s);
-                    }
-                }
                 SelectedInstructionKind::HostedReadByte { slot }
                 | SelectedInstructionKind::HostedWriteByteI32 { slot }
                 | SelectedInstructionKind::SaveFloatingControl { slot }
                 | SelectedInstructionKind::RestoreFloatingControl { slot } => {
                     escaped.insert(*slot);
                 }
-                _ => {}
+                _ => {
+                    if let Some((FrameStorageSlotId::Local(s), _, byte_offset, width)) =
+                        direct_frame_access(&inst.kind)
+                    {
+                        touched_slots.insert(s);
+                        let size = slot_sizes.get(&s).copied().unwrap_or(0);
+                        if (byte_offset as usize).saturating_add(width) > size {
+                            escaped.insert(s);
+                        }
+                    }
+                }
             }
         }
         let term = terminator_instruction(&block.terminator);
         if let SelectedInstructionKind::FrameAddress {
-            slot: FrameStorageSlotId::Local(s),
-            ..
-        }
-        | SelectedInstructionKind::Store64 {
             slot: FrameStorageSlotId::Local(s),
             ..
         }
@@ -190,6 +186,8 @@ fn analyze_vec256_slots(
         | SelectedInstructionKind::RestoreFloatingControl { slot: s } = &term.kind
         {
             escaped.insert(*s);
+        } else if let Some((FrameStorageSlotId::Local(s), ..)) = direct_frame_access(&term.kind) {
+            escaped.insert(s);
         }
         for succ in terminator_successors(&block.terminator) {
             if matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation) {
@@ -442,18 +440,20 @@ fn compute_vec256_chunk_liveness(
     for (b_idx, block) in function.blocks.iter().enumerate() {
         let mut written_mask = vec![0u32; m];
         for inst in &block.instructions {
-            if let SelectedInstructionKind::Store64 {
-                slot: FrameStorageSlotId::Local(s),
-                byte_offset,
-            } = inst.kind
+            if let Some((FrameStorageSlotId::Local(s), writes, byte_offset, width)) =
+                direct_frame_access(&inst.kind)
             {
                 if let Some(indices) = slot_chunk_indices.get(&s) {
                     for &ci in indices {
-                        let mask = overlap_mask_32(chunks[ci].1, byte_offset, 8);
+                        let mask = overlap_mask_32(chunks[ci].1, byte_offset, width as u32);
                         if mask != 0 {
-                            written_mask[ci] |= mask;
-                            if written_mask[ci] == u32::MAX {
-                                chunk_kill[b_idx][ci] = true;
+                            if writes {
+                                written_mask[ci] |= mask;
+                                if written_mask[ci] == u32::MAX {
+                                    chunk_kill[b_idx][ci] = true;
+                                }
+                            } else if (mask & !written_mask[ci]) != 0 {
+                                chunk_use[b_idx][ci] = true;
                             }
                         }
                     }
@@ -1279,7 +1279,34 @@ pub(super) fn promote_vec256(
             }
 
             // General fallback for all other instructions.
-            if let Some((writes, byte_offset, width)) = pointer_access(&inst.kind) {
+            if let Some((FrameStorageSlotId::Local(slot), writes, byte_offset, width)) =
+                direct_frame_access(&inst.kind)
+            {
+                if analysis.non_escaping_slots.contains(&slot) {
+                    flush_overlapping(
+                        slot,
+                        byte_offset,
+                        width as u32,
+                        &mut out,
+                        &slot_vec256,
+                        &mut pending_flush,
+                        &mut local_addr,
+                        next_inst_id,
+                        next_vreg_id,
+                        &mut added_vregs,
+                    );
+                    if writes {
+                        invalidate_overlapping(
+                            slot,
+                            byte_offset,
+                            width as u32,
+                            &mut slot_vec256,
+                            &mut slot_qwords,
+                            &mut pending_flush,
+                        );
+                    }
+                }
+            } else if let Some((writes, byte_offset, width)) = pointer_access(&inst.kind) {
                 if let Some(op0) = inst.operands.first()
                     && let Some(&(slot, base_off)) = ptr_origin.get(&op0.virtual_register)
                 {

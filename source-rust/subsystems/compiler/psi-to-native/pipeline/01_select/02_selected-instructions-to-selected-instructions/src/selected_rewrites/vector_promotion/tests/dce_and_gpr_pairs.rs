@@ -2653,3 +2653,198 @@ fn non_adjacent_ext_load64_pair_promotes_across_pure_simd_and_stops_at_aliasing_
         );
     }
 }
+
+#[test]
+fn dead_local_store_elimination_preserves_stores_read_by_direct_frame_loads() {
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let store64_key = keys.store64.unwrap();
+        let store32_frame_key = keys.store32_frame.unwrap();
+        let load64_frame_key = keys.load64_frame.unwrap();
+        let load32_frame_key = keys.load32_frame.unwrap();
+        let store_key = keys.store.unwrap();
+        let ret_key = keys.return_unit;
+
+        let store64_row = env.constraint(store64_key).unwrap();
+        let store32_frame_row = env.constraint(store32_frame_key).unwrap();
+        let load64_frame_row = env.constraint(load64_frame_key).unwrap();
+        let load32_frame_row = env.constraint(load32_frame_key).unwrap();
+        let store_row = env.constraint(store_key).unwrap();
+        let gpr = store64_row.operands[0].class;
+
+        let mk_param = |id: VirtualRegisterId, parameter_index: usize, val: u64| VirtualRegister {
+            id,
+            scalar_type: i64_ty(),
+            class: gpr,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                parameter_index,
+                source_value: ValueId::new(val).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let mk_res = |id: VirtualRegisterId, inst: u32, val: u64| VirtualRegister {
+            id,
+            scalar_type: i64_ty(),
+            class: gpr,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(inst),
+                source_value: ValueId::new(val).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let mk_inst = |id: u32,
+                       kind: SelectedInstructionKind,
+                       key: register_model::RegisterConstraintKey,
+                       row: &RegisterInstructionConstraint,
+                       vregs: &[VirtualRegisterId]| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: vregs
+                .iter()
+                .enumerate()
+                .map(|(i, &r)| op_from(row, i, r))
+                .collect(),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        let run_case = |read_back: bool| -> Vec<SelectedInstructionKind> {
+            let ext_out = VirtualRegisterId(1);
+            let val64 = VirtualRegisterId(2);
+            let val32 = VirtualRegisterId(3);
+            let loaded64 = VirtualRegisterId(4);
+            let loaded32 = VirtualRegisterId(5);
+            let slot = LocalStorageSlotId::Inlined {
+                call_site: 0,
+                slot_index: 0,
+            };
+            let mut vregs = vec![
+                mk_param(ext_out, 0, 1),
+                mk_param(val64, 1, 2),
+                mk_param(val32, 2, 3),
+            ];
+            let mut insts = vec![
+                mk_inst(
+                    1,
+                    SelectedInstructionKind::Store64 {
+                        slot: FrameStorageSlotId::Local(slot),
+                        byte_offset: 0,
+                    },
+                    store64_key,
+                    store64_row,
+                    &[val64],
+                ),
+                mk_inst(
+                    2,
+                    SelectedInstructionKind::Store32Frame {
+                        slot: FrameStorageSlotId::Local(slot),
+                        byte_offset: 8,
+                    },
+                    store32_frame_key,
+                    store32_frame_row,
+                    &[val32],
+                ),
+            ];
+            if read_back {
+                vregs.push(mk_res(loaded64, 3, 4));
+                vregs.push(mk_res(loaded32, 4, 5));
+                insts.extend([
+                    mk_inst(
+                        3,
+                        SelectedInstructionKind::Load64Frame {
+                            slot: FrameStorageSlotId::Local(slot),
+                            byte_offset: 0,
+                        },
+                        load64_frame_key,
+                        load64_frame_row,
+                        &[loaded64],
+                    ),
+                    mk_inst(
+                        4,
+                        SelectedInstructionKind::Load32Frame {
+                            slot: FrameStorageSlotId::Local(slot),
+                            byte_offset: 8,
+                        },
+                        load32_frame_key,
+                        load32_frame_row,
+                        &[loaded32],
+                    ),
+                    mk_inst(
+                        5,
+                        SelectedInstructionKind::Store {
+                            byte_offset: 0,
+                            byte_size: 8,
+                        },
+                        store_key,
+                        store_row,
+                        &[ext_out, loaded64],
+                    ),
+                    mk_inst(
+                        6,
+                        SelectedInstructionKind::Store {
+                            byte_offset: 8,
+                            byte_size: 4,
+                        },
+                        store_key,
+                        store_row,
+                        &[ext_out, loaded32],
+                    ),
+                ]);
+            }
+            let mut funcs = vec![base_function(
+                vec![SelectedLocalStorageSlot {
+                    id: slot,
+                    byte_size: 16,
+                    alignment: 8,
+                }],
+                vregs,
+                insts,
+                SelectedInstructionId(7),
+                ret_key,
+            )];
+            promote_and_simplify(&mut funcs, &env).unwrap();
+            funcs[0].blocks[0]
+                .instructions
+                .iter()
+                .map(|i| i.kind)
+                .collect()
+        };
+
+        // Positive twin: direct frame loads keep the preceding local stores live.
+        let live_kinds = run_case(true);
+        assert!(
+            live_kinds
+                .iter()
+                .any(|k| matches!(k, SelectedInstructionKind::Store64 { byte_offset: 0, .. })),
+            "{target:?}: Store64 read by Load64Frame must not be deleted as dead: {live_kinds:?}"
+        );
+        assert!(
+            live_kinds.iter().any(|k| matches!(
+                k,
+                SelectedInstructionKind::Store32Frame { byte_offset: 8, .. }
+            )),
+            "{target:?}: Store32Frame read by Load32Frame must not be deleted as dead: {live_kinds:?}"
+        );
+
+        // Negative twin: local stores with no subsequent direct or indirect read are dead.
+        let dead_kinds = run_case(false);
+        assert!(
+            !dead_kinds
+                .iter()
+                .any(|k| matches!(k, SelectedInstructionKind::Store64 { .. })),
+            "{target:?}: unread Store64 should still be eliminated: {dead_kinds:?}"
+        );
+        assert!(
+            !dead_kinds
+                .iter()
+                .any(|k| matches!(k, SelectedInstructionKind::Store32Frame { .. })),
+            "{target:?}: unread Store32Frame should still be eliminated: {dead_kinds:?}"
+        );
+    }
+}

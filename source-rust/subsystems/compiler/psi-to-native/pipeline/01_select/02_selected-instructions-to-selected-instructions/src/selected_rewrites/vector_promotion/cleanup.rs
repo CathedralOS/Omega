@@ -1492,15 +1492,20 @@ pub(super) fn eliminate_dead_local_stores_cfg(
     let mut live_out = vec![vec![false; total_bytes]; n];
 
     let apply_inst_backward = |inst: &SelectedInstruction, live: &mut [bool]| {
-        if let SelectedInstructionKind::Store64 {
-            slot: FrameStorageSlotId::Local(s),
-            byte_offset,
-        } = inst.kind
-            && let Some(&(base, sz)) = slot_base.get(&s)
-        {
-            let off = byte_offset as usize;
-            if off + 8 <= sz {
-                live[base + off..base + off + 8].fill(false);
+        if let Some((slot, writes, byte_offset, width)) = direct_frame_access(&inst.kind) {
+            if let FrameStorageSlotId::Local(s) = slot
+                && let Some(&(base, sz)) = slot_base.get(&s)
+            {
+                let off = byte_offset as usize;
+                if off + width <= sz {
+                    if writes {
+                        live[base + off..base + off + width].fill(false);
+                    } else {
+                        live[base + off..base + off + width].fill(true);
+                    }
+                } else {
+                    live[base..base + sz].fill(true);
+                }
             }
             return;
         }
@@ -1625,11 +1630,8 @@ pub(super) fn eliminate_dead_local_stores_cfg(
             && function.blocks[b_idx].instructions.iter().any(|inst| {
                 is_provenance_transfer_host(inst)
                     && !matches!(
-                        inst.kind,
-                        SelectedInstructionKind::Store64 {
-                            slot: FrameStorageSlotId::Local(_),
-                            ..
-                        }
+                        direct_frame_access(&inst.kind),
+                        Some((FrameStorageSlotId::Local(_), true, ..))
                     )
                     && !pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes)
             });
@@ -1639,11 +1641,12 @@ pub(super) fn eliminate_dead_local_stores_cfg(
         let mut removed = vec![false; insts.len()];
 
         for (idx, inst) in insts.iter().enumerate().rev() {
-            let write_loc = match inst.kind {
-                SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(s),
-                    byte_offset,
-                } if slot_base.contains_key(&s) => Some((s, byte_offset as usize, 8usize)),
+            let write_loc = match direct_frame_access(&inst.kind) {
+                Some((FrameStorageSlotId::Local(s), true, byte_offset, width))
+                    if slot_base.contains_key(&s) =>
+                {
+                    Some((s, byte_offset as usize, width))
+                }
                 _ => {
                     if let Some((true, byte_offset, width)) = pointer_access(&inst.kind)
                         && let Some(&(FrameStorageSlotId::Local(s), off)) = inst
@@ -2112,7 +2115,7 @@ pub(super) fn dce_and_copy_prop(
                     } else {
                         cached_loads.retain(|&(s, _, _), _| !escaped_slots.contains(&s));
                     }
-                } else if let SelectedInstructionKind::Store64 { slot, .. } = inst.kind {
+                } else if let Some((slot, true, ..)) = direct_frame_access(&inst.kind) {
                     cached_loads.retain(|&(s, _, _), _| s != slot);
                 } else if pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes)
                     || matches!(
@@ -2166,6 +2169,7 @@ pub(super) fn dce_and_copy_prop(
                     }
                 } else if register_op_purity(&inst.kind).is_none()
                     && !pointer_access(&inst.kind).is_some_and(|(writes, ..)| !writes)
+                    && !direct_frame_access(&inst.kind).is_some_and(|(_, writes, ..)| !writes)
                 {
                     cached_loads.clear();
                     cached_view_loads.clear();

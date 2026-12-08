@@ -80,6 +80,10 @@ impl<'a> BlockCtx<'a> {
             if is_call_like_inst(&inst.kind) {
                 return true;
             }
+            if let Some((FrameStorageSlotId::Local(s), false, ..)) = direct_frame_access(&inst.kind)
+            {
+                return s == slot;
+            }
             if let Some(spec) = packed_op_spec(&inst.kind) {
                 // Promoted Packed* ops read symbolic `slot_bytes` rather than raw stack memory.
                 // Unpromoted forms and memory-reading deinterleave forms still read raw memory.
@@ -814,17 +818,86 @@ impl<'a> BlockCtx<'a> {
                     }
                     out.push(inst.clone());
                 }
-                SelectedInstructionKind::Store64 {
+                SelectedInstructionKind::Store8Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset,
+                }
+                | SelectedInstructionKind::Store16Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset,
+                }
+                | SelectedInstructionKind::Store32Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset,
+                }
+                | SelectedInstructionKind::Store64 {
                     slot: FrameStorageSlotId::Local(slot),
                     byte_offset,
                 } if self.local_slots.contains(slot) => {
+                    let width: u32 = match inst.kind {
+                        SelectedInstructionKind::Store8Frame { .. } => 1,
+                        SelectedInstructionKind::Store16Frame { .. } => 2,
+                        SelectedInstructionKind::Store32Frame { .. } => 4,
+                        SelectedInstructionKind::Store64 { .. } => 8,
+                        _ => unreachable!(),
+                    };
                     let val = inst.operands[0].virtual_register;
-                    self.flush_pending_overlap(&mut out, *slot, *byte_offset, 8, true)?;
+                    self.flush_pending_overlap(&mut out, *slot, *byte_offset, width, true)?;
                     let bytes = self.gpr_bytes_or_symbolic(val);
                     let target = self.slot_bytes.get_mut(slot).unwrap();
-                    target[(*byte_offset as usize)..(*byte_offset as usize + 8)]
-                        .copy_from_slice(&bytes);
-                    self.maybe_complete_local_vec_chunk(*slot, *byte_offset, 8);
+                    target[(*byte_offset as usize)..(*byte_offset as usize + width as usize)]
+                        .copy_from_slice(&bytes[..(width as usize)]);
+                    self.maybe_complete_local_vec_chunk(*slot, *byte_offset, width);
+                    out.push(inst.clone());
+                }
+                SelectedInstructionKind::PackedStore128Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset,
+                } if self.local_slots.contains(slot) => {
+                    let src_v = inst.operands[0].virtual_register;
+                    self.flush_pending_overlap(&mut out, *slot, *byte_offset, 16, true)?;
+                    if let Some(target) = self.slot_bytes.get_mut(slot)
+                        && (*byte_offset as usize) + 16 <= target.len()
+                    {
+                        for i in 0..16 {
+                            target[(*byte_offset as usize) + i] = SymByte::VecLaneByte {
+                                vreg: src_v,
+                                byte_index: i as u8,
+                            };
+                        }
+                        self.maybe_complete_local_vec_chunk(*slot, *byte_offset, 16);
+                    }
+                    out.push(inst.clone());
+                }
+                SelectedInstructionKind::Load8Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset,
+                }
+                | SelectedInstructionKind::Load16Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset,
+                }
+                | SelectedInstructionKind::Load32Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset,
+                }
+                | SelectedInstructionKind::Load64Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset,
+                }
+                | SelectedInstructionKind::PackedLoad128Frame {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset,
+                } if self.local_slots.contains(slot) => {
+                    let width: u32 = match inst.kind {
+                        SelectedInstructionKind::Load8Frame { .. } => 1,
+                        SelectedInstructionKind::Load16Frame { .. } => 2,
+                        SelectedInstructionKind::Load32Frame { .. } => 4,
+                        SelectedInstructionKind::Load64Frame { .. } => 8,
+                        SelectedInstructionKind::PackedLoad128Frame { .. } => 16,
+                        _ => unreachable!(),
+                    };
+                    self.flush_pending_overlap(&mut out, *slot, *byte_offset, width, false)?;
                     out.push(inst.clone());
                 }
                 SelectedInstructionKind::Store {

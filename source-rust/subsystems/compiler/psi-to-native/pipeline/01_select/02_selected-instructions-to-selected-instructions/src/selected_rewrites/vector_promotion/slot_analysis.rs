@@ -102,31 +102,27 @@ pub(super) fn analyze_non_escaping_slots(
                         escaped.insert(*s);
                     }
                 }
-                SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(s),
-                    byte_offset,
-                } => {
-                    touched_slots.insert(*s);
-                    let size = slot_sizes.get(s).copied().unwrap_or(0);
-                    if (*byte_offset as usize).saturating_add(8) > size {
-                        escaped.insert(*s);
-                    }
-                }
                 SelectedInstructionKind::HostedReadByte { slot }
                 | SelectedInstructionKind::HostedWriteByteI32 { slot }
                 | SelectedInstructionKind::SaveFloatingControl { slot }
                 | SelectedInstructionKind::RestoreFloatingControl { slot } => {
                     escaped.insert(*slot);
                 }
-                _ => {}
+                _ => {
+                    if let Some((FrameStorageSlotId::Local(s), _, byte_offset, width)) =
+                        direct_frame_access(&inst.kind)
+                    {
+                        touched_slots.insert(s);
+                        let size = slot_sizes.get(&s).copied().unwrap_or(0);
+                        if (byte_offset as usize).saturating_add(width) > size {
+                            escaped.insert(s);
+                        }
+                    }
+                }
             }
         }
         let term = terminator_instruction(&block.terminator);
         if let SelectedInstructionKind::FrameAddress {
-            slot: FrameStorageSlotId::Local(s),
-            ..
-        }
-        | SelectedInstructionKind::Store64 {
             slot: FrameStorageSlotId::Local(s),
             ..
         }
@@ -136,6 +132,8 @@ pub(super) fn analyze_non_escaping_slots(
         | SelectedInstructionKind::RestoreFloatingControl { slot: s } = &term.kind
         {
             escaped.insert(*s);
+        } else if let Some((FrameStorageSlotId::Local(s), ..)) = direct_frame_access(&term.kind) {
+            escaped.insert(s);
         }
         for succ in terminator_successors(&block.terminator) {
             if matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation) {

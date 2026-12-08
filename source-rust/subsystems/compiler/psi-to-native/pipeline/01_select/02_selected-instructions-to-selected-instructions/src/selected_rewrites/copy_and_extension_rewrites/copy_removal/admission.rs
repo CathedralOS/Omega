@@ -56,6 +56,15 @@ fn instruction_slot_mentions(
 ) -> bool {
     match instruction.kind {
         SelectedInstructionKind::Store64 { slot, .. }
+        | SelectedInstructionKind::Store8Frame { slot, .. }
+        | SelectedInstructionKind::Store16Frame { slot, .. }
+        | SelectedInstructionKind::Store32Frame { slot, .. }
+        | SelectedInstructionKind::PackedStore128Frame { slot, .. }
+        | SelectedInstructionKind::Load8Frame { slot, .. }
+        | SelectedInstructionKind::Load16Frame { slot, .. }
+        | SelectedInstructionKind::Load32Frame { slot, .. }
+        | SelectedInstructionKind::Load64Frame { slot, .. }
+        | SelectedInstructionKind::PackedLoad128Frame { slot, .. }
         | SelectedInstructionKind::FrameAddress { slot, .. } => frame_slot_mentions(slot, register),
         selected_instructions::hosted_slot_quad_pattern!(slot, ..) => {
             local_slot_mentions(slot, register)
@@ -382,6 +391,15 @@ fn lower_selected_instruction(
     }
     match &mut instruction.kind {
         SelectedInstructionKind::Store64 { slot, .. }
+        | SelectedInstructionKind::Store8Frame { slot, .. }
+        | SelectedInstructionKind::Store16Frame { slot, .. }
+        | SelectedInstructionKind::Store32Frame { slot, .. }
+        | SelectedInstructionKind::PackedStore128Frame { slot, .. }
+        | SelectedInstructionKind::Load8Frame { slot, .. }
+        | SelectedInstructionKind::Load16Frame { slot, .. }
+        | SelectedInstructionKind::Load32Frame { slot, .. }
+        | SelectedInstructionKind::Load64Frame { slot, .. }
+        | SelectedInstructionKind::PackedLoad128Frame { slot, .. }
         | SelectedInstructionKind::FrameAddress { slot, .. } => {
             lower_frame_slot(slot, removed_register)
         }
