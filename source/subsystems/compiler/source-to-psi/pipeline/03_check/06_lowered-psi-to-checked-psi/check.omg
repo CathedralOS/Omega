@@ -17075,7 +17075,7 @@ machine check_m18_asm_inst(ins: |fir|::Inst, idx: u64, cs: @mutable |cst|::Check
     let lidt_bad: bool = op_id == |fir|::ASM_OP_LIDT && ((ins.imm & 64) == 0);
     transition {
         cs.asm_active == 0 -> reject(cs, |cst|::CHK_ASM_REG_INIT, idx, ins.src_tok),
-        op_id == 0 || op_id > 20 -> reject(cs, |cst|::CHK_ASM_UNKNOWN_OP, idx, ins.src_tok),
+        op_id == 0 || op_id > |fir|::ASM_OP_CATALOG_MAX -> reject(cs, |cst|::CHK_ASM_UNKNOWN_OP, idx, ins.src_tok),
         lidt_bad -> reject(cs, |cst|::CHK_HW_MAT_SPLIT, idx, ins.src_tok),
         !mem_ok -> reject(cs, |cst|::CHK_ASM_UNKNOWN_OP, idx, ins.src_tok),
         _ -> {

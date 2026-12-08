@@ -3534,6 +3534,7 @@ machine emit_m18_op(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst) -> bo
     }
     machine emit_m18_asm_x64(out: @mutable OutputBuffer, op_id: u64) -> bool terminates? {
         transition op_id {
+            0  -> false,
             1  -> push_u8(out, 144), // nop
             7  -> (push_u8(out, 15) && push_u8(out, 174) && push_u8(out, 240)), // mfence
             8  -> (push_u8(out, 15) && push_u8(out, 174) && push_u8(out, 232)), // lfence
@@ -3541,9 +3542,16 @@ machine emit_m18_op(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst) -> bo
             10 -> push_u8(out, 244), // hlt
             11 -> push_u8(out, 250), // cli
             12 -> push_u8(out, 251), // sti
+            13 -> push_u8(out, 236), // in al, dx (0xEC)
+            14 -> push_u8(out, 238), // out dx, al (0xEE)
             17 -> (push_u8(out, 15) && push_u8(out, 174) && push_u8(out, 92) && push_u8(out, 36) && push_u8(out, 248)), // stmxcsr [rsp-8]
             18 -> (push_u8(out, 15) && push_u8(out, 174) && push_u8(out, 84) && push_u8(out, 36) && push_u8(out, 248)), // ldmxcsr [rsp-8]
-            _  -> push_u8(out, 144)
+            21 -> (push_u8(out, 102) && push_u8(out, 237)), // in ax, dx (66 ED)
+            22 -> (push_u8(out, 102) && push_u8(out, 239)), // out dx, ax (66 EF)
+            23 -> push_u8(out, 237), // in eax, dx (ED)
+            24 -> push_u8(out, 239), // out dx, eax (EF)
+            25 -> (push_u8(out, 15) && push_u8(out, 49)), // rdtsc (0F 31)
+            _  -> match op_id <= |fir|::ASM_OP_CATALOG_MAX { true -> push_u8(out, 144), _ -> false }
         }
     }
     machine emit_m18_foreign_x64(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool terminates? {
