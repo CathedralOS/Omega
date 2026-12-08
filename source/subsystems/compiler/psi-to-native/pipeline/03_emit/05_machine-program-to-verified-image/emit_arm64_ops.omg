@@ -388,3 +388,59 @@ public machine emit_align_of_loc_a64(prog: @|pops|::ProgramArena, ir: @|fir|::Fl
         }
     }
 }
+
+// --- AArch64 Single-Use Multiply-Add / Multiply-Subtract Fusion (`madd` / `msub`) ---
+
+public machine is_madd_pair_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, idx: u64, end_i: u64) -> bool terminates? {
+    transition idx < 1023 && idx + 1 < end_i && idx + 1 < 1024 {
+        true -> check_pair(ir, plan, idx, idx + 1),
+        _ -> false
+    }
+    machine check_pair(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, i0: u64, i1: u64) -> bool
+    requires i0 < 1024, i1 < 1024 terminates? {
+        let erased1: bool = (ir.inst_flags[i1] & |fir|::INST_ERASED) != 0;
+        let m: |fir|::Inst = ir.insts[i0];
+        let a: |fir|::Inst = ir.insts[i1];
+        let mul_ok: bool = !erased1 && m.op == |fir|::OP_MUL_TRAP && m.imm == 0
+            && m.type_id != |fir|::TY_U32_WRAP
+            && m.dst > 0 && m.dst < 1024
+            && m.arg0 > 0 && m.arg0 < 1024 && m.arg1 > 0 && m.arg1 < 1024;
+        transition mul_ok {
+            true -> check_use(plan, m.dst, a, i1),
+            _ -> false
+        }
+    }
+    machine check_use(plan: @|ra|::RegAllocPlan, mdst: u64, a: |fir|::Inst, i1: u64) -> bool
+    requires mdst < 1024 terminates? {
+        let single_use: bool = plan.val_use_count[mdst] == 1 && (plan.val_last_use[mdst] as u64) == i1;
+        let is_add: bool = (a.op == |fir|::OP_ADD_TRAP && a.imm == 0) || (a.op == |fir|::OP_ADD_WRAP && a.type_id != |fir|::TY_U32_WRAP);
+        let is_sub: bool = (a.op == |fir|::OP_SUB_TRAP && a.imm == 0) || (a.op == |fir|::OP_SUB_WRAP && a.type_id != |fir|::TY_U32_WRAP);
+        let add_match: bool = is_add && ((a.arg0 == mdst && a.arg1 > 0 && a.arg1 < 1024 && a.arg1 != mdst)
+            || (a.arg1 == mdst && a.arg0 > 0 && a.arg0 < 1024 && a.arg0 != mdst));
+        let sub_match: bool = is_sub && a.arg1 == mdst && a.arg0 > 0 && a.arg0 < 1024 && a.arg0 != mdst;
+        single_use && a.dst > 0 && a.dst < 1024 && (add_match || sub_match)
+    }
+}
+
+public machine emit_madd_pair_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, mul_ins: |fir|::Inst, add_ins: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+    let is_sub: bool = add_ins.op == |fir|::OP_SUB_TRAP || add_ins.op == |fir|::OP_SUB_WRAP;
+    let addend: u64 = match add_ins.arg0 == mul_ins.dst { true -> add_ins.arg1, _ -> add_ins.arg0 };
+    let dr: u8 = |ra|::get_val_reg(plan, add_ins.dst);
+    let r0: u8 = |ra|::get_val_reg(plan, mul_ins.arg0);
+    let r1: u8 = |ra|::get_val_reg(plan, mul_ins.arg1);
+    let r2: u8 = |ra|::get_val_reg(plan, addend);
+    let rd: u32 = match dr != |ra|::REG_NONE { true -> (dr as u32), _ -> |enc|::REG_X16 };
+    let rn: u32 = match r0 != |ra|::REG_NONE { true -> (r0 as u32), _ -> |enc|::REG_X16 };
+    let rm: u32 = match r1 != |ra|::REG_NONE { true -> (r1 as u32), _ -> |enc|::REG_X17 };
+    let ra_r: u32 = match r2 != |ra|::REG_NONE { true -> (r2 as u32), _ -> |enc|::REG_X9 };
+    let ok0: bool = match r0 != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_load_val_gpr(ir, plan, pc, mul_ins.arg0, |enc|::REG_X16, out) };
+    let ok1: bool = ok0 && match r1 != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_load_val_gpr(ir, plan, pc, mul_ins.arg1, |enc|::REG_X17, out) };
+    let ok2: bool = ok1 && match r2 != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_load_val_gpr(ir, plan, pc, addend, |enc|::REG_X9, out) };
+    let w: u32 = match is_sub {
+        true -> |enc|::enc_msub(rd, rn, rm, ra_r),
+        _ -> |enc|::enc_madd(rd, rn, rm, ra_r)
+    };
+    ok2 && |enc|::emit_word(out, w)
+        && match dr != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_store_gpr_val(plan, pc, |enc|::REG_X16, add_ins.dst, out) }
+}
+
