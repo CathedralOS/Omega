@@ -2474,6 +2474,7 @@ public machine emit_arm64_with_ready_plan(
         let is_st: bool = !erased && |ra|::is_self_tail_at(prog, ir, idx, end_i, |ra|::ARCH_A64, false);
         let is_sib: bool = !erased && !is_st && is_sibling_tail_a64(prog, ir, plan, idx, end_i);
         let is_madd: bool = !erased && !is_st && !is_sib && idx < 1023 && |a64o|::is_madd_pair_a64(ir, plan, idx, end_i);
+        let is_shalu: bool = !erased && !is_st && !is_sib && !is_madd && idx < 1023 && |a64o|::is_shifted_alu_pair_a64(ir, plan, idx, end_i);
         let ok: bool = match erased {
             true -> true,
             _ -> match is_st {
@@ -2482,12 +2483,15 @@ public machine emit_arm64_with_ready_plan(
                     true -> emit_tail_call_a64(ir, plan, pc_slots, cs_base, ir.insts[idx], out),
                     _ -> match is_madd && idx < 1023 {
                         true -> |a64o|::emit_madd_pair_a64(ir, plan, pc_slots, ir.insts[idx], ir.insts[idx + 1], out),
-                        _ -> emit_a64_inst(prog, ir, plan, bi, cs_base, abi, ir.insts[idx], out)
+                        _ -> match is_shalu && idx < 1023 {
+                            true -> |a64o|::emit_shifted_alu_pair_a64(ir, plan, pc_slots, ir.insts[idx], ir.insts[idx + 1], out),
+                            _ -> emit_a64_inst(prog, ir, plan, bi, cs_base, abi, ir.insts[idx], out)
+                        }
                     }
                 }
             }
         };
-        let step_n: u64 = match is_st || is_sib || is_madd { true -> 2, _ -> 1 };
+        let step_n: u64 = match is_st || is_sib || is_madd || is_shalu { true -> 2, _ -> 1 };
         transition ok {
             true -> walk_insts(prog, ir, plan, cs_base, abi, bi, idx + step_n, end_i, out),
             _ -> false

@@ -1306,3 +1306,33 @@ public machine a64_str_pair_sp(rt1: u32, rt2: u32, off: u32, out: @mutable |obuf
     }
 }
 
+// 64-bit shifted-register ALU encoder (matches Rust #10402 ShiftedAluI64):
+//   op_kind: 0=ADD (0x8B00_0000), 1=SUB (0xCB00_0000), 2=AND (0x8A00_0000),
+//            3=ORR (0xAA00_0000), 4=EOR (0xCA00_0000)
+//   shift_kind: 0=LSL, 1=LSR, 2=ASR; shift in 1..=63.
+public const A64_SHALU_ADD: u8 = 0;
+public const A64_SHALU_SUB: u8 = 1;
+public const A64_SHALU_AND: u8 = 2;
+public const A64_SHALU_ORR: u8 = 3;
+public const A64_SHALU_EOR: u8 = 4;
+
+public const A64_SHIFT_LSL: u8 = 0;
+public const A64_SHIFT_LSR: u8 = 1;
+public const A64_SHIFT_ASR: u8 = 2;
+
+public machine enc_alu_shifted(op_kind: u8, shift_kind: u8, rd: u32, rn: u32, rm: u32, shift: u32) -> u32 terminates? {
+    let base: u32 = match op_kind {
+        0 -> 2332033024u32, // ADD (0x8B00_0000)
+        1 -> 3405774848u32, // SUB (0xCB00_0000)
+        2 -> 2315255808u32, // AND (0x8A00_0000)
+        3 -> 2852126720u32, // ORR (0xAA00_0000)
+        _ -> 3388997632u32  // EOR (0xCA00_0000)
+    };
+    base | (((shift_kind as u32) & 3u32) << 22)
+        | ((rm & 31u32) << 16)
+        | ((shift & 63u32) << 10)
+        | ((rn & 31u32) << 5)
+        | (rd & 31u32)
+}
+
+
