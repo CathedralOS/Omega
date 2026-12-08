@@ -862,11 +862,7 @@ mod tests {
                 },
                 ownership: Vec::new(),
             });
-            let slice_shape = calling_conventions::ValueShape {
-                byte_size: 16,
-                alignment: 8,
-                class: calling_conventions::ValueClass::IntegerAggregate,
-            };
+            let slice_shape = calling_conventions::ValueShape::integer(16, 8);
             let call_plan = evaluate_call_plan(
                 CallingPolicy::native_for_target(NativeTarget::host()),
                 &CallSignature {
