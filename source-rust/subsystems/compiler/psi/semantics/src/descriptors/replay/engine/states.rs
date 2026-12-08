@@ -148,49 +148,6 @@ impl<'a> Replay<'a> {
             "descriptor case graph or invocation owners are incomplete",
         );
         let order = self.validate_graph_cached(machine)?;
-        let mut normal_exit_positions = machine.normal_exits.clone();
-        normal_exit_positions.sort_unstable();
-        normal_exit_positions.dedup();
-        for (position, calls) in &machine.calls {
-            *failure = incomplete(
-                Some(*position),
-                "descriptor invocation order or cleanup edge is incomplete",
-            );
-            let Some(calls) = calls else {
-                continue;
-            };
-            let step = machine.flow.get(position)?;
-            let normal_exit = normal_exit_positions.binary_search(position).is_ok();
-            if calls.windows(2).any(|pair| pair[0].owner >= pair[1].owner) {
-                return None;
-            }
-            let mut exit_edge = None;
-            let mut operation_seen = false;
-            for call in calls {
-                if matches!(
-                    call.owner,
-                    DescriptorInvocationOwner::Operation(_)
-                        | DescriptorInvocationOwner::InvokeNoNormal(_)
-                ) {
-                    if operation_seen {
-                        return None;
-                    }
-                    operation_seen = true;
-                }
-                if let DescriptorInvocationOwner::Cleanup { edge, .. } = call.owner {
-                    if normal_exit {
-                        if !step.successors.is_empty()
-                            || exit_edge.is_some_and(|previous| previous != edge)
-                        {
-                            return None;
-                        }
-                        exit_edge = Some(edge);
-                    } else if !step.successors.iter().any(|succ| succ.edge == Some(edge)) {
-                        return None;
-                    }
-                }
-            }
-        }
         *failure = incomplete(
             Some(machine.entry),
             "descriptor entry or initial slot inventory is incomplete",
@@ -216,7 +173,7 @@ impl<'a> Replay<'a> {
             flow_by_rank.push(machine.flow.get(&point)?);
         }
         let mut is_normal_exit = vec![false; order.len()];
-        for exit in &normal_exit_positions {
+        for exit in &machine.normal_exits {
             if let Some(&rank) = ranks.get(exit) {
                 is_normal_exit[rank] = true;
             }
@@ -298,7 +255,12 @@ impl<'a> Replay<'a> {
                     && let Some(constructors) = machine.case_constructors.get(&position)
                 {
                     for constructor in constructors {
-                        super::super::case_flow::establish(self, machine, &mut after, constructor)?;
+                        super::super::case_flow::establish_validated(
+                            self,
+                            machine,
+                            &mut after,
+                            constructor,
+                        )?;
                     }
                 }
                 if has_contents_transfers
@@ -737,7 +699,12 @@ impl<'a> Replay<'a> {
                     && let Some(constructors) = machine.case_constructors.get(&position)
                 {
                     for constructor in constructors {
-                        super::super::case_flow::establish(self, machine, &mut after, constructor)?;
+                        super::super::case_flow::establish_validated(
+                            self,
+                            machine,
+                            &mut after,
+                            constructor,
+                        )?;
                     }
                 }
                 if has_contents_transfers

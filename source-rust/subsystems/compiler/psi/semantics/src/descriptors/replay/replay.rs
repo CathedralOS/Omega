@@ -1362,33 +1362,6 @@ impl DescriptorSlotKind {
         }
     }
 
-    pub(crate) fn entry_inventory_indexed(
-        self,
-        types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
-        machine: &DescriptorMachine,
-        root: PlaceId,
-    ) -> Option<DescriptorSlotInventory> {
-        let structural_type = *machine.place_types.get(&root)?;
-        let shared_input = matches!(
-            machine.place_definition(root)?,
-            DescriptorDefinition::Parameter {
-                access: StructuralAccess::SharedBorrow,
-                ..
-            }
-        );
-        let scope = if self.tracks_references() {
-            DescriptorStorageScope::Owned
-        } else {
-            DescriptorStorageScope::Reachable
-        };
-        let inventory = slot_inventory_indexed(self, scope, types, root, structural_type)?;
-        if shared_input {
-            Some(inventory)
-        } else {
-            inventory.fully_enumerated()
-        }
-    }
-
     pub(crate) fn inventory_template_indexed<'t>(
         self,
         types: &'t crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,

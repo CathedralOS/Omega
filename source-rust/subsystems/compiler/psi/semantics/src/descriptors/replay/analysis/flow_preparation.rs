@@ -451,29 +451,52 @@ impl<'a> DescriptorAnalysis<'a> {
             // This is a derived loan-liveness account. Canonical alias
             // observations do not become additional memory operations.
             if step.inputs.iter().any(|(input, _)| input.is_some()) {
-                let mut inputs = Vec::with_capacity(step.inputs.len() * 2);
-                for input in step.observed_inputs() {
-                    inputs.push(input.clone());
-                    if !before.slots.is_direct_storage(input) {
-                        inputs.push(canonical(input)?);
+                let already_canonical =
+                    step.inputs.iter().all(|(input, extra)| {
+                        extra.is_none()
+                            && input.as_ref().is_some_and(|loc| {
+                                before.slots.is_direct_storage(loc)
+                                    && (!loc.path.is_empty()
+                                        || !matches!(
+                                            before.slots.get(loc),
+                                            Some(Some(origins))
+                                                if origins.iter().any(|origin| match origin {
+                                                    Origin::Storage(_) => true,
+                                                    Origin::CapturedStorage(account) => {
+                                                        account.local_coordinate().is_some()
+                                                    }
+                                                    _ => false,
+                                                })
+                                        ))
+                            })
+                    }) && step.inputs.windows(2).all(|pair| pair[0].0 < pair[1].0);
+                if !already_canonical {
+                    let mut inputs = Vec::with_capacity(step.inputs.len() * 2);
+                    for input in step.observed_inputs() {
+                        inputs.push(input.clone());
+                        if !before.slots.is_direct_storage(input) {
+                            inputs.push(canonical(input)?);
+                        }
+                        if input.path.is_empty()
+                            && let Some(Some(origins)) = before.slots.get(input)
+                        {
+                            inputs.extend(origins.iter().filter_map(|origin| match origin {
+                                Origin::Storage(location) => Some(location.clone()),
+                                Origin::CapturedStorage(account) => {
+                                    account.local_coordinate().cloned()
+                                }
+                                _ => None,
+                            }));
+                        }
                     }
-                    if input.path.is_empty()
-                        && let Some(Some(origins)) = before.slots.get(input)
-                    {
-                        inputs.extend(origins.iter().filter_map(|origin| match origin {
-                            Origin::Storage(location) => Some(location.clone()),
-                            Origin::CapturedStorage(account) => account.local_coordinate().cloned(),
-                            _ => None,
-                        }));
+                    if inputs.len() > 1 {
+                        inputs.sort_unstable();
+                        inputs.dedup();
                     }
+                    step.inputs.clear();
+                    step.inputs
+                        .extend(inputs.into_iter().map(|input| (Some(input), None)));
                 }
-                if inputs.len() > 1 {
-                    inputs.sort_unstable();
-                    inputs.dedup();
-                }
-                step.inputs.clear();
-                step.inputs
-                    .extend(inputs.into_iter().map(|input| (Some(input), None)));
             } else {
                 step.inputs.clear();
             }

@@ -690,26 +690,50 @@ impl DescriptorMachine {
                 }
                 continue;
             }
+            let is_normal_exit = self.normal_exits.contains(&position);
             let mut exit_edge = None;
-            let mut successor_edges = BTreeSet::new();
-            for edge in &step.successors {
-                if let Some(edge) = edge.edge
-                    && !successor_edges.insert(edge)
-                {
+            let mut large_successor_edges: Option<Vec<semantic_vocabulary::EdgeId>> = None;
+            if step.successors.len() <= 8 {
+                for (index, edge) in step.successors.iter().enumerate() {
+                    if let Some(edge_id) = edge.edge
+                        && step.successors[..index]
+                            .iter()
+                            .any(|prev| prev.edge == Some(edge_id))
+                    {
+                        return None;
+                    }
+                }
+            } else {
+                let mut edges: Vec<semantic_vocabulary::EdgeId> = step
+                    .successors
+                    .iter()
+                    .filter_map(|edge| edge.edge)
+                    .collect();
+                edges.sort_unstable();
+                if edges.windows(2).any(|pair| pair[0] == pair[1]) {
                     return None;
                 }
+                large_successor_edges = Some(edges);
             }
             for call in calls {
                 let DescriptorInvocationOwner::Cleanup { edge, .. } = call.owner else {
                     return None;
                 };
-                if self.normal_exits.contains(&position) && step.successors.is_empty() {
-                    if exit_edge.is_some_and(|selected| selected != edge) {
+                if is_normal_exit {
+                    if !step.successors.is_empty()
+                        || exit_edge.is_some_and(|selected| selected != edge)
+                    {
                         return None;
                     }
                     exit_edge = Some(edge);
-                } else if !successor_edges.contains(&edge) {
-                    return None;
+                } else {
+                    let has_edge = match &large_successor_edges {
+                        Some(edges) => edges.binary_search(&edge).is_ok(),
+                        None => step.successors.iter().any(|succ| succ.edge == Some(edge)),
+                    };
+                    if !has_edge {
+                        return None;
+                    }
                 }
             }
         }
