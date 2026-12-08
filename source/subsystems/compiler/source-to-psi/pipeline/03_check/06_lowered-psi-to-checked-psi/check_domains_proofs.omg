@@ -501,6 +501,19 @@ requires pid < |fir|::MAX_PLACES terminates? {
     }
 }
 
+// Access width in slice elements: 1 for normal indexing, 4 for u32 / 8 for u64
+// unaligned little-endian accesses on `@[u8]` slices, or 0 for an invalid carrier.
+machine slice_access_width(prog: @|pops|::ProgramArena, elem_ty: u16, access_ty: u16, imm: u64) -> u64 terminates? {
+    let et: u16 = |fir|::strip_domains(prog, elem_ty);
+    let at: u16 = |fir|::strip_domains(prog, access_ty);
+    match {
+        imm != 0 || et != |fir|::TY_U8 || at == |fir|::TY_NONE || at == |fir|::TY_U8 -> 1,
+        at == |fir|::TY_U32 -> 4,
+        at == |fir|::TY_U64 -> 8,
+        _ -> 0
+    }
+}
+
 public machine check_slice_read_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable |cst|::CheckState) -> bool terminates? {
     transition ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 <= ir.place_count && ins.arg0 < |fir|::MAX_PLACES && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS {
         true -> verify(prog, ir, ins, idx, ins.dst, ins.arg0, ins.arg1, cs),
@@ -509,14 +522,16 @@ public machine check_slice_read_inst(prog: @|pops|::ProgramArena, ir: @|fir|::Fl
     machine verify(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, pid: u64, idx_v: u64, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS, pid < |fir|::MAX_PLACES, idx_v < |fir|::MAX_VALS terminates? {
         let p: |fir|::Place = ir.places[pid];
+        let width: u64 = slice_access_width(prog, p.elem_type, ins.type_id, ins.imm);
         let len_v: u64 = cs.slice_len_val[pid];
         let flen: u64 = slice_place_fixed_len(ir, pid, cs);
-        let in_b: bool = cs.val_known[idx_v] == 1 && cs.val_lo_neg[idx_v] == 0
-            && ((len_v > 0 && |crel|::has_rel_lt(ir, cs, idx_v, len_v))
-                || (flen > 0 && cs.val_hi_neg[idx_v] == 0 && cs.val_hi[idx_v] < flen));
+        let in_b: bool = width >= 1 && width <= 8 && cs.val_known[idx_v] == 1 && cs.val_lo_neg[idx_v] == 0
+            && ((len_v > 0 && |crel|::has_rel_add_le(ir, cs, idx_v, width, len_v))
+                || (flen >= width && cs.val_hi_neg[idx_v] == 0 && cs.val_hi[idx_v] <= flen - width));
+        let res_ty: u16 = match width > 1 { true -> ins.type_id, _ -> p.elem_type };
         transition {
-            |fir|::strip_domains(prog, p.type_id) != |fir|::TY_SLICE -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
-            in_b && p.elem_type == |fir|::TY_U8 && p.mutable_flag == 0 -> {
+            |fir|::strip_domains(prog, p.type_id) != |fir|::TY_SLICE || width == 0 -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
+            in_b && width == 1 && p.elem_type == |fir|::TY_U8 && p.mutable_flag == 0 -> {
                 let pk: u16 = |cown|::place_val_key(ir, cs, pid);
                 let nonul_ok: bool = (p.kind == |fir|::PLACE_PARAM && |cmem|::known_observation(ir, cs, pid, 1, idx) == 1) || |cown|::bobs_lookup(cs, pk, 1) == 1;
                 let ascii_ok: bool = (p.kind == |fir|::PLACE_PARAM && |cmem|::known_observation(ir, cs, pid, 4, idx) == 1) || |cown|::bobs_lookup(cs, pk, 4) == 1;
@@ -524,7 +539,7 @@ public machine check_slice_read_inst(prog: @|pops|::ProgramArena, ir: @|fir|::Fl
                 let hi: u64 = match ascii_ok { true -> 127, _ -> 255 };
                 |cint|::set_val_bounds(dst, |cint|::SmInt { neg: 0, mag: lo }, |cint|::SmInt { neg: 0, mag: hi }, cs)
             },
-            in_b -> |cint|::set_val_bounds(dst, |cint|::carrier_min_p(prog, p.elem_type), |cint|::carrier_max_sm_p(prog, p.elem_type), cs),
+            in_b -> |cint|::set_val_bounds(dst, |cint|::carrier_min_p(prog, res_ty), |cint|::carrier_max_sm_p(prog, res_ty), cs),
             _ -> |cint|::reject(cs, |cst|::CHK_INDEX_OOB, idx, ins.src_tok)
         }
     }
@@ -538,17 +553,20 @@ public machine check_slice_write_inst(prog: @|pops|::ProgramArena, ir: @|fir|::F
     machine verify(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, pid: u64, idx_v: u64, val_v: u64, cs: @mutable |cst|::CheckState) -> bool
     requires pid < |fir|::MAX_PLACES, idx_v < |fir|::MAX_VALS, val_v < 1024 terminates? {
         let p: |fir|::Place = ir.places[pid];
+        let width: u64 = slice_access_width(prog, p.elem_type, ins.type_id, ins.imm);
         let len_v: u64 = cs.slice_len_val[pid];
         let flen: u64 = slice_place_fixed_len(ir, pid, cs);
-        let in_b: bool = cs.val_known[idx_v] == 1 && cs.val_lo_neg[idx_v] == 0
-            && ((len_v > 0 && |crel|::has_rel_lt(ir, cs, idx_v, len_v))
-                || (flen > 0 && cs.val_hi_neg[idx_v] == 0 && cs.val_hi[idx_v] < flen));
+        let in_b: bool = width >= 1 && width <= 8 && cs.val_known[idx_v] == 1 && cs.val_lo_neg[idx_v] == 0
+            && ((len_v > 0 && |crel|::has_rel_add_le(ir, cs, idx_v, width, len_v))
+                || (flen >= width && cs.val_hi_neg[idx_v] == 0 && cs.val_hi[idx_v] <= flen - width));
+        let val_ty: u16 = match width > 1 { true -> ins.type_id, _ -> p.elem_type };
         let vlo: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[val_v], mag: cs.val_lo[val_v] };
         let vhi: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[val_v], mag: cs.val_hi[val_v] };
         transition {
             |fir|::strip_domains(prog, p.type_id) != |fir|::TY_SLICE || p.mutable_flag != 1 -> |cint|::reject(cs, |cst|::CHK_IMMUTABLE_WRITE, idx, ins.src_tok),
+            width == 0 -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
             !in_b -> |cint|::reject(cs, |cst|::CHK_INDEX_OOB, idx, ins.src_tok),
-            cs.val_known[val_v] == 1 && |cint|::sm_le(|cint|::carrier_min_p(prog, p.elem_type), vlo) && |cint|::sm_le(vhi, |cint|::carrier_max_sm_p(prog, p.elem_type)) -> {
+            cs.val_known[val_v] == 1 && |cint|::sm_le(|cint|::carrier_min_p(prog, val_ty), vlo) && |cint|::sm_le(vhi, |cint|::carrier_max_sm_p(prog, val_ty)) -> {
                 |crel|::invalidate_elem_cache_place(pid, cs);
                 |cown|::invalidate_place_keys(ir, pid, cs);
                 let lid: u64 = cs.place_loan_id[pid] as u64;

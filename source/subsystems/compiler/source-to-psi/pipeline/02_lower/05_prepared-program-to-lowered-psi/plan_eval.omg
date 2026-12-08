@@ -1164,10 +1164,11 @@ machine run_vm(src: @[u8], prog: @|pops|::ProgramArena, pool: @EvalIrPool, vm: @
             33 -> { set_reg(vm, rb, ins.dst, a0v +% a1v); walk(src, prog, pool, vm) }, // OP_ADD_WRAP
             34 -> { set_reg(vm, rb, ins.dst, a0v -% a1v); walk(src, prog, pool, vm) }, // OP_SUB_WRAP
             35 -> { let sa: u64 = read_pa(vm, pb, ins.arg0); let slen35: u64 = mem_read_u64(vm, vm_add_off(sa, 8), 8, false); set_reg(vm, rb, ins.dst, slen35); walk(src, prog, pool, vm) }, // OP_SLICE_LEN
-            36 -> { let sa: u64 = read_pa(vm, pb, ins.arg0); let dp: u64 = mem_read_u64(vm, sa, 8, false); let sb36: u64 = mem_read_u64(vm, vm_add_off(dp, a1v), 1, false); set_reg(vm, rb, ins.dst, sb36); walk(src, prog, pool, vm) }, // OP_SLICE_READ
+            36 -> { let sa: u64 = read_pa(vm, pb, ins.arg0); let dp: u64 = mem_read_u64(vm, sa, 8, false); let sz36: u64 = match ins.type_id == |fir|::TY_NONE { true -> 1, _ -> |fir|::scalar_byte_size(ins.type_id) }; let sb36: u64 = mem_read_u64(vm, vm_add_off(dp, a1v), sz36, false); set_reg(vm, rb, ins.dst, sb36); walk(src, prog, pool, vm) }, // OP_SLICE_READ
             37 -> { let da: u64 = read_pa(vm, pb, ins.arg0); let ha: u64 = read_pa(vm, pb, ins.arg1); mem_write_u64(vm, ha, da, 8); mem_write_u64(vm, vm_add_off(ha, 8), ins.imm, 8); set_reg(vm, rb, ins.dst, ha); walk(src, prog, pool, vm) }, // OP_MAKE_SLICE
             40 -> { set_reg(vm, rb, ins.dst, a0v ^ 18446744073709551615u64); walk(src, prog, pool, vm) }, // OP_BIT_NOT
             41 -> { set_reg(vm, rb, ins.dst, a0v ^ a1v); walk(src, prog, pool, vm) }, // OP_BIT_XOR
+            42 -> { let sa: u64 = read_pa(vm, pb, ins.dst); let dp: u64 = mem_read_u64(vm, sa, 8, false); let sz42: u64 = match ins.type_id == |fir|::TY_NONE { true -> 1, _ -> |fir|::scalar_byte_size(ins.type_id) }; mem_write_u64(vm, vm_add_off(dp, a0v), a1v, sz42); walk(src, prog, pool, vm) }, // OP_SLICE_WRITE
             44 -> { exec_make_case(prog, pool, vm, fr, f_ca, ins); walk(src, prog, pool, vm) }, // OP_MAKE_CASE
             45 -> { let pa: u64 = read_pa(vm, pb, ins.arg0); let ta: u64 = match ins.imm != 0 { true -> mem_read_u64(vm, pa, 8, false), _ -> pa }; let tv45: u64 = mem_read_u64(vm, ta, 1, false); set_reg(vm, rb, ins.dst, tv45); walk(src, prog, pool, vm) }, // OP_GET_TAG
             46 -> { let pa: u64 = read_pa(vm, pb, ins.arg0); let cv46: u64 = mem_read_u64(vm, vm_add_off(pa, ins.imm), 8, false); set_reg(vm, rb, ins.dst, cv46); walk(src, prog, pool, vm) }, // OP_CASE_PAYLOAD
