@@ -15,6 +15,7 @@ fn service_memberships(
     if boundary.membership_requires.is_empty() && boundary.membership_ensures.is_empty() {
         return Ok(Vec::new());
     }
+    let type_index = StructuralTypeIndex::new(&module.types.structural_types);
     validate_roster(None, &boundary.membership_ensures).map_err(|error| error.detail)?;
     let binding = boundary_binding(None, boundary).map_err(|error| error.detail)?;
     let identity = |index| {
@@ -36,9 +37,14 @@ fn service_memberships(
                 row,
             ));
         }
-        let (kind, index, binding) =
-            inputs::formal_binding(module, &scalar, &boundary.structural_parameters, row, None)
-                .map_err(|error| error.detail)?;
+        let (kind, index, binding) = inputs::formal_binding(
+            &type_index,
+            &scalar,
+            &boundary.structural_parameters,
+            row,
+            None,
+        )
+        .map_err(|error| error.detail)?;
         let position = boundary
             .parameter_positions(kind)
             .nth(index)
@@ -64,7 +70,7 @@ fn service_memberships(
     for projected in inputs.chain(outputs) {
         let (subject, binding, row) = projected?;
         let _ = binding
-            .membership(module, None, row)
+            .membership(module, &type_index, None, row)
             .map_err(|error| error.detail)?;
         let (path, domain) = match row {
             RuntimeDomainMembership::Scalar { subject, domain } => {
@@ -89,10 +95,8 @@ fn service_memberships(
                     |row| row.id == *domain,
                 )
                 .ok_or("boundary membership names no unique structural domain")?;
-                let carrier =
-                    crate::exactly_one::exactly_one(module.types.structural_types.iter(), |row| {
-                        row.id == domain.carrier
-                    })
+                let carrier = type_index
+                    .unique(domain.carrier)
                     .ok_or("boundary membership structural domain has no unique carrier")?;
                 let domain_text = identity(domain.identity)?;
                 let carrier_text = identity(carrier.identity)?;
@@ -110,7 +114,7 @@ fn service_memberships(
                 portable.push(match step {
                     Path::Field(field) => {
                         let field = crate::observed_field_declaration(
-                            module.types.structural_types.iter(),
+                            &type_index,
                             *carrier,
                             &path[..ordinal],
                             *field,
@@ -120,7 +124,7 @@ fn service_memberships(
                     }
                     Path::Case(case) => {
                         let tip = crate::canonical_structural_path_tip(
-                            module.types.structural_types.iter(),
+                            &type_index,
                             *carrier,
                             &path[..ordinal],
                         )

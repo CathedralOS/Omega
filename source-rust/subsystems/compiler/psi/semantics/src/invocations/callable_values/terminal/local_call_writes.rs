@@ -2,15 +2,16 @@
 //! package may modify can be placed in the caller's live storage.
 use super::super::borrowed_call_frame::{BorrowedCallFrame, closed_callback, numeric_storage};
 use super::*;
-use crate::descriptor_lifetimes::descriptor_path;
+use crate::descriptor_lifetimes::StructuralTypeIndex;
 use crate::descriptor_results::DescriptorContentsQuery;
-use crate::{SharedMutation, packages::CheckedPackageSites, shared_mutation};
+use crate::{SharedMutation, packages::CheckedPackageSites, shared_mutation_indexed};
 #[cfg(test)]
 use semantic_vocabulary::ScalarType;
 use terminal_psi::{Operation, StructuralPathSegment as Step, TerminalMachine, TerminalModule};
 
 pub(super) fn refine_package_writes(
     module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     graph: &mut [DescriptorMachine],
     packages: &CheckedPackageSites,
 ) {
@@ -20,8 +21,11 @@ pub(super) fn refine_package_writes(
     // Read every cut against the original conservative graph. One refinement
     // must never become the evidence for another.
     let mut changes = Vec::new();
-    let mut references =
-        DescriptorAnalysis::with_reference_slots(&module.types.structural_types, &*graph);
+    let mut references = DescriptorAnalysis::with_reference_slots_indexed(
+        &module.types.structural_types,
+        type_index,
+        &*graph,
+    );
     for (ordinal, flow) in graph.iter().enumerate() {
         let Some(machine) = module.machine(flow.id) else {
             continue;
@@ -60,9 +64,9 @@ pub(super) fn refine_package_writes(
     }
 }
 
-fn read_only_numeric_storage(module: &TerminalModule, id: StructuralTypeId) -> bool {
-    numeric_storage(&module.types.structural_types, id)
-        && shared_mutation(module.types.structural_types.iter(), id, &[]) == SharedMutation::None
+fn read_only_numeric_storage(type_index: &StructuralTypeIndex<'_>, id: StructuralTypeId) -> bool {
+    numeric_storage(type_index.types(), id)
+        && shared_mutation_indexed(type_index, id, &[]) == SharedMutation::None
 }
 
 /// Recover the checked lender of every opened input. A mutable borrow of
@@ -97,20 +101,21 @@ fn local_opened_callback(
     if homes.len() != call.structural_arguments.len() {
         return None;
     }
+    let type_index = references.type_index();
     let mut writes = Vec::new();
     for (actual, (_, home)) in call.structural_arguments.iter().zip(homes) {
         let root = machine.structural_place_type(home.root)?;
-        let types = &module.types.structural_types;
-        let path = descriptor_path(types, root, &home.path)?;
-        let concrete = crate::runtime_structural_path_tip(types.iter(), root, &path)?;
+        let path = type_index.descriptor_path(root, &home.path)?;
+        let concrete = crate::runtime_structural_path_tip(type_index, root, &path)?;
         match actual.access {
-            StructuralAccess::SharedBorrow if read_only_numeric_storage(module, concrete.id) => {}
+            StructuralAccess::SharedBorrow
+                if read_only_numeric_storage(type_index, concrete.id) => {}
             StructuralAccess::MutableBorrow
                 if machine.structural_parameter(home.root).is_none()
                     && path
                         .iter()
                         .all(|step| matches!(step, Step::Field(_) | Step::FixedIndex(_)))
-                    && numeric_storage(&module.types.structural_types, concrete.id) =>
+                    && numeric_storage(type_index.types(), concrete.id) =>
             {
                 writes.push(Some(DescriptorContentsQuery::from_location(&home)));
             }
@@ -208,9 +213,15 @@ mod tests {
             .types
             .structural_types
             .push(record(StructuralFieldType::Scalar(ScalarType::Boolean)));
-        assert!(read_only_numeric_storage(&module, id));
+        assert!(read_only_numeric_storage(
+            &StructuralTypeIndex::new(&module.types.structural_types),
+            id
+        ));
         module.types.structural_types[0] = record(StructuralFieldType::Atomic(ScalarType::Boolean));
         assert!(numeric_storage(&module.types.structural_types, id));
-        assert!(!read_only_numeric_storage(&module, id));
+        assert!(!read_only_numeric_storage(
+            &StructuralTypeIndex::new(&module.types.structural_types),
+            id
+        ));
     }
 }

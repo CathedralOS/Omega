@@ -20,6 +20,7 @@ impl SubjectBinding {
     pub(super) fn membership(
         &self,
         module: &TerminalModule,
+        type_index: &StructuralTypeIndex<'_>,
         machine: Option<MachineId>,
         row: &RuntimeDomainMembership,
     ) -> Judged<Fact> {
@@ -42,18 +43,14 @@ impl SubjectBinding {
                 if root != *formal || version != ContentPlaceVersion::Current {
                     return Err(invalid());
                 }
-                let selected = canonical_descriptor_location(
-                    &module.types.structural_types,
-                    *formal,
-                    *carrier,
-                    path,
-                )
-                .ok_or_else(|| {
-                    unavailable(
-                        machine,
-                        "routed membership projection has no exact carrier path",
-                    )
-                })?;
+                let selected = type_index
+                    .canonical_descriptor_location(*formal, *carrier, path)
+                    .ok_or_else(|| {
+                        unavailable(
+                            machine,
+                            "routed membership projection has no exact carrier path",
+                        )
+                    })?;
                 selected
                     .transported(&DescriptorLocation::whole(*formal), actual)
                     .ok_or_else(invalid)
@@ -112,11 +109,8 @@ impl SubjectBinding {
                         unavailable(machine, "routed membership names an absent scalar domain")
                     })?;
                 if declared.carrier != subject.scalar_type()
-                    || crate::canonical_primitive_read_type(
-                        module.types.structural_types.iter(),
-                        *carrier,
-                        path,
-                    ) != Some(subject.scalar_type())
+                    || crate::canonical_primitive_read_type(type_index, *carrier, path)
+                        != Some(subject.scalar_type())
                 {
                     return Err(invalid());
                 }
@@ -148,12 +142,8 @@ impl SubjectBinding {
                             "routed membership names an absent structural domain",
                         )
                     })?;
-                if crate::canonical_structural_path_tip(
-                    module.types.structural_types.iter(),
-                    *carrier,
-                    path,
-                )
-                .map(|row| row.id)
+                if crate::canonical_structural_path_tip(type_index, *carrier, path)
+                    .map(|row| row.id)
                     != Some(declared.carrier)
                 {
                     return Err(invalid());
@@ -205,14 +195,14 @@ pub(super) struct NormalSubjects<'a> {
 impl NormalSubjects<'_> {
     pub(super) fn binding(
         &self,
-        module: &TerminalModule,
+        type_index: &StructuralTypeIndex<'_>,
         row: &RuntimeDomainMembership,
         args: Option<inputs::Arguments<'_>>,
     ) -> Judged<SubjectBinding> {
         if is_result_subject(&self.result, row) {
             Ok(self.result.clone())
         } else {
-            inputs::formal_binding(module, self.values, self.places, row, args)
+            inputs::formal_binding(type_index, self.values, self.places, row, args)
                 .map(|(_, _, binding)| binding)
         }
     }
@@ -220,14 +210,15 @@ impl NormalSubjects<'_> {
     pub(super) fn validate<'a>(
         &self,
         module: &TerminalModule,
+        type_index: &StructuralTypeIndex<'_>,
         machine: Option<MachineId>,
         rows: &[RuntimeDomainMembership],
         clauses: impl Clone + Iterator<Item = &'a semantic_vocabulary::Proposition>,
     ) -> Judged<()> {
         validate_roster(machine, rows)?;
         for row in rows {
-            let binding = self.binding(module, row, None)?;
-            binding.membership(module, machine, row)?;
+            let binding = self.binding(type_index, row, None)?;
+            binding.membership(module, type_index, machine, row)?;
             validate_predicates(
                 module,
                 machine,
@@ -263,7 +254,7 @@ pub(super) fn scalar_declarations(
 }
 
 pub(super) fn structural_declaration(
-    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     machine: Option<MachineId>,
     root: PlaceId,
     ty: StructuralTypeId,
@@ -294,19 +285,14 @@ pub(super) fn structural_declaration(
         facts.push(Fact {
             subject: Subject::Storage {
                 version: ContentPlaceVersion::Current,
-                location: descriptor_location(
-                    &module.types.structural_types,
-                    root,
-                    ty,
-                    &row.path,
-                    None,
-                )
-                .ok_or_else(|| {
-                    unavailable(
-                        machine,
-                        "declared membership lost its concrete structural path",
-                    )
-                })?,
+                location: type_index
+                    .descriptor_location(root, ty, &row.path, None)
+                    .ok_or_else(|| {
+                        unavailable(
+                            machine,
+                            "declared membership lost its concrete structural path",
+                        )
+                    })?,
             },
             domain: Domain::Structural(row.domain),
         });
@@ -315,14 +301,14 @@ pub(super) fn structural_declaration(
 }
 
 pub(super) fn parameter_declarations(
-    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     machine: MachineId,
     parameters: &[StructuralParameterDeclaration],
 ) -> Judged<Vec<Fact>> {
     let mut facts = Vec::new();
     for parameter in parameters {
         facts.extend(structural_declaration(
-            module,
+            type_index,
             Some(machine),
             parameter.place,
             parameter.structural_type,
@@ -335,6 +321,7 @@ pub(super) fn parameter_declarations(
 
 pub(super) fn call_contract(
     module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     declared: Option<terminal_psi::ModuleInvocationInputs<'_, TargetMachineCallable>>,
     callable: Option<terminal_psi::CallableInvocationInputs<'_>>,
@@ -359,9 +346,12 @@ pub(super) fn call_contract(
         };
         rows.iter()
             .map(|row| {
-                subjects
-                    .binding(module, row, args)?
-                    .membership(module, Some(machine.id), row)
+                subjects.binding(type_index, row, args)?.membership(
+                    module,
+                    type_index,
+                    Some(machine.id),
+                    row,
+                )
             })
             .collect()
     };
@@ -405,8 +395,7 @@ pub(super) fn call_contract(
                         let Some(root_type) = machine.structural_place_type(actual.place) else {
                             continue;
                         };
-                        let Some(base) = descriptor_location(
-                            &module.types.structural_types,
+                        let Some(base) = type_index.descriptor_location(
                             actual.place,
                             root_type,
                             &actual.path,
@@ -431,8 +420,7 @@ pub(super) fn call_contract(
                             }
                             let mut full_path = actual.path.clone();
                             full_path.extend_from_slice(&row.path);
-                            let Some(location) = descriptor_location(
-                                &module.types.structural_types,
+                            let Some(location) = type_index.descriptor_location(
                                 actual.place,
                                 root_type,
                                 &full_path,
@@ -450,14 +438,17 @@ pub(super) fn call_contract(
                         }
                     }
                 }
-                (inputs::of_contract(module, header, arguments)?, produced)
+                (
+                    inputs::of_contract(module, type_index, header, arguments)?,
+                    produced,
+                )
             }
             TargetMachineCallable::Boundary(callee) => {
                 let boundary = module.boundary_machine(callee).ok_or_else(|| {
                     unavailable(machine.id, "membership call lost its boundary declaration")
                 })?;
                 (
-                    inputs::of_boundary(module, boundary, arguments)?,
+                    inputs::of_boundary(module, type_index, boundary, arguments)?,
                     if boundary.membership_ensures.is_empty() || actual_result.is_none() {
                         Vec::new()
                     } else {
@@ -492,7 +483,7 @@ pub(super) fn call_contract(
             places: call.structural_arguments,
         });
         (
-            inputs::of_contract(module, &contract.proof, arguments)?,
+            inputs::of_contract(module, type_index, &contract.proof, arguments)?,
             produce(
                 &contract.proof.parameters,
                 &contract.proof.structural_parameters,
@@ -512,6 +503,7 @@ pub(super) fn call_contract(
 /// declaration publishes none.
 pub(super) fn call_premises(
     module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     declared: Option<terminal_psi::ModuleInvocationInputs<'_, TargetMachineCallable>>,
     callable: Option<terminal_psi::CallableInvocationInputs<'_>>,
@@ -527,6 +519,7 @@ pub(super) fn call_premises(
             })?;
         return inputs::premises_of_contract(
             module,
+            type_index,
             header,
             Some(inputs::Arguments {
                 machine,
@@ -545,6 +538,7 @@ pub(super) fn call_premises(
             })?;
         return inputs::premises_of_contract(
             module,
+            type_index,
             &contract.proof,
             Some(inputs::Arguments {
                 machine,
@@ -558,6 +552,7 @@ pub(super) fn call_premises(
 
 pub(super) fn operation_call(
     module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
 ) -> Judged<(Vec<Fact>, Vec<Fact>)> {
@@ -576,6 +571,7 @@ pub(super) fn operation_call(
     };
     Ok(call_contract(
         module,
+        type_index,
         machine,
         operation.declared_invocation(),
         operation.kind.callable_invocation(),
@@ -595,6 +591,7 @@ pub(super) struct Event {
 
 pub(super) fn operation_event(
     module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
 ) -> Judged<Event> {
@@ -602,7 +599,7 @@ pub(super) fn operation_event(
         OperationResult::Unit => Vec::new(),
         OperationResult::Scalar(value) => scalar_declarations(module, std::slice::from_ref(value))?,
         OperationResult::Structural(value) => structural_declaration(
-            module,
+            type_index,
             Some(machine.id),
             value.place,
             value.structural_type,
@@ -610,9 +607,10 @@ pub(super) fn operation_event(
             &value.projected_qualifications,
         )?,
     };
-    let (required, produced) = operation_call(module, machine, operation)?;
+    let (required, produced) = operation_call(module, type_index, machine, operation)?;
     let premises = call_premises(
         module,
+        type_index,
         machine,
         operation.declared_invocation(),
         operation.kind.callable_invocation(),

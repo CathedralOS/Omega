@@ -3,6 +3,7 @@ use super::*;
 
 pub(super) fn checked_store(
     module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
     index: u32,
@@ -21,7 +22,7 @@ pub(super) fn checked_store(
             if value.access != StructuralAccess::Owned || !value.path.is_empty() {
                 return Err("a package field store needs a whole projected reference");
             }
-            let ty = argument_type(module, machine, value)
+            let ty = argument_type(type_index, machine, value)
                 .ok_or("a package field store has no source type")?;
             (
                 *destination,
@@ -51,7 +52,7 @@ pub(super) fn checked_store(
         }
         _ => return Err("a package field store site needs an ordinary field store"),
     };
-    let declaration = fields(module, opened.record)?
+    let declaration = fields_indexed(type_index, opened.record)?
         .iter()
         .find(|row| row.id == field && !row.relevance.is_erased())
         .ok_or("a package store names an absent field")?;
@@ -71,6 +72,7 @@ pub(super) fn checked_store(
     if !super::subjects::same_storage_at(module, machine, operation, opened, destination, parent)
         || enters_package(
             module,
+            type_index,
             machine,
             terminal_psi::OperationProjection {
                 root: destination,
@@ -96,6 +98,7 @@ pub(super) fn checked_store(
         || source.witnesses != opened.witnesses
         || !versions::same_storage_version(
             module,
+            type_index,
             machine,
             source,
             producer,
@@ -107,13 +110,14 @@ pub(super) fn checked_store(
     }
     let schema = schema(module, opened.record)?;
     let substitution = Substitution {
+        type_index,
         public: &schema.witnesses,
         actual: &opened.witnesses,
     };
     if !schema
         .witnesses
         .iter()
-        .any(|w| fields::uses_witness(module, &declaration.field_type, *w))
+        .any(|w| fields::uses_witness(module, type_index, &declaration.field_type, *w))
         || !substitution.admits(module, &declaration.field_type, &actual)
     {
         return Err("a package field store changes the destination's witness type");

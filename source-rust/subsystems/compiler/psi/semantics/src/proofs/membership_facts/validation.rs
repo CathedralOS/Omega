@@ -51,7 +51,10 @@ pub(super) fn validate_roster(
     Ok(())
 }
 
-pub(super) fn validate_boundary_headers(module: &TerminalModule) -> Judged<()> {
+pub(super) fn validate_boundary_headers(
+    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
+) -> Judged<()> {
     let diagnostic = None;
     for boundary in &module.interfaces.boundary_machines {
         if !boundary.membership_requires.is_empty() {
@@ -60,6 +63,7 @@ pub(super) fn validate_boundary_headers(module: &TerminalModule) -> Judged<()> {
                 .ok_or_else(|| unavailable(None, "input membership lost its boundary formals"))?;
             inputs::validate_header(
                 module,
+                type_index,
                 &values,
                 &boundary.structural_parameters,
                 &boundary.membership_requires,
@@ -79,6 +83,7 @@ pub(super) fn validate_boundary_headers(module: &TerminalModule) -> Judged<()> {
         }
         .validate(
             module,
+            type_index,
             diagnostic,
             &boundary.membership_ensures,
             boundary.scalar_ensures.iter(),
@@ -174,8 +179,11 @@ pub(super) fn validate_predicates<'a>(
     Ok(())
 }
 
-pub(super) fn validate_headers(module: &TerminalModule) -> Judged<()> {
-    validate_boundary_headers(module)?;
+pub(super) fn validate_headers(
+    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
+) -> Judged<()> {
+    validate_boundary_headers(module, type_index)?;
     let machines = module
         .machines
         .iter()
@@ -201,7 +209,7 @@ pub(super) fn validate_headers(module: &TerminalModule) -> Judged<()> {
             )
         });
     for (machine, contract, result) in machines.chain(callable).chain(declarations) {
-        inputs::validate_contract(module, contract)?;
+        inputs::validate_contract(module, type_index, contract)?;
         NormalSubjects {
             values: &contract.parameters,
             places: &contract.structural_parameters,
@@ -209,6 +217,7 @@ pub(super) fn validate_headers(module: &TerminalModule) -> Judged<()> {
         }
         .validate(
             module,
+            type_index,
             machine,
             &contract.membership_ensures,
             contract.ensures.iter().map(|clause| &clause.proposition),
@@ -217,10 +226,14 @@ pub(super) fn validate_headers(module: &TerminalModule) -> Judged<()> {
     Ok(())
 }
 
-pub(super) fn seed_entry(module: &TerminalModule, machine: &TerminalMachine) -> Judged<Vec<Fact>> {
+pub(super) fn seed_entry(
+    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
+    machine: &TerminalMachine,
+) -> Judged<Vec<Fact>> {
     let mut entry = scalar_declarations(module, &machine.parameters)?;
     entry.extend(parameter_declarations(
-        module,
+        type_index,
         machine.id,
         &machine.structural_parameters,
     )?);

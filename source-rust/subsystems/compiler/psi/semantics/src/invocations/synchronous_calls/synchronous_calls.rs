@@ -372,7 +372,7 @@ impl<'module> SynchronousCallGraph<'module> {
                     .map(CallableValueProgram::into_rows)
                 })
                 .as_ref()
-                .map(|rows| rows.view(self.module))
+                .map(|rows| rows.view(self.module, None))
                 .map_err(Clone::clone),
             CallableValueSource::Shared { analyses, bindings } => {
                 let bindings = bindings

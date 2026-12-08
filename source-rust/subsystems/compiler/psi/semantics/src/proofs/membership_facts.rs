@@ -54,7 +54,6 @@ use terminal_psi::{
 };
 
 use crate::descriptors::descriptor_lifetimes::{
-    DescriptorLocation, DescriptorPathSegment, DescriptorPosition, canonical_descriptor_location,
-    descriptor_location,
+    DescriptorLocation, DescriptorPathSegment, DescriptorPosition, StructuralTypeIndex,
 };
 use crate::descriptors::row_source::DescriptorRowSource;

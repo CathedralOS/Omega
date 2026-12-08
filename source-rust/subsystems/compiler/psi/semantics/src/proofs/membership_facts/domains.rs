@@ -42,31 +42,22 @@ pub(super) fn domain_supplies(module: &TerminalModule, actual: Domain, required:
 /// Missing metadata contributes nothing; it cannot supply a new membership.
 pub(super) fn declared_scalar_domains<'module>(
     module: &'module TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     carrier: StructuralTypeId,
     location: &DescriptorLocation,
 ) -> Option<&'module [ScalarDomainId]> {
-    let path = crate::descriptor_lifetimes::descriptor_path(
-        &module.types.structural_types,
-        carrier,
-        &location.path,
-    )?;
-    let set = if let Some(field) =
-        crate::runtime_structural_field(module.types.structural_types.iter(), carrier, &path)
-    {
+    let path = type_index.descriptor_path(carrier, &location.path)?;
+    let set = if let Some(field) = crate::runtime_structural_field(type_index, carrier, &path) {
         crate::scalar_qualifications::field_qualifications(module, field.id)
     } else {
-        let tip = crate::runtime_structural_path_tip(
-            module.types.structural_types.iter(),
-            carrier,
-            &path,
-        )?;
+        let tip = crate::runtime_structural_path_tip(type_index, carrier, &path)?;
         crate::scalar_qualifications::primitive_qualifications(module, tip.id)
     };
     crate::scalar_qualifications::qualification_domains(module, set)
 }
 
 pub(super) fn observe(
-    module: &TerminalModule,
+    _module: &TerminalModule,
     machine: &TerminalMachine,
     storage: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
     position: DescriptorPosition,
@@ -99,11 +90,9 @@ pub(super) fn observe(
         }
     }
     let root_type = machine.structural_place_type(location.root)?;
-    let Some(inventory) = crate::descriptor_results::DescriptorSlotKind::References.inventory(
-        &module.types.structural_types,
-        location.root,
-        root_type,
-    ) else {
+    let Some(inventory) = crate::descriptor_results::DescriptorSlotKind::References
+        .inventory_indexed(storage.type_index(), location.root, root_type)
+    else {
         return Some((fact, None));
     };
     let mut dependencies = BTreeSet::from([Dependency::ValueImage(location.clone())]);

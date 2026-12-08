@@ -201,11 +201,10 @@ fn terminal_callable_values_with_error_context(
         module.machines.iter().map(|machine| machine.id),
     )
     .map_err(CallableValuePreparationError::StorageFlow)?;
-    project_callable_values(
-        module,
-        graph,
-        &crate::packages::check_package_sites(module)?,
-    )
+    let type_index =
+        crate::descriptor_lifetimes::StructuralTypeIndex::new(&module.types.structural_types);
+    let packages = crate::packages::check_package_sites_indexed(module, &type_index)?;
+    project_callable_values(module, &type_index, graph, &packages)
 }
 
 /// The same projection, adapting the reference rows with the shared
@@ -225,15 +224,16 @@ pub(crate) fn terminal_callable_values_in<'m>(
         .into_iter()
         .collect::<Result<Vec<_>, _>>()
         .map_err(CallableValuePreparationError::StorageFlow)?;
-    project_callable_values(module, graph, analyses.package_sites()?)
+    project_callable_values(module, analyses.types(), graph, analyses.package_sites()?)
 }
 
 fn project_callable_values<'m>(
     module: &'m TerminalModule,
+    type_index: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     mut graph: Vec<DescriptorMachine>,
     packages: &crate::packages::CheckedPackageSites,
 ) -> Result<CallableValueProgram<'m>, CallableValuePreparationError> {
-    local_call_writes::refine_package_writes(module, &mut graph, packages);
+    local_call_writes::refine_package_writes(module, type_index, &mut graph, packages);
     // Each machine and each cleanup caller looks up its row by identity.
     // Sorting (identity, position) pairs keeps the first row for an identity
     // first, which is the row a front-to-back search would return.
@@ -412,11 +412,8 @@ fn project_callable_values<'m>(
                             obligation: *obligation,
                         });
                         selected.extend_from_slice(path);
-                        let resolved = crate::resolved_structural_path(
-                            module.types.structural_types.iter(),
-                            root,
-                            &selected,
-                        )?;
+                        let resolved =
+                            crate::resolved_structural_path(type_index, root, &selected)?;
                         CallableDefinition::Stored {
                             position,
                             location: DescriptorLocation {

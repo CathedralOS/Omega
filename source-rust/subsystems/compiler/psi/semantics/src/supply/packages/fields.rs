@@ -3,12 +3,13 @@ use super::*;
 
 pub(super) fn nominal_uses(
     module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     ty: StructuralTypeId,
     witness: StructuralTypeId,
 ) -> bool {
     let identity = |id| {
-        module
-            .structural_type(id)
+        type_index
+            .find(id)
             .and_then(|row| module.identities.text(row.identity))
     };
     identity(ty)
@@ -24,6 +25,7 @@ pub(super) fn nominal_uses(
 // needs no conversion and does not enter a field.
 pub(super) fn uses_witness(
     module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     field: &StructuralFieldType,
     witness: StructuralTypeId,
 ) -> bool {
@@ -48,10 +50,10 @@ pub(super) fn uses_witness(
                 }
             }
             StructuralFieldType::Structural(id) => {
-                if id == witness || nominal_uses(module, id, witness) {
+                if id == witness || nominal_uses(module, type_index, id, witness) {
                     return true;
                 }
-                if let Some(row) = module.structural_type(id) {
+                if let Some(row) = type_index.find(id) {
                     match &row.shape {
                         StructuralTypeShape::Reference { referent, .. } => {
                             pending.push(StructuralFieldType::Structural(*referent))
@@ -73,6 +75,7 @@ pub(super) fn uses_witness(
 
 pub(super) fn field_needs_opening(
     module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     record: StructuralTypeId,
     field: &StructuralFieldDeclaration,
 ) -> bool {
@@ -85,10 +88,10 @@ pub(super) fn field_needs_opening(
                 || schema
                     .witnesses
                     .iter()
-                    .any(|&witness| uses_witness(module, &field.field_type, witness))
+                    .any(|&witness| uses_witness(module, type_index, &field.field_type, witness))
         }
         StructuralFieldType::Structural(ty) => {
-            let Some(row) = module.structural_type(*ty) else {
+            let Some(row) = type_index.find(*ty) else {
                 return true;
             };
             // An unrestricted tag or metadata record carries no package
@@ -98,7 +101,7 @@ pub(super) fn field_needs_opening(
                 || schema
                     .witnesses
                     .iter()
-                    .any(|&witness| uses_witness(module, &field.field_type, witness))
+                    .any(|&witness| uses_witness(module, type_index, &field.field_type, witness))
         }
         _ => false,
     }
@@ -119,8 +122,20 @@ pub(super) fn hidden_reference_field<'path>(
     root: StructuralTypeId,
     path: &'path [StructuralPathSegment],
 ) -> Option<HiddenReferenceField<'path>> {
-    let types = &module.types.structural_types;
-    let reference = crate::inline_descriptor_type(types.iter(), root, path)?;
+    if module.execution.packages.schemas.is_empty() {
+        return None;
+    }
+    let type_index = StructuralTypeIndex::new(&module.types.structural_types);
+    hidden_reference_field_indexed(module, &type_index, root, path)
+}
+
+pub(super) fn hidden_reference_field_indexed<'path>(
+    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
+    root: StructuralTypeId,
+    path: &'path [StructuralPathSegment],
+) -> Option<HiddenReferenceField<'path>> {
+    let reference = crate::inline_descriptor_type(type_index, root, path)?;
     let StructuralTypeShape::Reference { referent, access } = reference.shape else {
         return None;
     };
@@ -128,15 +143,15 @@ pub(super) fn hidden_reference_field<'path>(
         let StructuralPathSegment::Field(identity) = segment else {
             continue;
         };
-        let record = crate::runtime_structural_path_tip(types.iter(), root, &path[..position])?.id;
+        let record = crate::runtime_structural_path_tip(type_index, root, &path[..position])?.id;
         let Ok(package) = schema(module, record) else {
             continue;
         };
-        let field = fields(module, record)
+        let field = fields_indexed(type_index, record)
             .ok()?
             .iter()
             .find(|field| field.identity == *identity && !field.relevance.is_erased())?;
-        if field_needs_opening(module, record, field) {
+        if field_needs_opening(module, type_index, record, field) {
             return package
                 .witnesses
                 .contains(&referent)
@@ -154,6 +169,7 @@ pub(super) fn hidden_reference_field<'path>(
 
 pub(super) fn enters_package(
     module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     operand: terminal_psi::OperationProjection<'_>,
 ) -> bool {
@@ -161,13 +177,9 @@ pub(super) fn enters_package(
         return false;
     };
     (0..=operand.path.len()).any(|i| {
-        let tip = crate::runtime_structural_path_tip(
-            module.types.structural_types.iter(),
-            root,
-            &operand.path[..i],
-        );
+        let tip = crate::runtime_structural_path_tip(type_index, root, &operand.path[..i]);
         let Some(row) = tip else { return false };
-        let Ok(fields) = fields(module, row.id) else {
+        let Ok(fields) = fields_indexed(type_index, row.id) else {
             return false;
         };
         let field = match operand.path.get(i) {
@@ -179,12 +191,13 @@ pub(super) fn enters_package(
                 .and_then(|id| fields.iter().find(|f| f.id == id)),
             _ => None,
         };
-        field.is_some_and(|field| field_needs_opening(module, row.id, field))
+        field.is_some_and(|field| field_needs_opening(module, type_index, row.id, field))
     })
 }
 
 pub(super) fn check_field_accesses(
     module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
     event: Option<&TerminalPackageEvent>,
@@ -195,7 +208,7 @@ pub(super) fn check_field_accesses(
     // still requires an owned, live carrier and restores each actual lender.
     if let OperationKind::ReleaseReference { source, path } = &operation.kind
         && let Some(root) = machine.structural_place_type(*source)
-        && hidden_reference_field(module, root, path).is_some()
+        && hidden_reference_field_indexed(module, type_index, root, path).is_some()
     {
         return Ok(());
     }
@@ -218,7 +231,9 @@ pub(super) fn check_field_accesses(
     };
     for (operand, _) in operation.kind.storage_uses() {
         match operand {
-            Use::Projection(projection) if enters_package(module, machine, projection) => {
+            Use::Projection(projection)
+                if enters_package(module, type_index, machine, projection) =>
+            {
                 match event {
                     Some(TerminalPackageEvent::Project { .. }) => (),
                     Some(TerminalPackageEvent::Store { .. })
@@ -231,7 +246,9 @@ pub(super) fn check_field_accesses(
                     }
                 }
             }
-            Use::Element { descriptor, .. } if enters_package(module, machine, descriptor) => {
+            Use::Element { descriptor, .. }
+                if enters_package(module, type_index, machine, descriptor) =>
+            {
                 return Err("element operation reads an unopened package field");
             }
             Use::Canonical { root, path } | Use::ObservedField { root, path, .. } => {
@@ -250,16 +267,12 @@ pub(super) fn check_field_accesses(
                         _ => None,
                     };
                     if let Some(id) = field
-                        && let Some(row) = crate::canonical_structural_path_tip(
-                            module.types.structural_types.iter(),
-                            ty,
-                            &path[..i],
-                        )
-                        && fields(module, row.id).is_ok_and(|fields| {
-                            fields
-                                .iter()
-                                .find(|f| f.id == id)
-                                .is_some_and(|field| field_needs_opening(module, row.id, field))
+                        && let Some(row) =
+                            crate::canonical_structural_path_tip(type_index, ty, &path[..i])
+                        && fields_indexed(type_index, row.id).is_ok_and(|fields| {
+                            fields.iter().find(|f| f.id == id).is_some_and(|field| {
+                                field_needs_opening(module, type_index, row.id, field)
+                            })
                         })
                     {
                         return Err(

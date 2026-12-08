@@ -3,6 +3,7 @@ use super::*;
 
 pub(super) fn projection(
     module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
     index: u32,
@@ -11,7 +12,7 @@ pub(super) fn projection(
 ) -> Result<Projected, &'static str> {
     let opened = opening(module, machine.id, index)?;
     let schema = schema(module, opened.record)?;
-    let declaration = fields(module, opened.record)?
+    let declaration = fields_indexed(type_index, opened.record)?
         .iter()
         .find(|decl| decl.id == field && !decl.relevance.is_erased())
         .ok_or("package projection names an absent field")?;
@@ -60,8 +61,8 @@ pub(super) fn projection(
                 .result
                 .structural()
                 .ok_or("package field copy lacks a structural result")?;
-            let ty = module
-                .structural_type(value.structural_type)
+            let ty = type_index
+                .find(value.structural_type)
                 .ok_or("opened reference has no type")?;
             if !matches!(
                 ty.shape,
@@ -85,7 +86,7 @@ pub(super) fn projection(
             if !schema
                 .witnesses
                 .iter()
-                .any(|&witness| fields::nominal_uses(module, public, witness))
+                .any(|&witness| fields::nominal_uses(module, type_index, public, witness))
             {
                 return Err("a consuming package projection requires a witness-indexed carrier");
             }
@@ -101,6 +102,7 @@ pub(super) fn projection(
         _ => unreachable!("checked package projection operation"),
     };
     let substitution = Substitution {
+        type_index,
         public: &schema.witnesses,
         actual: &opened.witnesses,
     };
@@ -127,6 +129,7 @@ pub(super) enum FieldMatch {
 /// Read the stored reference of this package or an alias of that same home.
 pub(super) fn subject_reference(
     module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
     opening: &TerminalPackageOpening,
@@ -152,12 +155,12 @@ pub(super) fn subject_reference(
         {
             continue;
         }
-        let field = fields(module, opening.record)
+        let field = fields_indexed(type_index, opening.record)
             .ok()?
             .iter()
             .find(|field| field.identity == *id && !field.relevance.is_erased())?;
         let reference = crate::inline_descriptor_type(
-            module.types.structural_types.iter(),
+            type_index,
             field.field_type.as_structural()?,
             &stored[i + 1..],
         )?;
@@ -173,6 +176,7 @@ pub(super) fn subject_reference(
 /// public result, including the custody at every field path, matches it.
 pub(super) fn returned_owner(
     module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
     index: u32,
@@ -182,15 +186,15 @@ pub(super) fn returned_owner(
     let opened = opening(module, machine.id, index).ok()?;
     let contract = module.execution.callables.contract(call.contract)?;
     (contract.result.matches_operation_result(&operation.result)
-        && opened
-            .witnesses
-            .iter()
-            .any(|&witness| fields::nominal_uses(module, result.structural_type, witness)))
+        && opened.witnesses.iter().any(|&witness| {
+            fields::nominal_uses(module, type_index, result.structural_type, witness)
+        }))
     .then_some(Projected::Owner(result.place))
 }
 
 pub(super) fn invocation(
     module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
     index: u32,
@@ -212,7 +216,15 @@ pub(super) fn invocation(
         return Err("package invocation has no projected descriptor");
     };
     if origin != index
-        || !versions::same_storage_version(module, machine, opened, producer, operation.id, None)
+        || !versions::same_storage_version(
+            module,
+            type_index,
+            machine,
+            opened,
+            producer,
+            operation.id,
+            None,
+        )
     {
         return Err("package invocation has a different opening or stale descriptor");
     }
@@ -233,11 +245,9 @@ pub(super) fn invocation(
         .zip(structural_arguments)
         .enumerate()
     {
-        if opened
-            .witnesses
-            .iter()
-            .any(|&witness| fields::nominal_uses(module, formal.structural_type, witness))
-        {
+        if opened.witnesses.iter().any(|&witness| {
+            fields::nominal_uses(module, type_index, formal.structural_type, witness)
+        }) {
             if formal.access == StructuralAccess::Owned {
                 if arg.access != StructuralAccess::Owned
                     || !arg.path.is_empty()
@@ -288,7 +298,7 @@ pub(super) fn invocation(
             if !subjects::same_storage_at(module, machine, operation, opened, arg.place, parent) {
                 return Err("package borrowed owner call borrows a field of another subject");
             }
-            let declaration = fields(module, opened.record)?
+            let declaration = fields_indexed(type_index, opened.record)?
                 .iter()
                 .find(|decl| decl.identity == *identity && !decl.relevance.is_erased())
                 .ok_or("package borrowed owner call names an absent field")?;
@@ -297,6 +307,7 @@ pub(super) fn invocation(
                 .as_structural()
                 .ok_or("borrowed package field is not structural")?;
             let substitution = Substitution {
+                type_index,
                 public: &schema.witnesses,
                 actual: &opened.witnesses,
             };
@@ -319,9 +330,16 @@ pub(super) fn invocation(
         else {
             continue;
         };
-        let (referent, access) =
-            subject_reference(module, machine, operation, opened, arg, FieldMatch::Witness)
-                .ok_or("package argument comes from another opening")?;
+        let (referent, access) = subject_reference(
+            module,
+            type_index,
+            machine,
+            operation,
+            opened,
+            arg,
+            FieldMatch::Witness,
+        )
+        .ok_or("package argument comes from another opening")?;
         if referent != schema.witnesses[position]
             || !terminal_psi::structural_access_covers(access, arg.access)
             || arg.access != formal.access

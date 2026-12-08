@@ -2,9 +2,7 @@
 //! A complete local origin carries an address even when the public binder
 //! hides its type. Check each address against the original typed initializer.
 use super::*;
-use crate::descriptor_lifetimes::{
-    DescriptorLocation, DescriptorPosition, descriptor_location, descriptor_path,
-};
+use crate::descriptor_lifetimes::{DescriptorLocation, DescriptorPosition};
 use crate::descriptor_results::{DescriptorAnalysis, DescriptorCallOrigin};
 use semantic_vocabulary::PlaceId;
 use std::collections::BTreeSet;
@@ -19,7 +17,8 @@ pub(crate) fn local_mutable_field_homes(
     checked: Option<&CheckedPackageSites>,
 ) -> Option<Vec<(PlaceId, Vec<StructuralPathSegment>)>> {
     let root = machine.structural_place_type(source)?;
-    let member = fields::hidden_reference_field(module, root, path)?;
+    let member =
+        fields::hidden_reference_field_indexed(module, references.type_index(), root, path)?;
     if member.access != StructuralAccess::MutableBorrow {
         return None;
     }
@@ -27,7 +26,7 @@ pub(crate) fn local_mutable_field_homes(
     let checked = match checked {
         Some(checked) => checked,
         None => {
-            replayed = check_package_sites(module).ok()?;
+            replayed = check_package_sites_indexed(module, references.type_index()).ok()?;
             &replayed
         }
     };
@@ -43,7 +42,7 @@ pub(crate) fn local_mutable_field_homes(
 }
 
 fn field_homes(
-    module: &TerminalModule,
+    _module: &TerminalModule,
     machine: &TerminalMachine,
     at: DescriptorPosition,
     references: &mut DescriptorAnalysis<'_>,
@@ -58,9 +57,10 @@ fn field_homes(
     {
         return None;
     }
-    let types = &module.types.structural_types;
     let root = machine.structural_place_type(source)?;
-    let slot = descriptor_location(types, source, root, path, None)?;
+    let slot = references
+        .type_index()
+        .descriptor_location(source, root, path, None)?;
     let homes = references.local_reference_homes(machine.id, at, &slot)?;
     let mut pending: BTreeSet<_> = homes.iter().collect();
     for block in &machine.blocks {
@@ -78,8 +78,8 @@ fn field_homes(
             let concrete = checked
                 .field_type(machine.id, operation.id, member.field)?
                 .as_structural()?;
-            let concrete_reference =
-                crate::inline_descriptor_type(types.iter(), concrete, member.path)?;
+            let concrete_reference_id =
+                crate::inline_descriptor_type(references.type_index(), concrete, member.path)?.id;
             let arg = fields
                 .iter()
                 .find(|initializer| initializer.field == member.field)?
@@ -87,8 +87,7 @@ fn field_homes(
                 .as_structural()?;
             let mut input_path = arg.path.clone();
             input_path.extend_from_slice(member.path);
-            let input = descriptor_location(
-                types,
+            let input = references.type_index().descriptor_location(
                 arg.place,
                 machine.structural_place_type(arg.place)?,
                 &input_path,
@@ -99,7 +98,7 @@ fn field_homes(
                 machine.id,
                 cut,
                 &input,
-                concrete_reference.id,
+                concrete_reference_id,
                 &mut pending,
             )? {
                 return Some(homes);
@@ -126,7 +125,9 @@ pub fn local_call_write_origins(
         .operations
         .get(usize::try_from(at.1).ok()?)?;
     let root = machine.structural_place_type(location.root)?;
-    let path = descriptor_path(&module.types.structural_types, root, &location.path)?;
+    let path = references
+        .type_index()
+        .descriptor_path(root, &location.path)?;
     let (StructuralPathSegment::Referent, carrier) = path.split_last()? else {
         return None;
     };
@@ -143,37 +144,32 @@ pub fn local_call_write_origins(
             let Some(arg_root) = machine.structural_place_type(arg.place) else {
                 return false;
             };
-            let Ok(arg_path) = crate::resolved_structural_path(
-                module.types.structural_types.iter(),
-                arg_root,
-                &arg.path,
-            ) else {
-                return false;
-            };
-            let Some(arg_type) = crate::descriptor_lifetimes::descriptor_location_type(
-                &module.types.structural_types,
-                arg_root,
-                &arg_path,
-            ) else {
-                return false;
-            };
-            let Some(decl) =
-                terminal_psi::find_structural_type(&module.types.structural_types, arg_type)
-            else {
-                return false;
-            };
-            if !matches!(
-                decl.shape,
-                terminal_psi::StructuralTypeShape::ElementView {
-                    access: Some(StructuralAccess::MutableBorrow),
-                    ..
+            let arg_location = {
+                let type_index = references.type_index();
+                let Ok(arg_path) = crate::resolved_structural_path(type_index, arg_root, &arg.path)
+                else {
+                    return false;
+                };
+                let Some(arg_type) = type_index.descriptor_location_type(arg_root, &arg_path)
+                else {
+                    return false;
+                };
+                let Some(decl) = type_index.find(arg_type) else {
+                    return false;
+                };
+                if !matches!(
+                    decl.shape,
+                    terminal_psi::StructuralTypeShape::ElementView {
+                        access: Some(StructuralAccess::MutableBorrow),
+                        ..
+                    }
+                ) {
+                    return false;
                 }
-            ) {
-                return false;
-            }
-            let arg_location = DescriptorLocation {
-                root: arg.place,
-                path: arg_path,
+                DescriptorLocation {
+                    root: arg.place,
+                    path: arg_path,
+                }
             };
             references
                 .symbolic_source_origins(machine.id, at, &arg_location)
@@ -253,16 +249,6 @@ pub(crate) fn opened_call_homes(
     else {
         return homes;
     };
-    let types = &module.types.structural_types;
-    let location = |place, path: &[StructuralPathSegment]| {
-        descriptor_location(
-            types,
-            place,
-            machine.structural_place_type(place)?,
-            path,
-            None,
-        )
-    };
     for (i, arg) in structural_arguments.iter().enumerate() {
         if checked
             .borrowed_argument(machine.id, operation.id, i)
@@ -273,10 +259,9 @@ pub(crate) fn opened_call_homes(
         let Some((StructuralPathSegment::Referent, carrier)) = arg.path.split_last() else {
             continue;
         };
-        let Some(member) = machine
-            .structural_place_type(arg.place)
-            .and_then(|root| fields::hidden_reference_field(module, root, carrier))
-        else {
+        let Some(member) = machine.structural_place_type(arg.place).and_then(|root| {
+            fields::hidden_reference_field_indexed(module, references.type_index(), root, carrier)
+        }) else {
             continue;
         };
         let Some(targets) = field_homes(
@@ -289,7 +274,12 @@ pub(crate) fn opened_call_homes(
             checked,
         )
         .or_else(|| {
-            let slot = location(arg.place, carrier)?;
+            let slot = references.type_index().descriptor_location(
+                arg.place,
+                machine.structural_place_type(arg.place)?,
+                carrier,
+                None,
+            )?;
             super::returned::local_result_homes(
                 module,
                 machine,
@@ -307,9 +297,14 @@ pub(crate) fn opened_call_homes(
         if path.iter().any(|step| step.runtime_index().is_some()) {
             continue;
         }
-        if let (Some(input), Some(backing)) =
-            (location(arg.place, &arg.path), location(*source, path))
-        {
+        let type_index = references.type_index();
+        let input = machine
+            .structural_place_type(arg.place)
+            .and_then(|root| type_index.descriptor_location(arg.place, root, &arg.path, None));
+        let backing = machine
+            .structural_place_type(*source)
+            .and_then(|root| type_index.descriptor_location(*source, root, path, None));
+        if let (Some(input), Some(backing)) = (input, backing) {
             homes.push((input, backing));
         }
     }

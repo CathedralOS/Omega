@@ -377,10 +377,12 @@ impl CallableValueRows {
     pub(crate) fn view<'p>(
         &'p self,
         module: &'p terminal_psi::TerminalModule,
+        type_index: Option<&'p crate::descriptor_lifetimes::StructuralTypeIndex<'p>>,
     ) -> CallableValueView<'p> {
         CallableValueView {
             catalog: &module.execution.callables,
             structural_types: &module.types.structural_types,
+            type_index,
             graph: &self.graph,
             bodies: &self.bodies,
             bindings: &[],
@@ -452,6 +454,7 @@ impl<'p> BoundCallableValues<'p> {
 pub struct CallableValueView<'p> {
     pub catalog: &'p TerminalCallableCatalog,
     pub structural_types: &'p [StructuralTypeDeclaration],
+    type_index: Option<&'p crate::descriptor_lifetimes::StructuralTypeIndex<'p>>,
     graph: &'p [DescriptorMachine],
     bodies: &'p [(MachineId, CallableValueBody)],
     /// Sorted by boundary, one body per boundary.
@@ -464,6 +467,7 @@ impl<'p, 'a: 'p> From<&'p CallableValueProgram<'a>> for CallableValueView<'p> {
         Self {
             catalog: program.catalog,
             structural_types: program.structural_types,
+            type_index: None,
             graph: &program.graph,
             bodies: &program.bodies,
             bindings: &[],

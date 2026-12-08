@@ -368,8 +368,9 @@ pub(super) fn analyze_observations(
             )
         },
     );
+    let type_index = rows.type_index();
     let promises = if has_result_memberships || has_input_memberships {
-        validate_headers(module)?;
+        validate_headers(module, type_index)?;
         let declared = module
             .machines
             .iter()
@@ -381,7 +382,7 @@ pub(super) fn analyze_observations(
                 "membership checking names an absent body",
             ));
         }
-        prepare_promises(module)?
+        prepare_promises(module, type_index)?
     } else {
         Vec::new()
     };
@@ -500,8 +501,11 @@ pub(super) fn analyze_observations(
             "membership checking names an absent body",
         ));
     }
-    let mut storage =
-        DescriptorAnalysis::with_reference_slots(&module.types.structural_types, &graphs);
+    let mut storage = DescriptorAnalysis::with_reference_slots_indexed(
+        &module.types.structural_types,
+        type_index,
+        &graphs,
+    );
     let mut inhabitation = None;
     for machine in &module.machines {
         if bodies.binary_search(&machine.id).is_err() {
@@ -538,11 +542,11 @@ pub(super) fn analyze_observations(
         // Only block entries can receive multiple edges. Count the initial
         // call as an arrival so a back edge also meets the entry facts.
         let mut entries = vec![machine.entry];
-        declared_roots(seed_entry(module, machine)?, &mut declarations);
+        declared_roots(seed_entry(module, type_index, machine)?, &mut declarations);
         for block in &machine.blocks {
             let mut declared = scalar_declarations(module, &block.parameters)?;
             declared.extend(parameter_declarations(
-                module,
+                type_index,
                 machine.id,
                 &block.structural_parameters,
             )?);
@@ -552,7 +556,7 @@ pub(super) fn analyze_observations(
                 let ordinal = u32::try_from(ordinal).map_err(|_| {
                     unavailable(machine.id, "membership operation ordinal overflow")
                 })?;
-                let event = operation_event(module, machine, operation)?;
+                let event = operation_event(module, type_index, machine, operation)?;
                 declared_roots(event.declared.iter().cloned(), &mut declarations);
                 events.insert((block.id, ordinal), event);
             }
@@ -567,12 +571,12 @@ pub(super) fn analyze_observations(
             if let Some((_, call)) = block.terminator.declared_invocation() {
                 let site = CallSite::Edge(block.terminator.edge());
                 if let Some((preconditions, _)) =
-                    call_contract(module, machine, Some(call), None, None)?
+                    call_contract(module, type_index, machine, Some(call), None, None)?
                 {
                     required.extend(preconditions.into_iter().map(|fact| (site, fact)));
                 }
                 premises.extend(
-                    call_premises(module, machine, Some(call), None)?
+                    call_premises(module, type_index, machine, Some(call), None)?
                         .into_iter()
                         .map(|fact| (site, fact)),
                 );
@@ -586,12 +590,12 @@ pub(super) fn analyze_observations(
                     };
                     let call = invocation.module_invocation().declared();
                     premises.extend(
-                        call_premises(module, machine, Some(call), None)?
+                        call_premises(module, type_index, machine, Some(call), None)?
                             .into_iter()
                             .map(|fact| (CallSite::Edge(edge), fact)),
                     );
                     if let Some((preconditions, _)) =
-                        call_contract(module, machine, Some(call), None, None)?
+                        call_contract(module, type_index, machine, Some(call), None, None)?
                     {
                         if prior_call && !preconditions.is_empty() {
                             return Err(unavailable(
@@ -655,11 +659,17 @@ pub(super) fn analyze_observations(
             machine,
             &mut storage,
             graph.entry,
-            seed_entry(module, machine)?
+            seed_entry(module, type_index, machine)?
                 .into_iter()
-                .chain(inputs::of_contract(module, &machine.contract, None)?)
+                .chain(inputs::of_contract(
+                    module,
+                    type_index,
+                    &machine.contract,
+                    None,
+                )?)
                 .chain(inputs::premises_of_contract(
                     module,
+                    type_index,
                     &machine.contract,
                     None,
                 )?),
@@ -771,7 +781,8 @@ pub(super) fn analyze_observations(
                     if let (Domain::Scalar(_), Subject::Storage { location, .. }) =
                         (goal.domain, &goal.subject)
                         && let Some(carrier) = machine.structural_place_type(location.root)
-                        && let Some(domains) = declared_scalar_domains(module, carrier, location)
+                        && let Some(domains) =
+                            declared_scalar_domains(module, type_index, carrier, location)
                     {
                         introduce(
                             module,
@@ -860,8 +871,7 @@ pub(super) fn analyze_observations(
                         )
                     });
                 after.invalidate_unknown_writes(|location| {
-                    private_call
-                        && graph.is_unexposed_local_image(&module.types.structural_types, location)
+                    private_call && graph.is_unexposed_local_image_indexed(type_index, location)
                 });
             }
             after.invalidate(&step.definitions);
