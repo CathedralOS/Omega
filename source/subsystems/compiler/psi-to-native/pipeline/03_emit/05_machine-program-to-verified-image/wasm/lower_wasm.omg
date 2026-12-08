@@ -494,7 +494,8 @@ public machine lower_wasm_function(
             let has_di: bool = di >= 1 && di <= ir.inst_count && di < |fir|::MAX_INSTS;
             let dop: u8 = match has_di { true -> ir.insts[di].op, _ -> 0u8 };
             let dimm: u64 = match has_di { true -> ir.insts[di].imm, _ -> 0u64 };
-            let is_simd_def: bool = dop == 98 || dop == 99 || dop == 101 || dop == 102 || dop == 103 || dop == 105
+            let is_simd_def: bool = dop == 98 || dop == 99 || dop == 101 || dop == 102 || dop == 103
+                || (dop == 105 && (dimm & 255) != 59)
                 || (dop == 104 && (dimm >> 8) != 0);
             let wty: u8 = match is_simd_def { true -> |tp|::WASM_VAL_V128, _ -> |wops|::type_to_wasm_val(v.type_id, is_m64) };
             ws.val_ty[vid] = wty;
@@ -2208,62 +2209,67 @@ public machine lower_wasm_function(
     ) -> bool terminates? {
         let pk: u64 = inst.imm & 255;
         let aux: u64 = inst.imm >> 8;
-        let load_vec: bool = emit_val_get(ir, ws, inst.arg0, ov, ob)
-            && match inst.arg0 >= 1 && inst.arg0 < 1024 && ws.val_ty[inst.arg0] != |tp|::WASM_VAL_V128 {
-                true -> |codec|::emit_simd_mem(ov, ob, |codec|::SIMD_V128_LOAD, 4, 0),
-                _ -> true
-            };
-        let load_arg1: bool = match inst.arg1 >= 1 && inst.arg1 < 1024 {
-            true -> emit_val_get(ir, ws, inst.arg1, ov, ob)
-                && match ws.val_ty[inst.arg1] != |tp|::WASM_VAL_V128 {
+        let sub_bin: u32 = |wops|::simd_pk_wasm_binop(pk);
+        let sub_un: u32 = |wops|::simd_pk_wasm_unop(pk);
+        let sub_sh: u32 = |wops|::simd_pk_wasm_shift_op(pk);
+        let sh_mask: u64 = |wops|::simd_pk_wasm_shift_mask(pk);
+        let has_a0: bool = inst.arg0 >= 1 && inst.arg0 < 1024;
+        let has_a1: bool = inst.arg1 >= 1 && inst.arg1 < 1024;
+        let has_aux: bool = aux >= 1 && aux < 1024;
+        transition {
+            sub_bin != 0 && has_a0 && has_a1 -> {
+                emit_load_v128_arg(ir, ws, inst.arg0, ov, ob)
+                    && emit_load_v128_arg(ir, ws, inst.arg1, ov, ob)
+                    && |codec|::emit_simd_op(ov, ob, sub_bin)
+                    && emit_val_set(ir, ws, dst, ov, ob)
+            },
+            sub_un != 0 && has_a0 -> {
+                emit_load_v128_arg(ir, ws, inst.arg0, ov, ob)
+                    && |codec|::emit_simd_op(ov, ob, sub_un)
+                    && emit_val_set(ir, ws, dst, ov, ob)
+            },
+            sub_sh != 0 && has_a0 -> {
+                emit_load_v128_arg(ir, ws, inst.arg0, ov, ob)
+                    && |codec|::emit_i32_const(ov, ob, ((aux & 63) & sh_mask) as u32)
+                    && |codec|::emit_simd_op(ov, ob, sub_sh)
+                    && emit_val_set(ir, ws, dst, ov, ob)
+            },
+            pk == 59 && has_a0 -> {
+                emit_load_v128_arg(ir, ws, inst.arg0, ov, ob)
+                    && |codec|::emit_simd_op(ov, ob, |codec|::SIMD_I8X16_BITMASK)
+                    && emit_val_set(ir, ws, dst, ov, ob)
+            },
+            pk == 66 && has_a0 -> {
+                emit_load_v128_arg(ir, ws, inst.arg0, ov, ob)
+                    && emit_val_set(ir, ws, dst, ov, ob)
+            },
+            (pk == 53 || pk == 139) && has_a0 && has_a1 && has_aux -> {
+                // v128.bitselect(when_true=arg1, when_false=aux, mask=arg0)
+                emit_load_v128_arg(ir, ws, inst.arg1, ov, ob)
+                    && emit_load_v128_arg(ir, ws, aux, ov, ob)
+                    && emit_load_v128_arg(ir, ws, inst.arg0, ov, ob)
+                    && |codec|::emit_simd_op(ov, ob, |codec|::SIMD_V128_BITSELECT)
+                    && emit_val_set(ir, ws, dst, ov, ob)
+            },
+            (pk == 40 || pk == 122) && has_a0 && has_a1 && has_aux -> {
+                // FMA: arg0 * arg1 + aux
+                let mul_op: u32 = match pk == 122 { true -> |codec|::SIMD_F64X2_MUL, _ -> |codec|::SIMD_F32X4_MUL };
+                let add_op: u32 = match pk == 122 { true -> |codec|::SIMD_F64X2_ADD, _ -> |codec|::SIMD_F32X4_ADD };
+                emit_load_v128_arg(ir, ws, inst.arg0, ov, ob)
+                    && emit_load_v128_arg(ir, ws, inst.arg1, ov, ob)
+                    && |codec|::emit_simd_op(ov, ob, mul_op)
+                    && emit_load_v128_arg(ir, ws, aux, ov, ob)
+                    && |codec|::emit_simd_op(ov, ob, add_op)
+                    && emit_val_set(ir, ws, dst, ov, ob)
+            },
+            _ -> false
+        }
+        machine emit_load_v128_arg(ir: @|fir|::FlatIR, ws: @WasmLowerWorkspace, vid: u64, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+            emit_val_get(ir, ws, vid, ov, ob)
+                && match vid >= 1 && vid < 1024 && ws.val_ty[vid] != |tp|::WASM_VAL_V128 {
                     true -> |codec|::emit_simd_mem(ov, ob, |codec|::SIMD_V128_LOAD, 4, 0),
                     _ -> true
-                },
-            _ -> true
-        };
-        let sub_bin: u32 = match pk {
-            1  -> |codec|::SIMD_I16X8_ADD,
-            2  -> |codec|::SIMD_I16X8_SUB,
-            3  -> |codec|::SIMD_I8X16_ADD,
-            4  -> |codec|::SIMD_I16X8_MIN_S,
-            5  -> |codec|::SIMD_I16X8_GT_S,
-            6  -> |codec|::SIMD_V128_AND,
-            7  -> |codec|::SIMD_V128_ANDNOT,
-            10 -> |codec|::SIMD_I16X8_MUL,
-            11 -> |codec|::SIMD_I8X16_SWIZZLE,
-            12 -> |codec|::SIMD_V128_OR,
-            13 -> |codec|::SIMD_I32X4_ADD,
-            14 -> |codec|::SIMD_I32X4_MUL,
-            18 -> |codec|::SIMD_I32X4_SUB,
-            19 -> |codec|::SIMD_I16X8_NARROW_I32X4_S,
-            29 -> |codec|::SIMD_I8X16_NARROW_I16X8_U,
-            33 -> |codec|::SIMD_I32X4_ADD,
-            35 -> |codec|::SIMD_V128_XOR,
-            37 -> |codec|::SIMD_F32X4_ADD,
-            38 -> |codec|::SIMD_F32X4_SUB,
-            39 -> |codec|::SIMD_F32X4_MUL,
-            41 -> |codec|::SIMD_I8X16_NARROW_I16X8_U,
-            56 -> |codec|::SIMD_I8X16_EQ,
-            57 -> |codec|::SIMD_I8X16_GT_S,
-            58 -> |codec|::SIMD_V128_AND,
-            62 -> |codec|::SIMD_V128_AND,
-            63 -> |codec|::SIMD_V128_ANDNOT,
-            64 -> |codec|::SIMD_V128_XOR,
-            65 -> |codec|::SIMD_V128_OR,
-            _ -> 0u32
-        };
-        transition {
-            sub_bin != 0 && inst.arg1 >= 1 && inst.arg1 < 1024 -> { load_vec && load_arg1 && |codec|::emit_simd_op(ov, ob, sub_bin) && emit_val_set(ir, ws, dst, ov, ob) },
-            pk == 8  -> { load_vec && |codec|::emit_simd_op(ov, ob, |codec|::SIMD_I16X8_ABS) && emit_val_set(ir, ws, dst, ov, ob) },
-            pk == 28 -> { load_vec && |codec|::emit_simd_op(ov, ob, |codec|::SIMD_I16X8_EXTEND_LOW_I8X16_U) && emit_val_set(ir, ws, dst, ov, ob) },
-            pk == 16 || pk == 44 -> { load_vec && |codec|::emit_simd_op(ov, ob, |codec|::SIMD_I32X4_EXTEND_LOW_I16X8_S) && emit_val_set(ir, ws, dst, ov, ob) },
-            pk == 15 -> { load_vec && |codec|::emit_i32_const(ov, ob, (aux & 31) as u32) && |codec|::emit_simd_op(ov, ob, |codec|::SIMD_I32X4_SHR_S) && emit_val_set(ir, ws, dst, ov, ob) },
-            pk == 21 -> { load_vec && |codec|::emit_i32_const(ov, ob, (aux & 15) as u32) && |codec|::emit_simd_op(ov, ob, |codec|::SIMD_I16X8_SHR_S) && emit_val_set(ir, ws, dst, ov, ob) },
-            pk == 59 -> { load_vec && |codec|::emit_simd_op(ov, ob, |codec|::SIMD_I8X16_BITMASK) && emit_val_set(ir, ws, dst, ov, ob) },
-            pk == 60 -> { load_vec && |codec|::emit_i32_const(ov, ob, (aux & 31) as u32) && |codec|::emit_simd_op(ov, ob, |codec|::SIMD_I32X4_SHL) && emit_val_set(ir, ws, dst, ov, ob) },
-            pk == 61 -> { load_vec && |codec|::emit_i32_const(ov, ob, (aux & 31) as u32) && |codec|::emit_simd_op(ov, ob, |codec|::SIMD_I32X4_SHR_U) && emit_val_set(ir, ws, dst, ov, ob) },
-            pk == 66 -> { load_vec && emit_val_set(ir, ws, dst, ov, ob) },
-            _ -> false
+                }
         }
     }
 
