@@ -12,7 +12,7 @@ use terminal_psi::{
 };
 
 fn term_dependencies<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     carrier: StructuralTypeId,
     subject: PlaceId,
     term: &ScalarTerm,
@@ -120,12 +120,12 @@ fn term_dependencies<'a>(
 }
 
 fn predicate_dependencies<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     carrier: StructuralTypeId,
     predicate: &StructuralDomainPredicate,
 ) -> Option<Vec<Vec<Segment>>> {
     fn visit<'a>(
-        types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+        types: impl crate::StructuralDeclarations<'a>,
         carrier: StructuralTypeId,
         subject: PlaceId,
         clause: &Proposition,
@@ -237,7 +237,7 @@ fn predicate_dependencies<'a>(
 }
 
 pub fn domain_predicate_is_closed<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     carrier: StructuralTypeId,
     predicate: &StructuralDomainPredicate,
 ) -> bool {
@@ -245,7 +245,7 @@ pub fn domain_predicate_is_closed<'a>(
 }
 
 pub fn domain_predicate_observes_no_storage<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     carrier: StructuralTypeId,
     predicate: &StructuralDomainPredicate,
 ) -> bool {
@@ -253,7 +253,7 @@ pub fn domain_predicate_observes_no_storage<'a>(
 }
 
 fn storage_path<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     carrier: StructuralTypeId,
     path: &[Segment],
 ) -> Option<Vec<StructuralPathSegment>> {

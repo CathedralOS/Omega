@@ -412,6 +412,14 @@ impl<'a> crate::StructuralDeclarations<'a> for &StructuralTypeIndex<'a> {
         StructuralTypeIndex::find(self, id)
     }
 
+    fn any_with_id(
+        &self,
+        id: StructuralTypeId,
+        predicate: impl Fn(&StructuralTypeDeclaration) -> bool,
+    ) -> bool {
+        StructuralTypeIndex::any_with_id(self, id, predicate)
+    }
+
     fn unique(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
         StructuralTypeIndex::unique(self, id)
     }

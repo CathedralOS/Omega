@@ -302,7 +302,7 @@ fn exact_domain<'domain>(
 }
 
 fn whole_scalar_domains<'types, 'domain>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     domains: impl Iterator<Item = &'domain StructuralDomainDeclaration> + Clone,
     root: StructuralTypeId,
     whole: &[StructuralDomainId],
@@ -341,7 +341,7 @@ fn whole_scalar_domains<'types, 'domain>(
 
 #[allow(clippy::too_many_arguments)]
 pub fn primitive_store_preserves_scalar_memberships<'types, 'domain>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     domains: impl Iterator<Item = &'domain StructuralDomainDeclaration> + Clone,
     catalog: &terminal_psi::ScalarQualificationCatalog,
     root: StructuralTypeId,
@@ -385,7 +385,7 @@ pub fn primitive_store_preserves_scalar_memberships<'types, 'domain>(
 }
 
 fn scalar_domain_matches<'types, 'domain>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     domains: impl Iterator<Item = &'domain StructuralDomainDeclaration> + Clone,
     required: &'domain StructuralDomainDeclaration,
     catalog: &terminal_psi::ScalarQualificationCatalog,
@@ -406,7 +406,7 @@ fn scalar_domain_matches<'types, 'domain>(
 }
 
 pub fn primitive_scalar_memberships<'types, 'domain>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     domains: impl Iterator<Item = &'domain StructuralDomainDeclaration> + Clone,
     catalog: &terminal_psi::ScalarQualificationCatalog,
     destination: StructuralTypeId,
@@ -456,7 +456,7 @@ pub fn primitive_scalar_memberships<'types, 'domain>(
 }
 
 fn expiring_input_predicate<'types, 'domain>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     domains: impl Iterator<Item = &'domain StructuralDomainDeclaration> + Clone,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],

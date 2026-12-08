@@ -4,11 +4,11 @@ use semantic_vocabulary::{
 };
 use terminal_psi::{
     StructuralDomainDeclaration, StructuralDomainPredicate, StructuralFieldType,
-    StructuralTypeDeclaration, StructuralTypeShape,
+    StructuralTypeShape,
 };
 
 pub(crate) fn refinement<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     domain: &StructuralDomainDeclaration,
 ) -> Option<ScalarRefinement> {
     if domain.content_projection.is_some() {
@@ -23,10 +23,10 @@ pub(crate) fn refinement<'types>(
 }
 
 pub(crate) fn primitive_carrier<'types>(
-    mut types: impl Iterator<Item = &'types StructuralTypeDeclaration>,
+    types: impl crate::StructuralDeclarations<'types>,
     carrier: StructuralTypeId,
 ) -> Option<ScalarType> {
-    let declaration = exactly_one(types.by_ref(), |row| row.id == carrier)?;
+    let declaration = types.unique(carrier)?;
     match declaration.shape {
         StructuralTypeShape::PrimitiveScalar(carrier) => Some(carrier),
         _ => None,
@@ -192,7 +192,7 @@ pub(crate) fn required_domains<'domain>(
 }
 
 pub(crate) fn same_theory<'types, 'domain>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     domains: impl Iterator<Item = &'domain StructuralDomainDeclaration> + Clone,
     structural: &'domain StructuralDomainDeclaration,
     scalar: &terminal_psi::ScalarDomainDeclaration,

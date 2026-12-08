@@ -357,6 +357,7 @@ impl Permissions<'_, '_> {
             && *write_effect == ProviderWriteEffect::None
             && closed_envelope(true);
         let mut accesses = Vec::new();
+        let types = self.analysis.type_index();
         for ((formal, actual), query) in header
             .structural_parameters
             .iter()
@@ -366,17 +367,14 @@ impl Permissions<'_, '_> {
             let shared_read_only_value = read_only_reaches_none_provider
                 && formal.access == terminal_psi::StructuralAccess::SharedBorrow
                 && crate::borrowed_result_leaves(
-                    self.module.types.structural_types.iter(),
+                    types,
                     formal.structural_type,
                     formal.multiplicity,
                     0,
                 )
                 .is_ok_and(|leaves| leaves.is_empty())
-                && crate::shared_mutation(
-                    self.module.types.structural_types.iter(),
-                    formal.structural_type,
-                    &[],
-                ) == crate::SharedMutation::None;
+                && crate::shared_mutation_indexed(types, formal.structural_type, &[])
+                    == crate::SharedMutation::None;
             if formal.access != actual.access
                 || (!shared_read_only_value
                     && !matches!(
@@ -410,20 +408,14 @@ impl Permissions<'_, '_> {
                     (false, None)
                 }
                 StructuralTypeShape::ByteSequence(carrier) if carrier.is_borrowed() => (
-                    crate::shared_mutation(
-                        self.module.types.structural_types.iter(),
-                        formal.structural_type,
-                        &[],
-                    ) != crate::SharedMutation::None,
+                    crate::shared_mutation_indexed(types, formal.structural_type, &[])
+                        != crate::SharedMutation::None,
                     Some(ByteSequenceAccess::Bytes),
                 ),
                 _ if shared_read_only_value => (false, None),
                 _ if inline_data(self.module, formal.structural_type) && closed_envelope(true) => (
-                    crate::shared_mutation(
-                        self.module.types.structural_types.iter(),
-                        formal.structural_type,
-                        &[],
-                    ) != crate::SharedMutation::None,
+                    crate::shared_mutation_indexed(types, formal.structural_type, &[])
+                        != crate::SharedMutation::None,
                     None,
                 ),
                 _ => return None,
