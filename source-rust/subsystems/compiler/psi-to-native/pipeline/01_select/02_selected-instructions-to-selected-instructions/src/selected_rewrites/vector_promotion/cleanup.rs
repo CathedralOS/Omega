@@ -984,6 +984,13 @@ pub(super) fn fold_boolean_branches(
         .collect();
 
     for block in &mut function.blocks {
+        let can_transfer_to_term = !matches!(
+            block.terminator,
+            SelectedTerminator::OperationInvokeNoNormal { .. }
+                | SelectedTerminator::OperationTrap { .. }
+        ) && !terminator_successors(&block.terminator)
+            .iter()
+            .any(|s| matches!(s.role, SelectedSuccessorRole::OperationContinuation { .. }));
         let mut nzcv_live = matches!(
             block.terminator,
             SelectedTerminator::ConditionalBranch { .. }
@@ -1003,6 +1010,7 @@ pub(super) fn fold_boolean_branches(
                     && !protected_origin_insts.contains(&inst.id)
                     && inst.provenance.edges.is_empty()
                     && inst.provenance.obligations.is_empty()
+                    && (can_transfer_to_term || inst.provenance.work.is_empty())
                 {
                     remove_indices.push(idx);
                     continue;
@@ -1013,6 +1021,7 @@ pub(super) fn fold_boolean_branches(
                     && !protected_origin_insts.contains(&inst.id)
                     && inst.provenance.edges.is_empty()
                     && inst.provenance.obligations.is_empty()
+                    && (can_transfer_to_term || inst.provenance.work.is_empty())
                 {
                     remove_indices.push(idx);
                     continue;
@@ -2839,6 +2848,9 @@ pub(super) fn fuse_compare_zero_branches(
         .collect();
     let mut any_fused = false;
     for block in &mut function.blocks {
+        let has_op_continuation = terminator_successors(&block.terminator)
+            .iter()
+            .any(|s| matches!(s.role, SelectedSuccessorRole::OperationContinuation { .. }));
         let Some(last) = block.instructions.last() else {
             continue;
         };
@@ -2851,6 +2863,8 @@ pub(super) fn fuse_compare_zero_branches(
         ) || last.operands.len() != 1
             || last.operands[0].access != RegisterOperandAccess::Use
             || !last.provenance.obligations.is_empty()
+            || !last.provenance.edges.is_empty()
+            || (has_op_continuation && !last.provenance.work.is_empty())
             || mem_inst_ids.binary_search(&last.id).is_ok()
         {
             continue;

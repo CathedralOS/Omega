@@ -4334,3 +4334,165 @@ fn small_leaf_callee_inlines_above_general_caller_budget_while_non_leaf_stops() 
         NativeCallTarget::Machine(non_leaf_machine)
     );
 }
+
+#[test]
+fn inlining_remaps_all_frame_load_and_store_local_slots() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let CallerAndCallee {
+        caller, mut callee, ..
+    } = caller_and_callee(&environment);
+    let keys = environment.selected_keys();
+
+    let callee_slot = LocalStorageSlotId::Structural {
+        operation: OperationId::new(12).unwrap(),
+        place: semantic_vocabulary::PlaceId::new(7).unwrap(),
+    };
+    Arc::make_mut(&mut callee.contracts)
+        .local_storage_slots
+        .push(SelectedLocalStorageSlot {
+            id: callee_slot,
+            byte_size: 16,
+            alignment: 16,
+        });
+
+    let store8_row = environment.constraint(keys.store8_frame.unwrap()).unwrap();
+    let store32_row = environment.constraint(keys.store32_frame.unwrap()).unwrap();
+    let load8_row = environment.constraint(keys.load8_frame.unwrap()).unwrap();
+    let load64_row = environment.constraint(keys.load64_frame.unwrap()).unwrap();
+    let pload128_row = environment
+        .constraint(keys.packed_load_128_frame.unwrap())
+        .unwrap();
+
+    let gp_class = load64_row.operands[0].class;
+    let vec_class = pload128_row.operands[0].class;
+    let param_reg = callee.virtual_registers[0].id;
+    let mut next_vreg = callee.virtual_registers.len() as u32;
+    let mut alloc_vreg = |class, inst_id, operand| {
+        let id = VirtualRegisterId(next_vreg);
+        next_vreg += 1;
+        callee.virtual_registers.push(VirtualRegister {
+            id,
+            scalar_type: i64_type(),
+            class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: inst_id,
+                operand,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+        id
+    };
+
+    let s8_id = SelectedInstructionId(50);
+    let s8_scratch = alloc_vreg(gp_class, s8_id, 1);
+    let s32_id = SelectedInstructionId(51);
+    let s32_scratch = alloc_vreg(gp_class, s32_id, 1);
+    let l8_id = SelectedInstructionId(52);
+    let l8_dst = alloc_vreg(gp_class, l8_id, 0);
+    let l64_id = SelectedInstructionId(53);
+    let l64_dst = alloc_vreg(gp_class, l64_id, 0);
+    let pl128_id = SelectedInstructionId(54);
+    let pl128_dst = alloc_vreg(vec_class, pl128_id, 0);
+    let pl128_scratch = alloc_vreg(gp_class, pl128_id, 1);
+
+    let frame_slot = FrameStorageSlotId::Local(callee_slot);
+    let extra = vec![
+        crate::selected_rewrites::structural_rewrites::instruction_from_row(
+            s8_id,
+            SelectedInstructionKind::Store8Frame {
+                slot: frame_slot,
+                byte_offset: 0,
+            },
+            &[param_reg, s8_scratch],
+            SelectedInstructionProvenance::default(),
+            store8_row,
+        )
+        .unwrap(),
+        crate::selected_rewrites::structural_rewrites::instruction_from_row(
+            s32_id,
+            SelectedInstructionKind::Store32Frame {
+                slot: frame_slot,
+                byte_offset: 4,
+            },
+            &[param_reg, s32_scratch],
+            SelectedInstructionProvenance::default(),
+            store32_row,
+        )
+        .unwrap(),
+        crate::selected_rewrites::structural_rewrites::instruction_from_row(
+            l8_id,
+            SelectedInstructionKind::Load8Frame {
+                slot: frame_slot,
+                byte_offset: 0,
+            },
+            &[l8_dst],
+            SelectedInstructionProvenance::default(),
+            load8_row,
+        )
+        .unwrap(),
+        crate::selected_rewrites::structural_rewrites::instruction_from_row(
+            l64_id,
+            SelectedInstructionKind::Load64Frame {
+                slot: frame_slot,
+                byte_offset: 8,
+            },
+            &[l64_dst],
+            SelectedInstructionProvenance::default(),
+            load64_row,
+        )
+        .unwrap(),
+        crate::selected_rewrites::structural_rewrites::instruction_from_row(
+            pl128_id,
+            SelectedInstructionKind::PackedLoad128Frame {
+                slot: frame_slot,
+                byte_offset: 0,
+            },
+            &[pl128_dst, pl128_scratch],
+            SelectedInstructionProvenance::default(),
+            pload128_row,
+        )
+        .unwrap(),
+    ];
+    callee.blocks[0].instructions.splice(0..0, extra);
+    selected_instructions::compaction::renumber_function(&mut callee);
+
+    let mut functions = vec![caller, callee];
+    inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+
+    let inlined_caller = &functions[0];
+    assert!(
+        inlined_caller.calls.is_empty(),
+        "callee with direct frame load/store instructions must inline cleanly"
+    );
+    let declared_slots: std::collections::HashSet<LocalStorageSlotId> = inlined_caller
+        .local_storage_slots
+        .iter()
+        .map(|s| s.id)
+        .collect();
+    let mut remapped_frame_ops = 0usize;
+    for inst in inlined_caller.instructions() {
+        if let Some((FrameStorageSlotId::Local(slot), _, _)) =
+            super::frame_slot_and_offset(&inst.kind)
+        {
+            assert_ne!(
+                slot, callee_slot,
+                "inlined frame instruction must not retain callee's original LocalStorageSlotId: {:?}",
+                inst.kind
+            );
+            assert!(
+                declared_slots.contains(&slot),
+                "inlined frame instruction slot {slot:?} must exist in caller.local_storage_slots"
+            );
+            if !matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. }) {
+                remapped_frame_ops += 1;
+            }
+        }
+    }
+    assert_eq!(
+        remapped_frame_ops, 5,
+        "all 5 direct frame load/store instructions must be remapped into caller"
+    );
+}

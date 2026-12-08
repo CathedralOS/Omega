@@ -1931,6 +1931,26 @@ pub(super) fn fold_select_flag_reuse(
                 {
                     continue;
                 }
+                let later_host = (i + 1..len).find(|&k| !delete[k]);
+                if later_host.is_none() {
+                    let can_transfer_to_term = !matches!(
+                        block.terminator,
+                        SelectedTerminator::OperationInvokeNoNormal { .. }
+                            | SelectedTerminator::OperationTrap { .. }
+                    ) && !selected_instructions::terminator_successors(&block.terminator)
+                        .iter()
+                        .any(|s| {
+                            matches!(
+                                s.role,
+                                selected_instructions::SelectedSuccessorRole::OperationContinuation { .. }
+                            )
+                        });
+                    if (!can_transfer_to_term && !inst.provenance.work.is_empty())
+                        || !inst.provenance.edges.is_empty()
+                    {
+                        continue;
+                    }
+                }
                 for op in &inst.operands {
                     if op.access == RegisterOperandAccess::Use
                         && let Some(c) = use_counts.get_mut(&op.virtual_register)
@@ -1939,7 +1959,7 @@ pub(super) fn fold_select_flag_reuse(
                     }
                 }
                 let dead_prov = std::mem::take(&mut block.instructions[i].provenance);
-                if let Some(host_idx) = (i + 1..len).find(|&k| !delete[k]) {
+                if let Some(host_idx) = later_host {
                     merge_provenance_data(&mut block.instructions[host_idx].provenance, dead_prov);
                 } else {
                     let term_prov = &mut selected_instructions::terminator_instruction_mut(
