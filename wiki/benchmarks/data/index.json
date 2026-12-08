@@ -21,7 +21,16 @@
       ]
     },
     { "id": "linux_arm64", "machines": [] },
-    { "id": "macos_x86_64", "machines": [] },
+    {
+      "id": "macos_x86_64",
+      "machines": [
+        {
+          "id": "intel-i9-9880h-8c-16g",
+          "label": "Intel Core i9-9880H (8c/16t \u00b7 16 GiB)",
+          "file": "macos_x86_64--intel-i9-9880h-8c-16g.json"
+        }
+      ]
+    },
     {
       "id": "windows_x86_64",
       "machines": [
