@@ -1202,7 +1202,7 @@ reaches |process_exit|::ProcessExit
             || plan.target == |cli|::TGT_WINDOWS_X86_64
             || plan.target == |cli|::TGT_WINDOWS_ARM64;
         let fname: @[u8] = match is_win { true -> "omega-out.exe", _ -> "omega-out" };
-        let olen: u64 = |lr_hlp|::join_dir_file(build_dir, fname, @mutable out_buf);
+        let olen: u64 = |lr_hlp|::join_dir_file(build_dir, fname, @mutable out_buf[..]);
         transition olen > 0 && olen <= 512 {
             true -> blocks? finish(blocks? os_exec_with_file(av, plan, in_path, @out_buf[0..olen], budget)),
             _ -> fail_usage(64, "error: --build-dir path too long")

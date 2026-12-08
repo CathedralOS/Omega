@@ -500,7 +500,7 @@ reaches |process_authority|::StandardError
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         mutable out_buf: [u8; 512];
-        let olen: u64 = |lr_hlp|::join_dir_file(build_dir, fname, @mutable out_buf);
+        let olen: u64 = |lr_hlp|::join_dir_file(build_dir, fname, @mutable out_buf[..]);
         transition olen > 0 && olen <= 512 {
             true -> blocks? |lr_pol|::os_handle_build_loaded(path, @out_buf[0..olen], src, entry_fid, entry_name_s, entry_name_l, tgt, disable_opt_mask, validator_mask, pol, ts, prog),
             _ -> {
@@ -1393,7 +1393,7 @@ reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fs
     saved_imps.count = 0;
     |arena|::stream_decl_begin_file(sidx, pkg_id, fhash);
     mutable dpath: [u8; 512];
-    let dlen: u64 = |lr_pol|::resolve_disk_path(pool, pkg_id, rel_s, rel_l, @mutable dpath);
+    let dlen: u64 = |lr_pol|::resolve_disk_path(pool, pkg_id, rel_s, rel_l, @mutable dpath[..]);
     let oflags: u8 = (match excl_active { true -> 1, _ -> 0 }) | (match disable_opt { true -> 2, _ -> 0 });
     let ok: bool = match dlen > 0 && dlen <= 512 {
         true -> {
@@ -1910,7 +1910,7 @@ reaches |process_authority|::StandardOutput
               + |fsauth|::FilesystemMetadataMutation
               + |fsauth|::FilesystemNamespaceMutation terminates? {
             mutable out_buf: [u8; 512];
-            let olen: u64 = |lr_hlp|::join_dir_file(build_dir, fname, @mutable out_buf);
+            let olen: u64 = |lr_hlp|::join_dir_file(build_dir, fname, @mutable out_buf[..]);
             transition olen > 0 && olen <= 512 {
                 true -> blocks? os_handle_stream_build_target(plan, tgt, path, @out_buf[0..olen], pool, sidx, pol, ts, prog),
                 _ -> {
