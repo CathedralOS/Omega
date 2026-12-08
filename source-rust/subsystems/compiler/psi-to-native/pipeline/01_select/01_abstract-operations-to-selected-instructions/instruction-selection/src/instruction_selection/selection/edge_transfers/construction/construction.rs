@@ -11,7 +11,8 @@ use register_model::PreparedRegisterConstraintCatalog;
 use selected_instructions::{
     SelectedBlock, SelectedBlockId, SelectedInstructionId, SelectedInstructionKind,
     SelectedInstructionProvenance, SelectedSelectionConstraints, SelectedSuccessor,
-    SelectedTerminator, VirtualRegister, VirtualRegisterOrigin, terminator_successors_mut,
+    SelectedTerminator, VirtualRegister, VirtualRegisterOrigin, terminator_successors,
+    terminator_successors_mut,
 };
 pub(crate) mod structural_case;
 
@@ -33,6 +34,7 @@ pub(crate) fn prepare(
     let mut unbridged_fallthroughs = Vec::new();
     let mut fallthrough_next = Vec::<(SelectedBlockId, SelectedBlockId)>::new();
     let entry_block = function.entry_block;
+    let exits_function = compute_exit_blocks(&function.blocks);
     let copy_float64 = constraints.keys.copy_float64.and_then(|key| {
         let class = crate::instruction_selection::selection::constraints::row(catalog, key)
             .ok()?
@@ -49,6 +51,7 @@ pub(crate) fn prepare(
             &edge_work,
             &unbridged_fallthroughs,
             &fallthrough_next,
+            &exits_function,
         );
         let conditional = matches!(
             source.terminator,
@@ -409,16 +412,58 @@ fn can_fall_through_directly(
     !closes_cycle
 }
 
+// Identify blocks that unconditionally exit the function (no intra-function
+// successors, or an unconditional jump chain to such a block). Conditional
+// branches prefer falling through into non-exit continuations rather than
+// cold return/tail-call/trap epilogues.
+fn compute_exit_blocks(blocks: &selected_instructions::SelectedBlocks) -> Vec<bool> {
+    let max_id = blocks
+        .iter()
+        .map(|block| block.id.0 as usize)
+        .max()
+        .map_or(0, |m| m + 1);
+    let mut exits = vec![false; max_id];
+    for block in blocks {
+        if terminator_successors(&block.terminator).is_empty() {
+            exits[block.id.0 as usize] = true;
+        }
+    }
+    loop {
+        let mut changed = false;
+        for block in blocks {
+            let idx = block.id.0 as usize;
+            if exits[idx] {
+                continue;
+            }
+            if let SelectedTerminator::Jump { successor, .. } = &block.terminator
+                && exits
+                    .get(successor.block.0 as usize)
+                    .copied()
+                    .unwrap_or(false)
+            {
+                exits[idx] = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    exits
+}
+
 // When a conditional branch (`b.ne`/`b.eq`/`b.lo`/`b.hs`/`b.lt`/`b.ge` and
-// x86-64 equivalents) would otherwise have to insert a trampoline bridge on
-// its fallthrough edge, flip it to its exact inverse whenever the taken
-// successor can fall through directly with no edge-transfer work.
+// x86-64 equivalents) would otherwise insert a trampoline bridge on its
+// fallthrough edge, or would fall through into an unconditional function exit
+// while its taken successor continues inside the function, flip it to its exact
+// inverse whenever doing so does not add a bridge or close a fallthrough cycle.
 fn maybe_invert_branch_for_fallthrough(
     source: &mut SelectedBlock,
     entry_block: SelectedBlockId,
     edge_work: &[super::EdgeWork],
     unbridged_fallthroughs: &[SelectedBlockId],
     fallthrough_next: &[(SelectedBlockId, SelectedBlockId)],
+    exits_function: &[bool],
 ) {
     let pair = match &source.terminator {
         SelectedTerminator::ConditionalBranch {
@@ -468,7 +513,8 @@ fn maybe_invert_branch_for_fallthrough(
     let Some((taken, fallthrough)) = pair else {
         return;
     };
-    let fallthrough_ok = successor_needs_no_work(fallthrough, edge_work)
+    let fallthrough_no_work = successor_needs_no_work(fallthrough, edge_work);
+    let fallthrough_ok = fallthrough_no_work
         && can_fall_through_directly(
             source.id,
             fallthrough.block,
@@ -476,16 +522,33 @@ fn maybe_invert_branch_for_fallthrough(
             unbridged_fallthroughs,
             fallthrough_next,
         );
-    if fallthrough_ok
-        || !successor_needs_no_work(taken, edge_work)
-        || !can_fall_through_directly(
+    let taken_no_work = successor_needs_no_work(taken, edge_work);
+    let taken_direct_ok = taken_no_work
+        && can_fall_through_directly(
             source.id,
             taken.block,
             entry_block,
             unbridged_fallthroughs,
             fallthrough_next,
-        )
-    {
+        );
+    let avoid_fallthrough_bridge = !fallthrough_ok && taken_direct_ok;
+    let fallthrough_exits = exits_function
+        .get(fallthrough.block.0 as usize)
+        .copied()
+        .unwrap_or(false);
+    let taken_exits = exits_function
+        .get(taken.block.0 as usize)
+        .copied()
+        .unwrap_or(false);
+    // When the fallthrough exits the function (cold epilogue/tail-call/trap)
+    // and the taken target continues in the function (loop body or hot path),
+    // invert so the continuation falls through — either directly or via its
+    // already-required edge-transfer bridge — without adding any bridge.
+    let prefer_hot_fallthrough = fallthrough_exits
+        && !taken_exits
+        && fallthrough_no_work
+        && (taken_direct_ok || !taken_no_work);
+    if !avoid_fallthrough_bridge && !prefer_hot_fallthrough {
         return;
     }
 
@@ -627,7 +690,7 @@ mod tests {
         let claimed = vec![SelectedBlockId(3)];
         let next = vec![(SelectedBlockId(0), SelectedBlockId(3))];
 
-        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &claimed, &next);
+        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &claimed, &next, &[]);
 
         match block.terminator {
             SelectedTerminator::ConditionalBranchZero {
@@ -660,7 +723,7 @@ mod tests {
         };
         let entry = SelectedBlockId(0);
 
-        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &[], &[]);
+        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &[], &[], &[]);
 
         assert!(matches!(
             block.terminator,
@@ -687,7 +750,7 @@ mod tests {
         let claimed = vec![SelectedBlockId(3)];
         let next = vec![(SelectedBlockId(0), SelectedBlockId(3))];
 
-        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &claimed, &next);
+        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &claimed, &next, &[]);
 
         match block.terminator {
             SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
@@ -704,5 +767,101 @@ mod tests {
             }
             other => panic!("expected flipped ConditionalBranchU64GreaterOrEqual, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn flips_branch_when_fallthrough_exits_and_taken_continues() {
+        let mut block = SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: Vec::new(),
+            terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+                instruction: branch_instruction(
+                    0,
+                    SelectedInstructionKind::ConditionalBranchU64LessThan,
+                ),
+                when_less: plain_successor(2),
+                when_not_less: plain_successor(3),
+            },
+        };
+        let entry = SelectedBlockId(0);
+        // Block 3 unconditionally exits; block 2 continues inside the function.
+        let exits = [false, false, false, true];
+
+        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &[], &[], &exits);
+
+        match block.terminator {
+            SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                instruction,
+                when_not_less,
+                when_less,
+            } => {
+                assert_eq!(
+                    instruction.kind,
+                    SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual
+                );
+                assert_eq!(when_not_less.block, SelectedBlockId(3));
+                assert_eq!(when_less.block, SelectedBlockId(2));
+            }
+            other => panic!("expected flipped ConditionalBranchU64GreaterOrEqual, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn keeps_branch_when_both_targets_exit_or_taken_is_entry_backedge() {
+        let mut both_exit = SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: Vec::new(),
+            terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+                instruction: branch_instruction(
+                    0,
+                    SelectedInstructionKind::ConditionalBranchU64LessThan,
+                ),
+                when_less: plain_successor(2),
+                when_not_less: plain_successor(3),
+            },
+        };
+        let entry = SelectedBlockId(0);
+        maybe_invert_branch_for_fallthrough(
+            &mut both_exit,
+            entry,
+            &[],
+            &[],
+            &[],
+            &[false, false, true, true],
+        );
+        assert!(matches!(
+            both_exit.terminator,
+            SelectedTerminator::ConditionalBranchU64LessThan { .. }
+        ));
+
+        // Taken target is entry block (direct zero-work backedge): do not invert
+        // because inverting would introduce a new jump bridge.
+        let mut backedge = SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: Vec::new(),
+            terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+                instruction: branch_instruction(
+                    0,
+                    SelectedInstructionKind::ConditionalBranchU64LessThan,
+                ),
+                when_less: plain_successor(0),
+                when_not_less: plain_successor(3),
+            },
+        };
+        maybe_invert_branch_for_fallthrough(
+            &mut backedge,
+            entry,
+            &[],
+            &[],
+            &[],
+            &[false, false, false, true],
+        );
+        assert!(matches!(
+            backedge.terminator,
+            SelectedTerminator::ConditionalBranchU64LessThan { .. }
+        ));
     }
 }
