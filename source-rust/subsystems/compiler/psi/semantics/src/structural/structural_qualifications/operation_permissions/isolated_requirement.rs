@@ -18,7 +18,7 @@ fn governed(
 }
 
 struct PrivateInputs<'a> {
-    module: &'a TerminalModule,
+    types: &'a crate::descriptor_lifetimes::StructuralTypeIndex<'a>,
     graph: &'a DescriptorMachine,
     governed: Vec<(PlaceId, Vec<StructuralPathSegment>)>,
 }
@@ -26,6 +26,7 @@ struct PrivateInputs<'a> {
 impl<'a> PrivateInputs<'a> {
     fn new(
         module: &'a TerminalModule,
+        types: &'a crate::descriptor_lifetimes::StructuralTypeIndex<'a>,
         machine: &TerminalMachine,
         graph: &'a DescriptorMachine,
     ) -> Option<Self> {
@@ -48,10 +49,9 @@ impl<'a> PrivateInputs<'a> {
                 };
                 // A borrowed subject may alias any other entry loan. A view's
                 // element similarly lives outside its owning descriptor.
-                let types = || module.types.structural_types.iter();
                 if formal.access != StructuralAccess::Owned
                     || !crate::projection_stays_in_inline_storage(
-                        types(),
+                        types,
                         formal.structural_type,
                         path,
                     )
@@ -59,7 +59,7 @@ impl<'a> PrivateInputs<'a> {
                     return None;
                 }
                 let (region, subject) =
-                    crate::canonical_static_projection(types(), formal.structural_type, path)?;
+                    crate::canonical_static_projection(types, formal.structural_type, path)?;
                 // A custom layout or access view may place distinct schema
                 // fields on the same backing. Require ordinary inline storage
                 // from the owned argument down to the governed subject.
@@ -79,7 +79,7 @@ impl<'a> PrivateInputs<'a> {
                 let mut inline = ordinary(root);
                 let mut depth = 0;
                 crate::visit_canonical_inline_carriers(
-                    types(),
+                    types,
                     |id| module.structural_type(id),
                     root,
                     &region,
@@ -99,13 +99,13 @@ impl<'a> PrivateInputs<'a> {
                     .chain(policy.observations.iter().map(|(region, _)| region));
                 if !paths.all(|(_, path)| {
                     path.as_ref().is_some_and(|path| {
-                        crate::projection_stays_in_inline_storage(types(), subject.id, path)
+                        crate::projection_stays_in_inline_storage(types, subject.id, path)
                     })
                 }) {
                     return None;
                 }
                 let storage = crate::canonical_structural_storage_path(
-                    types(),
+                    types,
                     formal.structural_type,
                     &region,
                 )?;
@@ -114,7 +114,7 @@ impl<'a> PrivateInputs<'a> {
         }
         governed.sort_unstable_by_key(|(root, _)| *root);
         Some(Self {
-            module,
+            types,
             graph,
             governed,
         })
@@ -139,16 +139,11 @@ impl<'a> PrivateInputs<'a> {
             .split(|step| *step == StructuralPathSegment::Referent)
             .next()
             .unwrap_or_default();
-        let Some(region) =
-            crate::canonical_inline_region(self.module.types.structural_types.iter(), ty, prefix)
-        else {
+        let Some(region) = crate::canonical_inline_region(self.types, ty, prefix) else {
             return false;
         };
-        let Some(storage) = crate::canonical_structural_storage_path(
-            self.module.types.structural_types.iter(),
-            ty,
-            &region,
-        ) else {
+        let Some(storage) = crate::canonical_structural_storage_path(self.types, ty, &region)
+        else {
             return false;
         };
         protected
@@ -237,6 +232,7 @@ fn abstract_call(
 /// a sibling operation on a separate branch cannot.
 pub(super) fn sites(
     module: &TerminalModule,
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     graph: &DescriptorMachine,
     bindings: &[StaticReachParameter],
@@ -244,7 +240,7 @@ pub(super) fn sites(
     if !graph.private_storage.typed_memory || !bindings.iter().any(|row| row.owner == machine.id) {
         return None;
     }
-    let inputs = PrivateInputs::new(module, machine, graph)?;
+    let inputs = PrivateInputs::new(module, types, machine, graph)?;
     let mut candidates = Vec::new();
     let mut pending = Vec::new();
     let mut exposed = std::collections::BTreeSet::new();

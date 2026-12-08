@@ -421,6 +421,14 @@ pub trait StructuralDeclarations<'a>: Clone {
     fn find_declaration(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
         self.unique(id)
     }
+    /// Reports whether any declaration with `id` satisfies `predicate`.
+    fn any_with_id(
+        &self,
+        id: StructuralTypeId,
+        predicate: impl Fn(&StructuralTypeDeclaration) -> bool,
+    ) -> bool {
+        self.find_declaration(id).is_some_and(predicate)
+    }
     /// The one declaration with this identity; none when it is absent or
     /// declared twice.
     fn unique(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration>;
@@ -448,6 +456,14 @@ where
 {
     fn find_declaration(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
         self.clone().find(|row| row.id == id)
+    }
+
+    fn any_with_id(
+        &self,
+        id: StructuralTypeId,
+        predicate: impl Fn(&StructuralTypeDeclaration) -> bool,
+    ) -> bool {
+        self.clone().any(|row| row.id == id && predicate(row))
     }
 
     fn unique(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {

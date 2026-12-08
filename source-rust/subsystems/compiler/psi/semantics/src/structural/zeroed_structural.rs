@@ -714,7 +714,7 @@ pub(crate) fn zeroed_sum_selections_indexed(
 /// Judge the actual default bytes of each selected carrier. A byte view
 /// starts empty; a fixed array contains its literal count of zero octets.
 pub(crate) fn zeroed_byte_qualifications_hold<'a, 'path>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     domains: impl Iterator<Item = &'a terminal_psi::StructuralDomainDeclaration> + Clone,
     root: StructuralTypeId,
     mut qualifications: impl Iterator<
@@ -762,13 +762,14 @@ pub(crate) fn zeroed_byte_qualifications_hold<'a, 'path>(
                 element,
                 length: terminal_psi::ArrayExtent::Literal(length),
             } => {
-                if !types.clone().any(|ty| {
-                    ty.id == element
-                        && matches!(ty.shape,
-                            StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer))
-                                if integer.sign() == IntegerSign::Unsigned
-                                    && integer.bits() == Some(8)
-                                    && !integer.is_address())
+                if !types.any_with_id(element, |ty| {
+                    matches!(
+                        ty.shape,
+                        StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer))
+                            if integer.sign() == IntegerSign::Unsigned
+                                && integer.bits() == Some(8)
+                                && !integer.is_address()
+                    )
                 }) {
                     return false;
                 }
@@ -785,7 +786,7 @@ pub(crate) fn zeroed_byte_qualifications_hold<'a, 'path>(
 }
 
 pub fn zeroed_projected_byte_qualifications_hold<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     domains: impl Iterator<Item = &'a terminal_psi::StructuralDomainDeclaration> + Clone,
     root: StructuralTypeId,
     qualifications: &[terminal_psi::StructuralPathQualification],

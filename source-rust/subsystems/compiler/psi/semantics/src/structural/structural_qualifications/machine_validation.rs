@@ -432,7 +432,7 @@ pub(super) fn validate_machine(
     let places = Declared::new(machine)?;
     let types = rows.type_index();
     let id = Some(machine.id);
-    validate_declared(module, &places)?;
+    validate_declared(module, types, &places)?;
     let changes: Vec<_> = module
         .types
         .structural_qualification_changes
@@ -891,7 +891,7 @@ pub(super) fn validate_machine(
                         );
                     };
                     let Some(expected) = crate::primitive_scalar_memberships(
-                        module.types.structural_types.iter(),
+                        types,
                         module.types.structural_domains.iter(),
                         &module.types.scalar_qualifications,
                         carrier,
@@ -936,7 +936,7 @@ pub(super) fn validate_machine(
                         );
                     };
                     let Some(expected_domains) = crate::primitive_scalar_memberships(
-                        module.types.structural_types.iter(),
+                        types,
                         module.types.structural_domains.iter(),
                         &module.types.scalar_qualifications,
                         leaf,
@@ -990,11 +990,7 @@ pub(super) fn validate_machine(
                             // Zero-initialization populates only each sum's first case, so
                             // projected domains under a non-first case are inactive here
                             // (`validate_declared` already checked their full paths).
-                            match zero_active_path(
-                                &module.types.structural_types,
-                                carrier,
-                                &row.path,
-                            ) {
+                            match zero_active_path(types, carrier, &row.path) {
                                 Ok(false) => None,
                                 Ok(true) => Some(Ok(row)),
                                 Err(detail) => Some(Err(detail)),
@@ -1039,12 +1035,12 @@ pub(super) fn validate_machine(
                         provisional.push((result.place, block.id, operation.id));
                     }
                     if !crate::structural::zeroed_structural::zeroed_byte_qualifications_hold(
-                        module.types.structural_types.iter(),
+                        types,
                         module.types.structural_domains.iter(),
                         carrier,
                         rows.clone().filter(byte),
                     ) || rows.filter(|row| !byte(row)).any(|(path, id)| {
-                        !zero_admits(module, machine, carrier, &produced, path, id)
+                        !zero_admits(module, types, machine, carrier, &produced, path, id)
                     }) {
                         return malformed(
                             id,
@@ -1244,7 +1240,7 @@ fn argument_memberships(
             qualifications: field_qual.value_type.qualifications,
         };
         let Some(mirrored) = crate::primitive_scalar_memberships(
-            module.types.structural_types.iter(),
+            types,
             module.types.structural_domains.iter(),
             &module.types.scalar_qualifications,
             carrier,

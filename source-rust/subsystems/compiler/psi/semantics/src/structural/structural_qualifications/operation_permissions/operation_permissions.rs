@@ -1481,7 +1481,7 @@ impl<'a> Permissions<'_, 'a> {
                     .any(|id| has_operation_rules(self.module, id))
                 || type_has_governed_scalar(self.module, formal.structural_type)
                 || !crate::borrowed_result_leaves(
-                    self.module.types.structural_types.iter(),
+                    self.analysis.type_index(),
                     formal.structural_type,
                     formal.multiplicity,
                     0,
@@ -1494,8 +1494,8 @@ impl<'a> Permissions<'_, 'a> {
                 return Ok(false);
             };
             let may_write = formal.access != terminal_psi::StructuralAccess::SharedBorrow
-                || crate::shared_mutation(
-                    self.module.types.structural_types.iter(),
+                || crate::shared_mutation_indexed(
+                    self.analysis.type_index(),
                     formal.structural_type,
                     &[],
                 ) != crate::SharedMutation::None;
@@ -2102,6 +2102,7 @@ impl<'a> Permissions<'_, 'a> {
                     }
                     let sites = isolated_requirement::sites(
                         self.module,
+                        self.analysis.type_index(),
                         self.machine(identity)?,
                         self.descriptor(identity)?,
                         static_parameters,

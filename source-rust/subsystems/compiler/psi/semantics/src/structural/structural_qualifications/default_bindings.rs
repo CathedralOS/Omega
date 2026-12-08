@@ -334,7 +334,7 @@ pub(super) fn judged_elsewhere(module: &TerminalModule, id: StructuralDomainId) 
 /// Reports whether every `Case` step in `path` selects that sum's
 /// zero-initialized first case.
 pub(super) fn zero_active_path(
-    types: &[StructuralTypeDeclaration],
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Result<bool, &'static str> {
@@ -342,11 +342,10 @@ pub(super) fn zero_active_path(
         let StructuralPathSegment::Case(case_id) = step else {
             continue;
         };
-        let carrier = crate::qualification_path_carrier(types.iter(), root, &path[..index])
+        let carrier = crate::qualification_path_carrier(types, root, &path[..index])
             .ok_or("a zero-initialized path names an absent carrier")?;
         let declaration = types
-            .iter()
-            .find(|row| row.id == carrier)
+            .find(carrier)
             .ok_or("a zero-initialized path names an absent carrier")?;
         if declaration.shape.sum_cases().is_none() {
             return Err("a zero-initialized path names a case on a non-sum carrier");
@@ -362,6 +361,7 @@ pub(super) fn zero_active_path(
 /// issuer and prerequisite still belongs to this machine and exact path.
 pub(super) fn zero_admits(
     module: &TerminalModule,
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     root: StructuralTypeId,
     memberships: &Memberships,
@@ -402,24 +402,20 @@ pub(super) fn zero_admits(
     // no index inventory and can carry only domains without a predicate.
     path.iter().enumerate().all(|(depth, step)| {
         *step != StructuralPathSegment::AllElements
-            || crate::qualification_path_carrier(
-                module.types.structural_types.iter(),
-                root,
-                &path[..depth],
-            )
-            .and_then(|carrier| module.structural_type(carrier))
-            .is_some_and(|ty| {
-                matches!(
-                    ty.shape,
-                    StructuralTypeShape::FixedArray {
-                        length: terminal_psi::ArrayExtent::Literal(_),
-                        ..
-                    }
-                ) || declared
-                    .predicate
-                    .as_ref()
-                    .is_some_and(|predicate| predicate.proposition == Proposition::Truth)
-            })
+            || crate::qualification_path_carrier(types, root, &path[..depth])
+                .and_then(|carrier| module.structural_type(carrier))
+                .is_some_and(|ty| {
+                    matches!(
+                        ty.shape,
+                        StructuralTypeShape::FixedArray {
+                            length: terminal_psi::ArrayExtent::Literal(_),
+                            ..
+                        }
+                    ) || declared
+                        .predicate
+                        .as_ref()
+                        .is_some_and(|predicate| predicate.proposition == Proposition::Truth)
+                })
     })
 }
 
@@ -438,7 +434,11 @@ pub(super) fn require_exact(
 
 /// Every domain a declaration names exists and names the carrier at the place
 /// it qualifies.
-pub(super) fn validate_declared(module: &TerminalModule, places: &Declared<'_>) -> Judged<()> {
+pub(super) fn validate_declared(
+    module: &TerminalModule,
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    places: &Declared<'_>,
+) -> Judged<()> {
     for (_, root, memberships) in &places.declared {
         let root = *root;
         let rows = memberships.whole.iter().map(|id| (&[][..], *id)).chain(
@@ -456,9 +456,7 @@ pub(super) fn validate_declared(module: &TerminalModule, places: &Declared<'_>) 
             };
             // Byte and content judgments check their predicates separately.
             // Every qualification must still name a valid storage path.
-            let Some(carrier) =
-                crate::qualification_path_carrier(module.types.structural_types.iter(), root, path)
-            else {
+            let Some(carrier) = crate::qualification_path_carrier(types, root, path) else {
                 return malformed(
                     places.machine(),
                     "a structural place's domain names an absent path",
