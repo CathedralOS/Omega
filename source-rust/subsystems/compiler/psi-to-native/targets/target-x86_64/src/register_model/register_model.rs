@@ -75,6 +75,7 @@ mod mixed_aggregate_calls;
 #[path = "calling/mixed_calls.rs"]
 mod mixed_calls;
 mod operation_keys;
+mod packed_constraints;
 mod packed_memory;
 mod physical_model;
 #[path = "calling/system_calls/system_calls.rs"]
