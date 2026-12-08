@@ -208,6 +208,7 @@ impl<'read> Transfer<'read> {
     pub(crate) fn transports_value(
         self,
         machine: &DescriptorMachine,
+        storage: &Storage,
         source: &DescriptorLocation,
         destination: &DescriptorLocation,
     ) -> bool {
@@ -216,16 +217,16 @@ impl<'read> Transfer<'read> {
                 if machine.calls.contains_key(&position) {
                     return false;
                 }
-                if machine.storage_derivations.is_empty()
-                    && machine.projections.is_empty()
-                    && machine.contents_queries.is_empty()
-                {
+                let has_storage_derivation = storage.has_storage_derivation_at(position);
+                let has_projection = storage.has_projection_at(position);
+                let has_contents_query = storage.has_contents_query_at(position);
+                if !has_storage_derivation && !has_projection && !has_contents_query {
                     return true;
                 }
                 let key = (position, source.clone(), destination.clone());
-                !machine.storage_derivations.contains(&key)
-                    && !machine.projections.contains_key(&key)
-                    && !machine.contents_queries.contains_key(&key)
+                !(has_storage_derivation && machine.storage_derivations.contains(&key))
+                    && !(has_projection && machine.projections.contains_key(&key))
+                    && !(has_contents_query && machine.contents_queries.contains_key(&key))
             }
             Self::Arrival { edge, .. } => edge
                 .bindings
@@ -255,7 +256,22 @@ pub(crate) struct Storage {
     roots: Vec<(PlaceId, bool)>,
     case_types: Vec<StructuralTypeId>,
     typed_callees: Vec<MachineId>,
+    projection_positions: Vec<DescriptorPosition>,
+    storage_derivation_positions: Vec<DescriptorPosition>,
+    contents_query_positions: Vec<DescriptorPosition>,
     pub(crate) limit: usize,
+}
+
+fn sorted_unique_positions(
+    positions: impl Iterator<Item = DescriptorPosition>,
+) -> Vec<DescriptorPosition> {
+    let mut unique = Vec::new();
+    for position in positions {
+        if unique.last().copied() != Some(position) {
+            unique.push(position);
+        }
+    }
+    unique
 }
 
 impl Storage {
@@ -307,8 +323,39 @@ impl Storage {
                 .into_iter()
                 .filter_map(|(identity, tagged)| tagged.then_some(identity))
                 .collect(),
+            projection_positions: sorted_unique_positions(
+                machine.projections.keys().map(|(position, _, _)| *position),
+            ),
+            storage_derivation_positions: sorted_unique_positions(
+                machine
+                    .storage_derivations
+                    .iter()
+                    .map(|(position, _, _)| *position),
+            ),
+            contents_query_positions: sorted_unique_positions(
+                machine
+                    .contents_queries
+                    .keys()
+                    .map(|(position, _, _)| *position),
+            ),
             limit: machine.flow.len().saturating_mul(4096).max(4096),
         }
+    }
+
+    pub(crate) fn has_projection_at(&self, position: DescriptorPosition) -> bool {
+        self.projection_positions.binary_search(&position).is_ok()
+    }
+
+    pub(crate) fn has_storage_derivation_at(&self, position: DescriptorPosition) -> bool {
+        self.storage_derivation_positions
+            .binary_search(&position)
+            .is_ok()
+    }
+
+    pub(crate) fn has_contents_query_at(&self, position: DescriptorPosition) -> bool {
+        self.contents_query_positions
+            .binary_search(&position)
+            .is_ok()
     }
 
     // Untyped native writes and unknown callees can reach beyond an argument's
