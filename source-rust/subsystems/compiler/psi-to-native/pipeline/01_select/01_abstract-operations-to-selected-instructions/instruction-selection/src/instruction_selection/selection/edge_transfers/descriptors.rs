@@ -302,14 +302,17 @@ fn copy(emission: &mut Emission<'_>, extent: CopyExtent) -> Result<(), SelectedI
         return bulk_copy(emission, extent);
     }
     let vector128_keys = (extent.byte_size >= extent_copy::VECTOR128_MIN_BYTES
-        && emission.environment.target().architecture == target::Architecture::Aarch64)
-        .then(|| {
-            Some((
-                emission.constraints.keys.packed_load_128?,
-                emission.constraints.keys.packed_store_128?,
-            ))
-        })
-        .flatten();
+        && matches!(
+            emission.environment.target().architecture,
+            target::Architecture::Aarch64 | target::Architecture::X86_64
+        ))
+    .then(|| {
+        Some((
+            emission.constraints.keys.packed_load_128?,
+            emission.constraints.keys.packed_store_128?,
+        ))
+    })
+    .flatten();
     let max_width = if vector128_keys.is_some() { 16 } else { 8 };
     for (cursor, width) in extent_copy::chunks_with_max(extent.byte_size, max_width) {
         let byte_offset = extent
