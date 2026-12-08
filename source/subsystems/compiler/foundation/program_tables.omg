@@ -1049,6 +1049,7 @@ public const MAX_TRAIT_OPS: u64 = 1024;
 public const MAX_TRAIT_PARENTS: u64 = 512;
 public const MAX_SAT_ROWS: u64 = 1024;
 public const DECL_BUCKET_CAP: u64 = 8192;
+public const DECL_BUCKET_MASK: u64 = DECL_BUCKET_CAP - 1;
 
 public data EffectTable {
     // Boundary service identity (for DECL_BOUNDARY):
@@ -1776,6 +1777,7 @@ public machine width_to_bytes(w: u64) -> u64 terminates? {
 
 public const MAX_STREAM_DECLS: u64 = 8192;
 public const STREAM_DECL_BUCKETS: u64 = 8192;
+public const STREAM_DECL_BUCKETS_MASK: u64 = STREAM_DECL_BUCKETS - 1;
 public const MAX_STREAM_FIELDS: u64 = 16384;
 public const MAX_STREAM_PARAMS: u64 = 32768;
 

@@ -3,6 +3,8 @@
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/flat_ir.omg as fir;
+use representations/mono_core.omg as mcor;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 
 machine test_index_file(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
@@ -413,8 +415,70 @@ machine test_index_m3_track_b_and_hooks(ts: @mutable |lex|::TokenStream, prog: @
     ok_wrap && ok_bound && ok_some && ok_cf && ok_q1 && ok_q3 && ok_qop_pos && ok_qop_neg
 }
 
+machine test_type_id_ranges_and_masks() -> bool terminates? {
+    // Verify all derived TypeId sentinel ranges are strictly ascending, non-overlapping,
+    // and fit within u16 (<= 65535), and verify all hash bucket capacities are powers of two
+    // matching their *_MASK constants.
+    let builtin_end: u64 = |fir|::TY_BUILTIN_MAX as u64;
+    let uint_b: u64      = |fir|::TY_UINT_BASE as u64;
+    let uint_e: u64      = uint_b + (|fir|::TY_UINT_SPAN as u64);
+    let sint_b: u64      = |fir|::TY_SINT_BASE as u64;
+    let sint_e: u64      = sint_b + (|fir|::TY_SINT_SPAN as u64);
+    let qual_b: u64      = |fir|::TY_QUAL_BASE as u64;
+    let qual_e: u64      = qual_b + (|fir|::TY_QUAL_SPAN as u64);
+    let layout_b: u64    = |fir|::TY_LAYOUT_BASE as u64;
+    let layout_e: u64    = layout_b + (|fir|::TY_LAYOUT_SPAN as u64);
+    let simd_b: u64      = |fir|::TY_SIMD_BASE as u64;
+    let simd_e: u64      = simd_b + (|fir|::TY_SIMD_SPAN as u64);
+    let witness_b: u64   = |fir|::TY_WITNESS_BASE as u64;
+    let witness_e: u64   = witness_b + (|fir|::TY_WITNESS_SPAN as u64);
+    let atomic_b: u64    = |fir|::TY_ATOMIC_BASE as u64;
+    let atomic_e: u64    = atomic_b + (|fir|::TY_ATOMIC_SPAN as u64);
+    let opaque_b: u64    = |fir|::TY_OPAQUE_BASE as u64;
+    let opaque_e: u64    = opaque_b + (|fir|::TY_OPAQUE_SPAN as u64);
+    let acc_b: u64       = |fir|::TY_ACCESSOR_BASE as u64;
+    let acc_e: u64       = acc_b + (|fir|::TY_ACCESSOR_SPAN as u64);
+    let data_b: u64      = |fir|::TY_DATA_BASE as u64;
+    let data_e: u64      = data_b + (|fir|::TY_DATA_SPAN as u64);
+    let call_b: u64      = |fir|::TY_CALLABLE_BASE as u64;
+    let call_e: u64      = call_b + (|fir|::TY_CALLABLE_SPAN as u64);
+    let ptr_b: u64       = |fir|::TY_PTR_BASE as u64;
+    let ptr_e: u64       = ptr_b + (|fir|::TY_PTR_SPAN as u64);
+
+    let ranges_ok: bool =
+        builtin_end < uint_b
+        && uint_e <= sint_b
+        && sint_e <= qual_b
+        && qual_e <= layout_b
+        && layout_e <= simd_b
+        && simd_e <= witness_b
+        && witness_e <= atomic_b
+        && atomic_e <= opaque_b
+        && opaque_e <= acc_b
+        && acc_e <= data_b
+        && data_e <= call_b
+        && call_e <= ptr_b
+        && ptr_e <= 65535;
+
+    let decl_ok: bool = |arena|::DECL_BUCKET_CAP > 0
+        && (|arena|::DECL_BUCKET_CAP & (|arena|::DECL_BUCKET_CAP - 1)) == 0
+        && |arena|::DECL_BUCKET_MASK == |arena|::DECL_BUCKET_CAP - 1;
+    let stream_ok: bool = |arena|::STREAM_DECL_BUCKETS > 0
+        && (|arena|::STREAM_DECL_BUCKETS & (|arena|::STREAM_DECL_BUCKETS - 1)) == 0
+        && |arena|::STREAM_DECL_BUCKETS_MASK == |arena|::STREAM_DECL_BUCKETS - 1;
+    let place_ok: bool = |fir|::PLACE_BUCKET_CAP > 0
+        && (|fir|::PLACE_BUCKET_CAP & (|fir|::PLACE_BUCKET_CAP - 1)) == 0
+        && |fir|::PLACE_BUCKET_MASK == |fir|::PLACE_BUCKET_CAP - 1;
+    let mono_ok: bool = |mcor|::MONO_BUCKET_CAP > 0
+        && (|mcor|::MONO_BUCKET_CAP & (|mcor|::MONO_BUCKET_CAP - 1)) == 0
+        && |mcor|::MONO_BUCKET_MASK == |mcor|::MONO_BUCKET_CAP - 1;
+
+    ranges_ok && decl_ok && stream_ok && place_ok && mono_ok
+}
+
 public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
-    |index|::lifecycle_example(ts, prog)
+    test_type_id_ranges_and_masks()
+        && |index|::lifecycle_example(ts, prog)
         && test_index_file(ts, prog)
         && test_index_bare_use_empty_data_void_machine(ts, prog)
         && test_index_braces_in_strings_and_comments(ts, prog)

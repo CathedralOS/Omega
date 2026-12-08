@@ -182,13 +182,13 @@ public machine resolve_overload_by_args(
     }
 
     machine collect_overload_cands(src: @[u8], prog: @|pops|::ProgramArena, fd: |ptab|::Decl, need_pub: bool) -> OverloadCandList terminates? {
-        let h0: u64 = |arena|::fnv1a_mix_u64(|arena|::fnv1a_span(src, fd.name_start, fd.name_len), fd.parent_decl) & (|arena|::DECL_BUCKET_CAP - 1);
+        let h0: u64 = |arena|::fnv1a_mix_u64(|arena|::fnv1a_span(src, fd.name_start, fd.name_len), fd.parent_decl) & |arena|::DECL_BUCKET_MASK;
         mutable init: OverloadCandList;
         walk(src, prog, fd, need_pub, h0, 0, init)
         machine walk(src: @[u8], prog: @|pops|::ProgramArena, fd: |ptab|::Decl, need_pub: bool, h0: u64, probe: u64, acc: OverloadCandList) -> OverloadCandList
         requires h0 < |arena|::DECL_BUCKET_CAP terminates? {
             transition probe < |arena|::DECL_BUCKET_CAP && acc.count < 16 {
-                true -> step(src, prog, fd, need_pub, h0, probe, (h0 + probe) & (|arena|::DECL_BUCKET_CAP - 1), acc),
+                true -> step(src, prog, fd, need_pub, h0, probe, (h0 + probe) & |arena|::DECL_BUCKET_MASK, acc),
                 _ -> acc
             }
         }

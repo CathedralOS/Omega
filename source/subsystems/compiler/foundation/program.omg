@@ -11,7 +11,7 @@ public machine index_decl(src: @[u8], prog: @mutable |pops|::ProgramArena, did: 
     requires did < |ptab|::MAX_DECLS terminates? {
         let d: |ptab|::Decl = prog.decls[did];
         let h: u64 = |ptab|::fnv1a_mix_u64(|ptab|::fnv1a_span(src, d.name_start, d.name_len), d.parent_decl);
-        walk(src, prog, did, d, h & (|ptab|::DECL_BUCKET_CAP - 1), 0)
+        walk(src, prog, did, d, h & |ptab|::DECL_BUCKET_MASK, 0)
     }
     machine walk(src: @[u8], prog: @mutable |pops|::ProgramArena, did: u64, d: |ptab|::Decl, slot: u64, steps: u64) -> bool
     requires did < |ptab|::MAX_DECLS, slot < |ptab|::DECL_BUCKET_CAP terminates? {
@@ -26,7 +26,7 @@ public machine index_decl(src: @[u8], prog: @mutable |pops|::ProgramArena, did: 
         transition {
             cur == 0 -> write_b(prog, did, slot),
             cur < |ptab|::MAX_DECLS && |pops|::decl_is_dup(src, prog, d, cur) -> |pops|::fail_program(prog, d.name_start),
-            cur < |ptab|::MAX_DECLS -> walk(src, prog, did, d, (slot + 1) & (|ptab|::DECL_BUCKET_CAP - 1), steps + 1),
+            cur < |ptab|::MAX_DECLS -> walk(src, prog, did, d, (slot + 1) & |ptab|::DECL_BUCKET_MASK, steps + 1),
             _ -> |pops|::fail_program(prog, d.name_start)
         }
     }
@@ -135,12 +135,12 @@ public machine push_call_edge(prog: @mutable |pops|::ProgramArena, from_d: u64, 
 
 public machine push_domain(prog: @mutable |pops|::ProgramArena, entry: |ptab|::DomainEntry, err_pos: u64) -> u8 terminates? {
     let cur: u64 = match prog.domain_count < 3 { true -> 3, _ -> prog.domain_count };
-    transition cur < 63 {
+    transition cur < |ptab|::MAX_DOMAINS - 1 {
         true -> write_dom(prog, entry, cur + 1),
         _ -> fail_dom(prog, err_pos)
     }
     machine write_dom(prog: @mutable |pops|::ProgramArena, entry: |ptab|::DomainEntry, next: u64) -> u8
-    requires next >= 4, next < 64 terminates? {
+    requires next >= 4, next < |ptab|::MAX_DOMAINS terminates? {
         match prog.domain_count < 3 {
             true -> |pops|::seed_builtin_domains(prog),
             _ -> {}
@@ -1155,12 +1155,12 @@ public machine stream_decl_record_batch(
     }
     machine record_domain_one(src: @[u8], prog: @|pops|::ProgramArena, d: |ptab|::Decl, pkg_id: u16, fhash: u32, sidx: @mutable |pops|::StreamDeclIndex) terminates? {
         let bit: u64 = d.const_val;
-        transition bit >= 4 && bit < 64 && sidx.count < 8191 {
+        transition bit >= 4 && bit < |ptab|::MAX_DOMAINS && sidx.count < |ptab|::MAX_STREAM_DECLS - 1 {
             true -> do_rec_dom(src, prog, d, prog.domains[bit], pkg_id, fhash, sidx),
             _ -> {}
         }
         machine do_rec_dom(src: @[u8], prog: @|pops|::ProgramArena, d: |ptab|::Decl, de: |ptab|::DomainEntry, pkg_id: u16, fhash: u32, sidx: @mutable |pops|::StreamDeclIndex)
-        requires sidx.count < 8191 terminates? {
+        requires sidx.count < |ptab|::MAX_STREAM_DECLS - 1 terminates? {
             let nh: u64 = |ptab|::fnv1a_span(src, d.name_start, d.name_len);
             let is_sc: bool = de.carrier_ty > 0 && de.carrier_ty < 64;
             let base_c_len: u64 = match !is_sc && de.carrier_len > 0 && de.carrier_len < 1000000000 { true -> scan_ident_len(src, de.carrier_start, de.carrier_len, 0), _ -> 0 };
@@ -1170,7 +1170,7 @@ public machine stream_decl_record_batch(
                 true -> |ptab|::fnv1a_span(src, de.parent_start, de.parent_len),
                 _ -> 0
             };
-            let b: u64 = nh & 8191;
+            let b: u64 = nh & |ptab|::STREAM_DECL_BUCKETS_MASK;
             let slot: u64 = sidx.count + 1;
             sidx.entries[slot] = |ptab|::StreamDeclSummary {
                 name_hash: nh,
@@ -1214,7 +1214,7 @@ public machine stream_decl_record_batch(
         let dup: u64 = |pops|::stream_decl_lookup(sidx, pkg_id, fhash, nh, d.kind, false);
         transition {
             dup > 0 -> {},
-            sidx.count < 8191 -> insert_one(src, prog, d, nh, pkg_id, fhash, sidx),
+            sidx.count < |ptab|::MAX_STREAM_DECLS - 1 -> insert_one(src, prog, d, nh, pkg_id, fhash, sidx),
             _ -> {
                 match sidx.overflow_count < 1000000000 {
                     true -> { sidx.overflow_count = sidx.overflow_count + 1; },
@@ -1716,9 +1716,9 @@ public machine stream_decl_record_batch(
         }
     }
     machine insert_one(src: @[u8], prog: @|pops|::ProgramArena, d: |ptab|::Decl, nh: u64, pkg_id: u16, fhash: u32, sidx: @mutable |pops|::StreamDeclIndex)
-    requires sidx.count < 8191 terminates? {
+    requires sidx.count < |ptab|::MAX_STREAM_DECLS - 1 terminates? {
         let slot: u64 = sidx.count + 1;
-        let b: u64 = nh & 8191;
+        let b: u64 = nh & |ptab|::STREAM_DECL_BUCKETS_MASK;
         let is_arr_const: bool = d.kind == |ptab|::DECL_CONST && d.alias_type_len >= 2 && d.alias_type_start < src.length && src[d.alias_type_start] == 91;
         let raw_rty_base: u16 = match is_arr_const {
             true -> 6,
@@ -2115,6 +2115,7 @@ public const CRASH_TRAP: u8 = |ptab|::CRASH_TRAP;
 public const DECL_ALIAS: u8 = |ptab|::DECL_ALIAS;
 public const DECL_BOUNDARY: u8 = |ptab|::DECL_BOUNDARY;
 public const DECL_BUCKET_CAP: u64 = |ptab|::DECL_BUCKET_CAP;
+public const DECL_BUCKET_MASK: u64 = |ptab|::DECL_BUCKET_MASK;
 public const DECL_CALLABLE_ALIAS: u8 = |ptab|::DECL_CALLABLE_ALIAS;
 public const DECL_CONST: u8 = |ptab|::DECL_CONST;
 public const DECL_DATA: u8 = |ptab|::DECL_DATA;
@@ -2678,6 +2679,7 @@ public machine stream_decl_begin_file(sidx: @mutable |pops|::StreamDeclIndex, pk
 }
 
 public const STREAM_DECL_BUCKETS: u64 = |ptab|::STREAM_DECL_BUCKETS;
+public const STREAM_DECL_BUCKETS_MASK: u64 = |ptab|::STREAM_DECL_BUCKETS_MASK;
 public machine stream_decl_lookup(
     sidx: @|pops|::StreamDeclIndex,
     pkg_id: u16,

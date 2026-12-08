@@ -9,6 +9,8 @@ use representations/layout.omg as lay;
 public const MAX_MONO_ARGS: u64 = 16;
 public const MAX_MONOS: u64 = 128;
 public const MAX_MONO_DEPTH: u64 = 16;
+public const MONO_BUCKET_CAP: u64 = 1024;
+public const MONO_BUCKET_MASK: u64 = MONO_BUCKET_CAP - 1;
 
 public const MONO_NONE: u8 = 0;
 public const MONO_PENDING: u8 = 1;
@@ -101,7 +103,7 @@ public machine reset_mono(mono: @mutable MonoTable) terminates? {
     machine step_d(mono: @mutable MonoTable, i: u64, lim: u64)
     requires i < MAX_MONOS terminates? {
         let b: u64 = mono.dirty_buckets[i] as u64;
-        match b < 1024 {
+        match b < MONO_BUCKET_CAP {
             true -> { mono.buckets[b] = 0; },
             _ -> {}
         };
@@ -1012,44 +1014,44 @@ machine mono_entry_matches(mono: @MonoTable, mid: u64, template_id: u64, subst: 
 
 public machine lookup_mono(mono: @MonoTable, template_id: u64, subst: @TypeSubst) -> u64 terminates? {
     let h: u64 = hash_mono_key(template_id, subst);
-    walk(mono, template_id, subst, h & 1023, 0)
+    walk(mono, template_id, subst, h & MONO_BUCKET_MASK, 0)
     machine walk(mono: @MonoTable, template_id: u64, subst: @TypeSubst, slot: u64, steps: u64) -> u64
-    requires slot < 1024 terminates? {
-        transition steps < 1024 {
+    requires slot < MONO_BUCKET_CAP terminates? {
+        transition steps < MONO_BUCKET_CAP {
             true -> step(mono, template_id, subst, slot, steps),
             _ -> 0
         }
     }
     machine step(mono: @MonoTable, template_id: u64, subst: @TypeSubst, slot: u64, steps: u64) -> u64
-    requires slot < 1024, steps < 1024 terminates? {
+    requires slot < MONO_BUCKET_CAP, steps < MONO_BUCKET_CAP terminates? {
         let mid: u64 = mono.buckets[slot] as u64;
         transition {
             mid == 0 -> 0,
             mono_entry_matches(mono, mid, template_id, subst) -> mid,
-            _ -> walk(mono, template_id, subst, (slot + 1) & 1023, steps + 1)
+            _ -> walk(mono, template_id, subst, (slot + 1) & MONO_BUCKET_MASK, steps + 1)
         }
     }
 }
 
 machine insert_mono_bucket(mono: @mutable MonoTable, mid: u64, h: u64) -> bool terminates? {
-    walk(mono, mid, h & 1023, 0)
+    walk(mono, mid, h & MONO_BUCKET_MASK, 0)
     machine walk(mono: @mutable MonoTable, mid: u64, slot: u64, steps: u64) -> bool
-    requires slot < 1024 terminates? {
-        transition steps < 1024 {
+    requires slot < MONO_BUCKET_CAP terminates? {
+        transition steps < MONO_BUCKET_CAP {
             true -> step(mono, mid, slot, steps),
             _ -> false
         }
     }
     machine step(mono: @mutable MonoTable, mid: u64, slot: u64, steps: u64) -> bool
-    requires slot < 1024, steps < 1024 terminates? {
+    requires slot < MONO_BUCKET_CAP, steps < MONO_BUCKET_CAP terminates? {
         let cur: u64 = mono.buckets[slot] as u64;
         transition cur == 0 {
             true -> write_b(mono, mid, slot),
-            _ -> walk(mono, mid, (slot + 1) & 1023, steps + 1)
+            _ -> walk(mono, mid, (slot + 1) & MONO_BUCKET_MASK, steps + 1)
         }
     }
     machine write_b(mono: @mutable MonoTable, mid: u64, slot: u64) -> bool
-    requires slot < 1024 terminates? {
+    requires slot < MONO_BUCKET_CAP terminates? {
         let mid_u16: u16 = match mid < 65536 { true -> mid as u16, _ -> 0 };
         mono.buckets[slot] = mid_u16;
         let dc: u64 = mono.dirty_bucket_count;

@@ -2815,7 +2815,7 @@ public machine lower_indirect_val_call(
     ir: @mutable |fir|::FlatIR
 ) -> |lcor|::ExprResult terminates? {
     let cdid: u64 = |fir|::callable_decl_id(cty);
-    let first_ca: u64 = match ir.call_arg_count < 511 { true -> ir.call_arg_count + 1, _ -> 0 };
+    let first_ca: u64 = match ir.call_arg_count < |fir|::MAX_CALL_ARGS - 1 { true -> ir.call_arg_count + 1, _ -> 0 };
     transition f_vid > 0 && first_ca > 0 && cdid > 0 && cdid < |arena|::MAX_DECLS {
         true -> collect_ind_args(src, prog, ts, arg_i, f_vid, cdid, first_ca, 0, pos, base, expected_ty, ir),
         _ -> |lcor|::err_expr_d(ir, 149, pos)
