@@ -11193,3 +11193,561 @@ fn licm_and_dce_refuse_mutable_non_view_and_written_descriptor_load64() {
         "both non-view MutableBorrow and written descriptor Load64 must stay in loop body"
     );
 }
+
+#[test]
+fn aarch64_scalar_float_load_add_store_folds_to_packed_load_and_store_without_fmov_roundtrip() {
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let load32_key = keys.load32.unwrap();
+    let load32_idx_key = keys.scaled_indexed_load.unwrap();
+    let b2f32_key = keys.bits_to_float32.unwrap();
+    let f322b_key = keys.float32_to_bits.unwrap();
+    let bin_key = keys.scalar_float_binary_reg.unwrap();
+    let store_key = keys.store.unwrap();
+    let ret_key = keys.return_unit;
+
+    let load32_row = env.constraint(load32_key).unwrap();
+    let load32_idx_row = env.constraint(load32_idx_key).unwrap();
+    let b2f32_row = env.constraint(b2f32_key).unwrap();
+    let f322b_row = env.constraint(f322b_key).unwrap();
+    let bin_row = env.constraint(bin_key).unwrap();
+    let store_row = env.constraint(store_key).unwrap();
+
+    let gp_class = load32_row.operands[0].class;
+    let f64_class = bin_row.operands[0].class;
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let f32_ty = ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary32);
+
+    let mk_entry = |id: u32, param_idx: usize| VirtualRegister {
+        id: VirtualRegisterId(id),
+        scalar_type: u64_ty,
+        class: gp_class,
+        origin: VirtualRegisterOrigin::EntryParameter {
+            source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+            parameter_index: param_idx,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    };
+    let mk_res = |id: u32, inst: u32, is_fp: bool| VirtualRegister {
+        id: VirtualRegisterId(id),
+        scalar_type: if is_fp { f32_ty } else { u64_ty },
+        class: if is_fp { f64_class } else { gp_class },
+        origin: VirtualRegisterOrigin::InstructionResult {
+            source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+            instruction: SelectedInstructionId(inst),
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    };
+    let mk_inst = |id: u32,
+                   kind: SelectedInstructionKind,
+                   key: register_model::RegisterConstraintKey,
+                   row: &register_model::RegisterInstructionConstraint,
+                   ops: &[u32]| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind,
+        constraint: key,
+        operands: row
+            .operands
+            .iter()
+            .zip(ops)
+            .map(|(c, &v)| SelectedOperand {
+                operand: c.operand,
+                virtual_register: VirtualRegisterId(v),
+                access: c.access,
+                class: c.class,
+                fixed_view: c.fixed_view,
+                tied_to: c.tied_to,
+                early_clobber: c.early_clobber,
+            })
+            .collect(),
+        implicit_uses: row.implicit_uses.clone(),
+        implicit_defs: row.implicit_defs.clone(),
+        clobbers: row.clobbers.clone(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
+
+    let form = selected_instructions::IeeeFloatArithmeticForm {
+        format: semantic_vocabulary::IeeeFloatFormat::Binary32,
+        operation: selected_instructions::IeeeFloatArithmeticOperation::Add,
+    };
+
+    // out_ptr (0), fv_ptr (1), idx (2)
+    // 0: g0 = Load32 [out_ptr + 0]
+    // 1: g1 = Load32Indexed [fv_ptr, idx]
+    // 2: f0 = BitsToFloat32(g0)
+    // 3: f1 = BitsToFloat32(g1)
+    // 4: f2 = ScalarFloatBinaryReg(Add, f0, f1)
+    // 5: g2 = Float32ToBits(f2)
+    // 6: Store(4) [out_ptr + 0] = g2
+    let vregs = vec![
+        mk_entry(0, 0),
+        mk_entry(1, 1),
+        mk_entry(2, 2),
+        mk_res(3, 0, false),
+        mk_res(4, 1, false),
+        mk_res(5, 2, true),
+        mk_res(6, 3, true),
+        mk_res(7, 4, true),
+        mk_res(8, 5, false),
+    ];
+    let insts = vec![
+        mk_inst(
+            0,
+            SelectedInstructionKind::Load32 { byte_offset: 0 },
+            load32_key,
+            load32_row,
+            &[0, 3],
+        ),
+        mk_inst(
+            1,
+            SelectedInstructionKind::Load32Indexed,
+            load32_idx_key,
+            load32_idx_row,
+            &[1, 2, 4],
+        ),
+        mk_inst(
+            2,
+            SelectedInstructionKind::BitsToFloat32,
+            b2f32_key,
+            b2f32_row,
+            &[3, 5],
+        ),
+        mk_inst(
+            3,
+            SelectedInstructionKind::BitsToFloat32,
+            b2f32_key,
+            b2f32_row,
+            &[4, 6],
+        ),
+        mk_inst(
+            4,
+            SelectedInstructionKind::ScalarFloatBinaryReg { form },
+            bin_key,
+            bin_row,
+            &[5, 6, 7],
+        ),
+        mk_inst(
+            5,
+            SelectedInstructionKind::Float32ToBits,
+            f322b_key,
+            f322b_row,
+            &[7, 8],
+        ),
+        mk_inst(
+            6,
+            SelectedInstructionKind::Store {
+                byte_offset: 0,
+                byte_size: 4,
+            },
+            store_key,
+            store_row,
+            &[0, 8],
+        ),
+    ];
+
+    let mut funcs = vec![base_function(
+        vec![],
+        vregs,
+        insts,
+        SelectedInstructionId(7),
+        ret_key,
+    )];
+    promote_and_simplify(&mut funcs, &env).unwrap();
+
+    let kinds: Vec<_> = funcs[0].blocks[0]
+        .instructions
+        .iter()
+        .map(|i| i.kind)
+        .collect();
+    assert_eq!(
+        kinds
+            .iter()
+            .filter(|k| matches!(k, SelectedInstructionKind::PackedLoad32ZeroExtend { .. }))
+            .count(),
+        2,
+        "both Load32 and Load32Indexed feeding BitsToFloat32 must fold to PackedLoad32ZeroExtend: {kinds:?}"
+    );
+    assert_eq!(
+        kinds
+            .iter()
+            .filter(|k| matches!(k, SelectedInstructionKind::PackedStore32 { .. }))
+            .count(),
+        1,
+        "Float32ToBits feeding 4-byte Store must fold to PackedStore32: {kinds:?}"
+    );
+    assert!(
+        !kinds.iter().any(|k| matches!(
+            k,
+            SelectedInstructionKind::BitsToFloat32
+                | SelectedInstructionKind::Float32ToBits
+                | SelectedInstructionKind::Load32 { .. }
+                | SelectedInstructionKind::Load32Indexed
+                | SelectedInstructionKind::Store { byte_size: 4, .. }
+        )),
+        "no cross-domain BitsToFloat32/Float32ToBits or integer Load32/Store(4) should remain: {kinds:?}"
+    );
+}
+
+#[test]
+fn four_arbitrary_u32_local_stores_pack_via_gpr64_pair_without_stack_load() {
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let fa_key = keys.frame_address.unwrap();
+    let store_key = keys.store.unwrap();
+    let add_f32_key = keys.packed_add_f32x4.unwrap();
+    let ret_key = keys.return_unit;
+
+    let fa_row = env.constraint(fa_key).unwrap();
+    let store_row = env.constraint(store_key).unwrap();
+    let add_f32_row = env.constraint(add_f32_key).unwrap();
+
+    let gp_class = fa_row.operands[0].class;
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let slot = LocalStorageSlotId::Inlined {
+        call_site: 0,
+        slot_index: 0,
+    };
+
+    let mk_entry = |id: u32, param_idx: usize| VirtualRegister {
+        id: VirtualRegisterId(id),
+        scalar_type: u64_ty,
+        class: gp_class,
+        origin: VirtualRegisterOrigin::EntryParameter {
+            source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+            parameter_index: param_idx,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    };
+    let mk_res = |id: u32, inst: u32| VirtualRegister {
+        id: VirtualRegisterId(id),
+        scalar_type: u64_ty,
+        class: gp_class,
+        origin: VirtualRegisterOrigin::InstructionResult {
+            source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+            instruction: SelectedInstructionId(inst),
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    };
+    let mk_inst = |id: u32,
+                   kind: SelectedInstructionKind,
+                   key: register_model::RegisterConstraintKey,
+                   row: &register_model::RegisterInstructionConstraint,
+                   ops: &[u32]| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind,
+        constraint: key,
+        operands: row
+            .operands
+            .iter()
+            .zip(ops)
+            .map(|(c, &v)| SelectedOperand {
+                operand: c.operand,
+                virtual_register: VirtualRegisterId(v),
+                access: c.access,
+                class: c.class,
+                fixed_view: c.fixed_view,
+                tied_to: c.tied_to,
+                early_clobber: c.early_clobber,
+            })
+            .collect(),
+        implicit_uses: row.implicit_uses.clone(),
+        implicit_defs: row.implicit_defs.clone(),
+        clobbers: row.clobbers.clone(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
+
+    // Entry params: 0..3 = four distinct 32-bit lanes, 4 = rhs_ext, 5 = out_ext
+    // 0: p = FrameAddress(slot, 0)
+    // 1..4: Store(4) [p + 0/4/8/12] = g0..g3
+    // 5: PackedAddF32x4(p, rhs_ext, out_ext)
+    let vregs = vec![
+        mk_entry(0, 0),
+        mk_entry(1, 1),
+        mk_entry(2, 2),
+        mk_entry(3, 3),
+        mk_entry(4, 4),
+        mk_entry(5, 5),
+        mk_res(6, 0),
+    ];
+    let insts = vec![
+        mk_inst(
+            0,
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(slot),
+                byte_offset: 0,
+            },
+            fa_key,
+            fa_row,
+            &[6],
+        ),
+        mk_inst(
+            1,
+            SelectedInstructionKind::Store {
+                byte_offset: 0,
+                byte_size: 4,
+            },
+            store_key,
+            store_row,
+            &[6, 0],
+        ),
+        mk_inst(
+            2,
+            SelectedInstructionKind::Store {
+                byte_offset: 4,
+                byte_size: 4,
+            },
+            store_key,
+            store_row,
+            &[6, 1],
+        ),
+        mk_inst(
+            3,
+            SelectedInstructionKind::Store {
+                byte_offset: 8,
+                byte_size: 4,
+            },
+            store_key,
+            store_row,
+            &[6, 2],
+        ),
+        mk_inst(
+            4,
+            SelectedInstructionKind::Store {
+                byte_offset: 12,
+                byte_size: 4,
+            },
+            store_key,
+            store_row,
+            &[6, 3],
+        ),
+        mk_inst(
+            5,
+            SelectedInstructionKind::PackedAddF32x4,
+            add_f32_key,
+            add_f32_row,
+            &[6, 4, 5],
+        ),
+    ];
+
+    let slots = vec![SelectedLocalStorageSlot {
+        id: slot,
+        byte_size: 16,
+        alignment: 16,
+    }];
+    let mut funcs = vec![base_function(
+        slots,
+        vregs,
+        insts,
+        SelectedInstructionId(6),
+        ret_key,
+    )];
+    promote_and_simplify(&mut funcs, &env).unwrap();
+
+    let kinds: Vec<_> = funcs[0].blocks[0]
+        .instructions
+        .iter()
+        .map(|i| i.kind)
+        .collect();
+    assert!(
+        kinds
+            .iter()
+            .any(|k| matches!(k, SelectedInstructionKind::PackedFromGpr64Pair)),
+        "4 distinct 32-bit local stores must pack via PackedFromGpr64Pair: {kinds:?}"
+    );
+    assert!(
+        !kinds
+            .iter()
+            .any(|k| matches!(k, SelectedInstructionKind::Store { byte_size: 4, .. })),
+        "local 4-byte stack stores must be eliminated once packed in registers: {kinds:?}"
+    );
+}
+
+#[test]
+fn local_slot_load64_after_vec_store_forwards_to_packed_extract_without_flush() {
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let fa_key = keys.frame_address.unwrap();
+    let add_f32_key = keys.packed_add_f32x4.unwrap();
+    let load64_key = keys.load64.unwrap();
+    let store_key = keys.store.unwrap();
+    let ret_key = keys.return_unit;
+
+    let fa_row = env.constraint(fa_key).unwrap();
+    let add_f32_row = env.constraint(add_f32_key).unwrap();
+    let load64_row = env.constraint(load64_key).unwrap();
+    let store_row = env.constraint(store_key).unwrap();
+
+    let gp_class = fa_row.operands[0].class;
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let slot = LocalStorageSlotId::Inlined {
+        call_site: 0,
+        slot_index: 0,
+    };
+
+    let mk_entry = |id: u32, param_idx: usize| VirtualRegister {
+        id: VirtualRegisterId(id),
+        scalar_type: u64_ty,
+        class: gp_class,
+        origin: VirtualRegisterOrigin::EntryParameter {
+            source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+            parameter_index: param_idx,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    };
+    let mk_res = |id: u32, inst: u32| VirtualRegister {
+        id: VirtualRegisterId(id),
+        scalar_type: u64_ty,
+        class: gp_class,
+        origin: VirtualRegisterOrigin::InstructionResult {
+            source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+            instruction: SelectedInstructionId(inst),
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    };
+    let mk_inst = |id: u32,
+                   kind: SelectedInstructionKind,
+                   key: register_model::RegisterConstraintKey,
+                   row: &register_model::RegisterInstructionConstraint,
+                   ops: &[u32]| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind,
+        constraint: key,
+        operands: row
+            .operands
+            .iter()
+            .zip(ops)
+            .map(|(c, &v)| SelectedOperand {
+                operand: c.operand,
+                virtual_register: VirtualRegisterId(v),
+                access: c.access,
+                class: c.class,
+                fixed_view: c.fixed_view,
+                tied_to: c.tied_to,
+                early_clobber: c.early_clobber,
+            })
+            .collect(),
+        implicit_uses: row.implicit_uses.clone(),
+        implicit_defs: row.implicit_defs.clone(),
+        clobbers: row.clobbers.clone(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
+
+    // Entry params: 0 = lhs_ext, 1 = rhs_ext, 2 = out_ext
+    // 0: p = FrameAddress(slot, 0)
+    // 1: PackedAddF32x4(lhs_ext, rhs_ext, p) -> writes 16-byte vector to slot
+    // 2: lo = Load64 [p + 0]
+    // 3: hi = Load64 [p + 8]
+    // 4: sum = WrappingAddI64(lo, hi) -> genuinely consumes both GPR halves
+    // 5: Store(8) [out_ext + 0] = sum
+    let add_i64_key = keys.add_i64;
+    let add_i64_row = env.constraint(add_i64_key).unwrap();
+    let vregs = vec![
+        mk_entry(0, 0),
+        mk_entry(1, 1),
+        mk_entry(2, 2),
+        mk_res(3, 0),
+        mk_res(4, 2),
+        mk_res(5, 3),
+        mk_res(6, 4),
+    ];
+    let insts = vec![
+        mk_inst(
+            0,
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(slot),
+                byte_offset: 0,
+            },
+            fa_key,
+            fa_row,
+            &[3],
+        ),
+        mk_inst(
+            1,
+            SelectedInstructionKind::PackedAddF32x4,
+            add_f32_key,
+            add_f32_row,
+            &[0, 1, 3],
+        ),
+        mk_inst(
+            2,
+            SelectedInstructionKind::Load64 { byte_offset: 0 },
+            load64_key,
+            load64_row,
+            &[3, 4],
+        ),
+        mk_inst(
+            3,
+            SelectedInstructionKind::Load64 { byte_offset: 8 },
+            load64_key,
+            load64_row,
+            &[3, 5],
+        ),
+        mk_inst(
+            4,
+            SelectedInstructionKind::WrappingAddI64,
+            add_i64_key,
+            add_i64_row,
+            &[4, 5, 6],
+        ),
+        mk_inst(
+            5,
+            SelectedInstructionKind::Store {
+                byte_offset: 0,
+                byte_size: 8,
+            },
+            store_key,
+            store_row,
+            &[2, 6],
+        ),
+    ];
+
+    let slots = vec![SelectedLocalStorageSlot {
+        id: slot,
+        byte_size: 16,
+        alignment: 16,
+    }];
+    let mut funcs = vec![base_function(
+        slots,
+        vregs,
+        insts,
+        SelectedInstructionId(6),
+        ret_key,
+    )];
+    promote_and_simplify(&mut funcs, &env).unwrap();
+
+    let kinds: Vec<_> = funcs[0].blocks[0]
+        .instructions
+        .iter()
+        .map(|i| i.kind)
+        .collect();
+    assert!(
+        kinds
+            .iter()
+            .any(|k| matches!(k, SelectedInstructionKind::PackedToGpr64)),
+        "low-half Load64 from vector local slot must forward to PackedToGpr64: {kinds:?}"
+    );
+    assert!(
+        kinds
+            .iter()
+            .any(|k| matches!(k, SelectedInstructionKind::PackedHighToGpr64)),
+        "high-half Load64 from vector local slot must forward to PackedHighToGpr64: {kinds:?}"
+    );
+    assert!(
+        !kinds
+            .iter()
+            .any(|k| matches!(k, SelectedInstructionKind::Load64 { .. })),
+        "local slot Load64s must be eliminated once forwarded to vector extracts: {kinds:?}"
+    );
+}

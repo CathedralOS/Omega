@@ -2186,7 +2186,8 @@ use block_promotion::is_call_like_inst;
 use block_state::{BlockCtx, SavedBlockCtxState};
 use cleanup::{
     const_bytes_u64, dce_and_copy_prop, extract_const_pair, integer_value_to_u64,
-    is_pure_provenance, make_operands, match_gpr_bytes, match_vec_lanes, reconcile_memory_accesses,
+    is_pure_provenance, make_operands, match_gpr_bytes, match_vec_half_bytes, match_vec_lanes,
+    reconcile_memory_accesses,
 };
 use external_coalescing::{
     coalesce_external_stores, coalesce_packed_dest_copies, collect_block_local_ptrs,

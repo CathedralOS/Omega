@@ -2075,11 +2075,17 @@ pub(super) fn dce_and_copy_prop(
                     ) && (used.contains(&op.virtual_register)
                         || multi_def_vregs.contains(&op.virtual_register))
                 });
-                let removable_load = pointer_access(&inst.kind).is_some_and(|(writes, ..)| !writes)
+                let removable_load = (pointer_access(&inst.kind)
+                    .is_some_and(|(writes, ..)| !writes)
                     && ((!inst.operands.is_empty()
                         && frame_slot_ptr.contains_key(&inst.operands[0].virtual_register))
                         || folded_ext_loads.contains(&inst.id)
-                        || view_desc_load_key(inst).is_some());
+                        || view_desc_load_key(inst).is_some()))
+                    || (matches!(
+                        inst.kind,
+                        SelectedInstructionKind::Load32Indexed
+                            | SelectedInstructionKind::Load64Indexed
+                    ) && folded_ext_loads.contains(&inst.id));
                 protected
                     || !has_any_def
                     || has_live_def
@@ -2142,11 +2148,17 @@ pub(super) fn dce_and_copy_prop(
                         }
                     }
                     None => {
-                        if pointer_access(&inst.kind).is_some_and(|(writes, ..)| !writes)
+                        if (pointer_access(&inst.kind).is_some_and(|(writes, ..)| !writes)
                             && ((!inst.operands.is_empty()
-                                && frame_slot_ptr.contains_key(&inst.operands[0].virtual_register))
+                                && frame_slot_ptr
+                                    .contains_key(&inst.operands[0].virtual_register))
                                 || folded_ext_loads.contains(&inst.id)
-                                || view_desc_load_key(&inst).is_some())
+                                || view_desc_load_key(&inst).is_some()))
+                            || (matches!(
+                                inst.kind,
+                                SelectedInstructionKind::Load32Indexed
+                                    | SelectedInstructionKind::Load64Indexed
+                            ) && folded_ext_loads.contains(&inst.id))
                         {
                             if is_pure_provenance(&inst.provenance) {
                                 Some(false)
@@ -2409,6 +2421,35 @@ pub(super) fn match_gpr_bytes(slice: &[SymByte]) -> Option<VirtualRegisterId> {
         }
     }
     Some(vreg)
+}
+
+/// Match an 8-byte slice that represents either the low half (`0..8`, returning `false`)
+/// or the high half (`8..16`, returning `true`) of a single `VECTOR128` register.
+pub(super) fn match_vec_half_bytes(slice: &[SymByte]) -> Option<(VirtualRegisterId, bool)> {
+    if slice.len() != 8 {
+        return None;
+    }
+    let SymByte::VecLaneByte { vreg, byte_index } = slice[0] else {
+        return None;
+    };
+    let (base, is_high) = match byte_index {
+        0 => (0usize, false),
+        8 => (8usize, true),
+        _ => return None,
+    };
+    for (offset, &b) in slice.iter().enumerate() {
+        let SymByte::VecLaneByte {
+            vreg: cand,
+            byte_index,
+        } = b
+        else {
+            return None;
+        };
+        if cand != vreg || byte_index as usize != base + offset {
+            return None;
+        }
+    }
+    Some((vreg, is_high))
 }
 
 /// AArch64 post-promotion NEON register-level fusion:
