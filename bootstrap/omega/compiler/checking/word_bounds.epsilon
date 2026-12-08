@@ -23,6 +23,14 @@ machine omega_previous_high(low: i32, high: i32) -> i32 {
     transition low == 0 { true -> return omega_previous_limb(high) _ -> return high }
 }
 
+machine omega_next_limb(word: i32) -> i32 {
+    transition word == 2147483647 { true -> return -2147483648 _ -> return word + 1 }
+}
+
+machine omega_next_high(low: i32, high: i32) -> i32 {
+    transition low == -1 { true -> return omega_next_limb(high) _ -> return high }
+}
+
 // A guard "x < n" supplies the inclusive ceiling n - 1. A comparison to
 // zero supplies no live strictly-smaller unsigned value.
 machine OmegaScalarCompiler::literal_below_ceiling(
@@ -111,7 +119,8 @@ machine OmegaScalarCompiler::prove_word_ceiling(
     machine initializer(index: i32, row: OmegaLocalDataStatementSyntax) {
         transition (row.is_mutable == 0) && (row.has_initial_value == 1) {
             true -> return self.prove_word_ceiling(source, state_index, self.local_befores[index],
-                row.initial_value, maximum, cap_high, -1, 0)
+                row.initial_value, maximum, cap_high,
+                self.local_guard_conditions[index] - 1, self.local_guard_truths[index])
             _ -> return 0
         }
     }

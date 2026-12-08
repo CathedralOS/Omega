@@ -7,6 +7,7 @@ machine OmegaScalarCompiler::check_pattern_subject(
 ) -> i32 {
     let value: i32 = self.parser.local_data_statements[slot].initial_value;
     self.local_befores[slot] = before;
+    self.record_local_guard(slot);
     transition pattern.path_member_count {
         0 -> record(value, self.expression_type(source, owner, state, before, value))
         1 -> named(value, self.parser.members[pattern.first_path_member])
@@ -93,6 +94,7 @@ machine OmegaScalarCompiler::check_pattern_local(
     }
     machine retain(field: i32) {
         self.local_befores[slot] = before;
+        self.record_local_guard(slot);
         return self.require_cell(source, state, 16384 + slot, self.field_types[field]);
     }
     machine duplicate(at: i32) { self.record_reject(10, 4, at); return 0; }
