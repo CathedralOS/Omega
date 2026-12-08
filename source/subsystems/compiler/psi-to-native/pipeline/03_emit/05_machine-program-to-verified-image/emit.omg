@@ -651,15 +651,19 @@ machine emit_self_tail_loop_x64(
 machine emit_store_plan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_p: u64, src_v: u64, ty: u16) -> bool terminates? {
     let pr: u8 = |ra|::get_place_reg(plan, dst_p);
     let sr: u8 = |ra|::get_val_reg(plan, src_v);
+    let is_vec: bool = |fir|::is_simd_type(ty);
     let is_fp: bool = |ra|::is_scalar_float_type(ty);
     let is_f64: bool = ty == |fir|::TY_F64;
     let pfx: u8 = match is_f64 { true -> 242, _ -> 243 };
     transition {
+        is_vec && pr != |ra|::REG_NONE && sr != |ra|::REG_NONE -> |xops|::emit_movaps_rr(out, pr, sr),
+        is_vec && pr != |ra|::REG_NONE && vb <= 16777216 && src_v > 0 && src_v <= |fir|::MAX_VALS -> |xops|::emit_xmm_rbp_movdqu(out, pr, 111, |xops|::val_off(plan, vb, src_v)),
+        is_vec && sr != |ra|::REG_NONE && dst_p > 0 && dst_p < |fir|::MAX_PLACES -> |xops|::emit_xmm_rbp_movdqu(out, sr, 127, |xops|::place_off(ir, dst_p)),
         is_fp && pr != |ra|::REG_NONE && sr != |ra|::REG_NONE -> |xpln|::x64_mov_xmm_rr(out, is_f64, pr, sr),
         is_fp && pr != |ra|::REG_NONE && vb <= 16777216 && src_v > 0 && src_v <= |fir|::MAX_VALS -> |xops|::x64_sse_rbp_reg(out, pfx, 16, pr, |xops|::val_off(plan, vb, src_v)),
         is_fp && sr != |ra|::REG_NONE && dst_p > 0 && dst_p < |fir|::MAX_PLACES -> |xops|::x64_sse_rbp_reg(out, pfx, 17, sr, |xops|::place_off(ir, dst_p)),
-        !is_fp && pr != |ra|::REG_NONE -> |xpln|::x64_load_val_gpr(ir, plan, out, vb, src_v, pr),
-        !is_fp && sr != |ra|::REG_NONE && dst_p > 0 && dst_p <= ir.place_count && dst_p < |fir|::MAX_PLACES && !|fir|::is_data_type(ty) && ty != |fir|::TY_ARRAY -> (
+        !is_fp && !is_vec && pr != |ra|::REG_NONE -> |xpln|::x64_load_val_gpr(ir, plan, out, vb, src_v, pr),
+        !is_fp && !is_vec && sr != |ra|::REG_NONE && dst_p > 0 && dst_p <= ir.place_count && dst_p < |fir|::MAX_PLACES && !|fir|::is_data_type(ty) && ty != |fir|::TY_ARRAY -> (
             |xpln|::x64_mov_rr(out, 0, sr) && |xops|::emit_rbp_store_typed(out, |xops|::place_off(ir, dst_p), ty)
         ),
         _ -> |xpln|::emit_store(prog, ir, out, plan, vb, dst_p, src_v, ty)

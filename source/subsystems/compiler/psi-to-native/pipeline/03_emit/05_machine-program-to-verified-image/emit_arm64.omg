@@ -889,7 +889,7 @@ machine emit_a64_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|r
         101 -> |a64s|::emit_simd_bin(plan, pc, inst, out),    // OP_SIMD_BINOP
         102 -> |a64s|::emit_simd_un(plan, pc, inst, out),     // OP_SIMD_UNOP
         103 -> |a64s|::emit_simd_bin(plan, pc, inst, out),    // OP_SIMD_SHUFFLE
-        104 -> emit_cast(ir, plan, pc, inst, out), // OP_SIMD_LANE
+        104 -> |a64s|::emit_simd_lane(ir, plan, pc, inst, out), // OP_SIMD_LANE
         105 -> |a64s|::emit_simd_packed(plan, pc, inst, out),         // OP_SIMD_PACKED
         106 -> |a64s|::emit_simd_packed_mem(ir, plan, pc, inst, out), // OP_SIMD_PACKED_MEM
         110 -> emit_m16_sel(plan, pc, inst, out),     // OP_SELECT_MACHINE: adr x9, #0

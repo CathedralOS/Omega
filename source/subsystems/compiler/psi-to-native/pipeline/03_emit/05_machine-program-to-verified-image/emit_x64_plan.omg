@@ -1687,16 +1687,20 @@ public machine emit_const_plan(plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::
 public machine emit_read_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, src_p: u64, ty: u16) -> bool terminates? {
     let dr: u8 = |ra|::get_val_reg(plan, dst_v);
     let pr: u8 = |ra|::get_place_reg(plan, src_p);
+    let is_vec: bool = |fir|::is_simd_type(ty);
     let is_fp: bool = |ra|::is_scalar_float_type(ty);
     let is_f64: bool = ty == |fir|::TY_F64;
     let pfx: u8 = match is_f64 { true -> 242, _ -> 243 };
     transition {
+        is_vec && dr != |ra|::REG_NONE && pr != |ra|::REG_NONE -> |xops|::emit_movaps_rr(out, dr, pr),
+        is_vec && dr != |ra|::REG_NONE && src_p > 0 && src_p < |fir|::MAX_PLACES -> |xops|::emit_xmm_rbp_movdqu(out, dr, 111, |xops|::place_off(ir, src_p)),
+        is_vec && pr != |ra|::REG_NONE && vb <= 16777216 && dst_v > 0 && dst_v <= |fir|::MAX_VALS -> |xops|::emit_xmm_rbp_movdqu(out, pr, 127, |xops|::val_off(plan, vb, dst_v)),
         is_fp && dr != |ra|::REG_NONE && pr != |ra|::REG_NONE -> x64_mov_xmm_rr(out, is_f64, dr, pr),
         is_fp && dr != |ra|::REG_NONE && src_p > 0 && src_p < |fir|::MAX_PLACES -> |xops|::x64_sse_rbp_reg(out, pfx, 16, dr, |xops|::place_off(ir, src_p)),
         is_fp && pr != |ra|::REG_NONE && vb <= 16777216 && dst_v > 0 && dst_v <= |fir|::MAX_VALS -> |xops|::x64_sse_rbp_reg(out, pfx, 17, pr, |xops|::val_off(plan, vb, dst_v)),
-        !is_fp && dr != |ra|::REG_NONE && pr != |ra|::REG_NONE -> x64_mov_rr(out, dr, pr),
-        !is_fp && pr != |ra|::REG_NONE && vb <= 16777216 && dst_v > 0 && dst_v <= |fir|::MAX_VALS -> |xops|::x64_store_rbp_reg(out, pr, |xops|::val_off(plan, vb, dst_v)),
-        !is_fp && dr != |ra|::REG_NONE && src_p > 0 && src_p <= ir.place_count && src_p < |fir|::MAX_PLACES && !|fir|::is_data_type(ty) && ty != |fir|::TY_ARRAY && ty != |fir|::TY_SLICE -> (
+        !is_fp && !is_vec && dr != |ra|::REG_NONE && pr != |ra|::REG_NONE -> x64_mov_rr(out, dr, pr),
+        !is_fp && !is_vec && pr != |ra|::REG_NONE && vb <= 16777216 && dst_v > 0 && dst_v <= |fir|::MAX_VALS -> |xops|::x64_store_rbp_reg(out, pr, |xops|::val_off(plan, vb, dst_v)),
+        !is_fp && !is_vec && dr != |ra|::REG_NONE && src_p > 0 && src_p <= ir.place_count && src_p < |fir|::MAX_PLACES && !|fir|::is_data_type(ty) && ty != |fir|::TY_ARRAY && ty != |fir|::TY_SLICE -> (
             |xops|::emit_rbp_load_typed(out, |xops|::place_off(ir, src_p), ty) && x64_mov_rr(out, dr, 0)
         ),
         _ -> emit_read(ir, out, plan, vb, dst_v, src_p, ty)
@@ -2251,6 +2255,7 @@ public machine emit_byte_obs(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::Re
 }
 
 // OP_SIMD_SPLAT (98), OP_SIMD_LOAD (99), OP_SIMD_STORE (100), OP_SIMD_BINOP (101), OP_SIMD_UNOP (102), OP_SIMD_SHUFFLE (103), OP_SIMD_LANE (104)
+// Register-allocated on both Win64 (pool xmm0..xmm3, scratch xmm5/xmm4) and SysV64 (pool xmm0..xmm4,xmm6, scratch xmm5/xmm7).
 public machine emit_simd_op(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst) -> bool terminates? {
     transition ins.op {
         98 -> emit_splat(out, plan, vb, ins),
@@ -2261,6 +2266,14 @@ public machine emit_simd_op(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuff
         103 -> emit_sshuf(out, plan, vb, ins),
         _ -> emit_slane(out, plan, vb, ins)
     }
+    machine x64_vec_s2(plan: @|ra|::RegAllocPlan) -> u8 terminates? {
+        match plan.arch == |ra|::ARCH_X64_WIN { true -> 4u8, _ -> 7u8 }
+    }
+    machine sse_rr(out: @mutable |obuf|::OutputBuffer, has_66: bool, op: u8, xd: u8, xs: u8) -> bool terminates? {
+        let m: u8 = (192 + ((xd & 7) << 3) + (xs & 7)) as u8;
+        (match has_66 { true -> |xops|::push_u8(out, 102), _ -> true })
+            && |xops|::push_u8(out, 15) && |xops|::push_u8(out, op) && |xops|::push_u8(out, m)
+    }
     machine emit_splat(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst) -> bool terminates? {
         transition vb <= 16777216 && ins.dst > 0 && ins.dst <= |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 <= |fir|::MAX_VALS {
             true -> do_splat(out, plan, vb, ins),
@@ -2270,59 +2283,60 @@ public machine emit_simd_op(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuff
         requires vb <= 16777216, ins.dst <= |fir|::MAX_VALS, ins.arg0 <= |fir|::MAX_VALS terminates? {
             let ety: u16 = |fir|::simd_elem_ty_of(ins.type_id);
             let ebytes: u64 = |fir|::scalar_byte_size(ety);
+            let dr: u8 = |ra|::get_val_reg(plan, ins.dst);
+            let xd: u8 = match dr != |ra|::REG_NONE { true -> dr, _ -> 5u8 };
             let r0: u8 = |ra|::get_val_reg(plan, ins.arg0);
             let is_fp0: bool = ins.arg0 < 1024 && (plan.val_flags[ins.arg0] & |ra|::VF_FLOAT) != 0;
-            // Load scalar into xmm0 directly from GPR (`movq`/`movd xmm0, r0`) or XMM (`movaps`), else from spill slot.
             let ok_in: bool = match {
-                r0 != |ra|::REG_NONE && is_fp0 -> match r0 == 0 {
-                    true -> true,
-                    _ -> (|xops|::push_u8(out, 15) && |xops|::push_u8(out, 40) && |xops|::push_u8(out, (192 + (r0 & 7)) as u8)) // movaps xmm0, xmmR0
-                },
-                r0 != |ra|::REG_NONE -> emit_mov_gpr_to_xmm0(out, r0, ebytes == 8),
-                _ -> |xops|::emit_sse_rbp(out, 243, 126, |xops|::val_off(plan, vb, ins.arg0)) // movq xmm0, [rbp - off]
+                r0 != |ra|::REG_NONE && is_fp0 -> |xops|::emit_movaps_rr(out, xd, r0),
+                r0 != |ra|::REG_NONE -> emit_mov_gpr_to_xmm(out, xd, r0, ebytes == 8),
+                _ -> |xops|::x64_sse_rbp_reg(out, 243, 126, xd, |xops|::val_off(plan, vb, ins.arg0)) // movq xd, [rbp - off]
             };
-            // Lane-width-aware SSE2 broadcast:
-            //   1B (u8x16/i8x16): punpcklbw + punpcklwd + pshufd
-            //   2B (u16x8/i16x8): punpcklwd + pshufd
-            //   8B (u64x2/f64x2): punpcklqdq
-            //   4B (u32x4/f32x4): pshufd
+            let m_dd: u8 = (192 + ((xd & 7) << 3) + (xd & 7)) as u8;
             let ok_bcast: bool = ok_in && match ebytes {
-                1 -> (|xops|::emit_sse2_rr(out, 96, 192)    // punpcklbw xmm0, xmm0
-                    && |xops|::emit_sse2_rr(out, 97, 192)   // punpcklwd xmm0, xmm0
-                    && |xops|::emit_sse2_sh_imm(out, 112, 192, 0)), // pshufd xmm0, xmm0, 0
-                2 -> (|xops|::emit_sse2_rr(out, 97, 192)    // punpcklwd xmm0, xmm0
-                    && |xops|::emit_sse2_sh_imm(out, 112, 192, 0)), // pshufd xmm0, xmm0, 0
-                8 -> |xops|::emit_sse2_rr(out, 108, 192),   // punpcklqdq xmm0, xmm0
-                _ -> |xops|::emit_sse2_sh_imm(out, 112, 192, 0)     // pshufd xmm0, xmm0, 0
+                1 -> (|xops|::emit_sse2_rr(out, 96, m_dd)
+                    && |xops|::emit_sse2_rr(out, 97, m_dd)
+                    && |xops|::emit_sse2_sh_imm(out, 112, m_dd, 0)),
+                2 -> (|xops|::emit_sse2_rr(out, 97, m_dd)
+                    && |xops|::emit_sse2_sh_imm(out, 112, m_dd, 0)),
+                8 -> |xops|::emit_sse2_rr(out, 108, m_dd),
+                _ -> |xops|::emit_sse2_sh_imm(out, 112, m_dd, 0)
             };
-            ok_bcast && |xops|::emit_sse_rbp(out, 243, 127, |xops|::val_off(plan, vb, ins.dst)) // movdqu [dst], xmm0
+            ok_bcast && match dr != |ra|::REG_NONE {
+                true -> true,
+                _ -> |xops|::emit_xmm_rbp_movdqu(out, 5u8, 127, |xops|::val_off(plan, vb, ins.dst))
+            }
         }
-        machine emit_mov_gpr_to_xmm0(out: @mutable |obuf|::OutputBuffer, r: u8, is_64: bool) -> bool terminates? {
-            // 66 [REX] 0F 6E ModRM(11, 0, r&7): movd/movq xmm0, r32/r64
+        machine emit_mov_gpr_to_xmm(out: @mutable |obuf|::OutputBuffer, xd: u8, r: u8, is_64: bool) -> bool terminates? {
             let rex: u8 = (match is_64 { true -> 72u8, _ -> 64u8 }) | (match r >= 8 { true -> 1u8, _ -> 0u8 });
             let need_rex: bool = is_64 || r >= 8;
             |xops|::push_u8(out, 102)
                 && match need_rex { true -> |xops|::push_u8(out, rex), _ -> true }
-                && |xops|::push_u8(out, 15)
-                && |xops|::push_u8(out, 110)
-                && |xops|::push_u8(out, (192 + (r & 7)) as u8)
+                && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 110)
+                && |xops|::push_u8(out, (192 + ((xd & 7) << 3) + (r & 7)) as u8)
         }
     }
     machine emit_sload(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst) -> bool terminates? {
-        let aligned: bool = ((ins.imm >> 8) & 1) != 0;
-        let pfx: u8 = match aligned { true -> 102, _ -> 243 }; // 0x66 movdqa / 0xF3 movdqu
+        let dr: u8 = |ra|::get_val_reg(plan, ins.dst);
+        let xd: u8 = match dr != |ra|::REG_NONE { true -> dr, _ -> 5u8 };
         transition vb <= 16777216 && ins.dst > 0 && ins.dst <= |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 <= ir.place_count && ins.arg0 < |fir|::MAX_PLACES {
-            true -> (|xops|::emit_sse_rbp(out, pfx, 111, |xops|::place_off(ir, ins.arg0))
-                && |xops|::emit_sse_rbp(out, 243, 127, |xops|::val_off(plan, vb, ins.dst))),
+            true -> (|xops|::emit_xmm_rbp_movdqu(out, xd, 111, |xops|::place_off(ir, ins.arg0))
+                && match dr != |ra|::REG_NONE {
+                    true -> true,
+                    _ -> |xops|::emit_xmm_rbp_movdqu(out, 5u8, 127, |xops|::val_off(plan, vb, ins.dst))
+                }),
             _ -> false
         }
     }
     machine emit_sstore(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst) -> bool terminates? {
-        let aligned: bool = ((ins.imm >> 8) & 1) != 0;
-        let pfx: u8 = match aligned { true -> 102, _ -> 243 }; // 0x66 movdqa / 0xF3 movdqu
+        let sr: u8 = |ra|::get_val_reg(plan, ins.arg1);
+        let xs: u8 = match sr != |ra|::REG_NONE { true -> sr, _ -> 5u8 };
         transition vb <= 16777216 && ins.dst > 0 && ins.dst <= ir.place_count && ins.dst < |fir|::MAX_PLACES && ins.arg1 > 0 && ins.arg1 <= |fir|::MAX_VALS {
-            true -> (|xops|::emit_sse_rbp(out, 243, 111, |xops|::val_off(plan, vb, ins.arg1))
-                && |xops|::emit_sse_rbp(out, pfx, 127, |xops|::place_off(ir, ins.dst))),
+            true -> (match sr != |ra|::REG_NONE {
+                    true -> true,
+                    _ -> |xops|::emit_xmm_rbp_movdqu(out, 5u8, 111, |xops|::val_off(plan, vb, ins.arg1))
+                }
+                && |xops|::emit_xmm_rbp_movdqu(out, xs, 127, |xops|::place_off(ir, ins.dst))),
             _ -> false
         }
     }
@@ -2333,25 +2347,39 @@ public machine emit_simd_op(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuff
         }
         machine do_sb(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst) -> bool
         requires vb <= 16777216, ins.dst <= |fir|::MAX_VALS, ins.arg0 <= |fir|::MAX_VALS, ins.arg1 <= |fir|::MAX_VALS terminates? {
+            let dr: u8 = |ra|::get_val_reg(plan, ins.dst);
+            let r0: u8 = |ra|::get_val_reg(plan, ins.arg0);
+            let r1: u8 = |ra|::get_val_reg(plan, ins.arg1);
+            let s2: u8 = x64_vec_s2(plan);
+            let xd: u8 = match dr != |ra|::REG_NONE && dr != r1 { true -> dr, _ -> 5u8 };
+            let x1: u8 = match r1 != |ra|::REG_NONE { true -> r1, _ -> s2 };
+            let ok0: bool = match r0 != |ra|::REG_NONE {
+                true -> |xops|::emit_movaps_rr(out, xd, r0),
+                _ -> |xops|::emit_xmm_rbp_movdqu(out, xd, 111, |xops|::val_off(plan, vb, ins.arg0))
+            };
+            let ok1: bool = ok0 && match r1 != |ra|::REG_NONE {
+                true -> true,
+                _ -> |xops|::emit_xmm_rbp_movdqu(out, s2, 111, |xops|::val_off(plan, vb, ins.arg1))
+            };
             let ety: u16 = |fir|::simd_elem_ty_of(ins.type_id);
             let ebytes: u64 = |fir|::scalar_byte_size(ety);
             let is_f64: bool = ety == |fir|::TY_F64;
-            let op_ok: bool = match ins.imm {
-                0 -> |xops|::push_u8(out, 102) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, match ebytes == 1 { true -> 252, _ -> match ebytes == 2 { true -> 253, _ -> 254 } }) && |xops|::push_u8(out, 193), // paddb/w/d xmm0, xmm1
-                1 -> |xops|::push_u8(out, 102) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, match ebytes == 1 { true -> 248, _ -> match ebytes == 2 { true -> 249, _ -> 250 } }) && |xops|::push_u8(out, 193), // psubb/w/d xmm0, xmm1
-                2 -> |xops|::push_u8(out, 102) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 234) && |xops|::push_u8(out, 193), // pminsw xmm0, xmm1
-                3 -> |xops|::push_u8(out, 102) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 101) && |xops|::push_u8(out, 193), // pcmpgtw xmm0, xmm1
-                4 -> |xops|::push_u8(out, 102) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 219) && |xops|::push_u8(out, 193), // pand xmm0, xmm1
-                5 -> |xops|::push_u8(out, 102) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 223) && |xops|::push_u8(out, 193), // pandn xmm0, xmm1
-                6 -> (match is_f64 { true -> |xops|::push_u8(out, 102), _ -> true }) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 88) && |xops|::push_u8(out, 193), // addps/pd
-                7 -> (match is_f64 { true -> |xops|::push_u8(out, 102), _ -> true }) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 92) && |xops|::push_u8(out, 193), // subps/pd
-                8 -> (match is_f64 { true -> |xops|::push_u8(out, 102), _ -> true }) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 89) && |xops|::push_u8(out, 193), // mulps/pd
-                _ -> (match is_f64 { true -> |xops|::push_u8(out, 102), _ -> true }) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 94) && |xops|::push_u8(out, 193)  // divps/pd
+            let op_ok: bool = ok1 && match ins.imm {
+                0 -> sse_rr(out, true, match ebytes == 1 { true -> 252, _ -> match ebytes == 2 { true -> 253, _ -> 254 } }, xd, x1),
+                1 -> sse_rr(out, true, match ebytes == 1 { true -> 248, _ -> match ebytes == 2 { true -> 249, _ -> 250 } }, xd, x1),
+                2 -> sse_rr(out, true, 234, xd, x1),
+                3 -> sse_rr(out, true, 101, xd, x1),
+                4 -> sse_rr(out, true, 219, xd, x1),
+                5 -> sse_rr(out, true, 223, xd, x1),
+                6 -> sse_rr(out, is_f64, 88, xd, x1),
+                7 -> sse_rr(out, is_f64, 92, xd, x1),
+                8 -> sse_rr(out, is_f64, 89, xd, x1),
+                _ -> sse_rr(out, is_f64, 94, xd, x1)
             };
-            |xops|::emit_sse_rbp(out, 243, 111, |xops|::val_off(plan, vb, ins.arg0))
-                && |xops|::emit_sse_rbp_x1(out, 243, 111, |xops|::val_off(plan, vb, ins.arg1))
-                && op_ok
-                && |xops|::emit_sse_rbp(out, 243, 127, |xops|::val_off(plan, vb, ins.dst))
+            op_ok && match dr != |ra|::REG_NONE {
+                true -> |xops|::emit_movaps_rr(out, dr, xd),
+                _ -> |xops|::emit_xmm_rbp_movdqu(out, xd, 127, |xops|::val_off(plan, vb, ins.dst))
+            }
         }
     }
     machine emit_sun(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst) -> bool terminates? {
@@ -2361,48 +2389,113 @@ public machine emit_simd_op(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuff
         }
         machine do_su(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst) -> bool
         requires vb <= 16777216, ins.dst <= |fir|::MAX_VALS, ins.arg0 <= |fir|::MAX_VALS terminates? {
+            let dr: u8 = |ra|::get_val_reg(plan, ins.dst);
+            let r0: u8 = |ra|::get_val_reg(plan, ins.arg0);
+            let xd: u8 = match dr != |ra|::REG_NONE { true -> dr, _ -> 5u8 };
+            let s2: u8 = x64_vec_s2(plan);
+            let ok0: bool = match r0 != |ra|::REG_NONE {
+                true -> |xops|::emit_movaps_rr(out, xd, r0),
+                _ -> |xops|::emit_xmm_rbp_movdqu(out, xd, 111, |xops|::val_off(plan, vb, ins.arg0))
+            };
             let sub: u64 = ins.imm >> 8;
             let param: u8 = (ins.imm & 255) as u8;
-            let op_ok: bool = match sub {
-                0 -> |xops|::push_u8(out, 102) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 113) && |xops|::push_u8(out, 224) && |xops|::push_u8(out, param), // psraw xmm0, imm8
-                1 -> |xops|::push_u8(out, 102) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 239) && |xops|::push_u8(out, 201)                         // pxor xmm1, xmm1
-                     && |xops|::push_u8(out, 102) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 96) && |xops|::push_u8(out, 193),                      // punpcklbw xmm0, xmm1
-                2 -> |xops|::push_u8(out, 102) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 103) && |xops|::push_u8(out, 192),                        // packuswb xmm0, xmm0
-                _ -> |xops|::push_u8(out, 102) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 239) && |xops|::push_u8(out, 201)                         // pxor xmm1, xmm1
-                     && |xops|::push_u8(out, 102) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 249) && |xops|::push_u8(out, 200)                      // psubw xmm1, xmm0
-                     && |xops|::push_u8(out, 102) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 238) && |xops|::push_u8(out, 193)                      // pmaxsw xmm0, xmm1
+            let op_ok: bool = ok0 && match sub {
+                0 -> |xops|::emit_sse2_sh_imm(out, 113, (224 + (xd & 7)) as u8, param),            // psraw xd, imm8
+                1 -> (sse_rr(out, true, 239, s2, s2) && sse_rr(out, true, 96, xd, s2)),           // pxor s2, s2; punpcklbw xd, s2
+                2 -> sse_rr(out, true, 103, xd, xd),                                              // packuswb xd, xd
+                _ -> (sse_rr(out, true, 239, s2, s2) && sse_rr(out, true, 249, s2, xd) && sse_rr(out, true, 238, xd, s2)) // abs.8h
             };
-            |xops|::emit_sse_rbp(out, 243, 111, |xops|::val_off(plan, vb, ins.arg0))
-                && op_ok
-                && |xops|::emit_sse_rbp(out, 243, 127, |xops|::val_off(plan, vb, ins.dst))
+            op_ok && match dr != |ra|::REG_NONE {
+                true -> true,
+                _ -> |xops|::emit_xmm_rbp_movdqu(out, 5u8, 127, |xops|::val_off(plan, vb, ins.dst))
+            }
         }
     }
     machine emit_sshuf(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst) -> bool terminates? {
         transition vb <= 16777216 && ins.dst > 0 && ins.dst <= |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 <= |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 <= |fir|::MAX_VALS {
-            true -> (|xops|::emit_sse_rbp(out, 243, 111, |xops|::val_off(plan, vb, ins.arg0))
-                && |xops|::emit_sse_rbp_x1(out, 243, 111, |xops|::val_off(plan, vb, ins.arg1))
-                && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 198) && |xops|::push_u8(out, 193) && |xops|::push_u8(out, (ins.imm & 255) as u8)
-                && |xops|::emit_sse_rbp(out, 243, 127, |xops|::val_off(plan, vb, ins.dst))),
+            true -> do_shuf(out, plan, vb, ins),
             _ -> false
+        }
+        machine do_shuf(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst) -> bool
+        requires vb <= 16777216, ins.dst <= |fir|::MAX_VALS, ins.arg0 <= |fir|::MAX_VALS, ins.arg1 <= |fir|::MAX_VALS terminates? {
+            let dr: u8 = |ra|::get_val_reg(plan, ins.dst);
+            let r0: u8 = |ra|::get_val_reg(plan, ins.arg0);
+            let r1: u8 = |ra|::get_val_reg(plan, ins.arg1);
+            let s2: u8 = x64_vec_s2(plan);
+            let xd: u8 = match dr != |ra|::REG_NONE && dr != r1 { true -> dr, _ -> 5u8 };
+            let x1: u8 = match r1 != |ra|::REG_NONE { true -> r1, _ -> s2 };
+            let ok0: bool = match r0 != |ra|::REG_NONE {
+                true -> |xops|::emit_movaps_rr(out, xd, r0),
+                _ -> |xops|::emit_xmm_rbp_movdqu(out, xd, 111, |xops|::val_off(plan, vb, ins.arg0))
+            };
+            let ok1: bool = ok0 && match r1 != |ra|::REG_NONE {
+                true -> true,
+                _ -> |xops|::emit_xmm_rbp_movdqu(out, s2, 111, |xops|::val_off(plan, vb, ins.arg1))
+            };
+            ok1 && sse_rr(out, false, 198, xd, x1) && |xops|::push_u8(out, (ins.imm & 255) as u8)
+                && match dr != |ra|::REG_NONE {
+                    true -> |xops|::emit_movaps_rr(out, dr, xd),
+                    _ -> |xops|::emit_xmm_rbp_movdqu(out, xd, 127, |xops|::val_off(plan, vb, ins.dst))
+                }
         }
     }
     machine emit_slane(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst) -> bool terminates? {
         let is_ins: bool = ((ins.imm >> 8) & 1) != 0;
         let lidx: u8 = (ins.imm & 7) as u8;
         transition vb <= 16777216 && ins.dst > 0 && ins.dst <= |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 <= |fir|::MAX_VALS {
-            true -> match is_ins {
+            true -> do_slane(out, plan, vb, ins, is_ins, lidx),
+            _ -> false
+        }
+        machine do_slane(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, is_ins: bool, lidx: u8) -> bool
+        requires vb <= 16777216, ins.dst <= |fir|::MAX_VALS, ins.arg0 <= |fir|::MAX_VALS terminates? {
+            let dr: u8 = |ra|::get_val_reg(plan, ins.dst);
+            let r0: u8 = |ra|::get_val_reg(plan, ins.arg0);
+            transition is_ins {
                 true -> match ins.arg1 > 0 && ins.arg1 <= |fir|::MAX_VALS {
-                    true -> (|xops|::emit_sse_rbp(out, 243, 111, |xops|::val_off(plan, vb, ins.arg0))
-                        && |xops|::emit_rbp_byte(out, 139, |xops|::val_off(plan, vb, ins.arg1))
-                        && |xops|::push_u8(out, 102) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 196) && |xops|::push_u8(out, 192) && |xops|::push_u8(out, lidx)
-                        && |xops|::emit_sse_rbp(out, 243, 127, |xops|::val_off(plan, vb, ins.dst))),
+                    true -> {
+                        let xd: u8 = match dr != |ra|::REG_NONE { true -> dr, _ -> 5u8 };
+                        let r1: u8 = |ra|::get_val_reg(plan, ins.arg1);
+                        let rs: u8 = match r1 != |ra|::REG_NONE { true -> r1, _ -> 0u8 };
+                        let ok0: bool = match r0 != |ra|::REG_NONE {
+                            true -> |xops|::emit_movaps_rr(out, xd, r0),
+                            _ -> |xops|::emit_xmm_rbp_movdqu(out, xd, 111, |xops|::val_off(plan, vb, ins.arg0))
+                        };
+                        let ok1: bool = ok0 && match r1 != |ra|::REG_NONE {
+                            true -> true,
+                            _ -> |xops|::emit_rbp_byte(out, 139, |xops|::val_off(plan, vb, ins.arg1))
+                        };
+                        // pinsrw xd, rs, lidx: 66 [41 if rs>=8] 0F C4 ModRM(11, xd, rs&7) lidx
+                        ok1 && |xops|::push_u8(out, 102)
+                            && match rs >= 8 { true -> |xops|::push_u8(out, 65), _ -> true }
+                            && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 196)
+                            && |xops|::push_u8(out, (192 + ((xd & 7) << 3) + (rs & 7)) as u8)
+                            && |xops|::push_u8(out, lidx)
+                            && match dr != |ra|::REG_NONE {
+                                true -> true,
+                                _ -> |xops|::emit_xmm_rbp_movdqu(out, 5u8, 127, |xops|::val_off(plan, vb, ins.dst))
+                            }
+                    },
                     _ -> false
                 },
-                _ -> (|xops|::emit_sse_rbp(out, 243, 111, |xops|::val_off(plan, vb, ins.arg0))
-                    && |xops|::push_u8(out, 102) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 197) && |xops|::push_u8(out, 192) && |xops|::push_u8(out, lidx)
-                    && |xops|::emit_rbp_byte(out, 137, |xops|::val_off(plan, vb, ins.dst)))
-            },
-            _ -> false
+                _ -> {
+                    let xs: u8 = match r0 != |ra|::REG_NONE { true -> r0, _ -> 5u8 };
+                    let rd: u8 = match dr != |ra|::REG_NONE { true -> dr, _ -> 0u8 };
+                    let ok0: bool = match r0 != |ra|::REG_NONE {
+                        true -> true,
+                        _ -> |xops|::emit_xmm_rbp_movdqu(out, 5u8, 111, |xops|::val_off(plan, vb, ins.arg0))
+                    };
+                    // pextrw rd, xs, lidx: 66 [44 if rd>=8] 0F C5 ModRM(11, rd&7, xs) lidx
+                    ok0 && |xops|::push_u8(out, 102)
+                        && match rd >= 8 { true -> |xops|::push_u8(out, 68), _ -> true }
+                        && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 197)
+                        && |xops|::push_u8(out, (192 + ((rd & 7) << 3) + (xs & 7)) as u8)
+                        && |xops|::push_u8(out, lidx)
+                        && match dr != |ra|::REG_NONE {
+                            true -> true,
+                            _ -> |xops|::emit_rbp_byte(out, 137, |xops|::val_off(plan, vb, ins.dst))
+                        }
+                }
+            }
         }
     }
 }
@@ -2457,6 +2550,36 @@ public machine emit_simd_packed(ir: @|fir|::FlatIR, out: @mutable |obuf|::Output
     }
 
     machine do_pk(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, pk: u64, aux: u64, shape: u64) -> bool
+    requires vb <= 16777216, ins.dst <= |fir|::MAX_VALS, ins.arg0 <= |fir|::MAX_VALS terminates? {
+        transition pk == 59 {
+            true -> do_pk_movmskb_reg(ir, out, plan, vb, ins),
+            _ -> do_pk_std(ir, out, plan, vb, ins, pk, aux, shape)
+        }
+    }
+    // Register-form PackedMovemaskU8x16 (`pk == 59`): emits `pmovmskb rD, xS` directly into GPR `dr`
+    // without touching xmm0..xmm4 or spilling to the stack when register-allocated.
+    machine do_pk_movmskb_reg(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst) -> bool
+    requires vb <= 16777216, ins.dst <= |fir|::MAX_VALS, ins.arg0 <= |fir|::MAX_VALS terminates? {
+        let r0: u8 = |ra|::get_val_reg(plan, ins.arg0);
+        let dr: u8 = |ra|::get_val_reg(plan, ins.dst);
+        let xs: u8 = match r0 != |ra|::REG_NONE { true -> r0, _ -> 5u8 };
+        let rd: u8 = match dr != |ra|::REG_NONE { true -> dr, _ -> 0u8 };
+        let ok0: bool = match {
+            r0 != |ra|::REG_NONE -> true,
+            is_inline_vec(ir, ins.arg0) -> |xops|::emit_xmm_rbp_movdqu(out, 5u8, 111, |xops|::val_off(plan, vb, ins.arg0)),
+            _ -> (|xops|::emit_rbp_byte(out, 139, |xops|::val_off(plan, vb, ins.arg0))
+                && |xops|::push_u8(out, 243) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 111) && |xops|::push_u8(out, 40)) // movdqu xmm5, [rax]
+        };
+        ok0 && |xops|::push_u8(out, 102)
+            && match rd >= 8 { true -> |xops|::push_u8(out, 68), _ -> true }
+            && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 215)
+            && |xops|::push_u8(out, (192 + ((rd & 7) << 3) + (xs & 7)) as u8)
+            && match dr != |ra|::REG_NONE {
+                true -> true,
+                _ -> |xops|::emit_rbp_byte(out, 137, |xops|::val_off(plan, vb, ins.dst))
+            }
+    }
+    machine do_pk_std(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, pk: u64, aux: u64, shape: u64) -> bool
     requires vb <= 16777216, ins.dst <= |fir|::MAX_VALS, ins.arg0 <= |fir|::MAX_VALS terminates? {
         let ok0: bool = match is_inline_vec(ir, ins.arg0) {
             true -> match pk == 32 {
