@@ -61,7 +61,7 @@ public machine allocate_machine_body(
         plan: @|ra|::RegAllocPlan
     ) -> |tp|::MachineBodySummary
     requires ir.place_count < 128, ir.val_count < 1024 terminates? {
-        let cs_base: u64 = (ir.place_count + ir.val_count) * 8;
+        let cs_base: u64 = (ir.place_count + (plan.spill_slot_count as u64)) * 8;
         let raw_frame: u64 = cs_base + (plan.callee_saved_count as u64) * 8 + 16;
         let aligned: u64 = |fir|::align_up(raw_frame, 16);
         let frame32: u32 = match aligned <= 4294967295u64 { true -> aligned as u32, _ -> 4294967295u32 };

@@ -486,6 +486,65 @@ machine test_g9_exhaustive_introspect_and_plan_verifier(
     known_ok && pos_ok && neg_reg_ov && neg_x18 && neg_sp_ov && neg_sp_bad && pos_sp_ok && neg_undef && neg_unk
 }
 
+// --- G10: Wave 2 — AArch64 Compacted Val Spill Slots, 16B Aligned Q-Spill, and Lane-Width-Aware Splat ---
+machine test_g10_wave2_a64_spill_and_dup_broadcast(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool terminates? {
+    // 1. Verify AArch64 compacted spill slots skip erased/folded/register vals and align 16B SIMD to even slots.
+    |arena|::reset_program(prog);
+    |fir|::reset_flat_ir(ir);
+    let ty_u8x16: u16 = |fir|::TY_SIMD_BASE + ((1u16 << 3) | 4u16); // elem=1 (u8), lanes=16 (code 4)
+    let ty_u16x8: u16 = |fir|::TY_SIMD_BASE + ((3u16 << 3) | 3u16); // elem=3 (u16), lanes=8 (code 3)
+    let ty_u64x2: u16 = |fir|::TY_SIMD_BASE + ((7u16 << 3) | 1u16); // elem=7 (u64), lanes=2 (code 1)
+    ir.ret_type = ty_u8x16;
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U8, def_inst: 1, src_tok: 0 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: ty_u8x16, def_inst: 2, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U8, dst: 1, arg0: 0, arg1: 0, imm: 7, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SIMD_SPLAT, type_id: ty_u8x16, dst: 2, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: ty_u8x16, dst: 0, arg0: 2, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: 3, term_inst: 3 }, 0);
+    ir.ok = true;
+    cs.ok = true;
+
+    mutable plan_a: |ra|::RegAllocPlan;
+    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_A64, false, @mutable plan_a);
+    |emit|::reset_output(out);
+    let ok_u8: bool = |a64|::emit_arm64_with_ready_plan(prog, ir, cs, |a64|::ABI_MACOS_ARM64, @plan_a, out)
+        && plan_a.spill_slot_count == 0
+        && plan_a.is_leaf_frameless == 1
+        && out.len > 0 && out.len <= 24;
+
+    // 2. Verify u16x8 and u64x2 splats emit cleanly on both AArch64 and x86-64.
+    ir.ret_type = ty_u16x8;
+    ir.vals[2].type_id = ty_u16x8;
+    ir.insts[2].type_id = ty_u16x8;
+    ir.insts[3].type_id = ty_u16x8;
+    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_A64, false, @mutable plan_a);
+    |emit|::reset_output(out);
+    let ok_u16_a64: bool = |a64|::emit_arm64_with_ready_plan(prog, ir, cs, |a64|::ABI_AAPCS64, @plan_a, out) && out.len > 0;
+
+    mutable plan_x: |ra|::RegAllocPlan;
+    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_SYSV, false, @mutable plan_x);
+    |emit|::reset_output(out);
+    let ok_u16_x64: bool = |emit|::emit_x64_with_ready_plan(prog, ir, cs, |obuf|::ABI_SYSV64, @plan_x, out) && out.len > 0;
+
+    ir.ret_type = ty_u64x2;
+    ir.vals[2].type_id = ty_u64x2;
+    ir.insts[2].type_id = ty_u64x2;
+    ir.insts[3].type_id = ty_u64x2;
+    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_A64, false, @mutable plan_a);
+    |emit|::reset_output(out);
+    let ok_u64_a64: bool = |a64|::emit_arm64_with_ready_plan(prog, ir, cs, |a64|::ABI_AAPCS64, @plan_a, out) && out.len > 0;
+    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_SYSV, false, @mutable plan_x);
+    |emit|::reset_output(out);
+    let ok_u64_x64: bool = |emit|::emit_x64_with_ready_plan(prog, ir, cs, |obuf|::ABI_SYSV64, @plan_x, out) && out.len > 0;
+
+    ok_u8 && ok_u16_a64 && ok_u16_x64 && ok_u64_a64 && ok_u64_x64
+}
+
 public machine run_all_diag(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
@@ -543,6 +602,12 @@ public machine run_all_diag(
     machine g9(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
         transition test_g9_exhaustive_introspect_and_plan_verifier(prog, ir, cs, out) {
             false -> 9,
+            _ -> g10(prog, ir, cs, out)
+        }
+    }
+    machine g10(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
+        transition test_g10_wave2_a64_spill_and_dup_broadcast(prog, ir, cs, out) {
+            false -> 10,
             _ -> 0
         }
     }

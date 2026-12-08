@@ -43,10 +43,11 @@ public const ARCH_X64_SYSV: u8 = 2;
 public const ARCH_A64: u8      = 3;
 
 // Val flags (`val_flags[512]`):
-public const VF_FUSED_CMP: u8  = 1;
-public const VF_CONST_IMM: u8  = 2;
-public const VF_FOLDED_ALL: u8 = 4;
-public const VF_FLOAT: u8      = 8;
+public const VF_FUSED_CMP: u8   = 1;
+public const VF_CONST_IMM: u8   = 2;
+public const VF_FOLDED_ALL: u8  = 4;
+public const VF_FLOAT: u8       = 8;
+public const VF_SIMD_2SLOT: u8  = 32;
 
 // Place flags (`place_flags[128]`):
 public const PF_ADDR_TAKEN: u8 = 1;
@@ -2047,15 +2048,24 @@ public machine plan_regalloc(
         let is_pk_v: bool = di > 0 && di < |fir|::MAX_INSTS
             && ir.insts[di].op == |fir|::OP_SIMD_PACKED
             && (ir.insts[di].imm & 255) != 59;
-        let step_n: u64 = match |fir|::is_simd_type(bty) || is_pk_v { true -> 2, _ -> 1 };
-        transition needs && slot + step_n <= 2048 {
-            true -> rec_ss(prog, ir, v, slot + step_n, plan),
+        let is_2slot: bool = |fir|::is_simd_type(bty) || is_pk_v;
+        let step_n: u64 = match is_2slot { true -> 2, _ -> 1 };
+        // On AArch64, align 16-byte SIMD spill slots to even 8B boundaries so
+        // `[sp + (pc_slots + slot - 2) * 8]` is 16B-aligned and emits a single
+        // 4-byte `ldr q` / `str q` `[sp, #imm]` instruction.
+        let aligned_base: u64 = match is_2slot && plan.arch == ARCH_A64 && (slot & 1) != 0 {
+            true -> (slot + 1),
+            _ -> slot
+        };
+        transition needs && aligned_base + step_n <= 2048 {
+            true -> rec_ss(prog, ir, v, aligned_base + step_n, is_2slot, plan),
             _ -> walk_ss(prog, ir, v + 1, slot, plan)
         }
     }
-    machine rec_ss(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, v: u64, next_slot: u64, plan: @mutable RegAllocPlan)
+    machine rec_ss(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, v: u64, next_slot: u64, is_2slot: bool, plan: @mutable RegAllocPlan)
     requires v < 1024, next_slot <= 2048 terminates? {
         plan.val_spill_slot[v] = next_slot as u16;
+        plan.val_flags[v] = match is_2slot { true -> (plan.val_flags[v] | VF_SIMD_2SLOT), _ -> plan.val_flags[v] };
         transition { _ -> walk_ss(prog, ir, v + 1, next_slot, plan) }
     }
 

@@ -14,22 +14,43 @@ use pipeline/03_emit/05_machine-program-to-verified-image/a64_enc.omg as enc;
 public machine emit_simd_splat(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
     let vd: u32 = match dr != |ra|::REG_NONE { true -> (dr as u32), _ -> |enc|::REG_V7 };
-    let ok_in: bool = |enc|::a64_load_val_gpr(ir, plan, pc, inst.arg0, |enc|::REG_X16, out);
-    let ok_dup: bool = |enc|::emit_word(out, |enc|::enc_dup_v4s(vd, |enc|::REG_X16));
-    ok_in && ok_dup && match dr != |ra|::REG_NONE {
+    let r0: u8 = |ra|::get_val_reg(plan, inst.arg0);
+    let is_fp0: bool = inst.arg0 > 0 && inst.arg0 < 1024 && (plan.val_flags[inst.arg0] & |ra|::VF_FLOAT) != 0;
+    let ety: u16 = |fir|::simd_elem_ty_of(inst.type_id);
+    let ebytes: u64 = |fir|::scalar_byte_size(ety);
+    let ok_dup: bool = match {
+        r0 != |ra|::REG_NONE && is_fp0 -> |enc|::emit_word(out, match ebytes == 8 {
+            true -> |enc|::enc_dup_v2d_elem(vd, r0 as u32),
+            _ -> |enc|::enc_dup_v4s_elem(vd, r0 as u32)
+        }),
+        r0 != |ra|::REG_NONE -> |enc|::emit_word(out, match ebytes {
+            1 -> |enc|::enc_dup_v16b(vd, r0 as u32),
+            2 -> |enc|::enc_dup_v8h(vd, r0 as u32),
+            8 -> |enc|::enc_dup_v2d(vd, r0 as u32),
+            _ -> |enc|::enc_dup_v4s(vd, r0 as u32)
+        }),
+        _ -> (|enc|::a64_load_val_gpr(ir, plan, pc, inst.arg0, |enc|::REG_X16, out)
+            && |enc|::emit_word(out, match ebytes {
+                1 -> |enc|::enc_dup_v16b(vd, |enc|::REG_X16),
+                2 -> |enc|::enc_dup_v8h(vd, |enc|::REG_X16),
+                8 -> |enc|::enc_dup_v2d(vd, |enc|::REG_X16),
+                _ -> |enc|::enc_dup_v4s(vd, |enc|::REG_X16)
+            }))
+    };
+    ok_dup && match dr != |ra|::REG_NONE {
         true -> true,
-        _ -> |enc|::a64_str_q_sp(|enc|::REG_V7, |enc|::val_off(pc, inst.dst), out)
+        _ -> |enc|::a64_str_q_sp(|enc|::REG_V7, |enc|::val_off(plan, pc, inst.dst), out)
     }
 }
-public machine emit_simd_ld(ir: @|fir|::FlatIR, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+public machine emit_simd_ld(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     |enc|::a64_ldr_q_sp(|enc|::REG_V0, |enc|::a64_place_off(ir, inst.arg0), out)
-        && |enc|::a64_str_q_sp(|enc|::REG_V0, |enc|::val_off(pc, inst.dst), out)
+        && |enc|::a64_str_q_sp(|enc|::REG_V0, |enc|::val_off(plan, pc, inst.dst), out)
 }
-public machine emit_simd_st(ir: @|fir|::FlatIR, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
-    |enc|::a64_ldr_q_sp(|enc|::REG_V0, |enc|::val_off(pc, inst.arg1), out)
+public machine emit_simd_st(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+    |enc|::a64_ldr_q_sp(|enc|::REG_V0, |enc|::val_off(plan, pc, inst.arg1), out)
         && |enc|::a64_str_q_sp(|enc|::REG_V0, |enc|::a64_place_off(ir, inst.dst), out)
 }
-public machine emit_simd_bin(pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+public machine emit_simd_bin(plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     let ety: u16 = |fir|::simd_elem_ty_of(inst.type_id);
     let is_f64: bool = ety == |fir|::TY_F64;
     let op_w: u32 = match inst.imm {
@@ -44,12 +65,12 @@ public machine emit_simd_bin(pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::O
         8 -> match is_f64 { true -> |enc|::enc_fmul_v2d(|enc|::REG_V0, |enc|::REG_V0, |enc|::REG_V1), _ -> |enc|::enc_fmul_v4s(|enc|::REG_V0, |enc|::REG_V0, |enc|::REG_V1) },
         _ -> match is_f64 { true -> |enc|::enc_fdiv_v2d(|enc|::REG_V0, |enc|::REG_V0, |enc|::REG_V1), _ -> |enc|::enc_fdiv_v4s(|enc|::REG_V0, |enc|::REG_V0, |enc|::REG_V1) }
     };
-    |enc|::a64_ldr_q_sp(|enc|::REG_V0, |enc|::val_off(pc, inst.arg0), out)
-        && |enc|::a64_ldr_q_sp(|enc|::REG_V1, |enc|::val_off(pc, inst.arg1), out)
+    |enc|::a64_ldr_q_sp(|enc|::REG_V0, |enc|::val_off(plan, pc, inst.arg0), out)
+        && |enc|::a64_ldr_q_sp(|enc|::REG_V1, |enc|::val_off(plan, pc, inst.arg1), out)
         && |enc|::emit_word(out, op_w)
-        && |enc|::a64_str_q_sp(|enc|::REG_V0, |enc|::val_off(pc, inst.dst), out)
+        && |enc|::a64_str_q_sp(|enc|::REG_V0, |enc|::val_off(plan, pc, inst.dst), out)
 }
-public machine emit_simd_un(pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+public machine emit_simd_un(plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     let sub: u64 = inst.imm >> 8;
     let param: u64 = inst.imm & 255;
     let sh_cnt: u32 = match param < 16 { true -> ((16 - param) as u32), _ -> 1 };
@@ -60,9 +81,9 @@ public machine emit_simd_un(pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::Ou
         3 -> |enc|::enc_neon_rr(1314961408u32, |enc|::REG_V0, |enc|::REG_V0),  // abs.8h v0, v0
         _ -> |enc|::enc_neon_rr(1316075520u32, |enc|::REG_V0, |enc|::REG_V0)   // addv.8h h0, v0
     };
-    |enc|::a64_ldr_q_sp(|enc|::REG_V0, |enc|::val_off(pc, inst.arg0), out)
+    |enc|::a64_ldr_q_sp(|enc|::REG_V0, |enc|::val_off(plan, pc, inst.arg0), out)
         && |enc|::emit_word(out, op_w)
-        && |enc|::a64_str_q_sp(|enc|::REG_V0, |enc|::val_off(pc, inst.dst), out)
+        && |enc|::a64_str_q_sp(|enc|::REG_V0, |enc|::val_off(plan, pc, inst.dst), out)
 }
 // Register-level AArch64 NEON packed SIMD emitter (OP_SIMD_PACKED = 105).
 // Consumes regalloc Q-registers (v0..v6, v16..v30) directly with zero stack spills
@@ -77,15 +98,15 @@ public machine emit_simd_packed(plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|:
     let vn: u32 = match r0 != |ra|::REG_NONE { true -> (r0 as u32), _ -> |enc|::REG_V7 };
     let vm: u32 = match r1 != |ra|::REG_NONE { true -> (r1 as u32), _ -> |enc|::REG_V31 };
     let shape: u64 = pk_shape(pk);
-    let ok0: bool = match r0 != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_ldr_q_sp(|enc|::REG_V7, |enc|::val_off(pc, inst.arg0), out) };
+    let ok0: bool = match r0 != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_ldr_q_sp(|enc|::REG_V7, |enc|::val_off(plan, pc, inst.arg0), out) };
     let ok1: bool = match shape == 2 || shape == 4 || shape == 5 {
-        true -> match r1 != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_ldr_q_sp(|enc|::REG_V31, |enc|::val_off(pc, inst.arg1), out) },
+        true -> match r1 != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_ldr_q_sp(|enc|::REG_V31, |enc|::val_off(plan, pc, inst.arg1), out) },
         _ -> true
     };
     let ok_op: bool = ok0 && ok1 && emit_pk_core(plan, pc, pk, aux, vd, vn, vm, out);
     ok_op && match dr != |ra|::REG_NONE {
         true -> true,
-        _ -> |enc|::a64_str_q_sp(|enc|::REG_V7, |enc|::val_off(pc, inst.dst), out)
+        _ -> |enc|::a64_str_q_sp(|enc|::REG_V7, |enc|::val_off(plan, pc, inst.dst), out)
     }
 }
 machine pk_shape(pk: u64) -> u64 terminates? {
@@ -362,14 +383,14 @@ machine emit_pk_clmul(vd: u32, vn: u32, vm: u32, out: @mutable |obuf|::OutputBuf
 machine emit_pk_fma(plan: @|ra|::RegAllocPlan, pc: u64, v2: u64, fmla_op: u32, vd: u32, vn: u32, vm: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     let r2: u8 = |ra|::get_val_reg(plan, v2);
     let vc: u32 = match r2 != |ra|::REG_NONE { true -> (r2 as u32), _ -> |enc|::REG_V30 };
-    let ok_c: bool = match r2 != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_ldr_q_sp(|enc|::REG_V30, |enc|::val_off(pc, v2), out) };
+    let ok_c: bool = match r2 != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_ldr_q_sp(|enc|::REG_V30, |enc|::val_off(plan, pc, v2), out) };
     ok_c && |enc|::a64_mov_v16b(vd, vc, out)
         && |enc|::emit_word(out, |enc|::enc_neon_rrr(fmla_op, vd, vn, vm))
 }
 machine emit_pk_bsl(plan: @|ra|::RegAllocPlan, pc: u64, v2: u64, vd: u32, vm_mask: u32, vt: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     let r2: u8 = |ra|::get_val_reg(plan, v2);
     let vf: u32 = match r2 != |ra|::REG_NONE { true -> (r2 as u32), _ -> |enc|::REG_V30 };
-    let ok_f: bool = match r2 != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_ldr_q_sp(|enc|::REG_V30, |enc|::val_off(pc, v2), out) };
+    let ok_f: bool = match r2 != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_ldr_q_sp(|enc|::REG_V30, |enc|::val_off(plan, pc, v2), out) };
     ok_f && match vd == vm_mask {
         true -> |enc|::emit_word(out, |enc|::enc_neon_rrr(1851792384u32, vd, vt, vf)), // bsl.16b vd, vt, vf (0x6e601c00)
         _ -> match vd == vt {
@@ -384,7 +405,7 @@ machine emit_pk_bsl(plan: @|ra|::RegAllocPlan, pc: u64, v2: u64, vd: u32, vm_mas
 machine emit_pk_mla(plan: @|ra|::RegAllocPlan, pc: u64, v2: u64, vd: u32, va: u32, vb: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     let r2: u8 = |ra|::get_val_reg(plan, v2);
     let vacc: u32 = match r2 != |ra|::REG_NONE { true -> (r2 as u32), _ -> |enc|::REG_V30 };
-    let ok_c: bool = match r2 != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_ldr_q_sp(|enc|::REG_V30, |enc|::val_off(pc, v2), out) };
+    let ok_c: bool = match r2 != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_ldr_q_sp(|enc|::REG_V30, |enc|::val_off(plan, pc, v2), out) };
     ok_c && |enc|::a64_mov_v16b(vd, vacc, out)
         && |enc|::emit_word(out, |enc|::enc_neon_rrr(1319146496u32, vd, va, vb)) // mla.4s vd, va, vb (0x4ea09400)
 }
@@ -434,14 +455,14 @@ machine emit_pk_tbl2(plan: @|ra|::RegAllocPlan, pc: u64, idx_v: u64, vd: u32, vn
     transition consec {
         true -> {
             let vidx: u32 = match r2 != |ra|::REG_NONE { true -> (r2 as u32), _ -> |enc|::REG_V30 };
-            let ok_i: bool = match r2 != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_ldr_q_sp(|enc|::REG_V30, |enc|::val_off(pc, idx_v), out) };
+            let ok_i: bool = match r2 != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_ldr_q_sp(|enc|::REG_V30, |enc|::val_off(plan, pc, idx_v), out) };
             ok_i && |enc|::emit_word(out, |enc|::enc_neon_rrr(1308631040u32, vd, vn, vidx))
         },
         _ -> {
             let vidx: u32 = match r2 != |ra|::REG_NONE { true -> (r2 as u32), _ -> |enc|::REG_V7 };
             |enc|::a64_mov_v16b(|enc|::REG_V30, vn, out)
                 && |enc|::a64_mov_v16b(|enc|::REG_V31, vm, out)
-                && match r2 != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_ldr_q_sp(|enc|::REG_V7, |enc|::val_off(pc, idx_v), out) }
+                && match r2 != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_ldr_q_sp(|enc|::REG_V7, |enc|::val_off(plan, pc, idx_v), out) }
                 && |enc|::emit_word(out, |enc|::enc_neon_rrr(1308631040u32, vd, |enc|::REG_V30, vidx))
         }
     }
