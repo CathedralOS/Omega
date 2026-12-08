@@ -12,7 +12,7 @@
 //! - `cargo xtask doctor [--json <path>]`
 //! - `cargo xtask claims <status|claim|release|note> [options]`
 //! - `cargo xtask provenance [--agent <name>] [--model <model>] [--effort <effort>]`
-//! - `cargo xtask worktree <status|acquire|begin|release|clean> [options]`
+//! - `cargo xtask worktree <status|acquire|begin|release|clean|prune> [options]`
 //! - `cargo xtask alpha-forge LISTING OUTPUT` or `alpha-forge LISTING --check COMMITTED`
 //! - `cargo xtask gamma-invoke --evaluator PATH --source PATH --output PATH [--input PATH] [--timeout SECONDS]`
 //! - `cargo xtask source-closure MANIFEST OUTPUT [--prefix ENTRY]`
