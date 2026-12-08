@@ -2299,18 +2299,11 @@ pub fn aarch64_register_constraint_catalog(
         operands: vec![
             allocatable(0, RegisterOperandAccess::Use, FLOAT64),
             allocatable(1, RegisterOperandAccess::Use, FLOAT64),
-            RegisterOperandConstraint {
-                operand: 2,
-                access: RegisterOperandAccess::Def,
-                class: FLOAT64,
-                fixed_view: None,
-                tied_to: None,
-                early_clobber: true,
-            },
+            allocatable(2, RegisterOperandAccess::Def, FLOAT64),
         ],
         implicit_uses: sorted_units(view("fpcr").units.iter().copied()),
         implicit_defs: Vec::new(),
-        clobbers: Vec::new(),
+        clobbers: sorted_units(view("nzcv").units.iter().copied()),
     });
     constraints.push(RegisterInstructionConstraint {
         id: RegisterConstraintId(0),

@@ -1171,6 +1171,7 @@ fn encoded_effects(
         S::ScalarFloatBinaryReg => {
             let mut effects = plain(vec![0, 1], vec![2]);
             effects.implicit_unit_uses = units("fpcr")?;
+            effects.implicit_unit_clobbers = units("nzcv")?;
             effects
         }
         S::ScalarFloatUnaryReg => {
