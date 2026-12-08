@@ -607,3 +607,105 @@ fn arm64_rows_encode_and_decode_register_pairs() {
         }]
     );
 }
+
+#[test]
+fn arm64_rows_encode_and_decode_lr_pairs_and_reject_even_gpr_with_lr() {
+    let pair = |first, second, frame_offset_bytes| FrameProtocolEffect::RegisterPair {
+        first,
+        second,
+        frame_offset_bytes,
+    };
+    for (first_reg, offset, frame_bytes) in [(19u8, 0u32, 32u64), (27u8, 504u32, 528u64)] {
+        let prologue = vec![
+            step(
+                4,
+                FrameProtocolEffect::AdjustStack {
+                    bytes: frame_bytes as u32,
+                },
+            ),
+            step(
+                8,
+                pair(
+                    MachineRegister::Aarch64X(first_reg),
+                    MachineRegister::Aarch64X(30),
+                    offset,
+                ),
+            ),
+        ];
+        let epilogue = vec![
+            step(
+                4,
+                pair(
+                    MachineRegister::Aarch64X(first_reg),
+                    MachineRegister::Aarch64X(30),
+                    offset,
+                ),
+            ),
+            step(
+                8,
+                FrameProtocolEffect::AdjustStack {
+                    bytes: frame_bytes as u32,
+                },
+            ),
+        ];
+        let frame = FunctionFrameUnwind {
+            prologue,
+            epilogue,
+            epilogue_offsets: vec![20],
+        };
+        let output = emit_pe_executable(
+            image_with(NativeTarget::windows_arm64(), 32, frame),
+            3,
+            target::WINDOWS_LOADER_STACK_RESERVE_BYTES,
+        )
+        .expect("emit save_lrpair ARM64 unwind image");
+        assert_eq!(
+            read_pe_function_frames(&output.bytes).unwrap(),
+            [PeFunctionFrame {
+                begin_rva: 0x1010,
+                end_rva: 0x1010 + 32,
+                frame_bytes,
+                saved: vec![
+                    (MachineRegister::Aarch64X(first_reg), u64::from(offset)),
+                    (MachineRegister::Aarch64X(30), u64::from(offset) + 8),
+                ],
+                epilogue_offsets: vec![20],
+            }]
+        );
+    }
+
+    // Negative control: x20 + x30 is not encodable by Windows ARM64 save_lrpair.
+    let invalid = FunctionFrameUnwind {
+        prologue: vec![
+            step(4, FrameProtocolEffect::AdjustStack { bytes: 16 }),
+            step(
+                8,
+                pair(
+                    MachineRegister::Aarch64X(20),
+                    MachineRegister::Aarch64X(30),
+                    0,
+                ),
+            ),
+        ],
+        epilogue: vec![
+            step(
+                4,
+                pair(
+                    MachineRegister::Aarch64X(20),
+                    MachineRegister::Aarch64X(30),
+                    0,
+                ),
+            ),
+            step(8, FrameProtocolEffect::AdjustStack { bytes: 16 }),
+        ],
+        epilogue_offsets: vec![12],
+    };
+    assert!(
+        emit_pe_executable(
+            image_with(NativeTarget::windows_arm64(), 24, invalid),
+            3,
+            target::WINDOWS_LOADER_STACK_RESERVE_BYTES,
+        )
+        .is_err()
+    );
+}

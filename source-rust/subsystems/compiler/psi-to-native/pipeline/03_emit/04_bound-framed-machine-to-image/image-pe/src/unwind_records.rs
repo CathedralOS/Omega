@@ -450,6 +450,18 @@ fn arm64_codes(codes: &[u8], start: usize) -> Result<Arm64Frame, String> {
                 saved.push((register, frame_bytes + offset));
                 2
             }
+            0xd6..=0xd7 => {
+                let low = next(1)?[0];
+                let index = (byte & 1) << 2 | low >> 6;
+                if index > 5 {
+                    return Err(format!("ARM64 save_lrpair index {index} is out of range"));
+                }
+                let offset = u64::from(low & 63) * 8;
+                let first = 19 + 2 * index;
+                saved.push((MachineRegister::Aarch64X(first), frame_bytes + offset));
+                saved.push((MachineRegister::Aarch64X(30), frame_bytes + offset + 8));
+                2
+            }
             0xd8..=0xd9 => {
                 let low = next(1)?[0];
                 let index = (byte & 1) << 2 | low >> 6;

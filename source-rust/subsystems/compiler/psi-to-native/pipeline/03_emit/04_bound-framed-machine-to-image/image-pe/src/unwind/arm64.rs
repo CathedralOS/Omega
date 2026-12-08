@@ -148,6 +148,13 @@ fn append_code(effect: FrameProtocolEffect, codes: &mut Vec<u8>) -> Result<(), D
                     let index = first - 19;
                     codes.extend_from_slice(&[0xc8 | (index >> 2), (index & 3) << 6 | scaled]);
                 }
+                // save_lrpair: 1101011x'xxzzzzzz, (x(19 + 2 * X), x30) at [sp + Z * 8].
+                (MachineRegister::Aarch64X(first @ 19..=27), MachineRegister::Aarch64X(30))
+                    if (first - 19).is_multiple_of(2) =>
+                {
+                    let index = (first - 19) / 2;
+                    codes.extend_from_slice(&[0xd6 | (index >> 2), (index & 3) << 6 | scaled]);
+                }
                 // save_fregp: 1101100x'xxzzzzzz, (d(8 + X), d(9 + X)) at [sp + Z * 8].
                 (MachineRegister::Aarch64V(first @ 8..=14), MachineRegister::Aarch64V(second))
                     if second == first + 1 =>
@@ -157,7 +164,7 @@ fn append_code(effect: FrameProtocolEffect, codes: &mut Vec<u8>) -> Result<(), D
                 }
                 _ => {
                     return Err(unrepresentable(
-                        "an ARM64 saved register pair outside consecutive x19-x28, x29/x30, or d8-d15",
+                        "an ARM64 saved register pair outside consecutive x19-x28, odd x19-x27/x30, x29/x30, or d8-d15",
                     ));
                 }
             }
