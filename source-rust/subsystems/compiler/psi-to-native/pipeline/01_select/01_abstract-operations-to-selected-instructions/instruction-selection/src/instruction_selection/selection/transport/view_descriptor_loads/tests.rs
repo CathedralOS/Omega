@@ -2526,3 +2526,61 @@ fn call_aggregate_allows_entry_descriptor_hoisting_and_param_store_preserves_loc
         "Store through caller-owned StructuralParameter must not invalidate local-slot forwarding"
     );
 }
+
+#[test]
+fn terminator_accepts_merged_provenance_rejects_operation_continuation() {
+    use selected_instructions::{
+        SelectedInstructionProvenance, SelectedSuccessor, SelectedSuccessorRole,
+    };
+    let op_id = OperationId::new(7).unwrap();
+    let op_cont_jump = SelectedTerminator::Jump {
+        instruction: SelectedInstruction {
+            id: SelectedInstructionId(99),
+            kind: SelectedInstructionKind::Jump,
+            constraint: RegisterConstraintKey::instruction(1),
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        successor: SelectedSuccessor {
+            role: SelectedSuccessorRole::OperationContinuation { operation: op_id },
+            psi_edge: None,
+            block: SelectedBlockId(1),
+            source_target: BlockId::new(1).unwrap(),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        },
+    };
+    assert!(
+        !super::terminator_accepts_merged_provenance(&op_cont_jump),
+        "OperationContinuation terminators must not accept merged provenance"
+    );
+
+    let semantic_jump = SelectedTerminator::Jump {
+        instruction: SelectedInstruction {
+            id: SelectedInstructionId(100),
+            kind: SelectedInstructionKind::Jump,
+            constraint: RegisterConstraintKey::instruction(1),
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        successor: SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: Some(EdgeId::new(1).unwrap()),
+            block: SelectedBlockId(1),
+            source_target: BlockId::new(1).unwrap(),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        },
+    };
+    assert!(super::terminator_accepts_merged_provenance(&semantic_jump));
+}

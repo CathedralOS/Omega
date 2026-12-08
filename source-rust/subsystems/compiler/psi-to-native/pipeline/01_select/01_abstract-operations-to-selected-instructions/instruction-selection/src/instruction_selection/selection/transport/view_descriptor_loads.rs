@@ -1762,6 +1762,8 @@ fn terminator_is_pure_transfer(terminator: &selected_instructions::SelectedTermi
 fn terminator_accepts_merged_provenance(
     terminator: &selected_instructions::SelectedTerminator,
 ) -> bool {
+    // An `OperationContinuation` terminator must keep `provenance.edges` and
+    // `provenance.work` empty so `validate_transports` accepts the edge.
     matches!(
         terminator,
         selected_instructions::SelectedTerminator::Jump { .. }
@@ -1773,7 +1775,12 @@ fn terminator_accepts_merged_provenance(
             | selected_instructions::SelectedTerminator::ConditionalBranchI64LessThan { .. }
             | selected_instructions::SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
             | selected_instructions::SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
-    )
+    ) && !terminator_successors(terminator).iter().any(|edge| {
+        matches!(
+            edge.role,
+            selected_instructions::SelectedSuccessorRole::OperationContinuation { .. }
+        )
+    })
 }
 
 fn append_merged_provenance(
