@@ -6,13 +6,6 @@ use simd/u64x2.omg as u64x2;
 
 // Portable 2-lane signed 64-bit SIMD operations.
 
-machine bool_to_u64_mask(flag: bool) -> u64 {
-    transition flag {
-        true -> (18446744073709551615u64),
-        false -> (0u64)
-    }
-}
-
 machine wrap_add_i64(a: i64, b: i64) -> i64 {
     let r: i64 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) + (b as + |numeric_policy|::Wrapping);
     r as - |numeric_policy|::Wrapping
@@ -142,6 +135,42 @@ public machine wrapping_abs(input: @|simd|::Lanes<i64, 2>) -> |simd|::Lanes<i64,
     |mask|::select_i64x2(@is_neg, @neg, input)
 }
 
+public machine bit_and(
+    left: @|simd|::Lanes<i64, 2>,
+    right: @|simd|::Lanes<i64, 2>
+) -> |simd|::Lanes<i64, 2> {
+    let l: |simd|::Lanes<u64, 2> = to_u64x2(left);
+    let r: |simd|::Lanes<u64, 2> = to_u64x2(right);
+    let out: |simd|::Lanes<u64, 2> = |u64x2|::bit_and(@l, @r);
+    from_u64x2(@out)
+}
+
+public machine bit_or(
+    left: @|simd|::Lanes<i64, 2>,
+    right: @|simd|::Lanes<i64, 2>
+) -> |simd|::Lanes<i64, 2> {
+    let l: |simd|::Lanes<u64, 2> = to_u64x2(left);
+    let r: |simd|::Lanes<u64, 2> = to_u64x2(right);
+    let out: |simd|::Lanes<u64, 2> = |u64x2|::bit_or(@l, @r);
+    from_u64x2(@out)
+}
+
+public machine bit_xor(
+    left: @|simd|::Lanes<i64, 2>,
+    right: @|simd|::Lanes<i64, 2>
+) -> |simd|::Lanes<i64, 2> {
+    let l: |simd|::Lanes<u64, 2> = to_u64x2(left);
+    let r: |simd|::Lanes<u64, 2> = to_u64x2(right);
+    let out: |simd|::Lanes<u64, 2> = |u64x2|::bit_xor(@l, @r);
+    from_u64x2(@out)
+}
+
+public machine bit_not(input: @|simd|::Lanes<i64, 2>) -> |simd|::Lanes<i64, 2> {
+    let raw: |simd|::Lanes<u64, 2> = to_u64x2(input);
+    let out: |simd|::Lanes<u64, 2> = |u64x2|::bit_not(@raw);
+    from_u64x2(@out)
+}
+
 public machine cmp_eq(
     left: @|simd|::Lanes<i64, 2>,
     right: @|simd|::Lanes<i64, 2>
@@ -225,6 +254,15 @@ public machine max(
             max_i64(left.values[1], right.values[1])
         ]
     }
+}
+
+public machine clamp(
+    input: @|simd|::Lanes<i64, 2>,
+    lo: @|simd|::Lanes<i64, 2>,
+    hi: @|simd|::Lanes<i64, 2>
+) -> |simd|::Lanes<i64, 2> {
+    let bounded_lo: |simd|::Lanes<i64, 2> = max(input, lo);
+    min(@bounded_lo, hi)
 }
 
 public machine shift_elements_left(

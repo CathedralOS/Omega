@@ -4675,6 +4675,242 @@ public machine main() crashes? Trap {
 }
 
 #[test]
+fn portable_simd_hardware_cmp_bitwise_sqrt_and_clamp_parity_match_psi_and_native() {
+    let source = r#"
+use {system}/simd/f32x16.omg as f32x16;
+use {system}/simd/f32x4.omg as f32x4;
+use {system}/simd/f32x8.omg as f32x8;
+use {system}/simd/f64x2.omg as f64x2;
+use {system}/simd/f64x4.omg as f64x4;
+use {system}/simd/f64x8.omg as f64x8;
+use {system}/simd/i16x8.omg as i16x8;
+use {system}/simd/i32x4.omg as i32x4;
+use {system}/simd/i64x2.omg as i64x2;
+use {system}/simd/i8x16.omg as i8x16;
+use {system}/simd/mask.omg as mask;
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u16x8.omg as u16x8;
+use {system}/simd/u32x16.omg as u32x16;
+use {system}/simd/u32x4.omg as u32x4;
+use {system}/simd/u32x8.omg as u32x8;
+use {system}/simd/u64x2.omg as u64x2;
+use {system}/simd/u64x4.omg as u64x4;
+use {system}/simd/u64x8.omg as u64x8;
+use {system}/simd/u8x16.omg as u8x16;
+use {system}/simd/u8x32.omg as u8x32;
+use {system}/simd/u8x64.omg as u8x64;
+
+public machine main() crashes? Trap {
+    // 1. u8x16 / i8x16 hardware cmp_ge / cmp_le / clamp
+    let u8a: |simd|::Lanes<u8, 16> = |u8x16|::load(@[
+        0u8, 127u8, 128u8, 255u8, 10u8, 10u8, 200u8, 50u8,
+        0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8
+    ]);
+    let u8b: |simd|::Lanes<u8, 16> = |u8x16|::load(@[
+        0u8, 128u8, 127u8, 254u8, 10u8, 11u8, 100u8, 250u8,
+        1u8, 1u8, 1u8, 3u8, 5u8, 5u8, 5u8, 8u8
+    ]);
+    let u8_ge: u64 = |mask|::to_bitmask_u8x16(@|u8x16|::cmp_ge(@u8a, @u8b));
+    let u8_le: u64 = |mask|::to_bitmask_u8x16(@|u8x16|::cmp_le(@u8a, @u8b));
+    let u8_clamped: |simd|::Lanes<u8, 16> = |u8x16|::clamp(@u8a, @|u8x16|::splat(10u8), @|u8x16|::splat(200u8));
+    let i8_clamped: |simd|::Lanes<i8, 16> = |i8x16|::clamp(
+        @|i8x16|::load(@[-128i8, -50i8, 0i8, 50i8, 127i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8]),
+        @|i8x16|::splat(-20i8),
+        @|i8x16|::splat(20i8)
+    );
+    let ok_8: bool =
+        (u8_ge & 255u64) == 93u64
+        && (u8_le & 255u64) == 179u64
+        && u8_clamped.values[0] == 10u8
+        && u8_clamped.values[2] == 128u8
+        && u8_clamped.values[3] == 200u8
+        && i8_clamped.values[0] == -20i8
+        && i8_clamped.values[2] == 0i8
+        && i8_clamped.values[4] == 20i8;
+
+    // 2. u16x8 hardware cmp_gt/ge/le, bit_not, bit_and_not, clamp + i16x8 clamp
+    let u16a: |simd|::Lanes<u16, 8> = |u16x8|::load(@[0u16, 32767u16, 32768u16, 65535u16, 100u16, 100u16, 500u16, 10u16]);
+    let u16b: |simd|::Lanes<u16, 8> = |u16x8|::load(@[0u16, 32768u16, 32767u16, 65534u16, 100u16, 101u16, 400u16, 20u16]);
+    let u16_gt: u64 = |mask|::to_bitmask_u16x8(@|u16x8|::cmp_gt(@u16a, @u16b));
+    let u16_ge: u64 = |mask|::to_bitmask_u16x8(@|u16x8|::cmp_ge(@u16a, @u16b));
+    let u16_le: u64 = |mask|::to_bitmask_u16x8(@|u16x8|::cmp_le(@u16a, @u16b));
+    let u16_not: |simd|::Lanes<u16, 8> = |u16x8|::bit_not(@u16a);
+    let u16_andn: |simd|::Lanes<u16, 8> = |u16x8|::bit_and_not(@|u16x8|::splat(255u16), @|u16x8|::splat(4660u16));
+    let u16_clamped: |simd|::Lanes<u16, 8> = |u16x8|::clamp(@u16a, @|u16x8|::splat(100u16), @|u16x8|::splat(40000u16));
+    let i16_clamped: |simd|::Lanes<i16, 8> = |i16x8|::clamp(
+        @|i16x8|::load(@[-32768i16, -10i16, 0i16, 10i16, 32767i16, 5i16, -5i16, 100i16]),
+        @|i16x8|::splat(-100i16),
+        @|i16x8|::splat(50i16)
+    );
+    let ok_16: bool =
+        u16_gt == 76u64
+        && u16_ge == 93u64
+        && u16_le == 179u64
+        && u16_not.values[0] == 65535u16
+        && u16_not.values[3] == 0u16
+        && u16_andn.values[0] == 4608u16
+        && u16_clamped.values[0] == 100u16
+        && u16_clamped.values[2] == 32768u16
+        && u16_clamped.values[3] == 40000u16
+        && i16_clamped.values[0] == -100i16
+        && i16_clamped.values[4] == 50i16;
+
+    // 3. u32x4 hardware wrapping_mul, cmp_gt/ge/le, clamp + i32x4 bitwise/shift/clamp
+    let u32a: |simd|::Lanes<u32, 4> = |u32x4|::load(@[0u32, 2147483647u32, 2147483648u32, 4294967295u32]);
+    let u32b: |simd|::Lanes<u32, 4> = |u32x4|::load(@[0u32, 2147483648u32, 2147483647u32, 4294967294u32]);
+    let u32_mul: |simd|::Lanes<u32, 4> = |u32x4|::wrapping_mul(@|u32x4|::load(@[3u32, 65536u32, 4294967295u32, 7u32]), @|u32x4|::load(@[5u32, 65536u32, 2u32, 11u32]));
+    let u32_gt: u64 = |mask|::to_bitmask_u32x4(@|u32x4|::cmp_gt(@u32a, @u32b));
+    let u32_ge: u64 = |mask|::to_bitmask_u32x4(@|u32x4|::cmp_ge(@u32a, @u32b));
+    let u32_le: u64 = |mask|::to_bitmask_u32x4(@|u32x4|::cmp_le(@u32a, @u32b));
+    let u32_clamped: |simd|::Lanes<u32, 4> = |u32x4|::clamp(@u32a, @|u32x4|::splat(100u32), @|u32x4|::splat(3000000000u32));
+
+    let i32a: |simd|::Lanes<i32, 4> = |i32x4|::load(@[-1i32, 15i32, -2147483648i32, 240i32]);
+    let i32b: |simd|::Lanes<i32, 4> = |i32x4|::load(@[255i32, 240i32, 1i32, 15i32]);
+    let i32_and: |simd|::Lanes<i32, 4> = |i32x4|::bit_and(@i32a, @i32b);
+    let i32_andn: |simd|::Lanes<i32, 4> = |i32x4|::bit_and_not(@i32b, @i32a);
+    let i32_or: |simd|::Lanes<i32, 4> = |i32x4|::bit_or(@i32a, @i32b);
+    let i32_xor: |simd|::Lanes<i32, 4> = |i32x4|::bit_xor(@i32a, @i32b);
+    let i32_not: |simd|::Lanes<i32, 4> = |i32x4|::bit_not(@i32a);
+    let i32_shl: |simd|::Lanes<i32, 4> = |i32x4|::shift_left::<2u64>(@i32a);
+    let i32_lshr: |simd|::Lanes<i32, 4> = |i32x4|::shift_right_logical::<31u64>(@i32a);
+    let i32_clamped: |simd|::Lanes<i32, 4> = |i32x4|::clamp(@i32a, @|i32x4|::splat(-10i32), @|i32x4|::splat(100i32));
+
+    let ok_32: bool =
+        u32_mul.values[0] == 15u32
+        && u32_mul.values[1] == 0u32
+        && u32_mul.values[2] == 4294967294u32
+        && u32_mul.values[3] == 77u32
+        && u32_gt == 12u64
+        && u32_ge == 13u64
+        && u32_le == 3u64
+        && u32_clamped.values[0] == 100u32
+        && u32_clamped.values[2] == 2147483648u32
+        && u32_clamped.values[3] == 3000000000u32
+        && i32_and.values[0] == 255i32
+        && i32_andn.values[0] == -256i32
+        && i32_or.values[1] == 255i32
+        && i32_xor.values[1] == 255i32
+        && i32_not.values[0] == 0i32
+        && i32_shl.values[1] == 60i32
+        && i32_lshr.values[2] == 1i32
+        && i32_lshr.values[1] == 0i32
+        && i32_clamped.values[2] == -10i32
+        && i32_clamped.values[3] == 100i32;
+
+    // 4. u64x2 / i64x2 bitwise & clamp
+    let u64_clamped: |simd|::Lanes<u64, 2> = |u64x2|::clamp(@|u64x2|::load(@[5u64, 500u64]), @|u64x2|::splat(10u64), @|u64x2|::splat(100u64));
+    let i64a: |simd|::Lanes<i64, 2> = |i64x2|::load(@[-1i64, 15i64]);
+    let i64b: |simd|::Lanes<i64, 2> = |i64x2|::load(@[255i64, 240i64]);
+    let i64_clamped: |simd|::Lanes<i64, 2> = |i64x2|::clamp(@|i64x2|::load(@[-100i64, 100i64]), @|i64x2|::splat(-10i64), @|i64x2|::splat(10i64));
+    let ok_64: bool =
+        u64_clamped.values[0] == 10u64
+        && u64_clamped.values[1] == 100u64
+        && |i64x2|::bit_and(@i64a, @i64b).values[0] == 255i64
+        && |i64x2|::bit_or(@i64a, @i64b).values[1] == 255i64
+        && |i64x2|::bit_xor(@i64a, @i64b).values[1] == 255i64
+        && |i64x2|::bit_not(@i64a).values[0] == 0i64
+        && i64_clamped.values[0] == -10i64
+        && i64_clamped.values[1] == 10i64;
+
+    // 5. Wider integer parity + u32x8/u32x16::from_le_bytes bug fix
+    let raw64: [u8; 64] = [
+        1u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8, 3u8, 0u8, 0u8, 0u8, 4u8, 0u8, 0u8, 0u8,
+        5u8, 0u8, 0u8, 0u8, 6u8, 0u8, 0u8, 0u8, 7u8, 0u8, 0u8, 0u8, 8u8, 0u8, 0u8, 0u8,
+        9u8, 0u8, 0u8, 0u8, 10u8, 0u8, 0u8, 0u8, 11u8, 0u8, 0u8, 0u8, 12u8, 0u8, 0u8, 0u8,
+        13u8, 0u8, 0u8, 0u8, 14u8, 0u8, 0u8, 0u8, 15u8, 0u8, 0u8, 0u8, 16u8, 0u8, 0u8, 0u8
+    ];
+    let w32_8: |simd|::Lanes<u32, 8> = |u32x8|::from_le_bytes(@raw64[..], 0u64);
+    let w32_8_sh: |simd|::Lanes<u32, 8> = |u32x8|::shift_right::<1u64>(@|u32x8|::shift_left::<2u64>(@w32_8));
+    let w32_8_cl: |simd|::Lanes<u32, 8> = |u32x8|::clamp(@w32_8, @|u32x8|::splat(3u32), @|u32x8|::splat(6u32));
+    let w32_16: |simd|::Lanes<u32, 16> = |u32x16|::from_le_bytes(@raw64[..], 0u64);
+    let w32_16_cl: |simd|::Lanes<u32, 16> = |u32x16|::clamp(@w32_16, @|u32x16|::splat(4u32), @|u32x16|::splat(12u32));
+    let w32_16_sum: u32 = |u32x16|::reduce_sum(@w32_16);
+
+    let w8_32: |simd|::Lanes<u8, 32> = |u8x32|::saturating_add(@|u8x32|::splat(250u8), @|u8x32|::splat(20u8));
+    let w8_32_sub: |simd|::Lanes<u8, 32> = |u8x32|::saturating_sub(@|u8x32|::splat(10u8), @|u8x32|::splat(20u8));
+    let w8_32_avg: |simd|::Lanes<u8, 32> = |u8x32|::avg(@|u8x32|::splat(10u8), @|u8x32|::splat(11u8));
+    let w8_64: |simd|::Lanes<u8, 64> = |u8x64|::clamp(@|u8x64|::from_slice(@raw64[..], 0u64), @|u8x64|::splat(2u8), @|u8x64|::splat(10u8));
+
+    let w64_4: |simd|::Lanes<u64, 4> = |u64x4|::shift_right::<1u64>(@|u64x4|::shift_left::<2u64>(@|u64x4|::load(@[1u64, 2u64, 3u64, 4u64])));
+    let w64_8: |simd|::Lanes<u64, 8> = |u64x8|::clamp(@|u64x8|::load(@[1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64]), @|u64x8|::splat(3u64), @|u64x8|::splat(6u64));
+    let w64_8_sum: u64 = |u64x8|::reduce_sum(@w64_8);
+
+    let ok_wide_int: bool =
+        w32_8.values[7] == 8u32
+        && w32_8_sh.values[3] == 8u32
+        && w32_8_cl.values[0] == 3u32
+        && w32_8_cl.values[7] == 6u32
+        && w32_16.values[15] == 16u32
+        && w32_16_cl.values[0] == 4u32
+        && w32_16_cl.values[15] == 12u32
+        && w32_16_sum == 136u32
+        && w8_32.values[31] == 255u8
+        && w8_32_sub.values[0] == 0u8
+        && w8_32_avg.values[0] == 11u8
+        && w8_64.values[0] == 2u8
+        && w8_64.values[60] == 10u8
+        && w64_4.values[3] == 8u64
+        && w64_8.values[0] == 3u64
+        && w64_8.values[7] == 6u64
+        && w64_8_sum == 36u64;
+
+    // 6. Float 128/256/512-bit sqrt, div, neg, min, max, clamp, cmp_ne parity
+    let f32_4_cl: |simd|::Lanes<f32, 4> = |f32x4|::clamp(@|f32x4|::load(@[-5.0f32, 0.5f32, 2.0f32, 9.0f32]), @|f32x4|::splat(0.0f32), @|f32x4|::splat(4.0f32));
+    let f32_8_sq: |simd|::Lanes<f32, 8> = |f32x8|::sqrt(@|f32x8|::load(@[1.0f32, 4.0f32, 9.0f32, 16.0f32, 25.0f32, 36.0f32, 49.0f32, 64.0f32]));
+    let f32_16_sq: |simd|::Lanes<f32, 16> = |f32x16|::sqrt(@|f32x16|::from_halves(@f32_8_sq, @|f32x8|::splat(16.0f32)));
+    let f32_16_cl: |simd|::Lanes<f32, 16> = |f32x16|::clamp(@|f32x16|::neg(@f32_16_sq), @|f32x16|::splat(-3.0f32), @|f32x16|::splat(-1.5f32));
+    let f64_2_cl: |simd|::Lanes<f64, 2> = |f64x2|::clamp(@|f64x2|::load(@[-2.0f64, 10.0f64]), @|f64x2|::splat(0.0f64), @|f64x2|::splat(5.0f64));
+    let f64_4_sq: |simd|::Lanes<f64, 4> = |f64x4|::sqrt(@|f64x4|::load(@[4.0f64, 9.0f64, 16.0f64, 25.0f64]));
+    let f64_8_div: |simd|::Lanes<f64, 8> = |f64x8|::div(@|f64x8|::from_halves(@f64_4_sq, @f64_4_sq), @|f64x8|::splat(2.0f64));
+    let f64_8_cl: |simd|::Lanes<f64, 8> = |f64x8|::clamp(@f64_8_div, @|f64x8|::splat(1.5f64), @|f64x8|::splat(2.0f64));
+    let f64_8_ne: u64 = |mask|::to_bitmask_u64x8(@|f64x8|::cmp_ne(@f64_8_cl, @|f64x8|::splat(2.0f64)));
+
+    let ok_flt: bool =
+        f32_4_cl.values[0] == 0.0f32
+        && f32_4_cl.values[3] == 4.0f32
+        && f32_8_sq.values[7] == 8.0f32
+        && f32_16_sq.values[15] == 4.0f32
+        && f32_16_cl.values[0] == -1.5f32
+        && f32_16_cl.values[15] == -3.0f32
+        && f64_2_cl.values[0] == 0.0f64
+        && f64_2_cl.values[1] == 5.0f64
+        && f64_4_sq.values[3] == 5.0f64
+        && f64_8_cl.values[0] == 1.5f64
+        && f64_8_cl.values[7] == 2.0f64
+        && f64_8_ne == 51u64;
+
+    transition ok_8 && ok_16 && ok_32 && ok_64 && ok_wide_int && ok_flt {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}
+
+#[test]
 fn unaligned_u32_u64_le_rejects_unproven_bounds() {
     let cases = [
         (

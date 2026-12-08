@@ -42,13 +42,6 @@ machine swap_u16(v: u16) -> u16 {
     ((v & 255u16) << 8u16) | (v >> 8u16)
 }
 
-machine bool_to_u16_mask(flag: bool) -> u16 {
-    transition flag {
-        true -> (65535u16),
-        false -> (0u16)
-    }
-}
-
 machine wrap_add_u16(a: u16, b: u16) -> u16 {
     let r: u16 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) + (b as + |numeric_policy|::Wrapping);
     r as - |numeric_policy|::Wrapping
@@ -216,6 +209,17 @@ public machine bit_and(
     from_i16_array(@out)
 }
 
+public machine bit_and_not(
+    mask_lanes: @|simd|::Lanes<u16, 8>,
+    value: @|simd|::Lanes<u16, 8>
+) -> |simd|::Lanes<u16, 8> {
+    let m: [i16; 8] = to_i16_array(mask_lanes);
+    let v: [i16; 8] = to_i16_array(value);
+    mutable out: [i16; 8];
+    asm { vpandn out, m, v }
+    from_i16_array(@out)
+}
+
 public machine shift_left<const Count: u64>(source: @|simd|::Lanes<u16, 8>) -> |simd|::Lanes<u16, 8>
 requires Count < 16u64 {
     let s: [i16; 8] = to_i16_array(source);
@@ -269,18 +273,11 @@ public machine bit_xor(
 }
 
 public machine bit_not(input: @|simd|::Lanes<u16, 8>) -> |simd|::Lanes<u16, 8> {
-    |simd|::Lanes {
-        values: [
-            input.values[0] ^ 65535u16,
-            input.values[1] ^ 65535u16,
-            input.values[2] ^ 65535u16,
-            input.values[3] ^ 65535u16,
-            input.values[4] ^ 65535u16,
-            input.values[5] ^ 65535u16,
-            input.values[6] ^ 65535u16,
-            input.values[7] ^ 65535u16
-        ]
-    }
+    let src: [i16; 8] = to_i16_array(input);
+    let ones: [i16; 8] = [-1i16, -1i16, -1i16, -1i16, -1i16, -1i16, -1i16, -1i16];
+    mutable out: [i16; 8];
+    asm { vpandn out, src, ones }
+    from_i16_array(@out)
 }
 
 public machine cmp_eq(
@@ -307,18 +304,8 @@ public machine cmp_gt(
     left: @|simd|::Lanes<u16, 8>,
     right: @|simd|::Lanes<u16, 8>
 ) -> |mask|::Mask<u16, 8> {
-    |mask|::Mask {
-        lanes: [
-            bool_to_u16_mask(left.values[0] > right.values[0]),
-            bool_to_u16_mask(left.values[1] > right.values[1]),
-            bool_to_u16_mask(left.values[2] > right.values[2]),
-            bool_to_u16_mask(left.values[3] > right.values[3]),
-            bool_to_u16_mask(left.values[4] > right.values[4]),
-            bool_to_u16_mask(left.values[5] > right.values[5]),
-            bool_to_u16_mask(left.values[6] > right.values[6]),
-            bool_to_u16_mask(left.values[7] > right.values[7])
-        ]
-    }
+    let le: |mask|::Mask<u16, 8> = cmp_le(left, right);
+    |mask|::not_u16x8(@le)
 }
 
 public machine cmp_lt(
@@ -332,16 +319,28 @@ public machine cmp_ge(
     left: @|simd|::Lanes<u16, 8>,
     right: @|simd|::Lanes<u16, 8>
 ) -> |mask|::Mask<u16, 8> {
-    let lt: |mask|::Mask<u16, 8> = cmp_gt(right, left);
-    |mask|::not_u16x8(@lt)
+    let l: [i16; 8] = to_i16_array(left);
+    let r: [i16; 8] = to_i16_array(right);
+    mutable lo: [i16; 8];
+    mutable out: [i16; 8];
+    asm { vpminuw lo, l, r }
+    asm { vpcmpeqw out, lo, r }
+    let packed: |simd|::Lanes<u16, 8> = from_i16_array(@out);
+    |mask|::Mask { lanes: packed.values }
 }
 
 public machine cmp_le(
     left: @|simd|::Lanes<u16, 8>,
     right: @|simd|::Lanes<u16, 8>
 ) -> |mask|::Mask<u16, 8> {
-    let gt: |mask|::Mask<u16, 8> = cmp_gt(left, right);
-    |mask|::not_u16x8(@gt)
+    let l: [i16; 8] = to_i16_array(left);
+    let r: [i16; 8] = to_i16_array(right);
+    mutable hi: [i16; 8];
+    mutable out: [i16; 8];
+    asm { vpmaxuw hi, l, r }
+    asm { vpcmpeqw out, hi, r }
+    let packed: |simd|::Lanes<u16, 8> = from_i16_array(@out);
+    |mask|::Mask { lanes: packed.values }
 }
 
 public machine select(
@@ -372,6 +371,15 @@ public machine max(
     mutable out: [i16; 8];
     asm { vpmaxuw out, l, r }
     from_i16_array(@out)
+}
+
+public machine clamp(
+    input: @|simd|::Lanes<u16, 8>,
+    lo: @|simd|::Lanes<u16, 8>,
+    hi: @|simd|::Lanes<u16, 8>
+) -> |simd|::Lanes<u16, 8> {
+    let bounded_lo: |simd|::Lanes<u16, 8> = max(input, lo);
+    min(@bounded_lo, hi)
 }
 
 machine pick_u16_shl(values: @[u16; 8], lane: u64, count: u64) -> u16

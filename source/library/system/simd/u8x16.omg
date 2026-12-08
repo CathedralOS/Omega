@@ -204,16 +204,22 @@ public machine cmp_ge(
     left: @|simd|::Lanes<u8, 16>,
     right: @|simd|::Lanes<u8, 16>
 ) -> |mask|::Mask<u8, 16> {
-    let lt: |mask|::Mask<u8, 16> = cmp_gt(right, left);
-    |mask|::not_u8x16(@lt)
+    mutable lo: [u8; 16];
+    mutable out: [u8; 16];
+    asm { vpminub lo, left.values, right.values }
+    asm { vpcmpeqb out, lo, right.values }
+    |mask|::Mask { lanes: out }
 }
 
 public machine cmp_le(
     left: @|simd|::Lanes<u8, 16>,
     right: @|simd|::Lanes<u8, 16>
 ) -> |mask|::Mask<u8, 16> {
-    let gt: |mask|::Mask<u8, 16> = cmp_gt(left, right);
-    |mask|::not_u8x16(@gt)
+    mutable hi: [u8; 16];
+    mutable out: [u8; 16];
+    asm { vpmaxub hi, left.values, right.values }
+    asm { vpcmpeqb out, hi, right.values }
+    |mask|::Mask { lanes: out }
 }
 
 public machine min(
@@ -232,6 +238,15 @@ public machine max(
     mutable out: [u8; 16];
     asm { vpmaxub out, left.values, right.values }
     |simd|::Lanes { values: out }
+}
+
+public machine clamp(
+    input: @|simd|::Lanes<u8, 16>,
+    lo: @|simd|::Lanes<u8, 16>,
+    hi: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16> {
+    let bounded_lo: |simd|::Lanes<u8, 16> = max(input, lo);
+    min(@bounded_lo, hi)
 }
 
 public machine swizzle_dyn(

@@ -105,6 +105,45 @@ public machine wrapping_sub(
     from_halves(@o0, @o1)
 }
 
+public machine saturating_add(
+    left: @|simd|::Lanes<u8, 32>,
+    right: @|simd|::Lanes<u8, 32>
+) -> |simd|::Lanes<u8, 32> {
+    let l0: |simd|::Lanes<u8, 16> = low(left);
+    let r0: |simd|::Lanes<u8, 16> = low(right);
+    let l1: |simd|::Lanes<u8, 16> = high(left);
+    let r1: |simd|::Lanes<u8, 16> = high(right);
+    let o0: |simd|::Lanes<u8, 16> = |u8x16|::saturating_add(@l0, @r0);
+    let o1: |simd|::Lanes<u8, 16> = |u8x16|::saturating_add(@l1, @r1);
+    from_halves(@o0, @o1)
+}
+
+public machine saturating_sub(
+    left: @|simd|::Lanes<u8, 32>,
+    right: @|simd|::Lanes<u8, 32>
+) -> |simd|::Lanes<u8, 32> {
+    let l0: |simd|::Lanes<u8, 16> = low(left);
+    let r0: |simd|::Lanes<u8, 16> = low(right);
+    let l1: |simd|::Lanes<u8, 16> = high(left);
+    let r1: |simd|::Lanes<u8, 16> = high(right);
+    let o0: |simd|::Lanes<u8, 16> = |u8x16|::saturating_sub(@l0, @r0);
+    let o1: |simd|::Lanes<u8, 16> = |u8x16|::saturating_sub(@l1, @r1);
+    from_halves(@o0, @o1)
+}
+
+public machine avg(
+    left: @|simd|::Lanes<u8, 32>,
+    right: @|simd|::Lanes<u8, 32>
+) -> |simd|::Lanes<u8, 32> {
+    let l0: |simd|::Lanes<u8, 16> = low(left);
+    let r0: |simd|::Lanes<u8, 16> = low(right);
+    let l1: |simd|::Lanes<u8, 16> = high(left);
+    let r1: |simd|::Lanes<u8, 16> = high(right);
+    let o0: |simd|::Lanes<u8, 16> = |u8x16|::avg(@l0, @r0);
+    let o1: |simd|::Lanes<u8, 16> = |u8x16|::avg(@l1, @r1);
+    from_halves(@o0, @o1)
+}
+
 public machine bit_and(
     left: @|simd|::Lanes<u8, 32>,
     right: @|simd|::Lanes<u8, 32>
@@ -213,16 +252,35 @@ public machine min(
     left: @|simd|::Lanes<u8, 32>,
     right: @|simd|::Lanes<u8, 32>
 ) -> |simd|::Lanes<u8, 32> {
-    let m: |mask|::Mask<u8, 32> = cmp_lt(left, right);
-    |mask|::select_u8x32(@m, left, right)
+    let l0: |simd|::Lanes<u8, 16> = low(left);
+    let r0: |simd|::Lanes<u8, 16> = low(right);
+    let l1: |simd|::Lanes<u8, 16> = high(left);
+    let r1: |simd|::Lanes<u8, 16> = high(right);
+    let o0: |simd|::Lanes<u8, 16> = |u8x16|::min(@l0, @r0);
+    let o1: |simd|::Lanes<u8, 16> = |u8x16|::min(@l1, @r1);
+    from_halves(@o0, @o1)
 }
 
 public machine max(
     left: @|simd|::Lanes<u8, 32>,
     right: @|simd|::Lanes<u8, 32>
 ) -> |simd|::Lanes<u8, 32> {
-    let m: |mask|::Mask<u8, 32> = cmp_gt(left, right);
-    |mask|::select_u8x32(@m, left, right)
+    let l0: |simd|::Lanes<u8, 16> = low(left);
+    let r0: |simd|::Lanes<u8, 16> = low(right);
+    let l1: |simd|::Lanes<u8, 16> = high(left);
+    let r1: |simd|::Lanes<u8, 16> = high(right);
+    let o0: |simd|::Lanes<u8, 16> = |u8x16|::max(@l0, @r0);
+    let o1: |simd|::Lanes<u8, 16> = |u8x16|::max(@l1, @r1);
+    from_halves(@o0, @o1)
+}
+
+public machine clamp(
+    input: @|simd|::Lanes<u8, 32>,
+    lo: @|simd|::Lanes<u8, 32>,
+    hi: @|simd|::Lanes<u8, 32>
+) -> |simd|::Lanes<u8, 32> {
+    let bounded_lo: |simd|::Lanes<u8, 32> = max(input, lo);
+    min(@bounded_lo, hi)
 }
 
 public machine select(
