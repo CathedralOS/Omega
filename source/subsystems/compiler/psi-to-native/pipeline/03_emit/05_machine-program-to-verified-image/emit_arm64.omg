@@ -1900,8 +1900,10 @@ machine emit_a64_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|r
     machine emit_call(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         mutable apc: |enc|::A64ParCopy;
         apc.count = 0;
-        let ok_c: bool = collect_ca(ir, plan, pc, inst.arg1, inst.imm, 0, @mutable apc);
-        let ok_args: bool = ok_c && emit_parallel_copy_gpr_a64(@mutable apc, out);
+        mutable vpc: |enc|::A64ParCopy;
+        vpc.count = 0;
+        let ok_c: bool = collect_ca(ir, plan, pc, inst.arg1, inst.imm, 0, 0, 0, @mutable apc, @mutable vpc);
+        let ok_args: bool = ok_c && emit_parallel_copy_gpr_a64(@mutable apc, out) && emit_parallel_copy_vec_a64(@mutable vpc, out);
         let p_bl: u64 = out.len;
         let ok_bl: bool = ok_args
             && push_a64_fixup(out, FIXUP_A64_BL26, p_bl, inst.arg0)
@@ -1912,8 +1914,8 @@ machine emit_a64_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|r
         ok_bl && match inst.dst > 0 {
             true -> match is_vec {
                 true -> match dr != |ra|::REG_NONE {
-                    true -> (emit_word(out, enc_fmov_x_to_d(dr as u32, REG_X0)) && emit_word(out, enc_ins_x_to_d1(dr as u32, REG_X1))),
-                    _ -> |enc|::a64_str_pair_sp(REG_X0, REG_X1, |enc|::val_off(plan, pc, inst.dst), out)
+                    true -> |enc|::a64_mov_v16b(dr as u32, REG_V0, out),
+                    _ -> |enc|::a64_str_q_sp(REG_V0, |enc|::val_off(plan, pc, inst.dst), out)
                 },
                 _ -> match is_fp && dr != |ra|::REG_NONE {
                     true -> emit_word(out, enc_fmov_x_to_d(dr as u32, REG_X0)),
@@ -1923,31 +1925,160 @@ machine emit_a64_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|r
             _ -> true
         }
 
-        machine collect_ca(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, first: u64, cnt: u64, k: u64, apc: @mutable |enc|::A64ParCopy) -> bool terminates? {
-            transition first < 512 && k < cnt && k < 8 && k < 512 - first {
-                true -> step_ca(ir, plan, pc, first, cnt, k, apc),
+        machine collect_ca(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, first: u64, cnt: u64, k: u64, gpr_k: u64, vec_k: u64, apc: @mutable |enc|::A64ParCopy, vpc: @mutable |enc|::A64ParCopy) -> bool terminates? {
+            transition first < 512 && k < cnt && k < 16 && k < 512 - first {
+                true -> step_ca(ir, plan, pc, first, cnt, k, gpr_k, vec_k, apc, vpc),
                 _ -> true
             }
         }
-        machine step_ca(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, first: u64, cnt: u64, k: u64, apc: @mutable |enc|::A64ParCopy) -> bool
-        requires first < 512, k < 8, k < 512 - first terminates? {
+        machine step_ca(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, first: u64, cnt: u64, k: u64, gpr_k: u64, vec_k: u64, apc: @mutable |enc|::A64ParCopy, vpc: @mutable |enc|::A64ParCopy) -> bool
+        requires first < 512, k < 16, k < 512 - first terminates? {
             let vid: u64 = ir.call_args[first + k];
             let vr: u8 = |ra|::get_val_reg(plan, vid);
-            let is_fp: bool = vid > 0 && vid < 1024 && |ra|::is_scalar_float_type(ir.vals[vid].type_id);
-            let c: u64 = apc.count;
-            transition c < 8 {
-                true -> wr_ca(ir, plan, pc, first, cnt, k, vid, vr, is_fp, c, apc),
-                _ -> false
+            let vty: u16 = match vid > 0 && vid < 1024 { true -> ir.vals[vid].type_id, _ -> |fir|::TY_NONE };
+            let is_vec: bool = |fir|::is_simd_type(vty);
+            let is_fp: bool = |ra|::is_scalar_float_type(vty);
+            transition is_vec {
+                true -> match vec_k < 8 && vpc.count < 8 {
+                    true -> wr_vec_ca(ir, plan, pc, first, cnt, k, gpr_k, vec_k, vid, vr, vpc.count, apc, vpc),
+                    _ -> collect_ca(ir, plan, pc, first, cnt, k + 1, gpr_k, vec_k, apc, vpc)
+                },
+                _ -> match gpr_k < 8 && apc.count < 8 {
+                    true -> wr_ca(ir, plan, pc, first, cnt, k, gpr_k, vec_k, vid, vr, is_fp, apc.count, apc, vpc),
+                    _ -> collect_ca(ir, plan, pc, first, cnt, k + 1, gpr_k, vec_k, apc, vpc)
+                }
             }
         }
-        machine wr_ca(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, first: u64, cnt: u64, k: u64, vid: u64, vr: u8, is_fp: bool, c: u64, apc: @mutable |enc|::A64ParCopy) -> bool
-        requires k < 8, c < 8 terminates? {
-            apc.dst[c] = k as u8;
+        machine wr_vec_ca(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, first: u64, cnt: u64, k: u64, gpr_k: u64, vec_k: u64, vid: u64, vr: u8, c: u64, apc: @mutable |enc|::A64ParCopy, vpc: @mutable |enc|::A64ParCopy) -> bool
+        requires k < 16, vec_k < 8, c < 8 terminates? {
+            vpc.dst[c] = vec_k as u8;
+            vpc.src_kind[c] = match vr != |ra|::REG_NONE { true -> 0, _ -> 1 };
+            vpc.src_reg[c] = vr;
+            vpc.src_val[c] = match vr != |ra|::REG_NONE { true -> 0, _ -> (|enc|::val_off(plan, pc, vid) as u64) };
+            vpc.count = c + 1;
+            collect_ca(ir, plan, pc, first, cnt, k + 1, gpr_k, vec_k + 1, apc, vpc)
+        }
+        machine wr_ca(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, first: u64, cnt: u64, k: u64, gpr_k: u64, vec_k: u64, vid: u64, vr: u8, is_fp: bool, c: u64, apc: @mutable |enc|::A64ParCopy, vpc: @mutable |enc|::A64ParCopy) -> bool
+        requires k < 16, gpr_k < 8, c < 8 terminates? {
+            apc.dst[c] = gpr_k as u8;
             apc.src_kind[c] = match vr != |ra|::REG_NONE { true -> match is_fp { true -> 3, _ -> 0 }, _ -> match |ra|::is_const_imm(plan, vid) { true -> 2, _ -> 1 } };
             apc.src_reg[c] = vr;
             apc.src_val[c] = match vr != |ra|::REG_NONE { true -> 0, _ -> match |ra|::is_const_imm(plan, vid) { true -> |ra|::val_const_bits(ir, plan, vid), _ -> (|enc|::val_off(plan, pc, vid) as u64) } };
             apc.count = c + 1;
-            collect_ca(ir, plan, pc, first, cnt, k + 1, apc)
+            collect_ca(ir, plan, pc, first, cnt, k + 1, gpr_k + 1, vec_k, apc, vpc)
+        }
+        machine emit_parallel_copy_vec_a64(vpc: @mutable |enc|::A64ParCopy, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+            emit_reg_vec(vpc, 0, out) && emit_stk_vec(vpc, 0, out)
+        }
+        machine emit_reg_vec(vpc: @mutable |enc|::A64ParCopy, step: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+            transition step < 16 {
+                true -> do_rv(vpc, step, out),
+                _ -> true
+            }
+            machine do_rv(vpc: @mutable |enc|::A64ParCopy, step: u64, out: @mutable |obuf|::OutputBuffer) -> bool
+            requires step < 16 terminates? {
+                let rdy: u64 = find_ready_v(vpc, 0);
+                transition rdy < 8 {
+                    true -> move_one_v(vpc, rdy, step, out),
+                    _ -> try_cycle_v(vpc, step, out)
+                }
+            }
+            machine find_ready_v(vpc: @|enc|::A64ParCopy, i: u64) -> u64 terminates? {
+                transition i < vpc.count && i < 8 {
+                    true -> chk_rv(vpc, i),
+                    _ -> 8
+                }
+            }
+            machine chk_rv(vpc: @|enc|::A64ParCopy, i: u64) -> u64
+            requires i < 8 terminates? {
+                let is_r: bool = vpc.src_kind[i] == 0 && vpc.dst[i] != vpc.src_reg[i];
+                transition is_r && !is_src_v(vpc, vpc.dst[i], 0) {
+                    true -> i,
+                    _ -> find_ready_v(vpc, i + 1)
+                }
+            }
+            machine is_src_v(vpc: @|enc|::A64ParCopy, r: u8, j: u64) -> bool terminates? {
+                transition j < vpc.count && j < 8 {
+                    true -> chk_sv(vpc, r, j),
+                    _ -> false
+                }
+            }
+            machine chk_sv(vpc: @|enc|::A64ParCopy, r: u8, j: u64) -> bool
+            requires j < 8 terminates? {
+                transition vpc.src_kind[j] == 0 && vpc.dst[j] != vpc.src_reg[j] && vpc.src_reg[j] == r {
+                    true -> true,
+                    _ -> is_src_v(vpc, r, j + 1)
+                }
+            }
+            machine move_one_v(vpc: @mutable |enc|::A64ParCopy, idx: u64, step: u64, out: @mutable |obuf|::OutputBuffer) -> bool
+            requires idx < 8, step < 16 terminates? {
+                let ok: bool = |enc|::a64_mov_v16b(vpc.dst[idx] as u32, vpc.src_reg[idx] as u32, out);
+                vpc.src_kind[idx] = 255;
+                transition ok {
+                    true -> emit_reg_vec(vpc, step + 1, out),
+                    _ -> false
+                }
+            }
+            machine try_cycle_v(vpc: @mutable |enc|::A64ParCopy, step: u64, out: @mutable |obuf|::OutputBuffer) -> bool
+            requires step < 16 terminates? {
+                let ci: u64 = find_any_v(vpc, 0);
+                transition ci < 8 {
+                    true -> break_v(vpc, ci, step, out),
+                    _ -> true
+                }
+            }
+            machine find_any_v(vpc: @|enc|::A64ParCopy, i: u64) -> u64 terminates? {
+                transition i < vpc.count && i < 8 {
+                    true -> chk_av(vpc, i),
+                    _ -> 8
+                }
+            }
+            machine chk_av(vpc: @|enc|::A64ParCopy, i: u64) -> u64
+            requires i < 8 terminates? {
+                transition vpc.src_kind[i] == 0 && vpc.dst[i] != vpc.src_reg[i] {
+                    true -> i,
+                    _ -> find_any_v(vpc, i + 1)
+                }
+            }
+            machine break_v(vpc: @mutable |enc|::A64ParCopy, ci: u64, step: u64, out: @mutable |obuf|::OutputBuffer) -> bool
+            requires ci < 8, step < 16 terminates? {
+                let old_src: u8 = vpc.src_reg[ci];
+                let ok: bool = |enc|::a64_mov_v16b(|enc|::REG_V7, old_src as u32, out);
+                repl_v(vpc, old_src, |enc|::REG_V7 as u8, 0);
+                transition ok {
+                    true -> emit_reg_vec(vpc, step + 1, out),
+                    _ -> false
+                }
+            }
+            machine repl_v(vpc: @mutable |enc|::A64ParCopy, old_r: u8, new_r: u8, j: u64) terminates? {
+                transition j < vpc.count && j < 8 {
+                    true -> do_repl_v(vpc, old_r, new_r, j),
+                    _ -> {}
+                }
+            }
+            machine do_repl_v(vpc: @mutable |enc|::A64ParCopy, old_r: u8, new_r: u8, j: u64)
+            requires j < 8 terminates? {
+                vpc.src_reg[j] = match vpc.src_kind[j] == 0 && vpc.src_reg[j] == old_r { true -> new_r, _ -> vpc.src_reg[j] };
+                transition { _ -> repl_v(vpc, old_r, new_r, j + 1) }
+            }
+        }
+        machine emit_stk_vec(vpc: @|enc|::A64ParCopy, i: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+            transition i < vpc.count && i < 8 {
+                true -> do_sv(vpc, i, out),
+                _ -> true
+            }
+            machine do_sv(vpc: @|enc|::A64ParCopy, i: u64, out: @mutable |obuf|::OutputBuffer) -> bool
+            requires i < 8 terminates? {
+                let sv: u64 = vpc.src_val[i];
+                let ok: bool = match vpc.src_kind[i] == 1 {
+                    true -> (sv <= 4294967295u64 && |enc|::a64_ldr_q_sp(vpc.dst[i] as u32, sv as u32, out)),
+                    _ -> true
+                };
+                transition ok {
+                    true -> emit_stk_vec(vpc, i + 1, out),
+                    _ -> false
+                }
+            }
         }
     }
     machine emit_ret(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cs_base: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
@@ -1957,8 +2088,8 @@ machine emit_a64_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|r
         let ok_v: bool = match inst.arg0 > 0 {
             true -> match is_vec {
                 true -> match vr != |ra|::REG_NONE {
-                    true -> (emit_word(out, enc_fmov_d_to_x(REG_X0, vr as u32)) && emit_word(out, enc_umov_d1_to_x(REG_X1, vr as u32))),
-                    _ -> |enc|::a64_ldr_pair_sp(REG_X0, REG_X1, |enc|::val_off(plan, pc, inst.arg0), out)
+                    true -> |enc|::a64_mov_v16b(REG_V0, vr as u32, out),
+                    _ -> |enc|::a64_ldr_q_sp(REG_V0, |enc|::val_off(plan, pc, inst.arg0), out)
                 },
                 _ -> match is_fp && vr != |ra|::REG_NONE {
                     true -> emit_word(out, enc_fmov_d_to_x(REG_X0, vr as u32)),
@@ -2394,33 +2525,41 @@ public machine emit_arm64_with_ready_plan(
     machine setup_params(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         mutable pc: |enc|::A64ParCopy;
         pc.count = 0;
-        let ok_s: bool = spill_params(ir, plan, 1, 0, @mutable pc, out);
+        let ok_s: bool = spill_params(ir, plan, 1, 0, 0, @mutable pc, out);
         ok_s && emit_parallel_copy_gpr_a64(@mutable pc, out)
     }
-    machine spill_params(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pid: u64, arg_idx: u64, pc: @mutable |enc|::A64ParCopy, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
-        transition pid <= ir.place_count && pid < 128 && arg_idx < 64 {
-            true -> step_sp(ir, plan, pid, arg_idx, pc, out),
+    machine spill_params(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pid: u64, arg_idx: u64, vec_idx: u64, pc: @mutable |enc|::A64ParCopy, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+        transition pid <= ir.place_count && pid < 128 && arg_idx < 64 && vec_idx < 64 {
+            true -> step_sp(ir, plan, pid, arg_idx, vec_idx, pc, out),
             _ -> true
         }
     }
-    machine step_sp(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pid: u64, arg_idx: u64, pc: @mutable |enc|::A64ParCopy, out: @mutable |obuf|::OutputBuffer) -> bool
-    requires pid < 128, arg_idx < 64 terminates? {
+    machine step_sp(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pid: u64, arg_idx: u64, vec_idx: u64, pc: @mutable |enc|::A64ParCopy, out: @mutable |obuf|::OutputBuffer) -> bool
+    requires pid < 128, arg_idx < 64, vec_idx < 64 terminates? {
         let is_p: bool = ir.places[pid].kind == |fir|::PLACE_PARAM;
+        let is_vec: bool = |fir|::is_simd_type(ir.places[pid].type_id);
         let preg: u8 = plan.place_reg[pid];
         let is_fp: bool = (plan.place_flags[pid] & |ra|::PF_FLOAT) != 0;
-        let ok: bool = match is_p {
-            true -> match preg != |ra|::REG_NONE && arg_idx < 8 {
-                true -> match is_fp {
-                    true -> emit_word(out, enc_fmov_x_to_d(preg as u32, arg_idx as u32)),
-                    _ -> add_gp(pc, preg, arg_idx as u8)
-                },
-                _ -> spill_one(ir, pid, arg_idx, out)
+        let dead_vec: bool = is_p && is_vec && plan.place_first_use[pid] == 0;
+        let ok: bool = match {
+            !is_p || dead_vec -> true, // Dead vector-param frame DCE: emit 0 bytes!
+            is_vec -> match preg != |ra|::REG_NONE && vec_idx < 8 {
+                true -> |enc|::a64_mov_v16b(preg as u32, vec_idx as u32, out), // 0 bytes if coalesced (preg == vec_idx)!
+                _ -> match vec_idx < 8 {
+                    true -> |enc|::a64_str_q_sp(vec_idx as u32, |enc|::a64_place_off(ir, pid), out),
+                    _ -> true
+                }
             },
-            _ -> true
+            preg != |ra|::REG_NONE && arg_idx < 8 -> match is_fp {
+                true -> emit_word(out, enc_fmov_x_to_d(preg as u32, arg_idx as u32)),
+                _ -> add_gp(pc, preg, arg_idx as u8)
+            },
+            _ -> spill_one(ir, pid, arg_idx, out)
         };
-        let next_arg: u64 = match is_p { true -> arg_idx + 1, _ -> arg_idx };
+        let next_arg: u64 = match is_p && !is_vec { true -> arg_idx + 1, _ -> arg_idx };
+        let next_vec: u64 = match is_p && is_vec { true -> vec_idx + 1, _ -> vec_idx };
         transition ok {
-            true -> spill_params(ir, plan, pid + 1, next_arg, pc, out),
+            true -> spill_params(ir, plan, pid + 1, next_arg, next_vec, pc, out),
             _ -> false
         }
     }
