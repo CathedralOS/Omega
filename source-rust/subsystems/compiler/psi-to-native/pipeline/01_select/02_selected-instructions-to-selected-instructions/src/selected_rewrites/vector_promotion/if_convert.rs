@@ -395,6 +395,9 @@ fn lower_arm_shared_defs(
                     definition_site: None,
                 });
                 inst.operands[dp].virtual_register = fresh;
+                // `inst` no longer defines `def_vreg`, so if `def_vreg`'s origin
+                // pointed here, rehome it to the replacement `SelectI64`/`CopyI64`.
+                elided_inst_ids.insert(inst.id);
                 remap.insert(def_vreg, fresh);
             }
         }
