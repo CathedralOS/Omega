@@ -54,6 +54,21 @@ pub(crate) struct Assignment {
     pub loads: Vec<BlockLoads>,
     pub declares_private: bool,
     pub private: LocalStorageSlotId,
+    /// Per-block instruction IDs belonging to redundant same-slot spill copy
+    /// chains that `apply_runtime_spill` elides directly.
+    pub elided_instructions: Vec<(usize, SelectedInstructionId)>,
+    /// Definition indices whose `Store64` is redundant because the defined
+    /// register already comes from the assigned spill slot with no intervening write.
+    pub elided_stores: Vec<usize>,
+    /// `(block_index, old_argument, new_argument, parameter)` rewrites for
+    /// dead-parameter `SelectedValueTransport::Registers` bindings whose
+    /// argument copy instruction is in `elided_instructions`.
+    pub binding_rewrites: Vec<(
+        usize,
+        VirtualRegisterId,
+        VirtualRegisterId,
+        VirtualRegisterId,
+    )>,
 }
 
 #[derive(Debug, Default)]
@@ -309,6 +324,9 @@ pub(crate) fn assign(
             loads: Vec::new(),
             declares_private: !definitions.is_empty() || any_emitted_load,
             private,
+            elided_instructions: Vec::new(),
+            elided_stores: Vec::new(),
+            binding_rewrites: Vec::new(),
         };
     }
     let mut emitted: Vec<Vec<usize>> = vec![Vec::new(); block_count];
@@ -506,6 +524,9 @@ pub(crate) fn assign(
         loads: (0..block_count).map(|_| BlockLoads::default()).collect(),
         declares_private: false,
         private,
+        elided_instructions: Vec::new(),
+        elided_stores: Vec::new(),
+        binding_rewrites: Vec::new(),
     };
     let mut window_slot: Vec<LocalStorageSlotId> = vec![private; windows.len()];
     let mut classified_slots: Option<RawCandidateSlots> = None;
@@ -577,20 +598,125 @@ pub(crate) fn assign(
                 &end_marks,
                 &mut summary,
             );
-            for (slot_idx, &slot) in candidate_slots.iter().enumerate() {
-                let Some(accesses) = classified.get(slot_idx) else {
+            // Prefer existing spill slots connected to this window by a
+            // direct or 1..=2 copy-chain spill transfer (`victim -> Copy* -> Store64(target)`
+            // or `Load64Frame(src) -> Copy* -> definition`) so both values
+            // coalesce into one slot and redundant same-slot copies can be elided.
+            // For block parameters, try loop back-edge definitions (blocks
+            // reachable from the parameter's defining header) before cold
+            // entry-edge definitions so hot loop iterations avoid spill copies.
+            let mut affinity_slots: Vec<LocalStorageSlotId> = Vec::new();
+            let header_reachable: Option<Vec<bool>> =
+                function
+                    .virtual_register(victim)
+                    .and_then(|reg| match reg.origin {
+                        selected_instructions::VirtualRegisterOrigin::BlockParameter {
+                            block: header_id,
+                            ..
+                        } => {
+                            let &header_pos = block_positions.get(header_id.0 as usize)?;
+                            if header_pos == u32::MAX {
+                                return None;
+                            }
+                            let mut seen = vec![false; block_count];
+                            let mut queue = std::collections::VecDeque::new();
+                            seen[header_pos as usize] = true;
+                            queue.push_back(header_pos as usize);
+                            while let Some(b) = queue.pop_front() {
+                                for &next in successors[b].as_slice() {
+                                    let next = next as usize;
+                                    if !seen[next] {
+                                        seen[next] = true;
+                                        queue.push_back(next);
+                                    }
+                                }
+                            }
+                            Some(seen)
+                        }
+                        _ => None,
+                    });
+            let mut cold_def_affinity: Vec<LocalStorageSlotId> = Vec::new();
+            for &def_idx in window_definitions {
+                let definition = &definitions[def_idx];
+                if let StoragePosition::AfterInstruction(def_id) = definition.position
+                    && let Some(chain) = find_backward_spill_load_chain(
+                        function,
+                        definition.block_index,
+                        def_id,
+                        definition.register,
+                        victim,
+                        definitions,
+                        def_idx,
+                    )
+                {
+                    let is_hot = header_reachable
+                        .as_ref()
+                        .is_none_or(|seen| seen[definition.block_index]);
+                    let target_list = if is_hot {
+                        &mut affinity_slots
+                    } else {
+                        &mut cold_def_affinity
+                    };
+                    if !target_list.contains(&chain.source_slot) {
+                        target_list.push(chain.source_slot);
+                    }
+                }
+            }
+            for &(block_index, index, mapped) in &window_of_position {
+                let member = mapped
+                    .and_then(|root| window_index.get(root).copied())
+                    .filter(|&w| w != usize::MAX)
+                    .unwrap_or(windowless);
+                if member != window {
                     continue;
-                };
-                if shareable(
-                    accesses,
-                    &summary,
-                    &successors,
-                    &load_marks,
-                    &end_marks,
-                    &mut scratch,
-                ) {
-                    chosen = Some(slot);
+                }
+                if let Some(chain) =
+                    find_forward_spill_store_chain(function, block_index, index, victim)
+                    && !affinity_slots.contains(&chain.target_slot)
+                {
+                    affinity_slots.push(chain.target_slot);
+                }
+            }
+            for slot in cold_def_affinity {
+                if !affinity_slots.contains(&slot) {
+                    affinity_slots.push(slot);
+                }
+            }
+            for &preferred in &affinity_slots {
+                if let Some(slot_idx) = candidate_slots.iter().position(|&s| s == preferred)
+                    && let Some(accesses) = classified.get(slot_idx)
+                    && shareable(
+                        accesses,
+                        &summary,
+                        &successors,
+                        &load_marks,
+                        &end_marks,
+                        &mut scratch,
+                    )
+                {
+                    chosen = Some(preferred);
                     break;
+                }
+            }
+            if chosen.is_none() {
+                for (slot_idx, &slot) in candidate_slots.iter().enumerate() {
+                    if affinity_slots.contains(&slot) {
+                        continue;
+                    }
+                    let Some(accesses) = classified.get(slot_idx) else {
+                        continue;
+                    };
+                    if shareable(
+                        accesses,
+                        &summary,
+                        &successors,
+                        &load_marks,
+                        &end_marks,
+                        &mut scratch,
+                    ) {
+                        chosen = Some(slot);
+                        break;
+                    }
                 }
             }
         }
@@ -629,6 +755,21 @@ pub(crate) fn assign(
                 .unwrap_or(windowless);
             assignment.loads[block_index].end_of_block = Some(window_slot[window]);
         }
+    }
+    if let Some(classified) = classified_slots.as_mut() {
+        plan_same_slot_elisions(
+            function,
+            victim,
+            definitions,
+            &anchored,
+            &emitted,
+            shared_reload,
+            span_closes,
+            &window_of_position,
+            &candidate_slots,
+            classified,
+            &mut assignment,
+        );
     }
     assignment
 }
@@ -1305,4 +1446,748 @@ pub(crate) fn physical_definition(
         return Err(RuntimeSpillError::UnsupportedUse);
     }
     Ok(definition)
+}
+
+struct ForwardStoreChain {
+    target_slot: LocalStorageSlotId,
+    store_pos: usize,
+    chain_ids: Vec<SelectedInstructionId>,
+    binding_rewrite: Option<(VirtualRegisterId, VirtualRegisterId)>,
+}
+
+struct BackwardLoadChain {
+    source_slot: LocalStorageSlotId,
+    load_pos: usize,
+    def_pos: usize,
+    dead_ids: Vec<SelectedInstructionId>,
+    binding_rewrite: Option<(VirtualRegisterId, VirtualRegisterId, VirtualRegisterId)>,
+}
+
+fn is_pure_copy_instruction(
+    function: &SelectedFunction,
+    inst: &SelectedInstruction,
+) -> Option<(VirtualRegisterId, VirtualRegisterId)> {
+    if !matches!(
+        inst.kind,
+        SelectedInstructionKind::CopyI64 | SelectedInstructionKind::CopyFloat64
+    ) || !inst.implicit_uses.is_empty()
+        || !inst.implicit_defs.is_empty()
+        || !inst.clobbers.is_empty()
+        || !inst.provenance.work.is_empty()
+        || !inst.provenance.obligations.is_empty()
+        || !inst.provenance.edges.is_empty()
+        || function
+            .memory_accesses
+            .iter()
+            .any(|access| access.instruction == inst.id)
+        || function
+            .calls
+            .iter()
+            .any(|call| call.instruction == inst.id)
+    {
+        return None;
+    }
+    let [src_op, dst_op] = inst.operands.as_slice() else {
+        return None;
+    };
+    if src_op.access != RegisterOperandAccess::Use
+        || dst_op.access != RegisterOperandAccess::Def
+        || dst_op.virtual_register == src_op.virtual_register
+        || src_op.class != dst_op.class
+        || src_op.fixed_view.is_some()
+        || dst_op.fixed_view.is_some()
+        || src_op.tied_to.is_some()
+        || dst_op.tied_to.is_some()
+        || src_op.early_clobber
+        || dst_op.early_clobber
+    {
+        return None;
+    }
+    Some((src_op.virtual_register, dst_op.virtual_register))
+}
+
+fn is_compiler_spill_store64(
+    inst: &SelectedInstruction,
+) -> Option<(VirtualRegisterId, LocalStorageSlotId)> {
+    if !inst.provenance.operations.is_empty()
+        || !inst.provenance.edges.is_empty()
+        || !inst.provenance.work.is_empty()
+        || !inst.provenance.obligations.is_empty()
+    {
+        return None;
+    }
+    let SelectedInstructionKind::Store64 {
+        slot:
+            selected_instructions::FrameStorageSlotId::Local(target @ LocalStorageSlotId::Spill { .. }),
+        byte_offset: 0,
+    } = inst.kind
+    else {
+        return None;
+    };
+    let first = inst.operands.first()?;
+    if first.access != RegisterOperandAccess::Use
+        || !inst.operands[1..].iter().all(|op| {
+            op.access == RegisterOperandAccess::Def && op.virtual_register != first.virtual_register
+        })
+    {
+        return None;
+    }
+    Some((first.virtual_register, target))
+}
+
+fn is_compiler_spill_load64(
+    inst: &SelectedInstruction,
+) -> Option<(VirtualRegisterId, LocalStorageSlotId)> {
+    if !inst.provenance.operations.is_empty()
+        || !inst.provenance.edges.is_empty()
+        || !inst.provenance.work.is_empty()
+        || !inst.provenance.obligations.is_empty()
+    {
+        return None;
+    }
+    let SelectedInstructionKind::Load64Frame {
+        slot:
+            selected_instructions::FrameStorageSlotId::Local(source @ LocalStorageSlotId::Spill { .. }),
+        byte_offset: 0,
+    } = inst.kind
+    else {
+        return None;
+    };
+    let first = inst.operands.first()?;
+    if first.access != RegisterOperandAccess::Def
+        || !inst.operands[1..]
+            .iter()
+            .all(|op| op.access == RegisterOperandAccess::Def)
+    {
+        return None;
+    }
+    Some((first.virtual_register, source))
+}
+
+fn register_source_value(reg: &VirtualRegister) -> Option<semantic_vocabulary::ValueId> {
+    match reg.origin {
+        selected_instructions::VirtualRegisterOrigin::EntryParameter { source_value, .. }
+        | selected_instructions::VirtualRegisterOrigin::BlockParameter { source_value, .. }
+        | selected_instructions::VirtualRegisterOrigin::InstructionResult {
+            source_value, ..
+        } => Some(source_value),
+        _ => None,
+    }
+}
+
+fn register_is_dead_parameter(function: &SelectedFunction, parameter: VirtualRegisterId) -> bool {
+    let Some(param_reg) = function.virtual_register(parameter) else {
+        return false;
+    };
+    if !matches!(
+        param_reg.origin,
+        selected_instructions::VirtualRegisterOrigin::BlockParameter { .. }
+    ) {
+        return false;
+    }
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        if !function
+            .blocks
+            .block_references_register(block_index, parameter)
+        {
+            continue;
+        }
+        for inst in &block.instructions {
+            if inst.operands.iter().any(|op| {
+                op.virtual_register == parameter && op.access != RegisterOperandAccess::Def
+            }) {
+                return false;
+            }
+        }
+        let (terminal, successors) = super::control(&block.terminator);
+        if terminal
+            .operands
+            .iter()
+            .any(|op| op.virtual_register == parameter)
+        {
+            return false;
+        }
+        for succ in successors.into_iter().flatten() {
+            for binding in &succ.bindings {
+                if matches!(
+                    binding.transport,
+                    selected_instructions::SelectedValueTransport::Registers { argument, .. }
+                        if argument == parameter
+                ) {
+                    return false;
+                }
+            }
+            for binding in &succ.structural_bindings {
+                let uses_param = match binding.transport {
+                    selected_instructions::SelectedStructuralTransport::WholeValue {
+                        argument,
+                        ..
+                    } => argument == parameter,
+                    selected_instructions::SelectedStructuralTransport::Address {
+                        base: selected_instructions::SelectedAddressBase::Register(reg),
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                        base: selected_instructions::SelectedAddressBase::Register(reg),
+                        ..
+                    } => reg == parameter,
+                    _ => false,
+                };
+                if uses_param {
+                    return false;
+                }
+            }
+            if let Some(case) = &succ.structural_case {
+                if matches!(
+                    case.source,
+                    selected_instructions::SelectedCaseDispatchSource::Borrowed { pointer, .. }
+                        if pointer == parameter
+                ) {
+                    return false;
+                }
+                for payload in &case.payloads {
+                    if matches!(
+                        payload.transport,
+                        selected_instructions::SelectedCasePayloadTransport::Registers {
+                            argument,
+                            ..
+                        } if argument == parameter
+                    ) {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
+fn terminator_non_binding_references(
+    terminator: &selected_instructions::SelectedTerminator,
+    reg: VirtualRegisterId,
+) -> bool {
+    let (terminal, successors) = super::control(terminator);
+    if terminal
+        .operands
+        .iter()
+        .any(|op| op.virtual_register == reg)
+    {
+        return true;
+    }
+    for succ in successors.into_iter().flatten() {
+        for binding in &succ.structural_bindings {
+            let uses_reg = match binding.transport {
+                selected_instructions::SelectedStructuralTransport::WholeValue {
+                    argument, ..
+                } => argument == reg,
+                selected_instructions::SelectedStructuralTransport::Address {
+                    base: selected_instructions::SelectedAddressBase::Register(r),
+                    ..
+                }
+                | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                    base: selected_instructions::SelectedAddressBase::Register(r),
+                    ..
+                } => r == reg,
+                _ => false,
+            };
+            if uses_reg {
+                return true;
+            }
+        }
+        if let Some(case) = &succ.structural_case {
+            if matches!(
+                case.source,
+                selected_instructions::SelectedCaseDispatchSource::Borrowed { pointer, .. }
+                    if pointer == reg
+            ) {
+                return true;
+            }
+            for payload in &case.payloads {
+                if matches!(
+                    payload.transport,
+                    selected_instructions::SelectedCasePayloadTransport::Registers {
+                        argument,
+                        parameter,
+                    } if argument == reg || parameter == reg
+                ) || matches!(
+                    payload.transport,
+                    selected_instructions::SelectedCasePayloadTransport::Unmaterialized {
+                        parameter
+                    } if parameter == reg
+                ) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn find_forward_spill_store_chain(
+    function: &SelectedFunction,
+    block_index: usize,
+    use_pos: usize,
+    victim: VirtualRegisterId,
+) -> Option<ForwardStoreChain> {
+    let block = &function.blocks[block_index];
+    let first_inst = block.instructions.get(use_pos)?;
+    if let Some((val_reg, target_slot)) = is_compiler_spill_store64(first_inst)
+        && val_reg == victim
+    {
+        return Some(ForwardStoreChain {
+            target_slot,
+            store_pos: use_pos,
+            chain_ids: vec![first_inst.id],
+            binding_rewrite: None,
+        });
+    }
+    let victim_reg = function.virtual_register(victim)?;
+    let victim_source_value = register_source_value(victim_reg);
+    let mut curr_pos = use_pos;
+    let mut curr_reg = victim;
+    let mut chain_ids = Vec::with_capacity(3);
+    for _step in 0..2 {
+        let inst = block.instructions.get(curr_pos)?;
+        let (src, dst) = is_pure_copy_instruction(function, inst)?;
+        if src != curr_reg || dst == victim {
+            return None;
+        }
+        chain_ids.push(inst.id);
+        for other_block in 0..function.blocks.len() {
+            if other_block != block_index
+                && function.blocks.block_references_register(other_block, dst)
+            {
+                return None;
+            }
+        }
+        if terminator_non_binding_references(&block.terminator, dst) {
+            return None;
+        }
+        let mut binding_rewrite: Option<(VirtualRegisterId, VirtualRegisterId)> = None;
+        for succ in super::control(&block.terminator).1.into_iter().flatten() {
+            for binding in &succ.bindings {
+                let selected_instructions::SelectedValueTransport::Registers {
+                    argument,
+                    parameter,
+                } = binding.transport
+                else {
+                    continue;
+                };
+                if parameter == dst {
+                    return None;
+                }
+                if argument != dst {
+                    continue;
+                }
+                if binding_rewrite.is_some() || !register_is_dead_parameter(function, parameter) {
+                    return None;
+                }
+                let param_reg = function.virtual_register(parameter)?;
+                if victim_source_value != Some(binding.semantic.argument)
+                    || victim_reg.scalar_type != binding.semantic.scalar_type
+                    || victim_reg.class != param_reg.class
+                {
+                    return None;
+                }
+                binding_rewrite = Some((dst, parameter));
+            }
+        }
+        let mut next_use: Option<usize> = None;
+        for (idx, candidate) in block.instructions.iter().enumerate() {
+            if idx == curr_pos {
+                continue;
+            }
+            let mut mentions_dst = false;
+            for op in &candidate.operands {
+                if op.virtual_register == dst {
+                    if op.access != RegisterOperandAccess::Use {
+                        return None;
+                    }
+                    mentions_dst = true;
+                }
+            }
+            if mentions_dst {
+                if idx <= curr_pos || next_use.is_some() {
+                    return None;
+                }
+                next_use = Some(idx);
+            }
+        }
+        let next_pos = next_use?;
+        let next_inst = &block.instructions[next_pos];
+        if let Some((val_reg, target_slot)) = is_compiler_spill_store64(next_inst)
+            && val_reg == dst
+        {
+            chain_ids.push(next_inst.id);
+            return Some(ForwardStoreChain {
+                target_slot,
+                store_pos: next_pos,
+                chain_ids,
+                binding_rewrite,
+            });
+        }
+        if binding_rewrite.is_some() {
+            return None;
+        }
+        curr_pos = next_pos;
+        curr_reg = dst;
+    }
+    None
+}
+
+fn find_surviving_binding_replacement(
+    function: &SelectedFunction,
+    semantic_argument: semantic_vocabulary::ValueId,
+    scalar_type: ScalarType,
+    class: RegisterClassId,
+    excluded_regs: &[VirtualRegisterId],
+    excluded_insts: &[SelectedInstructionId],
+) -> Option<VirtualRegisterId> {
+    for reg in &function.virtual_registers {
+        if excluded_regs.contains(&reg.id) || reg.scalar_type != scalar_type || reg.class != class {
+            continue;
+        }
+        match reg.origin {
+            selected_instructions::VirtualRegisterOrigin::EntryParameter {
+                source_value, ..
+            }
+            | selected_instructions::VirtualRegisterOrigin::BlockParameter {
+                source_value, ..
+            } if source_value == semantic_argument => return Some(reg.id),
+            selected_instructions::VirtualRegisterOrigin::InstructionResult {
+                instruction,
+                source_value,
+            } if source_value == semantic_argument
+                && !excluded_insts.contains(&instruction)
+                && instruction_block(function, instruction).is_some() =>
+            {
+                return Some(reg.id);
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+fn find_backward_spill_load_chain(
+    function: &SelectedFunction,
+    block_index: usize,
+    def_id: SelectedInstructionId,
+    def_reg: VirtualRegisterId,
+    victim: VirtualRegisterId,
+    definitions: &[StorageDefinition],
+    def_idx: usize,
+) -> Option<BackwardLoadChain> {
+    let block = &function.blocks[block_index];
+    let def_pos = function
+        .blocks
+        .instruction_index_in_block(block_index, def_id)?;
+    let mut steps: Vec<(usize, SelectedInstructionId, VirtualRegisterId)> = Vec::with_capacity(3);
+    let mut curr_pos = def_pos;
+    let mut curr_reg = def_reg;
+    let mut source_slot = None;
+    let mut load_pos = 0usize;
+    for _step in 0..3 {
+        let inst = block.instructions.get(curr_pos)?;
+        if let Some((dst, src)) = is_compiler_spill_load64(inst)
+            && dst == curr_reg
+        {
+            steps.push((curr_pos, inst.id, curr_reg));
+            source_slot = Some(src);
+            load_pos = curr_pos;
+            break;
+        }
+        if steps.len() == 2 {
+            return None;
+        }
+        let (prev_reg, dst) = is_pure_copy_instruction(function, inst)?;
+        if dst != curr_reg {
+            return None;
+        }
+        steps.push((curr_pos, inst.id, curr_reg));
+        let (owner, prev_inst) = physical_definition(function, prev_reg).ok()?;
+        if owner != block_index {
+            return None;
+        }
+        let prev_pos = function
+            .blocks
+            .instruction_index_in_block(block_index, prev_inst.id)?;
+        if prev_pos >= curr_pos {
+            return None;
+        }
+        curr_pos = prev_pos;
+        curr_reg = prev_reg;
+    }
+    let source_slot = source_slot?;
+    let mut dead_ids = Vec::with_capacity(steps.len());
+    let mut binding_rewrite = None;
+    let step_regs: Vec<VirtualRegisterId> = steps.iter().map(|&(_, _, r)| r).collect();
+    let step_insts: Vec<SelectedInstructionId> = steps.iter().map(|&(_, id, _)| id).collect();
+    for (k, &(_pos, inst_id, reg)) in steps.iter().enumerate() {
+        if reg == victim {
+            break;
+        }
+        let shared_anchor = definitions.iter().enumerate().any(|(other_idx, other)| {
+            other_idx != def_idx
+                && other.block_index == block_index
+                && matches!(
+                    other.position,
+                    StoragePosition::AfterInstruction(anchor)
+                        | StoragePosition::AfterUseDef {
+                            instruction: anchor,
+                            ..
+                        } if anchor == inst_id
+                )
+        });
+        if shared_anchor {
+            break;
+        }
+        let used_elsewhere = (0..function.blocks.len()).any(|other_block| {
+            other_block != block_index
+                && function.blocks.block_references_register(other_block, reg)
+        });
+        if used_elsewhere || terminator_non_binding_references(&block.terminator, reg) {
+            break;
+        }
+        let allowed_consumer = (k > 0).then(|| steps[k - 1].1);
+        let extra_inst_use = block.instructions.iter().any(|candidate| {
+            candidate.id != inst_id
+                && Some(candidate.id) != allowed_consumer
+                && candidate
+                    .operands
+                    .iter()
+                    .any(|op| op.virtual_register == reg)
+        });
+        if extra_inst_use {
+            break;
+        }
+        let mut step_binding_ok = true;
+        let mut step_rewrite = None;
+        for succ in super::control(&block.terminator).1.into_iter().flatten() {
+            for binding in &succ.bindings {
+                let selected_instructions::SelectedValueTransport::Registers {
+                    argument,
+                    parameter,
+                } = binding.transport
+                else {
+                    continue;
+                };
+                if parameter == reg {
+                    step_binding_ok = false;
+                    break;
+                }
+                if argument != reg {
+                    continue;
+                }
+                if k != 0 || parameter != victim || step_rewrite.is_some() {
+                    step_binding_ok = false;
+                    break;
+                }
+                let Some(param_reg) = function.virtual_register(victim) else {
+                    step_binding_ok = false;
+                    break;
+                };
+                let Some(replacement) = find_surviving_binding_replacement(
+                    function,
+                    binding.semantic.argument,
+                    binding.semantic.scalar_type,
+                    param_reg.class,
+                    &step_regs,
+                    &step_insts,
+                ) else {
+                    step_binding_ok = false;
+                    break;
+                };
+                step_rewrite = Some((reg, replacement, victim));
+            }
+            if !step_binding_ok {
+                break;
+            }
+        }
+        if !step_binding_ok {
+            break;
+        }
+        if let Some(rewrite) = step_rewrite {
+            binding_rewrite = Some(rewrite);
+        }
+        dead_ids.push(inst_id);
+    }
+    Some(BackwardLoadChain {
+        source_slot,
+        load_pos,
+        def_pos,
+        dead_ids,
+        binding_rewrite,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_same_slot_elisions(
+    function: &SelectedFunction,
+    victim: VirtualRegisterId,
+    definitions: &[StorageDefinition],
+    anchored: &[Vec<(usize, usize)>],
+    emitted: &[Vec<usize>],
+    shared_reload: &[bool],
+    span_closes: &[Vec<usize>],
+    window_of_position: &[(usize, usize, Option<usize>)],
+    candidate_slots: &[LocalStorageSlotId],
+    classified: &mut RawCandidateSlots,
+    assignment: &mut Assignment,
+) {
+    let block_has_settlements = |block_index: usize| {
+        let block_id = function.blocks[block_index].id;
+        function
+            .boundary_settlements
+            .iter()
+            .any(|settlement| settlement.block == block_id)
+    };
+    let push_elided = |block_index: usize,
+                       id: SelectedInstructionId,
+                       out: &mut Vec<(usize, SelectedInstructionId)>| {
+        if !out.contains(&(block_index, id)) {
+            out.push((block_index, id));
+        }
+    };
+
+    // Direction A: `victim -> Copy* -> Store64(target)` where `victim` reloads from `target`.
+    for &(block_index, use_pos, _) in window_of_position {
+        if block_has_settlements(block_index) {
+            continue;
+        }
+        if shared_reload[block_index] && emitted[block_index].binary_search(&use_pos).is_ok() {
+            let closes = &span_closes[block_index];
+            let next_close = closes[closes.partition_point(|&c| c < use_pos)..]
+                .first()
+                .copied();
+            let next_use = assignment.loads[block_index]
+                .instructions
+                .range((use_pos + 1)..)
+                .next()
+                .map(|(&idx, _)| idx);
+            let starves_later_shared_use = if let Some(later) = next_use {
+                next_close.is_none_or(|c| c >= later)
+            } else {
+                assignment.loads[block_index].end_of_block.is_some() && next_close.is_none()
+            };
+            if starves_later_shared_use {
+                continue;
+            }
+        }
+        let load_slot = assignment.load_slot(block_index, use_pos);
+        let Some(slot_idx) = candidate_slots.iter().position(|&s| s == load_slot) else {
+            continue;
+        };
+        let Some(accesses) = classified.get(slot_idx) else {
+            continue;
+        };
+        let Some(chain) = find_forward_spill_store_chain(function, block_index, use_pos, victim)
+        else {
+            continue;
+        };
+        if chain.target_slot != load_slot {
+            continue;
+        }
+        let touches_anchor = anchored[block_index].iter().any(|&(a_idx, _)| {
+            function.blocks[block_index]
+                .instructions
+                .get(a_idx)
+                .is_some_and(|inst| chain.chain_ids.contains(&inst.id))
+        });
+        if touches_anchor {
+            continue;
+        }
+        let intervening_existing_store =
+            accesses
+                .block_accesses(block_index)
+                .iter()
+                .any(|&(idx, ev)| {
+                    matches!(ev, Event::ExistingStore) && idx > use_pos && idx < chain.store_pos
+                });
+        let intervening_new_store = anchored[block_index].iter().any(|&(idx, def_idx)| {
+            idx >= use_pos && idx < chain.store_pos && assignment.stores[def_idx] == load_slot
+        });
+        if intervening_existing_store || intervening_new_store {
+            continue;
+        }
+        for id in chain.chain_ids {
+            push_elided(block_index, id, &mut assignment.elided_instructions);
+        }
+        if let Some((old_arg, param)) = chain.binding_rewrite {
+            let entry = (block_index, old_arg, victim, param);
+            if !assignment.binding_rewrites.contains(&entry) {
+                assignment.binding_rewrites.push(entry);
+            }
+        }
+    }
+
+    // Direction B: `Load64Frame(src) -> Copy* -> def` where `def` stores into `src`.
+    for (def_idx, definition) in definitions.iter().enumerate() {
+        let StoragePosition::AfterInstruction(def_id) = definition.position else {
+            continue;
+        };
+        let block_index = definition.block_index;
+        if block_has_settlements(block_index) {
+            continue;
+        }
+        let store_slot = assignment.stores[def_idx];
+        let Some(slot_idx) = candidate_slots.iter().position(|&s| s == store_slot) else {
+            continue;
+        };
+        let Some(accesses) = classified.get(slot_idx) else {
+            continue;
+        };
+        let Some(chain) = find_backward_spill_load_chain(
+            function,
+            block_index,
+            def_id,
+            definition.register,
+            victim,
+            definitions,
+            def_idx,
+        ) else {
+            continue;
+        };
+        if chain.source_slot != store_slot {
+            continue;
+        }
+        let intervening_existing_store =
+            accesses
+                .block_accesses(block_index)
+                .iter()
+                .any(|&(idx, ev)| {
+                    matches!(ev, Event::ExistingStore)
+                        && idx > chain.load_pos
+                        && idx <= chain.def_pos
+                });
+        let intervening_new_store = anchored[block_index].iter().any(|&(idx, other_def)| {
+            other_def != def_idx
+                && idx >= chain.load_pos
+                && idx <= chain.def_pos
+                && assignment.stores[other_def] == store_slot
+        });
+        if intervening_existing_store || intervening_new_store {
+            continue;
+        }
+        assignment.elided_stores.push(def_idx);
+        let dead_touches_victim = chain.dead_ids.iter().any(|&id| {
+            function.blocks[block_index]
+                .instructions
+                .iter()
+                .find(|inst| inst.id == id)
+                .is_some_and(|inst| inst.operands.iter().any(|op| op.virtual_register == victim))
+        });
+        if !dead_touches_victim {
+            for id in chain.dead_ids {
+                push_elided(block_index, id, &mut assignment.elided_instructions);
+            }
+            if let Some((old_arg, new_arg, param)) = chain.binding_rewrite {
+                let entry = (block_index, old_arg, new_arg, param);
+                if !assignment.binding_rewrites.contains(&entry) {
+                    assignment.binding_rewrites.push(entry);
+                }
+            }
+        }
+    }
 }
