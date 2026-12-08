@@ -1,0 +1,44 @@
+// Fast standalone self-test application for `compiler_source_to_psi` (Layers 1-4).
+// Compiles only `omega_source`, `compiler_foundation`, `compiler_source_to_psi`,
+// `compiler_math_kernel`, `bignum`, and `system` — skipping `psi-to-native`,
+// `interpreter`, `package-manager`, and `source/application/`.
+//
+// Usage:
+//   omega --target windows_x86_64 --build-dir target/s2p-test source/application/tests/source_to_psi_self_test/build.omg
+//   target/s2p-test/source_to_psi_self_test.exe
+
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "source_to_psi_self_test" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path {
+        location: "../../../subsystems/source"
+    }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path {
+        location: "../../../subsystems/compiler/foundation"
+    }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path {
+        location: "../../../subsystems/compiler/source-to-psi"
+    }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path {
+        location: "../../../subsystems/compiler/math-kernel"
+    }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path {
+        location: "../../../foundation/bignum"
+    }));
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 2] = [
+        Build::service::<|process_authority|::StandardOutput>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
+}

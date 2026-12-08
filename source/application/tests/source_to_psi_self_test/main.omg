@@ -1,0 +1,67 @@
+// Fast per-subsystem self-test runner for `compiler_source_to_psi` (Layers 1-4).
+
+use {compiler_source_to_psi}/driver/self_test_main.omg as st;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/console.omg;
+
+public machine entry_start()
+terminates?
+reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit {
+    run_l1();
+
+    machine fail(msg: @[u8], code: i32)
+    reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit
+    terminates? {
+        |console|::Console::write_line(msg);
+        |process_exit|::ProcessExit::exit_process(code);
+    }
+
+    machine run_l1()
+    reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit
+    terminates? {
+        transition |st|::run_layer1_lexer() {
+            true -> run_l2(),
+            false -> fail("FAIL: Layer 1 (lexer_test.omg)", 1i32)
+        }
+    }
+
+    machine run_l2()
+    reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit
+    terminates? {
+        |console|::Console::write_line("PASS [Layer 1 — lexer_test.omg]");
+        transition |st|::run_layer2_index() {
+            true -> run_l3(),
+            false -> fail("FAIL: Layer 2 (index_test.omg)", 2i32)
+        }
+    }
+
+    machine run_l3()
+    reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit
+    terminates? {
+        |console|::Console::write_line("PASS [Layer 2 — index_test.omg]");
+        transition |st|::run_layer3_lower() {
+            true -> run_l4(),
+            false -> fail("FAIL: Layer 3 (lower_test.omg)", 3i32)
+        }
+    }
+
+    machine run_l4()
+    reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit
+    terminates? {
+        |console|::Console::write_line("PASS [Layer 3 — lower_test.omg]");
+        let g4: u64 = |st|::run_layer4_check();
+        transition g4 == 0u64 {
+            true -> done(),
+            false -> fail("FAIL: Layer 4 (check_test.omg)", match (g4 & 255) == 0u64 { true -> 4i32, _ -> ((g4 & 255) as i32) })
+        }
+    }
+
+    machine done()
+    reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit
+    terminates? {
+        |console|::Console::write_line("PASS [Layer 4 — check_test.omg]");
+        |console|::Console::write_line("PASS [source-to-psi fast self-test]: Layers 1-4 passed");
+        |process_exit|::ProcessExit::exit_process(0i32);
+    }
+}

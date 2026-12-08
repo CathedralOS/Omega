@@ -810,13 +810,13 @@ public machine lower_leaf_slice(src: @[u8], toks: @[|lex|::Token], tcnt: u64, i:
         |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
     }
     machine emit_fconst(next_i: u64, pos: u64, bits: u64, ty: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
-        transition ir.inst_count < 1023 && ir.val_count < 1023 {
+        transition ir.inst_count < |fir|::MAX_INSTS - 1 && ir.val_count < |fir|::MAX_VALS - 1 {
             true -> write_fc(next_i, pos, bits, ty, ir),
             _ -> |lcor|::err_expr_d(ir, 123, pos)
         }
     }
     machine write_fc(next_i: u64, pos: u64, bits: u64, ty: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
-    requires ir.inst_count < 1023, ir.val_count < 1023 terminates? {
+    requires ir.inst_count < |fir|::MAX_INSTS - 1, ir.val_count < |fir|::MAX_VALS - 1 terminates? {
         let ni: u64 = ir.inst_count + 1;
         let nv: u64 = ir.val_count + 1;
         ir.vals[nv] = |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: ty, def_inst: ni, src_tok: pos };
@@ -875,13 +875,13 @@ public machine lower_leaf_slice(src: @[u8], toks: @[|lex|::Token], tcnt: u64, i:
     }
 
     machine emit_const(next_i: u64, pos: u64, imm: u64, neg_flag: u64, ty: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
-        transition ir.inst_count < 1023 && ir.val_count < 1023 {
+        transition ir.inst_count < |fir|::MAX_INSTS - 1 && ir.val_count < |fir|::MAX_VALS - 1 {
             true -> write_c(next_i, pos, imm, neg_flag, ty, ir),
             _ -> |lcor|::err_expr_d(ir, 216, pos)
         }
     }
     machine write_c(next_i: u64, pos: u64, imm: u64, neg_flag: u64, ty: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
-    requires ir.inst_count < 1023, ir.val_count < 1023 terminates? {
+    requires ir.inst_count < |fir|::MAX_INSTS - 1, ir.val_count < |fir|::MAX_VALS - 1 terminates? {
         let ni: u64 = ir.inst_count + 1;
         let nv: u64 = ir.val_count + 1;
         ir.vals[nv] = |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: ty, def_inst: ni, src_tok: pos };
@@ -923,7 +923,7 @@ public machine lower_leaf_slice(src: @[u8], toks: @[|lex|::Token], tcnt: u64, i:
         let p: |fir|::Place = ir.places[pid];
         let ety: u16 = p.elem_type;
         let cur_ic: u64 = ir.inst_count;
-        transition |fir|::is_borrow_type(p.type_id) && ety != |fir|::TY_NONE && (expected_ty == |fir|::TY_NONE || ety == expected_ty || (expected_ty == |fir|::TY_DATA_BASE && |fir|::is_data_type(ety))) && cur_ic < 1023 {
+        transition |fir|::is_borrow_type(p.type_id) && ety != |fir|::TY_NONE && (expected_ty == |fir|::TY_NONE || ety == expected_ty || (expected_ty == |fir|::TY_DATA_BASE && |fir|::is_data_type(ety))) && cur_ic < |fir|::MAX_INSTS - 1 {
             true -> emit_dr(next_i, pos, cur_ic + 1, pid, ety, ir),
             _ -> |lcor|::err_expr_d(ir, 215, pos)
         }
@@ -950,9 +950,9 @@ public machine lower_leaf_slice(src: @[u8], toks: @[|lex|::Token], tcnt: u64, i:
         let is_dom_mis: bool = expected_ty != |fir|::TY_NONE && pty != expected_ty && (pty >= |fir|::TY_QUAL_BASE || expected_ty >= |fir|::TY_QUAL_BASE);
         let cur_ic: u64 = ir.inst_count;
         transition {
-            is_auto_dr && cur_ic < 1023 -> emit_dr(next_i, pos, cur_ic + 1, pid, expected_ty, ir),
-            (expected_ty == |fir|::TY_NONE || pty == expected_ty || (expected_ty == |fir|::TY_DATA_BASE && |fir|::is_data_type(pty))) && ir.inst_count < 1023 && ir.val_count < 1023 -> do_rm(next_i, pos, pid, pty, do_move, ir),
-            ir.inst_count >= 1023 || ir.val_count >= 1023 -> |lcor|::err_expr_d(ir, 216, pos),
+            is_auto_dr && cur_ic < |fir|::MAX_INSTS - 1 -> emit_dr(next_i, pos, cur_ic + 1, pid, expected_ty, ir),
+            (expected_ty == |fir|::TY_NONE || pty == expected_ty || (expected_ty == |fir|::TY_DATA_BASE && |fir|::is_data_type(pty))) && ir.inst_count < |fir|::MAX_INSTS - 1 && ir.val_count < |fir|::MAX_VALS - 1 -> do_rm(next_i, pos, pid, pty, do_move, ir),
+            ir.inst_count >= |fir|::MAX_INSTS - 1 || ir.val_count >= |fir|::MAX_VALS - 1 -> |lcor|::err_expr_d(ir, 216, pos),
             is_dom_mis -> {
                 _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
                 |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
@@ -962,7 +962,7 @@ public machine lower_leaf_slice(src: @[u8], toks: @[|lex|::Token], tcnt: u64, i:
     }
 
     machine do_rm(next_i: u64, pos: u64, pid: u64, ty: u16, do_move: bool, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
-    requires pid < |fir|::MAX_PLACES, ir.inst_count < 1023, ir.val_count < 1023 terminates? {
+    requires pid < |fir|::MAX_PLACES, ir.inst_count < |fir|::MAX_INSTS - 1, ir.val_count < |fir|::MAX_VALS - 1 terminates? {
         let fwd_v: u64 = match !do_move && ir.erased_mode == 0 && ir.cur_blk > 0 && (ir.place_ssa_blk[pid] as u64) == ir.cur_blk {
             true -> (ir.place_ssa_val[pid] as u64),
             _ -> 0
@@ -974,7 +974,7 @@ public machine lower_leaf_slice(src: @[u8], toks: @[|lex|::Token], tcnt: u64, i:
     }
 
     machine do_rm_emit(next_i: u64, pos: u64, pid: u64, ty: u16, do_move: bool, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
-    requires pid < |fir|::MAX_PLACES, ir.inst_count < 1023, ir.val_count < 1023 terminates? {
+    requires pid < |fir|::MAX_PLACES, ir.inst_count < |fir|::MAX_INSTS - 1, ir.val_count < |fir|::MAX_VALS - 1 terminates? {
         let ni: u64 = ir.inst_count + 1;
         let nv: u64 = ir.val_count + 1;
         let op: u8 = match do_move { true -> |fir|::OP_MOVE, _ -> |fir|::OP_READ };

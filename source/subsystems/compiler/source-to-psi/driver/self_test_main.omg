@@ -1,0 +1,83 @@
+// Pure self-host-subset Layers 1-4 self-test dispatcher for `compiler_source_to_psi`.
+// Invoked by `source/application/tests/source_to_psi_self_test/build.omg` so developers
+// can build and run Layers 1-4 directly without compiling `psi-to-native` or `source/application`.
+//
+// Return codes:
+//   0   = all four layers passed
+//   1   = Layer 1 (lexer_test.omg) failed
+//   2   = Layer 2 (index_test.omg) failed
+//   3   = Layer 3 (lower_test.omg) failed
+//   4+  = Layer 4 (check_test.omg) failed (4 or failing check_test group code)
+
+use {omega_source}/lexer.omg as lex;
+use {omega_source}/lexer_test.omg as lex_test;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_foundation}/check_state.omg as cst;
+use index_test.omg as index_test;
+use representations/mono_core.omg as mcor;
+use lower_test.omg as lower_test;
+use check_test.omg as check_test;
+
+public machine run_layer1_lexer() -> bool reaches none terminates? {
+    mutable ts: |lex|::TokenStream;
+    |lex_test|::run_all(@mutable ts)
+}
+
+public machine run_layer2_index() -> bool reaches none terminates? {
+    mutable ts: |lex|::TokenStream;
+    mutable prog: |pops|::ProgramArena;
+    |index_test|::run_all(@mutable ts, @mutable prog)
+}
+
+public machine run_layer3_lower() -> bool reaches none terminates? {
+    mutable ts: |lex|::TokenStream;
+    mutable prog: |pops|::ProgramArena;
+    mutable mono: |mcor|::MonoTable;
+    mutable ir: |fir|::FlatIR;
+    |lower_test|::run_all(@mutable ts, @mutable prog, @mutable mono, @mutable ir)
+}
+
+public machine run_layer4_check() -> u64 reaches none terminates? {
+    mutable ts: |lex|::TokenStream;
+    mutable prog: |pops|::ProgramArena;
+    mutable mono: |mcor|::MonoTable;
+    mutable ir: |fir|::FlatIR;
+    mutable cs: |cst|::CheckState;
+    let s0: u64 = |check_test|::run_shard_0_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs);
+    let s1: u64 = |check_test|::run_shard_1_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs);
+    let s2: u64 = |check_test|::run_shard_2_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs);
+    transition s0 != 0u64 {
+        true -> s0,
+        _ -> match s1 != 0u64 {
+            true -> s1,
+            _ -> s2
+        }
+    }
+}
+
+public machine run_layers_1_to_4() -> u64 reaches none terminates? {
+    transition !run_layer1_lexer() {
+        true -> 1u64,
+        _ -> check_l2()
+    }
+    machine check_l2() -> u64 reaches none terminates? {
+        transition !run_layer2_index() {
+            true -> 2u64,
+            _ -> check_l3()
+        }
+    }
+    machine check_l3() -> u64 reaches none terminates? {
+        transition !run_layer3_lower() {
+            true -> 3u64,
+            _ -> check_l4()
+        }
+    }
+    machine check_l4() -> u64 reaches none terminates? {
+        let g4: u64 = run_layer4_check();
+        transition g4 == 0u64 {
+            true -> 0u64,
+            _ -> match g4 < 4u64 { true -> 4u64, _ -> g4 }
+        }
+    }
+}

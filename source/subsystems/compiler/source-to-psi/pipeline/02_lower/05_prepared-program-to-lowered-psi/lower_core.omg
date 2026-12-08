@@ -772,12 +772,12 @@ public machine lookup_callee_param_arg(src: @[u8], prog: @|pops|::ProgramArena, 
 
 public machine emit_val_inst_local(op: u8, ty: u16, a0: u64, a1: u64, imm: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> u64
 requires true terminates? {
-    transition ir.inst_count < 1023 && ir.val_count < 1023 {
+    transition ir.inst_count < |fir|::MAX_INSTS - 1 && ir.val_count < |fir|::MAX_VALS - 1 {
         true -> do_emit(op, ty, a0, a1, imm, pos, ir),
         _ -> 0
     }
     machine do_emit(op: u8, ty: u16, a0: u64, a1: u64, imm: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> u64
-    requires ir.inst_count < 1023, ir.val_count < 1023 terminates? {
+    requires ir.inst_count < |fir|::MAX_INSTS - 1, ir.val_count < |fir|::MAX_VALS - 1 terminates? {
         let vk: u8 = match op == |fir|::OP_CONST_INT { true -> |fir|::VAL_CONST_INT, _ -> match op == |fir|::OP_READ { true -> |fir|::VAL_READ_PLACE, _ -> |fir|::VAL_OP_RESULT } };
         let vid: u64 = ir.val_count + 1;
         let iid: u64 = ir.inst_count + 1;
@@ -2392,12 +2392,12 @@ public machine infix_bp(k: u16) -> u8 terminates? {
 }
 
 public machine emit_val_inst(op: u8, ty: u16, a0: u64, a1: u64, imm: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
-    transition ir.inst_count < 1023 && ir.val_count < 1023 {
+    transition ir.inst_count < |fir|::MAX_INSTS - 1 && ir.val_count < |fir|::MAX_VALS - 1 {
         true -> push_vi(op, ty, a0, a1, imm, pos, ir),
         _ -> fail_vi(ir, pos)
     }
     machine push_vi(op: u8, ty: u16, a0: u64, a1: u64, imm: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> u64
-    requires ir.inst_count < 1023, ir.val_count < 1023 terminates? {
+    requires ir.inst_count < |fir|::MAX_INSTS - 1, ir.val_count < |fir|::MAX_VALS - 1 terminates? {
         let vk: u8 = match op == |fir|::OP_CONST_INT { true -> |fir|::VAL_CONST_INT, _ -> match op == |fir|::OP_READ { true -> |fir|::VAL_READ_PLACE, _ -> |fir|::VAL_OP_RESULT } };
         let vid: u64 = ir.val_count + 1;
         let iid: u64 = ir.inst_count + 1;

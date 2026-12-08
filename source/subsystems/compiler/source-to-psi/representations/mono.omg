@@ -2909,6 +2909,8 @@ public machine load_subst(mono: @|mcor|::MonoTable, mid: u64) -> |mcor|::TypeSub
 public const MAX_MONO_ARGS: u64 = |mcor|::MAX_MONO_ARGS;
 public const MAX_MONO_DEPTH: u64 = |mcor|::MAX_MONO_DEPTH;
 public const MAX_MONOS: u64 = |mcor|::MAX_MONOS;
+public const MONO_BUCKET_CAP: u64 = |mcor|::MONO_BUCKET_CAP;
+public const MONO_BUCKET_MASK: u64 = |mcor|::MONO_BUCKET_MASK;
 public const MONO_DONE: u8 = |mcor|::MONO_DONE;
 public const MONO_NONE: u8 = |mcor|::MONO_NONE;
 public const MONO_PENDING: u8 = |mcor|::MONO_PENDING;

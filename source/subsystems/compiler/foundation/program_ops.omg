@@ -246,7 +246,7 @@ public machine lookup_decl_scoped(
     name_l: u64
 ) -> u64 terminates? {
     let h: u64 = |ptab|::fnv1a_mix_u64(|ptab|::fnv1a_span(src, name_s, name_l), parent_decl);
-    walk(src, prog, parent_decl, file_id, want_kind, require_pub, name_s, name_l, h & (|ptab|::DECL_BUCKET_CAP - 1), 0)
+    walk(src, prog, parent_decl, file_id, want_kind, require_pub, name_s, name_l, h & |ptab|::DECL_BUCKET_MASK, 0)
     machine walk(src: @[u8], prog: @ProgramArena, parent_decl: u64, file_id: u64, want_kind: u8, require_pub: bool, name_s: u64, name_l: u64, slot: u64, steps: u64) -> u64
     requires slot < |ptab|::DECL_BUCKET_CAP terminates? {
         transition steps < |ptab|::DECL_BUCKET_CAP {
@@ -260,7 +260,7 @@ public machine lookup_decl_scoped(
         transition {
             cur == 0 -> 0,
             decl_matches_query(src, prog, cur, parent_decl, file_id, want_kind, require_pub, name_s, name_l) -> cur,
-            cur < |ptab|::MAX_DECLS -> walk(src, prog, parent_decl, file_id, want_kind, require_pub, name_s, name_l, (slot + 1) & (|ptab|::DECL_BUCKET_CAP - 1), steps + 1),
+            cur < |ptab|::MAX_DECLS -> walk(src, prog, parent_decl, file_id, want_kind, require_pub, name_s, name_l, (slot + 1) & |ptab|::DECL_BUCKET_MASK, steps + 1),
             _ -> 0
         }
     }
@@ -1753,13 +1753,13 @@ public machine reset_stream_decl_index(sidx: @mutable StreamDeclIndex) terminate
         _ -> {}
     };
     machine clear_b(sidx: @mutable StreamDeclIndex, i: u64) terminates? {
-        transition i < 8192 {
+        transition i < |ptab|::STREAM_DECL_BUCKETS {
             true -> step_b(sidx, i),
             _ -> {}
         }
     }
     machine step_b(sidx: @mutable StreamDeclIndex, i: u64)
-    requires i < 8192 terminates? {
+    requires i < |ptab|::STREAM_DECL_BUCKETS terminates? {
         sidx.buckets[i] = 0;
         transition { _ -> clear_b(sidx, i + 1) }
     }
@@ -1950,17 +1950,17 @@ public machine stream_decl_lookup(
     require_pub: bool
 ) -> u64 terminates? {
     transition sidx.active != 0 && name_hash != 0 {
-        true -> walk(sidx, pkg_id, file_path_hash, name_hash, want_kind, require_pub, sidx.buckets[name_hash & 8191] as u64, 0),
+        true -> walk(sidx, pkg_id, file_path_hash, name_hash, want_kind, require_pub, sidx.buckets[name_hash & |ptab|::STREAM_DECL_BUCKETS_MASK] as u64, 0),
         _ -> 0
     }
     machine walk(sidx: @StreamDeclIndex, pkg_id: u16, fhash: u32, nh: u64, wk: u8, rpub: bool, cur: u64, steps: u64) -> u64 terminates? {
-        transition cur > 0 && cur < 8192 && steps < 64 {
+        transition cur > 0 && cur < |ptab|::MAX_STREAM_DECLS && steps < 64 {
             true -> step(sidx, pkg_id, fhash, nh, wk, rpub, cur, steps),
             _ -> 0
         }
     }
     machine step(sidx: @StreamDeclIndex, pkg_id: u16, fhash: u32, nh: u64, wk: u8, rpub: bool, cur: u64, steps: u64) -> u64
-    requires cur < 8192, steps < 64 terminates? {
+    requires cur < |ptab|::MAX_STREAM_DECLS, steps < 64 terminates? {
         let e: |ptab|::StreamDeclSummary = sidx.entries[cur];
         let hit: bool = e.name_hash == nh
             && e.pkg_id == pkg_id
@@ -1999,16 +1999,16 @@ public machine stream_decl_refresh_data(
         transition { _ -> walk_d(src, prog, pkg_id, fhash, lim, did + 1, sidx) }
     }
     machine find_entry(src: @[u8], prog: @ProgramArena, d: |ptab|::Decl, nh: u64, pkg_id: u16, fhash: u32, sidx: @mutable StreamDeclIndex) terminates? {
-        let head: u64 = sidx.buckets[nh & 8191] as u64;
+        let head: u64 = sidx.buckets[nh & |ptab|::STREAM_DECL_BUCKETS_MASK] as u64;
         walk_b(src, prog, d, nh, pkg_id, fhash, head, 0, sidx)
         machine walk_b(src: @[u8], prog: @ProgramArena, d: |ptab|::Decl, nh: u64, pkg_id: u16, fhash: u32, cur: u64, hops: u64, sidx: @mutable StreamDeclIndex) terminates? {
-            transition cur > 0 && cur < 8192 && hops < 64 {
+            transition cur > 0 && cur < |ptab|::MAX_STREAM_DECLS && hops < 64 {
                 true -> chk_b(src, prog, d, nh, pkg_id, fhash, cur, hops, sidx),
                 _ -> {}
             }
         }
         machine chk_b(src: @[u8], prog: @ProgramArena, d: |ptab|::Decl, nh: u64, pkg_id: u16, fhash: u32, cur: u64, hops: u64, sidx: @mutable StreamDeclIndex)
-        requires cur < 8192, hops < 64 terminates? {
+        requires cur < |ptab|::MAX_STREAM_DECLS, hops < 64 terminates? {
             let e: |ptab|::StreamDeclSummary = sidx.entries[cur];
             let nxt: u64 = sidx.next_chain[cur] as u64;
             transition e.name_hash == nh && e.kind == |ptab|::DECL_DATA && e.pkg_id == pkg_id && e.file_path_hash == fhash {
@@ -2025,13 +2025,13 @@ public machine stream_decl_refresh_data(
         }
     }
     machine refresh_fields(src: @[u8], prog: @ProgramArena, fm: u64, mc: u64, fstart: u64, k: u64, sidx: @mutable StreamDeclIndex) terminates? {
-        transition k < mc && k < 256 && fm < |ptab|::MAX_MEMBERS && fm + k < |ptab|::MAX_MEMBERS && fstart < 16384 && fstart + k < 16384 {
+        transition k < mc && k < 256 && fm < |ptab|::MAX_MEMBERS && fm + k < |ptab|::MAX_MEMBERS && fstart < |ptab|::MAX_STREAM_FIELDS && fstart + k < |ptab|::MAX_STREAM_FIELDS {
             true -> step_rf(src, prog, fm, mc, fstart, k, fm + k, fstart + k, sidx),
             _ -> {}
         }
     }
     machine step_rf(src: @[u8], prog: @ProgramArena, fm: u64, mc: u64, fstart: u64, k: u64, mslot: u64, fslot: u64, sidx: @mutable StreamDeclIndex)
-    requires k < 256, mslot < |ptab|::MAX_MEMBERS, fslot < 16384 terminates? {
+    requires k < 256, mslot < |ptab|::MAX_MEMBERS, fslot < |ptab|::MAX_STREAM_FIELDS terminates? {
         let m: |ptab|::Member = prog.members[mslot];
         let fnh: u64 = match m.name_len > 0 { true -> |ptab|::fnv1a_span(src, m.name_start, m.name_len), _ -> m.name_start };
         let rty: u16 = match m.type_len > 0 {
