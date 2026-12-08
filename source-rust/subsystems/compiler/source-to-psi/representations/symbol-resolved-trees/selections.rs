@@ -247,13 +247,13 @@ impl SymbolResolvedTrees {
         rebase: AuthoredDeclarationSelectionSuffixRebase,
     ) {
         let statements = &mut self.declarations_mut().state_statements;
-        statements.for_each_mut(|handle, statement| {
-            if usize::try_from(handle.arena_index()).expect("tree statement index overflow")
-                > frontier
-            {
-                rebase_tree_statement_occurrences(statement, rebase);
-            }
-        });
+        let handles: Vec<_> = statements
+            .iter_from(frontier)
+            .map(|(handle, _)| handle)
+            .collect();
+        for handle in handles {
+            rebase_tree_statement_occurrences(statements.get_mut(handle), rebase);
+        }
     }
 
     fn validate_proof_fact_rebase(
@@ -298,23 +298,24 @@ impl SymbolResolvedTrees {
         rebase: AuthoredDeclarationSelectionSuffixRebase,
     ) {
         let facts = &mut self.declarations_mut().proof_facts;
-        facts.for_each_mut(|handle, fact| {
-            if usize::try_from(handle.arena_index()).expect("proof fact index overflow") <= frontier
-            {
-                return;
-            }
-            let domain::ProofFact::Membership(membership) = fact else {
-                return;
-            };
-            let Some(occurrence) = membership.authored_domain_selection else {
-                return;
-            };
-            membership.authored_domain_selection = Some(
-                rebase
+        let updates: Vec<_> = facts
+            .iter_from(frontier)
+            .filter_map(|(handle, fact)| {
+                let domain::ProofFact::Membership(membership) = fact else {
+                    return None;
+                };
+                let occurrence = membership.authored_domain_selection?;
+                let rebased = rebase
                     .rebase_appended(occurrence)
-                    .expect("proof membership occurrence was validated before mutation"),
-            );
-        });
+                    .expect("proof membership occurrence was validated before mutation");
+                Some((handle, rebased))
+            })
+            .collect();
+        for (handle, rebased) in updates {
+            if let domain::ProofFact::Membership(membership) = facts.get_mut(handle) {
+                membership.authored_domain_selection = Some(rebased);
+            }
+        }
     }
 
     pub fn record_resolved_authored_declaration_selection(

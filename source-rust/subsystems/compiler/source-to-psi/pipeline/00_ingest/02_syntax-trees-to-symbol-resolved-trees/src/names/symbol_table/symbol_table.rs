@@ -563,7 +563,7 @@ pub(super) fn bind_package_openings(
     use crate::source_resolved::statement::Statement;
     use diagnostics::Diagnostic;
     let types = &mut program.tables.declarations.child_type_references;
-    if types.package_openings.storage_slice().len() <= first_opening {
+    if types.package_openings.len() <= first_opening {
         return Ok(());
     }
     let has_sources = program.symbols.source_files().next().is_some();

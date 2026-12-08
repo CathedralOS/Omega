@@ -5,7 +5,7 @@ use super::{
 };
 use crate::source_resolved::expression::ExpressionTable;
 use crate::source_resolved::name::DiagnosticName;
-use arena::Arena;
+use arena::RetainedArena as Arena;
 use symbols::SymbolHandle;
 
 #[test]

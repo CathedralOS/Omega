@@ -41,7 +41,7 @@ pub(in crate::names) fn resolve_call_target_symbol(
     has_receiver: bool,
     receiver_symbol: SymbolHandle,
     target: &crate::source_resolved::name::DiagnosticName,
-    child_type_references: &arena::Arena<crate::source_resolved::types::TypeReference>,
+    child_type_references: &arena::RetainedArena<crate::source_resolved::types::TypeReference>,
     symbols: &SymbolTable,
 ) -> SymbolHandle {
     if has_receiver && receiver_symbol.is_valid() {

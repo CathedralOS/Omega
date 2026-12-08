@@ -45,7 +45,7 @@ pub(in crate::names) fn resolve_expression_table_call_target_symbol(
     state_symbol: SymbolHandle,
     call: &crate::source_resolved::expression::TableCallExpression,
     expression_table: &crate::source_resolved::expression::ExpressionTable,
-    child_type_references: &arena::Arena<crate::source_resolved::types::TypeReference>,
+    child_type_references: &arena::RetainedArena<crate::source_resolved::types::TypeReference>,
     symbols: &SymbolTable,
 ) -> SymbolHandle {
     if crate::source_resolved::callable_values::callee_uses_value_binding(

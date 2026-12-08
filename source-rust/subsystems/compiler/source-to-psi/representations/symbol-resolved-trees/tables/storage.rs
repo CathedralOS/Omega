@@ -3,7 +3,7 @@
 use crate::{
     data, domain, expression, mathematical, proposition, signature, state, statement, types, wire,
 };
-use arena::{Arena, Handle};
+use arena::{Handle, RetainedArena as Arena, RetainedRows};
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub struct SymbolResolvedDeclarationStorage {
     pub runtime_callable_contracts:
@@ -13,7 +13,7 @@ pub struct SymbolResolvedDeclarationStorage {
     pub data_type_parameters: Arena<data::TypeParameter>,
     pub declared_type_equations: Arena<crate::source_resolved::machine::DeclaredTypeEquation>,
     pub proof_facts: Arena<domain::ProofFact>,
-    pub(crate) proof_fact_source_spans: Vec<Option<source_text::SourceSpan>>,
+    pub(crate) proof_fact_source_spans: RetainedRows<Option<source_text::SourceSpan>>,
     pub domain_path_members: Arena<crate::source_resolved::name::DiagnosticName>,
     pub operator_path_members: Arena<crate::source_resolved::name::DiagnosticName>,
     pub proposition_binders: Arena<proposition::PropositionBinder>,

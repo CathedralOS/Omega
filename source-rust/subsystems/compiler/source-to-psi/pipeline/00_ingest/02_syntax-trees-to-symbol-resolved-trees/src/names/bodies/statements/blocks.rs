@@ -11,7 +11,7 @@ use crate::names::expressions::assign_statement_expression_symbols;
 use crate::names::scopes::MachineScope;
 use crate::source_resolved::{expression, name, signature, statement, types};
 use crate::source_symbols::SymbolTable;
-use arena::{Arena, HandleSpan};
+use arena::{HandleSpan, RetainedArena as Arena};
 use symbols::SymbolHandle;
 
 pub(in crate::names) struct BlockScopeRouting<'scope> {

@@ -45,7 +45,7 @@ mod type_aliases;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_symbols::SymbolTable;
 use crate::tables::resolved_declarations;
-use arena::Arena;
+use arena::RetainedArena as Arena;
 use symbols::{SymbolHandle, SymbolKind};
 
 use crate::names::lookup::top_level_symbol_for_source;

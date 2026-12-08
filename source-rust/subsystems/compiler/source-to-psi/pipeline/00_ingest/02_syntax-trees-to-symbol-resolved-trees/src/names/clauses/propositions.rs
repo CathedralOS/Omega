@@ -4,7 +4,7 @@ use crate::source_resolved::expression::{
 };
 use crate::source_resolved::types::TypeConstraint;
 use crate::source_symbols::SymbolTable;
-use arena::{Arena, HandleSpan};
+use arena::{HandleSpan, RetainedArena as Arena};
 use symbols::{SymbolHandle, SymbolKind};
 
 use crate::names::expressions::{NameRole, assign_struct_literal_symbols};

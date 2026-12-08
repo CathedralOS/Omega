@@ -83,13 +83,8 @@ pub(crate) fn normalize_service_reaches(
     use crate::lowering::lowerer::PendingSignatureLocation;
 
     let has_new_traits = program.traits.len() > first_roots.traits;
-    let has_new_invokes = program
-        .tables
-        .declarations
-        .signature_invokes
-        .storage_slice()
-        .len()
-        > first_storage.signature_invokes;
+    let has_new_invokes =
+        program.tables.declarations.signature_invokes.len() > first_storage.signature_invokes;
     if seeded
         && !has_new_traits
         && machine_service_reaches.is_empty()
@@ -673,7 +668,7 @@ fn machine_parameter_spans(
 }
 
 fn collect_parameter_spans(
-    arena: &arena::Arena<TypeParameter>,
+    arena: &arena::RetainedArena<TypeParameter>,
     span: arena::HandleSpan<TypeParameter>,
     spans: &mut Vec<arena::HandleSpan<TypeParameter>>,
 ) {

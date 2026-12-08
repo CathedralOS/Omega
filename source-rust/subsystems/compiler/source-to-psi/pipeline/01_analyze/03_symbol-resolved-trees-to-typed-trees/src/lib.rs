@@ -141,7 +141,7 @@ pub(crate) mod tables {
     use crate::source_state::TypedTreeTables;
     use crate::source_state::expression::ExpressionTable;
     use crate::source_state::statement::StatementTable;
-    use arena::Arena;
+    use arena::RetainedArena;
 
     pub(crate) fn expression_table(tables: &TypedTreeTables) -> &ExpressionTable {
         &tables.expression_table
@@ -163,7 +163,7 @@ pub(crate) mod tables {
         &source.tables.bodies.statements
     }
 
-    pub(crate) fn type_constraints(source: &SymbolResolvedTrees) -> &Arena<TypeConstraint> {
+    pub(crate) fn type_constraints(source: &SymbolResolvedTrees) -> &RetainedArena<TypeConstraint> {
         &source.tables.types.constraints
     }
 

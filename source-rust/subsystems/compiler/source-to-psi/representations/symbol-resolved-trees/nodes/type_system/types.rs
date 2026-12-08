@@ -1,4 +1,4 @@
-use arena::{Arena, Handle, HandleSpan, RetainedArena};
+use arena::{Handle, HandleSpan, RetainedArena, RetainedArena as Arena};
 use std::fmt;
 use std::ops::{Deref, DerefMut};
 use symbols::SymbolHandle;
@@ -235,9 +235,9 @@ pub struct ReceivingApplicationConflict {
 /* Copying/moving type storage keeps its receiving records under the same owner. */
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub struct TypeReferenceArena {
-    pub package_openings: Arena<PackageOpening>,
-    references: Arena<TypeReference>,
-    pub receiving_applications: Arena<ReceivingApplication>,
+    pub package_openings: RetainedArena<PackageOpening>,
+    references: RetainedArena<TypeReference>,
+    pub receiving_applications: RetainedArena<ReceivingApplication>,
 }
 
 impl TypeReferenceArena {
@@ -265,7 +265,7 @@ impl TypeReferenceArena {
 }
 
 impl Deref for TypeReferenceArena {
-    type Target = Arena<TypeReference>;
+    type Target = RetainedArena<TypeReference>;
     fn deref(&self) -> &Self::Target {
         &self.references
     }

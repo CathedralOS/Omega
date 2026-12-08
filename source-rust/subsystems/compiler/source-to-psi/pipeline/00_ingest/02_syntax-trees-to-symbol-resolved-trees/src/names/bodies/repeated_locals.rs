@@ -214,7 +214,7 @@ fn record_opening_names<'program>(
 /// arm, pushed on entry to the arm and popped on exit.
 struct ArmBindings<'walk> {
     expressions: &'walk ExpressionTable,
-    statements: &'walk arena::Arena<Statement>,
+    statements: &'walk arena::RetainedArena<Statement>,
     child_types: &'walk crate::source_resolved::types::TypeReferenceArena,
     opened_scope: Vec<&'walk PackageOpening>,
     type_parameters: &'walk [TypeParameter],

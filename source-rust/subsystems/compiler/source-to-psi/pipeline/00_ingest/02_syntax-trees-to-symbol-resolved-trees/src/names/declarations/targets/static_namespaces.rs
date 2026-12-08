@@ -176,7 +176,7 @@ pub(in crate::names) fn normalize_expression_module_call(
 pub(in crate::names) fn normalize_statement_module_call(
     symbols: &crate::source_symbols::SymbolTable,
     binders: &[TypeParameter],
-    members: &arena::Arena<DiagnosticName>,
+    members: &arena::RetainedArena<DiagnosticName>,
     call: &mut crate::source_resolved::statement::Call,
 ) -> Option<SymbolHandle> {
     use crate::source_symbols::JoinedPath;

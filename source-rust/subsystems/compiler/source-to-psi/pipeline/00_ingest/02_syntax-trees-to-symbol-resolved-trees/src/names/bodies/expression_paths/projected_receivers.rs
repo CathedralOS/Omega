@@ -11,7 +11,7 @@ use crate::source_resolved::signature::StateParameter;
 use crate::source_resolved::statement::Statement;
 use crate::source_resolved::types::TypeReference;
 use crate::source_symbols::SymbolTable;
-use arena::Arena;
+use arena::RetainedArena as Arena;
 use symbols::{SymbolHandle, SymbolKind};
 
 use crate::names::scopes::MachineScope;
