@@ -238,13 +238,13 @@ impl SmallDistances {
     }
 }
 
-struct Distances {
-    values: ValueRows<Option<Weight>>,
-    zero: Option<Weight>,
+struct Distances<T = Weight> {
+    values: ValueRows<Option<T>>,
+    zero: Option<T>,
 }
 
-impl Distances {
-    fn get_mut(&mut self, subject: Subject) -> Option<&mut Option<Weight>> {
+impl<T: Clone> Distances<T> {
+    fn get_mut(&mut self, subject: Subject) -> Option<&mut Option<T>> {
         match subject {
             Subject::Zero => Some(&mut self.zero),
             Subject::Value(id, _) => self.values.get_mut(id),
@@ -579,28 +579,46 @@ impl Prover<'_> {
             values: self.definitions.like(None),
             zero: None,
         };
-        let mut frontier = BTreeMap::new();
+        let mut frontier: Vec<(Subject, Label)> = Vec::new();
         for &id in &graph.positive_starts {
             if let Some(distance) = best.get_mut(id)
                 && distance.is_none()
             {
                 *distance = Some(Weight::ZERO);
-                frontier.insert(
+                frontier.push((
                     id,
                     Label {
                         distance: Weight::ZERO,
                         parent: None,
                     },
-                );
+                ));
             }
         }
         let mut reached = frontier.len();
         let mut steps = Vec::new();
         let mut depth = 0;
+        let mut next: Vec<(Subject, Label)> = Vec::new();
+        let mut next_slot = Distances {
+            values: self.definitions.like(None),
+            zero: None,
+        };
         while !frontier.is_empty() {
-            let mut next = BTreeMap::new();
+            next.clear();
             depth += 1;
-            for (at, label) in frontier {
+            let push_next = |next: &mut Vec<(Subject, Label)>,
+                             next_slot: &mut Distances<usize>,
+                             subject: Subject,
+                             label: Label| {
+                if let Some(slot) = next_slot.get_mut(subject) {
+                    if let Some(idx) = *slot {
+                        next[idx].1 = label;
+                    } else {
+                        *slot = Some(next.len());
+                        next.push((subject, label));
+                    }
+                }
+            };
+            for (at, label) in frontier.drain(..) {
                 for edge in graph.outgoing(at) {
                     let distance = label.distance.add(&edge.weight);
                     let Some(bound) = best.get_mut(edge.neighbor) else {
@@ -621,7 +639,9 @@ impl Prover<'_> {
                     if depth >= reached {
                         return Search::Cycle(cycle(&steps, index, edge.neighbor));
                     }
-                    next.insert(
+                    push_next(
+                        &mut next,
+                        &mut next_slot,
                         edge.neighbor,
                         Label {
                             distance,
@@ -653,7 +673,9 @@ impl Prover<'_> {
                         if depth >= reached {
                             return Search::Cycle(cycle(&steps, index, subject));
                         }
-                        next.insert(
+                        push_next(
+                            &mut next,
+                            &mut next_slot,
                             subject,
                             Label {
                                 distance,
@@ -679,7 +701,9 @@ impl Prover<'_> {
                         if depth >= reached {
                             return Search::Cycle(cycle(&steps, index, Subject::Zero));
                         }
-                        next.insert(
+                        push_next(
+                            &mut next,
+                            &mut next_slot,
                             Subject::Zero,
                             Label {
                                 distance,
@@ -689,7 +713,12 @@ impl Prover<'_> {
                     }
                 }
             }
-            frontier = next;
+            for &(subject, _) in &next {
+                if let Some(slot) = next_slot.get_mut(subject) {
+                    *slot = None;
+                }
+            }
+            std::mem::swap(&mut frontier, &mut next);
         }
         Search::Unreachable
     }
@@ -910,32 +939,34 @@ fn backward_path(steps: &[Step], mut index: usize) -> Vec<Step> {
 
 fn cycle(steps: &[Step], index: usize, end: Subject) -> Vec<Step> {
     let selected = path(steps, index);
-    let mut positions = BTreeMap::new();
+    let mut positions: Vec<(Subject, usize)> = Vec::with_capacity(selected.len() + 1);
     for (position, value) in selected
         .iter()
         .map(|step| step.from)
         .chain([end])
         .enumerate()
     {
-        if let Some(begin) = positions.insert(value, position) {
+        if let Some(&(_, begin)) = positions.iter().find(|&&(subject, _)| subject == value) {
             return selected[begin..position].to_vec();
         }
+        positions.push((value, position));
     }
     unreachable!("a walk with at least as many edges as reached subjects repeats a subject")
 }
 
 fn cycle_backward(steps: &[Step], index: usize, end: Subject) -> Vec<Step> {
     let selected = backward_path(steps, index);
-    let mut positions = BTreeMap::new();
+    let mut positions: Vec<(Subject, usize)> = Vec::with_capacity(selected.len() + 1);
     for (position, value) in selected
         .iter()
         .map(|step| step.from)
         .chain([end])
         .enumerate()
     {
-        if let Some(begin) = positions.insert(value, position) {
+        if let Some(&(_, begin)) = positions.iter().find(|&&(subject, _)| subject == value) {
             return selected[begin..position].to_vec();
         }
+        positions.push((value, position));
     }
     unreachable!(
         "a backward walk with at least as many edges as reached subjects repeats a subject"

@@ -69,7 +69,7 @@ use super::super::{
 
 /// Returns `(root, sibling)` operand pairs for one-step endpoint chains
 /// (shifts always root at the value, never the count).
-fn chain_operands(expression: &ScalarTerm) -> Vec<(&ScalarTerm, &ScalarTerm)> {
+fn chain_operands(expression: &ScalarTerm) -> [Option<(&ScalarTerm, &ScalarTerm)>; 2] {
     match expression {
         ScalarTerm::ExactIntegerDivide { left, right, .. }
         | ScalarTerm::WrappingIntegerDivide { left, right, .. }
@@ -77,16 +77,16 @@ fn chain_operands(expression: &ScalarTerm) -> Vec<(&ScalarTerm, &ScalarTerm)> {
         | ScalarTerm::ExactIntegerRemainder { left, right, .. }
         | ScalarTerm::WrappingIntegerRemainder { left, right, .. }
         | ScalarTerm::WrappingIntegerSubtract { left, right, .. }
-        | ScalarTerm::SaturatingIntegerSubtract { left, right, .. } => vec![(left, right)],
+        | ScalarTerm::SaturatingIntegerSubtract { left, right, .. } => [Some((left, right)), None],
         ScalarTerm::WrappingIntegerAdd { left, right, .. }
         | ScalarTerm::SaturatingIntegerAdd { left, right, .. }
         | ScalarTerm::IntegerBitwiseAnd { left, right, .. }
         | ScalarTerm::IntegerBitwiseOr { left, right, .. } => {
-            vec![(left, right), (right, left)]
+            [Some((left, right)), Some((right, left))]
         }
         ScalarTerm::ExactIntegerShiftLeft { value, count, .. }
-        | ScalarTerm::ExactIntegerShiftRight { value, count, .. } => vec![(value, count)],
-        _ => Vec::new(),
+        | ScalarTerm::ExactIntegerShiftRight { value, count, .. } => [Some((value, count)), None],
+        _ => [None, None],
     }
 }
 
@@ -346,7 +346,7 @@ impl Prover<'_> {
         direction: Direction,
     ) -> Option<Bound> {
         let mut best: Option<Bound> = None;
-        for (root, sibling) in chain_operands(expression) {
+        for (root, sibling) in chain_operands(expression).into_iter().flatten() {
             if !matches!(root, ScalarTerm::Value { .. }) {
                 continue;
             }
@@ -553,7 +553,7 @@ impl Prover<'_> {
         expression: &ScalarTerm,
         direction: Direction,
     ) -> Option<Bound> {
-        for (root, sibling) in chain_operands(expression) {
+        for (root, sibling) in chain_operands(expression).into_iter().flatten() {
             let (ScalarTerm::Value { .. }, ScalarTerm::Value { id, .. }) = (root, sibling) else {
                 continue;
             };
