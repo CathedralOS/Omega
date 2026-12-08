@@ -1083,8 +1083,20 @@ public machine plan_regalloc(
             true -> match op {
                 4  -> match ins.imm != 0 { true -> 512, _ -> 0 },  // policy ADD: x9
                 5  -> match ins.imm != 0 { true -> 512, _ -> 0 },  // policy SUB: x9
+                16 -> 1536,  // INDEX_READ: x9, x10
+                17 -> 1536,  // INDEX_WRITE: x9, x10
                 19 -> match ins.imm != 0 { true -> 512, _ -> 0 },  // policy MUL: x9
                 21 -> 512,   // MOD (spilled rn): x9
+                35 -> 512,   // SLICE_LEN: x9
+                36 -> 1536,  // SLICE_READ: x9, x10
+                37 -> 512,   // MAKE_SLICE: x9
+                42 -> 1536,  // SLICE_WRITE: x9, x10
+                43 -> 1536,  // MAKE_SUBSLICE: x9, x10
+                45 -> 512,   // GET_TAG: x9
+                46 -> 512,   // CASE_PAYLOAD: x9
+                82 -> 512,   // BYTE_VIEW_EST: x9
+                83 -> 1536,  // WIRE_LOAD: x9, x10
+                84 -> 1536,  // WIRE_STORE: x9, x10
                 106 -> 1536, // SIMD_PACKED_MEM: x9, x10
                 110 -> 512,  // SELECT_MACHINE: x9
                 111 -> 512,  // CALL_INDIRECT: x9

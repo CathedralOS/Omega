@@ -21,13 +21,13 @@ public machine emit_simd_splat(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc
         _ -> |enc|::a64_str_q_sp(|enc|::REG_V7, |enc|::val_off(pc, inst.dst), out)
     }
 }
-public machine emit_simd_ld(pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
-    |enc|::a64_ldr_q_sp(|enc|::REG_V0, |enc|::place_off(inst.arg0), out)
+public machine emit_simd_ld(ir: @|fir|::FlatIR, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+    |enc|::a64_ldr_q_sp(|enc|::REG_V0, |enc|::a64_place_off(ir, inst.arg0), out)
         && |enc|::a64_str_q_sp(|enc|::REG_V0, |enc|::val_off(pc, inst.dst), out)
 }
-public machine emit_simd_st(pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+public machine emit_simd_st(ir: @|fir|::FlatIR, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     |enc|::a64_ldr_q_sp(|enc|::REG_V0, |enc|::val_off(pc, inst.arg1), out)
-        && |enc|::a64_str_q_sp(|enc|::REG_V0, |enc|::place_off(inst.dst), out)
+        && |enc|::a64_str_q_sp(|enc|::REG_V0, |enc|::a64_place_off(ir, inst.dst), out)
 }
 public machine emit_simd_bin(pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     let ety: u16 = |fir|::simd_elem_ty_of(inst.type_id);
@@ -447,7 +447,7 @@ machine emit_pk_tbl2(plan: @|ra|::RegAllocPlan, pc: u64, idx_v: u64, vd: u32, vn
 // Generic AoS <-> SoA structure load/store primitives (OP_SIMD_PACKED_MEM = 106).
 public machine emit_simd_packed_mem(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     let pk: u64 = inst.imm & 255;
-    let ok_dst: bool = |enc|::emit_word(out, |enc|::enc_add_imm(|enc|::REG_X9, |enc|::REG_SP, |enc|::place_off(inst.dst) as u32));
+    let ok_dst: bool = |enc|::a64_add_reg_off(|enc|::REG_X9, |enc|::REG_SP, |enc|::a64_place_off(ir, inst.dst) as u64, out);
     let ok_s0: bool = |enc|::a64_load_val_gpr(ir, plan, pc, inst.arg0, |enc|::REG_X10, out);
     ok_dst && ok_s0 && match pk {
         // vdeinterleave3_u8x16: ld3.16b {v0..v2}, [x10]; st1.16b {v0..v2}, [x9]
