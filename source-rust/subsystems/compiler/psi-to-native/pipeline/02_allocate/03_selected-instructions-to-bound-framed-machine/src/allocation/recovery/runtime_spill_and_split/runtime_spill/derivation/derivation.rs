@@ -29,6 +29,7 @@ pub(crate) struct RuntimeSpillDerivation<'env> {
     pub register_instruction_spans: Vec<Option<(usize, usize, bool)>>,
     pub definition_anchors: Vec<Option<usize>>,
     pub crossed_unit_write: bool,
+    pub has_established_store_retains: bool,
     pub retained_uses: BTreeSet<(SelectedInstructionId, u16)>,
     pub victim: VirtualRegister,
     pub lineage: VictimLineage,
@@ -188,7 +189,7 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
         reuse_slots,
         excluded_slots,
     );
-    let definition_anchors = scanned
+    let definition_anchors: Vec<Option<usize>> = scanned
         .definitions
         .iter()
         .map(|definition| match definition.position {
@@ -202,6 +203,51 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
             super::StoragePosition::BlockStart => None,
         })
         .collect();
+    let has_established_store_retains = !scanned.retained_uses.is_empty();
+    let store_writes_victim_class = {
+        let physical = environment.physical().model();
+        let store_writes = checked
+            .store_clobbers
+            .iter()
+            .chain(&checked.address.clobbers)
+            .chain(&checked.store.implicit_defs)
+            .chain(&checked.address.implicit_defs);
+        physical
+            .classes
+            .iter()
+            .find(|row| row.id == scanned.victim.class)
+            .is_none_or(|row| {
+                row.views.iter().any(|view_id| {
+                    physical
+                        .views
+                        .get(usize::from(view_id.0))
+                        .is_some_and(|view| {
+                            view.id == *view_id
+                                && view.allocatable
+                                && store_writes.clone().any(|unit| {
+                                    view.units.contains(unit) || view.write_units.contains(unit)
+                                })
+                        })
+                })
+            })
+    };
+    if span_policy != RuntimeSpillSpanPolicy::PerUse && !store_writes_victim_class {
+        retain_immediate_post_def_uses(
+            function,
+            register,
+            scanned.victim,
+            &scanned.definitions,
+            &definition_anchors,
+            &scanned.self_pass_edges,
+            &scanned.dedicated_tie_uses,
+            &scanned.use_positions,
+            &spans.shared_reload,
+            &spans.span_closes,
+            &assignment.elided_instructions,
+            scanned.uses,
+            &mut scanned.retained_uses,
+        );
+    }
     Ok(RuntimeSpillDerivation {
         block_count: function.blocks.len(),
         use_blocks: scanned.use_blocks,
@@ -211,6 +257,7 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
         register_instruction_spans: scanned.register_instruction_spans,
         definition_anchors,
         crossed_unit_write: spans.crossed_unit_write,
+        has_established_store_retains,
         retained_uses: scanned.retained_uses,
         victim: scanned.victim.clone(),
         lineage: scanned.lineage,
@@ -229,4 +276,181 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
         bits_conversion: checked.bits_conversion,
         width: scanned.width,
     })
+}
+
+/// Retain uses of `register` that immediately follow its definition (with zero
+/// intervening instructions), plus any subsequent unpinned uses in the same
+/// unbroken `shared_reload` span when the definition is unpinned. Because the
+/// spill store has no clobbers and a reload at the very next instruction would
+/// occupy the same single register slot back-to-back, retaining the live value
+/// avoids emitting a redundant `Store64` followed immediately by `Load64Frame`
+/// without increasing register pressure. Always leaves at least one remaining
+/// reloaded use so the spill strictly shortens `register`'s live range; the
+/// `RuntimeSpillSpanPolicy::PerUse` fallback skips this retention entirely.
+#[allow(clippy::too_many_arguments)]
+fn retain_immediate_post_def_uses(
+    function: &selected_instructions::SelectedFunction,
+    register: VirtualRegisterId,
+    victim: &VirtualRegister,
+    definitions: &[StorageDefinition],
+    definition_anchors: &[Option<usize>],
+    self_pass_edges: &[SelfPassBackEdge],
+    dedicated_tie_uses: &[BTreeSet<(usize, u16)>],
+    use_positions: &[slot::BlockUsePositions],
+    shared_reload: &[bool],
+    span_closes: &[Vec<usize>],
+    elided_instructions: &[(usize, SelectedInstructionId)],
+    total_reloaded_uses: usize,
+    retained_uses: &mut BTreeSet<(SelectedInstructionId, u16)>,
+) {
+    use register_model::RegisterOperandAccess;
+
+    let mut remaining_reloaded = total_reloaded_uses;
+    if remaining_reloaded <= 1 {
+        return;
+    }
+
+    let collect_retainable_ops = |block_index: usize,
+                                  idx: usize,
+                                  def_is_fixed: bool,
+                                  retained: &BTreeSet<(SelectedInstructionId, u16)>|
+     -> Option<(SelectedInstructionId, Vec<u16>)> {
+        let block = &function.blocks[block_index];
+        let inst = block.instructions.get(idx)?;
+        if elided_instructions.contains(&(block_index, inst.id)) {
+            return None;
+        }
+        if self_pass_edges.iter().any(|edge| {
+            edge.block_index == block_index && edge.removed_instructions.contains(&inst.id)
+        }) {
+            return None;
+        }
+        if def_is_fixed
+            && (inst
+                .operands
+                .iter()
+                .any(|o| o.fixed_view.is_some() || o.early_clobber)
+                || span_closes[block_index].binary_search(&idx).is_ok())
+        {
+            return None;
+        }
+        let mut ops = Vec::new();
+        for op in &inst.operands {
+            if op.virtual_register != register {
+                continue;
+            }
+            if op.access != RegisterOperandAccess::Use
+                || op.fixed_view.is_some()
+                || op.tied_to.is_some()
+                || op.early_clobber
+                || dedicated_tie_uses[block_index].contains(&(idx, op.operand))
+                || retained.contains(&(inst.id, op.operand))
+                || inst
+                    .operands
+                    .iter()
+                    .any(|other| other.tied_to == Some(op.operand))
+            {
+                return None;
+            }
+            ops.push(op.operand);
+        }
+        if ops.is_empty() {
+            return None;
+        }
+        Some((inst.id, ops))
+    };
+
+    for (definition, &anchor) in definitions.iter().zip(definition_anchors) {
+        if definition.register != register {
+            continue;
+        }
+        let block_index = definition.block_index;
+        let block = &function.blocks[block_index];
+        let (use_idx, def_is_fixed) = match definition.position {
+            super::StoragePosition::AfterInstruction(def_id) => {
+                let Some(def_idx) = anchor else {
+                    continue;
+                };
+                if elided_instructions.contains(&(block_index, def_id)) {
+                    continue;
+                }
+                let def_inst = &block.instructions[def_idx];
+                let mut def_op = None;
+                let mut invalid_def = false;
+                for op in &def_inst.operands {
+                    if op.virtual_register == register {
+                        if op.access != RegisterOperandAccess::Def
+                            || op.tied_to.is_some()
+                            || op.early_clobber
+                        {
+                            invalid_def = true;
+                            break;
+                        }
+                        def_op = Some(op);
+                    }
+                }
+                let Some(def_op) = def_op else {
+                    continue;
+                };
+                if invalid_def {
+                    continue;
+                }
+                (def_idx + 1, def_op.fixed_view.is_some())
+            }
+            super::StoragePosition::BlockStart => (0, victim.entry_fixed_view.is_some()),
+            super::StoragePosition::AfterUseDef { .. } => continue,
+        };
+
+        let Some((first_id, first_ops)) =
+            collect_retainable_ops(block_index, use_idx, def_is_fixed, retained_uses)
+        else {
+            continue;
+        };
+        if remaining_reloaded <= first_ops.len() {
+            continue;
+        }
+        for op in first_ops {
+            retained_uses.insert((first_id, op));
+            remaining_reloaded -= 1;
+        }
+
+        if def_is_fixed || !shared_reload[block_index] {
+            continue;
+        }
+        let closes = &span_closes[block_index];
+        let positions = &use_positions[block_index];
+        let mut prev_idx = use_idx;
+        for &next_idx in &positions.unpinned {
+            if next_idx <= prev_idx {
+                continue;
+            }
+            let has_close = closes[closes.partition_point(|&c| c < prev_idx)..]
+                .first()
+                .is_some_and(|&c| c < next_idx);
+            if has_close {
+                break;
+            }
+            let has_pinned_or_dedicated = positions
+                .pinned
+                .iter()
+                .chain(&positions.dedicated)
+                .any(|&p| p > prev_idx && p <= next_idx);
+            if has_pinned_or_dedicated {
+                break;
+            }
+            let Some((next_id, next_ops)) =
+                collect_retainable_ops(block_index, next_idx, false, retained_uses)
+            else {
+                break;
+            };
+            if remaining_reloaded <= next_ops.len() {
+                break;
+            }
+            for op in next_ops {
+                retained_uses.insert((next_id, op));
+                remaining_reloaded -= 1;
+            }
+            prev_idx = next_idx;
+        }
+    }
 }

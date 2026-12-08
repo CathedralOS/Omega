@@ -464,7 +464,7 @@ pub(crate) fn apply_runtime_spill(
                 let mut next_register = admitted.first_register;
                 let allow_same_slot_elision = admitted.bits_conversion.is_none()
                     && admitted.width == SpillWidth::Word
-                    && admitted.retained_uses.is_empty();
+                    && !admitted.has_established_store_retains;
                 for block_index in 0..admitted.block_count {
                     let self_pass = admitted
                         .self_pass_edges
