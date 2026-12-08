@@ -601,6 +601,12 @@ fn is_plain_store_instruction(kind: SelectedInstructionKind) -> bool {
         kind,
         SelectedInstructionKind::Store { .. }
             | SelectedInstructionKind::Store64 { .. }
+            | SelectedInstructionKind::Store8Frame { .. }
+            | SelectedInstructionKind::Store16Frame { .. }
+            | SelectedInstructionKind::Store32Frame { .. }
+            | SelectedInstructionKind::PackedStore128Frame { .. }
+            | SelectedInstructionKind::StoreIndexed { .. }
+            | SelectedInstructionKind::PackedStore32Indexed
             | SelectedInstructionKind::StoreEncodedScalar
             | SelectedInstructionKind::StorePacked { .. }
             | SelectedInstructionKind::PackedStore32 { .. }
@@ -608,6 +614,136 @@ fn is_plain_store_instruction(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedStore128 { .. }
             | SelectedInstructionKind::PackedStore256 { .. }
             | SelectedInstructionKind::ZeroBytes
+    )
+}
+
+fn is_packed_memory_write_instruction(kind: SelectedInstructionKind) -> bool {
+    matches!(
+        kind,
+        SelectedInstructionKind::PackedAddI16x8
+            | SelectedInstructionKind::PackedSubI16x8
+            | SelectedInstructionKind::PackedShuffleI16x8 { .. }
+            | SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. }
+            | SelectedInstructionKind::PackedShiftRightArithmeticI16x8 { .. }
+            | SelectedInstructionKind::PackedWidenU8x8ToI16x8
+            | SelectedInstructionKind::PackedNarrowI16x8ToU8x8Saturating
+            | SelectedInstructionKind::PackedLoadI16x4ZeroExtend
+            | SelectedInstructionKind::PackedWidenU8x4ToI16x8
+            | SelectedInstructionKind::PackedNarrowI16x8ToU8x4Saturating
+            | SelectedInstructionKind::PackedAddU8x16
+            | SelectedInstructionKind::PackedMinI16x8
+            | SelectedInstructionKind::PackedCmpGtI16x8
+            | SelectedInstructionKind::PackedBitAndI16x8
+            | SelectedInstructionKind::PackedBitAndNotI16x8
+            | SelectedInstructionKind::PackedAddU32x4
+            | SelectedInstructionKind::PackedUdotU8x16ToU32x4
+            | SelectedInstructionKind::PackedBitXorU64x2
+            | SelectedInstructionKind::PackedClmulStepU64x2
+            | SelectedInstructionKind::PackedAddF32x4
+            | SelectedInstructionKind::PackedSubF32x4
+            | SelectedInstructionKind::PackedMulF32x4
+            | SelectedInstructionKind::PackedFmaF32x4
+            | SelectedInstructionKind::PackedFmaF64x2
+            | SelectedInstructionKind::PackedTableLookup2U8x16
+            | SelectedInstructionKind::PackedAbsDiffI16x8
+            | SelectedInstructionKind::PackedMulI16x8
+            | SelectedInstructionKind::PackedTblU8x16
+            | SelectedInstructionKind::PackedBitOrU8x16
+            | SelectedInstructionKind::PackedCmpEqU8x16
+            | SelectedInstructionKind::PackedCmpGtI8x16
+            | SelectedInstructionKind::PackedBitAndU8x16
+            | SelectedInstructionKind::PackedMovemaskU8x16
+            | SelectedInstructionKind::PackedShiftLeftU32x4 { .. }
+            | SelectedInstructionKind::PackedShiftRightLogicalU32x4 { .. }
+            | SelectedInstructionKind::PackedShiftLeftI16x8 { .. }
+            | SelectedInstructionKind::PackedShiftRightLogicalI16x8 { .. }
+            | SelectedInstructionKind::PackedShiftLeftU64x2 { .. }
+            | SelectedInstructionKind::PackedShiftRightLogicalU64x2 { .. }
+            | SelectedInstructionKind::PackedShiftLeftBytesU8x16 { .. }
+            | SelectedInstructionKind::PackedShiftRightBytesU8x16 { .. }
+            | SelectedInstructionKind::PackedShuffleU32x4 { .. }
+            | SelectedInstructionKind::PackedAlignRightBytesU8x16 { .. }
+            | SelectedInstructionKind::PackedBitAndU32x4
+            | SelectedInstructionKind::PackedBitAndNotU32x4
+            | SelectedInstructionKind::PackedBitXorU32x4
+            | SelectedInstructionKind::PackedBitOrU32x4
+            | SelectedInstructionKind::PackedSubU8x16
+            | SelectedInstructionKind::PackedMinU8x16
+            | SelectedInstructionKind::PackedMaxU8x16
+            | SelectedInstructionKind::PackedCmpEqU32x4
+            | SelectedInstructionKind::PackedCmpGtI32x4
+            | SelectedInstructionKind::PackedDivF32x4
+            | SelectedInstructionKind::PackedAddF64x2
+            | SelectedInstructionKind::PackedSubF64x2
+            | SelectedInstructionKind::PackedMulF64x2
+            | SelectedInstructionKind::PackedDivF64x2
+            | SelectedInstructionKind::PackedMinF32x4
+            | SelectedInstructionKind::PackedMaxF32x4
+            | SelectedInstructionKind::PackedMinF64x2
+            | SelectedInstructionKind::PackedMaxF64x2
+            | SelectedInstructionKind::PackedNegF32x4
+            | SelectedInstructionKind::PackedBitSelectF32x4
+            | SelectedInstructionKind::PackedCmpEqF32x4
+            | SelectedInstructionKind::PackedCmpLtF32x4
+            | SelectedInstructionKind::PackedCmpLeF32x4
+            | SelectedInstructionKind::PackedCmpEqF64x2
+            | SelectedInstructionKind::PackedCmpLtF64x2
+            | SelectedInstructionKind::PackedCmpLeF64x2
+            | SelectedInstructionKind::PackedMulHighI16x8
+            | SelectedInstructionKind::PackedMulHighRoundScaleI16x8
+            | SelectedInstructionKind::PackedAddU64x2
+            | SelectedInstructionKind::PackedSubU64x2
+            | SelectedInstructionKind::PackedMaxI16x8
+            | SelectedInstructionKind::PackedCmpEqI16x8
+            | SelectedInstructionKind::PackedSaturatingAddU8x16
+            | SelectedInstructionKind::PackedSaturatingSubU8x16
+            | SelectedInstructionKind::PackedSaturatingAddI8x16
+            | SelectedInstructionKind::PackedSaturatingSubI8x16
+            | SelectedInstructionKind::PackedSaturatingAddI16x8
+            | SelectedInstructionKind::PackedSaturatingSubI16x8
+            | SelectedInstructionKind::PackedSaturatingAddU16x8
+            | SelectedInstructionKind::PackedSaturatingSubU16x8
+            | SelectedInstructionKind::PackedMinI8x16
+            | SelectedInstructionKind::PackedMaxI8x16
+            | SelectedInstructionKind::PackedMinU16x8
+            | SelectedInstructionKind::PackedMaxU16x8
+            | SelectedInstructionKind::PackedMinI32x4
+            | SelectedInstructionKind::PackedMaxI32x4
+            | SelectedInstructionKind::PackedMinU32x4
+            | SelectedInstructionKind::PackedMaxU32x4
+            | SelectedInstructionKind::PackedAvgU8x16
+            | SelectedInstructionKind::PackedAvgU16x8
+            | SelectedInstructionKind::PackedMulHighU16x8
+            | SelectedInstructionKind::PackedMulAddWordsToI32x4
+            | SelectedInstructionKind::PackedCmpEqU64x2
+            | SelectedInstructionKind::PackedCmpGtI64x2
+            | SelectedInstructionKind::PackedMulI32x4
+            | SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. }
+            | SelectedInstructionKind::PackedWidenI16x4ToI32x4
+            | SelectedInstructionKind::PackedNarrowI32x4ToI16x4Saturating
+            | SelectedInstructionKind::PackedSubI32x4
+            | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
+            | SelectedInstructionKind::PackedDeinterleave3U8x16
+            | SelectedInstructionKind::PackedInterleave3U8x16
+            | SelectedInstructionKind::PackedDeinterleave4U8x16
+            | SelectedInstructionKind::PackedInterleave4U8x16
+            | SelectedInstructionKind::PackedInterleave4U8x8
+            | SelectedInstructionKind::PackedConcatU8x8
+            | SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating
+            | SelectedInstructionKind::PackedWidenDupU8x4ToI16x8
+            | SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 { .. }
+            | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
+            | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
+            | SelectedInstructionKind::PackedAbsI16x8
+            | SelectedInstructionKind::PackedAbsI8x16
+            | SelectedInstructionKind::PackedAbsI32x4
+            | SelectedInstructionKind::PackedSqrtF32x4
+            | SelectedInstructionKind::PackedSqrtF64x2
+            | SelectedInstructionKind::PackedConvertI32x4ToF32x4
+            | SelectedInstructionKind::PackedConvertF32x4ToI32x4Saturating
+            | SelectedInstructionKind::PackedInterleave3U8x16RegsToMem
+            | SelectedInstructionKind::PackedInterleave4U8x16RegsToMem
+            | SelectedInstructionKind::PackedInterleave4U8x8RegsToMem
     )
 }
 
@@ -622,7 +758,7 @@ fn is_plain_store_with_explicit_writes(
     if is_plain_store_instruction(kind) {
         return true;
     }
-    if kind == SelectedInstructionKind::CopyBytes {
+    if kind == SelectedInstructionKind::CopyBytes || is_packed_memory_write_instruction(kind) {
         return indices.iter().any(|&idx| {
             matches!(
                 all_accesses[idx].role,
@@ -1620,6 +1756,143 @@ fn is_non_writing_instruction(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::FloatResultPolicy { .. }
             | SelectedInstructionKind::ScanByteSequence { .. }
             | SelectedInstructionKind::CompareByteSequences
+            | SelectedInstructionKind::VZeroUpper
+            | SelectedInstructionKind::Load8Frame { .. }
+            | SelectedInstructionKind::Load16Frame { .. }
+            | SelectedInstructionKind::Load32Frame { .. }
+            | SelectedInstructionKind::Load64Frame { .. }
+            | SelectedInstructionKind::PackedLoad128Frame { .. }
+            | SelectedInstructionKind::LoadIndexed { .. }
+            | SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
+            | SelectedInstructionKind::CompareMemI64 { .. }
+            | SelectedInstructionKind::CompareMemI64Immediate { .. }
+            | SelectedInstructionKind::AddMemI64 { .. }
+            | SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs
+            | SelectedInstructionKind::PackedDeinterleave4U8x16MemToRegs
+            | SelectedInstructionKind::PackedAddI16x8Reg
+            | SelectedInstructionKind::PackedSubI16x8Reg
+            | SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { .. }
+            | SelectedInstructionKind::PackedShuffleI16x8Reg { .. }
+            | SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg
+            | SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg
+            | SelectedInstructionKind::PackedAddU8x16Reg
+            | SelectedInstructionKind::PackedMinI16x8Reg
+            | SelectedInstructionKind::PackedCmpGtI16x8Reg
+            | SelectedInstructionKind::PackedBitAndI16x8Reg
+            | SelectedInstructionKind::PackedBitAndNotI16x8Reg
+            | SelectedInstructionKind::PackedAddU32x4Reg
+            | SelectedInstructionKind::PackedUdotU8x16ToU32x4Reg
+            | SelectedInstructionKind::PackedBitXorU64x2Reg
+            | SelectedInstructionKind::PackedClmulStepU64x2Reg
+            | SelectedInstructionKind::PackedClmulXorU64x2Reg
+            | SelectedInstructionKind::PackedAddF32x4Reg
+            | SelectedInstructionKind::PackedSubF32x4Reg
+            | SelectedInstructionKind::PackedMulF32x4Reg
+            | SelectedInstructionKind::PackedFmaF32x4Reg
+            | SelectedInstructionKind::PackedFmaF64x2Reg
+            | SelectedInstructionKind::PackedTableLookup2U8x16Reg
+            | SelectedInstructionKind::PackedAbsDiffI16x8Reg
+            | SelectedInstructionKind::PackedBitSelectI16x8Reg
+            | SelectedInstructionKind::PackedMulI16x8Reg
+            | SelectedInstructionKind::PackedTblU8x16Reg
+            | SelectedInstructionKind::PackedBitOrU8x16Reg
+            | SelectedInstructionKind::PackedCmpEqU8x16Reg
+            | SelectedInstructionKind::PackedCmpGtI8x16Reg
+            | SelectedInstructionKind::PackedBitAndU8x16Reg
+            | SelectedInstructionKind::PackedShiftLeftU32x4Reg { .. }
+            | SelectedInstructionKind::PackedShiftRightLogicalU32x4Reg { .. }
+            | SelectedInstructionKind::PackedShiftLeftI16x8Reg { .. }
+            | SelectedInstructionKind::PackedShiftRightLogicalI16x8Reg { .. }
+            | SelectedInstructionKind::PackedShiftLeftU64x2Reg { .. }
+            | SelectedInstructionKind::PackedShiftRightLogicalU64x2Reg { .. }
+            | SelectedInstructionKind::PackedShiftLeftBytesU8x16Reg { .. }
+            | SelectedInstructionKind::PackedShiftRightBytesU8x16Reg { .. }
+            | SelectedInstructionKind::PackedShuffleU32x4Reg { .. }
+            | SelectedInstructionKind::PackedAlignRightBytesU8x16Reg { .. }
+            | SelectedInstructionKind::PackedBitAndU32x4Reg
+            | SelectedInstructionKind::PackedBitAndNotU32x4Reg
+            | SelectedInstructionKind::PackedBitXorU32x4Reg
+            | SelectedInstructionKind::PackedBitOrU32x4Reg
+            | SelectedInstructionKind::PackedSubU8x16Reg
+            | SelectedInstructionKind::PackedMinU8x16Reg
+            | SelectedInstructionKind::PackedMaxU8x16Reg
+            | SelectedInstructionKind::PackedCmpEqU32x4Reg
+            | SelectedInstructionKind::PackedCmpGtI32x4Reg
+            | SelectedInstructionKind::PackedDivF32x4Reg
+            | SelectedInstructionKind::PackedAddF64x2Reg
+            | SelectedInstructionKind::PackedSubF64x2Reg
+            | SelectedInstructionKind::PackedMulF64x2Reg
+            | SelectedInstructionKind::PackedDivF64x2Reg
+            | SelectedInstructionKind::PackedMinF32x4Reg
+            | SelectedInstructionKind::PackedMaxF32x4Reg
+            | SelectedInstructionKind::PackedMinF64x2Reg
+            | SelectedInstructionKind::PackedMaxF64x2Reg
+            | SelectedInstructionKind::PackedNegF32x4Reg
+            | SelectedInstructionKind::PackedBitSelectF32x4Reg
+            | SelectedInstructionKind::PackedCmpEqF32x4Reg
+            | SelectedInstructionKind::PackedCmpLtF32x4Reg
+            | SelectedInstructionKind::PackedCmpLeF32x4Reg
+            | SelectedInstructionKind::PackedCmpEqF64x2Reg
+            | SelectedInstructionKind::PackedCmpLtF64x2Reg
+            | SelectedInstructionKind::PackedCmpLeF64x2Reg
+            | SelectedInstructionKind::PackedMulHighI16x8Reg
+            | SelectedInstructionKind::PackedMulHighRoundScaleI16x8Reg
+            | SelectedInstructionKind::PackedAddU64x2Reg
+            | SelectedInstructionKind::PackedSubU64x2Reg
+            | SelectedInstructionKind::PackedMaxI16x8Reg
+            | SelectedInstructionKind::PackedCmpEqI16x8Reg
+            | SelectedInstructionKind::PackedSaturatingAddU8x16Reg
+            | SelectedInstructionKind::PackedSaturatingSubU8x16Reg
+            | SelectedInstructionKind::PackedSaturatingAddI8x16Reg
+            | SelectedInstructionKind::PackedSaturatingSubI8x16Reg
+            | SelectedInstructionKind::PackedSaturatingAddI16x8Reg
+            | SelectedInstructionKind::PackedSaturatingSubI16x8Reg
+            | SelectedInstructionKind::PackedSaturatingAddU16x8Reg
+            | SelectedInstructionKind::PackedSaturatingSubU16x8Reg
+            | SelectedInstructionKind::PackedMinI8x16Reg
+            | SelectedInstructionKind::PackedMaxI8x16Reg
+            | SelectedInstructionKind::PackedMinU16x8Reg
+            | SelectedInstructionKind::PackedMaxU16x8Reg
+            | SelectedInstructionKind::PackedMinI32x4Reg
+            | SelectedInstructionKind::PackedMaxI32x4Reg
+            | SelectedInstructionKind::PackedMinU32x4Reg
+            | SelectedInstructionKind::PackedMaxU32x4Reg
+            | SelectedInstructionKind::PackedAvgU8x16Reg
+            | SelectedInstructionKind::PackedAvgU16x8Reg
+            | SelectedInstructionKind::PackedMulHighU16x8Reg
+            | SelectedInstructionKind::PackedMulAddWordsToI32x4Reg
+            | SelectedInstructionKind::PackedCmpEqU64x2Reg
+            | SelectedInstructionKind::PackedCmpGtI64x2Reg
+            | SelectedInstructionKind::PackedMulI32x4Reg
+            | SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { .. }
+            | SelectedInstructionKind::PackedWidenI16x4ToI32x4Reg
+            | SelectedInstructionKind::PackedNarrowI32x4ToI16x4SaturatingReg
+            | SelectedInstructionKind::PackedSubI32x4Reg
+            | SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg
+            | SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16SaturatingReg
+            | SelectedInstructionKind::PackedWidenDupU8x4ToI16x8Reg
+            | SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4Reg { .. }
+            | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg
+            | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg
+            | SelectedInstructionKind::PackedAbsI16x8Reg
+            | SelectedInstructionKind::PackedAbsI8x16Reg
+            | SelectedInstructionKind::PackedAbsI32x4Reg
+            | SelectedInstructionKind::PackedSqrtF32x4Reg
+            | SelectedInstructionKind::PackedSqrtF64x2Reg
+            | SelectedInstructionKind::PackedConvertI32x4ToF32x4Reg
+            | SelectedInstructionKind::PackedConvertF32x4ToI32x4SaturatingReg
+            | SelectedInstructionKind::PackedMulAddI32x4Reg
+            | SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
+            | SelectedInstructionKind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { .. }
+            | SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
+            | SelectedInstructionKind::PackedSplatF32x8Reg
+            | SelectedInstructionKind::PackedAddF32x8Reg
+            | SelectedInstructionKind::PackedSubF32x8Reg
+            | SelectedInstructionKind::PackedMulF32x8Reg
+            | SelectedInstructionKind::PackedFmaF32x8Reg
+            | SelectedInstructionKind::PackedHsumF32x8ToF32Reg
+            | SelectedInstructionKind::PackedConcatU8x8Reg
+            | SelectedInstructionKind::PackedShuffleGeneralI16x8Reg { .. }
     )
 }
 
