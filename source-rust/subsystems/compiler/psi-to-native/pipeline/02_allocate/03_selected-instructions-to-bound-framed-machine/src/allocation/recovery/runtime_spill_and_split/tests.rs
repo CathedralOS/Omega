@@ -5074,3 +5074,241 @@ fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_re
         );
     }
 }
+
+#[test]
+fn runtime_spill_retains_immediate_post_def_use_unless_per_use_or_sole_use() {
+    use selected_instructions::SelectedOperand;
+    use semantic_vocabulary::ValueId;
+
+    for target in [NativeTarget::linux_x64(), NativeTarget::macos_arm64()] {
+        let environment = baseline_target_register_environment(target).unwrap();
+        let keys = environment.selected_keys();
+        let mat_row = environment.constraint(keys.materialize_i64).unwrap();
+        let cmp_row = environment.constraint(keys.compare_i64_zero).unwrap();
+        let copy_row = environment.constraint(keys.copy_i64).unwrap();
+        let jump_row = environment.constraint(keys.jump).unwrap();
+        let ret_row = environment.constraint(keys.return_unit).unwrap();
+        let gpr = mat_row.operands[0].class;
+
+        let make_inst = |id: u32,
+                         kind: SelectedInstructionKind,
+                         row: &register_model::RegisterInstructionConstraint,
+                         vregs: &[VirtualRegisterId]| {
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint: row.key,
+                operands: row
+                    .operands
+                    .iter()
+                    .zip(vregs)
+                    .map(|(spec, &vr)| SelectedOperand {
+                        operand: spec.operand,
+                        virtual_register: vr,
+                        access: spec.access,
+                        class: spec.class,
+                        fixed_view: spec.fixed_view,
+                        tied_to: spec.tied_to,
+                        early_clobber: spec.early_clobber,
+                    })
+                    .collect(),
+                implicit_uses: row.implicit_uses.clone(),
+                implicit_defs: row.implicit_defs.clone(),
+                clobbers: row.clobbers.clone(),
+                provenance: Default::default(),
+            }
+        };
+
+        let v_victim = VirtualRegisterId(0);
+        let v_copy_dst = VirtualRegisterId(1);
+
+        let build = |include_second_use: bool| -> SelectedProgram {
+            let mut virtual_registers = vec![VirtualRegister {
+                id: v_victim,
+                class: gpr,
+                scalar_type: unsigned(64),
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(0),
+                    source_value: ValueId::new(1).unwrap(),
+                },
+                definition_site: Some(operation_evidence::provenance::ValueDefinitionSite::Node {
+                    block: BlockId::new(1).unwrap(),
+                    node: 0,
+                }),
+                entry_fixed_view: None,
+            }];
+            let mut b1_insts = Vec::new();
+            if include_second_use {
+                virtual_registers.push(VirtualRegister {
+                    id: v_copy_dst,
+                    class: gpr,
+                    scalar_type: unsigned(64),
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(3),
+                        source_value: ValueId::new(2).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                });
+                b1_insts.push(make_inst(
+                    3,
+                    SelectedInstructionKind::CopyI64,
+                    copy_row,
+                    &[v_victim, v_copy_dst],
+                ));
+            }
+            let b0 = SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    make_inst(
+                        0,
+                        SelectedInstructionKind::MaterializeI64 {
+                            value: semantic_vocabulary::IntegerValue::Unsigned(42),
+                        },
+                        mat_row,
+                        &[v_victim],
+                    ),
+                    make_inst(
+                        1,
+                        SelectedInstructionKind::CompareI64Zero,
+                        cmp_row,
+                        &[v_victim],
+                    ),
+                ],
+                terminator: SelectedTerminator::Jump {
+                    instruction: make_inst(2, SelectedInstructionKind::Jump, jump_row, &[]),
+                    successor: SelectedSuccessor {
+                        role: SelectedSuccessorRole::Semantic,
+                        psi_edge: Some(EdgeId::new(1).unwrap()),
+                        block: SelectedBlockId(1),
+                        source_target: BlockId::new(2).unwrap(),
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                        work: Vec::new(),
+                    },
+                },
+            };
+            let b1 = SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                instructions: b1_insts,
+                terminator: SelectedTerminator::Return {
+                    psi_return_edge: EdgeId::new(2).unwrap(),
+                    instruction: make_inst(4, SelectedInstructionKind::ReturnUnit, ret_row, &[]),
+                },
+            };
+            let function = SelectedFunction {
+                contracts: Arc::new(SelectedFunctionContracts {
+                    structural_block_parameters: Vec::new(),
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: Default::default(),
+                    structural: None,
+                    local_storage_slots: Vec::new(),
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    virtual_registers,
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: vec![b0, b1].into(),
+            };
+            SelectedProgram {
+                plan: Arc::new(SelectedInstructionPlan {
+                    contracts: Default::default(),
+                    psi: TerminalPsiIdentity {
+                        vocabulary_marker: VocabularyMarker::CURRENT,
+                        program_fingerprint: SemanticFingerprint::from_bytes([12; 32]),
+                    },
+                    work_schedule: WorkScheduleIdentity::new(1).unwrap(),
+                    target: environment.target(),
+                    entry: MachineId::new(1).unwrap(),
+                    functions: vec![function].into(),
+                }),
+                optimization_unit: OptimizationUnitIdentity::from_bytes([7; 32]),
+                work_schedule: WorkScheduleIdentity::new(1).unwrap(),
+            }
+        };
+
+        let has_frame_load = |block: &SelectedBlock| {
+            block.instructions.iter().any(|inst| {
+                matches!(
+                    inst.kind,
+                    SelectedInstructionKind::Load64Frame { .. }
+                        | SelectedInstructionKind::Load64 { .. }
+                )
+            })
+        };
+
+        // Positive twin: under UnitWriteBounded with a later use in B1, B0 retains v_victim
+        // at the immediate post-def CompareI64Zero (no reload in B0) while B1 reloads.
+        let two_use_plan = build(true);
+        let (spilled_bounded, _) = spill_selected_runtime_value_with_crossing_status(
+            &two_use_plan,
+            0,
+            v_victim,
+            &environment,
+            budget(),
+            RuntimeSpillSpanPolicy::UnitWriteBounded,
+            &dominance(&two_use_plan),
+        )
+        .expect("bounded spill with immediate post-def use succeeds");
+        assign(&environment, &spilled_bounded).expect("allocation succeeds after immediate retain");
+        let b0_bounded = &spilled_bounded.transformed().functions[0].blocks[0];
+        let b1_bounded = &spilled_bounded.transformed().functions[0].blocks[1];
+        assert!(
+            !has_frame_load(b0_bounded),
+            "{target:?}: B0 must retain immediate post-def use without emitting a reload, got {:?}",
+            b0_bounded.instructions
+        );
+        assert!(
+            has_frame_load(b1_bounded),
+            "{target:?}: B1 must reload v_victim for its cross-block use, got {:?}",
+            b1_bounded.instructions
+        );
+
+        // Negative twin 1: PerUse fallback must still emit a reload in B0.
+        let (spilled_per_use, _) = spill_selected_runtime_value_with_crossing_status(
+            &two_use_plan,
+            0,
+            v_victim,
+            &environment,
+            budget(),
+            RuntimeSpillSpanPolicy::PerUse,
+            &dominance(&two_use_plan),
+        )
+        .expect("per-use spill succeeds");
+        assign(&environment, &spilled_per_use).expect("allocation succeeds under PerUse");
+        let b0_per_use = &spilled_per_use.transformed().functions[0].blocks[0];
+        assert!(
+            has_frame_load(b0_per_use),
+            "{target:?}: PerUse must not retain immediate post-def use in B0, got {:?}",
+            b0_per_use.instructions
+        );
+
+        // Negative twin 2: when the immediate use is the sole use in the function,
+        // do not retain it so spilling still reloads and shortens the live range.
+        let sole_use_plan = build(false);
+        let (spilled_sole, _) = spill_selected_runtime_value_with_crossing_status(
+            &sole_use_plan,
+            0,
+            v_victim,
+            &environment,
+            budget(),
+            RuntimeSpillSpanPolicy::UnitWriteBounded,
+            &dominance(&sole_use_plan),
+        )
+        .expect("sole-use spill succeeds");
+        assign(&environment, &spilled_sole).expect("allocation succeeds on sole-use spill");
+        let b0_sole = &spilled_sole.transformed().functions[0].blocks[0];
+        assert!(
+            has_frame_load(b0_sole),
+            "{target:?}: sole immediate use must not be retained, got {:?}",
+            b0_sole.instructions
+        );
+    }
+}
