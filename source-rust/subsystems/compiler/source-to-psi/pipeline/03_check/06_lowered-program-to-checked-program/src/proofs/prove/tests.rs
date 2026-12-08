@@ -5114,3 +5114,67 @@ fn proved_constant_u64_resolves_pinned_and_linear_constants_and_skips_ranges() {
     assert_eq!(prover.proved_constant_u64(v2, 64), None);
     assert!(!prover.steps_exhausted());
 }
+
+#[test]
+fn unit_disjunction_refutation_offsets_nested_binder_assumption_index() {
+    let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(ty);
+    let values = IdTable::from_rows((0..2u32).map(|position| {
+        (
+            ValueId::new(u64::from(position) + 1).unwrap(),
+            ValueRow {
+                scalar_type,
+                origin: ValueOrigin::MachineParameter { position },
+                rigid: None,
+            },
+        )
+    }))
+    .unwrap();
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let x = ScalarTerm::value(ValueId::new(1).unwrap(), scalar_type);
+    let z = ScalarTerm::value(ValueId::new(2).unwrap(), scalar_type);
+    let lit =
+        |value: u64| ScalarTerm::integer(ty, IntegerValue::Unsigned(u128::from(value))).unwrap();
+
+    // `unit_disjunction_refutations` refutes the `63 < x` arm of the second
+    // disjunction by proving `x <= 63` from the first disjunction via an inner
+    // `DisjunctionElimination`. Reusing that `Falsehood` proof directly as a
+    // `DisjunctionElimination` branch requires bumping `scoped_depth` so the
+    // inner branch assumptions index past `63 < x`.
+    let positive = vec![
+        Proposition::Disjunction(vec![
+            Proposition::LessOrEqual(x.clone(), lit(10)),
+            Proposition::LessOrEqual(x.clone(), lit(63)),
+        ]),
+        Proposition::Disjunction(vec![
+            Proposition::LessThan(lit(63), x.clone()),
+            Proposition::LessOrEqual(lit(1), z.clone()),
+        ]),
+    ];
+    let goal = Proposition::LessOrEqual(lit(1), z.clone());
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &positive, &[], &values, &mut activity);
+    let proof = prover.prove(&goal).unwrap();
+    proof_admission::accept_certificate(&context, &goal, &positive, &[], &proof).unwrap();
+
+    // Negative twin: relaxing the upper arm to `x <= 64` leaves `63 < x`
+    // satisfiable (`x == 64`), so `1 <= z` must be refused.
+    let negative = vec![
+        Proposition::Disjunction(vec![
+            Proposition::LessOrEqual(x.clone(), lit(10)),
+            Proposition::LessOrEqual(x, lit(64)),
+        ]),
+        Proposition::Disjunction(vec![
+            Proposition::LessThan(
+                lit(63),
+                ScalarTerm::value(ValueId::new(1).unwrap(), scalar_type),
+            ),
+            Proposition::LessOrEqual(lit(1), z),
+        ]),
+    ];
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &negative, &[], &values, &mut activity);
+    assert!(prover.prove(&goal).is_err());
+}
