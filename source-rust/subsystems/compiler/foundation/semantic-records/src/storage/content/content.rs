@@ -364,14 +364,35 @@ impl<const FIELD_FIRST: bool> std::hash::Hash for ContentPlaceSegment<FIELD_FIRS
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
-pub struct ContentStructuralPlace {
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ContentStructuralPlace<Root = PlaceId> {
     pub version: ContentPlaceVersion,
-    pub root: PlaceId,
+    pub root: Root,
     pub segments: Vec<ContentPlaceSegment>,
 }
 
-impl ContentStructuralPlace {
+impl<Root: record_storage::Record> record_storage::Record for ContentStructuralPlace<Root> {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        record_storage::Record::write(&self.version, output)?;
+        record_storage::Record::write(&self.root, output)?;
+        record_storage::Record::write(&self.segments, output)
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        Ok(Self {
+            version: record_storage::Record::read(input)?,
+            root: record_storage::Record::read(input)?,
+            segments: record_storage::Record::read(input)?,
+        })
+    }
+}
+
+impl<Root: PartialEq> ContentStructuralPlace<Root> {
     pub fn is_case_alternative(&self, other: &Self) -> bool {
         self.root == other.root
             && self.version == other.version

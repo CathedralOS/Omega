@@ -104,12 +104,8 @@ pub struct RetainedBorrowContentProjection {
     pub projection: StructuralContentProjection,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RetainedBorrowPlace {
-    pub version: semantic_vocabulary::ContentPlaceVersion,
-    pub root: RetainedBorrowPlaceRoot,
-    pub segments: Vec<semantic_vocabulary::ContentPlaceSegment>,
-}
+pub type RetainedBorrowPlace =
+    semantic_vocabulary::ContentStructuralPlace<RetainedBorrowPlaceRoot>;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum RetainedBorrowPlaceRoot {

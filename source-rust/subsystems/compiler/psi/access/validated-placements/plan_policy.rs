@@ -143,10 +143,10 @@ pub(crate) mod access_fields_validation {
             if let Some(region) = field_regions.iter().find(|region| {
                 descriptor
                     .effect_footprint
-                    .overlaps(RelativeEffectFootprint {
-                        byte_offset: region.byte_offset,
-                        length_bytes: region.byte_length,
-                    })
+                    .overlaps(RelativeEffectFootprint::new(
+                        region.byte_offset,
+                        region.byte_length,
+                    ))
             }) {
                 return Err(AccessPlanDiagnostic(format!(
                     "destructive field `{}` overlaps structural field `{}`; one destructive unit derives one whole-snapshot take",
@@ -159,19 +159,17 @@ pub(crate) mod access_fields_validation {
             .iter()
             .filter(|region| region.permissions.take)
         {
-            let footprint = RelativeEffectFootprint {
-                byte_offset: destructive.byte_offset,
-                length_bytes: destructive.byte_length,
-            };
+            let footprint =
+                RelativeEffectFootprint::new(destructive.byte_offset, destructive.byte_length);
             if descriptors
                 .iter()
                 .any(|descriptor| descriptor.effect_footprint.overlaps(footprint))
                 || field_regions.iter().any(|other| {
                     other.key != destructive.key
-                        && footprint.overlaps(RelativeEffectFootprint {
-                            byte_offset: other.byte_offset,
-                            length_bytes: other.byte_length,
-                        })
+                        && footprint.overlaps(RelativeEffectFootprint::new(
+                            other.byte_offset,
+                            other.byte_length,
+                        ))
                 })
             {
                 return Err(AccessPlanDiagnostic(format!(
@@ -214,9 +212,9 @@ pub(crate) mod access_fields_validation {
                     "atomic fields `{}` and `{}` select overlapping transfer containers {}..{} and {}..{}; one active atomic placement cannot mix widths over the same bytes",
                     left.field,
                     right.field,
-                    left.effect_footprint.byte_offset,
+                    left.effect_footprint.byte_offset(),
                     left.effect_footprint.end(),
-                    right.effect_footprint.byte_offset,
+                    right.effect_footprint.byte_offset(),
                     right.effect_footprint.end(),
                 )));
             }
@@ -278,7 +276,7 @@ pub(crate) mod access_fields_validation {
         logical: &LogicalFieldExtent,
         effect: RelativeEffectFootprint,
     ) -> bool {
-        let Some(effect_start) = effect.byte_offset.checked_mul(8) else {
+        let Some(effect_start) = effect.byte_offset().checked_mul(8) else {
             return false;
         };
         let Some(effect_end) = effect.end().checked_mul(8) else {
@@ -449,10 +447,7 @@ pub(crate) mod access_fields_validation {
                     LogicalFieldExtent {
                         fragments: vec![fragment(offset, 0, 0, u64::from(transfer_width_bits))?],
                     },
-                    RelativeEffectFootprint {
-                        byte_offset: offset,
-                        length_bytes: transfer_bytes,
-                    },
+                    RelativeEffectFootprint::new(offset, transfer_bytes),
                 ))
             }
             placements => {
@@ -500,10 +495,7 @@ pub(crate) mod access_fields_validation {
                 Ok((
                     container,
                     LogicalFieldExtent { fragments },
-                    RelativeEffectFootprint {
-                        byte_offset: container,
-                        length_bytes: transfer_bytes,
-                    },
+                    RelativeEffectFootprint::new(container, transfer_bytes),
                 ))
             }
         }
