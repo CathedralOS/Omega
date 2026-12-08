@@ -8,15 +8,228 @@ drops the per-machine frontend scratch tables (`BodySymbols`, `BodyTypes`,
 
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/pipeline_ir.omg as pir;
+use representations/ingest.omg as ing;
 use representations/analyze.omg as an;
 
 machine u64_to_u32_sat(v: u64) -> u32 terminates? {
     match v <= 4294967295u64 { true -> v as u32, _ -> 4294967295u32 }
 }
 
-// Lower a prepared per-machine constant/expression table into `FlatIR`,
-// opening block 1, emitting `OP_CONST_INT` values for folded constants and
-// closing with `OP_RETURN`, then dropping frontend scratch tables at the cliff.
+machine is_expr_stmt(ast: @|pir|::BodyAst, rs: u64) -> bool
+requires rs < 512 terminates? {
+    ast.stmts[rs].kind == |ing|::AST_STMT_EXPR
+}
+
+machine read_ev(ev: @[u64; 1024], idx: u64) -> u64
+requires idx < 1024 terminates? { ev[idx] }
+
+machine read_pty(prep: @|pir|::BodyPrepared, idx: u64) -> u16
+requires idx < 1024 terminates? { (prep.spec_expr_types[idx].raw & 65535u32) as u16 }
+
+machine set_def(ir: @mutable |fir|::FlatIR, v: u64, iid: u64)
+requires v < 1024 terminates? {
+    ir.vals[v].def_inst = iid;
+}
+
+machine emit_val_inst(ir: @mutable |fir|::FlatIR, vkind: u8, op: u8, ty: u16, a0: u64, a1: u64, imm: u64) -> u64 terminates? {
+    let v: u64 = |fir|::push_val(ir, |fir|::Val { kind: vkind, type_id: ty, def_inst: 0, src_tok: 0 }, 0);
+    let iid: u64 = |fir|::push_inst(ir, |fir|::Inst { op: op, type_id: ty, dst: v, arg0: a0, arg1: a1, imm: imm, src_tok: 0 }, 0);
+    match v > 0 && v < 1024 { true -> set_def(ir, v, iid), _ -> {} };
+    v
+}
+
+machine find_const(prep: @|pir|::BodyPrepared, eid: u32) -> u64 terminates? {
+    loop_fc(prep, eid, 1)
+
+    machine loop_fc(prep: @|pir|::BodyPrepared, eid: u32, k: u32) -> u64 terminates? {
+        transition k <= prep.const_count && k < 128 {
+            true -> step_fc(prep, eid, k),
+            _ -> 0
+        }
+    }
+
+    machine step_fc(prep: @|pir|::BodyPrepared, eid: u32, k: u32) -> u64
+    requires k < 128 terminates? {
+        transition prep.const_expr[k as u64].raw == eid {
+            true -> prep.const_val[k as u64],
+            _ -> loop_fc(prep, eid, k + 1)
+        }
+    }
+}
+
+machine lower_one_expr(
+    prep: @|pir|::BodyPrepared,
+    ir: @mutable |fir|::FlatIR,
+    ev: @[u64; 1024],
+    eid: u32,
+    node: |pir|::AstExprNode,
+    ty: u16
+) -> u64 terminates? {
+    transition {
+        node.kind == |ing|::AST_EXPR_INT || node.kind == |ing|::AST_EXPR_BOOL -> {
+            let cv: u64 = find_const(prep, eid);
+            emit_val_inst(ir, |fir|::VAL_CONST_INT, |fir|::OP_CONST_INT, ty, 0, 0, cv)
+        },
+        node.kind == |ing|::AST_EXPR_UNOP && node.a > 0 && node.a < 1024 -> {
+            let av: u64 = read_ev(ev, node.a as u64);
+            let u_op: u8 = match node.flags {
+                1 -> |fir|::OP_NEG_TRAP,
+                2 -> |fir|::OP_BIT_NOT,
+                3 -> |fir|::OP_LOG_NOT,
+                _ -> 0
+            };
+            match u_op > 0 && av > 0 { true -> emit_val_inst(ir, |fir|::VAL_OP_RESULT, u_op, ty, av, 0, 0), _ -> 0 }
+        },
+        node.kind == |ing|::AST_EXPR_BINOP && node.a > 0 && node.a < 1024 && node.b > 0 && node.b < 1024 -> {
+            let lv: u64 = read_ev(ev, node.a as u64);
+            let rv: u64 = read_ev(ev, node.b as u64);
+            let swap: bool = node.flags == |ing|::AST_BINOP_GT || node.flags == |ing|::AST_BINOP_GE;
+            let a0: u64 = match swap { true -> rv, _ -> lv };
+            let a1: u64 = match swap { true -> lv, _ -> rv };
+            let b_op: u8 = match node.flags {
+                1  -> |fir|::OP_ADD_TRAP,
+                2  -> |fir|::OP_SUB_TRAP,
+                3  -> |fir|::OP_MUL_TRAP,
+                4  -> |fir|::OP_DIV_TRAP,
+                5  -> |fir|::OP_MOD_TRAP,
+                6  -> |fir|::OP_BIT_AND,
+                7  -> |fir|::OP_BIT_OR,
+                8  -> |fir|::OP_BIT_XOR,
+                9  -> |fir|::OP_SHL,
+                10 -> |fir|::OP_SHR,
+                11 -> |fir|::OP_CMP_LT,
+                12 -> |fir|::OP_CMP_LE,
+                13 -> |fir|::OP_CMP_LT,
+                14 -> |fir|::OP_CMP_LE,
+                15 -> |fir|::OP_CMP_EQ,
+                16 -> |fir|::OP_CMP_NEQ,
+                17 -> |fir|::OP_LOG_AND,
+                18 -> |fir|::OP_LOG_OR,
+                _  -> 0
+            };
+            match b_op > 0 && a0 > 0 && a1 > 0 { true -> emit_val_inst(ir, |fir|::VAL_OP_RESULT, b_op, ty, a0, a1, 0), _ -> 0 }
+        },
+        _ -> 0
+    }
+}
+
+machine walk_exprs(
+    ast: @|pir|::BodyAst,
+    prep: @|pir|::BodyPrepared,
+    ir: @mutable |fir|::FlatIR,
+    ev: @mutable [u64; 1024]
+) terminates? {
+    loop_ex(ast, prep, ir, ev, 1)
+
+    machine loop_ex(
+        ast: @|pir|::BodyAst,
+        prep: @|pir|::BodyPrepared,
+        ir: @mutable |fir|::FlatIR,
+        ev: @mutable [u64; 1024],
+        i: u32
+    ) terminates? {
+        transition ir.ok && i <= ast.expr_count && i < 1024 {
+            true -> step_expr(ast, prep, ir, ev, i),
+            _ -> {}
+        }
+    }
+
+    machine step_expr(
+        ast: @|pir|::BodyAst,
+        prep: @|pir|::BodyPrepared,
+        ir: @mutable |fir|::FlatIR,
+        ev: @mutable [u64; 1024],
+        i: u32
+    )
+    requires i < 1024 terminates? {
+        let idx: u64 = i as u64;
+        let node: |pir|::AstExprNode = ast.exprs[idx];
+        let ty: u16 = (prep.spec_expr_types[idx].raw & 65535u32) as u16;
+        let v: u64 = lower_one_expr(prep, ir, ev, i, node, ty);
+        ev[idx] = v;
+        match v == 0 { true -> { ir.ok = false; }, _ -> {} };
+        loop_ex(ast, prep, ir, ev, i + 1)
+    }
+}
+
+machine emit_consts_loop(
+    prep: @|pir|::BodyPrepared,
+    ir: @mutable |fir|::FlatIR
+) -> u64 terminates? {
+    loop_c(prep, ir, 1, 0)
+
+    machine loop_c(
+        prep: @|pir|::BodyPrepared,
+        ir: @mutable |fir|::FlatIR,
+        i: u32,
+        last_val: u64
+    ) -> u64 terminates? {
+        transition ir.ok && i <= prep.const_count && i < 128 {
+            true -> step_const(prep, ir, i),
+            _ -> last_val
+        }
+    }
+
+    machine step_const(
+        prep: @|pir|::BodyPrepared,
+        ir: @mutable |fir|::FlatIR,
+        i: u32
+    ) -> u64
+    requires i < 128 terminates? {
+        let cv: u64 = prep.const_val[i as u64];
+        let v: u64 = emit_val_inst(ir, |fir|::VAL_CONST_INT, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, cv);
+        loop_c(prep, ir, i + 1, v)
+    }
+}
+
+machine finish_lower_typed(
+    prep: @mutable |pir|::BodyPrepared,
+    ir: @mutable |fir|::FlatIR,
+    ret_v: u64,
+    ret_ty: u16,
+    syms: @mutable |pir|::BodySymbols,
+    tys: @mutable |pir|::BodyTypes
+) -> |an|::LoweredBodySummary terminates? {
+    ir.ret_type = ret_ty;
+    let term_id: u64 = |fir|::push_inst(
+        ir,
+        |fir|::Inst { op: |fir|::OP_RETURN, type_id: ret_ty, dst: 0, arg0: ret_v, arg1: 0, imm: 0, src_tok: 0 },
+        0
+    );
+    _ = |fir|::close_block(ir, term_id, 0);
+    // Drop all per-machine frontend scratch tables at the `02_lower` cliff.
+    |pir|::body_symbols_reset(syms, 0, 0);
+    |pir|::body_types_reset(tys, 0);
+    |pir|::body_prepared_reset(prep, |pir|::spec_id_none(), |pir|::decl_id_none(), 0);
+    |an|::LoweredBodySummary {
+        ok: ir.ok,
+        err_code: match ir.ok { true -> |an|::ANALYZE_OK, _ -> |an|::ANALYZE_ERR_LOWER_FAILED },
+        inst_count: u64_to_u32_sat(ir.inst_count),
+        dropped_frontend_tables: true
+    }
+}
+
+machine lower_expr_tree(
+    ast: @|pir|::BodyAst,
+    rs: u64,
+    prep: @mutable |pir|::BodyPrepared,
+    ir: @mutable |fir|::FlatIR,
+    syms: @mutable |pir|::BodySymbols,
+    tys: @mutable |pir|::BodyTypes
+) -> |an|::LoweredBodySummary
+requires rs < 512 terminates? {
+    mutable expr_val: [u64; 1024];
+    let root_e: u32 = ast.stmts[rs].a;
+    walk_exprs(ast, prep, ir, @mutable expr_val);
+    let ret_v: u64 = match root_e > 0 && root_e < 1024 { true -> read_ev(@expr_val, root_e as u64), _ -> 0 };
+    let ret_ty: u16 = match root_e > 0 && root_e < 1024 { true -> read_pty(prep, root_e as u64), _ -> |fir|::TY_UNIT };
+    finish_lower_typed(prep, ir, ret_v, ret_ty, syms, tys)
+}
+
+// Lower a prepared per-machine `BodyAst` + `BodyPrepared` side-table into `FlatIR`,
+// opening block 1, emitting `OP_CONST_INT`, unary, and binary instructions in
+// topological order (`1..=ast.expr_count`), closing with `OP_RETURN`, and
+// dropping all frontend scratch tables at the `02_lower` cliff.
 public machine lower_prepared_body_and_drop(
     ast: @|pir|::BodyAst,
     syms: @mutable |pir|::BodySymbols,
@@ -35,91 +248,21 @@ public machine lower_prepared_body_and_drop(
                 dropped_frontend_tables: false
             }
         },
-        _ -> start_lower(prep, ir, syms, tys)
-    }
-
-    machine start_lower(
-        prep: @mutable |pir|::BodyPrepared,
-        ir: @mutable |fir|::FlatIR,
-        syms: @mutable |pir|::BodySymbols,
-        tys: @mutable |pir|::BodyTypes
-    ) -> |an|::LoweredBodySummary terminates? {
-        ir.ok = true;
-        ir.decl_id = prep.origin_decl.raw as u64;
-        _ = |fir|::open_block(ir, 0);
-        emit_consts(prep, ir, 1, 0, syms, tys)
-    }
-
-    machine emit_consts(
-        prep: @mutable |pir|::BodyPrepared,
-        ir: @mutable |fir|::FlatIR,
-        i: u32,
-        last_val: u64,
-        syms: @mutable |pir|::BodySymbols,
-        tys: @mutable |pir|::BodyTypes
-    ) -> |an|::LoweredBodySummary terminates? {
-        transition ir.ok && i <= prep.const_count && i < 128 {
-            true -> step_const(prep, ir, i, syms, tys),
-            _ -> finish_lower(prep, ir, last_val, syms, tys)
-        }
-    }
-
-    machine step_const(
-        prep: @mutable |pir|::BodyPrepared,
-        ir: @mutable |fir|::FlatIR,
-        i: u32,
-        syms: @mutable |pir|::BodySymbols,
-        tys: @mutable |pir|::BodyTypes
-    ) -> |an|::LoweredBodySummary
-    requires i < 128 terminates? {
-        let cv: u64 = prep.const_val[i as u64];
-        let v: u64 = |fir|::push_val(
-            ir,
-            |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U64, def_inst: 0, src_tok: 0 },
-            0
-        );
-        let iid: u64 = |fir|::push_inst(
-            ir,
-            |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U64, dst: v, arg0: 0, arg1: 0, imm: cv, src_tok: 0 },
-            0
-        );
-        match v > 0 && v < 1024 {
-            true -> set_def(ir, v, iid),
-            _ -> {}
-        };
-        emit_consts(prep, ir, i + 1, v, syms, tys)
-    }
-
-    machine set_def(ir: @mutable |fir|::FlatIR, v: u64, iid: u64)
-    requires v < 1024 terminates? {
-        ir.vals[v].def_inst = iid;
-    }
-
-    machine finish_lower(
-        prep: @mutable |pir|::BodyPrepared,
-        ir: @mutable |fir|::FlatIR,
-        last_val: u64,
-        syms: @mutable |pir|::BodySymbols,
-        tys: @mutable |pir|::BodyTypes
-    ) -> |an|::LoweredBodySummary terminates? {
-        let ret_ty: u16 = match last_val > 0 { true -> |fir|::TY_U64, _ -> |fir|::TY_UNIT };
-        let ret_v: u64 = match last_val > 0 { true -> last_val, _ -> 0 };
-        ir.ret_type = ret_ty;
-        let term_id: u64 = |fir|::push_inst(
-            ir,
-            |fir|::Inst { op: |fir|::OP_RETURN, type_id: ret_ty, dst: 0, arg0: ret_v, arg1: 0, imm: 0, src_tok: 0 },
-            0
-        );
-        _ = |fir|::close_block(ir, term_id, 0);
-        // Drop all per-machine frontend scratch tables at the `02_lower` cliff.
-        |pir|::body_symbols_reset(syms, 0, 0);
-        |pir|::body_types_reset(tys, 0);
-        |pir|::body_prepared_reset(prep, |pir|::spec_id_none(), |pir|::decl_id_none(), 0);
-        |an|::LoweredBodySummary {
-            ok: ir.ok,
-            err_code: match ir.ok { true -> |an|::ANALYZE_OK, _ -> |an|::ANALYZE_ERR_LOWER_FAILED },
-            inst_count: u64_to_u32_sat(ir.inst_count),
-            dropped_frontend_tables: true
+        _ -> {
+            ir.ok = true;
+            ir.decl_id = prep.origin_decl.raw as u64;
+            _ = |fir|::open_block(ir, 0);
+            let rs: u32 = ast.root_stmt.raw;
+            let is_expr_root: bool = rs > 0 && rs < 512 && is_expr_stmt(ast, rs as u64);
+            match is_expr_root {
+                true -> lower_expr_tree(ast, rs as u64, prep, ir, syms, tys),
+                _ -> {
+                    let last_val: u64 = emit_consts_loop(prep, ir);
+                    let ret_ty: u16 = match last_val > 0 { true -> |fir|::TY_U64, _ -> |fir|::TY_UNIT };
+                    finish_lower_typed(prep, ir, last_val, ret_ty, syms, tys)
+                }
+            }
         }
     }
 }
+
