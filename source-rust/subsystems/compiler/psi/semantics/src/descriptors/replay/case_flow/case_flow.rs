@@ -832,7 +832,7 @@ pub(crate) fn transport<'locations>(
         let mut assigned: Vec<(DescriptorLocation, CaseSet)> = Vec::new();
         let mut copies = Vec::new();
         for (source, destination) in &derivations {
-            if !transfer.transports_value(machine, source, destination) {
+            if !transfer.transports_value(machine, storage, source, destination) {
                 continue;
             }
             let Some(actual_source) = replay.canonical_storage_cow(machine, before, source, None)

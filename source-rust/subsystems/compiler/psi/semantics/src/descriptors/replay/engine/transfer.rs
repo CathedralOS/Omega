@@ -669,7 +669,13 @@ impl<'a> Replay<'a> {
         // value, and the machine's summary still reads the parameter at
         // exit to report what the caller's storage behind a reference it
         // held contains. Other consumed carriers are forgotten.
-        let overwritten: std::borrow::Cow<'_, [DescriptorLocation]> = if consumed.is_empty() {
+        let overwritten: std::borrow::Cow<'_, [DescriptorLocation]> = if consumed.is_empty()
+            || !consumed.iter().any(|consumed| {
+                matches!(
+                    machine.place_definition(consumed.root),
+                    Some(DescriptorDefinition::Parameter { .. })
+                )
+            }) {
             std::borrow::Cow::Borrowed(definitions)
         } else {
             let mut filtered = definitions.to_vec();
@@ -725,13 +731,16 @@ impl<'a> Replay<'a> {
             }
             std::borrow::Cow::Owned(definitions)
         };
-        let mut assigned: Vec<(DescriptorLocation, Value)> = Vec::new();
+        let mut assigned: Vec<(DescriptorLocation, Value)> =
+            Vec::with_capacity(derivations.size_hint().0);
         let mut target_replacements = BTreeMap::new();
         let mut assigned_target_slots = BTreeSet::new();
-        let has_derivation_metadata = position.is_some()
-            && (!machine.projections.is_empty()
-                || !machine.storage_derivations.is_empty()
-                || !machine.contents_queries.is_empty());
+        let has_projection = position.is_some_and(|at| case_storage.has_projection_at(at));
+        let has_storage_derivation =
+            position.is_some_and(|at| case_storage.has_storage_derivation_at(at));
+        let has_contents_query = position.is_some_and(|at| case_storage.has_contents_query_at(at));
+        let has_derivation_metadata =
+            has_projection || has_storage_derivation || has_contents_query;
         for (source, destination) in derivations.clone() {
             let (slot_destination, family_targets) = match canonical(destination)? {
                 TransferDestination::Slot(slot) => (Some(slot), None),
@@ -754,12 +763,11 @@ impl<'a> Replay<'a> {
                 if has_derivation_metadata && let Some(position) = position {
                     let key = (position, source.clone(), destination.clone());
                     (
-                        (!machine.projections.is_empty())
+                        has_projection
                             .then(|| machine.projections.get(&key))
                             .flatten(),
-                        !machine.storage_derivations.is_empty()
-                            && machine.storage_derivations.contains(&key),
-                        (!machine.contents_queries.is_empty())
+                        has_storage_derivation && machine.storage_derivations.contains(&key),
+                        has_contents_query
                             .then(|| machine.contents_queries.get(&key))
                             .flatten(),
                     )
