@@ -3,8 +3,8 @@ use crate::source_state::TypedTrees;
 use crate::source_state::expression::{ExpressionHandle, ExpressionNode};
 use crate::source_state::type_identity::substitution;
 use crate::source_state::type_system::type_identity::constraint_identity::{
-    NormalizedConstraint, atom, bare, byte_atom, compound, normalize_array_length,
-    normalize_constrained_base, normalized_constraints,
+    atom, bare, byte_atom, compound, normalize_array_length, normalize_constrained_base,
+    normalized_constraints,
 };
 use crate::source_state::type_system::type_identity::open_index_identity::{
     self, CanonicalIndex, CoreOperandCarrier,
@@ -21,7 +21,7 @@ use application_identity::type_identity::vocabulary::TypeForm;
 use std::cell::Cell;
 use symbols::SymbolHandle;
 
-use super::normalized_identities::{IdentityPart, TypeIdentityId};
+use super::normalized_identities::{IdentityPart, IdentityPartRef, TypeIdentityId};
 
 /// A compound identity whose parts are normalized, before the caller
 /// chooses to intern it or only to read its text.
@@ -601,13 +601,15 @@ impl TypeIdentityContext<'_> {
                 return replacement.clone();
             }
         }
-        if symbol.is_valid() {
-            let path = program.symbols.display_path(symbol, "::");
-            if !path.is_empty() {
-                return self.qualify_non_binder_name(program, symbol, path);
+        self.qualify_non_binder_name_lazy(program, symbol, || {
+            if symbol.is_valid() {
+                let path = program.symbols.display_path(symbol, "::");
+                if !path.is_empty() {
+                    return path;
+                }
             }
-        }
-        self.qualify_non_binder_name(program, symbol, fallback.to_owned())
+            fallback.to_owned()
+        })
     }
 
     pub(crate) fn qualify_non_binder_name(
@@ -615,6 +617,15 @@ impl TypeIdentityContext<'_> {
         program: &TypedTrees,
         symbol: SymbolHandle,
         path: String,
+    ) -> String {
+        self.qualify_non_binder_name_lazy(program, symbol, || path)
+    }
+
+    fn qualify_non_binder_name_lazy(
+        &self,
+        program: &TypedTrees,
+        symbol: SymbolHandle,
+        path: impl FnOnce() -> String,
     ) -> String {
         if let Some(projection) = self.portable_machine_applications
             && let Some(identity) = projection.nominal_name(program, symbol, self)
@@ -633,7 +644,7 @@ impl TypeIdentityContext<'_> {
         }
         if let Some(builtin_atom) = program.symbols.builtin_type_atom(symbol) {
             return if self.qualification == TypeIdentityQualification::Ordinary {
-                path
+                path()
             } else {
                 super::builtin_type_name(builtin_atom)
             };
@@ -650,7 +661,7 @@ impl TypeIdentityContext<'_> {
             && package.is_none()
             && !is_toolchain
         {
-            return path;
+            return path();
         }
         if let Some(foundation) = program.symbols.fixed_core_declaration_for_symbol(symbol) {
             return application_identity::type_identity::compiler_type_name(foundation.identity());
@@ -689,7 +700,7 @@ impl TypeIdentityContext<'_> {
             }
             PackageQualifiedNominalOwner::Unresolved
         };
-        let path = match program.file_declaration_path_with_source(symbol, source_file, path) {
+        let path = match program.file_declaration_path_with_source(symbol, source_file, path()) {
             Ok(path) => path,
             Err(reason) => {
                 if let Some(missing) = self.missing_exact_nominal_owner {
@@ -749,37 +760,45 @@ fn generic_type_identity(
             ))],
         );
     }
-    let regions = if context.invalid_application.is_some()
+    let include_regions = context.invalid_application.is_some()
         && !context.declared_carrier
-        && !context.callable_operand_shape
-    {
+        && !context.callable_operand_shape;
+    let region_count = if !include_regions {
+        0
+    } else if lifetimes.is_empty() {
+        elided_signature_lifetime_count(program, symbol, context)
+    } else {
+        lifetimes.len()
+    };
+    let mut parts = Vec::with_capacity(1 + region_count + arguments.size_hint().0);
+    parts.push(IdentityPart::Text(atom(
+        Label::Name,
+        &context.name(program, symbol, name),
+    )));
+    if include_regions {
         if lifetimes.is_empty() {
-            (0..elided_signature_lifetime_count(program, symbol, context))
-                .map(|_| {
+            for _ in 0..region_count {
+                parts.push(IdentityPart::Text(
                     context
                         .elided_signature_region(program)
-                        .unwrap_or_else(|| substitution::rejected(context))
-                })
-                .collect::<Vec<_>>()
+                        .unwrap_or_else(|| substitution::rejected(context)),
+                ));
+            }
         } else {
-            lifetimes
-                .iter()
-                .enumerate()
-                .map(|(ordinal, lifetime)| {
-                    context.lifetime_slot(program, lifetime, regions.get(ordinal).copied())
-                })
-                .collect()
+            for (ordinal, lifetime) in lifetimes.iter().enumerate() {
+                parts.push(IdentityPart::Text(context.lifetime_slot(
+                    program,
+                    lifetime,
+                    regions.get(ordinal).copied(),
+                )));
+            }
         }
-    } else {
-        Vec::new()
-    };
-    Composite::new(
-        TypeForm::Generic,
-        std::iter::once(atom(Label::Name, &context.name(program, symbol, name)))
-            .chain(regions)
-            .map(IdentityPart::Text)
-            .chain(arguments),
-    )
+    }
+    parts.extend(arguments);
+    Composite {
+        tag: TypeForm::Generic.spelling(),
+        parts,
+    }
 }
 
 fn generic_reference_identity<'program>(
@@ -790,7 +809,7 @@ fn generic_reference_identity<'program>(
     regions: &[LifetimeParameterIdentity],
     mut arguments: arena::HandleSpan<TypeReferenceHandle>,
     context: &TypeIdentityContext<'_>,
-) -> Composite {
+) -> TypeIdentityId {
     if arguments.is_empty()
         && let Some(definition) = program.unique_data_definition_by_symbol(symbol)
         && program.data_type_parameters(definition).is_empty()
@@ -817,128 +836,159 @@ fn generic_reference_identity<'program>(
         arguments = *origin_arguments;
     }
     let constructed = context.identifies_constructed_values();
-    let lifetime_is_relevant =
-        |ordinal| !constructed || program.application_lifetime_is_relevant(symbol, ordinal);
-    let argument_is_relevant =
-        |ordinal| !constructed || program.application_argument_is_relevant(symbol, ordinal);
-    let (lifetimes, regions) = if constructed
-        && let Some(order) = program.implementation_canonical_lifetime_order(symbol)
-    {
+    let owned_lifetimes: Option<Vec<_>>;
+    let owned_regions: Option<Vec<_>>;
+    let (lifetimes, regions) = if constructed && (!lifetimes.is_empty() || !regions.is_empty()) {
+        if let Some(order) = program.implementation_canonical_lifetime_order(symbol) {
+            owned_lifetimes = Some(
+                order
+                    .iter()
+                    .filter_map(|&ordinal| lifetimes.get(ordinal as usize).cloned())
+                    .collect(),
+            );
+            owned_regions = Some(
+                order
+                    .iter()
+                    .filter_map(|&ordinal| regions.get(ordinal as usize).copied())
+                    .collect(),
+            );
+        } else {
+            owned_lifetimes = Some(
+                lifetimes
+                    .iter()
+                    .enumerate()
+                    .filter(|(ordinal, _)| {
+                        program.application_lifetime_is_relevant(symbol, *ordinal)
+                    })
+                    .map(|(_, lifetime)| lifetime.clone())
+                    .collect(),
+            );
+            owned_regions = Some(
+                regions
+                    .iter()
+                    .enumerate()
+                    .filter(|(ordinal, _)| {
+                        program.application_lifetime_is_relevant(symbol, *ordinal)
+                    })
+                    .map(|(_, region)| *region)
+                    .collect(),
+            );
+        }
         (
-            order
-                .iter()
-                .filter_map(|&ordinal| lifetimes.get(ordinal as usize).cloned())
-                .collect::<Vec<_>>(),
-            order
-                .iter()
-                .filter_map(|&ordinal| regions.get(ordinal as usize).copied())
-                .collect::<Vec<_>>(),
+            owned_lifetimes.as_deref().unwrap_or(&[]),
+            owned_regions.as_deref().unwrap_or(&[]),
         )
     } else {
-        (
-            lifetimes
-                .iter()
-                .enumerate()
-                .filter(|(ordinal, _)| lifetime_is_relevant(*ordinal))
-                .map(|(_, lifetime)| lifetime.clone())
-                .collect::<Vec<_>>(),
-            regions
-                .iter()
-                .enumerate()
-                .filter(|(ordinal, _)| lifetime_is_relevant(*ordinal))
-                .map(|(_, region)| *region)
-                .collect::<Vec<_>>(),
-        )
+        (lifetimes, regions)
     };
-    let (lifetimes, regions) = (lifetimes.as_slice(), regions.as_slice());
     let handles = program.type_reference_handles(arguments);
-    let arguments = if constructed
-        && let Some(order) = program.implementation_canonical_parameter_order(symbol)
-    {
-        order
-            .iter()
-            .filter_map(|&ordinal| {
+    let owned_arguments: Option<Vec<(usize, &TypeReferenceHandle)>> = if constructed {
+        Some(
+            if let Some(order) = program.implementation_canonical_parameter_order(symbol) {
+                order
+                    .iter()
+                    .filter_map(|&ordinal| {
+                        handles
+                            .get(ordinal as usize)
+                            .map(|argument| (ordinal as usize, argument))
+                    })
+                    .collect()
+            } else {
                 handles
-                    .get(ordinal as usize)
-                    .map(|argument| (ordinal as usize, argument))
-            })
-            .collect::<Vec<_>>()
+                    .iter()
+                    .enumerate()
+                    .filter(|(ordinal, _)| {
+                        program.application_argument_is_relevant(symbol, *ordinal)
+                    })
+                    .collect()
+            },
+        )
     } else {
-        handles
-            .iter()
-            .enumerate()
-            .filter(|(ordinal, _)| argument_is_relevant(*ordinal))
-            .collect::<Vec<_>>()
+        None
     };
+    let arguments_empty = owned_arguments
+        .as_ref()
+        .map_or(handles.is_empty(), Vec::is_empty);
     let parameters = program.declaration_type_parameters(symbol);
     if constructed {
         symbol = program.implementation_value_head(symbol);
     }
-    if arguments.is_empty()
+    if arguments_empty
         && ((lifetimes.is_empty()
             && elided_signature_lifetime_count(program, symbol, context) == 0)
             || context.invalid_application.is_none()
             || context.declared_carrier)
     {
-        return Composite::new(
-            TypeForm::Named,
-            [IdentityPart::Text(normalize_const_or_nominal_name(
-                program,
-                symbol,
-                name.as_str(),
-                Label::Name,
-                context,
-            ))],
+        let nominal =
+            normalize_const_or_nominal_name(program, symbol, name.as_str(), Label::Name, context);
+        return program.type_identities.intern_composite_parts(
+            TypeForm::Named.spelling(),
+            &[IdentityPartRef::Text(&nominal)],
         );
     }
-    generic_type_identity(
-        program,
-        symbol,
-        name.as_str(),
-        lifetimes,
-        regions,
-        arguments.into_iter().map(|(ordinal, argument)| {
-            if context.storage_value_indices
-                && parameters.get(ordinal).is_some_and(|parameter| {
-                    super::storage_identity::independent_value_index(program, symbol, parameter)
-                })
-            {
-                return IdentityPart::Text(bare(TypeForm::Unit));
-            }
-            if context.invalid_application.is_some()
-                && parameters.get(ordinal).is_some_and(|parameter| {
-                    matches!(
-                        parameter.kind,
-                        crate::source_state::data::TypeParameterKind::Machine { .. }
-                    ) && program.trait_argument_uses_index_value(&parameter.kind, *argument)
-                })
-            {
-                return IdentityPart::Text(
-                    match program.static_operand_from_type_reference(*argument) {
-                        Ok(selected) => substitution::index_argument(
-                            program,
-                            super::IndexIdentityArgument::StaticArgument(&selected),
-                            context,
-                        ),
-                        Err(_) => substitution::rejected(context),
-                    },
-                );
-            }
-            let is_index = parameters
-                .get(ordinal)
-                .is_some_and(|parameter| parameter.kind.is_const_or_value());
-            if is_index {
-                IdentityPart::Text(substitution::index_argument(
-                    program,
-                    super::IndexIdentityArgument::TypeReference(*argument),
-                    context,
-                ))
-            } else {
-                IdentityPart::Identity(normalize_type_identity(program, *argument, context))
-            }
-        }),
-        context,
-    )
+    let normalize_argument = |(ordinal, argument): (usize, &TypeReferenceHandle)| {
+        if context.storage_value_indices
+            && parameters.get(ordinal).is_some_and(|parameter| {
+                super::storage_identity::independent_value_index(program, symbol, parameter)
+            })
+        {
+            return IdentityPart::Text(bare(TypeForm::Unit));
+        }
+        if context.invalid_application.is_some()
+            && parameters.get(ordinal).is_some_and(|parameter| {
+                matches!(
+                    parameter.kind,
+                    crate::source_state::data::TypeParameterKind::Machine { .. }
+                ) && program.trait_argument_uses_index_value(&parameter.kind, *argument)
+            })
+        {
+            return IdentityPart::Text(
+                match program.static_operand_from_type_reference(*argument) {
+                    Ok(selected) => substitution::index_argument(
+                        program,
+                        super::IndexIdentityArgument::StaticArgument(&selected),
+                        context,
+                    ),
+                    Err(_) => substitution::rejected(context),
+                },
+            );
+        }
+        let is_index = parameters
+            .get(ordinal)
+            .is_some_and(|parameter| parameter.kind.is_const_or_value());
+        if is_index {
+            IdentityPart::Text(substitution::index_argument(
+                program,
+                super::IndexIdentityArgument::TypeReference(*argument),
+                context,
+            ))
+        } else {
+            IdentityPart::Identity(normalize_type_identity(program, *argument, context))
+        }
+    };
+    if let Some(arguments) = owned_arguments {
+        generic_type_identity(
+            program,
+            symbol,
+            name.as_str(),
+            lifetimes,
+            regions,
+            arguments.into_iter().map(normalize_argument),
+            context,
+        )
+        .intern(program)
+    } else {
+        generic_type_identity(
+            program,
+            symbol,
+            name.as_str(),
+            lifetimes,
+            regions,
+            handles.iter().enumerate().map(normalize_argument),
+            context,
+        )
+        .intern(program)
+    }
 }
 
 pub(crate) fn static_nominal_argument_identity(
@@ -1075,7 +1125,7 @@ pub(crate) fn normalize_type_reference(
 enum PendingIdentityFrame {
     Reference {
         form: TypeForm,
-        region: Option<String>,
+        region: Option<std::borrow::Cow<'static, str>>,
     },
     FixedArray {
         length: String,
@@ -1083,12 +1133,49 @@ enum PendingIdentityFrame {
     Slice,
 }
 
+enum PendingFrames {
+    Empty,
+    One(PendingIdentityFrame),
+    Two(PendingIdentityFrame, PendingIdentityFrame),
+    Many(Vec<PendingIdentityFrame>),
+}
+
+impl PendingFrames {
+    fn push(&mut self, frame: PendingIdentityFrame) {
+        match std::mem::replace(self, Self::Empty) {
+            Self::Empty => *self = Self::One(frame),
+            Self::One(first) => *self = Self::Two(first, frame),
+            Self::Two(first, second) => *self = Self::Many(vec![first, second, frame]),
+            Self::Many(mut stack) => {
+                stack.push(frame);
+                *self = Self::Many(stack);
+            }
+        }
+    }
+
+    fn pop(&mut self) -> Option<PendingIdentityFrame> {
+        match std::mem::replace(self, Self::Empty) {
+            Self::Empty => None,
+            Self::One(first) => Some(first),
+            Self::Two(first, second) => {
+                *self = Self::One(first);
+                Some(second)
+            }
+            Self::Many(mut stack) => {
+                let top = stack.pop();
+                *self = Self::Many(stack);
+                top
+            }
+        }
+    }
+}
+
 pub(crate) fn normalize_type_identity(
     program: &TypedTrees,
     mut type_reference: TypeReferenceHandle,
     context: &TypeIdentityContext<'_>,
 ) -> TypeIdentityId {
-    let mut frames = Vec::new();
+    let mut frames = PendingFrames::Empty;
     let mut owned_context: Option<TypeIdentityContext<'_>> = None;
     let mut id = loop {
         let node = program.type_reference_table.type_reference(type_reference);
@@ -1232,12 +1319,14 @@ pub(crate) fn normalize_type_identity(
                             || {
                                 if context.signature_elision.is_some() {
                                     if let Some(region) = context.elided_signature_region(program) {
-                                        return region;
+                                        return std::borrow::Cow::Owned(region);
                                     }
                                 } else if let Some(region) =
                                     operand_lifetime.or_else(first_operand_lifetime)
                                 {
-                                    return context.resolved_lifetime(program, region);
+                                    return std::borrow::Cow::Owned(
+                                        context.resolved_lifetime(program, region),
+                                    );
                                 }
                                 if context.qualification
                                     == TypeIdentityQualification::PackageQualified
@@ -1245,10 +1334,14 @@ pub(crate) fn normalize_type_identity(
                                 {
                                     elided.set(true);
                                 }
-                                bare(RegionForm::Elided)
+                                std::borrow::Cow::Borrowed(RegionForm::Elided.spelling())
                             },
                             |lifetime| {
-                                context.lifetime_slot(program, lifetime, first_operand_lifetime())
+                                std::borrow::Cow::Owned(context.lifetime_slot(
+                                    program,
+                                    lifetime,
+                                    first_operand_lifetime(),
+                                ))
                             },
                         ))
                     });
@@ -1274,17 +1367,16 @@ pub(crate) fn normalize_type_identity(
                 all_constraints.extend(normalized_constraints(program, *constraints, context));
                 all_constraints.sort();
                 all_constraints.dedup();
-                break Composite::new(
-                    TypeForm::Constrained,
-                    std::iter::once(base)
-                        .chain(
-                            all_constraints
-                                .into_iter()
-                                .map(NormalizedConstraint::encode),
-                        )
-                        .map(IdentityPart::Text),
-                )
-                .intern(program);
+                let mut parts = Vec::with_capacity(1 + all_constraints.len());
+                parts.push(IdentityPart::Text(base));
+                parts.extend(
+                    all_constraints
+                        .into_iter()
+                        .map(|constraint| IdentityPart::Text(constraint.encode())),
+                );
+                break program
+                    .type_identities
+                    .intern_composite(TypeForm::Constrained.spelling(), parts);
             }
             TypeReferenceNode::FixedArray {
                 element_type,
@@ -1305,19 +1397,31 @@ pub(crate) fn normalize_type_identity(
     };
     while let Some(frame) = frames.pop() {
         id = match frame {
-            PendingIdentityFrame::Reference { form, region } => Composite::new(
-                form,
-                std::iter::once(IdentityPart::Identity(id)).chain(region.map(IdentityPart::Text)),
-            )
-            .intern(program),
-            PendingIdentityFrame::FixedArray { length } => Composite::new(
-                TypeForm::Array,
-                [IdentityPart::Identity(id), IdentityPart::Text(length)],
-            )
-            .intern(program),
-            PendingIdentityFrame::Slice => {
-                Composite::new(TypeForm::Slice, [IdentityPart::Identity(id)]).intern(program)
+            PendingIdentityFrame::Reference { form, region } => match region {
+                Some(region) => program.type_identities.intern_composite_parts(
+                    form.spelling(),
+                    &[
+                        IdentityPartRef::Identity(id),
+                        IdentityPartRef::Text(&region),
+                    ],
+                ),
+                None => program
+                    .type_identities
+                    .intern_composite_parts(form.spelling(), &[IdentityPartRef::Identity(id)]),
+            },
+            PendingIdentityFrame::FixedArray { length } => {
+                program.type_identities.intern_composite_parts(
+                    TypeForm::Array.spelling(),
+                    &[
+                        IdentityPartRef::Identity(id),
+                        IdentityPartRef::Text(&length),
+                    ],
+                )
             }
+            PendingIdentityFrame::Slice => program.type_identities.intern_composite_parts(
+                TypeForm::Slice.spelling(),
+                &[IdentityPartRef::Identity(id)],
+            ),
         };
     }
     id
@@ -1352,17 +1456,14 @@ fn normalize_type_identity_other(
                 .operand_lifetimes(type_reference),
             *arguments,
             context,
-        )
-        .intern(program),
-        TypeReferenceNode::ConstExpression(expression) => Composite::new(
-            TypeForm::IndexExpression,
-            [IdentityPart::Text(normalize_index_expression(
-                program,
-                *expression,
-                context,
-            ))],
-        )
-        .intern(program),
+        ),
+        TypeReferenceNode::ConstExpression(expression) => {
+            let expression = normalize_index_expression(program, *expression, context);
+            program.type_identities.intern_composite_parts(
+                TypeForm::IndexExpression.spelling(),
+                &[IdentityPartRef::Text(&expression)],
+            )
+        }
         TypeReferenceNode::Callable { contract } => {
             // The callable type owns its invocation lifetimes; an outer
             // callback signature or type argument does not supply elision
@@ -1406,7 +1507,6 @@ fn normalize_type_identity_other(
                 arena::HandleSpan::empty(),
                 context,
             )
-            .intern(program)
         }
         TypeReferenceNode::Named { symbol, name } => {
             if context.formation_source
@@ -1441,19 +1541,19 @@ fn normalize_type_identity_other(
             {
                 symbol = machine.symbol;
             }
-            Composite::new(
-                TypeForm::Named,
-                [IdentityPart::Text(normalize_const_or_nominal_name(
-                    program,
-                    symbol,
-                    name.as_str(),
-                    Label::Name,
-                    context,
-                ))],
+            let nominal = normalize_const_or_nominal_name(
+                program,
+                symbol,
+                name.as_str(),
+                Label::Name,
+                context,
+            );
+            program.type_identities.intern_composite_parts(
+                TypeForm::Named.spelling(),
+                &[IdentityPartRef::Text(&nominal)],
             )
-            .intern(program)
         }
-        TypeReferenceNode::Unit => text_identity(program, bare(TypeForm::Unit)),
+        TypeReferenceNode::Unit => program.type_identities.intern(TypeForm::Unit.spelling()),
     }
 }
 
