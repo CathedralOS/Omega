@@ -12,6 +12,7 @@ use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as paths;
 use {system}/program_launch.omg as plaunch;
 
+use collect_dashboard.omg as cdb;
 use diff.omg as diff;
 use report.omg as report;
 use runtime_bench.omg as rbench;
@@ -29,8 +30,9 @@ const CMD_ERROR: u64 = 4;
 const CMD_RUNTIME_LIST: u64 = 5;
 const CMD_RUNTIME: u64 = 6;
 const CMD_RUNTIME_DIFF: u64 = 7;
+const CMD_COLLECT_DASHBOARD: u64 = 8;
 
-const MAX_TOKENS: u64 = 32;
+const MAX_TOKENS: u64 = 64;
 const TOKEN_CAP: u64 = 128;
 const MAX_RUNS: u64 = 15;
 const CAPTURE_STDERR_CAP: u64 = 65536;
@@ -45,7 +47,7 @@ data Token [copy] {
 }
 
 data ArgList {
-    items: [Token; 32];
+    items: [Token; 64];
     count: u64;
 }
 
@@ -368,6 +370,14 @@ machine parse_args(args: @ArgList, cfg: @mutable RunConfig) terminates? {
     requires args.count > 1 && tlen <= TOKEN_CAP terminates? {
         transition |text|::bytes_eq(@tok.bytes[0..tlen], "runtime-diff") {
             true -> parse_diff_args(args, CMD_RUNTIME_DIFF, cfg),
+            false -> check_collect_dashboard(tok, tlen, cfg)
+        }
+    }
+
+    machine check_collect_dashboard(tok: Token, tlen: u64, cfg: @mutable RunConfig)
+    requires tlen <= TOKEN_CAP terminates? {
+        transition |text|::bytes_eq(@tok.bytes[0..tlen], "collect-dashboard") {
+            true -> { cfg.cmd = CMD_COLLECT_DASHBOARD; },
             false -> check_help(tok, tlen, cfg)
         }
     }
@@ -448,14 +458,14 @@ machine parse_args(args: @ArgList, cfg: @mutable RunConfig) terminates? {
 
     machine check_kv_flag(args: @ArgList, i: u64, flen: u64, cfg: @mutable RunConfig)
     requires i < args.count && i < MAX_TOKENS && flen <= TOKEN_CAP terminates? {
-        transition i < 31 && i + 1 < args.count {
+        transition i < 63 && i + 1 < args.count {
             true -> check_val(args, i, flen, cfg),
             false -> { cfg.cmd = CMD_ERROR; }
         }
     }
 
     machine check_val(args: @ArgList, i: u64, flen: u64, cfg: @mutable RunConfig)
-    requires i < 31 && i + 1 < args.count && flen <= TOKEN_CAP terminates? {
+    requires i < 63 && i + 1 < args.count && flen <= TOKEN_CAP terminates? {
         let flag_tok: Token = args.items[i];
         let val_tok: Token = args.items[i + 1];
         let vlen: u64 = val_tok.len;
@@ -466,11 +476,63 @@ machine parse_args(args: @ArgList, cfg: @mutable RunConfig) terminates? {
     }
 
     machine apply_and_step(flag_tok: Token, flen: u64, val_tok: Token, vlen: u64, args: @ArgList, i: u64, cfg: @mutable RunConfig)
-    requires i < 31 && flen <= TOKEN_CAP && vlen <= TOKEN_CAP terminates? {
+    requires i < 63 && flen <= TOKEN_CAP && vlen <= TOKEN_CAP terminates? {
         let ok: bool = apply_one_flag(@flag_tok.bytes[0..flen], @val_tok.bytes[0..vlen], cfg);
         transition ok {
             true -> parse_run_flags(args, i + 2, cfg),
             false -> { cfg.cmd = CMD_ERROR; }
+        }
+    }
+}
+
+machine parse_collect_args(args: @ArgList, ccfg: @mutable |cdb|::CollectConfig) -> bool terminates? {
+    |cdb|::init_collect_config(ccfg);
+    walk(args, 2, ccfg)
+
+    machine walk(args: @ArgList, i: u64, ccfg: @mutable |cdb|::CollectConfig) -> bool
+    requires i <= MAX_TOKENS terminates? {
+        transition i < args.count && i < MAX_TOKENS {
+            true -> check_flag(args, i, ccfg),
+            false -> true
+        }
+    }
+
+    machine check_flag(args: @ArgList, i: u64, ccfg: @mutable |cdb|::CollectConfig) -> bool
+    requires i < args.count && i < MAX_TOKENS terminates? {
+        let tok: Token = args.items[i];
+        let flen: u64 = tok.len;
+        transition flen <= TOKEN_CAP {
+            true -> {
+                transition |text|::bytes_eq(@tok.bytes[0..flen], "--replace-apps") {
+                    true -> {
+                        ccfg.replace_apps = true;
+                        walk(args, i + 1, ccfg)
+                    },
+                    false -> check_kv(tok, flen, args, i, ccfg)
+                }
+            },
+            false -> false
+        }
+    }
+
+    machine check_kv(flag_tok: Token, flen: u64, args: @ArgList, i: u64, ccfg: @mutable |cdb|::CollectConfig) -> bool
+    requires i < args.count && i < MAX_TOKENS && flen <= TOKEN_CAP terminates? {
+        transition i < 63 && i + 1 < args.count {
+            true -> {
+                let val_tok: Token = args.items[i + 1];
+                let vlen: u64 = val_tok.len;
+                transition vlen <= TOKEN_CAP {
+                    true -> {
+                        let ok: bool = |cdb|::apply_collect_flag(@flag_tok.bytes[0..flen], @val_tok.bytes[0..vlen], ccfg);
+                        transition ok {
+                            true -> walk(args, i + 2, ccfg),
+                            false -> false
+                        }
+                    },
+                    false -> false
+                }
+            },
+            false -> false
         }
     }
 }
@@ -486,6 +548,7 @@ terminates? {
     |console|::Console::write_line("  runtime-list");
     |console|::Console::write_line("  runtime [--only <kernel>] [--runs <1..15>] [--iters <N>] [--out </out/runtime.tsv>] [--skip-verify] [--skip-rust-lexer]");
     |console|::Console::write_line("  runtime-diff </out/baseline.tsv> </out/candidate.tsv>");
+    |console|::Console::write_line("  collect-dashboard --data-file <json> --revision <sha> --date <YYYY-MM-DD> --build-wall-s <sec> --compile-tsv <tsv> --runtime-tsv <tsv> [--profile <id>] [--profile-name <name>] [--omega-bin <path>] [--app-json <json>]... [--replace-apps]");
 }
 
 machine cmd_list(buf: @mutable |text|::TextBuf)
@@ -1171,12 +1234,29 @@ terminates? {
         },
         6 -> blocks? dispatch_runtime(@cfg, @mutable st),
         7 -> blocks? cmd_diff(@cfg, true, @mutable st.text_buf),
+        8 -> blocks? dispatch_collect(@args, @mutable st.text_buf),
         _ -> {
             print_help();
             0
         }
     };
     |proc_exit|::ProcessExit::exit_process(code);
+
+    machine dispatch_collect(args: @ArgList, buf: @mutable |text|::TextBuf) -> i32
+    blocks?
+    reaches |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    terminates? {
+        mutable ccfg: |cdb|::CollectConfig;
+        let ok: bool = parse_collect_args(args, @mutable ccfg);
+        transition ok {
+            true -> blocks? |cdb|::cmd_collect_dashboard(@ccfg, buf),
+            false -> {
+                |console|::Console::write_line("collect-dashboard error: invalid arguments");
+                print_help();
+                2
+            }
+        }
+    }
 
     machine dispatch_run(cfg: @RunConfig, st: @mutable RunnerState) -> i32
     blocks?
