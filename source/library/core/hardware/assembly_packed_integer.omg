@@ -331,6 +331,26 @@ public machine vpunpckhqdq_u32x4<'left, 'right>(left: @'left [u32; 4], right: @'
 reaches none
 ;
 
+// Interleave low 32-bit signed lanes: [left[0], right[0], left[1], right[1]].
+public machine vpunpckldq_i32x4<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i32; 4]
+reaches none
+;
+
+// Interleave high 32-bit signed lanes: [left[2], right[2], left[3], right[3]].
+public machine vpunpckhdq_i32x4<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i32; 4]
+reaches none
+;
+
+// Interleave low 64-bit signed halves: [left[0], left[1], right[0], right[1]].
+public machine vpunpcklqdq_i32x4<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i32; 4]
+reaches none
+;
+
+// Interleave high 64-bit signed halves: [left[2], left[3], right[2], right[3]].
+public machine vpunpckhqdq_i32x4<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i32; 4]
+reaches none
+;
+
 // IEEE-754 binary32 8-lane packed arithmetic.
 public machine add_f32x8<'left, 'right>(left: @'left [f32; 8], right: @'right [f32; 8]) -> [f32; 8]
 reaches none

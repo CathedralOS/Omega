@@ -2599,6 +2599,10 @@ public machine emit_simd_packed(ir: @|fir|::FlatIR, out: @mutable |obuf|::Output
             137 -> emit_pk_x64_tbl2(out),                                     // vtbl2_u8x16: exact 2-table SSSE3/SSE2 lookup
             138 -> (|xops|::emit_sse2_rr(out, 118, 201) && |xops|::emit_sse2_sh_imm(out, 114, 241, 31) && |xops|::emit_sse2_rr(out, 239, 193)), // vnegps: pcmpeqd xmm1; pslld xmm1, 31; pxor xmm0, xmm1
             139 -> (|xops|::emit_sse2_rr(out, 219, 200) && |xops|::emit_sse2_rr(out, 223, 194) && |xops|::emit_sse2_rr(out, 235, 193)), // vbslps: (m&a)|(~m&b)
+            140 -> |xops|::emit_sse2_rr(out, 98, 193),  // vpunpckldq_i32x4: punpckldq xmm0, xmm1 (66 0F 62 C1)
+            141 -> |xops|::emit_sse2_rr(out, 106, 193), // vpunpckhdq_i32x4: punpckhdq xmm0, xmm1 (66 0F 6A C1)
+            142 -> |xops|::emit_sse2_rr(out, 108, 193), // vpunpcklqdq_i32x4: punpcklqdq xmm0, xmm1 (66 0F 6C C1)
+            143 -> |xops|::emit_sse2_rr(out, 109, 193), // vpunpckhqdq_i32x4: punpckhqdq xmm0, xmm1 (66 0F 6D C1)
             _ -> false
         }
     }

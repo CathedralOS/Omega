@@ -370,6 +370,26 @@ impl<'t> Program<'t> {
                     PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4,
                 )
             }
+            PackedIntegerPrimitive::UnpackLowDoublewordsI32x4 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackLowDoublewordsI32x4,
+                )
+            }
+            PackedIntegerPrimitive::UnpackHighDoublewordsI32x4 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackHighDoublewordsI32x4,
+                )
+            }
+            PackedIntegerPrimitive::UnpackLowQuadwordsI32x4 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackLowQuadwordsI32x4,
+                )
+            }
+            PackedIntegerPrimitive::UnpackHighQuadwordsI32x4 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackHighQuadwordsI32x4,
+                )
+            }
             PackedIntegerPrimitive::ShiftLeftU32x4 => crate::body::PackedIntegerOperation::Unary(
                 PackedIntegerUnaryOperation::ShiftLeftU32x4 {
                     count: shift_count("packed shift")?,

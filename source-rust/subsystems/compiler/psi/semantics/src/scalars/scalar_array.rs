@@ -66,8 +66,16 @@ pub fn packed_integer_array_type<'types>(
             (IntegerSign::Unsigned, 64, 2)
         }
         (
-            WrappingAddI32x4 | WrappingMulI32x4 | WrappingSubI32x4 | CmpGtI32x4 | MinI32x4
-            | MaxI32x4,
+            WrappingAddI32x4
+            | WrappingMulI32x4
+            | WrappingSubI32x4
+            | CmpGtI32x4
+            | MinI32x4
+            | MaxI32x4
+            | UnpackLowDoublewordsI32x4
+            | UnpackHighDoublewordsI32x4
+            | UnpackLowQuadwordsI32x4
+            | UnpackHighQuadwordsI32x4,
             _,
         )
         | (MulAddWordsToI32x4, PackedArrayRole::Result)

@@ -507,7 +507,8 @@ pub(crate) fn emit(
                         .packed_cmpgt_i32x4
                         .ok_or_else(invalid)?,
                 ),
-                PackedIntegerBinaryOperation::UnpackLowDoublewordsU32x4 => (
+                PackedIntegerBinaryOperation::UnpackLowDoublewordsU32x4
+                | PackedIntegerBinaryOperation::UnpackLowDoublewordsI32x4 => (
                     SelectedInstructionKind::PackedShuffleI16x8 {
                         lanes: [0, 1, 8, 9, 2, 3, 10, 11],
                     },
@@ -517,7 +518,8 @@ pub(crate) fn emit(
                         .packed_shuffle_i16x8
                         .ok_or_else(invalid)?,
                 ),
-                PackedIntegerBinaryOperation::UnpackHighDoublewordsU32x4 => (
+                PackedIntegerBinaryOperation::UnpackHighDoublewordsU32x4
+                | PackedIntegerBinaryOperation::UnpackHighDoublewordsI32x4 => (
                     SelectedInstructionKind::PackedShuffleI16x8 {
                         lanes: [4, 5, 12, 13, 6, 7, 14, 15],
                     },
@@ -527,7 +529,8 @@ pub(crate) fn emit(
                         .packed_shuffle_i16x8
                         .ok_or_else(invalid)?,
                 ),
-                PackedIntegerBinaryOperation::UnpackLowQuadwordsU32x4 => (
+                PackedIntegerBinaryOperation::UnpackLowQuadwordsU32x4
+                | PackedIntegerBinaryOperation::UnpackLowQuadwordsI32x4 => (
                     SelectedInstructionKind::PackedShuffleI16x8 {
                         lanes: [0, 1, 2, 3, 8, 9, 10, 11],
                     },
@@ -537,7 +540,8 @@ pub(crate) fn emit(
                         .packed_shuffle_i16x8
                         .ok_or_else(invalid)?,
                 ),
-                PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4 => (
+                PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4
+                | PackedIntegerBinaryOperation::UnpackHighQuadwordsI32x4 => (
                     SelectedInstructionKind::PackedShuffleI16x8 {
                         lanes: [4, 5, 6, 7, 12, 13, 14, 15],
                     },
@@ -2106,28 +2110,32 @@ fn packed_consumer_admits_aarch64_vector(
                 PackedIntegerBinaryOperation::CmpGtI32x4 => {
                     (SelectedInstructionKind::PackedCmpGtI32x4, 16, 16)
                 }
-                PackedIntegerBinaryOperation::UnpackLowDoublewordsU32x4 => (
+                PackedIntegerBinaryOperation::UnpackLowDoublewordsU32x4
+                | PackedIntegerBinaryOperation::UnpackLowDoublewordsI32x4 => (
                     SelectedInstructionKind::PackedShuffleI16x8 {
                         lanes: [0, 1, 8, 9, 2, 3, 10, 11],
                     },
                     16,
                     16,
                 ),
-                PackedIntegerBinaryOperation::UnpackHighDoublewordsU32x4 => (
+                PackedIntegerBinaryOperation::UnpackHighDoublewordsU32x4
+                | PackedIntegerBinaryOperation::UnpackHighDoublewordsI32x4 => (
                     SelectedInstructionKind::PackedShuffleI16x8 {
                         lanes: [4, 5, 12, 13, 6, 7, 14, 15],
                     },
                     16,
                     16,
                 ),
-                PackedIntegerBinaryOperation::UnpackLowQuadwordsU32x4 => (
+                PackedIntegerBinaryOperation::UnpackLowQuadwordsU32x4
+                | PackedIntegerBinaryOperation::UnpackLowQuadwordsI32x4 => (
                     SelectedInstructionKind::PackedShuffleI16x8 {
                         lanes: [0, 1, 2, 3, 8, 9, 10, 11],
                     },
                     16,
                     16,
                 ),
-                PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4 => (
+                PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4
+                | PackedIntegerBinaryOperation::UnpackHighQuadwordsI32x4 => (
                     SelectedInstructionKind::PackedShuffleI16x8 {
                         lanes: [4, 5, 6, 7, 12, 13, 14, 15],
                     },

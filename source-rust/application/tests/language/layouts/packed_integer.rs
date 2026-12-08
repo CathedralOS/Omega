@@ -6227,3 +6227,83 @@ public machine main() crashes? Trap {
         }
     }
 }
+
+#[test]
+fn packed_i32x4_unpack_transpose_matches_psi_and_native() {
+    let source = r#"
+use {system}/simd/i32x4.omg as i32x4;
+use {system}/simd/simd.omg as simd;
+
+public machine main() crashes? Trap {
+    let a0: [i32; 4] = [-2147483648i32, -1i32, 0i32, 2147483647i32];
+    let a1: [i32; 4] = [10i32, -20i32, 30i32, -40i32];
+    let a2: [i32; 4] = [-100i32, 200i32, -300i32, 400i32];
+    let a3: [i32; 4] = [7i32, 8i32, -9i32, -10i32];
+
+    let r0: |simd|::Lanes<i32, 4> = |i32x4|::load(@a0);
+    let r1: |simd|::Lanes<i32, 4> = |i32x4|::load(@a1);
+    let r2: |simd|::Lanes<i32, 4> = |i32x4|::load(@a2);
+    let r3: |simd|::Lanes<i32, 4> = |i32x4|::load(@a3);
+
+    // 4x4 transpose in 8 unpack ops:
+    // t0 = [a0[0], a1[0], a0[1], a1[1]]
+    // t1 = [a0[2], a1[2], a0[3], a1[3]]
+    // t2 = [a2[0], a3[0], a2[1], a3[1]]
+    // t3 = [a2[2], a3[2], a2[3], a3[3]]
+    let t0: |simd|::Lanes<i32, 4> = |i32x4|::unpack_low_i32(@r0, @r1);
+    let t1: |simd|::Lanes<i32, 4> = |i32x4|::unpack_high_i32(@r0, @r1);
+    let t2: |simd|::Lanes<i32, 4> = |i32x4|::unpack_low_i32(@r2, @r3);
+    let t3: |simd|::Lanes<i32, 4> = |i32x4|::unpack_high_i32(@r2, @r3);
+
+    let c0: |simd|::Lanes<i32, 4> = |i32x4|::unpack_low_i64(@t0, @t2);
+    let c1: |simd|::Lanes<i32, 4> = |i32x4|::unpack_high_i64(@t0, @t2);
+    let c2: |simd|::Lanes<i32, 4> = |i32x4|::unpack_low_i64(@t1, @t3);
+    let c3: |simd|::Lanes<i32, 4> = |i32x4|::unpack_high_i64(@t1, @t3);
+
+    mutable out0: [i32; 4];
+    mutable out1: [i32; 4];
+    mutable out2: [i32; 4];
+    mutable out3: [i32; 4];
+    |i32x4|::store(@mutable out0, @c0);
+    |i32x4|::store(@mutable out1, @c1);
+    |i32x4|::store(@mutable out2, @c2);
+    |i32x4|::store(@mutable out3, @c3);
+
+    let ok0: bool = out0[0] == -2147483648i32 && out0[1] == 10i32 && out0[2] == -100i32 && out0[3] == 7i32;
+    let ok1: bool = out1[0] == -1i32 && out1[1] == -20i32 && out1[2] == 200i32 && out1[3] == 8i32;
+    let ok2: bool = out2[0] == 0i32 && out2[1] == 30i32 && out2[2] == -300i32 && out2[3] == -9i32;
+    let ok3: bool = out3[0] == 2147483647i32 && out3[1] == -40i32 && out3[2] == 400i32 && out3[3] == -10i32;
+
+    transition ok0 && ok1 && ok2 && ok3 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64", "macos_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) = observations::run(
+                &scratch,
+                &["--every-validator", "--target", target],
+                &["build.omg"],
+            );
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}

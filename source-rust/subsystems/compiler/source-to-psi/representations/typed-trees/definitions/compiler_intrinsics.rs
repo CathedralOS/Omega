@@ -1021,6 +1021,10 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::CmpGtI32x4
             | PackedIntegerPrimitive::MinI32x4
             | PackedIntegerPrimitive::MaxI32x4
+            | PackedIntegerPrimitive::UnpackLowDoublewordsI32x4
+            | PackedIntegerPrimitive::UnpackHighDoublewordsI32x4
+            | PackedIntegerPrimitive::UnpackLowQuadwordsI32x4
+            | PackedIntegerPrimitive::UnpackHighQuadwordsI32x4
             | PackedIntegerPrimitive::PackI32x4PairToI16x8Saturating
             | PackedIntegerPrimitive::ShiftRightI32x4
             | PackedIntegerPrimitive::RoundingShiftRightI32x4
@@ -1128,6 +1132,10 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::CmpGtI32x4
             | PackedIntegerPrimitive::MinI32x4
             | PackedIntegerPrimitive::MaxI32x4
+            | PackedIntegerPrimitive::UnpackLowDoublewordsI32x4
+            | PackedIntegerPrimitive::UnpackHighDoublewordsI32x4
+            | PackedIntegerPrimitive::UnpackLowQuadwordsI32x4
+            | PackedIntegerPrimitive::UnpackHighQuadwordsI32x4
             | PackedIntegerPrimitive::MulAddWordsToI32x4
             | PackedIntegerPrimitive::ShiftRightI32x4
             | PackedIntegerPrimitive::RoundingShiftRightI32x4
