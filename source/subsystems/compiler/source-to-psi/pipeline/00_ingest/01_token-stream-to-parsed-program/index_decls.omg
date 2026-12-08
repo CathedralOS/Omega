@@ -606,31 +606,50 @@ requires dom_idx < 4091 terminates? {
         let k: u16 = |icor|::tok_kind(ts, c_idx);
         transition {
             k == |lex|::TOK_LBRACKET -> scan_bracket_carrier(src, ts, c_idx, c_idx + 1, 1, dom_idx, flags, prog),
+            k == |lex|::TOK_PIPE && c_idx < 4087
+                && |icor|::tok_kind(ts, c_idx + 1) == |lex|::TOK_IDENT
+                && |icor|::tok_kind(ts, c_idx + 2) == |lex|::TOK_PIPE
+                && |icor|::tok_kind(ts, c_idx + 3) == |lex|::TOK_COLON2
+                && |icor|::tok_kind(ts, c_idx + 4) == |lex|::TOK_IDENT
+                -> scan_qual_carrier(src, ts, c_idx, c_idx + 4, dom_idx, flags, prog),
             k == |lex|::TOK_IDENT && |icor|::tok_kind(ts, c_idx + 1) == |lex|::TOK_COLON2 && |icor|::tok_kind(ts, c_idx + 2) == |lex|::TOK_IDENT
                 -> walk_path(src, ts, c_idx + 2, |icor|::tok_start(ts, c_idx), ts.tokens[c_idx].len, |icor|::tok_start(ts, c_idx + 2), 0, 0, flags, prog),
             k == |lex|::TOK_IDENT && |icor|::tok_kind(ts, c_idx + 1) == |lex|::TOK_LT
-                -> skip_carrier_args(src, ts, c_idx, c_idx + 2, 1, dom_idx, flags, prog),
+                -> skip_carrier_args(src, ts, |icor|::tok_start(ts, c_idx), ts.tokens[c_idx].len, c_idx + 2, 1, dom_idx, flags, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, dom_idx))
         }
     }
 
-    machine skip_carrier_args(src: @[u8], ts: @|lex|::TokenStream, c_idx: u64, cur: u64, depth: u64, dom_idx: u64, flags: u8, prog: @mutable |pops|::ProgramArena) -> u64
-    requires c_idx < 4091 terminates? {
+    machine scan_qual_carrier(src: @[u8], ts: @|lex|::TokenStream, q_idx: u64, name_idx: u64, dom_idx: u64, flags: u8, prog: @mutable |pops|::ProgramArena) -> u64
+    requires q_idx < 4087, name_idx < 4091 terminates? {
+        let cs: u64 = |icor|::tok_start(ts, q_idx);
+        let ce: u64 = |icor|::tok_end(ts, name_idx);
+        let cl: u64 = match ce >= cs { true -> ce - cs, _ -> 0 };
+        transition {
+            cl > 0 && |icor|::tok_kind(ts, name_idx + 1) == |lex|::TOK_COLON2 && |icor|::tok_kind(ts, name_idx + 2) == |lex|::TOK_IDENT
+                -> walk_path(src, ts, name_idx + 2, cs, cl, |icor|::tok_start(ts, name_idx + 2), 0, 0, flags, prog),
+            cl > 0 && |icor|::tok_kind(ts, name_idx + 1) == |lex|::TOK_LT
+                -> skip_carrier_args(src, ts, cs, cl, name_idx + 2, 1, dom_idx, flags, prog),
+            _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, dom_idx))
+        }
+    }
+
+    machine skip_carrier_args(src: @[u8], ts: @|lex|::TokenStream, c_s: u64, c_l: u64, cur: u64, depth: u64, dom_idx: u64, flags: u8, prog: @mutable |pops|::ProgramArena) -> u64 terminates? {
         let k: u16 = |icor|::tok_kind(ts, cur);
         transition {
             depth == 0 && cur < 4093 && k == |lex|::TOK_COLON2 && |icor|::tok_kind(ts, cur + 1) == |lex|::TOK_IDENT
-                -> finish_carrier_args(src, ts, c_idx, cur, flags, prog),
-            k == |lex|::TOK_LT && depth < 16 && cur < 4094 -> skip_carrier_args(src, ts, c_idx, cur + 1, depth + 1, dom_idx, flags, prog),
-            k == |lex|::TOK_GT && depth > 0 && cur < 4094 -> skip_carrier_args(src, ts, c_idx, cur + 1, depth - 1, dom_idx, flags, prog),
-            k == |lex|::TOK_SHR && depth >= 2 && cur < 4094 -> skip_carrier_args(src, ts, c_idx, cur + 1, depth - 2, dom_idx, flags, prog),
-            depth > 0 && k != |lex|::TOK_EOF && cur <= ts.count && cur < 4094 -> skip_carrier_args(src, ts, c_idx, cur + 1, depth, dom_idx, flags, prog),
+                -> finish_carrier_args(src, ts, c_s, c_l, cur, flags, prog),
+            k == |lex|::TOK_LT && depth < 16 && cur < 4094 -> skip_carrier_args(src, ts, c_s, c_l, cur + 1, depth + 1, dom_idx, flags, prog),
+            k == |lex|::TOK_GT && depth > 0 && cur < 4094 -> skip_carrier_args(src, ts, c_s, c_l, cur + 1, depth - 1, dom_idx, flags, prog),
+            k == |lex|::TOK_SHR && depth >= 2 && cur < 4094 -> skip_carrier_args(src, ts, c_s, c_l, cur + 1, depth - 2, dom_idx, flags, prog),
+            depth > 0 && k != |lex|::TOK_EOF && cur <= ts.count && cur < 4094 -> skip_carrier_args(src, ts, c_s, c_l, cur + 1, depth, dom_idx, flags, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, dom_idx))
         }
     }
 
-    machine finish_carrier_args(src: @[u8], ts: @|lex|::TokenStream, c_idx: u64, cc_i: u64, flags: u8, prog: @mutable |pops|::ProgramArena) -> u64
-    requires c_idx < 4091, cc_i < 4093 terminates? {
-        walk_path(src, ts, cc_i + 1, |icor|::tok_start(ts, c_idx), ts.tokens[c_idx].len, |icor|::tok_start(ts, cc_i + 1), 0, 0, flags, prog)
+    machine finish_carrier_args(src: @[u8], ts: @|lex|::TokenStream, c_s: u64, c_l: u64, cc_i: u64, flags: u8, prog: @mutable |pops|::ProgramArena) -> u64
+    requires cc_i < 4093 terminates? {
+        walk_path(src, ts, cc_i + 1, c_s, c_l, |icor|::tok_start(ts, cc_i + 1), 0, 0, flags, prog)
     }
 
     machine scan_bracket_carrier(src: @[u8], ts: @|lex|::TokenStream, c_start: u64, cur: u64, depth: u64, dom_idx: u64, flags: u8, prog: @mutable |pops|::ProgramArena) -> u64
@@ -1869,24 +1888,24 @@ public machine validate_conformances(src: @[u8], prog: @mutable |pops|::ProgramA
 
 // --- M8 post-scan boundary-parent inheritance and `reaches`/`invokes` resolution (strict 2-state loops) ---
 
-machine resolve_domain_carrier_ty(src: @[u8], prog: @mutable |pops|::ProgramArena, cs: u64, cl: u64) -> u16 terminates? {
+machine resolve_domain_carrier_ty(src: @[u8], prog: @mutable |pops|::ProgramArena, cs: u64, cl: u64, dom_did: u64) -> u16 terminates? {
     let sc: u16 = |icor|::resolve_scalar_tid(src, cs, cl);
     transition sc != 0 {
         true -> sc,
-        _ -> check_bracket_or_data(src, prog, cs, cl)
+        _ -> check_bracket_or_data(src, prog, cs, cl, dom_did)
     }
-    machine check_bracket_or_data(src: @[u8], prog: @mutable |pops|::ProgramArena, cs: u64, cl: u64) -> u16 terminates? {
+    machine check_bracket_or_data(src: @[u8], prog: @mutable |pops|::ProgramArena, cs: u64, cl: u64, dom_did: u64) -> u16 terminates? {
         transition cl >= 3 && cs < 1000000000 && cl < 1000000000 && cs <= src.length && cl <= src.length - cs {
-            true -> check_br_bytes(src, prog, cs, cl),
-            _ -> check_data(src, prog, cs, cl)
+            true -> check_br_bytes(src, prog, cs, cl, dom_did),
+            _ -> check_data(src, prog, cs, cl, dom_did)
         }
     }
-    machine check_br_bytes(src: @[u8], prog: @mutable |pops|::ProgramArena, cs: u64, cl: u64) -> u16
+    machine check_br_bytes(src: @[u8], prog: @mutable |pops|::ProgramArena, cs: u64, cl: u64, dom_did: u64) -> u16
     requires cl >= 3, cs < 1000000000, cl < 1000000000, cs <= src.length, cl <= src.length - cs terminates? {
         let last: u64 = cs + (cl - 1);
         transition src[cs] == 91 && src[last] == 93 {
             true -> resolve_bracket_carrier(src, prog, cs, cl),
-            _ -> check_data(src, prog, cs, cl)
+            _ -> check_data(src, prog, cs, cl, dom_did)
         }
     }
     machine resolve_bracket_carrier(src: @[u8], prog: @mutable |pops|::ProgramArena, cs: u64, cl: u64) -> u16
@@ -1907,7 +1926,33 @@ machine resolve_domain_carrier_ty(src: @[u8], prog: @mutable |pops|::ProgramAren
             _ -> 0
         }
     }
-    machine check_data(src: @[u8], prog: @mutable |pops|::ProgramArena, cs: u64, cl: u64) -> u16 terminates? {
+    machine check_data(src: @[u8], prog: @mutable |pops|::ProgramArena, cs: u64, cl: u64, dom_did: u64) -> u16 terminates? {
+        let qn: |ptab|::QualNameSpan = |arena|::split_file_qual_span(src, cs, cl);
+        let afid: u64 = match dom_did > 0 && dom_did < |arena|::MAX_DECLS {
+            true -> prog.decls[dom_did].file_id,
+            _ -> prog.mods.active_fid
+        };
+        transition qn.is_qual {
+            true -> check_qual_carrier(src, prog, afid, qn),
+            _ -> check_unqual_carrier(src, prog, cs, cl)
+        }
+    }
+    machine check_qual_carrier(src: @[u8], prog: @mutable |pops|::ProgramArena, afid: u64, qn: |ptab|::QualNameSpan) -> u16 terminates? {
+        let did: u64 = match afid > 0 {
+            true -> |arena|::lookup_qualified_decl_in_file(src, prog, afid, qn.alias_s, qn.alias_l, qn.name_s, qn.name_l, |arena|::DECL_DATA),
+            _ -> 0
+        };
+        let adid: u64 = match did == 0 && afid > 0 {
+            true -> |arena|::lookup_qualified_decl_in_file(src, prog, afid, qn.alias_s, qn.alias_l, qn.name_s, qn.name_l, |arena|::DECL_ALIAS),
+            _ -> 0
+        };
+        transition {
+            did > 0 && did < |arena|::MAX_DECLS -> (|fir|::TY_DATA_BASE + (did as u16)),
+            adid > 0 && adid < |arena|::MAX_DECLS -> (|fir|::TY_DATA_BASE + (adid as u16)),
+            _ -> 0
+        }
+    }
+    machine check_unqual_carrier(src: @[u8], prog: @mutable |pops|::ProgramArena, cs: u64, cl: u64) -> u16 terminates? {
         let did: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_DATA, false, cs, cl);
         transition did > 0 && did < |arena|::MAX_DECLS {
             true -> (|fir|::TY_DATA_BASE + (did as u16)),
@@ -1919,7 +1964,7 @@ machine resolve_domain_carrier_ty(src: @[u8], prog: @mutable |pops|::ProgramAren
 machine resolve_one_dom_carrier(src: @[u8], prog: @mutable |pops|::ProgramArena, bit: u64) -> bool
 requires bit >= 4, bit < 64 terminates? {
     let de: |ptab|::DomainEntry = prog.domains[bit];
-    let cty: u16 = resolve_domain_carrier_ty(src, prog, de.carrier_start, de.carrier_len);
+    let cty: u16 = resolve_domain_carrier_ty(src, prog, de.carrier_start, de.carrier_len, de.decl_id);
     let is_gp_c: bool = cty == 0 && de.decl_id > 0 && de.decl_id < |arena|::MAX_DECLS
         && (prog.decls[de.decl_id].flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0;
     let cl_did: u64 = match de.cleanup_len > 0 {
