@@ -13,7 +13,15 @@ impl Hasher for FastHasher {
 
     #[inline]
     fn write(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
+        let (chunks, tail) = bytes.as_chunks::<8>();
+        for &chunk in chunks {
+            self.write_u64(u64::from_ne_bytes(chunk));
+        }
+        let (four, rest) = tail.as_chunks::<4>();
+        for &chunk in four {
+            self.write_u32(u32::from_ne_bytes(chunk));
+        }
+        for &byte in rest {
             self.0 = (self.0.rotate_left(5) ^ u64::from(byte)).wrapping_mul(0x517cc1b727220a95);
         }
     }
