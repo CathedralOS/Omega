@@ -1,6 +1,7 @@
 //! Repository admission rules (`cargo xtask check-rules`):
 //! - Per-file count ratchets (`source_text_reads.txt`, `contract_status_phrases.txt`,
-//!   `dense_id_maps.txt`, `cache_state.txt`, `place_transport.txt`)
+//!   `dense_id_maps.txt`, `cache_state.txt`, `place_transport.txt`,
+//!   `clause_term_readers.txt`, `workspace_crate_count.txt`, `large_files.txt`)
 //! - Self-host Omega compiler subset ceiling (`bootstrap/omega/SUBSET.md`)
 //! - Dangling task ID citations (`dangling_task_ids.txt`)
 //! - Discrete `TASKS.md` board shape

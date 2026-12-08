@@ -1,0 +1,4 @@
+# Workspace crates (Cargo.toml manifests) under source-rust/.
+# Descending ceiling: fails if crate count grows, passes if equal or smaller.
+# Written by `cargo xtask check-rules --update-workspace-crate-count`.
+208 source-rust

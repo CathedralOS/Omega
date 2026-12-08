@@ -14,6 +14,10 @@ pub(super) const SEMANTIC_RECORDS: &str =
 const DENSE_MAP_BASELINE: &str = "tools/ratchets/dense_id_maps.txt";
 const CACHE_STATE_BASELINE: &str = "tools/ratchets/cache_state.txt";
 const PLACE_TRANSPORT_BASELINE: &str = "tools/ratchets/place_transport.txt";
+const WORKSPACE_CRATE_COUNT_BASELINE: &str = "tools/ratchets/workspace_crate_count.txt";
+const LARGE_FILES_BASELINE: &str = "tools/ratchets/large_files.txt";
+const OMEGA_SOURCE_ROOT: &str = "source";
+pub(super) const LARGE_FILE_LINE_LIMIT: usize = 3_000;
 // Source checking and the portable representations that carry facts into Psi.
 const PLACE_TRANSPORT_ROOTS: &[&str] = &[
     "source-rust/subsystems/compiler/source-to-psi",
@@ -88,25 +92,49 @@ fn rust_files(root: &Path, directories: &[&str]) -> Result<Vec<PathBuf>, String>
 }
 
 fn is_test_filename(name: &str) -> bool {
-    matches!(name, "test.rs" | "tests.rs")
+    matches!(name, "test.rs" | "tests.rs" | "test.omg" | "tests.omg")
         || name.ends_with("_test.rs")
         || name.ends_with("_tests.rs")
+        || name.ends_with("_test.omg")
+        || name.ends_with("_tests.omg")
+}
+
+fn is_product_path(root: &Path, path: &Path) -> bool {
+    let Ok(rel) = path.strip_prefix(root) else {
+        return false;
+    };
+    let has_test_dir = rel
+        .components()
+        .any(|c| matches!(c.as_os_str().to_str(), Some("tests" | "benches")));
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    !has_test_dir && !is_test_filename(name)
 }
 
 fn product_rust_files(root: &Path, directories: &[&str]) -> Result<Vec<PathBuf>, String> {
     Ok(rust_files(root, directories)?
         .into_iter()
-        .filter(|path| {
-            let Ok(rel) = path.strip_prefix(root) else {
-                return false;
-            };
-            let has_test_dir = rel
-                .components()
-                .any(|c| matches!(c.as_os_str().to_str(), Some("tests" | "benches")));
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            !has_test_dir && !is_test_filename(name)
-        })
+        .filter(|path| is_product_path(root, path))
         .collect())
+}
+
+fn product_omega_files(root: &Path, directories: &[&str]) -> Result<Vec<PathBuf>, String> {
+    let mut files = Vec::new();
+    for directory in directories {
+        collect_files_with_ext(&root.join(directory), root, "omg", &mut files)?;
+    }
+    Ok(files
+        .into_iter()
+        .filter(|path| is_product_path(root, path))
+        .collect())
+}
+
+fn count_workspace_crates(root: &Path) -> Result<usize, String> {
+    let mut manifests = Vec::new();
+    collect_files_with_ext(&root.join(RUST_ROOT), root, "toml", &mut manifests)?;
+    Ok(manifests
+        .into_iter()
+        .filter(|path| path.file_name().is_some_and(|name| name == "Cargo.toml"))
+        .count())
 }
 
 fn contract_files(root: &Path) -> Result<Vec<PathBuf>, String> {
@@ -806,12 +834,19 @@ pub(super) fn count_clause_term_readers(text: &str) -> usize {
     count
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum RatchetMode {
+    Exact,
+    Ceiling { default_limit: usize },
+}
+
 pub(super) struct RatchetSpec {
     pub(super) baseline: &'static str,
     pub(super) flag: &'static str,
     pub(super) noun: &'static str,
     pub(super) header: &'static [&'static str],
     pub(super) advice: &'static str,
+    pub(super) mode: RatchetMode,
 }
 
 pub(super) const RATCHET_SPECS: &[RatchetSpec] = &[
@@ -825,6 +860,7 @@ pub(super) const RATCHET_SPECS: &[RatchetSpec] = &[
             "`cargo xtask check-boundary`, a type or visibility, or a test that runs code.",
         ],
         advice: "Tests check behavior or structure, never source text (AGENTS.md): state the rule as a dependency, a type, or a test that runs the code.",
+        mode: RatchetMode::Exact,
     },
     RatchetSpec {
         baseline: STATUS_BASELINE,
@@ -836,6 +872,7 @@ pub(super) const RATCHET_SPECS: &[RatchetSpec] = &[
             "Counts may only fall: put open work on its TASKS.md item, not in the contract.",
         ],
         advice: "Contracts state rules; record where the implementation stands as a remaining bullet on the owning TASKS.md item, and phrase the rule without it.",
+        mode: RatchetMode::Exact,
     },
     RatchetSpec {
         baseline: DENSE_MAP_BASELINE,
@@ -847,6 +884,7 @@ pub(super) const RATCHET_SPECS: &[RatchetSpec] = &[
             "flat tables (AGENTS.md conventions).",
         ],
         advice: "Dense IDs index flat tables, not maps (AGENTS.md): store the rows in an IdTable/IdSet, or a Vec indexed by the ID.",
+        mode: RatchetMode::Exact,
     },
     RatchetSpec {
         baseline: CACHE_STATE_BASELINE,
@@ -859,6 +897,7 @@ pub(super) const RATCHET_SPECS: &[RatchetSpec] = &[
             "(AGENTS.md conventions).",
         ],
         advice: "Derived data is computed once by its owner, not cached (AGENTS.md): have the producing stage publish it as a table its consumers index.",
+        mode: RatchetMode::Exact,
     },
     RatchetSpec {
         baseline: PLACE_TRANSPORT_BASELINE,
@@ -872,6 +911,7 @@ pub(super) const RATCHET_SPECS: &[RatchetSpec] = &[
             "(https://github.com/CathedralOS/Omega/blob/3b24dc9383e37416021ff19b350869a147c57432/wiki/drafts/designs/fact_transport.md).",
         ],
         advice: "Do not add another place comparison, rebaser or path type. The checker on the lowered form names places by terminal_check_tables::ExactPlaceId (wiki/drafts/designs/check_on_lowered_form.md).",
+        mode: RatchetMode::Exact,
     },
     RatchetSpec {
         baseline: "tools/ratchets/clause_term_readers.txt",
@@ -882,6 +922,31 @@ pub(super) const RATCHET_SPECS: &[RatchetSpec] = &[
             "Count the whole reader directory so moving a form between files does not change the limit.",
         ],
         advice: "Read each clause term form once and supply its bindings through the clause scope.",
+        mode: RatchetMode::Exact,
+    },
+    RatchetSpec {
+        baseline: WORKSPACE_CRATE_COUNT_BASELINE,
+        flag: "update-workspace-crate-count",
+        noun: "workspace crates",
+        header: &[
+            "Workspace crates (Cargo.toml manifests) under source-rust/.",
+            "Descending ceiling: fails if crate count grows, passes if equal or smaller.",
+        ],
+        advice: "Do not add new Cargo crates under source-rust/; place new modules inside an existing crate or consolidate existing crates.",
+        mode: RatchetMode::Ceiling { default_limit: 0 },
+    },
+    RatchetSpec {
+        baseline: LARGE_FILES_BASELINE,
+        flag: "update-large-files",
+        noun: "lines",
+        header: &[
+            "Production .omg files (> 3,000 lines) under source/ and production .rs files (> 3,000 lines) under source-rust/.",
+            "Descending ceiling: fails if a new file crosses 3,000 lines or an existing ratcheted file grows beyond its cap.",
+        ],
+        advice: "Keep production source files at or below 3,000 lines (or within their existing cap) by splitting cohesive helpers into sibling modules.",
+        mode: RatchetMode::Ceiling {
+            default_limit: LARGE_FILE_LINE_LIMIT,
+        },
     },
 ];
 
@@ -890,6 +955,27 @@ pub(super) fn compute_ratchet_counts(
     index: usize,
     semantic_ids: &BTreeSet<String>,
 ) -> Result<BTreeMap<String, usize>, String> {
+    if index == 6 {
+        let mut counts = BTreeMap::new();
+        counts.insert(RUST_ROOT.to_owned(), count_workspace_crates(root)?);
+        return Ok(counts);
+    }
+    if index == 7 {
+        let mut files = product_rust_files(root, &[RUST_ROOT])?;
+        files.extend(product_omega_files(root, &[OMEGA_SOURCE_ROOT])?);
+        let mut counts = BTreeMap::new();
+        for path in files {
+            let text = fs::read_to_string(&path)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            let lines = text.lines().count();
+            if lines > LARGE_FILE_LINE_LIMIT
+                && let Ok(rel) = path.strip_prefix(root)
+            {
+                counts.insert(rel.to_string_lossy().replace('\\', "/"), lines);
+            }
+        }
+        return Ok(counts);
+    }
     let files = match index {
         0 => rust_files(root, &[RUST_ROOT])?,
         1 => contract_files(root)?,
@@ -939,21 +1025,36 @@ pub(super) fn ratchet_violations(
     counts: &BTreeMap<String, usize>,
     baseline: &BTreeMap<String, usize>,
 ) -> Vec<String> {
-    let all_paths: BTreeSet<&String> = counts.keys().chain(baseline.keys()).collect();
     let mut violations = Vec::new();
-    for path in all_paths {
-        let now = counts.get(path).copied().unwrap_or(0);
-        let allowed = baseline.get(path).copied().unwrap_or(0);
-        if now > allowed {
-            violations.push(format!(
-                "{path}: {now} {}, baseline {allowed}. {}",
-                spec.noun, spec.advice
-            ));
-        } else if now < allowed {
-            violations.push(format!(
-                "{path}: {now} {}, baseline {allowed}. Lower the baseline: cargo xtask check-rules --{}",
-                spec.noun, spec.flag
-            ));
+    match spec.mode {
+        RatchetMode::Exact => {
+            let all_paths: BTreeSet<&String> = counts.keys().chain(baseline.keys()).collect();
+            for path in all_paths {
+                let now = counts.get(path).copied().unwrap_or(0);
+                let allowed = baseline.get(path).copied().unwrap_or(0);
+                if now > allowed {
+                    violations.push(format!(
+                        "{path}: {now} {}, baseline {allowed}. {}",
+                        spec.noun, spec.advice
+                    ));
+                } else if now < allowed {
+                    violations.push(format!(
+                        "{path}: {now} {}, baseline {allowed}. Lower the baseline: cargo xtask check-rules --{}",
+                        spec.noun, spec.flag
+                    ));
+                }
+            }
+        }
+        RatchetMode::Ceiling { default_limit } => {
+            for (path, &now) in counts {
+                let allowed = baseline.get(path).copied().unwrap_or(default_limit);
+                if now > allowed {
+                    violations.push(format!(
+                        "{path}: {now} {}, baseline {allowed}. {}",
+                        spec.noun, spec.advice
+                    ));
+                }
+            }
         }
     }
     violations
