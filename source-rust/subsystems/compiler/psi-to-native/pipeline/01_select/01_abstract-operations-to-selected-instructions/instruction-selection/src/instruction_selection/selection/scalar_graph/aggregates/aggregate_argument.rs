@@ -402,6 +402,7 @@ pub(crate) fn transport(
                     fragment.place == place
                         && fragment.byte_offset == source_offset
                         && fragment.byte_size == 16
+                        && builder.registers[fragment.register.0 as usize].class != builder.class
                 })
                 .map(|fragment| fragment.register)
                 .ok_or_else(|| SelectedInstructionError::custody())?;
@@ -535,6 +536,7 @@ pub(crate) fn transport(
                 .iter()
                 .find(|fragment| {
                     fragment.place == place
+                        && builder.registers[fragment.register.0 as usize].class == builder.class
                         && fragment.byte_offset <= source_offset
                         && source_offset.checked_add(byte_size).is_some_and(|end| {
                             end <= fragment.byte_offset.saturating_add(fragment.byte_size)

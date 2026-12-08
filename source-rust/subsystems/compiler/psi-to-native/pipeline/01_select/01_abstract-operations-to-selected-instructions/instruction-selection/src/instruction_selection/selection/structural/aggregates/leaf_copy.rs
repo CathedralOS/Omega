@@ -618,7 +618,11 @@ fn fragment_copy_alias(
         .copied()
         .filter(|fragment| fragment.place == *source && fragment.byte_size > 0)
         .collect();
-    if fragments.is_empty() {
+    if fragments.is_empty()
+        || fragments
+            .iter()
+            .any(|fragment| builder.registers[fragment.register.0 as usize].class != builder.class)
+    {
         return false;
     }
     fragments.sort_unstable_by_key(|fragment| fragment.byte_offset);

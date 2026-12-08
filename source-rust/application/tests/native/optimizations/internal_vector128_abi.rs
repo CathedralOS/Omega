@@ -523,3 +523,128 @@ machine build(builder: @mutable BuildPlan) {
         );
     }
 }
+
+#[test]
+fn vector128_wrapped_in_integer_aggregate_returns_cleanly() {
+    let source = r#"use {omega}/language/core/process/process_exit.omg;
+use {system}/simd/simd.omg;
+use {system}/simd/i16x8.omg;
+
+data WrappedLanes {
+    lanes: |simd|::Lanes<i16, 8>;
+}
+
+machine make_lanes(n: u64, acc: |simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8>
+terminates? {
+    let one: |simd|::Lanes<i16, 8> = |i16x8|::splat(1i16);
+    let next: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@acc, @one);
+    transition n == 0u64 {
+        true -> acc,
+        false -> make_lanes(n - 1u64, next)
+    }
+}
+
+machine wrap_param(v: |simd|::Lanes<i16, 8>) -> WrappedLanes {
+    WrappedLanes { lanes: v }
+}
+
+machine wrap_call(n: u64, v: i16) -> WrappedLanes
+terminates? {
+    let lanes: |simd|::Lanes<i16, 8> = make_lanes(n, |i16x8|::splat(v));
+    WrappedLanes { lanes: lanes }
+}
+
+machine read_call_lane(n: u64, v: i16) -> i16
+terminates? {
+    let lanes: |simd|::Lanes<i16, 8> = make_lanes(n, |i16x8|::splat(v));
+    lanes.values[7]
+}
+
+public machine main()
+terminates? reaches |process_exit|::ProcessExit {
+    let w1: WrappedLanes = wrap_param(|i16x8|::splat(11i16));
+    let w2: WrappedLanes = wrap_call(2u64, 5i16);
+    let lane: i16 = read_call_lane(3u64, 4i16);
+    let ok: bool = w1.lanes.values[0] == 11i16
+        && w1.lanes.values[7] == 11i16
+        && w2.lanes.values[0] == 7i16
+        && w2.lanes.values[7] == 7i16
+        && lane == 7i16;
+    transition ok {
+        true -> |process_exit|::ProcessExit::exit_process(0),
+        false -> |process_exit|::ProcessExit::exit_process(1)
+    }
+}
+"#;
+    let build = r#"use {omega}/build/dependency.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use main.omg as app;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "vector128_wrapped_aggregate" };
+    let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let services: [BoundaryServiceReference; 3] = [
+        Build::service::<|process_authority|::StandardInput>(builder),
+        Build::service::<|process_authority|::StandardOutput>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, sys, @services[..]);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+}
+"#;
+    let scratch = project::stage(
+        "vector128-wrapped-aggregate",
+        &[("build.omg", build), ("main.omg", source)],
+    );
+
+    let psi = project::omega(scratch.path(), &["run", "build.omg"]);
+    let (psi_ok, psi_report) = project::status(&psi);
+    assert!(psi_ok, "Psi run failed:\n{psi_report}");
+
+    for (target, out_dir) in [
+        ("macos_arm64", "out-macos-arm64"),
+        ("linux_x86_64", "out-linux-x86_64"),
+    ] {
+        let output = project::omega(
+            scratch.path(),
+            &[
+                "build",
+                "--every-validator",
+                "--target",
+                target,
+                "--build-dir",
+                out_dir,
+                "build.omg",
+            ],
+        );
+        let (ok, report) = project::status(&output);
+        assert!(ok, "build for {target} failed:\n{report}");
+    }
+
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        let bin = scratch.path().join("out-macos-arm64/omega-program");
+        let run = std::process::Command::new(&bin).output().unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "macos_arm64 run failed: {run:?}"
+        );
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        let bin = scratch.path().join("out-linux-x86_64/omega-program");
+        let run = std::process::Command::new(&bin).output().unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "linux_x86_64 run failed: {run:?}"
+        );
+    }
+}

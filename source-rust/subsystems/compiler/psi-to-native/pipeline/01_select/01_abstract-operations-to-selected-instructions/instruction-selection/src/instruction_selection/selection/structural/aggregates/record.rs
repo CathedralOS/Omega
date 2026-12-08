@@ -104,7 +104,15 @@ pub(crate) fn establish(
             .filter(|fragment| fragment.place == arg.place)
             .copied()
             .collect();
-        if !forwarded.is_empty() {
+        let result_is_vector128 = source
+            .geometry()
+            .internal_owned_value_shape(result.structural_type, source.call_plan.policy, *shape)
+            .class
+            == calling_conventions::ValueClass::Vector128;
+        let forwarded_is_vector128 = forwarded
+            .iter()
+            .any(|fragment| builder.registers[fragment.register.0 as usize].class != builder.class);
+        if !forwarded.is_empty() && !forwarded_is_vector128 && !result_is_vector128 {
             builder.pending_provenance.operations.push(row.operation);
             builder
                 .pending_provenance
