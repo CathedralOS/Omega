@@ -113,9 +113,16 @@ def provider_cases():
     paths = ['main.omg', 'process/process_exit.omg', 'types/never.omg', 'process/process_exit_native.omg', 'process_exit.omg']
     marker = b'use {omega}/language/core/process/process_exit.omg; machine main()->u8 reaches |process_exit|::ProcessExit {42}'
 
-    def trial(name, app=marker, outcome=None, *, boundary=primitive, wrapper=provider, result=bottom):
-        units = [(0, app), (1, service), (1, result), (1, boundary), (2, wrapper)]
-        packet, _, _, rows = encode(packages, [(0, 2, 'stdlib')], units, 0, b'main', paths=paths)
+    def trial(name, app=marker, outcome=None, *, boundary=primitive, wrapper=provider, result=bottom, subject='app'):
+        if subject == 'system':
+            units = [(0, app), (1, service), (1, result), (1, boundary), (0, wrapper)]
+            packet, _, _, rows = encode([('system', 2), ('omega_language_core', 1)], [], units, 0, b'main', paths=paths)
+        elif subject == 'core':
+            units = [(0, app), (0, service), (0, result), (0, boundary), (1, wrapper)]
+            packet, _, _, rows = encode([('omega_language_core', 1), ('system', 2)], [], units, 0, b'main', paths=paths)
+        else:
+            units = [(0, app), (1, service), (1, result), (1, boundary), (2, wrapper)]
+            packet, _, _, rows = encode(packages, [(0, 2, 'stdlib')], units, 0, b'main', paths=paths)
         if outcome:
             code, unit, spelling = outcome
             coordinate = rows[unit][1] + units[unit][1].rindex(spelling)
@@ -129,49 +136,51 @@ def provider_cases():
     target = b'|exit_primitive|::ProcessExitPrimitive'
     binding = slot + b' = ' + target + b';'
     selected_map = header + b'\n' + binding + b'\n}'
-    yield trial('named-provider', wrapper=selected_map)
-    yield trial('public-inline-member', wrapper=provider.replace(b'    machine exit_process(', b'    public machine exit_process('))
+    yield trial('named-provider', wrapper=selected_map, subject='system')
+    yield trial('public-inline-member', wrapper=provider.replace(b'    machine exit_process(', b'    public machine exit_process('),
+                subject='system')
     # A generic implementation needs an explicit specialization even if its body
     # never refers to the binder and its target service is concrete.
-    yield trial('unapplied-provider-family', wrapper=selected_map.replace(
-        b'NativeProcessExit satisfies', b'NativeProcessExit<T> satisfies'),
-        outcome=(2, 4, b'NativeProcessExit<T>'))
+    yield trial('unapplied-provider-family',
+                wrapper=selected_map.replace(
+                    b'NativeProcessExit satisfies', b'NativeProcessExit<T> satisfies'),
+                outcome=(2, 4, b'NativeProcessExit<T>'), subject='system')
     # A large file can still fit in the pooled syntax tables. The selected
     # provider and a syntax error after it must keep their usual behavior.
     padded = selected_map + b' ' * 262144
-    yield trial('large-file-named-provider', wrapper=padded)
-    yield trial('large-file-late-error', wrapper=padded + b'machine (', outcome=(1, 4, b'('))
+    yield trial('large-file-named-provider', wrapper=padded, subject='system')
+    yield trial('large-file-late-error', wrapper=padded + b'machine (', outcome=(1, 4, b'('), subject='system')
     yield trial('named-provider-caller', app=b'use {stdlib}/process_exit.omg; machine main()->u8 {'
                 b'|process_exit|::NativeProcessExit::exit_process(253);}',
                 wrapper=selected_map, outcome=(2, 4, b'NativeProcessExit satisfies'))
     yield trial('named-wrong-slot', wrapper=selected_map.replace(b'::exit_process =', b'::other ='),
-                outcome=(1, 4, b'other ='))
+                outcome=(1, 4, b'other ='), subject='system')
     yield trial('named-wrong-owner', wrapper=selected_map.replace(binding, binding.replace(
                 b'|process_exit|::ProcessExit::', b'|exit_primitive|::ProcessExit::')),
-                outcome=(1, 4, b'|exit_primitive|::ProcessExit::'))
+                outcome=(1, 4, b'|exit_primitive|::ProcessExit::'), subject='system')
     yield trial('named-unknown-target', wrapper=selected_map.replace(target, b'absent'),
-                outcome=(1, 4, b'absent'))
+                outcome=(1, 4, b'absent'), subject='system')
     yield trial('named-lookalike-target', wrapper=b'machine lookalike(x:u8)->u8{x}\n' +
-                selected_map.replace(target, b'lookalike'), outcome=(1, 4, b'lookalike;'))
+                selected_map.replace(target, b'lookalike'), outcome=(1, 4, b'lookalike;'), subject='system')
     forwarding = provider[provider.index(b'    machine exit_process'):provider.rindex(b'}')]
     free_forwarder = forwarding.replace(b'machine exit_process', b'machine terminate')
     yield trial('named-forwarding-target', wrapper=selected_map.replace(target, b'terminate') + free_forwarder,
-                outcome=(2, 3, b'public boundary machine'))
+                outcome=(2, 3, b'public boundary machine'), subject='system')
     yield trial('named-invalid-forwarding', wrapper=selected_map.replace(target, b'terminate') +
                 free_forwarder.replace(b'Primitive(return_code)', b'Primitive(17)'),
-                outcome=(2, 4, b'terminate;'))
+                outcome=(2, 4, b'terminate;'), subject='system')
     yield trial('named-duplicate-binding', wrapper=selected_map.replace(binding, binding + binding),
-                outcome=(1, 4, b'NativeProcessExit satisfies'))
+                outcome=(1, 4, b'NativeProcessExit satisfies'), subject='system')
     yield trial('mixed-duplicate-binding', wrapper=provider.replace(b'    machine exit_process',
-                binding + b'\n    machine exit_process'), outcome=(1, 4, b'NativeProcessExit satisfies'))
-    yield trial('unselected-provider')
+                binding + b'\n    machine exit_process'), outcome=(1, 4, b'NativeProcessExit satisfies'), subject='system')
+    yield trial('unselected-provider', subject='system')
     yield trial('generic-inline-provider', wrapper=provider.replace(
         b'machine exit_process(', b'machine exit_process<const Count: u64>('),
-        outcome=(2, 4, b'Count'))
+        outcome=(2, 4, b'Count'), subject='system')
     yield trial('duplicate-inline-binder', wrapper=provider.replace(
         b'machine exit_process(', b'machine exit_process<const Count: u64, const Count: u64>('),
-        outcome=(1, 4, b'Count'))
-    yield trial('forwarded-name', wrapper=provider.replace(b'return_code', b'status'))
+        outcome=(1, 4, b'Count'), subject='system')
+    yield trial('forwarded-name', wrapper=provider.replace(b'return_code', b'status'), subject='system')
     body = b'{|process_exit|::ProcessExit::exit_process(253);}'
     yield trial('provider-does-not-install', marker.replace(b'{42}', body), (2, 1, b'boundary trait ProcessExit'))
     direct = b'use {omega}/language/core/process/process_exit_native.omg; machine main()->u8 {|process_exit_native|::ProcessExitPrimitive(253);}'
@@ -180,25 +189,27 @@ def provider_cases():
     yield trial('implementation-does-not-install', selected, (2, 4, b'NativeProcessExit satisfies'))
     yield trial('member-is-owned', b'machine main()->u8 {exit_process(253);}', (1, 0, b'exit_process'))
     yield trial('wrong-forwarded-value', outcome=(2, 4, b'exit_process(return_code'),
-                wrapper=provider.replace(b'ProcessExitPrimitive(return_code)', b'ProcessExitPrimitive(7)'))
+                wrapper=provider.replace(b'ProcessExitPrimitive(return_code)', b'ProcessExitPrimitive(7)'), subject='system')
     yield trial('shadowed-forwarding-call', outcome=(2, 4, b'exit_process(return_code'),
                 wrapper=provider.replace(b'public NativeProcessExit satisfies', b'machine ProcessExitPrimitive(x:i32)->i32{x}\npublic NativeProcessExit satisfies')
-                .replace(b'|exit_primitive|::ProcessExitPrimitive(return_code)', b'ProcessExitPrimitive(return_code)'))
+                .replace(b'|exit_primitive|::ProcessExitPrimitive(return_code)', b'ProcessExitPrimitive(return_code)'),
+                subject='system')
     yield trial('wrong-forwarded-place', outcome=(2, 4, b'exit_process(return_code'),
-                wrapper=provider.replace(b'ProcessExitPrimitive(return_code)', b'ProcessExitPrimitive(other)'))
+                wrapper=provider.replace(b'ProcessExitPrimitive(return_code)', b'ProcessExitPrimitive(other)'), subject='system')
     yield trial('generic-primitive-needs-specialization', outcome=(2, 3, b'public boundary machine'),
-                boundary=primitive.replace(b'ProcessExitPrimitive(', b'ProcessExitPrimitive<Unused>('))
+                boundary=primitive.replace(b'ProcessExitPrimitive(', b'ProcessExitPrimitive<Unused>('), subject='core')
     yield trial('wrong-primitive-requirement', outcome=(1, 3, b'ProcessExitPrimitive('),
-                boundary=primitive.replace(b'satisfies |process_exit|::ProcessExit::exit_process', b'satisfies |process_exit|::ProcessExit::other'))
+                boundary=primitive.replace(b'satisfies |process_exit|::ProcessExit::exit_process', b'satisfies |process_exit|::ProcessExit::other'),
+                subject='core')
     yield trial('wrong-provider-result', outcome=(1, 4, b'exit_process(return_code'),
-                wrapper=provider.replace(b') -> |never|::Never', b') -> u8'))
+                wrapper=provider.replace(b') -> |never|::Never', b') -> u8'), subject='system')
     # The provider's head names ProcessExit, but its type application differs.
     yield trial('applied-provider-is-distinct', outcome=(2, 4, b'NativeProcessExit satisfies'),
                 wrapper=provider.replace(b'satisfies |process_exit|::ProcessExit {',
-                                         b'satisfies |process_exit|::ProcessExit<u8> {'))
+                                         b'satisfies |process_exit|::ProcessExit<u8> {'), subject='system')
     yield trial('wrong-provider-owner', outcome=(2, 4, b'NativeProcessExit satisfies'),
                 wrapper=provider.replace(b'public NativeProcessExit satisfies |process_exit|::ProcessExit',
-                                         b'boundary trait Other {} public NativeProcessExit satisfies Other'))
+                                         b'boundary trait Other {} public NativeProcessExit satisfies Other'), subject='system')
     # An ordinary local machine with the primitive's spelling has no physical identity.
     yield trial('ordinary-primitive-spelling',
                 b'machine ProcessExitPrimitive(x:u8)->u8{x} machine main()->u8{ProcessExitPrimitive(42)}')
