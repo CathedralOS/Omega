@@ -82,18 +82,26 @@ requires base < 6463
     }
 }
 
+machine shift_entry(input: @mutable |input_packet|::ConstructionInput, cut: u32, delta: u32) {
+    let es: u32 = input.entry_name_start;
+    let ee: u32 = input.entry_name_end;
+    transition es >= cut && ee >= cut && es >= delta && ee >= delta {
+        true -> apply(input, es, ee, delta),
+        _ -> {}
+    }
+
+    machine apply(input: @mutable |input_packet|::ConstructionInput, es: u32, ee: u32, delta: u32)
+    requires es >= delta && ee >= delta
+    {
+        input.entry_name_start = es - delta;
+        input.entry_name_end = ee - delta;
+    }
+}
+
 machine shift_all_offsets(input: @mutable |input_packet|::ConstructionInput, cut: u32, delta: u32)
 terminates?
 {
-    let es: u32 = input.entry_name_start;
-    let ee: u32 = input.entry_name_end;
-    match es >= cut && ee >= cut && es >= delta && ee >= delta {
-        true -> {
-            input.entry_name_start = es - delta;
-            input.entry_name_end = ee - delta;
-        },
-        _ -> {}
-    };
+    shift_entry(input, cut, delta);
     transition input.package_count <= 64 && input.edge_count <= 256 && input.unit_count <= 512 && input.build_unit_count <= 512 {
         true -> shift_pkgs(input, cut, delta, 0),
         _ -> {}
