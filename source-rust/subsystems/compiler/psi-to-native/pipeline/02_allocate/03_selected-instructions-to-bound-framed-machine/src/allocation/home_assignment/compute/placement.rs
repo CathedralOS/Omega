@@ -561,6 +561,7 @@ fn place_packed<K: PackedSelectionKey>(
         .iter()
         .map(|mask| mask.count_ones())
         .collect::<Vec<_>>();
+    let mut colorable_remaining = viable_counts.iter().filter(|&&count| count > 0).count();
     let initial_keys = (0..domains.len())
         .map(|domain_index| {
             K::pack(
@@ -591,18 +592,23 @@ fn place_packed<K: PackedSelectionKey>(
                 return Err(failure);
             };
             pressure.push(failure);
-            for remaining in conflicts.get_constrained_neighbors(domain_index) {
-                if active[remaining] {
-                    let new_deg = degrees[remaining] - 1;
-                    degrees[remaining] = new_deg;
-                    unassigned.set_key_increased(
-                        remaining,
-                        K::pack(viable_counts[remaining], new_deg, static_keys[remaining]),
-                    );
+            if colorable_remaining > 0 {
+                for remaining in conflicts.get_constrained_neighbors(domain_index) {
+                    if active[remaining] {
+                        let new_deg = degrees[remaining] - 1;
+                        degrees[remaining] = new_deg;
+                        if viable_counts[remaining] > 0 {
+                            unassigned.set_key_increased(
+                                remaining,
+                                K::pack(viable_counts[remaining], new_deg, static_keys[remaining]),
+                            );
+                        }
+                    }
                 }
             }
             continue;
         };
+        colorable_remaining -= 1;
         homes[domains[domain_index].leader_member.virtual_register.0 as usize] = Some(view);
         for &member in &domains[domain_index].extra_members {
             homes[member.virtual_register.0 as usize] = Some(view);
@@ -628,9 +634,12 @@ fn place_packed<K: PackedSelectionKey>(
             if new_mask != old_mask {
                 viable_masks[remaining] = new_mask;
                 let vc = new_mask.count_ones();
+                if vc == 0 {
+                    colorable_remaining -= 1;
+                }
                 viable_counts[remaining] = vc;
                 unassigned.set_key(remaining, K::pack(vc, new_deg, static_keys[remaining]));
-            } else {
+            } else if viable_counts[remaining] > 0 {
                 unassigned.set_key_increased(
                     remaining,
                     K::pack(viable_counts[remaining], new_deg, static_keys[remaining]),

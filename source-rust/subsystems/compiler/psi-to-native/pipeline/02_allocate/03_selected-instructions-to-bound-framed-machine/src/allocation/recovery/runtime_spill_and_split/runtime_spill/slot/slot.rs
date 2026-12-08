@@ -245,6 +245,7 @@ impl ShareableScratch {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn assign(
     function: &SelectedFunction,
     victim: VirtualRegisterId,
@@ -253,6 +254,7 @@ pub(crate) fn assign(
     shared_reload: &[bool],
     span_closes: &[Vec<usize>],
     reuse_slots: bool,
+    excluded_slots: &[LocalStorageSlotId],
 ) -> Assignment {
     let private = LocalStorageSlotId::Spill { register: victim };
     let block_count = function.blocks.len();
@@ -262,6 +264,7 @@ pub(crate) fn assign(
             if slot.byte_size == 8
                 && slot.alignment == 8
                 && matches!(slot.id, LocalStorageSlotId::Spill { register } if register != victim)
+                && !excluded_slots.contains(&slot.id)
                 && !candidate_slots.contains(&slot.id)
             {
                 candidate_slots.push(slot.id);

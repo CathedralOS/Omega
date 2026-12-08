@@ -21,7 +21,8 @@ use selected_instructions::{
 use semantic_vocabulary::{EdgeId, PlaceId, ValueId, WorkScheduleIdentity};
 
 pub(crate) use derivation::{
-    RuntimeSpillDerivation, derive_runtime_spill, is_foreign_call_return_transport,
+    RuntimeSpillDerivation, derive_runtime_spill, derive_runtime_spill_with_excluded_slots,
+    is_foreign_call_return_transport,
 };
 pub(crate) use dominance::{BlockDominance, require_dominated_uses};
 pub use rewrite::{

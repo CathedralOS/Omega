@@ -1063,3 +1063,76 @@ fn cold_headroom_ranks_highest_degree_and_skips_loop_and_zero_relief_registers()
         vec![(0, VirtualRegisterId(1)), (0, VirtualRegisterId(2))]
     );
 }
+
+#[test]
+fn focused_batch_function_index_matches_full_index_for_indexed_and_fallback_registers() {
+    use super::BatchFunctionIndex;
+    use selected_instructions::{
+        LiveRangeFragment, LiveRangePoint, SelectedBlockId, VirtualInterference, VirtualLiveRange,
+    };
+
+    let make_range = |id: u32| VirtualLiveRange {
+        virtual_register: VirtualRegisterId(id),
+        class: register_model::RegisterClassId(0),
+        fragments: vec![LiveRangeFragment {
+            block: SelectedBlockId(0),
+            start: LiveRangePoint(0),
+            end: LiveRangePoint(10),
+        }],
+        occurrences: Vec::new(),
+        fixed_constraints: Vec::new(),
+        edge_connectors: Vec::new(),
+    };
+    let ranges = FunctionLiveRanges {
+        machine: MachineId::new(1).unwrap(),
+        block_domains: Vec::new(),
+        virtual_registers: (0..=5).map(make_range).collect(),
+        architectural_units: Vec::new(),
+        interference: vec![
+            VirtualInterference {
+                lower: VirtualRegisterId(0),
+                higher: VirtualRegisterId(1),
+            },
+            VirtualInterference {
+                lower: VirtualRegisterId(0),
+                higher: VirtualRegisterId(2),
+            },
+            VirtualInterference {
+                lower: VirtualRegisterId(0),
+                higher: VirtualRegisterId(4),
+            },
+            VirtualInterference {
+                lower: VirtualRegisterId(1),
+                higher: VirtualRegisterId(3),
+            },
+            VirtualInterference {
+                lower: VirtualRegisterId(2),
+                higher: VirtualRegisterId(5),
+            },
+            VirtualInterference {
+                lower: VirtualRegisterId(3),
+                higher: VirtualRegisterId(5),
+            },
+        ]
+        .into(),
+        tied_pairs: Vec::new(),
+        edge_transfers: Vec::new(),
+        copy_affinities: Vec::new(),
+        early_clobbers: Vec::new(),
+    };
+    let full = BatchFunctionIndex::with_function_and_depths(&ranges, None, None);
+    let focused = BatchFunctionIndex::with_function_depths_and_focus(
+        &ranges,
+        None,
+        None,
+        Some(&[VirtualRegisterId(0), VirtualRegisterId(5)]),
+    );
+    for id in 0..=5 {
+        let reg = VirtualRegisterId(id);
+        assert_eq!(focused.register_degree(reg), full.register_degree(reg));
+        assert_eq!(
+            focused.register_neighbors(&ranges, reg).as_ref(),
+            full.register_neighbors(&ranges, reg).as_ref()
+        );
+    }
+}
