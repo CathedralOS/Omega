@@ -72,7 +72,7 @@ public machine static_integer_is_valid(value: IntegerLiteral) -> bool {
 }
 
 public machine same_type_form(syntax: @SyntaxTrees, left: TypeReference, right: TypeReference) -> bool
-crashes Trap
+crashes? Trap
 {
     transition {
         left.kind != right.kind || left.access != right.access || left.argument_count != right.argument_count -> different(),
@@ -80,7 +80,7 @@ crashes Trap
         _ -> equal()
     }
 
-    machine integers(syntax: @SyntaxTrees, left: TypeReference, right: TypeReference) -> bool {
+    machine integers(syntax: @SyntaxTrees, left: TypeReference, right: TypeReference) -> bool crashes? Trap {
         let a: IntegerLiteral = syntax_trees_integer_literal(syntax, left.literal);
         let b: IntegerLiteral = syntax_trees_integer_literal(syntax, right.literal);
         static_integer_is_valid(a) && static_integer_is_valid(b) && a.magnitude == b.magnitude
@@ -925,7 +925,7 @@ requires
 }
 
 public machine syntax_trees_integer_literal(syntax_trees: @SyntaxTrees, handle: u64 in Trapping) -> IntegerLiteral
-crashes Trap
+crashes? Trap
 {
     transition handle < syntax_trees.integer_literal_count {
         true -> read(syntax_trees, handle),
@@ -936,7 +936,7 @@ crashes Trap
         syntax_trees.integer_literals[handle as -Trapping]
     }
 
-    machine invalid() -> IntegerLiteral {
+    machine invalid() -> IntegerLiteral crashes Trap {
         crash Trap;
     }
 }
