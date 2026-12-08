@@ -642,6 +642,37 @@ machine g5_mono_array_field(
     res.outcome == |psi|::PSI_OUTCOME_RETURNED && res.exit_code == 42
 }
 
+machine g5_qualified_domain_carrier(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool terminates? {
+    let src: [u8; 294] = "deprat.omguse_rat.omgpublic data Rat { n: u64; } data Secret { n: u64; }use {dep}/rat.omg; public domain |rat|::Rat::NonZero requires self.n > 0;use {dep}/rat.omg; public domain |missing|::Rat::NonZero requires self.n > 0;use {dep}/rat.omg; public domain |rat|::Secret::Pos requires self.n > 0;";
+
+    // Positive: qualified imported public carrier `|rat|::Rat::NonZero` resolves to Rat's data type.
+    |arena|::reset_program(prog);
+    let ok_pos: bool = |arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 0, 3, 0)
+        && |index|::scan_file_in_pkg(@src[..], 1, 0, 3, 7, 21, 51, ts, prog)
+        && |index|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 10, 11, 72, 73, ts, prog)
+        && prog.domain_count == 4
+        && prog.domains[4].carrier_ty == (|fir|::TY_DATA_BASE + 1);
+
+    // Negative 1: unknown alias `|missing|::Rat::NonZero` fails closed with CHK_DOMAIN_MISMATCH.
+    |arena|::reset_program(prog);
+    let ok_bad_alias: bool = |arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 0, 3, 0)
+        && |index|::scan_file_in_pkg(@src[..], 1, 0, 3, 7, 21, 51, ts, prog)
+        && !|index|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 10, 11, 145, 77, ts, prog)
+        && !prog.ok && prog.err_kind == |arena|::CHK_DOMAIN_MISMATCH;
+
+    // Negative 2: cross-package private carrier `|rat|::Secret::Pos` fails closed with CHK_DOMAIN_MISMATCH.
+    |arena|::reset_program(prog);
+    let ok_bad_priv: bool = |arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 0, 3, 0)
+        && |index|::scan_file_in_pkg(@src[..], 1, 0, 3, 7, 21, 51, ts, prog)
+        && !|index|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 10, 11, 222, 72, ts, prog)
+        && !prog.ok && prog.err_kind == |arena|::CHK_DOMAIN_MISMATCH;
+
+    ok_pos && ok_bad_alias && ok_bad_priv
+}
+
 machine g5_loader_stdlib_and_build_omg(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
@@ -649,7 +680,9 @@ machine g5_loader_stdlib_and_build_omg(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
-    g5_uses_and_omega_rel(ts) && g5_build_parsing(ts) && g5_build_parsing_b(ts) && g5_mono_array_field(ts, prog, mono, ir, cs)
+    g5_uses_and_omega_rel(ts) && g5_build_parsing(ts) && g5_build_parsing_b(ts)
+        && g5_mono_array_field(ts, prog, mono, ir, cs)
+        && g5_qualified_domain_carrier(ts, prog)
 }
 
 public machine run_all_diag(
