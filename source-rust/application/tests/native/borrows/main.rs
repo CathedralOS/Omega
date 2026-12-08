@@ -9,6 +9,7 @@ mod nested_references;
 #[path = "../../support/project.rs"]
 mod project;
 mod qualifications;
+mod subslice_indexing;
 #[path = "../../support/mod.rs"]
 mod support;
 

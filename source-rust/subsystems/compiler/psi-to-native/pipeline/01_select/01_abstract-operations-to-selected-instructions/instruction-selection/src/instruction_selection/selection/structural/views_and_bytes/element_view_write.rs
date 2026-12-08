@@ -59,7 +59,15 @@ pub(crate) fn write(
             function.geometry(),
         )
         .ok_or_else(|| invalid())?;
-    let pointer = if destination.path.is_empty() {
+    let active_view = destination
+        .path
+        .is_empty()
+        .then(|| builder.transport.element_view(destination.place))
+        .flatten()
+        .copied();
+    let pointer = if let Some(view) = active_view {
+        view.backing_pointer
+    } else if destination.path.is_empty() {
         crate::instruction_selection::selection::construction::scalar_graph::structural::element_views::element_backing_pointer(builder, row, destination.place)?
     } else {
         crate::instruction_selection::selection::construction::scalar_graph::structural::descriptor_operands::backing(
@@ -73,6 +81,7 @@ pub(crate) fn write(
     let physical_index = scaled_element_index(
         builder,
         destination.place,
+        active_view,
         stride,
         index_register,
         index,

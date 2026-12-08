@@ -227,6 +227,9 @@ pub(crate) fn scale_by_stride(
 pub(crate) fn scaled_element_index(
     builder: &mut Builder<'_>,
     place: PlaceId,
+    active_view: Option<
+        crate::instruction_selection::selection::element_view_homes::ElementViewHomes,
+    >,
     stride: u32,
     index_register: VirtualRegisterId,
     index: ValueId,
@@ -235,7 +238,6 @@ pub(crate) fn scaled_element_index(
     accepted_fact: AcceptedObligationFactIdentity,
     row: &LegalizedScalarInstruction,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
-    let view = builder.transport.element_view(place).copied();
     let scaled_provenance = obligation_provenance(row, &[index, length], &[obligation]);
     let scaled_index = scale_by_stride(
         builder,
@@ -246,7 +248,7 @@ pub(crate) fn scaled_element_index(
         scaled_provenance.clone(),
         scaled_provenance,
     )?;
-    let physical_index = if let Some(view) = view {
+    let physical_index = if let Some(view) = active_view {
         let offset = transport_register(builder, place, 0)?;
         builder.emit(
             SelectedInstructionKind::ExactAddI64 {
