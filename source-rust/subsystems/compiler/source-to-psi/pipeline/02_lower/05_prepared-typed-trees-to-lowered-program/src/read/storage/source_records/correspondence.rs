@@ -45,13 +45,52 @@ impl Program<'_> {
     }
 
     pub(in crate::read) fn source_record_application(
-        &self,
+        &mut self,
         data: &DataDefinition,
         reference: TypeReferenceHandle,
         semantic: TypeReferenceHandle,
         machine: MachineId,
     ) -> Checked<SourceTypeApplication> {
-        checked_source_application(
+        let executable_storage = !self.mathematical;
+        let data_key = (std::ptr::from_ref(data) as usize, executable_storage);
+        let empty_scope = self.source_scope.substitutions.is_empty()
+            && self.source_scope.parent.is_none()
+            && self.source_scope.rigid_parameters.is_empty();
+        if empty_scope
+            && let Some(origin) = data.generic_instance
+            && let Some((template_symbol, substitutions)) =
+                self.validated_record_applications.get(&data_key)
+        {
+            let typed = self.typed;
+            let selected = typed
+                .data_application_definition(semantic)
+                .or_else(|| typed.closed_data_definition(semantic));
+            if typed
+                .type_reference_table
+                .contains_type_reference(reference)
+                && data.symbol.is_valid()
+                && data.type_parameters.is_empty()
+                && selected.is_some_and(|selected| std::ptr::eq(selected, data))
+                && typed.type_reference_table.contains_type_reference(origin)
+            {
+                let origin_identity = typed.normalized_type_identity(origin);
+                let unconstrained = typed
+                    .type_reference_table
+                    .unconstrained_type_reference(semantic);
+                if origin_identity == typed.normalized_type_identity(semantic)
+                    && typed.layout_storage_arguments(unconstrained).is_none()
+                    && typed.normalized_type_identity(unconstrained) == origin_identity
+                    && typed.data_constructor_definition(semantic, *template_symbol) == Some(data)
+                {
+                    return Ok(SourceTypeApplication {
+                        reference,
+                        substitutions: substitutions.clone(),
+                        scope: self.source_scope.clone(),
+                    });
+                }
+            }
+        }
+        let application = checked_source_application(
             self.typed,
             data,
             reference,
@@ -59,8 +98,31 @@ impl Program<'_> {
             machine,
             self.source_scope.clone(),
             true,
-            !self.mathematical,
-        )
+            executable_storage,
+        )?;
+        if empty_scope
+            && let Some(origin) = data.generic_instance
+            && let TypeReferenceNode::Generic { base_symbol, .. } =
+                self.typed.type_reference_table.type_reference(origin)
+        {
+            let selected = self
+                .typed
+                .data_application_definition(semantic)
+                .or_else(|| self.typed.closed_data_definition(semantic));
+            let unconstrained = self
+                .typed
+                .type_reference_table
+                .unconstrained_type_reference(semantic);
+            if selected.is_some_and(|selected| std::ptr::eq(selected, data))
+                && self.typed.layout_storage_arguments(unconstrained).is_none()
+                && self.typed.normalized_type_identity(unconstrained)
+                    == self.typed.normalized_type_identity(origin)
+            {
+                self.validated_record_applications
+                    .insert(data_key, (*base_symbol, application.substitutions.clone()));
+            }
+        }
+        Ok(application)
     }
 
     pub(in crate::read) fn record_application(
@@ -69,8 +131,19 @@ impl Program<'_> {
         record: StructuralTypeId,
         reference: TypeReferenceHandle,
     ) -> Checked<()> {
-        let source =
-            terminal_check_tables::row(&self.record_sources, record, machine, Construct::Machine)?;
+        let (source_declaration, already_checked) = {
+            let source = terminal_check_tables::row(
+                &self.record_sources,
+                record,
+                machine,
+                Construct::Machine,
+            )?;
+            let already_checked = source.application.as_ref().is_some_and(|application| {
+                application.reference == reference
+                    && std::sync::Arc::ptr_eq(&application.scope, &self.source_scope)
+            });
+            (source.declaration, already_checked)
+        };
         let semantic = self.semantic_reference(reference, machine)?;
         let data = self
             .typed
@@ -82,7 +155,7 @@ impl Program<'_> {
                     "record source application has no retained declaration",
                 )
             })?;
-        if data.symbol != source.declaration {
+        if data.symbol != source_declaration {
             return Err(malformed(
                 machine,
                 "record source application changed its declaration",
@@ -90,13 +163,14 @@ impl Program<'_> {
         }
         // A previous read of this exact occurrence in the same lexical scope
         // already checked its template, members, regions and substitutions.
-        if source.application.as_ref().is_some_and(|application| {
-            application.reference == reference
-                && std::sync::Arc::ptr_eq(&application.scope, &self.source_scope)
-        }) {
+        if already_checked {
             return Ok(());
         }
         let application = self.source_record_application(data, reference, semantic, machine)?;
+        let source = self
+            .record_sources
+            .get_mut(record)
+            .ok_or_else(|| malformed(machine, "record source is outside its table"))?;
         if let Some(retained) = &source.application
             && !same_application(self.typed, retained, &application)
         {
@@ -105,10 +179,6 @@ impl Program<'_> {
                 "one record identity was reused for another complete application",
             ));
         }
-        let source = self
-            .record_sources
-            .get_mut(record)
-            .ok_or_else(|| malformed(machine, "record source is outside its table"))?;
         if source.application.is_none() {
             source.application = Some(application);
         }

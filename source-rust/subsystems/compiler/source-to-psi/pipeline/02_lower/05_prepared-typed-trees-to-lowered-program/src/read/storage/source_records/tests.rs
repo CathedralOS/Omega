@@ -488,7 +488,7 @@ fn nested_record_application_keeps_the_region_owner_at_each_borrow() {
     );
     let wrong = fixture.apply(first, second);
     let data = fixture.typed.data_application_definition(wrong).unwrap();
-    let program = Program::new(&fixture.typed, false);
+    let mut program = Program::new(&fixture.typed, false);
     let semantic = program.semantic_reference(wrong, machine()).unwrap();
     let refusal = program
         .source_record_application(data, wrong, semantic, machine())
