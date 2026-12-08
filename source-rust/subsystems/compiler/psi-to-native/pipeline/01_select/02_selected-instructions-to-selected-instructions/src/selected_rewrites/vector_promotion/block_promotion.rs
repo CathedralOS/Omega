@@ -1209,15 +1209,14 @@ impl<'a> BlockCtx<'a> {
                     SelectedInstructionKind::NormalizedForeignCall { .. }
                 )
             {
-                if rest[(at + 1)..].iter().any(|later| {
+                // A call consumes any tracked operand passed into it and clobbers
+                // vector-lane `gpr_bytes` for every later instruction in the block.
+                return !rest[at..].iter().any(|later| {
                     later
                         .operands
                         .iter()
                         .any(|op| tracked.contains(&op.virtual_register))
-                }) {
-                    return false;
-                }
-                continue;
+                });
             }
             match &inst.kind {
                 SelectedInstructionKind::CopyI64
