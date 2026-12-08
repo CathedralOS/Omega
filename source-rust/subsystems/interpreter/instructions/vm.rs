@@ -171,7 +171,11 @@ pub(crate) struct CompiledMachine {
 
 impl CompiledMachine {
     #[inline]
-    pub(crate) fn block_index(&self, machine: &terminal_psi::TerminalMachine, id: BlockId) -> Option<usize> {
+    pub(crate) fn block_index(
+        &self,
+        machine: &terminal_psi::TerminalMachine,
+        id: BlockId,
+    ) -> Option<usize> {
         let pos = usize::try_from(id.get().checked_sub(1)?).ok()?;
         if machine.blocks.get(pos).is_some_and(|b| b.id == id) {
             return Some(pos);
@@ -362,7 +366,10 @@ fn compile_op(
     operation: &Operation,
     machine: &terminal_psi::TerminalMachine,
     module: &terminal_psi::TerminalModule,
-    types: &crate::embedding::program::ProgramDeclarations<'_, terminal_psi::StructuralTypeDeclaration>,
+    types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        terminal_psi::StructuralTypeDeclaration,
+    >,
     package_sites: Option<&terminal_semantics::packages::CheckedPackageSites>,
     pure_scalar_flags: &[bool],
     lookup_machine: &impl Fn(MachineId) -> Option<usize>,
@@ -472,7 +479,10 @@ fn compile_op(
                 };
             }
         }
-        OperationKind::IntegerExactCast { operand, obligation } => {
+        OperationKind::IntegerExactCast {
+            operand,
+            obligation,
+        } => {
             if let Some(res) = operation.result.scalar()
                 && let Some(dst_ty) = res.scalar_type.as_integer()
                 && dst_ty.bits().is_some_and(|b| b <= 128)
@@ -666,21 +676,29 @@ fn compile_op(
         OperationKind::Call {
             callee, arguments, ..
         } => {
-            if let Some(callee_idx) = lookup_machine(*callee)
+            if !machine
+                .loan_completions
+                .iter()
+                .any(|completion| completion.operation == operation.id)
+                && let Some(callee_idx) = lookup_machine(*callee)
                 && pure_scalar_flags[callee_idx]
                 && let Some(arg_slots) = arguments
                     .iter()
                     .map(|a| dense(*a))
                     .collect::<Option<Vec<_>>>()
             {
-                let dst = match &operation.result {
-                    terminal_psi::OperationResult::Scalar(res) => {
+                let callee_result = &module.machines[callee_idx].result;
+                let dst = match (&operation.result, callee_result) {
+                    (
+                        terminal_psi::OperationResult::Scalar(res),
+                        TerminalMachineResult::Scalar(expected),
+                    ) if res.scalar_type == expected.scalar_type => {
                         let Some(slot) = dense(res.id) else {
                             return CompiledOp::Generic;
                         };
                         Some((slot, res.id))
                     }
-                    terminal_psi::OperationResult::Unit => None,
+                    (terminal_psi::OperationResult::Unit, TerminalMachineResult::Unit) => None,
                     _ => return CompiledOp::Generic,
                 };
                 return CompiledOp::PureScalarCall {
@@ -810,13 +828,16 @@ fn compile_fast_edge(
     structural_arguments: &[terminal_psi::StructuralArgument],
     cleanup_actions: &[terminal_psi::TerminalAffineCleanupAction],
     machine: &terminal_psi::TerminalMachine,
-    types: &crate::embedding::program::ProgramDeclarations<'_, terminal_psi::StructuralTypeDeclaration>,
+    types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        terminal_psi::StructuralTypeDeclaration,
+    >,
     find_block_idx: &impl Fn(BlockId) -> Option<usize>,
     block_scalar_params: &[Box<[(usize, ScalarType)]>],
     block_scalar_params_dense: &[bool],
     block_retires_structural: &[bool],
 ) -> Option<FastEdge> {
-    if !cleanup_actions.is_empty() {
+    if !cleanup_actions.is_empty() || !machine.block_entry_claims.is_empty() {
         return None;
     }
     let target_block = find_block_idx(target)?;
@@ -876,7 +897,10 @@ fn compile_fast_edge(
 fn compile_terminator(
     terminator: &Terminator,
     machine: &terminal_psi::TerminalMachine,
-    types: &crate::embedding::program::ProgramDeclarations<'_, terminal_psi::StructuralTypeDeclaration>,
+    types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        terminal_psi::StructuralTypeDeclaration,
+    >,
     find_block_idx: &impl Fn(BlockId) -> Option<usize>,
     block_scalar_params: &[Box<[(usize, ScalarType)]>],
     block_scalar_params_dense: &[bool],
@@ -1007,10 +1031,8 @@ impl TerminalExecution<'_> {
                 Ok(Some(OperationFlow::Advance))
             }
             CompiledOp::BoolEq { dst, lhs, rhs } => {
-                let (
-                    Some(TerminalScalarValue::Boolean(l)),
-                    Some(TerminalScalarValue::Boolean(r)),
-                ) = (self.values.get_dense(*lhs), self.values.get_dense(*rhs))
+                let (Some(TerminalScalarValue::Boolean(l)), Some(TerminalScalarValue::Boolean(r))) =
+                    (self.values.get_dense(*lhs), self.values.get_dense(*rhs))
                 else {
                     return Ok(None);
                 };
@@ -1095,9 +1117,9 @@ impl TerminalExecution<'_> {
                     Some(v) => v,
                     None => {
                         return Err(match obligation {
-                            Some(ob) => TerminalInterpretError::ScalarObligationViolated {
-                                obligation: *ob,
-                            },
+                            Some(ob) => {
+                                TerminalInterpretError::ScalarObligationViolated { obligation: *ob }
+                            }
                             None => malformed(),
                         });
                     }
@@ -1199,9 +1221,9 @@ impl TerminalExecution<'_> {
                     Some(v) => v,
                     None => {
                         return Err(match obligation {
-                            Some(ob) => TerminalInterpretError::ScalarObligationViolated {
-                                obligation: *ob,
-                            },
+                            Some(ob) => {
+                                TerminalInterpretError::ScalarObligationViolated { obligation: *ob }
+                            }
                             None => malformed(),
                         });
                     }
@@ -1249,9 +1271,12 @@ impl TerminalExecution<'_> {
                         }
                         *slot_out = Some(val.clone());
                     }
-                    self.suspend_with(result, Vec::new())?;
-                    for ((param_slot, _), val) in
-                        callee.scalar_params.iter().zip(inline.into_iter().flatten())
+                    let caller = self.suspend_with(result, Vec::new())?;
+                    caller.next_operation += 1;
+                    for ((param_slot, _), val) in callee
+                        .scalar_params
+                        .iter()
+                        .zip(inline.into_iter().flatten())
                     {
                         self.values.set_dense(*param_slot, val)?;
                     }
@@ -1268,7 +1293,8 @@ impl TerminalExecution<'_> {
                         }
                         arg_vals.push(val.clone());
                     }
-                    self.suspend_with(result, Vec::new())?;
+                    let caller = self.suspend_with(result, Vec::new())?;
+                    caller.next_operation += 1;
                     for ((param_slot, _), val) in callee.scalar_params.iter().zip(arg_vals) {
                         self.values.set_dense(*param_slot, val)?;
                     }
@@ -1408,15 +1434,13 @@ impl TerminalExecution<'_> {
                     .map(crate::engine::execution::TerminatorFlow::Yield)
                     .map(Some);
             }
-            for ((param_slot, _), val) in
-                edge.param_slots.iter().zip(inline.into_iter().flatten())
+            for ((param_slot, _), val) in edge.param_slots.iter().zip(inline.into_iter().flatten())
             {
                 self.values.set_dense(*param_slot, val)?;
             }
         } else {
             let mut staged = Vec::with_capacity(edge.arg_slots.len());
-            for (&arg_slot, &(_, expected_ty)) in
-                edge.arg_slots.iter().zip(edge.param_slots.iter())
+            for (&arg_slot, &(_, expected_ty)) in edge.arg_slots.iter().zip(edge.param_slots.iter())
             {
                 let Some(val) = self.values.get_dense(arg_slot) else {
                     return Ok(None);
@@ -1489,10 +1513,232 @@ impl TerminalExecution<'_> {
         }
         let caller = self.call_stack.pop().expect("checked non-empty");
         let _expected = self.restore_return_caller(caller);
+        if !self.retired_descriptor_homes.is_empty() || self.scalar_array_values.has_retired() {
+            self.retired_storage_dirty = true;
+        }
         if let (Some(dst_id), Some(val)) = (caller_dst, returned_val) {
             self.values.insert(dst_id, val)?;
         }
-        self.next_operation += 1;
         Ok(Some(crate::engine::execution::TerminatorFlow::Continue))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boundary::effects::{
+        TerminalEffect, TerminalEffectHandler, TerminalEffectRejection,
+    };
+    use crate::boundary::results::{TerminalExecutionResult, TerminalExecutionStatus};
+    use crate::engine::calls::frames::tests::empty_program;
+    use semantic_vocabulary::{IntegerSign, OperationId};
+    use std::sync::Arc;
+    use terminal_psi::{Block, OperationResult, TerminalMachine, ValueDeclaration};
+    use terminal_work::WorkMeter;
+
+    struct RejectingHandler;
+    impl TerminalEffectHandler for RejectingHandler {
+        fn handle_effect(&mut self, _: &TerminalEffect) -> Result<(), TerminalEffectRejection> {
+            unreachable!("pure test program emits no effects")
+        }
+    }
+
+    fn u64_ty() -> IntegerType {
+        IntegerType::new(IntegerSign::Unsigned, 64).unwrap()
+    }
+
+    fn val_decl(id: u64) -> ValueDeclaration {
+        ValueDeclaration {
+            id: ValueId::new(id).unwrap(),
+            scalar_type: ScalarType::Integer(u64_ty()),
+            qualifications: Default::default(),
+        }
+    }
+
+    fn run_module(module: terminal_psi::TerminalModule) -> TerminalExecutionResult {
+        let program = Arc::new(AdmittedTerminalProgram::new(
+            terminal_codec::TerminalExecutionIdentity::portable(
+                terminal_codec::terminal_psi_identity(&module).unwrap(),
+            ),
+            Arc::new(crate::embedding::program::ProgramStorage::Fixture(module)),
+            None,
+            None,
+        ));
+        let mut execution =
+            TerminalExecution::start_with_program(program, &[], Default::default(), None, None)
+                .unwrap();
+        let mut meter = WorkMeter::with_budget(1_000);
+        let mut handler = RejectingHandler;
+        match execution.resume(&mut meter, &mut handler).unwrap() {
+            TerminalExecutionStatus::Complete(result) => result,
+            other => panic!("expected Complete, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn pure_scalar_call_returning_via_slow_return_advances_caller_once() {
+        let mut module = (**empty_program().catalogs).clone();
+        let callee_id = MachineId::new(2).unwrap();
+        let mut callee = module.machines[0].clone();
+        callee.id = callee_id;
+        let arg = val_decl(1);
+        let one = val_decl(2);
+        // ValueId above DENSE_LIMIT keeps `callee` pure-scalar while forcing
+        // its `Return` terminator onto the slow `settle_return` path.
+        let sum = val_decl(100_000);
+        callee.contract.parameters = vec![arg];
+        callee.contract.result = TerminalMachineResult::Scalar(sum);
+        callee.blocks = vec![Block {
+            id: BlockId::new(1).unwrap(),
+            parameters: Vec::new(),
+            erased_scalar_formals: Vec::new(),
+            erased_proof_formals: Vec::new(),
+            structural_parameters: Vec::new(),
+            operations: vec![
+                Operation::unsuspended(
+                    OperationId::new(1).unwrap(),
+                    OperationResult::Scalar(one),
+                    OperationKind::IntegerConstant {
+                        value: IntegerValue::Unsigned(1),
+                    },
+                ),
+                Operation::unsuspended(
+                    OperationId::new(2).unwrap(),
+                    OperationResult::Scalar(sum),
+                    OperationKind::WrappingIntegerAdd {
+                        left: arg.id,
+                        right: one.id,
+                    },
+                ),
+            ],
+            terminator: Terminator::Return {
+                edge: EdgeId::new(1).unwrap(),
+                value: sum.id,
+                cleanup_actions: Vec::new(),
+            },
+            assembly_exit: None,
+        }];
+        module.machines.push(callee);
+
+        let five = val_decl(1);
+        let called = val_decl(2);
+        let ten = val_decl(3);
+        let total = val_decl(4);
+        let caller = &mut module.machines[0];
+        caller.contract.result = TerminalMachineResult::Scalar(total);
+        caller.blocks[0].operations = vec![
+            Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                OperationResult::Scalar(five),
+                OperationKind::IntegerConstant {
+                    value: IntegerValue::Unsigned(5),
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(2).unwrap(),
+                OperationResult::Scalar(called),
+                OperationKind::Call {
+                    callee: callee_id,
+                    arguments: vec![five.id],
+                    erased_arguments: Vec::new(),
+                    erased_proof_arguments: Vec::new(),
+                    requirement_obligations: Vec::new(),
+                    crash_continuations: Vec::new(),
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(3).unwrap(),
+                OperationResult::Scalar(ten),
+                OperationKind::IntegerConstant {
+                    value: IntegerValue::Unsigned(10),
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(4).unwrap(),
+                OperationResult::Scalar(total),
+                OperationKind::WrappingIntegerAdd {
+                    left: called.id,
+                    right: ten.id,
+                },
+            ),
+        ];
+        caller.blocks[0].terminator = Terminator::Return {
+            edge: EdgeId::new(2).unwrap(),
+            value: total.id,
+            cleanup_actions: Vec::new(),
+        };
+
+        assert_eq!(
+            run_module(module),
+            TerminalExecutionResult::Scalar(TerminalScalarValue::Integer {
+                scalar_type: u64_ty(),
+                value: IntegerValue::Unsigned(16),
+            })
+        );
+    }
+
+    #[test]
+    fn generic_call_returning_via_fast_return_does_not_skip_following_op() {
+        let mut module = (**empty_program().catalogs).clone();
+        let callee_id = MachineId::new(2).unwrap();
+        let mut callee: TerminalMachine = module.machines[0].clone();
+        callee.id = callee_id;
+        callee.contract.result = TerminalMachineResult::Unit;
+        callee.blocks = vec![Block {
+            id: BlockId::new(1).unwrap(),
+            parameters: Vec::new(),
+            erased_scalar_formals: Vec::new(),
+            erased_proof_formals: Vec::new(),
+            structural_parameters: Vec::new(),
+            operations: Vec::new(),
+            terminator: Terminator::ReturnUnit {
+                edge: EdgeId::new(1).unwrap(),
+                cleanup_actions: Vec::new(),
+            },
+            assembly_exit: None,
+        }];
+        module.machines.push(callee);
+
+        let answer = val_decl(1);
+        let caller = &mut module.machines[0];
+        caller.contract.result = TerminalMachineResult::Scalar(answer);
+        // `CallUnit` takes the generic call path (`caller.next_operation += 1`)
+        // while the pure-unit callee returns via `try_execute_fast_return`.
+        caller.blocks[0].operations = vec![
+            Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                OperationResult::Unit,
+                OperationKind::CallUnit {
+                    callee: callee_id,
+                    arguments: Vec::new(),
+                    erased_arguments: Vec::new(),
+                    erased_proof_arguments: Vec::new(),
+                    structural_arguments: Vec::new(),
+                    claim_transfers: Vec::new(),
+                    requirement_obligations: Vec::new(),
+                    crash_continuations: Vec::new(),
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(2).unwrap(),
+                OperationResult::Scalar(answer),
+                OperationKind::IntegerConstant {
+                    value: IntegerValue::Unsigned(42),
+                },
+            ),
+        ];
+        caller.blocks[0].terminator = Terminator::Return {
+            edge: EdgeId::new(2).unwrap(),
+            value: answer.id,
+            cleanup_actions: Vec::new(),
+        };
+
+        assert_eq!(
+            run_module(module),
+            TerminalExecutionResult::Scalar(TerminalScalarValue::Integer {
+                scalar_type: u64_ty(),
+                value: IntegerValue::Unsigned(42),
+            })
+        );
     }
 }
