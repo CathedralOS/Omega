@@ -7,6 +7,7 @@ must carry a valid opcode and admitted target header).
 
 use {compiler_foundation}/flat_ir.omg as fir;
 use representations/target_program.omg as tp;
+use representations/ir_introspect.omg as intr;
 
 machine fail_ops(code: u8, hdr: |tp|::TargetProgramHeader) -> |tp|::TargetOpSummary terminates? {
     |tp|::TargetOpSummary {
@@ -76,6 +77,7 @@ public machine select_target_operations(
     requires i < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[i];
         let is_erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+        let op_ok: bool = is_erased || |intr|::op_is_known(ins.op);
         let is_call: bool = ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_CALL_INDIRECT;
         let is_br: bool = ins.op == |fir|::OP_BRANCH || ins.op == |fir|::OP_JUMP;
         let is_simd: bool = ins.type_id >= |fir|::TY_SIMD_BASE && ins.type_id < |fir|::TY_CALLABLE_BASE;
@@ -84,6 +86,9 @@ public machine select_target_operations(
         let n_br: u32 = match is_br && branches < 4294967295u32 { true -> branches + 1, _ -> branches };
         let n_simd: u32 = match is_simd && simds < 4294967295u32 { true -> simds + 1, _ -> simds };
         let n_er: u32 = match is_erased && erased < 4294967295u32 { true -> erased + 1, _ -> erased };
-        walk(hdr, ir, i + 1, n_tot, n_call, n_br, n_simd, n_er)
+        transition op_ok {
+            true -> walk(hdr, ir, i + 1, n_tot, n_call, n_br, n_simd, n_er),
+            _ -> fail_ops(|tp|::NATIVE_ERR_OP_CORRESP, hdr)
+        }
     }
 }

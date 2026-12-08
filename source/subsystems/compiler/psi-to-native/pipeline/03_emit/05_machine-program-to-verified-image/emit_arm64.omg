@@ -35,6 +35,7 @@ use {compiler_foundation}/check_state.omg as chk;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
 use representations/output_buffer.omg as obuf;
 use representations/regalloc_plan.omg as ra;
+use representations/verify_plan.omg as vplan;
 use pipeline/03_emit/05_machine-program-to-verified-image/unwind_debug.omg as ud;
 use pipeline/03_emit/05_machine-program-to-verified-image/a64_enc.omg as enc;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64_simd.omg as a64s;
@@ -2330,7 +2331,8 @@ public machine emit_arm64_with_ready_plan(
         _ -> fail_e(out)
     }
     machine begin_fn(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
-        transition ir.place_count < 128 && ir.val_count < 1024 && ir.frame_bytes <= 24320 && plan.plan_ready != 0 && plan.arch == |ra|::ARCH_A64 && plan.plan_sret == 0 {
+        let vr: |vplan|::PlanVerifyResult = |vplan|::verify_regalloc_plan(prog, ir, plan);
+        transition vr.ok && ir.place_count < 128 && ir.val_count < 1024 && ir.frame_bytes <= 24320 && plan.plan_ready != 0 && plan.arch == |ra|::ARCH_A64 && plan.plan_sret == 0 {
             true -> do_begin(prog, ir, abi, plan, out),
             _ -> fail_e(out)
         }
