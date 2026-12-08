@@ -874,15 +874,8 @@ pub(super) fn eliminate_dead_local_slot_stores(function: &mut SelectedFunction) 
     let mut candidate_slots: Vec<LocalStorageSlotId> = Vec::new();
     for block in &function.blocks {
         for inst in &block.instructions {
-            let slot = match inst.kind {
-                SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot @ LocalStorageSlotId::Structural { .. }),
-                    ..
-                }
-                | SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(slot @ LocalStorageSlotId::Structural { .. }),
-                    ..
-                } => Some(slot),
+            let slot = match inst.kind.local_slot() {
+                Some(slot @ LocalStorageSlotId::Structural { .. }) => Some(slot),
                 _ => None,
             };
             if let Some(slot) = slot
@@ -965,11 +958,10 @@ pub(super) fn eliminate_dead_local_slot_stores(function: &mut SelectedFunction) 
                     slot: FrameStorageSlotId::Local(_),
                     ..
                 } => {}
-                SelectedInstructionKind::HostedReadByte { slot }
-                | SelectedInstructionKind::HostedWriteByteI32 { slot }
-                | SelectedInstructionKind::SaveFloatingControl { slot }
-                | SelectedInstructionKind::RestoreFloatingControl { slot } => {
-                    mark_escaped(&mut escaped, &candidate_slots, slot);
+                _ if inst.kind.local_slot().is_some() => {
+                    if let Some(slot) = inst.kind.local_slot() {
+                        mark_escaped(&mut escaped, &candidate_slots, slot);
+                    }
                 }
                 SelectedInstructionKind::CopyI64
                     if inst.operands.len() == 2

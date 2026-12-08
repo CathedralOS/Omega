@@ -24,27 +24,7 @@ fn scalar_load_info(kind: &SelectedInstructionKind) -> Option<(u32, u32)> {
 }
 
 fn is_licm_hoistable_kind(kind: &SelectedInstructionKind) -> bool {
-    matches!(
-        kind,
-        SelectedInstructionKind::MaterializeI64 { .. }
-            | SelectedInstructionKind::CopyI64
-            | SelectedInstructionKind::PackedMaterializeZero
-            | SelectedInstructionKind::PackedFromGpr64ZeroExtend
-            | SelectedInstructionKind::PackedBroadcastGpr { .. }
-            | SelectedInstructionKind::PackedToGpr64
-            | SelectedInstructionKind::PackedHighToGpr64
-            | SelectedInstructionKind::PackedMovemaskU8x16Reg
-            | SelectedInstructionKind::Float64ToVector128
-            | SelectedInstructionKind::Vector128ToFloat64
-            | SelectedInstructionKind::MaterializeScalarFloatImmediate { .. }
-            | SelectedInstructionKind::PackedFromGpr64Pair
-            | SelectedInstructionKind::BitsToFloat32
-            | SelectedInstructionKind::BitsToFloat64
-            | SelectedInstructionKind::Float32ToBits
-            | SelectedInstructionKind::Float64ToBits
-            | SelectedInstructionKind::FrameAddress { .. }
-            | SelectedInstructionKind::AddressOffset { .. }
-    )
+    kind.is_licm_safe()
 }
 
 pub(super) fn is_obligation_read_role(role: &SelectedMemoryAccessRole) -> bool {

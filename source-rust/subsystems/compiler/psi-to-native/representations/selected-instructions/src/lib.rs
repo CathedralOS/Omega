@@ -96,11 +96,11 @@ pub use instructions::{
     AccessorScalarForm, FloatResultPolicyForm, FloatResultPolicyKind, FrameSlotAccess,
     FrameSlotAccessKind, IeeeFloatArithmeticForm, IeeeFloatArithmeticOperation,
     IeeeFloatBinaryOperation, IeeeFloatFormat, IeeeFloatIntegerCarrier, IeeeFloatRoundingDirection,
-    IeeeFloatToIntegerDomain, InstructionSlotRef, IntegerWordExtension, PackedByteWidth,
-    PackedShuffleFastPattern, SelectI64Condition, SelectedCallTarget,
-    SelectedImageAddressReference, SelectedInstruction, SelectedInstructionKind, ShiftDirection,
-    ShiftedAluOp, float_bit_transfer_properties, ieee_float_arithmetic_is_trapping,
-    instruction_position, is_float_bit_transfer,
+    IeeeFloatToIntegerDomain, InstructionEffect, InstructionSlotRef, IntegerWordExtension,
+    MemoryEffect, PackedByteWidth, PackedShuffleFastPattern, SelectI64Condition,
+    SelectedCallTarget, SelectedImageAddressReference, SelectedInstruction,
+    SelectedInstructionKind, ShiftDirection, ShiftedAluOp, float_bit_transfer_properties,
+    ieee_float_arithmetic_is_trapping, instruction_position, is_float_bit_transfer,
 };
 pub use invariants::{
     SelectedFunctionInvariantError, verify_selected_function_invariants,

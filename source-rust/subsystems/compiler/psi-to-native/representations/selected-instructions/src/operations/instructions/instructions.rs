@@ -9,7 +9,9 @@
   `SelectedInstructionProvenance`.
 */
 
+mod effect_introspection;
 mod slot_introspection;
+pub use effect_introspection::{InstructionEffect, MemoryEffect};
 pub use slot_introspection::{FrameSlotAccess, FrameSlotAccessKind, InstructionSlotRef};
 
 use crate::SaturatingCarrier;
