@@ -456,6 +456,115 @@ public machine emit_madd_pair_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan,
         && match dr != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_store_gpr_val(plan, pc, |enc|::REG_X16, add_ins.dst, out) }
 }
 
+// --- AArch64 Shifted-Register 64-bit ALU Fusion (matches Rust #10402 ShiftedAluI64) ---
+
+machine a64_shalu_op_kind(a: |fir|::Inst) -> u8 terminates? {
+    let ok_pol: bool = a.imm == 0 || a.imm == |fir|::ARITH_WRAP;
+    transition {
+        a.op == |fir|::OP_ADD_WRAP || (a.op == |fir|::OP_ADD_TRAP && ok_pol) -> |enc|::A64_SHALU_ADD,
+        a.op == |fir|::OP_SUB_WRAP || (a.op == |fir|::OP_SUB_TRAP && ok_pol) -> |enc|::A64_SHALU_SUB,
+        a.op == |fir|::OP_BIT_AND -> |enc|::A64_SHALU_AND,
+        a.op == |fir|::OP_BIT_OR  -> |enc|::A64_SHALU_ORR,
+        a.op == |fir|::OP_BIT_XOR -> |enc|::A64_SHALU_EOR,
+        _ -> 255
+    }
+}
+
+machine a64_is_64_int_ty(ty: u16) -> bool terminates? {
+    ty == |fir|::TY_U64 || ty == |fir|::TY_U64_WRAP || ty == |fir|::TY_I64
+}
+
+machine a64_const_shift_imm64(ir: @|fir|::FlatIR, vid: u64) -> u64 terminates? {
+    transition vid > 0 && vid < 1024 {
+        true -> lookup_def(ir, vid),
+        _ -> 0
+    }
+    machine lookup_def(ir: @|fir|::FlatIR, vid: u64) -> u64
+    requires vid < 1024 terminates? {
+        let di: u64 = ir.vals[vid].def_inst;
+        transition di > 0 && di < 1024 {
+            true -> chk_const(ir, di),
+            _ -> 0
+        }
+    }
+    machine chk_const(ir: @|fir|::FlatIR, di: u64) -> u64
+    requires di < 1024 terminates? {
+        let er: bool = (ir.inst_flags[di] & |fir|::INST_ERASED) != 0;
+        let ci: |fir|::Inst = ir.insts[di];
+        match !er && ci.op == |fir|::OP_CONST_INT && ci.imm >= 1 && ci.imm <= 63 {
+            true -> ci.imm,
+            _ -> 0
+        }
+    }
+}
+
+// Fuse adjacent same-block single-use `(base <<|>> #k)` + `ADD/SUB/AND/ORR/EOR` on 64-bit ints
+// into a single AArch64 shifted-register instruction (`op Xd, Xn, Xm, lsl|lsr|asr #k`).
+// Rejects non-commutative `shift - other`, multi-use shifts, out-of-range shifts, narrow types,
+// and saturating/trapping shift or add/sub policies.
+public machine is_shifted_alu_pair_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, idx: u64, end_i: u64) -> bool terminates? {
+    transition idx < 1023 && idx + 1 < end_i && idx + 1 < 1024 {
+        true -> check_pair(ir, plan, idx, idx + 1),
+        _ -> false
+    }
+    machine check_pair(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, i0: u64, i1: u64) -> bool
+    requires i0 < 1024, i1 < 1024 terminates? {
+        let erased1: bool = (ir.inst_flags[i1] & |fir|::INST_ERASED) != 0;
+        let s: |fir|::Inst = ir.insts[i0];
+        let a: |fir|::Inst = ir.insts[i1];
+        let sh_pol_ok: bool = s.imm == 0 || s.imm == |fir|::ARITH_WRAP;
+        let sh_op_ok: bool = (s.op == |fir|::OP_SHL || s.op == |fir|::OP_SHR) && sh_pol_ok;
+        let ty_match: bool = a64_is_64_int_ty(s.type_id) && a64_is_64_int_ty(a.type_id)
+            && (a.type_id == s.type_id
+                || (s.type_id == |fir|::TY_U64 && a.type_id == |fir|::TY_U64_WRAP)
+                || (s.type_id == |fir|::TY_U64_WRAP && a.type_id == |fir|::TY_U64));
+        let sh_ok: bool = !erased1 && sh_op_ok && ty_match
+            && s.dst > 0 && s.dst < 1024
+            && s.arg0 > 0 && s.arg0 < 1024
+            && s.arg1 > 0 && s.arg1 < 1024;
+        transition sh_ok && s.dst < 1024 && s.arg0 < 1024 {
+            true -> check_use(ir, plan, s, a, s.dst, s.arg0, i1),
+            _ -> false
+        }
+    }
+    machine check_use(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, s: |fir|::Inst, a: |fir|::Inst, sdst: u64, base_v: u64, i1: u64) -> bool
+    requires sdst < 1024, base_v < 1024 terminates? {
+        let sh: u64 = a64_const_shift_imm64(ir, s.arg1);
+        let op_k: u8 = a64_shalu_op_kind(a);
+        let single_use: bool = plan.val_use_count[sdst] == 1 && (plan.val_last_use[sdst] as u64) == i1;
+        let rhs_match: bool = a.arg1 == sdst && a.arg0 > 0 && a.arg0 < 1024 && a.arg0 != sdst;
+        let lhs_match: bool = op_k != |enc|::A64_SHALU_SUB && a.arg0 == sdst && a.arg1 > 0 && a.arg1 < 1024 && a.arg1 != sdst;
+        sh >= 1 && sh <= 63 && op_k < 5 && ir.vals[base_v].type_id == s.type_id
+            && single_use && a.dst > 0 && a.dst < 1024 && (rhs_match || lhs_match)
+    }
+}
+
+public machine emit_shifted_alu_pair_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, sh_ins: |fir|::Inst, alu_ins: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+    let op_k: u8 = a64_shalu_op_kind(alu_ins);
+    let sh: u64 = a64_const_shift_imm64(ir, sh_ins.arg1);
+    let sk: u8 = match sh_ins.op == |fir|::OP_SHL {
+        true -> |enc|::A64_SHIFT_LSL,
+        _ -> match sh_ins.type_id == |fir|::TY_I64 {
+            true -> |enc|::A64_SHIFT_ASR,
+            _ -> |enc|::A64_SHIFT_LSR
+        }
+    };
+    let other: u64 = match alu_ins.arg0 == sh_ins.dst { true -> alu_ins.arg1, _ -> alu_ins.arg0 };
+    let base_v: u64 = sh_ins.arg0;
+    let dr: u8 = |ra|::get_val_reg(plan, alu_ins.dst);
+    let r_n: u8 = |ra|::get_val_reg(plan, other);
+    let r_m: u8 = |ra|::get_val_reg(plan, base_v);
+    let rd: u32 = match dr != |ra|::REG_NONE { true -> (dr as u32), _ -> |enc|::REG_X16 };
+    let rn: u32 = match r_n != |ra|::REG_NONE { true -> (r_n as u32), _ -> |enc|::REG_X16 };
+    let rm: u32 = match r_m != |ra|::REG_NONE { true -> (r_m as u32), _ -> match r_n == |ra|::REG_NONE { true -> |enc|::REG_X17, _ -> |enc|::REG_X16 } };
+    let ok0: bool = op_k < 5 && sh >= 1 && sh <= 63
+        && match r_n != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_load_val_gpr(ir, plan, pc, other, rn, out) };
+    let ok1: bool = ok0 && match r_m != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_load_val_gpr(ir, plan, pc, base_v, rm, out) };
+    let w: u32 = |enc|::enc_alu_shifted(op_k, sk, rd, rn, rm, (sh & 63) as u32);
+    ok1 && |enc|::emit_word(out, w)
+        && match dr != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_store_gpr_val(plan, pc, |enc|::REG_X16, alu_ins.dst, out) }
+}
+
 // --- AArch64 Slice Creation, Subslice, and Byte-View Establishment (`OP_MAKE_SLICE`, `OP_MAKE_SUBSLICE`, `OP_BYTE_VIEW_EST`) ---
 
 machine a64_data_byte_size(prog: @|pops|::ProgramArena, did: u64) -> u64 terminates? {
