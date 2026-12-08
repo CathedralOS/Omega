@@ -62,7 +62,10 @@ type BoundaryCall = (semantic_vocabulary::BoundaryMachineId, MachineId);
 
 const SLOT_KINDS: usize = 4;
 
-fn machine_has_borrowed_storage(module: &TerminalModule, machine: &TerminalMachine) -> bool {
+fn machine_has_borrowed_storage(
+    type_index: &StructuralTypeIndex<'_>,
+    machine: &TerminalMachine,
+) -> bool {
     machine
         .structural_parameters
         .iter()
@@ -79,12 +82,7 @@ fn machine_has_borrowed_storage(module: &TerminalModule, machine: &TerminalMachi
                 .as_structural()
                 .map(|result| result.structural_type)
         }))
-        .any(|ty| {
-            terminal_psi::structural_type_has_borrowed_storage_by(
-                |id| module.structural_type(id),
-                ty,
-            )
-        })
+        .any(|ty| type_index.has_borrowed_storage(ty))
 }
 
 fn kind_index(kind: DescriptorSlotKind) -> usize {
@@ -762,7 +760,7 @@ impl<'m> ModuleAnalyses<'m> {
     /// Replay the package sites once for all consumers of this module's analyses.
     pub fn package_sites(&self) -> Result<&crate::packages::CheckedPackageSites, &'static str> {
         self.package_sites
-            .get_or_init(|| crate::packages::check_package_sites(self.module))
+            .get_or_init(|| crate::packages::check_package_sites_indexed(self.module, self.types()))
             .as_ref()
             .map_err(|reason| *reason)
     }
@@ -822,7 +820,7 @@ impl<'m> ModuleAnalyses<'m> {
                     .map(CallableValueProgram::into_rows)
             })
             .as_ref()
-            .map(|rows| rows.view(self.module))
+            .map(|rows| rows.view(self.module, Some(self.types())))
     }
 
     /// The callable values with selected boundary bodies applied, without
@@ -984,7 +982,7 @@ impl<'m> ModuleAnalyses<'m> {
                     .as_ref()
                     .ok()?
             } else if !machine.blocks.is_empty()
-                && machine_has_borrowed_storage(self.module, machine)
+                && machine_has_borrowed_storage(self.types(), machine)
             {
                 // Row family is not warm from a prior full pass; fall back.
                 return None;

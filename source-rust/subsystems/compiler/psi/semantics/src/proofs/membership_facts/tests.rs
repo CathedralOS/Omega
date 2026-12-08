@@ -669,6 +669,7 @@ fn refinement_uses_exact_result_membership_and_its_declared_closure() {
     assert_eq!(
         declared_scalar_domains(
             &module,
+            &StructuralTypeIndex::new(&module.types.structural_types),
             ty,
             &DescriptorLocation {
                 root: PlaceId::new(11).unwrap(),
@@ -743,7 +744,7 @@ fn refinement_uses_exact_result_membership_and_its_declared_closure() {
         });
     assert_eq!(
         structural_declaration(
-            &module,
+            &StructuralTypeIndex::new(&module.types.structural_types),
             None,
             selected.place,
             ty,

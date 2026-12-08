@@ -3,6 +3,7 @@ use super::*;
 
 pub(super) fn construction(
     module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
     witnesses: &[StructuralTypeId],
@@ -20,9 +21,7 @@ pub(super) fn construction(
         .structural_type;
     let schema = schema(module, record)?;
     if witnesses.len() != schema.witnesses.len()
-        || witnesses
-            .iter()
-            .any(|id| module.structural_type(*id).is_none())
+        || witnesses.iter().any(|id| type_index.find(*id).is_none())
     {
         return Err("package construction requires the complete concrete witness tuple");
     }
@@ -45,10 +44,11 @@ pub(super) fn construction(
         }
     }
     let substitutions = Substitution {
+        type_index,
         public: &schema.witnesses,
         actual: witnesses,
     };
-    let mut declarations = fields(module, record)?
+    let mut declarations = fields_indexed(type_index, record)?
         .iter()
         .filter(|field| !field.relevance.is_erased());
     for field in supplied {
@@ -68,7 +68,7 @@ pub(super) fn construction(
             }
             RecordFieldValue::Structural(arg) if arg.access == StructuralAccess::Owned => {
                 StructuralFieldType::Structural(
-                    argument_type(module, machine, arg)
+                    argument_type(type_index, machine, arg)
                         .ok_or("package field operand has no structural type")?,
                 )
             }
@@ -78,7 +78,7 @@ pub(super) fn construction(
             return Err("package field differs from the shared witness substitution");
         }
         for &(public, witness) in &repacked {
-            if !fields::uses_witness(module, &declaration.field_type, public) {
+            if !fields::uses_witness(module, type_index, &declaration.field_type, public) {
                 continue;
             }
             let input = match &field.value {
@@ -88,7 +88,9 @@ pub(super) fn construction(
                     if declaration
                         .field_type
                         .as_structural()
-                        .is_some_and(|carrier| fields::nominal_uses(module, carrier, public))
+                        .is_some_and(|carrier| {
+                            fields::nominal_uses(module, type_index, carrier, public)
+                        })
                     {
                         Projected::Owner(arg.place)
                     } else {
@@ -115,6 +117,7 @@ pub(super) fn construction(
                 || !matches!(input, Projected::Owner(_))
                     && !versions::same_storage_version(
                         module,
+                        type_index,
                         machine,
                         contributor,
                         producer,

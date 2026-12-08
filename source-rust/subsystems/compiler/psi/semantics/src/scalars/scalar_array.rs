@@ -499,6 +499,20 @@ pub fn scalar_array_leaf_shape<'types>(
     })
 }
 
+pub(crate) fn scalar_array_leaf_shape_indexed(
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    root: StructuralTypeId,
+) -> Option<(ScalarType, u64)> {
+    scalar_array_leaf_declaration_with(types, types.types().len(), root).map(
+        |(declaration, count)| {
+            let StructuralTypeShape::PrimitiveScalar(scalar) = declaration.shape else {
+                unreachable!()
+            };
+            (scalar, count)
+        },
+    )
+}
+
 pub fn scalar_array_leaf_declaration<'types>(
     types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
     root: StructuralTypeId,

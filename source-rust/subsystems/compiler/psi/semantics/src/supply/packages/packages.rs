@@ -14,6 +14,8 @@ use terminal_psi::{
     TerminalPackageEvent, TerminalPackageOpening, TerminalPackageSchema,
 };
 
+use crate::descriptor_lifetimes::StructuralTypeIndex;
+
 mod construction;
 mod fields;
 mod opening;
@@ -122,7 +124,9 @@ impl CheckedPackageSites {
         let Ok(schema) = schema(module, record) else {
             return false;
         };
+        let type_index = StructuralTypeIndex::new(&module.types.structural_types);
         Substitution {
+            type_index: &type_index,
             public: &schema.witnesses,
             actual: witnesses,
         }
@@ -330,13 +334,15 @@ pub fn projects_stored_callable(
     let Ok(opened) = opening(module, machine.id, index) else {
         return false;
     };
-    fields(module, opened.record).is_ok_and(|fields| {
+    let type_index = StructuralTypeIndex::new(&module.types.structural_types);
+    fields_indexed(&type_index, opened.record).is_ok_and(|fields| {
         fields
             .iter()
             .any(|decl| decl.id == field && decl.field_type.scalar_type() == Some(stored))
     }) && matches!(
         projection(
             module,
+            &type_index,
             machine,
             operation,
             index,
@@ -362,6 +368,7 @@ pub fn opened_callable_admits(
     ) else {
         return false;
     };
+    let type_index = StructuralTypeIndex::new(&module.types.structural_types);
     let mut bindings = BTreeMap::new();
     let arguments = required
         .structural_parameters
@@ -379,16 +386,16 @@ pub fn opened_callable_admits(
                 .is_none_or(|previous| previous == actual)
         };
         if opened_witnesses.contains(&from) {
-            if module.structural_type(to).is_none() || !bind(from, to) {
+            if type_index.find(to).is_none() || !bind(from, to) {
                 return false;
             }
         } else if opened_witnesses
             .iter()
-            .any(|&witness| fields::nominal_uses(module, from, witness))
+            .any(|&witness| fields::nominal_uses(module, &type_index, from, witness))
         {
             let name = |id| {
-                module
-                    .structural_type(id)
+                type_index
+                    .find(id)
                     .and_then(|ty| module.identities.text(ty.identity))
             };
             let Some(formals) = opened_witnesses
@@ -428,6 +435,7 @@ pub fn opened_callable_admits(
     }
     let (public, actual_types): (Vec<_>, Vec<_>) = bindings.into_iter().unzip();
     Substitution {
+        type_index: &type_index,
         public: &public,
         actual: &actual_types,
     }
@@ -450,13 +458,12 @@ fn scalar_type(machine: &TerminalMachine, id: ValueId) -> Option<ScalarType> {
 }
 
 fn argument_type(
-    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     argument: &StructuralArgument,
 ) -> Option<StructuralTypeId> {
     let root = machine.structural_place_type(argument.place)?;
-    crate::runtime_structural_path_tip(module.types.structural_types.iter(), root, &argument.path)
-        .map(|ty| ty.id)
+    crate::runtime_structural_path_tip(type_index, root, &argument.path).map(|ty| ty.id)
 }
 
 fn fields(
@@ -465,6 +472,20 @@ fn fields(
 ) -> Result<&[StructuralFieldDeclaration], &'static str> {
     match &module
         .structural_type(record)
+        .ok_or("package has an unknown record")?
+        .shape
+    {
+        StructuralTypeShape::Record { fields, .. } => Ok(fields),
+        _ => Err("package must have an ordinary record shape"),
+    }
+}
+
+fn fields_indexed<'m>(
+    type_index: &StructuralTypeIndex<'m>,
+    record: StructuralTypeId,
+) -> Result<&'m [StructuralFieldDeclaration], &'static str> {
+    match &type_index
+        .find(record)
         .ok_or("package has an unknown record")?
         .shape
     {
@@ -501,6 +522,18 @@ fn opening(
 
 pub fn check_package_sites(module: &TerminalModule) -> Result<CheckedPackageSites, &'static str> {
     let catalog = &module.execution.packages;
+    if catalog.schemas.is_empty() && catalog.openings.is_empty() && catalog.sites.is_empty() {
+        return Ok(CheckedPackageSites::default());
+    }
+    let type_index = StructuralTypeIndex::new(&module.types.structural_types);
+    check_package_sites_indexed(module, &type_index)
+}
+
+pub(crate) fn check_package_sites_indexed(
+    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
+) -> Result<CheckedPackageSites, &'static str> {
+    let catalog = &module.execution.packages;
     let mut checked = CheckedPackageSites::default();
     if catalog.schemas.is_empty() && catalog.openings.is_empty() && catalog.sites.is_empty() {
         return Ok(checked);
@@ -517,7 +550,7 @@ pub fn check_package_sites(module: &TerminalModule) -> Result<CheckedPackageSite
         return Err("package tables have duplicated or unordered rows");
     }
     let opaque = |id: &StructuralTypeId| {
-        module.structural_type(*id).is_some_and(|ty| {
+        type_index.find(*id).is_some_and(|ty| {
             matches!(ty.shape, StructuralTypeShape::Opaque)
                 && ty.nominal_cleanup.is_none()
                 && ty.requires.is_empty()
@@ -527,14 +560,14 @@ pub fn check_package_sites(module: &TerminalModule) -> Result<CheckedPackageSite
         if row.witnesses.is_empty() || !row.witnesses.iter().all(opaque) {
             return Err("package schema requires distinct abstract referents");
         }
-        fields(module, row.record)?;
+        fields_indexed(type_index, row.record)?;
     }
     for row in &catalog.openings {
         let machine = module
             .machine(row.machine)
             .ok_or("package opening has an unknown owner")?;
         let declaration = schema(module, row.record)?;
-        if argument_type(module, machine, &row.subject) != Some(row.record)
+        if argument_type(type_index, machine, &row.subject) != Some(row.record)
             || row.witnesses.len() != declaration.witnesses.len()
             || !row.witnesses.iter().all(opaque)
         {
@@ -560,11 +593,19 @@ pub fn check_package_sites(module: &TerminalModule) -> Result<CheckedPackageSite
         events.insert((machine.id, operation.id), &site.event);
         let origin = match &site.event {
             TerminalPackageEvent::Project { opening, field } => Some((
-                projection(module, machine, operation, *opening, *field, &mut checked)?,
+                projection(
+                    module,
+                    type_index,
+                    machine,
+                    operation,
+                    *opening,
+                    *field,
+                    &mut checked,
+                )?,
                 *opening,
             )),
             TerminalPackageEvent::Invoke { opening } => {
-                opening::returned_owner(module, machine, operation, *opening)
+                opening::returned_owner(module, type_index, machine, operation, *opening)
                     .map(|owner| (owner, *opening))
             }
             TerminalPackageEvent::Construct { .. } | TerminalPackageEvent::Store { .. } => None,
@@ -585,7 +626,7 @@ pub fn check_package_sites(module: &TerminalModule) -> Result<CheckedPackageSite
                 .terminator
                 .storage_uses()
                 .into_iter()
-                .any(|operand| enters_package(module, machine, operand))
+                .any(|operand| enters_package(module, type_index, machine, operand))
             {
                 return Err("terminator transports a package field outside its opening");
             }
@@ -595,6 +636,7 @@ pub fn check_package_sites(module: &TerminalModule) -> Result<CheckedPackageSite
             if let Some(TerminalPackageEvent::Construct { witnesses }) = event {
                 construction(
                     module,
+                    type_index,
                     machine,
                     operation,
                     witnesses,
@@ -606,6 +648,7 @@ pub fn check_package_sites(module: &TerminalModule) -> Result<CheckedPackageSite
             if let Some(TerminalPackageEvent::Invoke { opening }) = event {
                 let contract = invocation(
                     module,
+                    type_index,
                     machine,
                     operation,
                     *opening,
@@ -618,15 +661,16 @@ pub fn check_package_sites(module: &TerminalModule) -> Result<CheckedPackageSite
                     .insert((machine.id, operation.id), (*opening, contract));
             }
             if let Some(TerminalPackageEvent::Store { opening, field }) = event {
-                let ty =
-                    store::checked_store(module, machine, operation, *opening, *field, &projected)?;
+                let ty = store::checked_store(
+                    module, type_index, machine, operation, *opening, *field, &projected,
+                )?;
                 let site = (machine.id, operation.id);
                 if let StructuralFieldType::Scalar(ScalarType::Callable(contract)) = &ty {
                     checked.descriptors.insert(site, (*opening, *contract));
                 }
                 checked.stored.insert(site, ty);
             }
-            check_field_accesses(module, machine, operation, event, &checked)?;
+            check_field_accesses(module, type_index, machine, operation, event, &checked)?;
             if matches!(operation.kind, OperationKind::EstablishRecord { .. })
                 && operation
                     .result
@@ -653,6 +697,7 @@ pub fn check_package_sites(module: &TerminalModule) -> Result<CheckedPackageSite
                                     || abstract_types.iter().any(|&witness| {
                                         fields::nominal_uses(
                                             module,
+                                            type_index,
                                             formal.structural_type,
                                             witness,
                                         )

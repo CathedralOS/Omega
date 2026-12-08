@@ -6,13 +6,13 @@ use super::*;
 // replay that already accounts for field overlap, call write frames and loans.
 pub(super) fn same_storage_version(
     module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     opened: &TerminalPackageOpening,
     projection: OperationId,
     call: OperationId,
     materialized: Option<semantic_vocabulary::PlaceId>,
 ) -> bool {
-    use crate::descriptors::descriptor_lifetimes::descriptor_location;
     use crate::descriptors::descriptor_results::payload_versions::require_preserved_observed_storage;
     use crate::descriptors::descriptor_results::{
         DescriptorPayloadTarget, terminal_borrowed_storage_graph_from,
@@ -79,6 +79,7 @@ pub(super) fn same_storage_version(
                                     && if opened.witnesses.contains(&formal.structural_type) {
                                         opening::subject_reference(
                                             module,
+                                            type_index,
                                             machine,
                                             operation,
                                             opened,
@@ -88,7 +89,7 @@ pub(super) fn same_storage_version(
                                         .is_some()
                                     } else {
                                         separate_primitive_input(
-                                            module,
+                                            type_index,
                                             machine,
                                             opened,
                                             materialized,
@@ -110,9 +111,7 @@ pub(super) fn same_storage_version(
         let Some(root) = machine.structural_place_type(place) else {
             return false;
         };
-        let Some(location) =
-            descriptor_location(&module.types.structural_types, place, root, path, None)
-        else {
+        let Some(location) = type_index.descriptor_location(place, root, path, None) else {
             return false;
         };
         require_preserved_observed_storage(
@@ -128,7 +127,9 @@ pub(super) fn same_storage_version(
                         .block(&block)
                         .and_then(|block| block.operations.get(position as usize))
                         .is_some_and(|operation| {
-                            preserves_package_witness(module, machine, opened, operation)
+                            preserves_package_witness(
+                                module, type_index, machine, opened, operation,
+                            )
                         })
             },
         )
@@ -144,6 +145,7 @@ pub(super) fn same_storage_version(
 /// and changes of the separately materialized carrier still require ordinary replay.
 fn preserves_package_witness(
     module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     opened: &TerminalPackageOpening,
     operation: &Operation,
@@ -188,12 +190,12 @@ fn preserves_package_witness(
     // An ordinary scalar member such as a tag needs no opening evidence.
     *destination == opened.subject.place
         && crate::structural_paths_select_same_location(path, &opened.subject.path)
-        && fields(module, opened.record).is_ok_and(|fields| {
+        && fields_indexed(type_index, opened.record).is_ok_and(|fields| {
             fields.iter().any(|decl| {
                 decl.id == *field
                     && matches!(decl.field_type, StructuralFieldType::Scalar(_))
                     && !decl.relevance.is_erased()
-                    && !fields::field_needs_opening(module, opened.record, decl)
+                    && !fields::field_needs_opening(module, type_index, opened.record, decl)
             })
         })
 }
@@ -202,7 +204,7 @@ fn preserves_package_witness(
 /// lending storage for this package, its references or its callbacks. A dynamic selector may depend
 /// on mutable backing, so its version still needs ordinary storage replay.
 fn separate_primitive_input(
-    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     opened: &TerminalPackageOpening,
     materialized: Option<semantic_vocabulary::PlaceId>,
@@ -222,11 +224,14 @@ fn separate_primitive_input(
                 && parameter.structural_type == formal
                 && terminal_psi::structural_access_covers(parameter.access, argument.access)
         })
-        && primitive_output_storage(module, formal)
+        && primitive_output_storage(type_index, formal)
 }
 
-fn primitive_output_storage(module: &TerminalModule, formal: StructuralTypeId) -> bool {
-    let Some(declared) = module.structural_type(formal) else {
+fn primitive_output_storage(
+    type_index: &StructuralTypeIndex<'_>,
+    formal: StructuralTypeId,
+) -> bool {
+    let Some(declared) = type_index.find(formal) else {
         return false;
     };
     let element = match declared.shape {
@@ -234,10 +239,10 @@ fn primitive_output_storage(module: &TerminalModule, formal: StructuralTypeId) -
         StructuralTypeShape::ElementView { element, .. } => element,
         _ => formal,
     };
-    let scalar = match module.structural_type(element).map(|ty| &ty.shape) {
+    let scalar = match type_index.find(element).map(|ty| &ty.shape) {
         Some(StructuralTypeShape::PrimitiveScalar(scalar)) => Some(*scalar),
         Some(StructuralTypeShape::FixedArray { .. }) => {
-            crate::scalar_array_leaf_shape(module.types.structural_types.iter(), element)
+            crate::scalars::scalar_array::scalar_array_leaf_shape_indexed(type_index, element)
                 .map(|(scalar, _)| scalar)
         }
         _ => None,

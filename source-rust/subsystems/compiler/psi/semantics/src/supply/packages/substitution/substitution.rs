@@ -10,13 +10,14 @@ enum Comparison {
 }
 
 pub(super) struct Substitution<'a> {
+    pub(super) type_index: &'a StructuralTypeIndex<'a>,
     pub(super) public: &'a [StructuralTypeId],
     pub(super) actual: &'a [StructuralTypeId],
 }
 
 impl Substitution<'_> {
     fn identities<'a>(&self, module: &'a TerminalModule) -> Option<Vec<(&'a str, &'a str)>> {
-        let name = |id| module.identities.text(module.structural_type(id)?.identity);
+        let name = |id| module.identities.text(self.type_index.find(id)?.identity);
         self.public
             .iter()
             .zip(self.actual)
@@ -47,11 +48,9 @@ impl Substitution<'_> {
                     return false;
                 }
                 parameter.structural_type = to;
-            } else if self
-                .public
-                .iter()
-                .any(|witness| fields::nominal_uses(module, parameter.structural_type, *witness))
-            {
+            } else if self.public.iter().any(|witness| {
+                fields::nominal_uses(module, self.type_index, parameter.structural_type, *witness)
+            }) {
                 nested.push(Comparison::Storage(
                     parameter.structural_type,
                     actual.structural_type,
@@ -164,11 +163,9 @@ impl Substitution<'_> {
                     .any(|(index, &(public, concrete))| {
                         formal == public
                             && (argument == concrete
-                                || module
-                                    .structural_type(self.actual[index])
-                                    .is_some_and(|row| {
-                                        primitive_domain_argument(&row.shape, concrete, argument)
-                                    }))
+                                || self.type_index.find(self.actual[index]).is_some_and(|row| {
+                                    primitive_domain_argument(&row.shape, concrete, argument)
+                                }))
                     })
             })
         {
@@ -199,11 +196,9 @@ impl Substitution<'_> {
         if public.structural_type == supplied.structural_type {
             return true;
         }
-        if !self
-            .public
-            .iter()
-            .any(|&witness| fields::nominal_uses(module, public.structural_type, witness))
-            || !expected.result.matches_structural_result(public)
+        if !self.public.iter().any(|&witness| {
+            fields::nominal_uses(module, self.type_index, public.structural_type, witness)
+        }) || !expected.result.matches_structural_result(public)
             || !actual.result.matches_structural_result(supplied)
             || expected.proof.result != expected.proof_result
             || actual.proof.result != actual.proof_result

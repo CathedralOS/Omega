@@ -34,9 +34,9 @@ pub struct PrivateStorage {
 
 impl super::DescriptorMachine {
     /// Calls cannot reach the inline bytes of a local whose address never escapes.
-    pub(crate) fn is_unexposed_local_image(
+    pub(crate) fn is_unexposed_local_image_indexed(
         &self,
-        types: &[terminal_psi::StructuralTypeDeclaration],
+        type_index: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
         location: &DescriptorLocation,
     ) -> bool {
         if self
@@ -53,7 +53,7 @@ impl super::DescriptorMachine {
                 .get(&location.root)
                 .is_some_and(|root_type| {
                     super::DescriptorContentsQuery::from_location(location)
-                        .inline_steps(types, *root_type)
+                        .inline_steps_indexed(type_index, *root_type)
                         .is_some_and(|steps| !steps.contains(&false))
                 })
     }

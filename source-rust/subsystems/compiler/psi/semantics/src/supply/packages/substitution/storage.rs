@@ -10,8 +10,7 @@ impl Substitution<'_> {
         nested: &mut Vec<Comparison>,
     ) -> bool {
         use application_identity::type_identity::package_applications;
-        let (Some(public), Some(actual)) =
-            (module.structural_type(from), module.structural_type(to))
+        let (Some(public), Some(actual)) = (self.type_index.find(from), self.type_index.find(to))
         else {
             return false;
         };
@@ -64,7 +63,7 @@ impl Substitution<'_> {
                 if !self
                     .public
                     .iter()
-                    .any(|&witness| fields::nominal_uses(module, from, witness))
+                    .any(|&witness| fields::nominal_uses(module, self.type_index, from, witness))
                 {
                     return from == to;
                 }

@@ -7,14 +7,14 @@ pub(super) enum ReturnPromise {
 }
 
 pub(super) fn selected_normal_input(
-    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     subjects: &NormalSubjects<'_>,
     row: &RuntimeDomainMembership,
     selected_values: &[ValueDeclaration],
     selected_places: &[StructuralParameterDeclaration],
 ) -> Judged<SubjectBinding> {
     let (_, index, source) =
-        inputs::formal_binding(module, subjects.values, subjects.places, row, None)?;
+        inputs::formal_binding(type_index, subjects.values, subjects.places, row, None)?;
     let actual = match &source {
         SubjectBinding::Scalar { .. } => {
             let formal = selected_values
@@ -98,7 +98,10 @@ fn exact_issuer_establishes_result(
 
 /// Join each published promise to its checked body once. A provider's normal
 /// guarantees are owed even when its implementation omits an explicit clause.
-pub(super) fn prepare_promises(module: &TerminalModule) -> Judged<Vec<(MachineId, ReturnPromise)>> {
+pub(super) fn prepare_promises(
+    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
+) -> Judged<Vec<(MachineId, ReturnPromise)>> {
     // Pure predicates are still ordinary postconditions. Retain their header
     // rows, but do not invent an additional issuer obligation for their bodies.
     let predicates = module
@@ -130,14 +133,14 @@ pub(super) fn prepare_promises(module: &TerminalModule) -> Judged<Vec<(MachineId
                 subjects.result.clone()
             } else {
                 selected_normal_input(
-                    module,
+                    type_index,
                     &subjects,
                     row,
                     &machine.parameters,
                     &machine.structural_parameters,
                 )?
             };
-            let fact = binding.membership(module, Some(machine.id), row)?;
+            let fact = binding.membership(module, type_index, Some(machine.id), row)?;
             if result
                 && (conserved_into_result(module, machine, &fact)
                     || exact_issuer_establishes_result(module, machine, &fact))
@@ -180,8 +183,13 @@ pub(super) fn prepare_promises(module: &TerminalModule) -> Judged<Vec<(MachineId
                 "membership public contract has no checked realization",
             )
         })?;
-        inputs::entails(module, header.into(), (&machine.contract).into())
-            .map_err(|reason| unavailable(machine.id, reason))?;
+        inputs::entails(
+            module,
+            type_index,
+            header.into(),
+            (&machine.contract).into(),
+        )
+        .map_err(|reason| unavailable(machine.id, reason))?;
         if header.membership_ensures.is_empty() {
             continue;
         }
@@ -222,6 +230,7 @@ pub(super) fn prepare_promises(module: &TerminalModule) -> Judged<Vec<(MachineId
             })?;
             inputs::entails(
                 module,
+                type_index,
                 inputs::Formals {
                     values: &scalar,
                     places: &boundary.structural_parameters,
@@ -324,6 +333,7 @@ pub(crate) fn normal_membership_refinement(
     if required.proof.membership_ensures.is_empty() {
         return Ok(());
     }
+    let type_index = StructuralTypeIndex::new(&module.types.structural_types);
     validate_roster(None, &required.proof.membership_ensures).map_err(|e| e.detail)?;
     validate_roster(None, &selected.proof.membership_ensures).map_err(|e| e.detail)?;
     let required_subjects = NormalSubjects {
@@ -343,8 +353,8 @@ pub(crate) fn normal_membership_refinement(
             selected_results.push(row.clone());
         } else {
             let fact = selected_subjects
-                .binding(module, row, None)
-                .and_then(|binding| binding.membership(module, None, row))
+                .binding(&type_index, row, None)
+                .and_then(|binding| binding.membership(module, &type_index, None, row))
                 .map_err(|e| e.detail)?;
             provided.insert(fact, Some(BTreeSet::new()));
         }
@@ -355,13 +365,13 @@ pub(crate) fn normal_membership_refinement(
             required_results.push(row.clone());
         } else {
             let query = selected_normal_input(
-                module,
+                &type_index,
                 &required_subjects,
                 row,
                 selected.scalar_parameters,
                 selected.structural_parameters,
             )
-            .and_then(|binding| binding.membership(module, None, row))
+            .and_then(|binding| binding.membership(module, &type_index, None, row))
             .map_err(|e| e.detail)?;
             if !provided.proves(module, &query) {
                 return Err(
@@ -370,8 +380,9 @@ pub(crate) fn normal_membership_refinement(
             }
         }
     }
-    normal_result_membership_refinement(
+    normal_result_membership_refinement_indexed(
         module,
+        &type_index,
         required.result,
         &required_results,
         selected.result,
@@ -379,8 +390,31 @@ pub(crate) fn normal_membership_refinement(
     )
 }
 
+#[cfg(test)]
 pub(crate) fn normal_result_membership_refinement(
     module: &TerminalModule,
+    required_result: &terminal_psi::TerminalMachineResult,
+    required: &[RuntimeDomainMembership],
+    selected_result: &terminal_psi::TerminalMachineResult,
+    selected: &[RuntimeDomainMembership],
+) -> Result<(), &'static str> {
+    if required.is_empty() {
+        return Ok(());
+    }
+    let type_index = StructuralTypeIndex::new(&module.types.structural_types);
+    normal_result_membership_refinement_indexed(
+        module,
+        &type_index,
+        required_result,
+        required,
+        selected_result,
+        selected,
+    )
+}
+
+fn normal_result_membership_refinement_indexed(
+    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     required_result: &terminal_psi::TerminalMachineResult,
     required: &[RuntimeDomainMembership],
     selected_result: &terminal_psi::TerminalMachineResult,
@@ -398,7 +432,7 @@ pub(crate) fn normal_result_membership_refinement(
     for row in selected {
         provided.insert(
             selected_binding
-                .membership(module, None, row)
+                .membership(module, type_index, None, row)
                 .map_err(|error| error.detail)?,
             Some(BTreeSet::new()),
         );
@@ -410,7 +444,7 @@ pub(crate) fn normal_result_membership_refinement(
                 .map_err(|error| error.detail)?
         }
         terminal_psi::TerminalMachineResult::Structural(value) => structural_declaration(
-            module,
+            type_index,
             None,
             value.place,
             value.structural_type,
@@ -427,7 +461,7 @@ pub(crate) fn normal_result_membership_refinement(
     }
     for row in required {
         let query = required_binding
-            .membership(module, None, row)
+            .membership(module, type_index, None, row)
             .map_err(|error| error.detail)?;
         if let (
             Domain::Scalar(_),
@@ -437,7 +471,8 @@ pub(crate) fn normal_result_membership_refinement(
             // A case field's type applies only when that case is active.
             // Only an explicit selected guarantee can establish that promise.
             && !query.has_case_projection()
-            && let Some(domains) = declared_scalar_domains(module, value.structural_type, location)
+            && let Some(domains) =
+                declared_scalar_domains(module, type_index, value.structural_type, location)
         {
             for domain in domains {
                 provided.insert(

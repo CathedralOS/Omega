@@ -230,15 +230,20 @@ impl<'p> CallableValueView<'p> {
                 path: prefix.to_vec(),
             };
             if let Some(&root_type) = flow.place_types.get(&container.root)
-                && let Some(container_type) = crate::descriptor_lifetimes::descriptor_location_type(
-                    self.structural_types,
-                    root_type,
-                    &container.path,
-                )
-                && let Some(declaration) =
-                    crate::exactly_one::exactly_one(self.structural_types.iter(), |decl| {
+                && let Some(container_type) = match self.type_index {
+                    Some(index) => index.descriptor_location_type(root_type, &container.path),
+                    None => crate::descriptor_lifetimes::descriptor_location_type(
+                        self.structural_types,
+                        root_type,
+                        &container.path,
+                    ),
+                }
+                && let Some(declaration) = match self.type_index {
+                    Some(index) => index.unique(container_type),
+                    None => crate::exactly_one::exactly_one(self.structural_types.iter(), |decl| {
                         decl.id == container_type
-                    })
+                    }),
+                }
             {
                 match declaration.shape {
                     terminal_psi::StructuralTypeShape::FixedArray { length, .. } => {
@@ -281,12 +286,18 @@ impl<'p> CallableValueView<'p> {
                                         if let Some(enclosing) = projection.enclosing_storage()
                                             && let Some(&source_type) =
                                                 flow.place_types.get(&source)
-                                            && let Ok(backing_path) =
-                                                crate::resolved_structural_path(
+                                            && let Ok(backing_path) = match self.type_index {
+                                                Some(index) => crate::resolved_structural_path(
+                                                    index,
+                                                    source_type,
+                                                    &enclosing.path,
+                                                ),
+                                                None => crate::resolved_structural_path(
                                                     self.structural_types.iter(),
                                                     source_type,
                                                     &enclosing.path,
-                                                )
+                                                ),
+                                            }
                                         {
                                             let backing = DescriptorLocation {
                                                 root: source,

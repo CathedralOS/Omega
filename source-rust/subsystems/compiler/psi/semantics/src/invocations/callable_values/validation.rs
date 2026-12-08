@@ -416,30 +416,43 @@ impl<'p> CallableValueView<'p> {
                     Self::callable_storage_contract(self.structural_types, root, &location.path)
                         .map(ScalarType::Callable)
                 } else {
-                    let path = crate::descriptor_lifetimes::descriptor_path(
-                        self.structural_types,
-                        root,
-                        &location.path,
-                    )
+                    let path = match self.type_index {
+                        Some(index) => index.descriptor_path(root, &location.path),
+                        None => crate::descriptor_lifetimes::descriptor_path(
+                            self.structural_types,
+                            root,
+                            &location.path,
+                        ),
+                    }
                     .ok_or("callable storage query has an invalid projection")?;
-                    crate::runtime_structural_field(self.structural_types.iter(), root, &path)
-                        .and_then(|field| match field.field_type {
-                            terminal_psi::StructuralFieldType::Scalar(scalar) => Some(scalar),
-                            _ => None,
-                        })
-                        .or_else(|| {
-                            let declaration = crate::runtime_structural_path_tip(
+                    match self.type_index {
+                        Some(index) => crate::runtime_structural_field(index, root, &path),
+                        None => crate::runtime_structural_field(
+                            self.structural_types.iter(),
+                            root,
+                            &path,
+                        ),
+                    }
+                    .and_then(|field| match field.field_type {
+                        terminal_psi::StructuralFieldType::Scalar(scalar) => Some(scalar),
+                        _ => None,
+                    })
+                    .or_else(|| {
+                        let declaration = match self.type_index {
+                            Some(index) => crate::runtime_structural_path_tip(index, root, &path)?,
+                            None => crate::runtime_structural_path_tip(
                                 self.structural_types.iter(),
                                 root,
                                 &path,
-                            )?;
-                            match declaration.shape {
-                                terminal_psi::StructuralTypeShape::PrimitiveScalar(scalar) => {
-                                    Some(scalar)
-                                }
-                                _ => None,
+                            )?,
+                        };
+                        match declaration.shape {
+                            terminal_psi::StructuralTypeShape::PrimitiveScalar(scalar) => {
+                                Some(scalar)
                             }
-                        })
+                            _ => None,
+                        }
+                    })
                 };
                 if scalar != Some(ScalarType::Callable(*contract)) {
                     return Err("callable storage projection disagrees with its exact contract");

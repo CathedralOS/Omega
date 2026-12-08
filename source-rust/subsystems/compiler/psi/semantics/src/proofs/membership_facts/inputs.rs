@@ -15,6 +15,7 @@ pub(super) struct Arguments<'a> {
 
 pub(super) fn of_boundary(
     module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     declaration: &BoundaryMachineDeclaration,
     arguments: Option<Arguments<'_>>,
 ) -> Judged<Vec<Fact>> {
@@ -29,6 +30,7 @@ pub(super) fn of_boundary(
     })?;
     bind(
         module,
+        type_index,
         &scalar,
         &declaration.structural_parameters,
         &declaration.membership_requires,
@@ -38,11 +40,13 @@ pub(super) fn of_boundary(
 
 pub(super) fn of_contract(
     module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     declaration: &MachineContract,
     arguments: Option<Arguments<'_>>,
 ) -> Judged<Vec<Fact>> {
     bind(
         module,
+        type_index,
         &declaration.parameters,
         &declaration.structural_parameters,
         &declaration.membership_requires,
@@ -52,6 +56,7 @@ pub(super) fn of_contract(
 
 fn bind(
     module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     values: &[ValueDeclaration],
     places: &[StructuralParameterDeclaration],
     rows: &[RuntimeDomainMembership],
@@ -68,20 +73,20 @@ fn bind(
         // `values[index]`, may be any element: the call requires the
         // membership of every element the selector can choose.
         if let Some(args) = arguments
-            && let Some(alternatives) = selected_alternatives(module, places, row, args)
+            && let Some(alternatives) = selected_alternatives(type_index, places, row, args)
         {
             for actuals in &alternatives {
                 let arguments = Some(Arguments {
                     places: actuals,
                     ..args
                 });
-                let (_, _, binding) = formal_binding(module, values, places, row, arguments)?;
-                facts.push(binding.membership(module, machine, row)?);
+                let (_, _, binding) = formal_binding(type_index, values, places, row, arguments)?;
+                facts.push(binding.membership(module, type_index, machine, row)?);
             }
             continue;
         }
-        let (_, _, binding) = formal_binding(module, values, places, row, arguments)?;
-        facts.push(binding.membership(module, machine, row)?);
+        let (_, _, binding) = formal_binding(type_index, values, places, row, arguments)?;
+        facts.push(binding.membership(module, type_index, machine, row)?);
     }
     Ok(facts)
 }
@@ -90,7 +95,7 @@ fn bind(
 /// formal can produce, one per element of the fixed array it indexes.
 /// `None` when that argument has no runtime selector.
 fn selected_alternatives(
-    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     formals: &[StructuralParameterDeclaration],
     row: &RuntimeDomainMembership,
     arguments: Arguments<'_>,
@@ -110,15 +115,11 @@ fn selected_alternatives(
         )
     })?;
     let carrier = arguments.machine.structural_place_type(argument.place)?;
-    let array = crate::qualification_path_carrier(
-        module.types.structural_types.iter(),
-        carrier,
-        &argument.path[..split],
-    )?;
+    let array = crate::qualification_path_carrier(type_index, carrier, &argument.path[..split])?;
     let terminal_psi::StructuralTypeShape::FixedArray {
         length: terminal_psi::ArrayExtent::Literal(length),
         ..
-    } = terminal_psi::find_structural_type(&module.types.structural_types, array)?.shape
+    } = type_index.find(array)?.shape
     else {
         return None;
     };
@@ -141,11 +142,13 @@ fn selected_alternatives(
 /// arguments. A caller that promises termination must cover each one.
 pub(super) fn premises_of_contract(
     module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     declaration: &MachineContract,
     arguments: Option<Arguments<'_>>,
 ) -> Judged<Vec<Fact>> {
     bind(
         module,
+        type_index,
         &declaration.parameters,
         &declaration.structural_parameters,
         &declaration.termination_premises,
@@ -154,7 +157,7 @@ pub(super) fn premises_of_contract(
 }
 
 pub(super) fn formal_binding(
-    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     values: &[ValueDeclaration],
     places: &[StructuralParameterDeclaration],
     row: &RuntimeDomainMembership,
@@ -213,14 +216,9 @@ pub(super) fn formal_binding(
                         .machine
                         .structural_place_type(argument.place)
                         .ok_or_else(invalid)?;
-                    descriptor_location(
-                        &module.types.structural_types,
-                        argument.place,
-                        carrier,
-                        &argument.path,
-                        None,
-                    )
-                    .ok_or_else(invalid)?
+                    type_index
+                        .descriptor_location(argument.place, carrier, &argument.path, None)
+                        .ok_or_else(invalid)?
                 }
             };
             Ok((
@@ -239,6 +237,7 @@ pub(super) fn formal_binding(
 
 pub(super) fn validate_header(
     module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     values: &[ValueDeclaration],
     places: &[StructuralParameterDeclaration],
     rows: &[RuntimeDomainMembership],
@@ -246,8 +245,8 @@ pub(super) fn validate_header(
 ) -> Judged<()> {
     validate_roster(None, rows)?;
     for row in rows {
-        let (_, _, binding) = formal_binding(module, values, places, row, None)?;
-        let _ = binding.membership(module, None, row)?;
+        let (_, _, binding) = formal_binding(type_index, values, places, row, None)?;
+        let _ = binding.membership(module, type_index, None, row)?;
         validate_predicates(
             module,
             None,
@@ -259,9 +258,14 @@ pub(super) fn validate_header(
     Ok(())
 }
 
-pub(super) fn validate_contract(module: &TerminalModule, contract: &MachineContract) -> Judged<()> {
+pub(super) fn validate_contract(
+    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
+    contract: &MachineContract,
+) -> Judged<()> {
     validate_header(
         module,
+        type_index,
         &contract.parameters,
         &contract.structural_parameters,
         &contract.membership_requires,
@@ -277,8 +281,13 @@ pub(crate) fn refinement(
     required: crate::calls::callable_refinement::CallableContractView<'_>,
     selected: crate::calls::callable_refinement::CallableContractView<'_>,
 ) -> Result<(), &'static str> {
+    if selected.proof.membership_requires.is_empty() {
+        return Ok(());
+    }
+    let type_index = StructuralTypeIndex::new(&module.types.structural_types);
     entails(
         module,
+        &type_index,
         Formals {
             values: required.scalar_parameters,
             places: required.structural_parameters,
@@ -314,6 +323,7 @@ impl<'a> From<&'a MachineContract> for Formals<'a> {
 
 pub(super) fn entails(
     module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     required: Formals<'_>,
     selected: Formals<'_>,
 ) -> Result<(), &'static str> {
@@ -323,6 +333,7 @@ pub(super) fn entails(
     let mut provided = Facts::default();
     let exact = bind(
         module,
+        type_index,
         required.values,
         required.places,
         required.rows,
@@ -348,7 +359,7 @@ pub(super) fn entails(
     }
     for formal in required.places {
         let facts = structural_declaration(
-            module,
+            type_index,
             None,
             formal.place,
             formal.structural_type,
@@ -362,7 +373,7 @@ pub(super) fn entails(
     }
     for row in selected.rows {
         let (_, index, mut binding) =
-            formal_binding(module, selected.values, selected.places, row, None)
+            formal_binding(type_index, selected.values, selected.places, row, None)
                 .map_err(|e| e.detail)?;
         match &mut binding {
             SubjectBinding::Scalar { actual, .. } => {
@@ -384,14 +395,14 @@ pub(super) fn entails(
             SubjectBinding::Unit => return Err("input refinement names the unit result"),
         }
         let query = binding
-            .membership(module, None, row)
+            .membership(module, type_index, None, row)
             .map_err(|e| e.detail)?;
         if let (Domain::Scalar(_), Subject::Storage { location, .. }) =
             (query.domain, &query.subject)
             && !query.has_case_projection()
             && let Some(promised) = required.places.get(index)
             && let Some(domains) =
-                declared_scalar_domains(module, promised.structural_type, location)
+                declared_scalar_domains(module, type_index, promised.structural_type, location)
         {
             for domain in domains {
                 provided.insert(

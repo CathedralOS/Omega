@@ -376,6 +376,25 @@ impl<'a> DescriptorAnalysis<'a> {
         }
     }
 
+    pub(crate) fn with_reference_slots_indexed(
+        types: &'a [StructuralTypeDeclaration],
+        type_index: &'a crate::descriptor_lifetimes::locations::StructuralTypeIndex<'a>,
+        machines: impl Into<crate::module_analyses::DescriptorRowView<'a>>,
+    ) -> Self {
+        Self {
+            replay: Replay::with_type_index(
+                types,
+                type_index,
+                machines.into(),
+                DescriptorSlotKind::References,
+            ),
+            nominal_calls: &[],
+            package_sites: None,
+            storage_queries: StorageQueries::default(),
+            flows: Vec::new(),
+        }
+    }
+
     pub fn with_borrowed_storage_slots(
         types: &'a [StructuralTypeDeclaration],
         machines: impl Into<crate::module_analyses::DescriptorRowView<'a>>,
