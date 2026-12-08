@@ -1923,72 +1923,6 @@ public machine pick_next(pool: @|pl_pool|::ProjectPool, dm: |lr_hlp|::PolDoneMas
         }
     }
 }
-machine pbuf_join(dir: @[u8], rel: @[u8], out: @mutable [u8]) -> u64 terminates? {
-    let l0: u64 = |lr_hlp|::pbuf_app(out, 0, dir);
-    transition l0 <= out.length {
-        true -> |lr_hlp|::pbuf_app(out, l0, rel),
-        _ -> 513
-    }
-}
-public machine resolve_disk_path(pool: @|pl_pool|::ProjectPool, pkg_id: u16, rel_s: u64, rel_l: u64, out: @mutable [u8]) -> u64 terminates? {
-    transition rel_s <= 262144 && rel_l <= 262144 - rel_s {
-        true -> dp(pool, pkg_id, rel_s, rel_l, out),
-        _ -> 513
-    }
-    machine dp(pool: @|pl_pool|::ProjectPool, pkg_id: u16, rel_s: u64, rel_l: u64, out: @mutable [u8]) -> u64
-    requires rel_s <= 262144, rel_l <= 262144 - rel_s terminates? {
-        transition {
-            pkg_id == |arena|::PKG_OMEGA -> res_om(pool, rel_s, rel_l, out),
-            (pkg_id as u64) < pool.pkg_count && (pkg_id as u64) < |loader|::MAX_PKG_ROOTS -> res_usr(pool, pkg_id as u64, rel_s, rel_l, out),
-            _ -> 513
-        }
-    }
-    machine res_om(pool: @|pl_pool|::ProjectPool, rel_s: u64, rel_l: u64, out: @mutable [u8]) -> u64
-    requires rel_s <= 262144, rel_l <= 262144 - rel_s terminates? {
-        let pfx_ok: bool = pool.has_lib_root && pool.lib_prefix_start <= 262144 && pool.lib_prefix_len <= 262144 - pool.lib_prefix_start;
-        transition pfx_ok {
-            true -> b_om(pool, rel_s, rel_l, out),
-            _ -> 513
-        }
-    }
-    machine b_om(pool: @|pl_pool|::ProjectPool, rel_s: u64, rel_l: u64, out: @mutable [u8]) -> u64
-    requires rel_s <= 262144, rel_l <= 262144 - rel_s, pool.lib_prefix_start <= 262144, pool.lib_prefix_len <= 262144 - pool.lib_prefix_start terminates? {
-        mutable base: [u8; 512];
-        let p0: u64 = |lr_hlp|::pbuf_app(@mutable base[..], 0, @pool.buf[pool.lib_prefix_start .. pool.lib_prefix_start + pool.lib_prefix_len]);
-        let is_core: bool = |lr_hlp|::buf_sw(@pool.buf[..], rel_s, rel_l, "language/core/");
-        let is_bld: bool = |lr_hlp|::buf_sw(@pool.buf[..], rel_s, rel_l, "build/");
-        transition p0 <= 512 {
-            true -> f_om(pool, @mutable base[..], p0, is_core, is_bld, rel_s, rel_l, out),
-            _ -> 513
-        }
-    }
-    machine f_om(pool: @|pl_pool|::ProjectPool, base: @mutable [u8], p0: u64, is_core: bool, is_bld: bool, rel_s: u64, rel_l: u64, out: @mutable [u8]) -> u64
-    requires p0 <= base.length, rel_s <= 262144, rel_l <= 262144 - rel_s terminates? {
-        let p1: u64 = match is_core {
-            true -> |lr_hlp|::pbuf_app(base, p0, "source/library/core/"),
-            _ -> match is_bld {
-                true -> |lr_hlp|::pbuf_app(base, p0, "source/library/build/"),
-                _ -> |lr_hlp|::pbuf_app(base, p0, "source/library/")
-            }
-        };
-        let strip: u64 = match is_core && rel_l >= 14 { true -> 14, _ -> match is_bld && rel_l >= 6 { true -> 6, _ -> 0 } };
-        let sub_s: u64 = match strip <= rel_l { true -> rel_s + strip, _ -> rel_s };
-        let sub_e: u64 = rel_s + rel_l;
-        transition p1 <= base.length && sub_s <= sub_e && sub_e <= 262144 {
-            true -> pbuf_join(@base[0..p1], @pool.buf[sub_s .. sub_e], out),
-            _ -> 513
-        }
-    }
-    machine res_usr(pool: @|pl_pool|::ProjectPool, pidx: u64, rel_s: u64, rel_l: u64, out: @mutable [u8]) -> u64
-    requires pidx < |loader|::MAX_PKG_ROOTS, rel_s <= 262144, rel_l <= 262144 - rel_s terminates? {
-        let ds: u64 = pool.pkg_dir_start[pidx];
-        let dl: u64 = pool.pkg_dir_len[pidx];
-        transition ds <= 262144 && dl <= 262144 - ds {
-            true -> pbuf_join(@pool.buf[ds .. ds + dl], @pool.buf[rel_s .. rel_s + rel_l], out),
-            _ -> 513
-        }
-    }
-}
 public machine fail_p2_named(stats: @mutable |pl_pool|::StreamPassStats, src: @[u8], ns: u64, nl: u64, fidx: u64, st: u8, ek: u8, pos: u64) -> bool terminates? {
     |lr_hlp|::record_fail_log(stats, src, ns, nl, fidx, st, ek, pos, 0);
     |lr_hlp|::fail_p2(stats, fidx, st, ek, pos)
@@ -1997,67 +1931,6 @@ public machine fail_p2_named_ir(stats: @mutable |pl_pool|::StreamPassStats, src:
     let pack: u64 = (ir.inst_count & 65535) | ((ir.val_count & 65535) << 16) | ((ir.place_count & 65535) << 32) | ((ir.block_count & 65535) << 48);
     |lr_hlp|::record_fail_log(stats, src, ns, nl, fidx, st, ek, pos, pack);
     |lr_hlp|::fail_p2(stats, fidx, st, ek, pos)
-}
-machine resolve_decl_sym(src: @[u8], prog: @|pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex, cur_pkg: u16, cur_fhash: u32, did: u64, link: @mutable |pl_pool|::StreamLinkView) -> u32 terminates? {
-    transition did > 0 && did < |arena|::MAX_DECLS {
-        true -> do_res(src, prog, sidx, cur_pkg, cur_fhash, did, link),
-        _ -> { link.ok = false; 0 }
-    }
-    machine do_res(src: @[u8], prog: @|pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex, cur_pkg: u16, cur_fhash: u32, did: u64, link: @mutable |pl_pool|::StreamLinkView) -> u32
-    requires did < |arena|::MAX_DECLS terminates? {
-        let d: |ptab|::Decl = prog.decls[did];
-        let nh: u64 = |arena|::fnv1a_span(src, d.name_start, d.name_len);
-        let sat_ph: u64 = match d.parent_decl > 0 && d.parent_decl < |arena|::MAX_DECLS {
-            true -> sat_parent_hash(src, prog.decls[d.parent_decl]),
-            _ -> 0
-        };
-        transition {
-            d.file_id <= 1 -> |lr_hlp|::stream_sym_intern(link, cur_pkg, cur_fhash, |lr_hlp|::comp_parent_hash(src, prog, did, 0), nh),
-            d.file_id < |arena|::MAX_FILES -> res_xf(src, prog, sidx, d.file_id, sat_ph, nh, link),
-            _ -> { link.ok = false; 0 }
-        }
-    }
-    machine sat_parent_hash(src: @[u8], pd: |ptab|::Decl) -> u64 terminates? {
-        match pd.kind == |arena|::DECL_SATISFIES {
-            true -> match pd.name_len > 0 { true -> |arena|::fnv1a_span(src, pd.name_start, pd.name_len), _ -> pd.name_start },
-            _ -> 0
-        }
-    }
-    machine res_xf(src: @[u8], prog: @|pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex, fid: u64, sat_ph: u64, nh: u64, link: @mutable |pl_pool|::StreamLinkView) -> u32
-    requires fid < |arena|::MAX_FILES terminates? {
-        let sf: |ptab|::SourceFile = prog.files[fid];
-        let fp_pkg: u16 = prog.mods.file_pkg_id[fid];
-        let fp_hash: u32 = |arena|::fnv1a_span32(src, sf.path_start, sf.path_len);
-        let sat_slot: u64 = match sat_ph != 0 {
-            true -> |arena|::stream_decl_lookup(sidx, fp_pkg, 0, sat_ph, |arena|::DECL_SATISFIES, false),
-            _ -> 0
-        };
-        let slot1: u64 = match sat_slot == 0 {
-            true -> {
-                let s1: u64 = |arena|::stream_decl_lookup(sidx, fp_pkg, fp_hash, nh, |arena|::DECL_MACHINE, false);
-                match s1 == 0 && fp_pkg == |arena|::PKG_OMEGA && prog.file_count >= 1 && sf.path_len > 0 {
-                    true -> |arena|::stream_decl_lookup(sidx, fp_pkg, |arena|::omega_rel_fhash32(src, prog, 1, sf.path_start, sf.path_len), nh, |arena|::DECL_MACHINE, false),
-                    _ -> s1
-                }
-            },
-            _ -> 0
-        };
-        transition {
-            sat_slot > 0 && sat_slot < 8192 -> intern_sat_slot(sidx, sat_slot, sat_ph, nh, link),
-            slot1 > 0 && slot1 < 8192 -> intern_slot(sidx, slot1, link),
-            _ -> |lr_hlp|::stream_sym_intern(link, fp_pkg, fp_hash, sat_ph, nh)
-        }
-    }
-    machine intern_sat_slot(sidx: @|pops|::StreamDeclIndex, slot: u64, sat_ph: u64, nh: u64, link: @mutable |pl_pool|::StreamLinkView) -> u32
-    requires slot < 8192 terminates? {
-        let e: |ptab|::StreamDeclSummary = sidx.entries[slot];
-        |lr_hlp|::stream_sym_intern(link, e.pkg_id, e.file_path_hash, sat_ph, nh)
-    }
-    machine intern_slot(sidx: @|pops|::StreamDeclIndex, slot: u64, link: @mutable |pl_pool|::StreamLinkView) -> u32
-    requires slot < 8192 terminates? {
-        let e: |ptab|::StreamDeclSummary = sidx.entries[slot];
-        |lr_hlp|::stream_sym_intern(link, e.pkg_id, e.file_path_hash, 0, e.name_hash)
-    }
 }
 public machine flush_batch_link(
     pool: @|pl_pool|::ProjectPool, src: @[u8], prog: @|pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
@@ -2151,7 +2024,7 @@ blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
     requires batch_base <= |loader|::STREAM_CODE_CAP, k < 2048 terminates? {
         let ok: bool = match f.kind == |emit|::FIXUP_CALL || f.kind == 5 {
             true -> {
-                let tid: u32 = resolve_decl_sym(src, prog, sidx, pkg_id, fhash, f.target_id as u64, link);
+                let tid: u32 = |pl_pool|::resolve_batch_decl_sym(src, prog, sidx, pkg_id, fhash, f.target_id as u64, link);
                 tid > 0 && |slab|::out_view_push_fixup(@mutable link.out_view, fk, fp, ft, f.kind, gpos, tid)
             },
             _ -> |slab|::out_view_push_fixup(@mutable link.out_view, fk, fp, ft, f.kind, gpos, f.target_id)
