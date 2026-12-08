@@ -7,8 +7,8 @@ CATALOG = (ROOT / "source/library/core" / CATALOG_PATH).read_bytes()
 IMPORT = "use {omega}/language/core/collections/byte_observation.omg as obs;"
 
 
-def packet(driver, source=CATALOG, path=CATALOG_PATH, role=1):
-    return encode([("app", 0), ("omega_language_core", role)], [],
+def packet(driver, source=CATALOG, path=CATALOG_PATH, role=1, edges=()):
+    return encode([("app", 0), ("omega_language_core", role)], list(edges),
                   [(0, driver.encode()), (1, source)], 0, b"main",
                   paths=["main.omg", path])[0]
 
@@ -55,11 +55,13 @@ programs.extend([
     ("same-name-authored-body", 'machine valid_utf8(value:@[u8])->bool{false} '
         'machine main()->u8{match valid_utf8("ascii"){true->7,_->42}}', 42),
 ])
-driver = "machine main()->u8 {42}"
+demanded_driver = IMPORT + 'machine main()->u8 {match |obs|::valid_utf8("a"){true->42,_->7}}'
+other_driver = 'use {omega}/language/core/other.omg as obs;machine main()->u8 {match |obs|::valid_utf8("a"){true->42,_->7}}'
+unowned_driver = 'use {dep}/collections/byte_observation.omg as obs;machine main()->u8 {match |obs|::valid_utf8("a"){true->42,_->7}}'
 refusals = [
-    ("edited-catalog", packet(driver, CATALOG + b"// edited\n"), 1),
-    ("uncatalogued-file", packet(driver, path="other.omg"), 1),
-    ("uncatalogued-owner", packet(driver, role=0), 1),
+    ("edited-catalog", packet(demanded_driver, CATALOG + b"// edited\n"), 1),
+    ("uncatalogued-file", packet(other_driver, path="other.omg"), 1),
+    ("uncatalogued-owner", packet(unowned_driver, role=0, edges=[(0, 1, "dep")]), 1),
     ("authored-bodyless", "machine innocent()->u8; machine main()->u8{42}", 1),
     ("authored-bodyless-contract", "machine unknown(x:u8)->u8 ensures result==x; "
      "machine main()->u8 {unknown(42)}", 1),
