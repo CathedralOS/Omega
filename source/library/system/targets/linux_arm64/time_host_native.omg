@@ -1,25 +1,25 @@
 use calling.omg as abi;
+use families/linux/time_host.omg as linux_time;
 use families/posix/byte_view_calling.omg as byte_views;
 use time_host.omg as time_host;
-use targets/linux_arm64/time_host.omg as adapter;
 
-// Linux ARM64 `TimeHost` provider using the asm-generic syscall table:
-//   - `__NR_clock_gettime = 113` (`include/uapi/asm-generic/unistd.h`)
-//   - `__NR_nanosleep = 101` (`include/uapi/asm-generic/unistd.h`)
-//   - `CLOCK_REALTIME = 0`, `CLOCK_MONOTONIC = 1` (`include/uapi/linux/time.h`)
-//   - `struct __kernel_timespec { __kernel_time64_t tv_sec; long long tv_nsec; }`
-//     (`include/uapi/linux/time_types.h`)
-//
+// Linux ARM64 `TimeHost` raw syscalls bound in `system/build.omg`:
+//   - `__NR_clock_gettime = 113`, `__NR_nanosleep = 101`
+//   - `CLOCK_REALTIME = 0`, `CLOCK_MONOTONIC = 1`
 // ARM64 uses `nanosleep` rather than `poll` because the asm-generic table
 // omits `poll` (providing `ppoll` instead).
-
-// Native Linux ARM64 syscalls bound in `system/build.omg`.
 boundary trait LinuxArm64TimeRead: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
-    machine clock_gettime(clock_id: u32, instant: @mutable |adapter|::LinuxArm64TimeHostInstant) -> i64
+    machine clock_gettime(clock_id: u32, instant: @mutable |linux_time|::LinuxTimeHostInstant) -> i64
+    reaches |time_host|::TimeHost;
+
+    machine nanosleep(request: @|linux_time|::LinuxTimeHostInstant, remainder: u64) -> i64
     reaches |time_host|::TimeHost
-;
-    machine nanosleep(request: @|adapter|::LinuxArm64TimeHostInstant, remainder: u64) -> i64
-    reaches |time_host|::TimeHost
-    blocks?
-;
+    blocks?;
+}
+
+public LinuxArm64ClockGettime satisfies |linux_time|::LinuxClockGettime {
+    machine clock_gettime(clock_id: u32, instant: @mutable |linux_time|::LinuxTimeHostInstant) -> i64
+    reaches |time_host|::TimeHost {
+        LinuxArm64TimeRead::clock_gettime(clock_id, instant)
+    }
 }

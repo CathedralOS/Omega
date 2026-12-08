@@ -5,9 +5,7 @@ use families/posix/byte_view_calling.omg as byte_views;
 use {omega}/language/core/authority/process_authority.omg as process;
 
 // Linux x86-64 command-line provider over `/proc/self/cmdline` via direct
-// syscalls (`openat` = 257, `read` = 0, `close` = 3). Zero `Unsafe`: every
-// transfer lends a bounded stack/caller buffer, and NUL separators between
-// argv tokens are joined with ASCII spaces in-place.
+// syscalls (`openat` = 257, `read` = 0, `close` = 3).
 boundary trait LinuxX64CommandLineIo: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
     machine openat(dirfd: i32, path: @[u8; 20], flags: i32, mode: i32) -> i32
     reaches |process|::ProcessArguments;
@@ -17,147 +15,6 @@ boundary trait LinuxX64CommandLineIo: |abi|::Calling<|byte_views|::LinuxX86ByteV
 
     machine close(fd: i32) -> i32
     reaches none;
-}
-
-public LinuxX64CommandLine satisfies |arguments|::CommandLine {
-    machine read_command_line(out_line: @mutable [u8; 4096]) -> u64
-    ensures result <= 4096
-    reaches |process|::ProcessArguments {
-        read_linux_x64_cmdline(@mutable out_line[0..4096])
-    }
-
-    machine read_command_line_slice(out_line: @mutable [u8]) -> u64
-    ensures result <= out_line.length
-    reaches |process|::ProcessArguments {
-        read_linux_x64_cmdline(out_line)
-    }
-}
-
-machine read_linux_x64_cmdline(out_line: @mutable [u8]) -> u64
-ensures result <= out_line.length
-reaches |process|::ProcessArguments {
-    let fd: i32 = LinuxX64ArgumentFile::open();
-    let cap: u64 = out_line.length;
-    transition fd >= 0 && cap > 0 {
-        true -> read_and_format(fd, out_line, cap),
-        false -> close_if_open(fd)
-    }
-
-    machine close_if_open(fd: i32) -> u64
-    ensures result == 0
-    reaches none {
-        transition fd >= 0 {
-            true -> {
-                _ = LinuxX64CommandLineIo::close(fd);
-                0
-            },
-            false -> 0
-        }
-    }
-
-    machine read_and_format(fd: i32, out_line: @mutable [u8], cap: u64) -> u64
-    requires cap > 0, cap == out_line.length
-    ensures result <= out_line.length
-    reaches |process|::ProcessArguments {
-        let total: u64 = read_loop(fd, out_line, 0, cap, cap);
-        _ = LinuxX64CommandLineIo::close(fd);
-        transition total <= out_line.length {
-            true -> format_read(out_line, total),
-            false -> 0
-        }
-    }
-
-    machine format_read(out_line: @mutable [u8], total: u64) -> u64
-    requires total <= out_line.length
-    ensures result <= out_line.length {
-        let trimmed: u64 = trim_trailing_nuls(out_line, total, out_line.length);
-        replace_nuls(out_line, 0, trimmed, out_line.length);
-        transition trimmed <= out_line.length {
-            true -> trimmed,
-            false -> out_line.length
-        }
-    }
-
-    machine read_loop(fd: i32, out_line: @mutable [u8], pos: u64, remaining: u64, cap: u64) -> u64
-    requires pos <= cap, remaining <= cap
-    ensures result <= cap
-    reaches |process|::ProcessArguments
-    terminates by remaining {
-        let n: u64 = read_once(fd, out_line, pos, remaining);
-        transition n > 0 && n <= remaining && n <= cap - pos {
-            true -> read_loop(fd, out_line, pos + n, remaining - n, cap),
-            false -> pos
-        }
-    }
-
-    machine read_once(fd: i32, out_line: @mutable [u8], pos: u64, rem: u64) -> u64
-    ensures result <= rem
-    reaches |process|::ProcessArguments {
-        transition pos < out_line.length {
-            true -> read_chunk(fd, out_line, pos, rem),
-            false -> 0
-        }
-    }
-
-    machine read_chunk(fd: i32, out_line: @mutable [u8], pos: u64, rem: u64) -> u64
-    requires pos < out_line.length
-    ensures result <= rem
-    reaches |process|::ProcessArguments {
-        let cap: u64 = out_line.length;
-        let got: i64 = LinuxX64CommandLineIo::read(fd, @mutable out_line[pos..cap]);
-        transition got > 0 {
-            true -> clamp_got(got as u64, rem),
-            false -> 0
-        }
-    }
-
-    machine clamp_got(ug: u64, rem: u64) -> u64
-    requires ug > 0
-    ensures result <= rem {
-        transition ug <= rem {
-            true -> ug,
-            false -> rem
-        }
-    }
-
-    machine trim_trailing_nuls(buf: @[u8], len: u64, cap: u64) -> u64
-    requires cap == buf.length, len <= cap
-    ensures result <= cap
-    terminates by len {
-        transition len > 0 {
-            true -> check_tail(buf, len, cap),
-            false -> 0
-        }
-    }
-
-    machine check_tail(buf: @[u8], len: u64, cap: u64) -> u64
-    requires cap == buf.length, len > 0, len <= cap
-    ensures result <= cap
-    terminates by len {
-        transition buf[len - 1] == 0 {
-            true -> trim_trailing_nuls(buf, len - 1, cap),
-            false -> len
-        }
-    }
-
-    machine replace_nuls(buf: @mutable [u8], pos: u64, limit: u64, cap: u64)
-    requires cap == buf.length, limit <= cap, pos <= limit
-    terminates by limit - pos {
-        transition pos < limit {
-            true -> step_nul(buf, pos, limit, cap),
-            false -> {}
-        }
-    }
-
-    machine step_nul(buf: @mutable [u8], pos: u64, limit: u64, cap: u64)
-    requires cap == buf.length, limit <= cap, pos < limit
-    terminates by limit - pos {
-        match buf[pos] == 0 {
-            true -> { buf[pos] = 32; },
-            false -> {}
-        };
-        transition { _ -> replace_nuls(buf, pos + 1, limit, cap) }
-    }
 }
 
 LinuxX64ArgumentFile satisfies |reader|::ArgumentFile {
@@ -175,6 +32,20 @@ LinuxX64ArgumentFile satisfies |reader|::ArgumentFile {
     }
     machine close(fd: i32) -> i32 reaches none {
         LinuxX64CommandLineIo::close(fd)
+    }
+}
+
+public LinuxX64CommandLine satisfies |arguments|::CommandLine {
+    machine read_command_line(out_line: @mutable [u8; 4096]) -> u64
+    ensures result <= 4096
+    reaches |process|::ProcessArguments {
+        |reader|::read_command_line::<LinuxX64ArgumentFile>(@mutable out_line[0..4096])
+    }
+
+    machine read_command_line_slice(out_line: @mutable [u8]) -> u64
+    ensures result <= out_line.length
+    reaches |process|::ProcessArguments {
+        |reader|::read_command_line::<LinuxX64ArgumentFile>(out_line)
     }
 }
 

@@ -1,43 +1,119 @@
+use filesystem_host.omg as paths;
+use families/linux/posix_filesystem_native.omg as linux_fs;
 use families/posix/filesystem_host.omg as posix;
 use targets/linux_arm64/posix_filesystem_native.omg as operations;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+
+machine linux_arm64_posix_query_metadata_at(directory_descriptor: i32, name: @[u8], buffer: @mutable [u8; 144], flags: i32) -> i32
+reaches |authority|::FilesystemMetadataQuery {
+    |linux_fs|::posix_query_metadata_at::<|operations|::LinuxArm64PosixFilesystemIo>(directory_descriptor, name, buffer, flags)
+}
 
 // The linux_arm64 raw POSIX service. system's Build selects it for linux_arm64.
 public LinuxArm64PosixFilesystem satisfies |posix|::PosixFilesystemHost {
-    |posix|::PosixFilesystemHost::open = |operations|::linux_arm64_posix_open;
-    |posix|::PosixFilesystemHost::open_create = |operations|::linux_arm64_posix_open_create;
-    |posix|::PosixFilesystemHost::create = |operations|::linux_arm64_posix_create;
-    |posix|::PosixFilesystemHost::read = |operations|::linux_arm64_posix_read;
-    |posix|::PosixFilesystemHost::write = |operations|::linux_arm64_posix_write;
-    |posix|::PosixFilesystemHost::read_at = |operations|::linux_arm64_posix_read_at;
-    |posix|::PosixFilesystemHost::write_at = |operations|::linux_arm64_posix_write_at;
-    |posix|::PosixFilesystemHost::close = |operations|::linux_arm64_posix_close;
-    |posix|::PosixFilesystemHost::remove = |operations|::linux_arm64_posix_remove;
-    |posix|::PosixFilesystemHost::seek = |operations|::linux_arm64_posix_seek;
-    |posix|::PosixFilesystemHost::create_dir = |operations|::linux_arm64_posix_create_dir;
-    |posix|::PosixFilesystemHost::remove_dir = |operations|::linux_arm64_posix_remove_dir;
-    |posix|::PosixFilesystemHost::create_dir_name = |operations|::linux_arm64_posix_create_dir_name;
-    |posix|::PosixFilesystemHost::open_at = |operations|::linux_arm64_posix_open_at;
-    |posix|::PosixFilesystemHost::unlink_at = |operations|::linux_arm64_posix_unlink_at;
-    |posix|::PosixFilesystemHost::set_permissions = |operations|::linux_arm64_posix_set_permissions;
-    |posix|::PosixFilesystemHost::set_file_permissions = |operations|::linux_arm64_posix_set_file_permissions;
-    |posix|::PosixFilesystemHost::rename = |operations|::linux_arm64_posix_rename;
-    |posix|::PosixFilesystemHost::hard_link = |operations|::linux_arm64_posix_hard_link;
-    |posix|::PosixFilesystemHost::symlink = |operations|::linux_arm64_posix_symlink;
-    |posix|::PosixFilesystemHost::read_link = |operations|::linux_arm64_posix_read_link;
-    |posix|::PosixFilesystemHost::read_dir = |operations|::linux_arm64_posix_read_dir;
-    |posix|::PosixFilesystemHost::remove_name = |operations|::linux_arm64_posix_remove_name;
-    |posix|::PosixFilesystemHost::remove_dir_name = |operations|::linux_arm64_posix_remove_dir_name;
-    |posix|::PosixFilesystemHost::read_metadata = |operations|::linux_arm64_posix_read_metadata;
-    |posix|::PosixFilesystemHost::read_file_metadata = |operations|::linux_arm64_posix_read_file_metadata;
-    |posix|::PosixFilesystemHost::read_symlink_metadata = |operations|::linux_arm64_posix_read_symlink_metadata;
-    |posix|::PosixFilesystemHost::read_metadata_at = |operations|::linux_arm64_posix_read_metadata_at;
-    |posix|::PosixFilesystemHost::set_len = |operations|::linux_arm64_posix_set_len;
-    |posix|::PosixFilesystemHost::set_file_times = |operations|::linux_arm64_posix_set_file_times;
-    |posix|::PosixFilesystemHost::sync = |operations|::linux_arm64_posix_sync;
-    |posix|::PosixFilesystemHost::sync_data = |operations|::linux_arm64_posix_sync_data;
-    |posix|::PosixFilesystemHost::duplicate = |operations|::linux_arm64_posix_duplicate;
-    |posix|::PosixFilesystemHost::lock_file = |operations|::linux_arm64_posix_lock_file;
-    |posix|::PosixFilesystemHost::change_owner = |operations|::linux_arm64_posix_change_owner;
-    |posix|::PosixFilesystemHost::change_owner_no_follow = |operations|::linux_arm64_posix_change_owner_no_follow;
-    |posix|::PosixFilesystemHost::change_file_owner = |operations|::linux_arm64_posix_change_file_owner;
+    machine open(path: @[u8] in |paths|::Path, flags: i32) -> i32
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        |linux_fs|::posix_open::<|operations|::LinuxArm64PosixFilesystemIo>(path, flags)
+    }
+    machine open_create(path: @[u8] in |paths|::Path, flags: i32, mode: i32) -> i32
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        |linux_fs|::posix_open_create::<|operations|::LinuxArm64PosixFilesystemIo>(path, flags, mode)
+    }
+    machine create(path: @[u8] in |paths|::Path, mode: i32) -> i32
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        |linux_fs|::posix_create::<|operations|::LinuxArm64PosixFilesystemIo>(path, mode)
+    }
+    machine read(fd: i32, buffer: @mutable [u8], count: u64) -> i64 reaches |authority|::FilesystemContentRead {
+        |linux_fs|::posix_read::<|operations|::LinuxArm64PosixFilesystemIo>(fd, buffer, count)
+    }
+    machine write(fd: i32, bytes: @[u8]) -> i64 reaches |authority|::FilesystemContentWrite {
+        |linux_fs|::posix_write::<|operations|::LinuxArm64PosixFilesystemIo>(fd, bytes)
+    }
+    machine read_at(fd: i32, buffer: @mutable [u8], count: u64, offset: i64) -> i64 reaches |authority|::FilesystemContentRead {
+        |linux_fs|::posix_read_at::<|operations|::LinuxArm64PosixFilesystemIo>(fd, buffer, count, offset)
+    }
+    machine write_at(fd: i32, bytes: @[u8], offset: i64) -> i64 reaches |authority|::FilesystemContentWrite {
+        |linux_fs|::posix_write_at::<|operations|::LinuxArm64PosixFilesystemIo>(fd, bytes, offset)
+    }
+    machine close(fd: i32) -> i32 { |linux_fs|::posix_close::<|operations|::LinuxArm64PosixFilesystemIo>(fd) }
+    machine remove(path: @[u8] in |paths|::Path) -> i32 reaches |authority|::FilesystemNamespaceMutation {
+        |linux_fs|::posix_remove::<|operations|::LinuxArm64PosixFilesystemIo>(path)
+    }
+    machine seek(fd: i32, offset: i64, whence: i32) -> i64 { |linux_fs|::posix_seek::<|operations|::LinuxArm64PosixFilesystemIo>(fd, offset, whence) }
+    machine create_dir(path: @[u8] in |paths|::Path, mode: i32) -> i32
+    reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        |linux_fs|::posix_create_dir::<|operations|::LinuxArm64PosixFilesystemIo>(path, mode)
+    }
+    machine remove_dir(path: @[u8] in |paths|::Path) -> i32 reaches |authority|::FilesystemNamespaceMutation {
+        |linux_fs|::posix_remove_dir::<|operations|::LinuxArm64PosixFilesystemIo>(path)
+    }
+    machine create_dir_name(name: @[u8], mode: i32) -> i32
+    reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        |linux_fs|::posix_create_dir_name::<|operations|::LinuxArm64PosixFilesystemIo>(name, mode)
+    }
+    machine open_at(dirfd: i32, name: @[u8], flags: i32) -> i32
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        |linux_fs|::posix_open_at::<|operations|::LinuxArm64PosixFilesystemIo>(dirfd, name, flags)
+    }
+    machine unlink_at(dirfd: i32, name: @[u8], flags: i32) -> i32 reaches |authority|::FilesystemNamespaceMutation {
+        |linux_fs|::posix_unlink_at::<|operations|::LinuxArm64PosixFilesystemIo>(dirfd, name, flags)
+    }
+    machine set_permissions(path: @[u8] in |paths|::Path, mode: u32) -> i32 reaches |authority|::FilesystemMetadataMutation {
+        |linux_fs|::posix_set_permissions::<|operations|::LinuxArm64PosixFilesystemIo>(path, mode)
+    }
+    machine set_file_permissions(fd: i32, mode: u32) -> i32 reaches |authority|::FilesystemMetadataMutation {
+        |linux_fs|::posix_set_file_permissions::<|operations|::LinuxArm64PosixFilesystemIo>(fd, mode)
+    }
+    machine rename(from: @[u8] in |paths|::Path, to: @[u8] in |paths|::Path) -> i32 reaches |authority|::FilesystemNamespaceMutation {
+        |linux_fs|::posix_rename::<|operations|::LinuxArm64PosixFilesystemIo>(from, to)
+    }
+    machine hard_link(original: @[u8] in |paths|::Path, link: @[u8] in |paths|::Path) -> i32 reaches |authority|::FilesystemNamespaceMutation {
+        |linux_fs|::posix_hard_link::<|operations|::LinuxArm64PosixFilesystemIo>(original, link)
+    }
+    machine symlink(target: @[u8] in |paths|::Path, link: @[u8] in |paths|::Path) -> i32 reaches |authority|::FilesystemNamespaceMutation {
+        |linux_fs|::posix_symlink::<|operations|::LinuxArm64PosixFilesystemIo>(target, link)
+    }
+    machine read_link(path: @[u8] in |paths|::Path, buffer: @mutable [u8], count: u64) -> i64 reaches |authority|::FilesystemMetadataQuery {
+        |linux_fs|::posix_read_link::<|operations|::LinuxArm64PosixFilesystemIo>(path, buffer, count)
+    }
+    machine read_dir(fd: i32, buffer: @mutable [u8], count: u64, position: @mutable i64) -> i64 reaches |authority|::DirectoryEnumeration {
+        |linux_fs|::posix_read_dir::<|operations|::LinuxArm64PosixFilesystemIo>(fd, buffer, count, position)
+    }
+    machine remove_name(path: @[u8]) -> i32 reaches |authority|::FilesystemNamespaceMutation {
+        |linux_fs|::posix_remove_name::<|operations|::LinuxArm64PosixFilesystemIo>(path)
+    }
+    machine remove_dir_name(path: @[u8]) -> i32 reaches |authority|::FilesystemNamespaceMutation {
+        |linux_fs|::posix_remove_dir_name::<|operations|::LinuxArm64PosixFilesystemIo>(path)
+    }
+    machine read_metadata(path: @[u8] in |paths|::Path, buffer: @mutable [u8; 144]) -> i32 reaches |authority|::FilesystemMetadataQuery {
+        linux_arm64_posix_query_metadata_at(-100, path as - |paths|::Path, buffer, 0)
+    }
+    machine read_file_metadata(fd: i32, buffer: @mutable [u8; 144]) -> i32 reaches |authority|::FilesystemMetadataQuery {
+        |linux_fs|::posix_read_file_metadata::<|operations|::LinuxArm64PosixFilesystemIo>(fd, buffer)
+    }
+    machine read_symlink_metadata(path: @[u8] in |paths|::Path, buffer: @mutable [u8; 144]) -> i32 reaches |authority|::FilesystemMetadataQuery {
+        linux_arm64_posix_query_metadata_at(-100, path as - |paths|::Path, buffer, 256)
+    }
+    machine read_metadata_at(directory_descriptor: i32, name: @[u8], buffer: @mutable [u8; 144], flags: i32) -> i32 reaches |authority|::FilesystemMetadataQuery {
+        linux_arm64_posix_query_metadata_at(directory_descriptor, name, buffer, flags)
+    }
+    machine set_len(fd: i32, length: i64) -> i32 reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation {
+        |linux_fs|::posix_set_len::<|operations|::LinuxArm64PosixFilesystemIo>(fd, length)
+    }
+    machine set_file_times(fd: i32, times: @[u8; 32]) -> i32 reaches |authority|::FilesystemMetadataMutation {
+        |linux_fs|::posix_set_file_times::<|operations|::LinuxArm64PosixFilesystemIo>(fd, times)
+    }
+    machine sync(fd: i32) -> i32 { |linux_fs|::posix_sync::<|operations|::LinuxArm64PosixFilesystemIo>(fd) }
+    machine sync_data(fd: i32) -> i32 { |linux_fs|::posix_sync_data::<|operations|::LinuxArm64PosixFilesystemIo>(fd) }
+    machine duplicate(fd: i32) -> i32 { |linux_fs|::posix_duplicate::<|operations|::LinuxArm64PosixFilesystemIo>(fd) }
+    machine lock_file(fd: i32, operation: i32) -> i32 { |linux_fs|::posix_lock_file::<|operations|::LinuxArm64PosixFilesystemIo>(fd, operation) }
+    machine change_owner(path: @[u8] in |paths|::Path, uid: i32, gid: i32) -> i32 reaches |authority|::FilesystemMetadataMutation {
+        |linux_fs|::posix_change_owner::<|operations|::LinuxArm64PosixFilesystemIo>(path, uid, gid)
+    }
+    machine change_owner_no_follow(path: @[u8] in |paths|::Path, uid: i32, gid: i32) -> i32 reaches |authority|::FilesystemMetadataMutation {
+        |linux_fs|::posix_change_owner_no_follow::<|operations|::LinuxArm64PosixFilesystemIo>(path, uid, gid)
+    }
+    machine change_file_owner(fd: i32, uid: i32, gid: i32) -> i32 reaches |authority|::FilesystemMetadataMutation {
+        |linux_fs|::posix_change_file_owner::<|operations|::LinuxArm64PosixFilesystemIo>(fd, uid, gid)
+    }
 }
