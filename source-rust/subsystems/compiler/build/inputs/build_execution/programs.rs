@@ -335,6 +335,7 @@ pub struct BuildProgramBinding {
     pub read: Vec<Vec<u8>>,
     pub write: Vec<Vec<u8>>,
     pub timeout: Option<Duration>,
+    pub artifact_store: Option<PathBuf>,
 }
 
 impl BuildProgramBinding {
@@ -346,11 +347,14 @@ impl BuildProgramBinding {
             read: Vec::new(),
             write: Vec::new(),
             timeout: None,
+            artifact_store: None,
         })
     }
 
     pub fn add_path(&mut self, value: Vec<u8>, write: bool) -> Result<(), String> {
-        if !build_consent::filesystem_authority::canonical_filesystem_metadata_path_is_canonical(&value, false) {
+        if !build_consent::filesystem_authority::canonical_filesystem_metadata_path_is_canonical(
+            &value, false,
+        ) {
             return Err("program resource path must be a normalized relative path".into());
         }
         let paths = if write {
@@ -375,7 +379,9 @@ fn canonicalize_grant_files(
     mut writable: Vec<Vec<u8>>,
 ) -> Result<(Vec<Vec<u8>>, Vec<Vec<u8>>), String> {
     for path in readable.iter().chain(&writable) {
-        if !build_consent::filesystem_authority::canonical_filesystem_metadata_path_is_canonical(path, false) {
+        if !build_consent::filesystem_authority::canonical_filesystem_metadata_path_is_canonical(
+            path, false,
+        ) {
             return Err(format!(
                 "program `{logical_path}` has an invalid logical resource path"
             ));

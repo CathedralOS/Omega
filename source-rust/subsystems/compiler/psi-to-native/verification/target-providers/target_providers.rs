@@ -102,13 +102,22 @@ pub fn admit_selected_checked_providers(
     target: &str,
     selected: &build_providers::selections::SelectedProviderPlanFacts,
 ) -> Result<psi_provider_selections::AdmittedProviderSelections, String> {
+    admit_selected_checked_providers_with_analyses(artifact, target, selected, None)
+}
+
+pub fn admit_selected_checked_providers_with_analyses(
+    artifact: terminal_codec::TerminalArtifactView<'_>,
+    target: &str,
+    selected: &build_providers::selections::SelectedProviderPlanFacts,
+    analyses: Option<&terminal_semantics::ModuleAnalyses<'_>>,
+) -> Result<psi_provider_selections::AdmittedProviderSelections, String> {
     let mut supplied = Vec::new();
     for matched in selected_checked_candidates(selected.plans(), artifact.module())? {
         supplied.extend(matched.installations());
     }
     supplied.sort();
     supplied.dedup();
-    admit_checked_roster(artifact, target, selected, &supplied, None)
+    admit_checked_roster(artifact, target, selected, &supplied, analyses)
 }
 
 fn admit_checked_roster(

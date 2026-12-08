@@ -11,13 +11,13 @@ use crate::extents::extent::diagnostic::ExtentDiagnostic;
 use crate::extents::loans::ExtentLoan;
 use crate::extents::roots::root_grants::ValidatedExtentGeometry;
 use crate::extents::roots::root_origins::ExtentRootOrigin;
-use arena::NormalizedIdentitySet;
 use access_vocabulary::extent_contracts::LoanPolarity;
 use access_vocabulary::extent_contracts::MappingGrantId;
 use access_vocabulary::extent_contracts::MappingId;
 use access_vocabulary::extent_contracts::{
     AddressSpaceId, ExtentLineageId, ExtentProvenanceId, ExtentRights, MappingEraId,
 };
+use arena::NormalizedIdentitySet;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MappingSourceMode {
     Owned,

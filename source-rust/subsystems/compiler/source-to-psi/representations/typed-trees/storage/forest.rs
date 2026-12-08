@@ -81,6 +81,10 @@ impl TypedTrees {
 }
 
 impl TypedTrees {
+    pub fn replace_sources(&mut self, sources: std::sync::Arc<crate::source_inputs::SourceMap>) {
+        self.symbols.replace_sources(sources);
+    }
+
     pub fn machine_specialization(
         &self,
         instance: symbols::SymbolHandle,

@@ -61,7 +61,7 @@ impl PublishedEntryNomination {
 pub(crate) fn plan_published_entry_calling_conventions_with_analyses(
     nomination: &PublishedEntryNomination,
     artifact: &Arc<CanonicalTerminalArtifact>,
-    providers: &[build_providers::plans::ProviderPlan],
+    providers: &build_providers::selections::SelectedProviderPlanFacts,
     requester: DeclarationCustody,
     permissions: Option<&ProductDeclarationScope>,
     shared_analyses: Option<&crate::execution::CallAnalysesAccess<'_, '_>>,
@@ -101,17 +101,12 @@ pub(crate) fn plan_published_entry_calling_conventions_with_analyses(
         .ok_or_else(|| refuse("entry schema has no exact root application identity".into()))?;
     let policy = super::entry_calling_policy(module, declaring_schema, owner).map_err(refuse)?;
     let admitted_providers =
-        target_provider_admission::TerminalTargetProviderSelection::from_plans(
-            providers.to_vec(),
+        target_provider_admission::admit_selected_checked_providers_with_analyses(
             artifact.view(),
+            slot.owner.target_name(),
+            providers,
+            shared_analyses.and_then(|access| access.get().ok()),
         )
-        .and_then(|selected| {
-            selected.admit_with_analyses(
-                artifact.view(),
-                slot.owner.target_name(),
-                shared_analyses.and_then(|access| access.get().ok()),
-            )
-        })
         .map_err(refuse)?;
     let admission = build_model::admission::admit_compiler_evaluation(
         artifact.view(),
@@ -133,9 +128,7 @@ pub(crate) fn plan_published_entry_calling_conventions_with_analyses(
         )
     };
     let plans = SelectedProgramEntryCallingPlans::evaluate_with_analyses(
-        &crate::calling_policy_plans::CallingProgram {
-            artifact: std::sync::Arc::clone(artifact),
-        },
+        &crate::calling_policy_plans::CallingProgram::new(std::sync::Arc::clone(artifact)),
         ProgramEntryCallingPlanRequest {
             slot,
             schema: schema.clone(),
@@ -143,14 +136,14 @@ pub(crate) fn plan_published_entry_calling_conventions_with_analyses(
             semantic_requirement: semantic,
             physical_requirement: physical,
             physical_source_digest: contract.physical_source_digest,
-            providers,
+            providers: providers.plans(),
             admission,
         },
         shared_analyses,
     )
     .map_err(refuse_calling)?;
     let mut entry = selected.with_calling_plans(plans)?;
-    entry.bind_physical_adapter(module, providers)?;
+    entry.bind_physical_adapter(module, providers.plans())?;
     Ok(entry)
 }
 

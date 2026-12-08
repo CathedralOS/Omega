@@ -302,6 +302,11 @@ impl DeferredResolvedFrontier {
         Arc::clone(&self.trees)
     }
 
+    pub fn replace_sources(&mut self, sources: Arc<crate::source_inputs::SourceMap>) {
+        Arc::make_mut(&mut self.trees).replace_sources(Arc::clone(&sources));
+        self.sources = Some(sources);
+    }
+
     /*
         Replace lookup membership without filtering declaration vectors: pending
         syntax still names their original ordinals. The paired typing owner

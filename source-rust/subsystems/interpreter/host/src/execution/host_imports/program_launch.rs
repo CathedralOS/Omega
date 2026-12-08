@@ -87,6 +87,23 @@ impl RuntimeProgramLaunchTable {
         Ok(())
     }
 
+    pub fn pin_with_artifact_store(
+        &mut self,
+        logical_path: String,
+        executable: &Path,
+        read_paths: Vec<Vec<u8>>,
+        write_paths: Vec<Vec<u8>>,
+        timeout: Option<Duration>,
+        artifact_store_base: Option<PathBuf>,
+    ) -> Result<(), String> {
+        let mut grant =
+            RuntimeProgramGrant::pin(logical_path, executable, read_paths, write_paths, timeout)?;
+        if let Some(store_base) = artifact_store_base {
+            grant = grant.with_artifact_store(store_base)?;
+        }
+        self.insert(grant)
+    }
+
     pub fn pin(
         &mut self,
         logical_path: String,
@@ -95,9 +112,14 @@ impl RuntimeProgramLaunchTable {
         write_paths: Vec<Vec<u8>>,
         timeout: Option<Duration>,
     ) -> Result<(), String> {
-        let grant =
-            RuntimeProgramGrant::pin(logical_path, executable, read_paths, write_paths, timeout)?;
-        self.insert(grant)
+        self.pin_with_artifact_store(
+            logical_path,
+            executable,
+            read_paths,
+            write_paths,
+            timeout,
+            None,
+        )
     }
 }
 
@@ -111,6 +133,7 @@ pub struct RuntimeProgramGrant {
     read_paths: Vec<Vec<u8>>,
     write_paths: Vec<Vec<u8>>,
     timeout_ms: u64,
+    artifact_store_base: Option<PathBuf>,
 }
 
 impl RuntimeProgramGrant {
@@ -162,7 +185,34 @@ impl RuntimeProgramGrant {
             read_paths,
             write_paths,
             timeout_ms,
+            artifact_store_base: None,
         })
+    }
+
+    pub fn with_artifact_store(mut self, store_base: PathBuf) -> Result<Self, String> {
+        let canonical = fs::canonicalize(&store_base).map_err(|e| {
+            format!(
+                "cannot bind artifact store for `{}` at `{}`: {e}",
+                self.logical_path,
+                store_base.display()
+            )
+        })?;
+        let metadata = fs::metadata(&canonical).map_err(|e| {
+            format!(
+                "cannot inspect artifact store for `{}` at `{}`: {e}",
+                self.logical_path,
+                canonical.display()
+            )
+        })?;
+        if !metadata.is_dir() {
+            return Err(format!(
+                "artifact store for `{}` must be a directory: `{}`",
+                self.logical_path,
+                canonical.display()
+            ));
+        }
+        self.artifact_store_base = Some(canonical);
+        Ok(self)
     }
 
     pub fn logical_path(&self) -> &str {
@@ -763,6 +813,9 @@ fn execute_grant(
         .args(&arg_strings)
         .current_dir(&work_dir)
         .env_clear();
+    if let Some(store_base) = &grant.artifact_store_base {
+        command.env("OMEGA_ARTIFACT_STORE_BASE", store_base);
+    }
     let Ok(mut prepared) =
         BoundedProcessPrepared::new(command, process_limits(timeout), "runtime ProgramLauncher")
     else {

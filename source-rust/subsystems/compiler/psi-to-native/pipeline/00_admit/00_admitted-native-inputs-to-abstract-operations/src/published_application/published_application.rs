@@ -401,9 +401,7 @@ fn add_component_calling(
     boundary: semantic_vocabulary::BoundaryMachineId,
     calling: &mut Vec<calling_conventions::BoundaryCallingApplication>,
 ) -> Result<(), Vec<Diagnostic>> {
-    let program = crate::calling_policy_plans::CallingProgram {
-        artifact: Arc::clone(artifact),
-    };
+    let program = crate::calling_policy_plans::CallingProgram::new(Arc::clone(artifact));
     let application = crate::calling_policy_plans::component_calling_application(
         &program, profile, boundary, calling,
     )
@@ -519,9 +517,7 @@ fn project_root<Publisher>(
         if callback.entry_admitted
             && let Some(boundary) = callback.boundary
         {
-            let program = crate::calling_policy_plans::CallingProgram {
-                artifact: Arc::clone(artifact),
-            };
+            let program = crate::calling_policy_plans::CallingProgram::new(Arc::clone(artifact));
             let application = crate::calling_policy_plans::callback_inbound_calling_application(
                 &program,
                 profile,

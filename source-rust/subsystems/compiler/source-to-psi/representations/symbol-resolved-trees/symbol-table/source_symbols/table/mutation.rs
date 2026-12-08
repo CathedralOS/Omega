@@ -250,6 +250,10 @@ impl SymbolTable {
         self.rebuild_all_indexes();
     }
 
+    pub fn replace_sources(&mut self, sources: Arc<SourceMap>) {
+        self.sources = Some(sources);
+    }
+
     /*
         Start an append-only extension of an already resolved symbol table.
         Existing symbol handles and child ranges remain unchanged.

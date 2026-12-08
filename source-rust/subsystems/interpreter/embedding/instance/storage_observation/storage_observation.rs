@@ -48,7 +48,196 @@ impl From<TerminalInterpretError> for TerminalStorageObservationError {
     }
 }
 
+enum CursorTarget {
+    Structural {
+        source: PlaceId,
+        root_value: TerminalStructuralValue,
+        value: TerminalStructuralValue,
+    },
+    ResultFallback,
+}
+
+/// A cursor positioned at a resolved structural value inside an active instance
+/// so callers walking nested aggregates avoid re-traversing outer sequence homes.
+pub struct TerminalStorageCursor<'instance, 'artifact> {
+    execution: &'instance TerminalExecution<'artifact>,
+    target: CursorTarget,
+}
+
+impl<'instance, 'artifact> TerminalStorageCursor<'instance, 'artifact> {
+    pub fn observe(
+        &self,
+        path: &[Path],
+    ) -> Result<TerminalStorageObservationValue<'instance>, TerminalStorageObservationError> {
+        match &self.target {
+            CursorTarget::Structural {
+                source,
+                root_value,
+                value,
+            } => observe_leaf_with_root(self.execution, *source, root_value, value, path),
+            CursorTarget::ResultFallback => match self.execution.result.as_ref() {
+                Some(crate::TerminalExecutionResult::ScalarCase(returned)) => {
+                    observe_case(self.execution, returned.value(), path)
+                }
+                Some(crate::TerminalExecutionResult::ScalarArray(returned)) => {
+                    observe_array(self.execution, &returned.value, path)
+                }
+                _ => Err(TerminalStorageObservationError::NotStructuralResult),
+            },
+        }
+    }
+
+    pub fn sequence_length(&self, path: &[Path]) -> Result<u64, TerminalStorageObservationError> {
+        let CursorTarget::Structural { value, .. } = &self.target else {
+            return Err(TerminalStorageObservationError::NotStructuralResult);
+        };
+        let (_, leaf) = selected_leaf(self.execution, value, path)?;
+        let StorageLeafKind::Opaque {
+            destination,
+            declaration,
+        } = leaf.kind
+        else {
+            return Err(TerminalStorageObservationError::UnknownPath);
+        };
+        if !matches!(
+            self.execution.structural_declaration(declaration)?.shape,
+            StructuralTypeShape::ElementView { .. }
+        ) {
+            return Err(TerminalStorageObservationError::UnknownPath);
+        }
+        let descriptor = TerminalStructuralValue {
+            opaque_identity: destination.opaque_identity,
+            structural_type: declaration,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            path: destination.path,
+        };
+        let view = self.execution.element_view_at_resolved_home(&descriptor)?;
+        u64::try_from(view.len()).map_err(|_| malformed().into())
+    }
+
+    pub fn descend_element(
+        &self,
+        path: &[Path],
+        index: u64,
+    ) -> Result<Self, TerminalStorageObservationError> {
+        let CursorTarget::Structural {
+            source,
+            root_value,
+            value,
+        } = &self.target
+        else {
+            return Err(TerminalStorageObservationError::NotStructuralResult);
+        };
+        let (_, leaf) = selected_leaf(self.execution, value, path)?;
+        let StorageLeafKind::Opaque {
+            destination,
+            declaration,
+        } = leaf.kind
+        else {
+            return Err(TerminalStorageObservationError::UnknownPath);
+        };
+        let StructuralTypeShape::ElementView { element, .. } =
+            self.execution.structural_declaration(declaration)?.shape
+        else {
+            return Err(TerminalStorageObservationError::UnknownPath);
+        };
+        let descriptor = TerminalStructuralValue {
+            opaque_identity: destination.opaque_identity,
+            structural_type: declaration,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            path: destination.path,
+        };
+        let view = self.execution.element_view_at_resolved_home(&descriptor)?;
+        let index_usize = usize::try_from(index).map_err(|_| malformed())?;
+        if index_usize >= view.len() {
+            return Err(malformed().into());
+        }
+        let (selected, suffix) = view.structural_projection(
+            &self.execution.structural_types(),
+            &[terminal_psi::StructuralPathSegment::FixedIndex(index)],
+            false,
+        )?;
+        let tip = terminal_semantics::runtime_structural_path_tip(
+            self.execution.structural_types(),
+            selected.structural_type,
+            &suffix,
+        )
+        .ok_or_else(malformed)?;
+        if tip.id != element {
+            return Err(malformed().into());
+        }
+        let actual = crate::engine::custody::project_structural_value(
+            &self.execution.structural_types(),
+            &selected,
+            &suffix,
+        )
+        .map_err(|error| error.in_argument_preparation("retain selected backing source"))?;
+        Ok(Self {
+            execution: self.execution,
+            target: CursorTarget::Structural {
+                source: *source,
+                root_value: root_value.clone(),
+                value: actual,
+            },
+        })
+    }
+}
+
 impl TerminalInstance<'_, '_> {
+    pub fn observation_cursor(
+        &self,
+        root: TerminalObservationRoot,
+    ) -> Result<TerminalStorageCursor<'_, '_>, TerminalStorageObservationError> {
+        let execution = self
+            .execution
+            .as_ref()
+            .ok_or(TerminalStorageObservationError::Closed)?;
+        if let Some((place, value)) = borrowed_argument(execution, root)? {
+            return Ok(TerminalStorageCursor {
+                execution,
+                target: CursorTarget::Structural {
+                    source: place,
+                    root_value: value.clone(),
+                    value: value.clone(),
+                },
+            });
+        }
+        let result = execution
+            .result
+            .as_ref()
+            .ok_or(TerminalStorageObservationError::NormalReturnRequired)?;
+        match result {
+            crate::TerminalExecutionResult::Structural(returned) => {
+                let source = execution
+                    .program
+                    .machine(execution.current_machine)?
+                    .result
+                    .structural()
+                    .ok_or_else(malformed)?
+                    .place;
+                let value = returned.observation_value().into_owned();
+                Ok(TerminalStorageCursor {
+                    execution,
+                    target: CursorTarget::Structural {
+                        source,
+                        root_value: value.clone(),
+                        value,
+                    },
+                })
+            }
+            crate::TerminalExecutionResult::ScalarCase(_)
+            | crate::TerminalExecutionResult::ScalarArray(_) => Ok(TerminalStorageCursor {
+                execution,
+                target: CursorTarget::ResultFallback,
+            }),
+            crate::TerminalExecutionResult::Unit | crate::TerminalExecutionResult::Scalar(_) => {
+                Err(TerminalStorageObservationError::NotStructuralResult)
+            }
+        }
+    }
+
     /// Read the issued value at a borrowed empty record or inline field after
     /// normal return. A record constructed by the guest has no issued value.
     pub fn borrowed_entry_host_atom(
@@ -234,6 +423,16 @@ fn observe_leaf<'storage>(
     value: &TerminalStructuralValue,
     path: &[Path],
 ) -> Result<TerminalStorageObservationValue<'storage>, TerminalStorageObservationError> {
+    observe_leaf_with_root(execution, source, value, value, path)
+}
+
+fn observe_leaf_with_root<'storage>(
+    execution: &'storage TerminalExecution<'_>,
+    source: PlaceId,
+    root_value: &TerminalStructuralValue,
+    value: &TerminalStructuralValue,
+    path: &[Path],
+) -> Result<TerminalStorageObservationValue<'storage>, TerminalStorageObservationError> {
     let (selected, leaf) = selected_leaf(execution, value, path)?;
     match &leaf.kind {
         StorageLeafKind::Opaque {
@@ -268,9 +467,9 @@ fn observe_leaf<'storage>(
         StorageLeafKind::Scalar { .. } | StorageLeafKind::Case { .. } => {
             // Only a backing crossing supplies a retained original
             // owner. Inline/presented values keep ordinary owner lookup.
-            let source_owner = (selected.opaque_identity != value.opaque_identity
-                || selected.path != value.path
-                || selected.structural_type != value.structural_type)
+            let source_owner = (selected.opaque_identity != root_value.opaque_identity
+                || selected.path != root_value.path
+                || selected.structural_type != root_value.structural_type)
                 .then_some(&selected);
             let (mut values, _) = contents::capture(
                 execution,

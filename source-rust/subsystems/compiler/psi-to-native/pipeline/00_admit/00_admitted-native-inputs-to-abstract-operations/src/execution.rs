@@ -164,7 +164,6 @@ fn plan_published_target_execution_in(
         bindings,
         has_bound_applications,
     );
-    let module = artifact.semantic_module();
     let (mut inputs, review) = crate::provider_execution_inputs::plan_inputs_and_review(
         origins,
         target,
@@ -180,7 +179,7 @@ fn plan_published_target_execution_in(
         });
     }
     let selected = plan_identified_target_execution(
-        module,
+        artifact.semantic_module(),
         analyses,
         artifact.view().identity(),
         target,
@@ -190,7 +189,7 @@ fn plan_published_target_execution_in(
     )?
     .with_folded_entry_reach(folded_entry);
     Ok(match review {
-        Some(review) => selected.with_package_review(module, review),
+        Some(review) => selected.with_package_review(artifact.semantic_module(), review),
         None => selected,
     })
 }

@@ -4,7 +4,9 @@
 use super::SourceResolveError;
 use super::custody::publication::{create_private_cache_directory, retain_private_cache_directory};
 use super::custody::tree::{StorageCustodyKind, verify_retained_cache_custody_root};
-use crate::source_acquisition::tree::filesystem::{IoResultAt, io_error, open_absolute_directory_nofollow};
+use crate::source_acquisition::tree::filesystem::{
+    IoResultAt, io_error, open_absolute_directory_nofollow,
+};
 use cap_std::fs::Dir as CapabilityDirectory;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -189,7 +191,7 @@ fn absolute_environment_path(name: &'static str) -> Result<PathBuf, SourceResolv
     absolute_path_from_environment(name, value)
 }
 
-fn absolute_path_from_environment(
+pub(super) fn absolute_path_from_environment(
     name: &'static str,
     value: OsString,
 ) -> Result<PathBuf, SourceResolveError> {

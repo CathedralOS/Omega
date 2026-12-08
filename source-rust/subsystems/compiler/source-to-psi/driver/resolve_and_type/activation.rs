@@ -101,31 +101,39 @@ pub(super) struct ActivatedSource {
     sources: Arc<SourceMap>,
 }
 
+pub(super) fn remove_syntax_for_sources(
+    syntax: &mut SyntaxTrees,
+    source_items: &[(SourceId, crate::SourceItems)],
+    sources: &SourceMap,
+) {
+    let retained = source_items
+        .iter()
+        .filter(|(source, _)| sources.source_is_selected(*source))
+        .flat_map(|(_, items)| items.handles.iter().copied())
+        .collect::<HashSet<_>>();
+    syntax.roots.items.retain(|item| !retained.contains(item));
+    let items = &syntax.tables.items;
+    syntax.roots.mathematical_definitions.retain(|handle| {
+        let span = items.mathematical_definition(*handle).name.source_span();
+        span.span.start == span.span.end || !sources.source_is_selected(span.source_id)
+    });
+    let expressions = &syntax.tables.expressions;
+    syntax.roots.constant_extent_probes.retain(|(handle, _)| {
+        let span = expressions.source_span(*handle);
+        span.span.start == span.span.end || !sources.source_is_selected(span.source_id)
+    });
+    let source_id = syntax.source_id;
+    let selected = std::mem::replace(syntax, SyntaxTrees::new(source_id));
+    syntax.extend_from(&selected);
+}
+
 impl ActivatedSource {
     pub fn remove_retained_syntax(
         &self,
         syntax: &mut SyntaxTrees,
         source_items: &[(SourceId, crate::SourceItems)],
     ) {
-        let retained = source_items
-            .iter()
-            .filter(|(source, _)| self.sources.source_is_selected(*source))
-            .flat_map(|(_, items)| items.handles.iter().copied())
-            .collect::<HashSet<_>>();
-        syntax.roots.items.retain(|item| !retained.contains(item));
-        let items = &syntax.tables.items;
-        syntax.roots.mathematical_definitions.retain(|handle| {
-            let span = items.mathematical_definition(*handle).name.source_span();
-            span.span.start == span.span.end || !self.sources.source_is_selected(span.source_id)
-        });
-        let expressions = &syntax.tables.expressions;
-        syntax.roots.constant_extent_probes.retain(|(handle, _)| {
-            let span = expressions.source_span(*handle);
-            span.span.start == span.span.end || !self.sources.source_is_selected(span.source_id)
-        });
-        let source_id = syntax.source_id;
-        let selected = std::mem::replace(syntax, SyntaxTrees::new(source_id));
-        syntax.extend_from(&selected);
+        remove_syntax_for_sources(syntax, source_items, &self.sources);
     }
 }
 

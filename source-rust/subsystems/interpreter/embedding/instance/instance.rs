@@ -12,7 +12,8 @@ pub use discard::{TerminalDiscardStatus, TerminalOutstandingCustody};
 #[path = "storage_observation/storage_observation.rs"]
 pub(crate) mod storage_observation;
 pub use storage_observation::{
-    TerminalObservationRoot, TerminalStorageObservationError, TerminalStorageObservationValue,
+    TerminalObservationRoot, TerminalStorageCursor, TerminalStorageObservationError,
+    TerminalStorageObservationValue,
 };
 
 use semantic_vocabulary::BoundaryMachineId;

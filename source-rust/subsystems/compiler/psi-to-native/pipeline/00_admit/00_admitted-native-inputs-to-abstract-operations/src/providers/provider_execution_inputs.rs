@@ -169,9 +169,7 @@ pub(crate) fn plan_inputs_and_review(
             binding: evaluated,
         });
     }
-    let calling = CallingProgram {
-        artifact: Arc::clone(&artifact),
-    };
+    let calling = CallingProgram::new(Arc::clone(&artifact));
     // Every provider policy runs under the same selection, admitted from no
     // provider plans, so the first one builds the callable projection that
     // the rest reuse.

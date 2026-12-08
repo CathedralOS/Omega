@@ -457,15 +457,20 @@ fn collect(
                 .iter()
                 .find(|selected| selected.id == case)
                 .ok_or(malformed())?;
-            leaves.leaves.push(StorageLeaf {
-                path: path.clone(),
-                kind: StorageLeafKind::Case {
-                    destination: destination.clone(),
-                    structural_type: root,
-                    case,
-                },
-            });
-            if let Some(fields) = declaration.shape.direct_fields() {
+            if selected_path.is_none_or(|selected| selected.len() == path.len()) {
+                leaves.leaves.push(StorageLeaf {
+                    path: path.clone(),
+                    kind: StorageLeafKind::Case {
+                        destination: destination.clone(),
+                        structural_type: root,
+                        case,
+                    },
+                });
+            }
+            if let Some(fields) = declaration.shape.direct_fields()
+                && selected_path
+                    .is_none_or(|selected| !matches!(selected.get(path.len()), Some(Path::Case(_))))
+            {
                 collect_fields(
                     execution,
                     fields,

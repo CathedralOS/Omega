@@ -13,6 +13,7 @@ struct ProgramFlagSpelling {
     read_flag: &'static str,
     write_flag: &'static str,
     timeout_flag: &'static str,
+    artifact_store_flag: Option<&'static str>,
     scope: &'static str,
 }
 
@@ -22,6 +23,7 @@ const BUILD_PROGRAM_FLAGS: ProgramFlagSpelling = ProgramFlagSpelling {
     read_flag: "--program-read",
     write_flag: "--program-write",
     timeout_flag: "--program-timeout",
+    artifact_store_flag: None,
     scope: "root Build",
 };
 
@@ -31,6 +33,7 @@ const RUN_PROGRAM_FLAGS: ProgramFlagSpelling = ProgramFlagSpelling {
     read_flag: "--run-program-read",
     write_flag: "--run-program-write",
     timeout_flag: "--run-program-timeout",
+    artifact_store_flag: Some("--run-program-artifact-store"),
     scope: "runtime Product",
 };
 
@@ -72,6 +75,17 @@ impl ProgramGrantArguments {
             let executable = PathBuf::from(super::take_value(arguments, flags.program_flag)?);
             self.bindings
                 .push(BuildProgramBinding::new(logical_path, executable)?);
+            return Ok(true);
+        }
+        if flags.artifact_store_flag == Some(token) {
+            let binding = self
+                .bindings
+                .last_mut()
+                .ok_or_else(|| format!("{token} must follow a {} binding", flags.program_flag))?;
+            let path = PathBuf::from(super::take_value(arguments, token)?);
+            if binding.artifact_store.replace(path).is_some() {
+                return Err("duplicate artifact store for one program binding".into());
+            }
             return Ok(true);
         }
         if token == flags.read_flag || token == flags.write_flag || token == flags.timeout_flag {
@@ -149,12 +163,13 @@ impl RunProgramLaunchConfig {
         }
         let mut table = terminal_runtime::RuntimeProgramLaunchTable::new();
         for binding in self.bindings {
-            table.pin(
+            table.pin_with_artifact_store(
                 binding.logical_path,
                 &binding.executable,
                 binding.read,
                 binding.write,
                 binding.timeout,
+                binding.artifact_store,
             )?;
         }
         Ok(terminal_runtime::TerminalProgramLaunchDelegation::Granted(
@@ -381,5 +396,80 @@ mod tests {
             arguments.programs.bindings[0].timeout,
             Some(std::time::Duration::from_millis(5000))
         );
+
+        let run_parsed = parse(
+            [
+                "run",
+                "--run-allow",
+                "ProgramLaunch",
+                "--run-program",
+                "/tools/omega",
+                "./omega",
+                "--run-program-artifact-store",
+                "/tmp/artifact-store",
+                "main.omg",
+            ]
+            .into_iter()
+            .map(OsString::from),
+        )
+        .unwrap();
+        let crate::arguments::Invocation::Run(run_arguments) = run_parsed.0 else {
+            panic!("expected run invocation");
+        };
+        assert_eq!(run_arguments.run_programs.bindings.len(), 1);
+        assert_eq!(
+            run_arguments.run_programs.bindings[0].artifact_store,
+            Some(std::path::PathBuf::from("/tmp/artifact-store"))
+        );
+
+        for (tokens, diagnostic) in [
+            (
+                vec![
+                    "run",
+                    "--run-allow",
+                    "ProgramLaunch",
+                    "--run-program-artifact-store",
+                    "/tmp/store",
+                    "main.omg",
+                ],
+                "must follow a --run-program binding",
+            ),
+            (
+                vec![
+                    "run",
+                    "--run-allow",
+                    "ProgramLaunch",
+                    "--run-program",
+                    "/tools/omega",
+                    "./omega",
+                    "--run-program-artifact-store",
+                    "/tmp/a",
+                    "--run-program-artifact-store",
+                    "/tmp/b",
+                    "main.omg",
+                ],
+                "duplicate artifact store",
+            ),
+            (
+                vec![
+                    "run",
+                    "--run-program",
+                    "/tools/omega",
+                    "./omega",
+                    "--run-program-artifact-store",
+                    "/tmp/a",
+                    "main.omg",
+                ],
+                "--run-allow ProgramLaunch",
+            ),
+        ] {
+            let error = parse(tokens.into_iter().map(OsString::from)).err().unwrap();
+            assert_eq!(error.exit, USAGE_ERROR_EXIT);
+            assert!(
+                error.message.contains(diagnostic),
+                "expected `{diagnostic}` in `{}`",
+                error.message
+            );
+        }
     }
 }

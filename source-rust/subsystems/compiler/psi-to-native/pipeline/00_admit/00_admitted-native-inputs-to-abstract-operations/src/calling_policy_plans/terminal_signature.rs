@@ -137,6 +137,7 @@ impl CanonicalCallingSignature {
         extents: &dyn Fn(
             semantic_vocabulary::ScalarApplicationId,
         ) -> Result<u64, terminal_semantics::StorageGeometryError>,
+        shared_inhabitation: Option<&Inhabitation>,
     ) -> Result<Self, String> {
         let module = closed.module();
         let signature = module
@@ -150,12 +151,13 @@ impl CanonicalCallingSignature {
             );
         }
         let scalar_projection = |scalar| closed.closed_types().scalar(scalar).ok();
-        let mut recipes = native_binding_admission::layout::TerminalBoundaryRecipes::with_closed_scalars(
-            module,
-            target.target_name(),
-            extents,
-            &scalar_projection,
-        );
+        let mut recipes =
+            native_binding_admission::layout::TerminalBoundaryRecipes::with_closed_scalars(
+                module,
+                target.target_name(),
+                extents,
+                &scalar_projection,
+            );
         let layout_target = native_binding_admission::layout::LayoutTarget::for_profile(target)?;
         let mut values = BoundaryValueLayout::new(layout_target);
         let mut parameters = Vec::with_capacity(telescope.parameters.len());
@@ -243,9 +245,17 @@ impl CanonicalCallingSignature {
         // independently of how many executable calls use that application.
         let physical_result = match storage.result {
             Some(result) => {
-                let contracts = TerminalContracts::new(&module.types.structural_types);
-                let inhabitation = Inhabitation::prepare(&contracts)
-                    .map_err(|error| format!("calling result domain is malformed: {error:?}"))?;
+                let local;
+                let inhabitation = match shared_inhabitation {
+                    Some(inhabitation) => inhabitation,
+                    None => {
+                        let contracts = TerminalContracts::new(&module.types.structural_types);
+                        local = Inhabitation::prepare(&contracts).map_err(|error| {
+                            format!("calling result domain is malformed: {error:?}")
+                        })?;
+                        &local
+                    }
+                };
                 (inhabitation.status(result) != Status::ProvedEmpty).then_some(result)
             }
             None => None,

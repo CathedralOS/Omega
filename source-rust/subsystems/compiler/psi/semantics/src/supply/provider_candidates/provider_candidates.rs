@@ -32,27 +32,39 @@ pub fn selected_candidate_positions(
     let owner = (!query.declaration.is_empty())
         .then_some(query.declaration)
         .ok_or("checked provider plan has no exact selecting declaration")?;
+    let mut candidate_index = module
+        .interfaces
+        .provider_candidates
+        .iter()
+        .enumerate()
+        .filter_map(|(position, candidate)| {
+            let requirement = module
+                .identities
+                .text(candidate.source_requirement_identity)?;
+            let machine = module
+                .identities
+                .text(candidate.source_candidate_identity)?;
+            Some(((requirement, machine), position))
+        })
+        .collect::<Vec<_>>();
+    candidate_index.sort_unstable();
     let mut selections = Vec::with_capacity(query.rows.len());
     for row in query.rows {
         let requirement = row.requirement;
-        let matching = module
-            .interfaces
-            .provider_candidates
+        let key = (requirement, row.machine);
+        let first = candidate_index.partition_point(|(entry, _)| *entry < key);
+        let matching = candidate_index[first..]
             .iter()
-            .enumerate()
-            .filter(|(_, candidate)| {
+            .take_while(|(entry, _)| *entry == key)
+            .map(|(_, position)| *position)
+            .filter(|&position| {
+                let candidate = &module.interfaces.provider_candidates[position];
                 module
                     .identities
                     .text(candidate.provider_declaration.identity())
                     == Some(owner)
                     && candidate.source_candidate_package_identity == row.machine_package
                     && module.identities.text(candidate.provider_identity) == Some(query.provider)
-                    && module
-                        .identities
-                        .text(candidate.source_requirement_identity)
-                        == Some(requirement)
-                    && module.identities.text(candidate.source_candidate_identity)
-                        == Some(row.machine)
                     && receiving_application_matches(
                         query.surface,
                         row.declared_requirement,
@@ -61,7 +73,6 @@ pub fn selected_candidate_positions(
                     )
                     && boundary_slot_belongs_to_surface(query.surface, module, candidate.boundary)
             })
-            .map(|(position, _)| position)
             .collect::<Vec<_>>();
         let mut requirements = matching
             .iter()
@@ -90,6 +101,17 @@ pub fn selected_candidate_positions(
         }
         selections.push(matching);
     }
+    let mut obligation_index = module
+        .interfaces
+        .provider_instance_requirements
+        .iter()
+        .enumerate()
+        .filter_map(|(position, obligations)| {
+            let template = module.identities.text(obligations.template)?;
+            Some(((obligations.package, template), position))
+        })
+        .collect::<Vec<_>>();
+    obligation_index.sort_unstable();
     for (row, positions) in query.rows.iter().zip(&selections) {
         let requirement = row.requirement;
         let method = query
@@ -98,23 +120,23 @@ pub fn selected_candidate_positions(
             .iter()
             .find(|method| query.surface.identity_text(method.requirement_identity) == requirement)
             .ok_or("selected provider row lost its exact requirement declaration")?;
-        for obligations in module
-            .interfaces
-            .provider_instance_requirements
+        let key = (method.requirement_owner_package_identity, requirement);
+        let first = obligation_index.partition_point(|(entry, _)| *entry < key);
+        for obligations in obligation_index[first..]
             .iter()
+            .take_while(|(entry, _)| *entry == key)
+            .map(|(_, position)| &module.interfaces.provider_instance_requirements[*position])
             .filter(|obligations| {
-                obligations.package == method.requirement_owner_package_identity
-                    && module.identities.text(obligations.template) == Some(requirement)
-                    && obligations
-                        .selecting_declaration
-                        .as_ref()
-                        .is_none_or(|declaration| {
-                            module.identities.text(declaration.identity()) == Some(owner)
-                                && module
-                                    .identities
-                                    .text(obligations.source_candidate_identity)
-                                    == Some(row.machine)
-                        })
+                obligations
+                    .selecting_declaration
+                    .as_ref()
+                    .is_none_or(|declaration| {
+                        module.identities.text(declaration.identity()) == Some(owner)
+                            && module
+                                .identities
+                                .text(obligations.source_candidate_identity)
+                                == Some(row.machine)
+                    })
             })
         {
             for required in &obligations.required_instances {
