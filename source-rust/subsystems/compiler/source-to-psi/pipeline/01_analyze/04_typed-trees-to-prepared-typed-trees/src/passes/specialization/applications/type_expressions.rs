@@ -13,8 +13,8 @@ pub(super) fn call_sites(program: &TypedTrees) -> Vec<(SymbolHandle, Site)> {
     // Pre-scan the flat type-reference table so we skip the full-program AST
     // occurrence walk (`collect_authored_program_type_occurrences`) whenever
     // no `ConstExpression` root contains a generic call.
-    let mut checked_roots = HashSet::new();
-    let mut candidate_roots = HashSet::new();
+    let mut checked_roots: HashSet<_, arena::BuildIndexHasher> = HashSet::default();
+    let mut candidate_roots: HashSet<_, arena::BuildIndexHasher> = HashSet::default();
     for (_, node) in program.type_reference_table.type_reference_rows_from(0) {
         let TypeReferenceNode::ConstExpression(root) = node else {
             continue;
@@ -40,8 +40,8 @@ pub(super) fn call_sites(program: &TypedTrees) -> Vec<(SymbolHandle, Site)> {
     }
 
     let mut sites = Vec::new();
-    let mut roots = HashSet::new();
-    let mut seen = HashSet::new();
+    let mut roots: HashSet<_, arena::BuildIndexHasher> = HashSet::default();
+    let mut seen: HashSet<_, arena::BuildIndexHasher> = HashSet::default();
     for occurrence in collect_authored_program_type_occurrences(program) {
         let TypeReferenceNode::ConstExpression(root) = program
             .type_reference_table

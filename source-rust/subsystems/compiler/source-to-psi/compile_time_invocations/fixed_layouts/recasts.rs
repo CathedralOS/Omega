@@ -10,7 +10,8 @@ pub(super) fn storage(
     reference: TypeReferenceHandle,
 ) -> Vec<LayoutStorageArguments> {
     let mut pending = vec![reference];
-    let mut visited = std::collections::HashSet::new();
+    let mut visited: std::collections::HashSet<_, arena::BuildIndexHasher> =
+        std::collections::HashSet::default();
     let mut applications = Vec::new();
     while let Some(reference) = pending.pop() {
         let reference = typed
