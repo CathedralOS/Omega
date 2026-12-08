@@ -4162,3 +4162,194 @@ fn address_mode_fold_aarch64_indexed_stores_unscaled_loads_and_shifted_alu() {
         }
     );
 }
+
+#[test]
+fn fuse_compare_zero_branches_skips_operation_continuation_with_work_and_fuses_semantic() {
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let gpr_class = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let cmp_zero_row = env.constraint(keys.compare_i64_zero).unwrap();
+    let br_zero_row = env.constraint(keys.conditional_branch).unwrap();
+    let ret_row = env.constraint(keys.return_unit).unwrap();
+    let u64_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let op_work = semantic_vocabulary::OperationId::new(105).unwrap();
+    let op_cont = semantic_vocabulary::OperationId::new(114).unwrap();
+
+    let build_fn = |op_continuation: bool| {
+        let v_arg = VirtualRegisterId(0);
+        let mk_inst = |id,
+                       kind,
+                       constraint,
+                       row: &register_model::RegisterInstructionConstraint,
+                       vregs: &[VirtualRegisterId],
+                       prov| {
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint,
+                operands: row
+                    .operands
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| SelectedOperand {
+                        operand: i as u16,
+                        virtual_register: vregs[i],
+                        access: c.access,
+                        class: c.class,
+                        fixed_view: c.fixed_view,
+                        tied_to: c.tied_to,
+                        early_clobber: c.early_clobber,
+                    })
+                    .collect(),
+                implicit_uses: row.implicit_uses.clone(),
+                implicit_defs: row.implicit_defs.clone(),
+                clobbers: row.clobbers.clone(),
+                provenance: prov,
+            }
+        };
+        let cmp_prov = SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![op_work],
+                values: vec![],
+                edges: vec![],
+                obligations: vec![],
+                work: vec![operation_evidence::provenance::WorkSettlement {
+                    site: operation_evidence::provenance::PsiProvenance::Operation(op_work),
+                    units: 1,
+                }],
+            },
+        );
+        let term_prov = SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![op_cont],
+                ..Default::default()
+            },
+        );
+        let (role, psi_edge) = if op_continuation {
+            (
+                SelectedSuccessorRole::OperationContinuation { operation: op_cont },
+                None,
+            )
+        } else {
+            (
+                SelectedSuccessorRole::Semantic,
+                Some(EdgeId::new(1).unwrap()),
+            )
+        };
+        let mut func = base_function(
+            vec![],
+            vec![VirtualRegister {
+                id: v_arg,
+                scalar_type: u64_type,
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            }],
+            vec![],
+            SelectedInstructionId(4),
+            keys.return_unit,
+        );
+        func.blocks = vec![
+            SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![mk_inst(
+                    0,
+                    SelectedInstructionKind::CompareI64Zero,
+                    keys.compare_i64_zero,
+                    cmp_zero_row,
+                    &[v_arg],
+                    cmp_prov,
+                )],
+                terminator: SelectedTerminator::ConditionalBranchZero {
+                    instruction: mk_inst(
+                        1,
+                        SelectedInstructionKind::ConditionalBranchZero,
+                        keys.conditional_branch,
+                        br_zero_row,
+                        &[],
+                        term_prov,
+                    ),
+                    when_zero: selected_instructions::SelectedSuccessor {
+                        role,
+                        psi_edge,
+                        block: SelectedBlockId(1),
+                        source_target: BlockId::new(1).unwrap(),
+                        bindings: vec![],
+                        structural_bindings: vec![],
+                        structural_case: None,
+                        work: vec![],
+                    },
+                    when_nonzero: selected_instructions::SelectedSuccessor {
+                        role,
+                        psi_edge,
+                        block: SelectedBlockId(1),
+                        source_target: BlockId::new(1).unwrap(),
+                        bindings: vec![],
+                        structural_bindings: vec![],
+                        structural_case: None,
+                        work: vec![],
+                    },
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: if op_continuation {
+                    SelectedBlockOrigin::Operation {
+                        source: BlockId::new(1).unwrap(),
+                        operation: op_cont,
+                    }
+                } else {
+                    SelectedBlockOrigin::Source(BlockId::new(2).unwrap())
+                },
+                instructions: vec![],
+                terminator: SelectedTerminator::Return {
+                    instruction: mk_inst(
+                        2,
+                        SelectedInstructionKind::ReturnUnit,
+                        keys.return_unit,
+                        ret_row,
+                        &[],
+                        SelectedInstructionProvenance::default(),
+                    ),
+                    psi_return_edge: EdgeId::new(2).unwrap(),
+                },
+            },
+        ]
+        .into();
+        func
+    };
+
+    // Negative twin: OperationContinuation terminator must never absorb work provenance.
+    let mut op_cont_fn = build_fn(true);
+    assert!(
+        !super::cleanup::fuse_compare_zero_branches(&mut op_cont_fn, &env, &keys),
+        "OperationContinuation terminator must not fuse CompareI64Zero carrying work"
+    );
+    assert_eq!(op_cont_fn.blocks[0].instructions.len(), 1);
+    assert!(
+        selected_instructions::terminator_instruction(&op_cont_fn.blocks[0].terminator)
+            .provenance
+            .work
+            .is_empty(),
+        "OperationContinuation terminator must keep empty work provenance"
+    );
+
+    // Positive twin: ordinary Semantic branch still fuses into BranchIfZeroI64.
+    let mut semantic_fn = build_fn(false);
+    assert!(
+        super::cleanup::fuse_compare_zero_branches(&mut semantic_fn, &env, &keys),
+        "Semantic ConditionalBranchZero should still fuse into BranchIfZeroI64"
+    );
+    assert!(semantic_fn.blocks[0].instructions.is_empty());
+    assert_eq!(
+        selected_instructions::terminator_instruction(&semantic_fn.blocks[0].terminator).kind,
+        SelectedInstructionKind::BranchIfZeroI64
+    );
+}

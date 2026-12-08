@@ -662,15 +662,12 @@ fn check_inline_eligibility(
             .instructions
             .iter()
             .chain(std::iter::once(terminator_instruction(&block.terminator)))
-            .all(|inst| match inst.kind {
-                SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Outgoing(id),
-                    ..
+            .all(|inst| match frame_slot_and_offset(&inst.kind) {
+                Some((FrameStorageSlotId::Outgoing(id), _, _))
+                    if id.invocation_site == call_site =>
+                {
+                    outgoing_map.contains_key(&id)
                 }
-                | SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Outgoing(id),
-                    ..
-                } if id.invocation_site == call_site => outgoing_map.contains_key(&id),
                 _ => true,
             })
     });
@@ -1112,6 +1109,21 @@ fn instruction_is_inline_safe(
     outgoing_slots: &[SelectedOutgoingArgumentSlot],
     callee_outgoing_map: &HashMap<OutgoingArgumentSlotId, OutgoingArgumentSlotId>,
 ) -> bool {
+    if let Some((slot, byte_offset, allows_incoming)) = frame_slot_and_offset(&inst.kind) {
+        return match slot {
+            FrameStorageSlotId::Local(local) => slot_map.contains_key(&local),
+            FrameStorageSlotId::ActivationBase => true,
+            FrameStorageSlotId::Incoming {
+                abi_stack_byte_offset,
+                ..
+            } => {
+                allows_incoming
+                    && match_incoming_slot(outgoing_slots, abi_stack_byte_offset, byte_offset)
+                        .is_some()
+            }
+            FrameStorageSlotId::Outgoing(id) => callee_outgoing_map.contains_key(&id),
+        };
+    }
     match inst.kind {
         SelectedInstructionKind::SaveFloatingControl { .. }
         | SelectedInstructionKind::RestoreFloatingControl { .. }
@@ -1121,21 +1133,6 @@ fn instruction_is_inline_safe(
         // Stage 14 matches `ImageAddress` byte literals to the owning function's `row.operation`,
         // so callees referencing byte literals cannot be inlined.
         | SelectedInstructionKind::ImageAddress { .. } => false,
-        SelectedInstructionKind::FrameAddress { slot, byte_offset } => match slot {
-            FrameStorageSlotId::Local(local) => slot_map.contains_key(&local),
-            FrameStorageSlotId::ActivationBase => true,
-            FrameStorageSlotId::Incoming {
-                abi_stack_byte_offset,
-                ..
-            } => match_incoming_slot(outgoing_slots, abi_stack_byte_offset, byte_offset).is_some(),
-            FrameStorageSlotId::Outgoing(id) => callee_outgoing_map.contains_key(&id),
-        },
-        SelectedInstructionKind::Store64 { slot, .. } => match slot {
-            FrameStorageSlotId::Local(local) => slot_map.contains_key(&local),
-            FrameStorageSlotId::ActivationBase => true,
-            FrameStorageSlotId::Incoming { .. } => false,
-            FrameStorageSlotId::Outgoing(id) => callee_outgoing_map.contains_key(&id),
-        },
         _ => true,
     }
 }
@@ -1183,16 +1180,11 @@ fn apply_inline(
                         &mut block.terminator,
                     )))
             {
-                match &mut inst.kind {
-                    SelectedInstructionKind::FrameAddress { slot, .. }
-                    | SelectedInstructionKind::Store64 { slot, .. } => {
-                        if let FrameStorageSlotId::Outgoing(out_id) = *slot
-                            && let Some(&mapped) = plan.outgoing_map.get(&out_id)
-                        {
-                            *slot = FrameStorageSlotId::Local(mapped);
-                        }
-                    }
-                    _ => {}
+                if let Some((slot, _, _)) = frame_slot_and_offset_mut(&mut inst.kind)
+                    && let FrameStorageSlotId::Outgoing(out_id) = *slot
+                    && let Some(&mapped) = plan.outgoing_map.get(&out_id)
+                {
+                    *slot = FrameStorageSlotId::Local(mapped);
                 }
             }
         }
@@ -1914,42 +1906,78 @@ fn remap_callee_instruction(
     for op in &mut cloned.operands {
         op.virtual_register = reg_map[&op.virtual_register];
     }
-    match &mut cloned.kind {
-        SelectedInstructionKind::Store64 {
-            slot: FrameStorageSlotId::Local(local),
-            ..
-        }
-        | SelectedInstructionKind::FrameAddress {
-            slot: FrameStorageSlotId::Local(local),
-            ..
-        } => {
-            *local = slot_map[local];
-        }
-        SelectedInstructionKind::Store64 {
-            slot: FrameStorageSlotId::Outgoing(out_id),
-            ..
-        }
-        | SelectedInstructionKind::FrameAddress {
-            slot: FrameStorageSlotId::Outgoing(out_id),
-            ..
-        } => {
-            *out_id = callee_outgoing_map[out_id];
-        }
-        SelectedInstructionKind::FrameAddress { slot, byte_offset } => {
-            if let FrameStorageSlotId::Incoming {
+    if let Some((slot, byte_offset, allows_incoming)) = frame_slot_and_offset_mut(&mut cloned.kind)
+    {
+        match *slot {
+            FrameStorageSlotId::Local(local) => {
+                *slot = FrameStorageSlotId::Local(slot_map[&local]);
+            }
+            FrameStorageSlotId::Outgoing(out_id) => {
+                *slot = FrameStorageSlotId::Outgoing(callee_outgoing_map[&out_id]);
+            }
+            FrameStorageSlotId::Incoming {
                 abi_stack_byte_offset,
                 ..
-            } = *slot
-                && let Some((matched, new_offset)) =
+            } if allows_incoming => {
+                if let Some((matched, new_offset)) =
                     match_incoming_slot(outgoing_slots, abi_stack_byte_offset, *byte_offset)
-            {
-                *slot = FrameStorageSlotId::Local(outgoing_map[&matched.id]);
-                *byte_offset = new_offset;
+                {
+                    *slot = FrameStorageSlotId::Local(outgoing_map[&matched.id]);
+                    *byte_offset = new_offset;
+                }
             }
+            _ => {}
         }
-        _ => {}
     }
     cloned
+}
+
+/// Returns `(slot, byte_offset, allows_incoming)` for every selected instruction
+/// kind carrying a `FrameStorageSlotId`.
+fn frame_slot_and_offset(
+    kind: &SelectedInstructionKind,
+) -> Option<(FrameStorageSlotId, u32, bool)> {
+    match *kind {
+        SelectedInstructionKind::FrameAddress { slot, byte_offset }
+        | SelectedInstructionKind::Load8Frame { slot, byte_offset }
+        | SelectedInstructionKind::Load16Frame { slot, byte_offset }
+        | SelectedInstructionKind::Load32Frame { slot, byte_offset }
+        | SelectedInstructionKind::Load64Frame { slot, byte_offset }
+        | SelectedInstructionKind::PackedLoad128Frame { slot, byte_offset } => {
+            Some((slot, byte_offset, true))
+        }
+        SelectedInstructionKind::Store64 { slot, byte_offset }
+        | SelectedInstructionKind::Store8Frame { slot, byte_offset }
+        | SelectedInstructionKind::Store16Frame { slot, byte_offset }
+        | SelectedInstructionKind::Store32Frame { slot, byte_offset }
+        | SelectedInstructionKind::PackedStore128Frame { slot, byte_offset } => {
+            Some((slot, byte_offset, false))
+        }
+        _ => None,
+    }
+}
+
+fn frame_slot_and_offset_mut(
+    kind: &mut SelectedInstructionKind,
+) -> Option<(&mut FrameStorageSlotId, &mut u32, bool)> {
+    match kind {
+        SelectedInstructionKind::FrameAddress { slot, byte_offset }
+        | SelectedInstructionKind::Load8Frame { slot, byte_offset }
+        | SelectedInstructionKind::Load16Frame { slot, byte_offset }
+        | SelectedInstructionKind::Load32Frame { slot, byte_offset }
+        | SelectedInstructionKind::Load64Frame { slot, byte_offset }
+        | SelectedInstructionKind::PackedLoad128Frame { slot, byte_offset } => {
+            Some((slot, byte_offset, true))
+        }
+        SelectedInstructionKind::Store64 { slot, byte_offset }
+        | SelectedInstructionKind::Store8Frame { slot, byte_offset }
+        | SelectedInstructionKind::Store16Frame { slot, byte_offset }
+        | SelectedInstructionKind::Store32Frame { slot, byte_offset }
+        | SelectedInstructionKind::PackedStore128Frame { slot, byte_offset } => {
+            Some((slot, byte_offset, false))
+        }
+        _ => None,
+    }
 }
 
 fn merge_provenance_and_work(
