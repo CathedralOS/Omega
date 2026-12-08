@@ -10,6 +10,8 @@ const MAX_HOISTED_VEC_LOADS_PER_LOOP: usize = 16;
 const MAX_HOISTED_SCALAR_LOADS_AARCH64: usize = 6;
 const MAX_HOISTED_SCALAR_LOADS_X86_64: usize = 3;
 const VEC_PRESSURE_RESERVE: usize = 4;
+const GPR_PRESSURE_RESERVE: usize = 6;
+const CHEAP_ADDRESS_OFFSET_EXTRA_RESERVE: usize = 2;
 
 fn is_licm_hoistable_kind(kind: &SelectedInstructionKind) -> bool {
     matches!(
@@ -933,6 +935,16 @@ pub(super) fn hoist_loop_invariants(
         .filter(|r| r.class == vec128_class)
         .map(|r| r.id)
         .collect();
+    let gpr_vregs: HashSet<VirtualRegisterId> = gpr64_class
+        .map(|gpr_class| {
+            function
+                .virtual_registers
+                .iter()
+                .filter(|r| r.class == gpr_class)
+                .map(|r| r.id)
+                .collect()
+        })
+        .unwrap_or_default();
 
     // BlockParameters are also defs inside their defining block.
     let mut param_block: HashMap<VirtualRegisterId, usize> = HashMap::new();
@@ -1146,17 +1158,30 @@ pub(super) fn hoist_loop_invariants(
             &block_index_by_id,
             &vec_vregs,
         );
+        let peak_live_gprs = compute_loop_peak_vec_live(
+            function,
+            header,
+            &loop_blocks,
+            &doms,
+            &succs,
+            &block_index_by_id,
+            &gpr_vregs,
+        );
         let vec_headroom = allocatable_vecs
             .saturating_sub(VEC_PRESSURE_RESERVE)
             .saturating_sub(peak_live_vecs)
             .min(MAX_HOISTED_VEC_LOADS_PER_LOOP);
-        let gpr_headroom = if allocatable_gprs >= 24 {
+        let gpr_pressure_budget = allocatable_gprs
+            .saturating_sub(GPR_PRESSURE_RESERVE)
+            .saturating_sub(peak_live_gprs);
+        let gpr_headroom = gpr_pressure_budget.min(if allocatable_gprs >= 24 {
             MAX_HOISTED_SCALAR_LOADS_AARCH64
         } else {
             MAX_HOISTED_SCALAR_LOADS_X86_64
-        };
+        });
 
         let mut hoisted_scalar_count = 0usize;
+        let mut hoisted_gpr_count = 0usize;
         let mut hoisted_vec_load_count = 0usize;
         let mut hoisted_scalar_load_count = 0usize;
         let mut hoisted_vec_loads: HashMap<(LicmPtrRoot, u32, u32), VirtualRegisterId> =
@@ -1223,8 +1248,27 @@ pub(super) fn hoist_loop_invariants(
                             _ => true,
                         });
 
+                    let defines_gpr = inst.operands.iter().any(|o| {
+                        o.access == RegisterOperandAccess::Def
+                            && gpr_vregs.contains(&o.virtual_register)
+                    });
+                    let gpr_hoist_allowed = if !defines_gpr {
+                        true
+                    } else if matches!(
+                        inst.kind,
+                        SelectedInstructionKind::AddressOffset { byte_offset }
+                            if byte_offset < 4096
+                    ) {
+                        // A 1-cycle `add x, base, #imm12` cannot be rematerialized if spilled;
+                        // only hoist it when comfortable GPR headroom remains.
+                        hoisted_gpr_count + CHEAP_ADDRESS_OFFSET_EXTRA_RESERVE < gpr_pressure_budget
+                    } else {
+                        hoisted_gpr_count < gpr_pressure_budget
+                    };
+
                     if common_ok
                         && hoisted_scalar_count < MAX_HOISTED_PER_LOOP
+                        && gpr_hoist_allowed
                         && is_licm_hoistable_kind(&inst.kind)
                     {
                         for op in &mut inst.operands {
@@ -1242,6 +1286,9 @@ pub(super) fn hoist_loop_invariants(
                         }
                         to_hoist.push(inst);
                         hoisted_scalar_count += 1;
+                        if defines_gpr {
+                            hoisted_gpr_count += 1;
+                        }
                         hoisted_any = true;
                         total_changed = true;
                         continue;
@@ -1438,7 +1485,9 @@ pub(super) fn hoist_loop_invariants(
                                     total_changed = true;
                                     continue;
                                 }
-                                if hoisted_scalar_load_count < gpr_headroom {
+                                if hoisted_scalar_load_count < gpr_headroom
+                                    && hoisted_gpr_count < gpr_pressure_budget
+                                {
                                     inst.operands[0].virtual_register = effective_ptr;
                                     loop_defs.remove(&dst_vreg);
                                     if !is_pure_provenance(&inst.provenance) {
@@ -1448,6 +1497,7 @@ pub(super) fn hoist_loop_invariants(
                                     hoisted_mem_insts.insert(inst.id);
                                     to_hoist.push(inst);
                                     hoisted_scalar_load_count += 1;
+                                    hoisted_gpr_count += 1;
                                     hoisted_any = true;
                                     total_changed = true;
                                     continue;

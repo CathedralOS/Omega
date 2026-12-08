@@ -120,6 +120,7 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | ScalarFloatUnaryReg { .. }
         | ScalarFloatCompareReg { .. }
         | ScalarFloatCompareFlags { .. }
+        | SelectI64 { .. }
         | CopyFloat64
         | PackedSubF32x4Reg
         | PackedMulF32x4Reg
