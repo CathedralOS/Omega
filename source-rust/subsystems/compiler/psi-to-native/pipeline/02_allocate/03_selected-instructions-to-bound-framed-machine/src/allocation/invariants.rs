@@ -1,3 +1,5 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 /*
   Always-on O(N) post-allocation, spill-slot, and frame-layout invariant verifier.
 

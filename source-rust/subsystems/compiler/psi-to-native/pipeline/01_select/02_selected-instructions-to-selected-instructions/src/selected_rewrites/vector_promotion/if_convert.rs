@@ -45,63 +45,15 @@ const MAX_TOTAL_NON_COPY: usize = 4;
 const MAX_SELECTS_PER_DIAMOND: usize = 4;
 
 fn is_if_convert_pure_kind(kind: &SelectedInstructionKind) -> bool {
-    matches!(
-        kind,
-        SelectedInstructionKind::MaterializeI64 { .. }
-            | SelectedInstructionKind::CopyI64
-            | SelectedInstructionKind::ExactAddI64 { .. }
-            | SelectedInstructionKind::WrappingAddI64
-            | SelectedInstructionKind::ExactAddI64Immediate { .. }
-            | SelectedInstructionKind::ExactSubtractI64 { .. }
-            | SelectedInstructionKind::WrappingSubtractI64
-            | SelectedInstructionKind::ExactSubtractI64Immediate { .. }
-            | SelectedInstructionKind::WrappingSubtractI64Immediate { .. }
-            | SelectedInstructionKind::ExactMultiplyI64 { .. }
-            | SelectedInstructionKind::WrappingMultiplyI64
-            | SelectedInstructionKind::BitwiseAndI64
-            | SelectedInstructionKind::BitwiseAndI64Mask { .. }
-            | SelectedInstructionKind::BitwiseOrI64
-            | SelectedInstructionKind::BitwiseXorI64
-            | SelectedInstructionKind::BitwiseNotI64
-            | SelectedInstructionKind::WrappingShiftLeftI64
-            | SelectedInstructionKind::WrappingShiftRightI64
-            | SelectedInstructionKind::WrappingShiftRightU64
-            | SelectedInstructionKind::ExactShiftLeftI64 { .. }
-            | SelectedInstructionKind::ExactShiftRightI64 { .. }
-            | SelectedInstructionKind::ExactShiftRightU64 { .. }
-            | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
-            | SelectedInstructionKind::ShiftRightU64Immediate { .. }
-            | SelectedInstructionKind::ShiftRightI64Immediate { .. }
-            | SelectedInstructionKind::RotateRightI64Immediate { .. }
-            | SelectedInstructionKind::ShiftedAluI64 { .. }
-            | SelectedInstructionKind::ZeroExtendU8
-            | SelectedInstructionKind::ZeroExtendU16
-            | SelectedInstructionKind::ZeroExtendU32
-            | SelectedInstructionKind::SignExtendI8
-            | SelectedInstructionKind::SignExtendI16
-            | SelectedInstructionKind::SignExtendI32
-            | SelectedInstructionKind::ExtendIntegerWord(_)
-            | SelectedInstructionKind::LeadingZerosU64
-            | SelectedInstructionKind::LeadingZerosU32
-            | SelectedInstructionKind::TrailingZerosU64
-            | SelectedInstructionKind::TrailingZerosU32
-            | SelectedInstructionKind::SwapBytesU64
-            | SelectedInstructionKind::SwapBytesU32
-            | SelectedInstructionKind::AddressOffset { .. }
-    )
+    kind.is_if_convert_pure()
 }
 
 fn is_pure_flag_setter(inst: &SelectedInstruction) -> bool {
-    matches!(
-        inst.kind,
-        SelectedInstructionKind::CompareI64
-            | SelectedInstructionKind::CompareI64Immediate { .. }
-            | SelectedInstructionKind::CompareI64Zero
-            | SelectedInstructionKind::ScalarFloatCompareFlags { .. }
-    ) && inst
-        .operands
-        .iter()
-        .all(|op| op.access == RegisterOperandAccess::Use)
+    inst.kind.is_pure_flag_setter()
+        && inst
+            .operands
+            .iter()
+            .all(|op| op.access == RegisterOperandAccess::Use)
 }
 
 fn successor_is_plain(succ: &selected_instructions::SelectedSuccessor) -> bool {

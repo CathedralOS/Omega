@@ -1,3 +1,5 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 /*
   Exhaustive frame-slot and local-slot introspection on `SelectedInstructionKind`.
 

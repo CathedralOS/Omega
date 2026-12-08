@@ -1,56 +1,14 @@
 use super::*;
 
-/// Instructions that cannot write external memory, so `ext_load8_origin` and
-/// `ext_load4_origin` remain valid across them. Any store, call, trap, atomic,
-/// or unrecognized instruction returns `false` so external-load tracking stays
-/// conservative.
+/// Instructions that cannot write external memory or trap, so `ext_load8_origin`
+/// and `ext_load4_origin` remain valid across them. Delegates to the exhaustive
+/// `SelectedInstructionKind::preserves_external_loads`.
 fn inst_preserves_ext_loads(kind: &SelectedInstructionKind) -> bool {
-    register_op_purity(kind).is_some()
-        || pointer_access(kind).is_some_and(|(writes, ..)| !writes)
-        || kind
-            .direct_frame_access()
-            .is_some_and(|(_, writes, ..)| !writes)
-        || matches!(
-            kind,
-            SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
-                | SelectedInstructionKind::CompareI64Zero
-                | SelectedInstructionKind::CompareI64
-                | SelectedInstructionKind::CompareI64Immediate { .. }
-                | SelectedInstructionKind::CompareMemI64 { .. }
-                | SelectedInstructionKind::CompareMemI64Immediate { .. }
-                | SelectedInstructionKind::ScalarFloatCompareFlags { .. }
-                | SelectedInstructionKind::BitwiseAndI64
-                | SelectedInstructionKind::BitwiseOrI64
-                | SelectedInstructionKind::BitwiseXorI64
-                | SelectedInstructionKind::BitwiseNotI64
-                | SelectedInstructionKind::WrappingShiftLeftI64
-                | SelectedInstructionKind::WrappingShiftRightI64
-                | SelectedInstructionKind::WrappingShiftRightU64
-                | SelectedInstructionKind::ExactShiftLeftI64 { .. }
-                | SelectedInstructionKind::ExactShiftRightI64 { .. }
-                | SelectedInstructionKind::ExactShiftRightU64 { .. }
-                | SelectedInstructionKind::ZeroExtendU8
-                | SelectedInstructionKind::ZeroExtendU16
-                | SelectedInstructionKind::ZeroExtendU32
-                | SelectedInstructionKind::ExtendIntegerWord(_)
-                | SelectedInstructionKind::SignExtendI8
-                | SelectedInstructionKind::SignExtendI16
-                | SelectedInstructionKind::SignExtendI32
-        )
+    kind.preserves_external_loads()
 }
 
 pub(super) fn is_call_like_inst(kind: &SelectedInstructionKind) -> bool {
-    matches!(
-        kind,
-        SelectedInstructionKind::CallUnit { .. }
-            | SelectedInstructionKind::CallScalar { .. }
-            | SelectedInstructionKind::CallAggregate { .. }
-            | SelectedInstructionKind::InvokeNoNormal { .. }
-            | SelectedInstructionKind::HostedReadByte { .. }
-            | SelectedInstructionKind::HostedWriteByteI32 { .. }
-            | SelectedInstructionKind::SaveFloatingControl { .. }
-            | SelectedInstructionKind::RestoreFloatingControl { .. }
-    )
+    kind.is_call_or_barrier()
 }
 
 impl<'a> BlockCtx<'a> {
