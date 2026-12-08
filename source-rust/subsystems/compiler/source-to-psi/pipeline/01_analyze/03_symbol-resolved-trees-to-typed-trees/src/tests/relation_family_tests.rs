@@ -18,7 +18,7 @@ fn a_relation_family_ends_in_core_type() {
             &[
                 (
                     0,
-                    "foundation.omg",
+                    "proof/foundation.omg",
                     include_str!(concat!(
                         env!("CARGO_MANIFEST_DIR"),
                         "/../../../../../../../source/library/core/proof/foundation.omg"

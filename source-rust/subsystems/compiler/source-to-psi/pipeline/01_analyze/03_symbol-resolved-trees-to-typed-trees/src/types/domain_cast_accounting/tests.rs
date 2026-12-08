@@ -42,7 +42,7 @@ fn source_result(
         }
     }
     let mut top_level_bindings = Vec::new();
-    for (_, _, _, unit) in &units {
+    for &(is_core_unit, _, _, ref unit) in &units {
         for item in unit.root_items() {
             let syntax_trees::item::Item::Use(syntax_trees::item::UseItem {
                 root,
@@ -58,11 +58,16 @@ fn source_result(
                 .identifier_path_members(*components)
                 .iter()
                 .map(|part| part.as_str(unit));
-            assert_eq!(root.as_ref().map(|name| name.as_str(unit)), Some("omega"));
-            assert_eq!(
-                (components.next(), components.next()),
-                (Some("language"), Some("core"))
-            );
+            match root.as_ref().map(|name| name.as_str(unit)) {
+                Some("omega") => {
+                    assert_eq!(
+                        (components.next(), components.next()),
+                        (Some("language"), Some("core"))
+                    );
+                }
+                None if is_core_unit => {}
+                other => panic!("unexpected import root in fixture: {other:?}"),
+            }
             let mut path = components.collect::<std::path::PathBuf>();
             path.set_extension("omg");
             let target_id = units

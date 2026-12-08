@@ -452,24 +452,37 @@ impl SymbolTable {
     }
 
     fn is_explicit_import_core_file(&self, symbol: SymbolHandle) -> bool {
-        use language_core::bundled_files::BundledFile;
         let Some(sources) = self.sources.as_deref() else {
             return false;
         };
         let Some(source_span) = self.provenance_source_span(symbol) else {
             return false;
         };
+        let Some(file) = sources.file_at(source_span) else {
+            return false;
+        };
+        let Ok(relative) = file.path.strip_prefix(&file.package_root) else {
+            return false;
+        };
+        let normalized = relative.to_string_lossy().replace('\\', "/");
         matches!(
-            sources.bundled_core_file(source_span.source_id),
-            Some(
-                BundledFile::CoreAccess
-                    | BundledFile::CoreAtomic
-                    | BundledFile::CoreByteObservation
-                    | BundledFile::CoreIndexing
-                    | BundledFile::CoreInteger
-                    | BundledFile::CoreNumericPolicy
-                    | BundledFile::CoreReflect
-            )
+            normalized.as_str(),
+            "collections/byte_observation.omg"
+                | "collections/indexing.omg"
+                | "concurrency/atomic.omg"
+                | "crypto/blake3.omg"
+                | "crypto/sha256.omg"
+                | "float/float.omg"
+                | "float/float_accuracy.omg"
+                | "math/complex.omg"
+                | "math/linear_algebra.omg"
+                | "memory/access.omg"
+                | "numeric/integer.omg"
+                | "numeric/numeric_policy.omg"
+                | "sandbox/datagram.omg"
+                | "sandbox/streams.omg"
+                | "types/reflect.omg"
+                | "wire/compact_binary.omg"
         )
     }
 
