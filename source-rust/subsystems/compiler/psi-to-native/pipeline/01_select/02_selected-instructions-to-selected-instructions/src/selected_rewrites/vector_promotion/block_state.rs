@@ -469,6 +469,11 @@ impl<'a> BlockCtx<'a> {
         self.clmul_origin.clear();
         self.bit_and_origin.clear();
         self.bit_andnot_origin.clear();
+        self.gpr_bytes.retain(|_, bytes| {
+            !bytes
+                .iter()
+                .any(|b| matches!(b, SymByte::VecLaneByte { .. }))
+        });
         for bytes in self.slot_bytes.values_mut() {
             for b in bytes.iter_mut() {
                 if !matches!(b, SymByte::Const(_)) {

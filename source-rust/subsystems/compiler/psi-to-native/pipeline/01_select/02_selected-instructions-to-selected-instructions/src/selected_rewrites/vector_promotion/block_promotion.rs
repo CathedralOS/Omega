@@ -817,7 +817,12 @@ impl<'a> BlockCtx<'a> {
                         self.vec_high8_zero
                             .insert(inst.operands[0].virtual_register, true);
                         out.push(inst.clone());
-                    } else if is_call_like_inst(&inst.kind) {
+                    } else if is_call_like_inst(&inst.kind)
+                        || matches!(
+                            inst.kind,
+                            SelectedInstructionKind::NormalizedForeignCall { .. }
+                        )
+                    {
                         self.flush_all_pending(&mut out)?;
                         self.clear_call_clobbered_state();
                         out.push(inst.clone());

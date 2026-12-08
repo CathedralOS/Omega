@@ -1553,7 +1553,10 @@ fn promote_function(
             forwarded_state.insert(target_idx, ctx.save_state());
             ctx.pending_vec_writes.clear();
         } else {
-            // 1. Resolve incoming `VECTOR128` BlockParameter arguments for every promoted successor.
+            // 1. Resolve incoming `VECTOR128` BlockParameter arguments for every promoted successor,
+            //    caching per `(slot, offset)` so multi-edge terminators share one resolved value.
+            let mut resolved_chunks: HashMap<(LocalStorageSlotId, u32), VirtualRegisterId> =
+                HashMap::new();
             let mut resolved_edges: Vec<(usize, Vec<(&VecBlockParam, VirtualRegisterId)>)> =
                 Vec::new();
             for &(edge_ord, succ_idx) in &cfg.succs[block_idx] {
@@ -1562,9 +1565,16 @@ fn promote_function(
                 }
                 let mut pairs = Vec::with_capacity(block_vec_params[succ_idx].len());
                 for vp in &block_vec_params[succ_idx] {
-                    let (_, arg_vreg) = ctx.resolve_packed_local_slice(
-                        &mut out, vp.slot, vp.offset, 16, false, None,
-                    )?;
+                    let arg_vreg = if let Some(&cached) = resolved_chunks.get(&(vp.slot, vp.offset))
+                    {
+                        cached
+                    } else {
+                        let (_, resolved) = ctx.resolve_packed_local_slice(
+                            &mut out, vp.slot, vp.offset, 16, false, None,
+                        )?;
+                        resolved_chunks.insert((vp.slot, vp.offset), resolved);
+                        resolved
+                    };
                     pairs.push((vp, arg_vreg));
                 }
                 resolved_edges.push((edge_ord, pairs));
@@ -1648,56 +1658,96 @@ fn promote_function(
                     .map(|p| p.param_vreg)
                     .collect();
 
+                // Group successor parameter vregs by `(slot, offset)` across all outgoing edges
+                // so a multi-successor block emits at most one `PackedCopy128Reg` per chunk.
+                // Emitting separate copies per edge would make both copies live at the terminator
+                // and interfere whenever the two successors later merge into the same home.
+                let mut chunk_succ_params: HashMap<
+                    (LocalStorageSlotId, u32),
+                    Vec<VirtualRegisterId>,
+                > = HashMap::new();
+                for (_, pairs) in &resolved_edges {
+                    for &(vp, _) in pairs {
+                        chunk_succ_params
+                            .entry((vp.slot, vp.offset))
+                            .or_default()
+                            .push(vp.param_vreg);
+                    }
+                }
+                let mut chunk_final_arg: HashMap<(LocalStorageSlotId, u32), VirtualRegisterId> =
+                    HashMap::new();
+                let mut used_arg_chunk: HashMap<VirtualRegisterId, (LocalStorageSlotId, u32)> =
+                    HashMap::new();
+
                 for (edge_ord, pairs) in resolved_edges {
-                    let mut used_on_edge: HashSet<VirtualRegisterId> = HashSet::new();
                     let mut final_bindings = Vec::with_capacity(pairs.len());
-                    for (vp, mut arg_vreg) in pairs {
-                        let matching_param_in_b = block_vec_params[block_idx]
-                            .iter()
-                            .find(|p| p.slot == vp.slot && p.offset == vp.offset)
-                            .map(|p| p.param_vreg);
-                        let dup_on_edge = !used_on_edge.insert(arg_vreg);
-                        let is_param_mismatch = block_param_set.contains(&arg_vreg)
-                            && Some(arg_vreg) != matching_param_in_b;
-                        let is_ec_or_interferes = if let Some(&(def_idx, is_ec)) =
-                            def_info.get(&arg_vreg)
-                        {
-                            is_ec
-                                || matching_param_in_b
-                                    .is_some_and(|p| last_use.get(&p).is_some_and(|&u| u > def_idx))
+                    for (vp, raw_arg_vreg) in pairs {
+                        let chunk_key = (vp.slot, vp.offset);
+                        let arg_vreg = if let Some(&chosen) = chunk_final_arg.get(&chunk_key) {
+                            chosen
                         } else {
-                            Some(arg_vreg) != matching_param_in_b
+                            let matching_param_in_b = block_vec_params[block_idx]
+                                .iter()
+                                .find(|p| p.slot == vp.slot && p.offset == vp.offset)
+                                .map(|p| p.param_vreg);
+                            let dup_other_chunk = used_arg_chunk
+                                .get(&raw_arg_vreg)
+                                .is_some_and(|&owner| owner != chunk_key);
+                            let is_param_mismatch = block_param_set.contains(&raw_arg_vreg)
+                                && Some(raw_arg_vreg) != matching_param_in_b;
+                            let succ_params = chunk_succ_params
+                                .get(&chunk_key)
+                                .map(Vec::as_slice)
+                                .unwrap_or(&[]);
+                            let is_ec_or_interferes =
+                                if let Some(&(def_idx, is_ec)) = def_info.get(&raw_arg_vreg) {
+                                    is_ec
+                                        || succ_params
+                                            .iter()
+                                            .any(|p| last_use.get(p).is_some_and(|&u| u > def_idx))
+                                        || matching_param_in_b.is_some_and(|p| {
+                                            last_use.get(&p).is_some_and(|&u| u > def_idx)
+                                        })
+                                } else {
+                                    Some(raw_arg_vreg) != matching_param_in_b
+                                        && succ_params.iter().any(|&p| raw_arg_vreg != p)
+                                };
+                            let unsupported_origin = ctx
+                                .added_vregs
+                                .iter()
+                                .chain(function.virtual_registers.iter())
+                                .find(|r| r.id == raw_arg_vreg)
+                                .is_some_and(|r| {
+                                    !matches!(
+                                        r.origin,
+                                        VirtualRegisterOrigin::EntryParameter { .. }
+                                            | VirtualRegisterOrigin::BlockParameter { .. }
+                                            | VirtualRegisterOrigin::InstructionResult { .. }
+                                            | VirtualRegisterOrigin::InstructionScratch { .. }
+                                    )
+                                });
+                            let chosen = if dup_other_chunk
+                                || is_param_mismatch
+                                || is_ec_or_interferes
+                                || unsupported_origin
+                            {
+                                let ck = copy_key.ok_or_else(StructuralRewriteError::custody)?;
+                                let (_, copied) = ctx.emit_def_inst(
+                                    &mut out,
+                                    SelectedInstructionKind::PackedCopy128Reg,
+                                    ck,
+                                    &[raw_arg_vreg],
+                                    true,
+                                    SelectedInstructionProvenance::default(),
+                                )?;
+                                copied
+                            } else {
+                                used_arg_chunk.insert(raw_arg_vreg, chunk_key);
+                                raw_arg_vreg
+                            };
+                            chunk_final_arg.insert(chunk_key, chosen);
+                            chosen
                         };
-                        let unsupported_origin = ctx
-                            .added_vregs
-                            .iter()
-                            .chain(function.virtual_registers.iter())
-                            .find(|r| r.id == arg_vreg)
-                            .is_some_and(|r| {
-                                !matches!(
-                                    r.origin,
-                                    VirtualRegisterOrigin::EntryParameter { .. }
-                                        | VirtualRegisterOrigin::BlockParameter { .. }
-                                        | VirtualRegisterOrigin::InstructionResult { .. }
-                                        | VirtualRegisterOrigin::InstructionScratch { .. }
-                                )
-                            });
-                        if dup_on_edge
-                            || is_param_mismatch
-                            || is_ec_or_interferes
-                            || unsupported_origin
-                        {
-                            let ck = copy_key.ok_or_else(StructuralRewriteError::custody)?;
-                            let (_, copied) = ctx.emit_def_inst(
-                                &mut out,
-                                SelectedInstructionKind::PackedCopy128Reg,
-                                ck,
-                                &[arg_vreg],
-                                true,
-                                SelectedInstructionProvenance::default(),
-                            )?;
-                            arg_vreg = copied;
-                        }
                         let arg_sv = ensure_edge_arg_source_value(
                             arg_vreg,
                             ctx.added_vregs,
