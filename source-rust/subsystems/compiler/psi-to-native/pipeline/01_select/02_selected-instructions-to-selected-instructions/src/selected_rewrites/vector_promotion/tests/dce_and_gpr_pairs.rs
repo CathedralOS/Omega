@@ -2848,3 +2848,228 @@ fn dead_local_store_elimination_preserves_stores_read_by_direct_frame_loads() {
         );
     }
 }
+
+/// `normalize_baseline_addressing` must defer folding when
+/// `SelectedPackedVectorPromotion` is selected so `FrameAddress + Load`
+/// stays canonical for scalar replacement and dead local store elimination,
+/// while still folding baseline builds that do not select promotion.
+#[test]
+fn baseline_addressing_defers_for_packed_promotion_so_local_slots_promote_while_baseline_folds() {
+    use optimization_core::{Optimization, OptimizationSelections, OptimizationUnitIdentity};
+    use selected_instructions::{
+        FrameStorageSlotId, SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+        SelectedInstructionProvenance, SelectedProgram, VirtualRegister, VirtualRegisterId,
+        VirtualRegisterOrigin,
+    };
+    use std::sync::Arc;
+
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let fa_key = keys.frame_address.unwrap();
+        let store64_key = keys.store64.unwrap();
+        let load64_key = keys.load64.unwrap();
+        let store_key = keys.store.unwrap();
+        let ret_key = keys.return_unit;
+
+        let fa_row = env.constraint(fa_key).unwrap();
+        let store64_row = env.constraint(store64_key).unwrap();
+        let load64_row = env.constraint(load64_key).unwrap();
+        let store_row = env.constraint(store_key).unwrap();
+        let gp_class = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+
+        let slot = LocalStorageSlotId::Inlined {
+            call_site: 0,
+            slot_index: 0,
+        };
+        let ext_out = VirtualRegisterId(0);
+        let val64 = VirtualRegisterId(1);
+        let slot_ptr = VirtualRegisterId(2);
+        let loaded64 = VirtualRegisterId(3);
+
+        let mk_inst = |id: u32,
+                       kind: SelectedInstructionKind,
+                       key: register_model::RegisterConstraintKey,
+                       row: &register_model::RegisterInstructionConstraint,
+                       regs: &[VirtualRegisterId]| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: regs
+                .iter()
+                .enumerate()
+                .map(|(i, r)| op_from(row, i, *r))
+                .collect(),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        let make_program = || {
+            let func = base_function(
+                vec![SelectedLocalStorageSlot {
+                    id: slot,
+                    byte_size: 8,
+                    alignment: 8,
+                }],
+                vec![
+                    VirtualRegister {
+                        id: ext_out,
+                        scalar_type: i64_ty(),
+                        class: gp_class,
+                        origin: VirtualRegisterOrigin::EntryParameter {
+                            parameter_index: 0,
+                            source_value: ValueId::new(1).unwrap(),
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: val64,
+                        scalar_type: i64_ty(),
+                        class: gp_class,
+                        origin: VirtualRegisterOrigin::EntryParameter {
+                            parameter_index: 1,
+                            source_value: ValueId::new(2).unwrap(),
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: slot_ptr,
+                        scalar_type: i64_ty(),
+                        class: gp_class,
+                        origin: VirtualRegisterOrigin::InstructionResult {
+                            instruction: SelectedInstructionId(2),
+                            source_value: ValueId::new(3).unwrap(),
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: loaded64,
+                        scalar_type: i64_ty(),
+                        class: gp_class,
+                        origin: VirtualRegisterOrigin::InstructionResult {
+                            instruction: SelectedInstructionId(3),
+                            source_value: ValueId::new(4).unwrap(),
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                ],
+                vec![
+                    mk_inst(
+                        1,
+                        SelectedInstructionKind::Store64 {
+                            slot: FrameStorageSlotId::Local(slot),
+                            byte_offset: 0,
+                        },
+                        store64_key,
+                        store64_row,
+                        &[val64],
+                    ),
+                    mk_inst(
+                        2,
+                        SelectedInstructionKind::FrameAddress {
+                            slot: FrameStorageSlotId::Local(slot),
+                            byte_offset: 0,
+                        },
+                        fa_key,
+                        fa_row,
+                        &[slot_ptr],
+                    ),
+                    mk_inst(
+                        3,
+                        SelectedInstructionKind::Load64 { byte_offset: 0 },
+                        load64_key,
+                        load64_row,
+                        &[slot_ptr, loaded64],
+                    ),
+                    mk_inst(
+                        4,
+                        SelectedInstructionKind::Store {
+                            byte_offset: 0,
+                            byte_size: 8,
+                        },
+                        store_key,
+                        store_row,
+                        &[ext_out, loaded64],
+                    ),
+                ],
+                SelectedInstructionId(5),
+                ret_key,
+            );
+            let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
+            plan.target = target;
+            plan.entry = func.machine;
+            plan.functions = vec![func].into();
+            SelectedProgram {
+                work_schedule: plan.work_schedule,
+                plan: Arc::new(plan),
+                optimization_unit: OptimizationUnitIdentity::from_bytes([9; 32]),
+            }
+        };
+
+        // Positive twin: when SelectedPackedVectorPromotion is selected,
+        // normalize_baseline_addressing leaves FrameAddress + Load64 canonical
+        // so promote_and_simplify eliminates the entire local-slot round-trip.
+        let mut promoted = make_program();
+        let promoted_sel =
+            OptimizationSelections::new([Optimization::SelectedPackedVectorPromotion]).unwrap();
+        crate::selected_rewrites::vector_promotion::normalize_baseline_addressing(
+            &mut promoted,
+            &env,
+            &promoted_sel,
+        )
+        .unwrap();
+        assert!(
+            !promoted.plan.functions[0].blocks[0]
+                .instructions
+                .iter()
+                .any(|i| matches!(i.kind, SelectedInstructionKind::Load64Frame { .. })),
+            "{target:?}: normalize_baseline_addressing must defer Load64Frame folding when SelectedPackedVectorPromotion is selected"
+        );
+        let mut funcs: Vec<_> = promoted.plan.functions.iter().cloned().collect();
+        promote_and_simplify(&mut funcs, &env).unwrap();
+        let kinds: Vec<_> = funcs[0].blocks[0]
+            .instructions
+            .iter()
+            .map(|i| i.kind)
+            .collect();
+        assert!(
+            !kinds.iter().any(|k| matches!(
+                k,
+                SelectedInstructionKind::Store64 { .. }
+                    | SelectedInstructionKind::FrameAddress { .. }
+                    | SelectedInstructionKind::Load64 { .. }
+                    | SelectedInstructionKind::Load64Frame { .. }
+            )),
+            "{target:?}: promote_and_simplify should eliminate the local-slot round-trip: {kinds:?}"
+        );
+        assert_eq!(
+            funcs[0].blocks[0].instructions.len(),
+            1,
+            "{target:?}: only the external store should survive: {kinds:?}"
+        );
+
+        // Negative twin: baseline build without SelectedPackedVectorPromotion
+        // still folds FrameAddress + Load64 into Load64Frame.
+        let mut baseline = make_program();
+        let baseline_sel = OptimizationSelections::new([]).unwrap();
+        crate::selected_rewrites::vector_promotion::normalize_baseline_addressing(
+            &mut baseline,
+            &env,
+            &baseline_sel,
+        )
+        .unwrap();
+        assert!(
+            baseline.plan.functions[0].blocks[0]
+                .instructions
+                .iter()
+                .any(|i| matches!(i.kind, SelectedInstructionKind::Load64Frame { .. })),
+            "{target:?}: baseline build without SelectedPackedVectorPromotion must still fold FrameAddress + Load64 into Load64Frame"
+        );
+    }
+}
