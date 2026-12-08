@@ -17,6 +17,11 @@
           "id": "intel-xeon-2c-8g",
           "label": "Intel Xeon @ 2.30GHz (2c · 8 GiB)",
           "file": "linux_x86_64--intel-xeon-2c-8g.json"
+        },
+        {
+          "id": "intel-i7-11800h-8c-32g",
+          "label": "Intel Core i7-11800H (8c/16t · 32 GiB)",
+          "file": "linux_x86_64--intel-i7-11800h-8c-32g.json"
         }
       ]
     },
