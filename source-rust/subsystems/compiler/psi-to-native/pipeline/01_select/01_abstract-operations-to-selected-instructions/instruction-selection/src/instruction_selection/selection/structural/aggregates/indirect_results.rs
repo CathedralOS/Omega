@@ -151,24 +151,26 @@ pub(crate) fn returned(
         .ok_or_else(|| invalid())?
         .place;
     let pointer = builder.transport.result_pointer.ok_or_else(|| invalid())?;
-    super::super::byte_copy::copy(
-        builder,
-        selected_instructions::SelectedMemoryAccessOrigin::Block(block.id),
-        Default::default(),
-        super::super::byte_copy::CopyEnd {
-            place,
-            pointer: input,
-            byte_offset: 0,
-            elements: &[],
-        },
-        super::super::byte_copy::CopyEnd {
-            place: destination,
-            pointer,
-            byte_offset: 0,
-            elements: &[],
-        },
-        placement.shape.byte_size,
-    )?;
+    if input != pointer {
+        super::super::byte_copy::copy(
+            builder,
+            selected_instructions::SelectedMemoryAccessOrigin::Block(block.id),
+            Default::default(),
+            super::super::byte_copy::CopyEnd {
+                place,
+                pointer: input,
+                byte_offset: 0,
+                elements: &[],
+            },
+            super::super::byte_copy::CopyEnd {
+                place: destination,
+                pointer,
+                byte_offset: 0,
+                elements: &[],
+            },
+            placement.shape.byte_size,
+        )?;
+    }
     for (owner, call) in cleanup_calls {
         crate::instruction_selection::selection::construction::scalar_graph::cleanup_call::emit(
             function,

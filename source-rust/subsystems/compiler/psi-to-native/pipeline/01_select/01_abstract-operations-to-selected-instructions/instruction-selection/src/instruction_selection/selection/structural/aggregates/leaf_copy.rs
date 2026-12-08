@@ -50,6 +50,26 @@ pub(crate) fn copy(
             .extend(row.work.iter().cloned());
         return Ok(());
     }
+    if let Some((pointer, emitted_instruction)) =
+        same_block_leaf_copy_alias(function, row, builder)?
+    {
+        if !emitted_instruction {
+            builder.pending_provenance.operations.push(row.operation);
+            builder
+                .pending_provenance
+                .work
+                .extend(row.work.iter().cloned());
+            for index in indices {
+                builder.pending_provenance.values.push(index.operand.value);
+                builder
+                    .pending_provenance
+                    .obligations
+                    .push(index.obligation);
+            }
+        }
+        builder.transport.pointers.push((result.place, pointer));
+        return Ok(());
+    }
     let slot = builder.transport.push_structural_local_slot(
         row.operation,
         result.place,
@@ -383,6 +403,160 @@ fn immutable_copy_alias(
         *byte_offset,
     )?;
     Ok(Some((adjusted, true)))
+}
+
+/// A same-block `StructuralLeafCopy` whose unmutated result never escapes its
+/// defining block and sees no intervening memory mutation before its last use
+/// aliases the computed source projection address directly, avoiding both the
+/// local stack slot and the intermediate byte copy.
+fn same_block_leaf_copy_alias(
+    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    row: &LegalizedScalarInstruction,
+    builder: &mut Builder<'_>,
+) -> Result<Option<(VirtualRegisterId, bool)>, SelectedInstructionError> {
+    let LegalizedScalarInstructionKind::StructuralLeafCopy {
+        result,
+        source,
+        byte_offset,
+        shape,
+        indices,
+        path,
+        ..
+    } = &row.kind
+    else {
+        return Ok(None);
+    };
+    let operation_operands::structural_stores::StructuralCopyPath::Ordinary(segments) = path else {
+        return Ok(None);
+    };
+    if shape.byte_size == 0
+        || !result.claims.is_empty()
+        || !result.qualification_establishments.is_empty()
+        || !matches!(
+            result.multiplicity,
+            terminal_psi::StructuralMultiplicity::Unrestricted
+                | terminal_psi::StructuralMultiplicity::Affine
+        )
+        || super::place_aliasing::is_view_descriptor(function, result.structural_type)
+        || !builder
+            .transport
+            .place_aliasing
+            .is_same_block_unmutated_leaf_copy(row.operation, result.place)
+        || function.structural.is_none()
+    {
+        return Ok(None);
+    }
+    let Some(root) =
+        crate::instruction_selection::selection::reference_input::root_type(function, *source)
+    else {
+        return Ok(None);
+    };
+    let geometry = if segments.is_empty() {
+        if *byte_offset != 0
+            || !indices.is_empty()
+            || super::place_aliasing::is_view_descriptor(function, root)
+        {
+            return Ok(None);
+        }
+        let Ok(src_shape) = function.geometry().shape(root) else {
+            return Ok(None);
+        };
+        if src_shape.byte_size < shape.byte_size || src_shape.alignment < shape.alignment {
+            return Ok(None);
+        }
+        None
+    } else {
+        let Some(geom) = leaf_copy_geometry(
+            root,
+            crate::instruction_selection::selection::arrival_parameter_input::parameter(
+                function, *source,
+            ),
+            segments,
+            result.structural_type,
+            function.geometry(),
+        )
+        .filter(|geom| geom.readable) else {
+            return Ok(None);
+        };
+        if geom.byte_offset != *byte_offset
+            || geom.pointer_slots.iter().any(|slot| slot.scalar_descriptor)
+            || !crate::instruction_selection::structural_inputs::runtime_indices_match(
+                indices,
+                &geom.elements,
+            )
+            || !byte_offset.is_multiple_of(u32::from(shape.alignment))
+            || !indices
+                .iter()
+                .all(|index| index.stride.is_multiple_of(u32::from(shape.alignment)))
+        {
+            return Ok(None);
+        }
+        let Ok(region_decl) = function.geometry().declaration(geom.region_root) else {
+            return Ok(None);
+        };
+        let backing_alignment = match &region_decl.shape {
+            terminal_psi::StructuralTypeShape::ElementView { element, .. } => {
+                let Ok(elem_shape) = function.geometry().shape(*element) else {
+                    return Ok(None);
+                };
+                elem_shape.alignment
+            }
+            other if other.is_borrowed_byte_carrier() => 1,
+            _ => {
+                let Ok(region_shape) = function.geometry().shape(geom.region_root) else {
+                    return Ok(None);
+                };
+                region_shape.alignment
+            }
+        };
+        if backing_alignment < shape.alignment {
+            return Ok(None);
+        }
+        Some(geom)
+    };
+
+    let before_instructions = builder.instructions.len();
+    let pointer_slots = geometry
+        .as_ref()
+        .map_or(&[][..], |geom| geom.pointer_slots.as_slice());
+    let (input, pointer_slots) = if geometry.is_some() {
+        projection_origin(function, builder, row, *source, *byte_offset, pointer_slots)?
+    } else {
+        let mut pointers = builder
+            .transport
+            .pointers
+            .iter()
+            .filter(|(place, _)| *place == *source);
+        let Some((_, pointer)) = pointers.next() else {
+            return Ok(None);
+        };
+        if pointers.next().is_some() {
+            return Ok(None);
+        }
+        (Some(*pointer), pointer_slots)
+    };
+    let Some(input) = input else {
+        return Ok(None);
+    };
+    let (input, leaf_index) =
+        cross_references(builder, row, *source, input, indices, pointer_slots)?;
+    let leaf_indices = indices.get(leaf_index..).ok_or(invalid())?;
+    let input = scale(builder, row, *source, *byte_offset, input, leaf_indices)?;
+    let input = if *byte_offset == 0 {
+        input
+    } else {
+        super::super::encoded_scalar::backing_address(
+            builder,
+            row,
+            result.place,
+            input,
+            *byte_offset,
+        )?
+    };
+    Ok(Some((
+        input,
+        builder.instructions.len() > before_instructions,
+    )))
 }
 
 /// A whole-place copy of a fragment-resident immutable aggregate forwards the
