@@ -121,6 +121,18 @@ impl TypedTrees {
             .filter_map(|(_, prepared)| self.closed_requirement_record(prepared))
     }
 
+    pub fn closed_requirement_applications_for_template(
+        &self,
+        template: SymbolHandle,
+    ) -> impl Iterator<Item = ClosedRequirementApplication<'_>> {
+        self.applied_callable_signatures
+            .requirement_instance_rows_for_template(template)
+            .iter()
+            .filter_map(|&row| {
+                self.closed_requirement_record(self.applied_callable_signatures.get(row))
+            })
+    }
+
     pub fn closed_requirement_application(
         &self,
         instance: SymbolHandle,
@@ -620,9 +632,11 @@ impl TypedTrees {
                     .ok_or("closed requirement has no complete portable local operand")
             })
             .collect::<Result<Vec<_>, _>>()?;
-        if let Some(existing) = self.closed_requirement_applications().find(|existing| {
-            existing.declaring_trait == declaring_trait
-                && existing.template == template
+        if let Some(existing) = self
+            .closed_requirement_applications_for_template(template)
+            .find(|existing| {
+                existing.declaring_trait == declaring_trait
+                    && existing.template == template
                 && self.requirement_application_matches_contract_scope(
                     existing.signature.symbol,
                     &receiving_scope,

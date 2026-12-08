@@ -61,6 +61,7 @@ pub(crate) struct AppliedCallableTable {
     invocation_groups: Arena<InvocationGroup>,
     row_links: Vec<RowLink>,
     requirement_instances: arena::HandleKeyMap<SymbolHandle, Vec<CallableRow>>,
+    requirement_instances_by_template: arena::HandleKeyMap<SymbolHandle, Vec<CallableRow>>,
 }
 
 impl From<Arena<AppliedCallableSignature>> for AppliedCallableTable {
@@ -160,8 +161,8 @@ impl AssociationLayout {
                     .checked_mul(std::mem::size_of::<CallableRow>())?,
             )?
             .checked_add(self.requirement_instance_rows.checked_mul(
-                std::mem::size_of::<(SymbolHandle, Vec<CallableRow>)>()
-                    + std::mem::size_of::<CallableRow>(),
+                2 * (std::mem::size_of::<(SymbolHandle, Vec<CallableRow>)>()
+                    + std::mem::size_of::<CallableRow>()),
             )?)
     }
 }
@@ -181,6 +182,7 @@ impl AppliedCallableTable {
             invocation_groups: Arena::with_capacity(layout.associated_rows),
             row_links: vec![RowLink::default(); layout.row_slots],
             requirement_instances: arena::HandleKeyMap::default(),
+            requirement_instances_by_template: arena::HandleKeyMap::default(),
         };
         for row in rows {
             table.publish_row(row);
@@ -243,8 +245,19 @@ impl AppliedCallableTable {
     }
 
     fn publish_row(&mut self, row: CallableRow) {
-        if let Some(symbol) = self.arena.get(row).requirement_instance_symbol() {
+        let entry = self.arena.get(row);
+        let instance_symbol = entry.requirement_instance_symbol();
+        let template_symbol = entry.requirement_instance_template();
+        if let Some(symbol) = instance_symbol {
             insert_callable_row_ordered(self.requirement_instances.entry(symbol).or_default(), row);
+        }
+        if let Some(template) = template_symbol {
+            insert_callable_row_ordered(
+                self.requirement_instances_by_template
+                    .entry(template)
+                    .or_default(),
+                row,
+            );
         }
         let Some((invocation, purpose)) = invocation_owner(self.arena.get(row)) else {
             return;
@@ -294,12 +307,23 @@ impl AppliedCallableTable {
     }
 
     fn remove_row(&mut self, row: CallableRow) {
-        if let Some(symbol) = self.arena.get(row).requirement_instance_symbol()
+        let entry = self.arena.get(row);
+        let instance_symbol = entry.requirement_instance_symbol();
+        let template_symbol = entry.requirement_instance_template();
+        if let Some(symbol) = instance_symbol
             && let Some(rows) = self.requirement_instances.get_mut(&symbol)
         {
             rows.retain(|&existing| existing != row);
             if rows.is_empty() {
                 self.requirement_instances.remove(&symbol);
+            }
+        }
+        if let Some(template) = template_symbol
+            && let Some(rows) = self.requirement_instances_by_template.get_mut(&template)
+        {
+            rows.retain(|&existing| existing != row);
+            if rows.is_empty() {
+                self.requirement_instances_by_template.remove(&template);
             }
         }
         let Some((invocation, purpose)) = invocation_owner(self.arena.get(row)) else {
@@ -346,6 +370,16 @@ impl AppliedCallableTable {
         self.requirement_instances
             .get(&symbol)
             .and_then(|rows| rows.first().copied())
+    }
+
+    pub(crate) fn requirement_instance_rows_for_template(
+        &self,
+        template: SymbolHandle,
+    ) -> &[CallableRow] {
+        self.requirement_instances_by_template
+            .get(&template)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
     }
 
     pub(crate) fn callback_rows(

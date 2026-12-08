@@ -412,12 +412,8 @@ fn selected_field(
         SymbolKind::Variant => program.symbols.get(owner).parent,
         _ => return None,
     };
-    let mut definitions = program
-        .data_definitions
-        .iter()
-        .filter(|definition| definition.symbol == data);
-    let definition = definitions.next()?;
-    if definitions.next().is_some() || !exact_top_level_data_symbol(program, definition) {
+    let definition = program.data_definitions.unique_by_symbol(data)?;
+    if !exact_top_level_data_symbol(program, definition) {
         return None;
     }
     let mut fields = program
@@ -648,10 +644,7 @@ fn applied_field_type<'program>(
             _ => None,
         })
         .and_then(|generic| {
-            let definition = program
-                .data_definitions
-                .iter()
-                .find(|definition| definition.symbol == owner)?;
+            let definition = program.data_definition_by_symbol(owner)?;
             let position = program
                 .data_type_parameters(definition.type_parameters)
                 .iter()
@@ -707,12 +700,8 @@ fn declared_data_field<'program>(
     symbol: SymbolHandle,
     member: &TableMemberExpression,
 ) -> Option<&'program DataField> {
-    let mut definitions = program
-        .data_definitions
-        .iter()
-        .filter(|definition| definition.symbol == symbol);
-    let definition = definitions.next()?;
-    if definitions.next().is_some() || !exact_top_level_data_symbol(program, definition) {
+    let definition = program.data_definitions.unique_by_symbol(symbol)?;
+    if !exact_top_level_data_symbol(program, definition) {
         return None;
     }
     if let Some(selected) = &member.case_variant {
@@ -810,6 +799,42 @@ fn sole_payload_field<'program>(
         .then_some(field)
 }
 
+fn find_machine_state(
+    program: &resolved::SymbolResolvedTrees,
+    state_symbol: SymbolHandle,
+) -> Option<&resolved::state::State> {
+    if state_symbol.is_valid() {
+        let parent = program.symbols.get(state_symbol).parent;
+        if parent.is_valid()
+            && program.symbols.get(parent).kind == SymbolKind::Machine
+            && let Some(machine) = program.machines.by_symbol(parent)
+        {
+            for &handle in program.machine_state_handles(machine.states) {
+                let state = program.machine_state(handle);
+                if state.symbol == state_symbol {
+                    return Some(state);
+                }
+            }
+        }
+    }
+    program
+        .tables
+        .declarations
+        .machine_states
+        .iter()
+        .find_map(|(_, state)| (state.symbol == state_symbol).then_some(state))
+}
+
+fn type_parameter_declared_type(
+    parameter: &resolved::data::TypeParameter,
+) -> Option<&TypeReference> {
+    match &parameter.kind {
+        resolved::data::TypeParameterKind::Const { type_reference }
+        | resolved::data::TypeParameterKind::Value { type_reference } => Some(type_reference),
+        _ => None,
+    }
+}
+
 fn inferred_capture_type<'program>(
     program: &'program resolved::SymbolResolvedTrees,
     expressions: &resolved::expression::ExpressionTable,
@@ -823,13 +848,7 @@ fn inferred_capture_type<'program>(
     if declaration.kind != SymbolKind::Local {
         return declared_symbol_type(program, symbol);
     }
-    let parent = declaration.parent;
-    let state = program
-        .tables
-        .declarations
-        .machine_states
-        .iter()
-        .find_map(|(_, state)| (state.symbol == parent).then_some(state))?;
+    let state = find_machine_state(program, declaration.parent)?;
     let (local, declared_type_ref) = program.state_local(state, symbol)?;
     // A dispatch saves its subject in a local of its own, which
     // has the subject's type exactly as an inferred `let` has
@@ -856,23 +875,54 @@ pub(crate) fn declared_symbol_type(
     }
     let declaration = program.symbols.get(symbol);
     match declaration.kind {
-        SymbolKind::TypeParameter => program
-            .tables
-            .declarations
-            .data_type_parameters
-            .iter()
-            .find_map(|(_, parameter)| {
-                if parameter.symbol != symbol {
-                    return None;
-                }
-                match &parameter.kind {
-                    resolved::data::TypeParameterKind::Const { type_reference }
-                    | resolved::data::TypeParameterKind::Value { type_reference } => {
-                        Some(type_reference)
+        SymbolKind::TypeParameter => {
+            if declaration.parent.is_valid() {
+                match program.symbols.get(declaration.parent).kind {
+                    SymbolKind::Data => {
+                        if let Some(definition) =
+                            program.data_definition_by_symbol(declaration.parent)
+                            && let Some(parameter) = program
+                                .data_type_parameters(definition.type_parameters)
+                                .iter()
+                                .find(|parameter| parameter.symbol == symbol)
+                        {
+                            return type_parameter_declared_type(parameter);
+                        }
                     }
-                    _ => None,
+                    SymbolKind::Machine => {
+                        if let Some(machine) = program.machines.by_symbol(declaration.parent)
+                            && let Some(parameter) = program
+                                .machine_type_parameters(machine)
+                                .iter()
+                                .find(|parameter| parameter.symbol == symbol)
+                        {
+                            return type_parameter_declared_type(parameter);
+                        }
+                    }
+                    SymbolKind::Trait => {
+                        if let Some(trait_def) = program.trait_definition(declaration.parent)
+                            && let Some(parameter) = program
+                                .data_type_parameters(trait_def.type_parameters)
+                                .iter()
+                                .find(|parameter| parameter.symbol == symbol)
+                        {
+                            return type_parameter_declared_type(parameter);
+                        }
+                    }
+                    _ => {}
                 }
-            }),
+            }
+            program
+                .tables
+                .declarations
+                .data_type_parameters
+                .iter()
+                .find_map(|(_, parameter)| {
+                    (parameter.symbol == symbol)
+                        .then(|| type_parameter_declared_type(parameter))
+                        .flatten()
+                })
+        }
         SymbolKind::Parameter
             if program.symbols.get(declaration.parent).kind == SymbolKind::Domain =>
         {
@@ -898,15 +948,35 @@ pub(crate) fn declared_symbol_type(
             let parameter = measure.parameter.as_ref()?;
             (parameter.symbol == symbol).then_some(&parameter.type_reference)
         }
-        SymbolKind::Parameter => program
-            .tables
-            .declarations
-            .state_parameters
-            .iter()
-            .find_map(|(_, parameter)| {
-                (parameter.symbol == symbol).then_some(&parameter.type_reference)
-            })
-            .or_else(|| {
+        SymbolKind::Parameter => {
+            let parent_kind = declaration
+                .parent
+                .is_valid()
+                .then(|| program.symbols.get(declaration.parent).kind);
+            if parent_kind == Some(SymbolKind::State)
+                && let Some(state) = find_machine_state(program, declaration.parent)
+                && let Some(parameter) = program
+                    .state_parameters(state.parameters)
+                    .iter()
+                    .find(|parameter| parameter.symbol == symbol)
+            {
+                return Some(&parameter.type_reference);
+            }
+            if parent_kind == Some(SymbolKind::Machine)
+                && let Some(machine) = program.machines.by_symbol(declaration.parent)
+            {
+                for &handle in program.machine_state_handles(machine.states) {
+                    let state = program.machine_state(handle);
+                    if let Some(parameter) = program
+                        .state_parameters(state.parameters)
+                        .iter()
+                        .find(|parameter| parameter.symbol == symbol)
+                    {
+                        return Some(&parameter.type_reference);
+                    }
+                }
+            }
+            let mathematical_parameter = || {
                 program
                     .tables
                     .declarations
@@ -928,19 +998,51 @@ pub(crate) fn declared_symbol_type(
                             _ => None,
                         }
                     })
-            }),
-        SymbolKind::Local => {
-            let state = program
+            };
+            if parent_kind == Some(SymbolKind::MathematicalDefinition) {
+                return mathematical_parameter().or_else(|| {
+                    program
+                        .tables
+                        .declarations
+                        .state_parameters
+                        .iter()
+                        .find_map(|(_, parameter)| {
+                            (parameter.symbol == symbol).then_some(&parameter.type_reference)
+                        })
+                });
+            }
+            program
                 .tables
                 .declarations
-                .machine_states
+                .state_parameters
                 .iter()
-                .find_map(|(_, state)| (state.symbol == declaration.parent).then_some(state))?;
+                .find_map(|(_, parameter)| {
+                    (parameter.symbol == symbol).then_some(&parameter.type_reference)
+                })
+                .or_else(mathematical_parameter)
+        }
+        SymbolKind::Local => {
+            let state = find_machine_state(program, declaration.parent)?;
             program
                 .state_local(state, symbol)
                 .map(|(_, declared_type)| declared_type)
         }
         SymbolKind::Field => {
+            if let Some(definition) = program.data_definition_by_symbol(declaration.parent)
+                && let Some(reference) = program.data_members(definition.members).iter().find_map(
+                    |member| match member {
+                        DataMember::Field(field)
+                            if field.symbol == symbol
+                                && exact_field_symbol(program, definition.symbol, field) =>
+                        {
+                            Some(&field.type_reference)
+                        }
+                        _ => None,
+                    },
+                )
+            {
+                return Some(reference);
+            }
             for definition in &program.data_definitions {
                 if let Some(reference) = program.data_members(definition.members).iter().find_map(
                     |member| match member {
