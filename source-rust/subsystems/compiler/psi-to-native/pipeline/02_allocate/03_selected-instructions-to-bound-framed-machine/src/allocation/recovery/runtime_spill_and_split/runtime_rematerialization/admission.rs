@@ -52,8 +52,9 @@ pub(crate) fn admit<'source>(
     environment: &'source ValidatedTargetRegisterEnvironment,
     budget: OptimizationWorkBudget,
     dominance: &BlockDominance,
-    local_batch: bool,
+    batch_uses: Option<&mut [BlockUsePositions]>,
 ) -> Result<Admission<'source>, RuntimeRematerializationError> {
+    let local_batch = batch_uses.is_some();
     let (plan, function) =
         crate::allocation::rewrites::plan_function(source, function_index, environment, || {
             RuntimeRematerializationError::SourceMismatch
@@ -175,7 +176,7 @@ pub(crate) fn admit<'source>(
                             .instruction_index_in_block(block_index, write.instruction)
                             .ok_or(RuntimeRematerializationError::UnsupportedValue)?;
                         let store = &function.blocks[block_index].instructions[position];
-                        if !matches!(store.kind, SelectedInstructionKind::Store { .. })
+                        if !matches!(store.kind, SelectedInstructionKind::Store { byte_offset: 0, byte_size } if u32::from(byte_size) == write.byte_count)
                             || !store.operands.first().is_some_and(|op| {
                                 op.operand == 0
                                     && op.virtual_register == register
@@ -480,7 +481,11 @@ pub(crate) fn admit<'source>(
         &use_blocks,
     )
     .map_err(spill_error)?;
-    if track_positions {
+    if let Some(batch) = batch_uses {
+        for (block, positions) in batch.iter_mut().zip(use_positions) {
+            block.unpinned.extend(positions.unpinned);
+        }
+    } else if track_positions {
         // x86-64 `FrameAddress` clobbers the condition flags, so no copy
         // may land where a flag value is still live.
         unit_effects::preserve_live_units(

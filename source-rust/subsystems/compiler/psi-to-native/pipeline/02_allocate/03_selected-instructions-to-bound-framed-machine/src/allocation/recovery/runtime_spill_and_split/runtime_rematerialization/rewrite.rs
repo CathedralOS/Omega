@@ -31,7 +31,7 @@ pub fn rematerialize_selected_runtime_value(
         environment,
         budget,
         dominance,
-        false,
+        None,
     )?;
     let mut transformed = source.selected_plan().clone();
     transformed.functions.function_parts_mut(
@@ -212,6 +212,9 @@ pub(crate) fn rematerialize_local_batch(
     let function = plan.functions.get(function_index)?;
     let mut by_register = vec![None; function.virtual_registers.len()];
     let mut admissions = Vec::new();
+    let mut batch_uses: Vec<_> = (0..function.blocks.len())
+        .map(|_| crate::allocation::rewrites::runtime_spill::slot::BlockUsePositions::default())
+        .collect();
     let mut affected = vec![false; function.blocks.len()];
     let mut uses = 0usize;
     for register in candidates {
@@ -226,7 +229,7 @@ pub(crate) fn rematerialize_local_batch(
             environment,
             budget,
             dominance,
-            true,
+            Some(&mut batch_uses),
         ) else {
             continue;
         };
@@ -248,6 +251,17 @@ pub(crate) fn rematerialize_local_batch(
         crate::allocation::rewrites::required_rewrite_budget(plan, function, budget)?,
         || (),
         || (),
+    )
+    .ok()?;
+    // Every copy uses the same target frame-address row. Check all insertion
+    // points against physical-unit liveness computed from the original function.
+    crate::allocation::rewrites::runtime_spill::unit_effects::preserve_live_units(
+        function_index,
+        function,
+        &[],
+        &batch_uses,
+        &admissions[0].row.clobbers,
+        &[],
     )
     .ok()?;
     let mut next_instruction = admissions[0].first_instruction;
