@@ -487,41 +487,41 @@ machine fnv1a_hash(s: @[u8]) -> u64 terminates? {
     }
 }
 
-public machine join_dir_file(dir: @[u8], file: @[u8], out: @mutable [u8; 512]) -> u64 terminates? {
+public machine join_dir_file(dir: @[u8], file: @[u8], out: @mutable [u8]) -> u64 terminates? {
     let need_sep: bool = dir.length > 0 && dir[dir.length - 1] != 47 && dir[dir.length - 1] != 92;
     let sep_len: u64 = match need_sep { true -> 1, _ -> 0 };
-    transition dir.length <= 512 && file.length <= 512 - dir.length && sep_len <= 512 - dir.length - file.length {
+    transition dir.length <= out.length && file.length <= out.length - dir.length && sep_len <= out.length - dir.length - file.length {
         true -> do_join(dir, file, need_sep, out),
         _ -> 0
     }
-    machine do_join(dir: @[u8], file: @[u8], need_sep: bool, out: @mutable [u8; 512]) -> u64
-    requires dir.length <= 512, file.length <= 512 - dir.length terminates? {
+    machine do_join(dir: @[u8], file: @[u8], need_sep: bool, out: @mutable [u8]) -> u64
+    requires dir.length <= out.length, file.length <= out.length - dir.length terminates? {
         copy_at(dir, out, 0, 0);
-        let p1: u64 = match need_sep && dir.length < 512 {
+        let p1: u64 = match need_sep && dir.length < out.length {
             true -> write_sep(out, dir.length),
             _ -> dir.length
         };
-        transition p1 <= 512 && file.length <= 512 - p1 {
+        transition p1 <= out.length && file.length <= out.length - p1 {
             true -> finish_join(file, out, p1),
             _ -> 0
         }
     }
-    machine write_sep(out: @mutable [u8; 512], pos: u64) -> u64
-    requires pos < 512 terminates? {
+    machine write_sep(out: @mutable [u8], pos: u64) -> u64
+    requires pos < out.length terminates? {
         out[pos] = 47;
         pos + 1
     }
-    machine finish_join(file: @[u8], out: @mutable [u8; 512], base: u64) -> u64
-    requires base <= 512, file.length <= 512 - base terminates? {
+    machine finish_join(file: @[u8], out: @mutable [u8], base: u64) -> u64
+    requires base <= out.length, file.length <= out.length - base terminates? {
         copy_at(file, out, base, 0);
         base + file.length
     }
-    machine copy_at(src: @[u8], dst: @mutable [u8; 512], base: u64, i: u64)
-    requires base <= 512, src.length <= 512 - base terminates? {
+    machine copy_at(src: @[u8], dst: @mutable [u8], base: u64, i: u64)
+    requires base <= dst.length, src.length <= dst.length - base terminates? {
         transition i < src.length { true -> step_c(src, dst, base, i), _ -> {} }
     }
-    machine step_c(src: @[u8], dst: @mutable [u8; 512], base: u64, i: u64)
-    requires base <= 512, src.length <= 512 - base, i < src.length terminates? {
+    machine step_c(src: @[u8], dst: @mutable [u8], base: u64, i: u64)
+    requires base <= dst.length, src.length <= dst.length - base, i < src.length terminates? {
         dst[base + i] = src[i];
         transition { _ -> copy_at(src, dst, base, i + 1) }
     }
@@ -953,15 +953,15 @@ reaches |process_authority|::StandardOutput
     transition {
         plan.cmd == |cli_spec|::SCMD_PKG_HELP -> show_pkg_help(),
         (plan.cmd == |cli_spec|::SCMD_PKG_INSTALL || plan.cmd == |cli_spec|::SCMD_PKG_UPDATE) && has_proj ->
-            blocks? run_install_update_live(av, plan, @av.buf[pr_s..pr_e], loc_ok_span, in_s, in_l, @mutable buf, @mutable pbuf, @mutable txn),
+            blocks? run_install_update_live(av, plan, @av.buf[pr_s..pr_e], loc_ok_span, in_s, in_l, @mutable buf[..], @mutable pbuf[..], @mutable txn),
         plan.cmd == |cli_spec|::SCMD_PKG_INSTALL || plan.cmd == |cli_spec|::SCMD_PKG_UPDATE ->
-            blocks? run_install_update_live(av, plan, ".", loc_ok_span, in_s, in_l, @mutable buf, @mutable pbuf, @mutable txn),
+            blocks? run_install_update_live(av, plan, ".", loc_ok_span, in_s, in_l, @mutable buf[..], @mutable pbuf[..], @mutable txn),
         plan.cmd == |cli_spec|::SCMD_PKG_AUDIT && plan.pkg_kind == |cli_spec|::PKG_KIND_GIT ->
             run_git_locator_audit(av, loc_ok_span, in_s, in_l),
         plan.cmd == |cli_spec|::SCMD_PKG_AUDIT && has_proj ->
-            blocks? run_project_audit(@av.buf[pr_s..pr_e], plan, @mutable buf, @mutable ts, @mutable deps, @mutable ls, @mutable graph, @mutable snap, @mutable txn, @mutable pbuf),
+            blocks? run_project_audit(@av.buf[pr_s..pr_e], plan, @mutable buf[..], @mutable ts, @mutable deps, @mutable ls, @mutable graph, @mutable snap, @mutable txn, @mutable pbuf[..]),
         plan.cmd == |cli_spec|::SCMD_PKG_AUDIT ->
-            blocks? run_project_audit(".", plan, @mutable buf, @mutable ts, @mutable deps, @mutable ls, @mutable graph, @mutable snap, @mutable txn, @mutable pbuf),
+            blocks? run_project_audit(".", plan, @mutable buf[..], @mutable ts, @mutable deps, @mutable ls, @mutable graph, @mutable snap, @mutable txn, @mutable pbuf[..]),
         _ -> 2
     }
 
@@ -1035,7 +1035,7 @@ reaches |process_authority|::StandardOutput
         }
     }
 
-    machine read_file_checked(path: @[u8], buf: @mutable [u8; 65536]) -> u64
+    machine read_file_checked(path: @[u8], buf: @mutable [u8]) -> u64
     blocks?
     reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
@@ -1045,16 +1045,17 @@ reaches |process_authority|::StandardOutput
             true -> blocks? do_rd(path, buf),
             _ -> 65537
         }
-        machine do_rd(path: @[u8], buf: @mutable [u8; 65536]) -> u64
+        machine do_rd(path: @[u8], buf: @mutable [u8]) -> u64
         requires |bytes|::no_nul(path)
         blocks?
         reaches |fsauth|::FilesystemContentRead
               + |fsauth|::FilesystemContentWrite
               + |fsauth|::FilesystemMetadataMutation
               + |fsauth|::FilesystemNamespaceMutation terminates? {
-            let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(path as + |fshost|::Path, @mutable buf[..], CLI_SRC_CAP);
+            let cap: u64 = match buf.length < CLI_SRC_CAP { true -> buf.length, _ -> CLI_SRC_CAP };
+            let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(path as + |fshost|::Path, buf, cap);
             transition io_res {
-                |fs|::IoResult::Ok { count } -> match count <= CLI_SRC_CAP { true -> count, _ -> 65537 },
+                |fs|::IoResult::Ok { count } -> match count <= cap { true -> count, _ -> 65537 },
                 _ -> 65537
             }
         }
@@ -1067,8 +1068,8 @@ reaches |process_authority|::StandardOutput
         has_loc: bool,
         in_s: u64,
         in_l: u64,
-        buf: @mutable [u8; 65536],
-        pbuf: @mutable [u8; 512],
+        buf: @mutable [u8],
+        pbuf: @mutable [u8],
         txn: @mutable |prev|::ReviewTxn
     ) -> i32
     blocks?
@@ -1089,8 +1090,8 @@ reaches |process_authority|::StandardOutput
 
     machine run_pkg_resume_leaf(
         proj_dir: @[u8],
-        buf: @mutable [u8; 65536],
-        pbuf: @mutable [u8; 512]
+        buf: @mutable [u8],
+        pbuf: @mutable [u8]
     ) -> i32
     blocks?
     reaches |process_authority|::StandardOutput
@@ -1103,23 +1104,23 @@ reaches |process_authority|::StandardOutput
         mutable lbuf: [u8; 512];
         mutable res: |ptxn|::PmLiveTxnResult;
         let jplen: u64 = join_dir_file(proj_dir, ".omega-package-txn.journal", pbuf);
-        let jlen: u64 = match jplen > 0 && jplen <= 512 {
+        let jlen: u64 = match jplen > 0 && jplen <= pbuf.length {
             true -> blocks? read_small_file(@pbuf[0..jplen], @mutable jbuf[..], 2560),
             _ -> 65537
         };
         let bplen: u64 = join_dir_file(proj_dir, "build.omg", pbuf);
-        let blen: u64 = match jlen <= 2560 && bplen > 0 && bplen <= 512 {
+        let blen: u64 = match jlen <= 2560 && bplen > 0 && bplen <= pbuf.length {
             true -> blocks? read_file_checked(@pbuf[0..bplen], buf),
             _ -> 65537
         };
         let lplen: u64 = join_dir_file(proj_dir, "omega.lock", pbuf);
-        let llen_raw: u64 = match blen <= CLI_SRC_CAP && lplen > 0 && lplen <= 512 {
+        let llen_raw: u64 = match blen <= CLI_SRC_CAP && lplen > 0 && lplen <= pbuf.length {
             true -> blocks? read_small_file(@pbuf[0..lplen], @mutable lbuf[..], 512),
             _ -> 65537
         };
         let has_lock: bool = llen_raw <= 512;
         let llen: u64 = match has_lock { true -> llen_raw, _ -> 0 };
-        transition jlen <= 2560 && blen <= CLI_SRC_CAP {
+        transition jlen <= 2560 && blen <= CLI_SRC_CAP && blen <= buf.length {
             true -> blocks? do_resume(proj_dir, @jbuf[0..jlen], jlen, @buf[0..blen], blen, has_lock, @lbuf[0..llen], llen, pbuf, @mutable res),
             _ -> {
                 report_err_simple("packages --resume", proj_dir, "missing transaction journal or build.omg");
@@ -1131,7 +1132,7 @@ reaches |process_authority|::StandardOutput
             jraw: @[u8], jlen: u64,
             braw: @[u8], blen: u64,
             has_lock: bool, lraw: @[u8], llen: u64,
-            pbuf: @mutable [u8; 512],
+            pbuf: @mutable [u8],
             res: @mutable |ptxn|::PmLiveTxnResult
         ) -> i32
         blocks?
@@ -1154,7 +1155,7 @@ reaches |process_authority|::StandardOutput
                 _ -> blocks? apply_resume(proj_dir, res, pbuf)
             }
         }
-        machine apply_resume(proj_dir: @[u8], res: @|ptxn|::PmLiveTxnResult, pbuf: @mutable [u8; 512]) -> i32
+        machine apply_resume(proj_dir: @[u8], res: @|ptxn|::PmLiveTxnResult, pbuf: @mutable [u8]) -> i32
         blocks?
         reaches |process_authority|::StandardOutput
               + |process_authority|::StandardError
@@ -1163,10 +1164,10 @@ reaches |process_authority|::StandardOutput
               + |fsauth|::FilesystemMetadataMutation
               + |fsauth|::FilesystemNamespaceMutation terminates? {
             let bp: u64 = join_dir_file(proj_dir, "build.omg", pbuf);
-            let ok_b: bool = bp > 0 && bp <= 512 && res.after_build_len <= 2048
+            let ok_b: bool = bp > 0 && bp <= pbuf.length && res.after_build_len <= 2048
                 && blocks? write_file_checked(@pbuf[0..bp], @res.after_build[0..res.after_build_len]);
             let lp: u64 = join_dir_file(proj_dir, "omega.lock", pbuf);
-            let ok_l: bool = ok_b && lp > 0 && lp <= 512 && res.after_lock_len <= 512
+            let ok_l: bool = ok_b && lp > 0 && lp <= pbuf.length && res.after_lock_len <= 512
                 && blocks? write_file_checked(@pbuf[0..lp], @res.after_lock[0..res.after_lock_len]);
             transition ok_l {
                 true -> {
@@ -1185,8 +1186,8 @@ reaches |process_authority|::StandardOutput
 
     machine run_pkg_discard_leaf(
         proj_dir: @[u8],
-        buf: @mutable [u8; 65536],
-        pbuf: @mutable [u8; 512],
+        buf: @mutable [u8],
+        pbuf: @mutable [u8],
         txn: @mutable |prev|::ReviewTxn
     ) -> i32
     blocks?
@@ -1199,23 +1200,23 @@ reaches |process_authority|::StandardOutput
         mutable jbuf: [u8; 2560];
         mutable lbuf: [u8; 512];
         let jplen: u64 = join_dir_file(proj_dir, ".omega-package-txn.journal", pbuf);
-        let jlen: u64 = match jplen > 0 && jplen <= 512 {
+        let jlen: u64 = match jplen > 0 && jplen <= pbuf.length {
             true -> blocks? read_small_file(@pbuf[0..jplen], @mutable jbuf[..], 2560),
             _ -> 65537
         };
         let bplen: u64 = join_dir_file(proj_dir, "build.omg", pbuf);
-        let blen: u64 = match jlen <= 2560 && bplen > 0 && bplen <= 512 {
+        let blen: u64 = match jlen <= 2560 && bplen > 0 && bplen <= pbuf.length {
             true -> blocks? read_file_checked(@pbuf[0..bplen], buf),
             _ -> 65537
         };
         let lplen: u64 = join_dir_file(proj_dir, "omega.lock", pbuf);
-        let llen_raw: u64 = match blen <= CLI_SRC_CAP && lplen > 0 && lplen <= 512 {
+        let llen_raw: u64 = match blen <= CLI_SRC_CAP && lplen > 0 && lplen <= pbuf.length {
             true -> blocks? read_small_file(@pbuf[0..lplen], @mutable lbuf[..], 512),
             _ -> 65537
         };
         let has_lock: bool = llen_raw <= 512;
         let llen: u64 = match has_lock { true -> llen_raw, _ -> 0 };
-        transition jlen <= 2560 && blen <= CLI_SRC_CAP {
+        transition jlen <= 2560 && blen <= CLI_SRC_CAP && blen <= buf.length {
             true -> do_discard(proj_dir, @jbuf[0..jlen], jlen, @buf[0..blen], blen, has_lock, @lbuf[0..llen], llen, txn),
             _ -> {
                 report_err_simple("packages --discard-review", proj_dir, "missing transaction journal or build.omg");
@@ -1250,8 +1251,8 @@ reaches |process_authority|::StandardOutput
         plan: @|cli_spec|::SpecCliPlan,
         proj_dir: @[u8],
         loc: @[u8],
-        buf: @mutable [u8; 65536],
-        pbuf: @mutable [u8; 512],
+        buf: @mutable [u8],
+        pbuf: @mutable [u8],
         txn: @mutable |prev|::ReviewTxn
     ) -> i32
     blocks?
@@ -1265,24 +1266,24 @@ reaches |process_authority|::StandardOutput
         mutable expr_buf: [u8; 256];
         mutable res: |ptxn|::PmLiveTxnResult;
         let bplen: u64 = join_dir_file(proj_dir, "build.omg", pbuf);
-        let blen: u64 = match bplen > 0 && bplen <= 512 {
+        let blen: u64 = match bplen > 0 && bplen <= pbuf.length {
             true -> blocks? read_file_checked(@pbuf[0..bplen], buf),
             _ -> 65537
         };
         let lplen: u64 = join_dir_file(proj_dir, "omega.lock", pbuf);
-        let llen_raw: u64 = match blen <= CLI_SRC_CAP && lplen > 0 && lplen <= 512 {
+        let llen_raw: u64 = match blen <= CLI_SRC_CAP && lplen > 0 && lplen <= pbuf.length {
             true -> blocks? read_small_file(@pbuf[0..lplen], @mutable lbuf[..], 512),
             _ -> 65537
         };
         let has_lock: bool = llen_raw <= 512;
         let llen: u64 = match has_lock { true -> llen_raw, _ -> 0 };
         let is_git: bool = plan.pkg_kind == |cli_spec|::PKG_KIND_GIT;
-        let elen: u64 = build_src_expr(is_git, loc, @mutable expr_buf);
+        let elen: u64 = build_src_expr(is_git, loc, @mutable expr_buf[..]);
         let rev_s: u64 = plan.pkg_rev_start as u64;
         let rev_l: u64 = plan.pkg_rev_len as u64;
         let rev_e: u64 = match rev_s <= 2048 && rev_l <= 2048 - rev_s { true -> rev_s + rev_l, _ -> 0 };
         let dep_off: u64 = find_basename_start(loc);
-        transition blen <= CLI_SRC_CAP && elen > 0 && elen <= 256 {
+        transition blen <= CLI_SRC_CAP && blen <= buf.length && elen > 0 && elen <= 256 {
             true -> blocks? pick_rev(av, plan, proj_dir, @buf[0..blen], blen, has_lock, @lbuf[0..llen], llen, dep_off, @expr_buf[0..elen], is_git, loc, rev_s, rev_l, rev_e, pbuf, txn, @mutable res),
             _ -> {
                 report_err_simple("packages", proj_dir, "cannot read build.omg or locator too long");
@@ -1299,7 +1300,7 @@ reaches |process_authority|::StandardOutput
             dep_off: u64, new_expr: @[u8],
             is_git: bool, loc: @[u8],
             rev_s: u64, rev_l: u64, rev_e: u64,
-            pbuf: @mutable [u8; 512],
+            pbuf: @mutable [u8],
             txn: @mutable |prev|::ReviewTxn,
             res: @mutable |ptxn|::PmLiveTxnResult
         ) -> i32
@@ -1323,7 +1324,7 @@ reaches |process_authority|::StandardOutput
             has_lock: bool, lraw: @[u8], llen: u64,
             dep_off: u64, new_expr: @[u8],
             is_git: bool, loc: @[u8], rev_hex: @[u8],
-            pbuf: @mutable [u8; 512],
+            pbuf: @mutable [u8],
             txn: @mutable |prev|::ReviewTxn,
             res: @mutable |ptxn|::PmLiveTxnResult
         ) -> i32
@@ -1353,7 +1354,7 @@ reaches |process_authority|::StandardOutput
             }
         }
 
-        machine build_src_expr(is_git: bool, loc: @[u8], dst: @mutable [u8; 256]) -> u64 terminates? {
+        machine build_src_expr(is_git: bool, loc: @[u8], dst: @mutable [u8]) -> u64 terminates? {
             mutable pos: u64 = 0;
             let pref: @[u8] = match is_git {
                 true -> "Source::Git { location: \"",
@@ -1364,21 +1365,21 @@ reaches |process_authority|::StandardOutput
             let ok2: bool = ok1 && app(dst, @mutable pos, loc);
             let ok3: bool = ok2 && app(dst, @mutable pos, suf);
             match ok3 { true -> pos, _ -> 0 }
-            machine app(dst: @mutable [u8; 256], pos: @mutable u64, s: @[u8]) -> bool terminates? {
+            machine app(dst: @mutable [u8], pos: @mutable u64, s: @[u8]) -> bool terminates? {
                 let base: u64 = $pos;
-                transition base <= 256 && s.length <= 256 - base {
+                transition base <= dst.length && s.length <= dst.length - base {
                     true -> walk(dst, base, s, 0, pos),
                     _ -> false
                 }
-                machine walk(dst: @mutable [u8; 256], base: u64, s: @[u8], i: u64, pos: @mutable u64) -> bool
-                requires base <= 256, s.length <= 256 - base terminates? {
+                machine walk(dst: @mutable [u8], base: u64, s: @[u8], i: u64, pos: @mutable u64) -> bool
+                requires base <= dst.length, s.length <= dst.length - base terminates? {
                     transition i < s.length {
                         true -> step(dst, base, s, i, pos),
                         _ -> { $pos = base + s.length; true }
                     }
                 }
-                machine step(dst: @mutable [u8; 256], base: u64, s: @[u8], i: u64, pos: @mutable u64) -> bool
-                requires base <= 256, s.length <= 256 - base, i < s.length terminates? {
+                machine step(dst: @mutable [u8], base: u64, s: @[u8], i: u64, pos: @mutable u64) -> bool
+                requires base <= dst.length, s.length <= dst.length - base, i < s.length terminates? {
                     dst[base + i] = s[i];
                     transition { _ -> walk(dst, base, s, i + 1, pos) }
                 }
@@ -1392,7 +1393,7 @@ reaches |process_authority|::StandardOutput
             has_lock: bool, lraw: @[u8], llen: u64,
             dep_name: @[u8], new_expr: @[u8],
             is_git: bool, loc: @[u8], rev_hex: @[u8],
-            pbuf: @mutable [u8; 512],
+            pbuf: @mutable [u8],
             txn: @mutable |prev|::ReviewTxn,
             res: @mutable |ptxn|::PmLiveTxnResult
         ) -> i32
@@ -1428,7 +1429,7 @@ reaches |process_authority|::StandardOutput
             plan: @|cli_spec|::SpecCliPlan,
             proj_dir: @[u8],
             res: @|ptxn|::PmLiveTxnResult,
-            pbuf: @mutable [u8; 512]
+            pbuf: @mutable [u8]
         ) -> i32
         blocks?
         reaches |process_authority|::StandardOutput
@@ -1439,15 +1440,15 @@ reaches |process_authority|::StandardOutput
               + |fsauth|::FilesystemNamespaceMutation terminates? {
             // Crash-safe order: write v2 journal first (when present), then build.omg, then omega.lock.
             let jp: u64 = join_dir_file(proj_dir, ".omega-package-txn.journal", pbuf);
-            let ok_j: bool = match res.journal_len > 0 && res.journal_len <= 2560 && jp > 0 && jp <= 512 {
+            let ok_j: bool = match res.journal_len > 0 && res.journal_len <= 2560 && jp > 0 && jp <= pbuf.length {
                 true -> blocks? write_file_checked(@pbuf[0..jp], @res.journal_bytes[0..res.journal_len]),
                 _ -> true
             };
             let bp: u64 = join_dir_file(proj_dir, "build.omg", pbuf);
-            let ok_b: bool = ok_j && bp > 0 && bp <= 512 && res.after_build_len <= 2048
+            let ok_b: bool = ok_j && bp > 0 && bp <= pbuf.length && res.after_build_len <= 2048
                 && blocks? write_file_checked(@pbuf[0..bp], @res.after_build[0..res.after_build_len]);
             let lp: u64 = join_dir_file(proj_dir, "omega.lock", pbuf);
-            let ok_l: bool = ok_b && lp > 0 && lp <= 512 && res.after_lock_len <= 512
+            let ok_l: bool = ok_b && lp > 0 && lp <= pbuf.length && res.after_lock_len <= 512
                 && blocks? write_file_checked(@pbuf[0..lp], @res.after_lock[0..res.after_lock_len]);
             transition ok_l {
                 true -> {
@@ -1502,14 +1503,14 @@ reaches |process_authority|::StandardOutput
     machine run_project_audit(
         proj_dir: @[u8],
         plan: @|cli_spec|::SpecCliPlan,
-        buf: @mutable [u8; 65536],
+        buf: @mutable [u8],
         ts: @mutable |lex|::TokenStream,
         deps: @mutable |sa_cor|::BuildDepList,
         ls: @mutable |plock|::LockState,
         graph: @mutable |pgraph|::DepGraph,
         snap: @mutable |psnap|::SnapTree,
         txn: @mutable |prev|::ReviewTxn,
-        pbuf: @mutable [u8; 512]
+        pbuf: @mutable [u8]
     ) -> i32
     blocks?
     reaches |process_authority|::StandardOutput
@@ -1519,7 +1520,7 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let blen: u64 = join_dir_file(proj_dir, "build.omg", pbuf);
-        transition blen > 0 && blen <= 512 {
+        transition blen > 0 && blen <= pbuf.length {
             true -> blocks? check_bpath(proj_dir, blen, plan, buf, ts, deps, ls, graph, snap, txn, pbuf),
             _ -> {
                 report_err_simple("packages audit", proj_dir, "project path too long");
@@ -1532,16 +1533,16 @@ reaches |process_authority|::StandardOutput
         proj_dir: @[u8],
         blen: u64,
         plan: @|cli_spec|::SpecCliPlan,
-        buf: @mutable [u8; 65536],
+        buf: @mutable [u8],
         ts: @mutable |lex|::TokenStream,
         deps: @mutable |sa_cor|::BuildDepList,
         ls: @mutable |plock|::LockState,
         graph: @mutable |pgraph|::DepGraph,
         snap: @mutable |psnap|::SnapTree,
         txn: @mutable |prev|::ReviewTxn,
-        pbuf: @mutable [u8; 512]
+        pbuf: @mutable [u8]
     ) -> i32
-    requires blen <= 512
+    requires blen <= pbuf.length
     blocks?
     reaches |process_authority|::StandardOutput
           + |process_authority|::StandardError
@@ -1550,7 +1551,7 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let count: u64 = blocks? read_file_checked(@pbuf[0..blen], buf);
-        transition count <= CLI_SRC_CAP {
+        transition count <= CLI_SRC_CAP && count <= buf.length {
             true -> blocks? do_analyze(proj_dir, count, plan, buf, ts, deps, ls, graph, snap, txn, pbuf),
             _ -> {
                 report_err_simple("packages audit", proj_dir, "cannot read build.omg");
@@ -1563,16 +1564,16 @@ reaches |process_authority|::StandardOutput
         proj_dir: @[u8],
         count: u64,
         plan: @|cli_spec|::SpecCliPlan,
-        buf: @mutable [u8; 65536],
+        buf: @mutable [u8],
         ts: @mutable |lex|::TokenStream,
         deps: @mutable |sa_cor|::BuildDepList,
         ls: @mutable |plock|::LockState,
         graph: @mutable |pgraph|::DepGraph,
         snap: @mutable |psnap|::SnapTree,
         txn: @mutable |prev|::ReviewTxn,
-        pbuf: @mutable [u8; 512]
+        pbuf: @mutable [u8]
     ) -> i32
-    requires count <= CLI_SRC_CAP
+    requires count <= CLI_SRC_CAP, count <= buf.length
     blocks?
     reaches |process_authority|::StandardOutput
           + |process_authority|::StandardError
@@ -1653,9 +1654,9 @@ reaches |process_authority|::StandardOutput
         node_count: u64,
         edge_count: u64,
         snap_dig: |pkey|::Digest32,
-        buf: @mutable [u8; 65536],
+        buf: @mutable [u8],
         ls: @mutable |plock|::LockState,
-        pbuf: @mutable [u8; 512]
+        pbuf: @mutable [u8]
     ) -> i32
     blocks?
     reaches |process_authority|::StandardOutput
@@ -1665,7 +1666,7 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let llen: u64 = join_dir_file(proj_dir, "omega.lock", pbuf);
-        transition llen > 0 && llen <= 512 {
+        transition llen > 0 && llen <= pbuf.length {
             true -> blocks? try_read_lock(proj_dir, llen, plan, dep_count, node_count, edge_count, snap_dig, buf, ls, pbuf),
             _ -> print_audit(proj_dir, plan, dep_count, node_count, edge_count, snap_dig, false)
         }
@@ -1679,11 +1680,11 @@ reaches |process_authority|::StandardOutput
         node_count: u64,
         edge_count: u64,
         snap_dig: |pkey|::Digest32,
-        buf: @mutable [u8; 65536],
+        buf: @mutable [u8],
         ls: @mutable |plock|::LockState,
-        pbuf: @mutable [u8; 512]
+        pbuf: @mutable [u8]
     ) -> i32
-    requires llen <= 512
+    requires llen <= pbuf.length
     blocks?
     reaches |process_authority|::StandardOutput
           + |process_authority|::StandardError
@@ -1692,7 +1693,7 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let count: u64 = blocks? read_file_checked(@pbuf[0..llen], buf);
-        transition count <= CLI_SRC_CAP {
+        transition count <= CLI_SRC_CAP && count <= buf.length {
             true -> validate_lock(proj_dir, count, plan, dep_count, node_count, edge_count, snap_dig, buf, ls),
             _ -> print_audit(proj_dir, plan, dep_count, node_count, edge_count, snap_dig, false)
         }
@@ -1706,11 +1707,11 @@ reaches |process_authority|::StandardOutput
         node_count: u64,
         edge_count: u64,
         snap_dig: |pkey|::Digest32,
-        buf: @[u8; 65536],
+        buf: @[u8],
         ls: @mutable |plock|::LockState
     ) -> i32
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
-        let ok: bool = count <= CLI_SRC_CAP && |plock|::parse_lockfile_v4(@buf[0..count], ls);
+        let ok: bool = count <= CLI_SRC_CAP && count <= buf.length && |plock|::parse_lockfile_v4(@buf[0..count], ls);
         transition ok {
             true -> print_audit(proj_dir, plan, dep_count, node_count, edge_count, snap_dig, true),
             _ -> {
@@ -1907,27 +1908,27 @@ public machine match_batch_excl_targets(src: @[u8], prog: @|pops|::ProgramArena,
         }
     }
 }
-public machine buf_sw(buf: @[u8; 262144], s: u64, l: u64, lit: @[u8]) -> bool
-requires s <= 262144, l <= 262144 - s terminates? {
-    transition l >= lit.length {
+public machine buf_sw(buf: @[u8], s: u64, l: u64, lit: @[u8]) -> bool
+requires s <= buf.length, l <= buf.length - s terminates? {
+    transition l >= lit.length && lit.length <= buf.length - s {
         true -> slice_eq(@buf[s .. s + lit.length], lit),
         _ -> false
     }
 }
-public machine pbuf_app(out: @mutable [u8; 512], cur: u64, s: @[u8]) -> u64 terminates? {
-    transition cur <= 512 && s.length <= 512 - cur {
+public machine pbuf_app(out: @mutable [u8], cur: u64, s: @[u8]) -> u64 terminates? {
+    transition cur <= out.length && s.length <= out.length - cur {
         true -> { cp(out, cur, s, 0); cur + s.length },
-        _ -> 513
+        _ -> match out.length < 18446744073709551615 { true -> out.length + 1, _ -> out.length }
     }
-    machine cp(out: @mutable [u8; 512], cur: u64, s: @[u8], i: u64)
-    requires cur <= 512, s.length <= 512 - cur terminates? {
+    machine cp(out: @mutable [u8], cur: u64, s: @[u8], i: u64)
+    requires cur <= out.length, s.length <= out.length - cur terminates? {
         transition i < s.length {
             true -> wr(out, cur, s, i),
             _ -> {}
         }
     }
-    machine wr(out: @mutable [u8; 512], cur: u64, s: @[u8], i: u64)
-    requires cur <= 512, s.length <= 512 - cur, i < s.length terminates? {
+    machine wr(out: @mutable [u8], cur: u64, s: @[u8], i: u64)
+    requires cur <= out.length, s.length <= out.length - cur, i < s.length terminates? {
         out[cur + i] = s[i];
         cp(out, cur, s, i + 1);
     }
@@ -2357,19 +2358,20 @@ reaches |process_authority|::StandardError terminates? {
     }
 }
 
-public machine stream_write_zeros(file: |fs|::File, zpage: @[u8; 4096], rem: u64) -> bool
+public machine stream_write_zeros(file: |fs|::File, zpage: @[u8], rem: u64) -> bool
 blocks?
 reaches |fsauth|::FilesystemContentWrite terminates? {
-    transition rem > 0 {
+    transition rem > 0 && zpage.length > 0 {
         true -> blocks? step_z(file, zpage, rem),
-        _ -> true
+        _ -> (rem == 0)
     }
-    machine step_z(file: |fs|::File, zpage: @[u8; 4096], rem: u64) -> bool
-    requires rem > 0
+    machine step_z(file: |fs|::File, zpage: @[u8], rem: u64) -> bool
+    requires rem > 0, zpage.length > 0
     blocks?
     reaches |fsauth|::FilesystemContentWrite terminates? {
-        let n: u64 = match rem > 4096 { true -> 4096, _ -> rem };
-        let next_rem: u64 = match rem > 4096 { true -> rem - 4096, _ -> 0 };
+        let cap: u64 = zpage.length;
+        let n: u64 = match rem > cap { true -> cap, _ -> rem };
+        let next_rem: u64 = match rem > cap { true -> rem - cap, _ -> 0 };
         transition blocks? |executable_output|::write_bytes(file, @zpage[0..n]) {
             true -> blocks? stream_write_zeros(file, zpage, next_rem),
             _ -> false
@@ -2378,13 +2380,13 @@ reaches |fsauth|::FilesystemContentWrite terminates? {
 }
 
 // Hash the exact text pages already written, including the entry stub and padding.
-public machine stream_macho_hashes(file: |fs|::File, count: u64, page: @mutable [u8; 4096]) -> bool
+public machine stream_macho_hashes(file: |fs|::File, count: u64, page: @mutable [u8]) -> bool
 blocks? reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
     mutable digest: [u8; 32];
     blocks? walk(file, count, 0, page, @mutable digest)
 
     machine walk(file: |fs|::File, count: u64, index: u64,
-        page: @mutable [u8; 4096], digest: @mutable [u8; 32]) -> bool
+        page: @mutable [u8], digest: @mutable [u8; 32]) -> bool
     blocks? reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
         transition {
             index == count -> true,
@@ -2393,11 +2395,11 @@ blocks? reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWri
         }
     }
     machine hash_page(file: |fs|::File, count: u64, index: u64,
-        page: @mutable [u8; 4096], digest: @mutable [u8; 32]) -> bool
+        page: @mutable [u8], digest: @mutable [u8; 32]) -> bool
     requires index < 65536
     blocks? reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
-        let ok1: bool = blocks? |stream_code|::read_at(file, index * 4096, @mutable page[..]);
-        let ok2: bool = ok1 && |macho_c|::sha256_4k_page_digest(@page[..], digest);
+        let ok1: bool = blocks? |stream_code|::read_at(file, index * 4096, page);
+        let ok2: bool = ok1 && |macho_c|::sha256_4k_page_digest(page, digest);
         let ok: bool = ok2 && blocks? |executable_output|::write_bytes(file, @digest[..]);
         transition ok {
             true -> blocks? walk(file, count, index + 1, page, digest),
