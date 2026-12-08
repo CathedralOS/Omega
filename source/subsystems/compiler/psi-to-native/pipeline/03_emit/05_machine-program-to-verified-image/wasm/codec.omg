@@ -139,6 +139,8 @@ public const OP_I32_XOR: u8       = 115; // 0x73
 public const OP_I32_SHL: u8       = 116; // 0x74
 public const OP_I32_SHR_S: u8     = 117; // 0x75
 public const OP_I32_SHR_U: u8     = 118; // 0x76
+public const OP_I32_ROTL: u8      = 119; // 0x77
+public const OP_I32_ROTR: u8      = 120; // 0x78
 
 public const OP_I64_CLZ: u8       = 121; // 0x79
 public const OP_I64_CTZ: u8       = 122; // 0x7A
@@ -156,6 +158,8 @@ public const OP_I64_XOR: u8       = 133; // 0x85
 public const OP_I64_SHL: u8       = 134; // 0x86
 public const OP_I64_SHR_S: u8     = 135; // 0x87
 public const OP_I64_SHR_U: u8     = 136; // 0x88
+public const OP_I64_ROTL: u8      = 137; // 0x89
+public const OP_I64_ROTR: u8      = 138; // 0x8A
 
 public const OP_F32_ABS: u8       = 139; // 0x8B
 public const OP_F32_NEG: u8       = 140; // 0x8C
