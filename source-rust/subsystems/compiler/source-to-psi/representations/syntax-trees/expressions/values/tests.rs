@@ -138,7 +138,7 @@ fn call_acknowledgement_preserves_shared_forest_and_call_payload() {
         members: arena::HandleSpan::from_parts(name, 1),
         application: None,
     });
-    let call = table.insert(ExpressionNode::Call(TableCallExpression {
+    let call = table.insert(ExpressionNode::Call(Box::new(TableCallExpression {
         callee,
         receiver: ExpressionHandle::invalid(),
         target: Identifier::generated("operation"),
@@ -148,7 +148,7 @@ fn call_acknowledgement_preserves_shared_forest_and_call_payload() {
         arguments,
         evidence_arguments: vec![Identifier::generated("evidence")].into_boxed_slice(),
         operational_acknowledgement: Default::default(),
-    }));
+    })));
     let span =
         source_text::SourceSpan::new(source_text::SourceId(7), source_text::Span::new(11, 29));
     table.set_source_span(call, span);

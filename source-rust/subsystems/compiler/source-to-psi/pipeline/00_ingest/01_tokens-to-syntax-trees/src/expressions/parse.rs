@@ -970,20 +970,19 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 target,
                 machine_arguments,
             } => {
-                let call =
-                    syntax_trees
-                        .expressions
-                        .insert(ExpressionNode::Call(TableCallExpression {
-                            callee: ExpressionHandle::invalid(),
-                            receiver,
-                            target,
-                            target_is_static: true,
-                            lifetime_arguments: machine_arguments.lifetimes,
-                            machine_arguments: machine_arguments.arguments,
-                            arguments,
-                            evidence_arguments,
-                            operational_acknowledgement: Default::default(),
-                        }));
+                let call = syntax_trees
+                    .expressions
+                    .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                        callee: ExpressionHandle::invalid(),
+                        receiver,
+                        target,
+                        target_is_static: true,
+                        lifetime_arguments: machine_arguments.lifetimes,
+                        machine_arguments: machine_arguments.arguments,
+                        arguments,
+                        evidence_arguments,
+                        operational_acknowledgement: Default::default(),
+                    })));
                 syntax_trees.expressions.set_source_span(call, source);
                 Ok(Step::Value(call, input))
             }

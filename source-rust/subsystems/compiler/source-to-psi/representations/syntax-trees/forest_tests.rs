@@ -1006,7 +1006,7 @@ fn syntax_trees_extend_from_preserves_statement_call_arguments() {
         }));
     let expression = file
         .expressions
-        .insert(ExpressionNode::Call(TableCallExpression {
+        .insert(ExpressionNode::Call(Box::new(TableCallExpression {
             callee,
             target_is_static: false,
             receiver: self_value,
@@ -1016,7 +1016,7 @@ fn syntax_trees_extend_from_preserves_statement_call_arguments() {
             arguments: HandleSpan::from_parts(argument, 1),
             evidence_arguments: Box::default(),
             operational_acknowledgement: Default::default(),
-        }));
+        })));
     let call = file.statements.insert(StatementNode::Call(TableCall {
         expression,
         discards_result: false,
@@ -1091,19 +1091,19 @@ fn syntax_trees_extend_from_preserves_nested_expression_argument_spans() {
             position: None,
             case_variant: None,
         }));
-    let nested_call = file
-        .expressions
-        .insert(ExpressionNode::Call(TableCallExpression {
-            callee: nested_callee,
-            target_is_static: false,
-            receiver: player,
-            target: Identifier::generated("xp_required"),
-            lifetime_arguments: Box::default(),
-            machine_arguments: Box::default(),
-            arguments: nested_arguments,
-            evidence_arguments: Box::default(),
-            operational_acknowledgement: Default::default(),
-        }));
+    let nested_call =
+        file.expressions
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                callee: nested_callee,
+                target_is_static: false,
+                receiver: player,
+                target: Identifier::generated("xp_required"),
+                lifetime_arguments: Box::default(),
+                machine_arguments: Box::default(),
+                arguments: nested_arguments,
+                evidence_arguments: Box::default(),
+                operational_acknowledgement: Default::default(),
+            })));
 
     let zero = file
         .expressions
@@ -1120,7 +1120,7 @@ fn syntax_trees_extend_from_preserves_nested_expression_argument_spans() {
     });
     let max_call = file
         .expressions
-        .insert(ExpressionNode::Call(TableCallExpression {
+        .insert(ExpressionNode::Call(Box::new(TableCallExpression {
             callee: max_callee,
             target_is_static: false,
             receiver: ExpressionHandle::invalid(),
@@ -1130,7 +1130,7 @@ fn syntax_trees_extend_from_preserves_nested_expression_argument_spans() {
             arguments: max_arguments,
             evidence_arguments: Box::default(),
             operational_acknowledgement: Default::default(),
-        }));
+        })));
 
     let statement = file
         .statements

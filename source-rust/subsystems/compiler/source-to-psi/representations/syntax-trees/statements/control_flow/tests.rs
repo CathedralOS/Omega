@@ -15,7 +15,7 @@ fn statement_table_stores_transition_payloads_as_handles() {
         ))
     });
     let arguments = expressions.insert_expression_handles(values);
-    let call = expressions.insert(ExpressionNode::Call(TableCallExpression {
+    let call = expressions.insert(ExpressionNode::Call(Box::new(TableCallExpression {
         callee: Default::default(),
         receiver: Default::default(),
         target: Identifier::generated("next"),
@@ -28,7 +28,7 @@ fn statement_table_stores_transition_payloads_as_handles() {
             acknowledges_block: true,
             ..Default::default()
         },
-    }));
+    })));
     let target = statements.insert_transition_target(TransitionTargetNode::Named(call));
     let guard = expressions.insert(ExpressionNode::Boolean(true));
     let statement = statements.insert(StatementNode::Transition(TableTransition {
