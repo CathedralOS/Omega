@@ -786,3 +786,49 @@ fn copy_propagation_simplifies_boolean_true_equality_only() {
     )));
     assert_eq!(selected.artifact.optimization().selections(), &selection);
 }
+
+#[test]
+fn control_flow_cleanup_preserves_canonical_rank_edge_order_when_swapping_negated_branch() {
+    let source = "machine scan(acc: u64, flag: bool, fuel: u64) -> u64 terminates by fuel {
+        transition fuel > 0u64 {
+            true -> match !flag {
+                true -> scan(acc +% 1u64, false, fuel - 1u64),
+                false -> scan(acc +% 2u64, true, fuel - 1u64)
+            },
+            false -> acc
+        }
+    }";
+    let selection = PsiOptimizationSelections::new([
+        PsiOptimization::ControlFlowCleanup,
+        PsiOptimization::DeadPureScalarElimination,
+    ])
+    .unwrap();
+    let original = publish(source, Default::default()).unwrap();
+    let selected = publish(source, selection.clone()).unwrap();
+
+    let count_negated_conditionals = |artifact: &terminal_codec::CanonicalTerminalArtifact| {
+        let machine = &artifact.view().module().machines[0];
+        machine
+            .blocks
+            .iter()
+            .filter(|block| {
+                matches!(
+                    block.terminator,
+                    terminal_psi::Terminator::Conditional { condition, .. }
+                        if machine.operations().any(|op| {
+                            op.result.scalar().is_some_and(|r| r.id == condition)
+                                && matches!(
+                                    op.kind,
+                                    OperationKind::BooleanNot { .. }
+                                        | OperationKind::BooleanEqual { .. }
+                                )
+                        })
+                )
+            })
+            .count()
+    };
+
+    assert_eq!(count_negated_conditionals(&original.artifact), 1);
+    assert_eq!(count_negated_conditionals(&selected.artifact), 0);
+    assert_eq!(selected.artifact.optimization().selections(), &selection);
+}
