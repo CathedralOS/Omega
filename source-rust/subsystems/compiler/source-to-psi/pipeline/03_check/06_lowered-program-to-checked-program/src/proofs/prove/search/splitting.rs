@@ -301,9 +301,7 @@ impl<'a> Prover<'a> {
         .ok();
         let transported =
             if let Some(denotation) = denotation.filter(|denotation| *denotation != untaken) {
-                let nested = std::mem::replace(&mut self.case_split, false);
-                let premise = self.prove_direct(&denotation);
-                self.case_split = nested;
+                let premise = self.prove_direct_subgoal(&denotation);
                 premise.ok().map(|premise| {
                     node(
                         untaken.clone(),
@@ -325,10 +323,7 @@ impl<'a> Prover<'a> {
                 // When `condition` has no definition (as at a Boolean join) or
                 // its unfolded form does not close alone, check direct
                 // hypotheses on `condition` itself.
-                let nested = std::mem::replace(&mut self.case_split, false);
-                let direct = self.prove_direct(&untaken);
-                self.case_split = nested;
-                direct.ok()?
+                self.prove_direct_subgoal(&untaken).ok()?
             }
         };
         let taken = evidence(&self.facts, self.activity)?;
@@ -672,11 +667,11 @@ impl<'a> Prover<'a> {
                 }
                 continue;
             };
-            if parts.len() >= 2 && parts.iter().any(can_refute_assumption) {
-                let parts = parts.clone();
-                if self.is_unit_disjunction(&parts) {
-                    return Some(index);
-                }
+            if parts.len() >= 2
+                && parts.iter().any(can_refute_assumption)
+                && self.is_unit_disjunction_fact(index)
+            {
+                return Some(index);
             }
             match relevance {
                 0 => {
@@ -700,15 +695,31 @@ impl<'a> Prover<'a> {
             if self.steps_exhausted {
                 break;
             }
-            let Proposition::Disjunction(parts) = self.facts[index].proposition() else {
-                continue;
-            };
-            let parts = parts.clone();
-            if self.is_unit_disjunction(&parts) {
+            if self.is_unit_disjunction_fact(index) {
                 return Some(index);
             }
         }
         direct_branch.or(through_definitions).or(through_cut)
+    }
+
+    fn is_unit_disjunction_fact(&mut self, index: usize) -> bool {
+        if let Some(&state) = self.unit_disjunction_state.get(index)
+            && state != 0
+        {
+            return state == 1;
+        }
+        let Proposition::Disjunction(parts) = self.facts[index].proposition() else {
+            return false;
+        };
+        let parts = parts.clone();
+        let unit = self.is_unit_disjunction(&parts);
+        if !self.steps_exhausted {
+            if self.unit_disjunction_state.len() <= index {
+                self.unit_disjunction_state.resize(index + 1, 0);
+            }
+            self.unit_disjunction_state[index] = if unit { 1 } else { 2 };
+        }
+        unit
     }
 
     fn is_unit_disjunction(&mut self, parts: &[Proposition]) -> bool {
@@ -720,9 +731,11 @@ impl<'a> Prover<'a> {
                 unit = false;
                 break;
             }
+            // The returned proof node is discarded; testing refutability at the
+            // current `scoped_depth` directly reuses `self.bounds`.
             if can_refute_assumption(part)
                 && self
-                    .refute_branch_assumption(part, &Proposition::Falsehood)
+                    .refute_branch_assumption_with_scope(part, &Proposition::Falsehood, false)
                     .is_some()
             {
                 continue;
@@ -908,7 +921,7 @@ impl<'a> Prover<'a> {
             } else {
                 Proposition::LessThan(right.clone(), left.clone())
             };
-            let opposite = self.prove_direct(&opposite).ok()?;
+            let opposite = self.prove_direct_subgoal(&opposite).ok()?;
             // A failed opposite search cannot use the local proof tree. Build
             // it only here, from the same facts and with the same conclusion.
             let local = evidence(&self.facts, self.activity)?;
@@ -926,7 +939,7 @@ impl<'a> Prover<'a> {
         } else {
             Proposition::IntegerMathLessThan(right.clone(), left.clone())
         };
-        let opposite = self.prove_direct(&opposite).ok()?;
+        let opposite = self.prove_direct_subgoal(&opposite).ok()?;
         let local = evidence(&self.facts, self.activity)?;
         let false_relation = if matches!(left, IntegerMathTerm::IntegerLiteral(_)) {
             chain_math(local, opposite)?
@@ -1015,6 +1028,15 @@ impl<'a> Prover<'a> {
         premise: &Proposition,
         goal: &Proposition,
     ) -> Option<ProofNode> {
+        self.refute_branch_assumption_with_scope(premise, goal, true)
+    }
+
+    fn refute_branch_assumption_with_scope(
+        &mut self,
+        premise: &Proposition,
+        goal: &Proposition,
+        bump_scope: bool,
+    ) -> Option<ProofNode> {
         if !can_refute_assumption(premise) {
             return None;
         }
@@ -1028,16 +1050,16 @@ impl<'a> Prover<'a> {
         // disjunction branch or implication introduction, so any nested
         // `ImplicationIntroduction` built while proving `opposite` (such as
         // `restate_integer_relation`) binds its premise one slot deeper than
-        // `self.assumptions`.
+        // `self.assumptions`. `self.facts` and `self.assumptions.{original,local}`
+        // are fixed for this `Prover`, so settled `scoped_bounds` entries remain
+        // valid across repeated refutation checks at the same depth.
         let case_split = std::mem::replace(&mut self.case_split, false);
-        self.assumptions.scoped_depth += 1;
+        if bump_scope {
+            self.assumptions.scoped_depth += 1;
+        }
         let contradiction = self.refute_assumption(premise, &local, goal);
-        let exited_depth = self.assumptions.scoped_depth as u32;
-        self.assumptions.scoped_depth -= 1;
-        if self.assumptions.scoped_depth == 0 {
-            self.scoped_bounds.clear();
-        } else {
-            self.scoped_bounds.retain(|&(_, _, d), _| d < exited_depth);
+        if bump_scope {
+            self.assumptions.scoped_depth -= 1;
         }
         self.case_split = case_split;
         contradiction
@@ -1080,11 +1102,11 @@ impl<'a> Prover<'a> {
                 return None;
             };
             let (strict, endpoint) = if let Ok(proof) =
-                self.prove_direct(&Proposition::LessThan(term.clone(), literal.clone()))
+                self.prove_direct_subgoal(&Proposition::LessThan(term.clone(), literal.clone()))
             {
                 (proof, 0)
             } else if let Ok(proof) =
-                self.prove_direct(&Proposition::LessThan(literal.clone(), term.clone()))
+                self.prove_direct_subgoal(&Proposition::LessThan(literal.clone(), term.clone()))
             {
                 (proof, 1)
             } else {
