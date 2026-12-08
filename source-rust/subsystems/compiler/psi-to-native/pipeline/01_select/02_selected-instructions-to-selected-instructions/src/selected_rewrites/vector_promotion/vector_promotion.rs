@@ -2713,6 +2713,7 @@ mod external_coalescing;
 mod if_convert;
 mod licm;
 mod scalar_float_promotion;
+mod scalar_immediates;
 mod slot_analysis;
 mod vec256_promotion;
 

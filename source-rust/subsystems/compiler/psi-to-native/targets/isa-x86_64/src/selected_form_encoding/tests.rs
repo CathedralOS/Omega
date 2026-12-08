@@ -390,6 +390,15 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
             &[0x48, 0x8d, 0x48, 0x80],
         ),
         (
+            Kind::WrappingSubtractI64Immediate {
+                immediate: IntegerValue::Unsigned(128),
+            },
+            Family::WrappingSubtractI64Immediate,
+            0,
+            &["rax", "rcx"],
+            &[0x48, 0x8d, 0x48, 0x80],
+        ),
+        (
             Kind::WrappingSubtractI64,
             Family::WrappingSubtractI64,
             0,

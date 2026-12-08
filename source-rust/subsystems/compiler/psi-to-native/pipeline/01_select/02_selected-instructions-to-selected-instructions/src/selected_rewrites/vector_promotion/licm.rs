@@ -121,6 +121,10 @@ fn packed_vec_load_info(kind: &SelectedInstructionKind) -> Option<(u32, u32)> {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum LicmPtrRoot {
     Local(LocalStorageSlotId),
+    Incoming {
+        parameter_index: u32,
+        abi_stack_byte_offset: u32,
+    },
     StructuralParam {
         place: PlaceId,
         access: StructuralAccess,
@@ -131,6 +135,7 @@ pub(super) enum LicmPtrRoot {
 pub(super) struct PtrOriginInfo {
     pub(super) origins: HashMap<VirtualRegisterId, (LicmPtrRoot, u32)>,
     pub(super) escaped_locals: HashSet<LocalStorageSlotId>,
+    pub(super) escaped_incoming: HashSet<(u32, u32)>,
     pub(super) escaped_owned_params: Vec<PlaceId>,
     /// Canonical function-level pointer register for each `StructuralParam` place
     /// (either its entry `StructuralParameter` vreg or its `Incoming` `Load64` vreg),
@@ -219,7 +224,10 @@ pub(super) fn build_pointer_origins(
                     FrameStorageSlotId::Local(s) => {
                         origins.insert(dst, (LicmPtrRoot::Local(s), byte_offset));
                     }
-                    FrameStorageSlotId::Incoming { .. } => {
+                    FrameStorageSlotId::Incoming {
+                        parameter_index,
+                        abi_stack_byte_offset,
+                    } => {
                         if byte_offset == 0 {
                             incoming_addr_vregs.insert(dst);
                         }
@@ -234,6 +242,17 @@ pub(super) fn build_pointer_origins(
                             origins.insert(
                                 dst,
                                 (LicmPtrRoot::StructuralParam { place, access }, byte_offset),
+                            );
+                        } else {
+                            origins.insert(
+                                dst,
+                                (
+                                    LicmPtrRoot::Incoming {
+                                        parameter_index,
+                                        abi_stack_byte_offset,
+                                    },
+                                    byte_offset,
+                                ),
                             );
                         }
                     }
@@ -305,13 +324,21 @@ pub(super) fn build_pointer_origins(
     }
 
     let mut escaped_locals: HashSet<LocalStorageSlotId> = HashSet::new();
+    let mut escaped_incoming: HashSet<(u32, u32)> = HashSet::new();
     let mut escaped_owned_params: Vec<PlaceId> = Vec::new();
     let mark_escaped = |root: LicmPtrRoot,
                         escaped_locals: &mut HashSet<LocalStorageSlotId>,
+                        escaped_incoming: &mut HashSet<(u32, u32)>,
                         escaped_owned_params: &mut Vec<PlaceId>| {
         match root {
             LicmPtrRoot::Local(s) => {
                 escaped_locals.insert(s);
+            }
+            LicmPtrRoot::Incoming {
+                parameter_index,
+                abi_stack_byte_offset,
+            } => {
+                escaped_incoming.insert((parameter_index, abi_stack_byte_offset));
             }
             LicmPtrRoot::StructuralParam {
                 place,
@@ -348,14 +375,24 @@ pub(super) fn build_pointer_origins(
                     || (pos == 1 && matches!(inst.kind, SelectedInstructionKind::CopyBytes))
                     || packed_op_spec(&inst.kind).is_some_and(|spec| pos <= spec.in_count);
                 if !safe_use {
-                    mark_escaped(root, &mut escaped_locals, &mut escaped_owned_params);
+                    mark_escaped(
+                        root,
+                        &mut escaped_locals,
+                        &mut escaped_incoming,
+                        &mut escaped_owned_params,
+                    );
                 }
             }
         }
         let term = terminator_instruction(&block.terminator);
         for op in &term.operands {
             if let Some(&(root, _)) = origins.get(&op.virtual_register) {
-                mark_escaped(root, &mut escaped_locals, &mut escaped_owned_params);
+                mark_escaped(
+                    root,
+                    &mut escaped_locals,
+                    &mut escaped_incoming,
+                    &mut escaped_owned_params,
+                );
             }
         }
     }
@@ -363,6 +400,7 @@ pub(super) fn build_pointer_origins(
     PtrOriginInfo {
         origins,
         escaped_locals,
+        escaped_incoming,
         escaped_owned_params,
         param_root_vreg,
     }
@@ -372,6 +410,7 @@ struct LoopWriteSummary {
     has_any_write: bool,
     has_unknown_write: bool,
     written_locals: HashSet<LocalStorageSlotId>,
+    written_incoming: HashSet<(u32, u32)>,
     written_places: Vec<PlaceId>,
     written_descriptor_places: Vec<PlaceId>,
 }
@@ -385,6 +424,7 @@ fn analyze_loop_writes(
         has_any_write: false,
         has_unknown_write: false,
         written_locals: HashSet::new(),
+        written_incoming: HashSet::new(),
         written_places: Vec::new(),
         written_descriptor_places: Vec::new(),
     };
@@ -396,6 +436,14 @@ fn analyze_loop_writes(
             match root {
                 LicmPtrRoot::Local(s) => {
                     summary.written_locals.insert(s);
+                }
+                LicmPtrRoot::Incoming {
+                    parameter_index,
+                    abi_stack_byte_offset,
+                } => {
+                    summary
+                        .written_incoming
+                        .insert((parameter_index, abi_stack_byte_offset));
                 }
                 LicmPtrRoot::StructuralParam { place, .. } => {
                     push_unique_place(&mut summary.written_places, place);
@@ -412,12 +460,24 @@ fn analyze_loop_writes(
             match inst.kind {
                 _ if matches!(direct_frame_access(&inst.kind), Some((_, true, ..))) => {
                     summary.has_any_write = true;
-                    if let Some((FrameStorageSlotId::Local(s), ..)) =
-                        direct_frame_access(&inst.kind)
-                    {
-                        summary.written_locals.insert(s);
-                    } else {
-                        summary.has_unknown_write = true;
+                    match direct_frame_access(&inst.kind) {
+                        Some((FrameStorageSlotId::Local(s), ..)) => {
+                            summary.written_locals.insert(s);
+                        }
+                        Some((
+                            FrameStorageSlotId::Incoming {
+                                parameter_index,
+                                abi_stack_byte_offset,
+                            },
+                            ..,
+                        )) => {
+                            summary
+                                .written_incoming
+                                .insert((parameter_index, abi_stack_byte_offset));
+                        }
+                        _ => {
+                            summary.has_unknown_write = true;
+                        }
                     }
                 }
                 SelectedInstructionKind::CopyBytes => {
@@ -1216,6 +1276,8 @@ pub(super) fn hoist_loop_invariants(
         let mut hoisted_gpr_count = 0usize;
         let mut hoisted_vec_load_count = 0usize;
         let mut hoisted_scalar_load_count = 0usize;
+        let mut hoisted_address_offsets: HashMap<(VirtualRegisterId, u32), VirtualRegisterId> =
+            HashMap::new();
         let mut hoisted_vec_loads: HashMap<(LicmPtrRoot, u32, u32), VirtualRegisterId> =
             HashMap::new();
         let mut hoisted_scalar_loads: HashMap<(LicmPtrRoot, u32, u32), VirtualRegisterId> =
@@ -1495,6 +1557,33 @@ pub(super) fn hoist_loop_invariants(
                     let vec_hoist_allowed = !defines_vec || hoisted_vec_load_count < vec_headroom;
 
                     if common_ok
+                        && let SelectedInstructionKind::AddressOffset { byte_offset } = inst.kind
+                        && inst.operands.len() == 2
+                        && inst.operands[0].access == RegisterOperandAccess::Use
+                        && inst.operands[1].access == RegisterOperandAccess::Def
+                    {
+                        let base_vreg = invariant_header_params
+                            .get(&inst.operands[0].virtual_register)
+                            .copied()
+                            .unwrap_or(inst.operands[0].virtual_register);
+                        let dst_vreg = inst.operands[1].virtual_register;
+                        if let Some(&existing) =
+                            hoisted_address_offsets.get(&(base_vreg, byte_offset))
+                            && !term_used_vregs.contains(&dst_vreg)
+                            && reg_class_map.get(&existing) == reg_class_map.get(&dst_vreg)
+                        {
+                            loop_defs.remove(&dst_vreg);
+                            if !is_pure_provenance(&inst.provenance) {
+                                left_provs.push(std::mem::take(&mut inst.provenance));
+                            }
+                            cse_remap.insert(dst_vreg, existing);
+                            hoisted_any = true;
+                            total_changed = true;
+                            continue;
+                        }
+                    }
+
+                    if common_ok
                         && (is_ephemeral_vec_gpr || hoisted_scalar_count < MAX_HOISTED_PER_LOOP)
                         && gpr_hoist_allowed
                         && vec_hoist_allowed
@@ -1509,6 +1598,15 @@ pub(super) fn hoist_loop_invariants(
                             } else if op.access == RegisterOperandAccess::Def {
                                 loop_defs.remove(&op.virtual_register);
                             }
+                        }
+                        if let SelectedInstructionKind::AddressOffset { byte_offset } = inst.kind
+                            && inst.operands.len() == 2
+                            && inst.operands[0].access == RegisterOperandAccess::Use
+                            && inst.operands[1].access == RegisterOperandAccess::Def
+                        {
+                            hoisted_address_offsets
+                                .entry((inst.operands[0].virtual_register, byte_offset))
+                                .or_insert(inst.operands[1].virtual_register);
                         }
                         if !is_pure_provenance(&inst.provenance) {
                             left_provs.push(std::mem::take(&mut inst.provenance));
@@ -1590,6 +1688,22 @@ pub(super) fn hoist_loop_invariants(
                                             .is_some_and(|end| end <= slot_size)
                                     })
                                     .map(|t| (root, t))
+                            }
+                            Some((
+                                root @ LicmPtrRoot::Incoming {
+                                    parameter_index,
+                                    abi_stack_byte_offset,
+                                },
+                                base_off,
+                            )) if !ptr_info
+                                .escaped_incoming
+                                .contains(&(parameter_index, abi_stack_byte_offset))
+                                && !write_summary
+                                    .written_incoming
+                                    .contains(&(parameter_index, abi_stack_byte_offset))
+                                && header_prefix_non_trapping =>
+                            {
+                                base_off.checked_add(byte_offset).map(|t| (root, t))
                             }
                             Some((root @ LicmPtrRoot::External(_), base_off))
                                 if resolved_ptr.is_some()
@@ -1707,6 +1821,28 @@ pub(super) fn hoist_loop_invariants(
                                             (*t as usize)
                                                 .checked_add(load_width as usize)
                                                 .is_some_and(|end| end <= slot_size)
+                                        })
+                                        .map(|t| (root, t))
+                                }
+                                Some((
+                                    root @ LicmPtrRoot::Incoming {
+                                        parameter_index,
+                                        abi_stack_byte_offset,
+                                    },
+                                    base_off,
+                                )) if !ptr_info
+                                    .escaped_incoming
+                                    .contains(&(parameter_index, abi_stack_byte_offset))
+                                    && !write_summary
+                                        .written_incoming
+                                        .contains(&(parameter_index, abi_stack_byte_offset)) =>
+                                {
+                                    base_off
+                                        .checked_add(byte_offset)
+                                        .filter(|t| {
+                                            header_prefix_non_trapping
+                                                || t.checked_add(load_width)
+                                                    .is_some_and(|end| end <= 8)
                                         })
                                         .map(|t| (root, t))
                                 }

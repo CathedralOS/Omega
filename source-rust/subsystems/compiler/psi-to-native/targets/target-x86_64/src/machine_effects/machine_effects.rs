@@ -523,6 +523,7 @@ fn encoded_effects(
         | Semantic::SwapBytesU32
         | Semantic::ExactAddI64Immediate
         | Semantic::ExactSubtractI64Immediate
+        | Semantic::WrappingSubtractI64Immediate
         | Semantic::ShiftLeftI64Immediate
         | Semantic::ShiftRightU64Immediate
         | Semantic::ShiftRightI64Immediate
@@ -1045,7 +1046,9 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::WrappingAddI64
         | Semantic::ExactAddI64 => crate::encoder_resolved(4, Some(5)),
         Semantic::ExactAddI64Immediate => crate::encoder_resolved(4, Some(8)),
-        Semantic::ExactSubtractI64Immediate => crate::encoder_resolved(4, Some(8)),
+        Semantic::ExactSubtractI64Immediate | Semantic::WrappingSubtractI64Immediate => {
+            crate::encoder_resolved(4, Some(8))
+        }
         Semantic::ShiftLeftI64Immediate
         | Semantic::ShiftRightU64Immediate
         | Semantic::ShiftRightI64Immediate

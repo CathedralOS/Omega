@@ -512,6 +512,9 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::ExactSubtractI64Immediate { .. } => {
             MachineSemanticKind::ExactSubtractI64Immediate
         }
+        SelectedInstructionKind::WrappingSubtractI64Immediate { .. } => {
+            MachineSemanticKind::WrappingSubtractI64Immediate
+        }
         SelectedInstructionKind::ShiftLeftI64Immediate { .. } => {
             MachineSemanticKind::ShiftLeftI64Immediate
         }

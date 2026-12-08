@@ -1701,6 +1701,7 @@ fn is_non_writing_instruction(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::ExactMultiplyI64 { .. }
             | SelectedInstructionKind::ExactAddI64Immediate { .. }
             | SelectedInstructionKind::ExactSubtractI64Immediate { .. }
+            | SelectedInstructionKind::WrappingSubtractI64Immediate { .. }
             | SelectedInstructionKind::ExactDivideU64 { .. }
             | SelectedInstructionKind::ExactRemainderU64 { .. }
             | SelectedInstructionKind::ExactDivideI64 { .. }
@@ -2283,7 +2284,8 @@ fn pure_expr_of(
             let dst = def(&inst.operands[2])?;
             Some((PureExpr::SubI64(a, b), dst))
         }
-        SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. } => {
+        SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. }
+        | SelectedInstructionKind::WrappingSubtractI64Immediate { immediate } => {
             if inst.operands.len() != 2 {
                 return None;
             }

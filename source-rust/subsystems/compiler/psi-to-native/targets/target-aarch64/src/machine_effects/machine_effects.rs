@@ -912,6 +912,7 @@ fn encoded_effects(
         | S::SwapBytesU32
         | S::ExactAddI64Immediate
         | S::ExactSubtractI64Immediate
+        | S::WrappingSubtractI64Immediate
         | S::ShiftLeftI64Immediate
         | S::ShiftRightU64Immediate
         | S::ShiftRightI64Immediate

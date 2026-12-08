@@ -55,6 +55,7 @@ fn is_if_convert_pure_kind(kind: &SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::ExactSubtractI64 { .. }
             | SelectedInstructionKind::WrappingSubtractI64
             | SelectedInstructionKind::ExactSubtractI64Immediate { .. }
+            | SelectedInstructionKind::WrappingSubtractI64Immediate { .. }
             | SelectedInstructionKind::ExactMultiplyI64 { .. }
             | SelectedInstructionKind::WrappingMultiplyI64
             | SelectedInstructionKind::BitwiseAndI64
