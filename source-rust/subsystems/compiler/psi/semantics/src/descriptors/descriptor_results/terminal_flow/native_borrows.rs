@@ -4,6 +4,7 @@ use terminal_psi::{element_view_establish_pair_pattern, find_structural_type};
 
 pub(crate) fn residence_rules(
     module: &TerminalModule,
+    types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
 ) -> Option<crate::descriptors::descriptor_lifetimes::DescriptorResidenceRules> {
     let mut rules = crate::descriptors::descriptor_lifetimes::DescriptorResidenceRules::default();
@@ -11,8 +12,8 @@ pub(crate) fn residence_rules(
         for (ordinal, operation) in block.operations.iter().enumerate() {
             let position = (block.id, u32::try_from(ordinal).ok()?);
             let capture = |source: &StructuralArgument, at| {
-                let (location, _, backing) = captured_storage_source(
-                    &module.types.structural_types,
+                let (location, _, backing) = captured_storage_source_indexed(
+                    types,
                     source.place,
                     &source.path,
                     machine.structural_place_type(source.place)?,

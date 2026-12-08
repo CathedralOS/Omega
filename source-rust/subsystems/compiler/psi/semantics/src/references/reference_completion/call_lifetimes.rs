@@ -918,8 +918,11 @@ fn reference_call_lifetimes_with_index(
                 // A rigid call reaches a bodiless requirement: its declared
                 // lifetimes are the only origins, and no body can narrow them.
                 // It binds through the same public account a selected call reads.
-                if let Some(requirement) =
-                    super::super::requirement_reference_result(module, callee.id).map_err(refuse)?
+                if let Some(requirement) = super::super::requirement_reference_result_for_machine(
+                    &module.types.structural_types,
+                    callee,
+                )
+                .map_err(refuse)?
                 {
                     let slots = crate::descriptor_results::public_result_slots(
                         &module.types.structural_types,

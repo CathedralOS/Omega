@@ -11,13 +11,19 @@ impl<'a> Analysis<'a> {
         let body = self
             .body
             .ok_or(Error::malformed("a residence has no machine"))?;
-        let mut rules = crate::descriptor_results::terminal_residence_rules(module, body).ok_or(
-            Error::unsupported("captured storage has no complete residence rules"),
-        )?;
-        let flow = self
+        let references = self
             .references
             .as_mut()
-            .ok_or(Error::malformed("a residence has no reference analysis"))?
+            .ok_or(Error::malformed("a residence has no reference analysis"))?;
+        let mut rules = crate::descriptor_results::terminal_residence_rules(
+            module,
+            references.type_index(),
+            body,
+        )
+        .ok_or(Error::unsupported(
+            "captured storage has no complete residence rules",
+        ))?;
+        let flow = references
             .residence_flow(body.id, &mut rules)
             .map_err(|failure| {
                 let detail = failure

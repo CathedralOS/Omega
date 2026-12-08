@@ -124,21 +124,27 @@ pub(crate) fn requirement_reference_result(
     let machine = module
         .machine(callee)
         .ok_or("requirement reference call has no callee declaration")?;
+    requirement_reference_result_for_machine(&module.types.structural_types, machine)
+}
+
+pub(crate) fn requirement_reference_result_for_machine<'module>(
+    types: &'module [StructuralTypeDeclaration],
+    machine: &'module terminal_psi::TerminalMachine,
+) -> Result<Option<DeclaredReferenceResult<'module>>, &'static str> {
     if !machine.blocks.is_empty() {
         return Ok(None);
     }
     if machine.contract.result_lifetimes.is_none()
-        && let Some(leaves) =
-            static_shared_byte_view_only_result(&module.types.structural_types, &machine.contract)
+        && let Some(leaves) = static_shared_byte_view_only_result(types, &machine.contract)
     {
         return Ok(Some(DeclaredReferenceResult {
-            types: &module.types.structural_types,
+            types,
             contract: &machine.contract,
             groups: &[],
             leaves,
         }));
     }
-    let declared = declared_reference_result(&module.types.structural_types, &machine.contract)?;
+    let declared = declared_reference_result(types, &machine.contract)?;
     Ok(Some(declared))
 }
 

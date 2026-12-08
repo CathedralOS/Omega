@@ -62,7 +62,8 @@ pub use contents::{
 #[cfg(test)]
 pub(crate) use contents::descriptor_storage_use_source;
 pub(crate) use contents::{
-    contents_membership_path, descriptor_storage_use_source_indexed, inline_selected_index,
+    contents_membership_path, descriptor_contents_query_with_indexed,
+    descriptor_leaf_store_indexed, descriptor_storage_use_source_indexed, inline_selected_index,
 };
 pub use payload_history::PayloadMembershipHistory;
 pub(crate) use payload_history::current_selected_payload_contract;
@@ -1763,9 +1764,10 @@ pub fn terminal_reference_graph(module: &TerminalModule) -> Vec<DescriptorMachin
 
 pub(crate) fn terminal_residence_rules(
     module: &TerminalModule,
+    types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
     machine: &terminal_psi::TerminalMachine,
 ) -> Option<descriptor_lifetimes::DescriptorResidenceRules> {
-    terminal_flow::residence_rules(module, machine)
+    terminal_flow::residence_rules(module, types, machine)
 }
 
 pub fn terminal_access_origin_graph(

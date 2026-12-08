@@ -1,6 +1,5 @@
 //! Transfer a constructor operand into the concrete field coordinates of its public package.
 use super::*;
-use crate::descriptors::descriptor_lifetimes::descriptor_location_type;
 
 impl DescriptorFlowStep {
     /// A nominal member has a stable declaration, but its field ID belongs to one
@@ -8,14 +7,14 @@ impl DescriptorFlowStep {
     /// Whole identical subtrees retain their ordinary value and membership facts.
     pub(super) fn copy_package_field(
         &mut self,
-        types: &[StructuralTypeDeclaration],
+        types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
         source: (DescriptorLocation, StructuralTypeId),
         destination: (DescriptorLocation, StructuralTypeId),
     ) -> Option<()> {
         let (source, source_root) = source;
         let (destination, destination_root) = destination;
-        let from = descriptor_location_type(types, source_root, &source.path);
-        let to = descriptor_location_type(types, destination_root, &destination.path);
+        let from = types.descriptor_location_type(source_root, &source.path);
+        let to = types.descriptor_location_type(destination_root, &destination.path);
         if from == to {
             self.copy_value(source, destination);
             return Some(());
@@ -38,13 +37,12 @@ type FieldPathPair = (Vec<DescriptorPathSegment>, Vec<DescriptorPathSegment>);
 /// Return corresponding subtrees in the concrete and public storage rows. Package
 /// substitution checks their types and contracts. This walk only locates the copies.
 fn package_field_paths(
-    types: &[StructuralTypeDeclaration],
+    types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
     actual: StructuralTypeId,
     public: StructuralTypeId,
     ancestors: &mut Vec<StructuralTypeId>,
     paths: &mut Vec<FieldPathPair>,
 ) -> Option<()> {
-    use crate::StructuralDeclarations;
     if actual == public {
         paths.push((Vec::new(), Vec::new()));
         return Some(());
@@ -53,8 +51,8 @@ fn package_field_paths(
         return None;
     }
     ancestors.push(public);
-    let from = types.iter().unique(actual)?;
-    let to = types.iter().unique(public)?;
+    let from = types.unique(actual)?;
+    let to = types.unique(public)?;
     match (&from.shape, &to.shape) {
         (
             StructuralTypeShape::Record { fields: inputs, .. },

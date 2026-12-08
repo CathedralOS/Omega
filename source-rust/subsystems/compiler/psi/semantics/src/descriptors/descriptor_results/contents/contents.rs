@@ -1511,6 +1511,74 @@ pub fn descriptor_leaf_store(
     Some(())
 }
 
+pub(crate) fn descriptor_leaf_store_indexed(
+    DescriptorStoreFlow {
+        position,
+        transfers,
+        unresolved,
+    }: DescriptorStoreFlow<'_>,
+    step: &mut crate::descriptor_lifetimes::DescriptorFlowStep,
+    types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+    slot_kind: DescriptorSlotKind,
+    destination: DescriptorContentsOperand<'_>,
+    source: PlaceId,
+    select: impl Fn(semantic_vocabulary::ValueId) -> Option<semantic_vocabulary::ScalarTerm>,
+) -> Option<()> {
+    let from = DescriptorLocation::whole(source);
+    let query = descriptor_contents_query_with_indexed(
+        types,
+        destination.root,
+        destination.root_type,
+        destination.path,
+        destination.field,
+        select,
+    );
+    let location = query
+        .as_ref()
+        .and_then(DescriptorContentsQuery::exact_location)
+        .or_else(|| {
+            types.descriptor_location(
+                destination.root,
+                destination.root_type,
+                destination.path,
+                destination.field,
+            )
+        });
+    if let Some(location) = location {
+        step.definitions.push(location.clone());
+        step.derivations.push((from.clone(), location));
+    } else {
+        step.may_escape = true;
+        if let Some(query) = query.filter(|query| {
+            query.retains_selector()
+                && query
+                    .inline_steps_indexed(types, destination.root_type)
+                    .is_some_and(|steps| steps.iter().all(|inline| *inline))
+        }) {
+            transfers
+                .entry(position)
+                .or_default()
+                .push(DescriptorContentsTransfer {
+                    source: DescriptorContentsQuery::from_location(&from),
+                    destination: query,
+                    removes_source: false,
+                });
+        } else {
+            unresolved.insert(position);
+            step.definitions.extend(slot_kind.overwritten_slots_indexed(
+                types,
+                destination.root,
+                destination.root_type,
+                destination.path,
+                destination.field,
+                &[],
+            )?);
+        }
+    }
+    step.replace_value_inputs([from]);
+    Some(())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DescriptorPayloadTarget {
     Storage {

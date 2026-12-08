@@ -1389,6 +1389,38 @@ impl DescriptorSlotKind {
         }
     }
 
+    pub(crate) fn inventory_template_indexed<'t>(
+        self,
+        types: &'t crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+        structural_type: StructuralTypeId,
+    ) -> Option<&'t crate::descriptor_lifetimes::locations::SlotInventoryTemplate> {
+        let template = slot_inventory_template_indexed(
+            self,
+            DescriptorStorageScope::Reachable,
+            types,
+            structural_type,
+        )?;
+        template
+            .unknown_contents
+            .iter()
+            .all(|(_, kind)| *kind != UnknownContentsKind::SymbolicArray)
+            .then_some(template)
+    }
+
+    pub(crate) fn has_owned_inventory_indexed(
+        self,
+        types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+        structural_type: StructuralTypeId,
+    ) -> bool {
+        slot_inventory_template_indexed(self, DescriptorStorageScope::Owned, types, structural_type)
+            .is_some_and(|template| {
+                template
+                    .unknown_contents
+                    .iter()
+                    .all(|(_, kind)| *kind != UnknownContentsKind::SymbolicArray)
+            })
+    }
+
     pub fn borrows_inline_storage_indexed(
         self,
         types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,

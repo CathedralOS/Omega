@@ -332,16 +332,23 @@ pub fn scalar_payload_expression(
         }
         Some(())
     }
-    let (scalar_type, _) = origin(value)?;
-    let mut term = ScalarTerm::value(value, scalar_type);
+    let (scalar_type, denotation) = origin(value)?;
     let mut remaining = crate::substitution::SCALAR_EXPRESSION_NODES;
-    expand(&mut term, origin, &mut remaining, 0)?;
+    let term = if let Some(denotation) = denotation {
+        remaining = remaining.checked_sub(1)?;
+        let mut term = denotation;
+        expand(&mut term, origin, &mut remaining, 1)?;
+        term
+    } else {
+        ScalarTerm::value(value, scalar_type)
+    };
     Some(term)
 }
 
 pub struct TerminalScalarExpressions<'machine> {
     index: crate::MachineScalarIndex<'machine>,
     types: super::FlatIdMap<ValueId, ScalarType>,
+    step_denotations: std::cell::RefCell<arena::HandleKeyMap<ValueId, Option<ScalarTerm>>>,
 }
 
 impl<'machine> TerminalScalarExpressions<'machine> {
@@ -360,6 +367,7 @@ impl<'machine> TerminalScalarExpressions<'machine> {
         Self {
             index: crate::MachineScalarIndex::new(machine),
             types,
+            step_denotations: std::cell::RefCell::new(arena::HandleKeyMap::default()),
         }
     }
 
@@ -421,25 +429,23 @@ impl<'machine> TerminalScalarExpressions<'machine> {
         })
     }
 
-    /// Expand a scalar through its checked defining operations, retaining opaque SSA leaves.
-    pub fn expression(&self, value: semantic_vocabulary::ValueId) -> Option<ScalarTerm> {
-        let index = &self.index;
-        let types = &self.types;
-        scalar_payload_expression(value, &|value| {
-            let scalar_type = *types.get(&value)?;
-            if let Some(literal) = terminal_scalar_literal(index, value) {
-                return Some((scalar_type, Some(literal)));
-            }
-            let denotation = index
+    fn step_denotation(&self, value: semantic_vocabulary::ValueId) -> Option<ScalarTerm> {
+        if let Some(existing) = self.step_denotations.borrow().get(&value) {
+            return existing.clone();
+        }
+        let denotation = if let Some(literal) = terminal_scalar_literal(&self.index, value) {
+            Some(literal)
+        } else {
+            self.index
                 .definitions(value)
                 .next()
                 .and_then(|operation| {
-                    crate::goal_free_scalar_leaf_semantics(operation, types)
+                    crate::goal_free_scalar_leaf_semantics(operation, &self.types)
                         .ok()
                         .flatten()
                         .map(|semantics| semantics.result_equation().clone())
                         .or_else(|| {
-                            crate::proof_bearing_scalar_leaf_semantics(operation, types)
+                            crate::proof_bearing_scalar_leaf_semantics(operation, &self.types)
                                 .ok()
                                 .flatten()
                                 .map(|semantics| semantics.result_equation().clone())
@@ -450,8 +456,19 @@ impl<'machine> TerminalScalarExpressions<'machine> {
                         Some(std::mem::replace(right, ScalarTerm::Boolean(false)))
                     }
                     _ => None,
-                });
-            Some((scalar_type, denotation))
+                })
+        };
+        self.step_denotations
+            .borrow_mut()
+            .insert(value, denotation.clone());
+        denotation
+    }
+
+    /// Expand a scalar through its checked defining operations, retaining opaque SSA leaves.
+    pub fn expression(&self, value: semantic_vocabulary::ValueId) -> Option<ScalarTerm> {
+        scalar_payload_expression(value, &|value| {
+            let scalar_type = *self.types.get(&value)?;
+            Some((scalar_type, self.step_denotation(value)))
         })
     }
 }

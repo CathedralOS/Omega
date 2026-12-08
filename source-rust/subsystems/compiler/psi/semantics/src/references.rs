@@ -20,7 +20,9 @@ pub use declared_results::{
     DeclaredReferenceResult, boundary_result_lifetimes_from_signature, callable_reference_result,
     declared_lifetime_path_is_static, selected_reference_result,
 };
-pub(crate) use declared_results::{public_reference_result, requirement_reference_result};
+pub(crate) use declared_results::{
+    public_reference_result, requirement_reference_result_for_machine,
+};
 
 #[path = "references/reference_completion/reference_completion.rs"]
 pub(crate) mod reference_completion;

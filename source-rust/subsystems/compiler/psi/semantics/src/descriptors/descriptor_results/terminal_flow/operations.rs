@@ -110,20 +110,22 @@ impl FlowAdapter<'_> {
                     self.zeroed_cases
                         .predicates_for(result.place, result.structural_type),
                 );
-                for slot in self
-                    .slot_kind
-                    .inventory_indexed(
-                        self.zeroed_cases.types(),
-                        result.place,
-                        result.structural_type,
-                    )?
-                    .slots
-                {
-                    self.graph
-                        .originations
-                        .entry(position)
-                        .or_default()
-                        .push((slot, DescriptorCallOrigin::Empty));
+                let template = self.slot_kind.inventory_template_indexed(
+                    self.zeroed_cases.types(),
+                    result.structural_type,
+                )?;
+                if !template.slots.is_empty() {
+                    let entries = self.graph.originations.entry(position).or_default();
+                    entries.reserve(template.slots.len());
+                    for path in &template.slots {
+                        entries.push((
+                            DescriptorLocation {
+                                root: result.place,
+                                path: path.clone(),
+                            },
+                            DescriptorCallOrigin::Empty,
+                        ));
+                    }
                 }
             }
             // A claim's bytes are activation storage the attempt's result
@@ -131,22 +133,25 @@ impl FlowAdapter<'_> {
             // result reaches its own storage (resources/activation_storage.md).
             OperationKind::EstablishActivationClaim { .. } => {
                 let result = result?;
-                for slot in self
-                    .slot_kind
-                    .inventory_indexed(
-                        self.zeroed_cases.types(),
-                        result.place,
-                        result.structural_type,
-                    )?
-                    .slots
-                {
-                    self.graph.originations.entry(position).or_default().push((
-                        slot,
-                        DescriptorCallOrigin::Argument {
-                            source: result.place,
-                            projection: Projection::new(&[]),
-                        },
-                    ));
+                let template = self.slot_kind.inventory_template_indexed(
+                    self.zeroed_cases.types(),
+                    result.structural_type,
+                )?;
+                if !template.slots.is_empty() {
+                    let entries = self.graph.originations.entry(position).or_default();
+                    entries.reserve(template.slots.len());
+                    for path in &template.slots {
+                        entries.push((
+                            DescriptorLocation {
+                                root: result.place,
+                                path: path.clone(),
+                            },
+                            DescriptorCallOrigin::Argument {
+                                source: result.place,
+                                projection: Projection::new(&[]),
+                            },
+                        ));
+                    }
                 }
             }
             OperationKind::EstablishByteSequenceLiteral { destination, .. } => {
@@ -371,23 +376,25 @@ impl FlowAdapter<'_> {
                 ..
             } => {
                 let root_type = *self.graph.place_types.get(destination)?;
-                let expressions = self.scalar_expressions.get_or_init(|| {
-                    super::super::payload_predicates::TerminalScalarExpressions::new(self.machine)
-                });
+                let scalar_expressions = &self.scalar_expressions;
+                let machine = self.machine;
                 let scalar_formals = &self.scalar_formals;
                 let selector = |value| {
+                    let expressions = scalar_expressions.get_or_init(|| {
+                        super::super::payload_predicates::TerminalScalarExpressions::new(machine)
+                    });
                     super::super::entry_selector(expressions.expression(value)?, |id| {
                         scalar_formals.binary_search(&id).is_ok()
                     })
                 };
-                super::super::descriptor_leaf_store(
+                super::super::descriptor_leaf_store_indexed(
                     super::super::DescriptorStoreFlow {
                         position,
                         transfers: &mut self.graph.contents_transfers,
                         unresolved: &mut self.graph.unresolved_contents_writes,
                     },
                     &mut step,
-                    &self.module.types.structural_types,
+                    self.zeroed_cases.types(),
                     self.slot_kind,
                     super::super::DescriptorContentsOperand {
                         root: *destination,
@@ -1066,7 +1073,7 @@ impl FlowAdapter<'_> {
                     if is_package {
                         let source_type = *self.graph.place_types.get(&source.root)?;
                         step.copy_package_field(
-                            &self.module.types.structural_types,
+                            self.zeroed_cases.types(),
                             (source, source_type),
                             (destination, result?.structural_type),
                         )?;
