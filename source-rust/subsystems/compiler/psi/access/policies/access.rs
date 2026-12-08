@@ -1,6 +1,9 @@
 //! Access decisions, operations, reach and offered resource capabilities.
 //! These descriptive values cannot admit a placement or authorize live access.
 #![forbid(unsafe_code)]
+
+#[path = "../extents/src/lib.rs"]
+pub mod extent_contracts;
 mod access_operations;
 mod boundary_reach;
 mod diagnostic;

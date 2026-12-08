@@ -542,11 +542,11 @@ fn native_geometry_admits_selected_opaque_by_value_and_rejects_drift() {
         ))
     };
     let mut recipes =
-        layout::TerminalBoundaryRecipes::new(&module, profile.target_name(), &extents);
+        crate::layout::TerminalBoundaryRecipes::new(&module, profile.target_name(), &extents);
     let param_recipe = recipes.value(box_id).unwrap();
     let result_recipe = recipes.value(opaque_id).unwrap();
     let mut values =
-        layout::BoundaryValueLayout::new(layout::LayoutTarget::for_profile(profile).unwrap());
+        crate::layout::BoundaryValueLayout::new(crate::layout::LayoutTarget::for_profile(profile).unwrap());
     let (_, param_root) = values.value_type(recipes.recipes(), param_recipe).unwrap();
     let (_, result_root) = values.value_type(recipes.recipes(), result_recipe).unwrap();
     let (shapes, fields, occurrences) = values.into_parts();

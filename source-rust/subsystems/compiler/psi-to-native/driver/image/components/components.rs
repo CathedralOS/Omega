@@ -105,7 +105,7 @@ pub(crate) struct Emission<'request> {
     pub isolated_execution_grant: Option<&'request provider_admission::IsolatedExecutionGrant>,
     pub authority: &'request provider_admission::TerminalAuthorityPolicy,
     pub permissions: &'request Option<provider_admission::TerminalAuthorityPermissionPolicy>,
-    pub scalar_receipts: &'request mut Vec<native_scalar_inputs::EvaluationReceipt>,
+    pub scalar_receipts: &'request mut Vec<provider_realization::scalar_applications::EvaluationReceipt>,
     pub retain_stage_inputs: bool,
     pub products: Vec<Arc<native_artifact::NativeComponentProduct>>,
     pub exclusion_receipts: Vec<Arc<native_behavior_exclusions::BehaviorExclusionReceipt>>,

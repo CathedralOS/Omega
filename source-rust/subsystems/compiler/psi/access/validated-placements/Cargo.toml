@@ -14,7 +14,6 @@ test-support = ["layout-plans/test-support"]
 [dependencies]
 access-vocabulary = { path = "../policies" }
 schema-reflection = { path = "../../types/reflection" }
-extent-contracts = { path = "../extents" }
 wire = { path = "../../../../../foundation/wire" }
 record-storage = { path = "../../../../../foundation/record-storage" }
 layout-plans = { path = "../../layouts/geometry" }

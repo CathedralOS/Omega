@@ -15,7 +15,7 @@ use calling_conventions::{
 
 pub(crate) use application_identity::callback_declarations::BOUNDARY_NATIVE_PARAMETER_CAPACITY as PARAMETER_CAPACITY;
 
-pub(crate) use layout::{
+pub(crate) use native_binding_admission::layout::{
     BOUNDARY_VALUE_FIELD_CAPACITY as VALUE_FIELD_CAPACITY,
     BOUNDARY_VALUE_SHAPE_CAPACITY as VALUE_SHAPE_CAPACITY,
 };

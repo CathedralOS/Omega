@@ -42,7 +42,7 @@ pub fn encode_immediate_port_write(port: u16, value: u8) -> [u8; IMMEDIATE_PORT_
 
 #[cfg(test)]
 mod tests {
-    use crate::encode_immediate_port_write;
+    use crate::x86_64_encoding::encode_immediate_port_write;
     use target_x86_64::inspection::IMMEDIATE_PORT_READ_U8_WIDTH;
 
     /// `in al, dx` after loading the port into `edx` and clearing `eax`.

@@ -1,5 +1,5 @@
-use crate::constants::elf_page_size;
-use crate::emit_elf_executable;
+use crate::image_elf::constants::elf_page_size;
+use crate::image_elf::emit_elf_executable;
 use arena::Handle;
 use image::{FinalImage, FinalImageSection, FinalImageSymbol};
 

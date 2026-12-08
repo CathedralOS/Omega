@@ -4,6 +4,9 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "../../targets/layout/src/lib.rs"]
+pub mod layout;
+
 mod function_field;
 pub use function_field::{FunctionFieldDispatch, function_field_dispatch, resolve_function_field};
 
@@ -701,7 +704,7 @@ fn validate_native_geometry(
         }
         Ok(())
     };
-    let mut matched_opaques = Vec::<layout::BoundaryOpaqueOccurrence>::new();
+    let mut matched_opaques = Vec::<crate::layout::BoundaryOpaqueOccurrence>::new();
     let mut owned = |kind: semantic_vocabulary::StructuralTypeId,
                      root: u16|
      -> Result<(), String> {
@@ -852,7 +855,7 @@ fn validate_owned_aggregate(
     application: &calling_conventions::BoundaryCallingApplication,
     kind: semantic_vocabulary::StructuralTypeId,
     root: u16,
-    matched_opaques: &mut Vec<layout::BoundaryOpaqueOccurrence>,
+    matched_opaques: &mut Vec<crate::layout::BoundaryOpaqueOccurrence>,
 ) -> Result<(), String> {
     // Use the same storage projection as the calling plan; ABI length cannot
     // stand in for an unresolved extent.
@@ -861,10 +864,10 @@ fn validate_owned_aggregate(
             id,
         ))
     };
-    let mut recipes = layout::TerminalBoundaryRecipes::new(module, profile.target_name(), &extents);
+    let mut recipes = crate::layout::TerminalBoundaryRecipes::new(module, profile.target_name(), &extents);
     let recipe = recipes.value(kind)?;
     let mut expected =
-        layout::BoundaryValueLayout::new(layout::LayoutTarget::for_profile(profile)?);
+        crate::layout::BoundaryValueLayout::new(crate::layout::LayoutTarget::for_profile(profile)?);
     let (_, canonical) = expected.value_type(recipes.recipes(), recipe)?;
     let actual = calling_conventions::BoundaryValueGraph {
         shapes: &application.signature.shapes,
@@ -879,7 +882,7 @@ fn validate_owned_aggregate(
 fn validate_opaque_applications(
     module: &terminal_psi::TerminalModule,
     application: &calling_conventions::BoundaryCallingApplication,
-    matched_opaques: &[layout::BoundaryOpaqueOccurrence],
+    matched_opaques: &[crate::layout::BoundaryOpaqueOccurrence],
 ) -> Result<(), String> {
     use application_identity::opaque_representations::OpaqueRepresentationCopyDisposition;
     let mut expected = Vec::with_capacity(matched_opaques.len());

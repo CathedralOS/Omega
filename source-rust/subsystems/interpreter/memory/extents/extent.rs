@@ -26,7 +26,7 @@ pub(crate) mod diagnostic {
         Ok(())
     }
 
-    pub(crate) use extent_contracts::ExtentDiagnostic;
+    pub(crate) use access_vocabulary::extent_contracts::ExtentDiagnostic;
 }
 
 use crate::extents::extent::diagnostic::ExtentDiagnostic;
@@ -34,7 +34,7 @@ use crate::extents::loans::ExtentLoan;
 use crate::extents::roots::root_origins::{
     ExtentProgramLocalOrigin, ExtentProviderIssuance, ExtentRootOrigin,
 };
-use extent_contracts::{
+use access_vocabulary::extent_contracts::{
     AddressSpaceId, ExtentLineageId, ExtentProvenanceId, ExtentRights, MappingEraId,
 };
 

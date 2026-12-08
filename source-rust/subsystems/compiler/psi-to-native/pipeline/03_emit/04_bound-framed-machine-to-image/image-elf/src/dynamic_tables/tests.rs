@@ -1,6 +1,6 @@
 use super::{build_dynamic_import_tables, derive_shared_import_contents, gnu_hash};
-use crate::imports::canonical_referenced_imports;
-use crate::test_support::{IMPORTS, dynamic_import_inputs, import_with_text_relocations};
+use crate::image_elf::imports::canonical_referenced_imports;
+use crate::image_elf::test_support::{IMPORTS, dynamic_import_inputs, import_with_text_relocations};
 use target::TargetProfile;
 
 #[test]
@@ -13,7 +13,7 @@ fn gnu_hash_matches_known_vectors() {
 #[test]
 fn pure_component_import_tables_have_no_version_needs_and_use_unversioned_index() {
     let profile = TargetProfile::LinuxX64;
-    let mut image = crate::test_support::import_image(profile, 8, 2);
+    let mut image = crate::image_elf::test_support::import_image(profile, 8, 2);
     let locator =
         target::NormalizedComponentLocator::for_image(profile, b"component bytes", [7; 32])
             .expect("exact component locator");

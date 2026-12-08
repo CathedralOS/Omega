@@ -1,6 +1,6 @@
 use diagnostics::Diagnostic;
 use image::{EmittedImageOutput, final_image_symbol_digest};
-use image_elf::{
+use crate::image_elf::{
     ElfDynamicExecutableEmissionError, ValidatedElfDynamicExecutable, emit_elf_dynamic_executable,
 };
 use target::{Architecture, NormalizedElfInterpreterPlan, ObjectFormat};

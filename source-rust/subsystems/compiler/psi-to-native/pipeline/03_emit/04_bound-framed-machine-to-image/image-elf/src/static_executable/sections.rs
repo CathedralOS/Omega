@@ -1,7 +1,7 @@
-use crate::constants::{
+use crate::image_elf::constants::{
     ELF_HEADER_SIZE, IMAGE_BASE, PROGRAM_HEADER_COUNT, PROGRAM_HEADER_SIZE, elf_page_size,
 };
-use crate::static_executable::layout::{align_to, align_to_u64};
+use crate::image_elf::static_executable::layout::{align_to, align_to_u64};
 use image::{FinalImage, FinalImageLayout};
 
 pub(crate) struct ElfSections {

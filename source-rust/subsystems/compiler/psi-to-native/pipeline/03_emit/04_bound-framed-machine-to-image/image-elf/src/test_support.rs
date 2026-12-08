@@ -1,4 +1,4 @@
-use crate::imports::{ElfImportRequest, canonical_referenced_imports};
+use crate::image_elf::imports::{ElfImportRequest, canonical_referenced_imports};
 use image::FinalImage;
 use target::{NormalizedElfInterpreterPlan, TargetProfile, normalize_elf_interpreter_plan};
 

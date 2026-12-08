@@ -2,7 +2,7 @@
 //! The same laws govern checker proofs and live ledger admission. This owner
 //! has no mutable ledger, source program, provider grant or host execution.
 #![forbid(unsafe_code)]
-use extent_contracts::ExtentDiagnostic;
+use access_vocabulary::extent_contracts::ExtentDiagnostic;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ActivationClaimBranch(Vec<u32>);
 

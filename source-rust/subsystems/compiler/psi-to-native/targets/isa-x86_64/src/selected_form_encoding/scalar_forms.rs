@@ -430,7 +430,7 @@ pub(crate) fn encode_unchecked(
         }
         Kind::AtomicAccess { form } => return super::atomic::encode(form, regs),
         Kind::PortWrite { port, value, .. } => {
-            bytes.extend_from_slice(&x86_64_encoding::encode_immediate_port_write(port, value));
+            bytes.extend_from_slice(&crate::x86_64_encoding::encode_immediate_port_write(port, value));
         }
         Kind::AtomicFence => bytes.extend([0x0f, 0xae, 0xf0]),
         Kind::Crash => bytes.extend([0x0f, 0x0b]),

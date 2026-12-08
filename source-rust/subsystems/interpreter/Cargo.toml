@@ -16,7 +16,6 @@ psi-provider-selections = { path = "../compiler/psi/execution-inputs/providers" 
 psi-entry-memory = { path = "../compiler/psi/execution-inputs/entry-memory" }
 psi-target-layouts = { path = "../compiler/psi/execution-inputs/target-layouts" }
 access-vocabulary = { path = "../compiler/psi/access/policies" }
-extent-contracts = { path = "../compiler/psi/access/extents" }
 language-core = { path = "../compiler/foundation/language-core" }
 record-storage = { path = "../../foundation/record-storage" }
 access-admission = { path = "../compiler/psi/access/validated-placements" }

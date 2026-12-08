@@ -19,7 +19,6 @@ target-aarch64 = { path = "../../../../targets/target-aarch64" }
 target-x86_64 = { path = "../../../../targets/target-x86_64" }
 physical-recipes = { path = "../../../../representations/selected-instructions/physical-recipes" }
 encoded-body = { path = "../../../../representations/machine-code/encoded" }
-placed-body = { path = "../../../../representations/machine-code/placed" }
 native-object = { path = "../../../../representations/object-file" }
 published-object = { path = "../../../../representations/object-file/published" }
 runtime-abi = { path = "../../../../targets/runtime-abi" }

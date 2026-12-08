@@ -31,6 +31,9 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "../../image-elf/src/lib.rs"]
+pub mod image_elf;
+
 mod callable_calls;
 mod callback_stack;
 pub use callback_stack::{

@@ -530,7 +530,7 @@ pub(crate) mod normalized_identities {
         PeerWritability, PlacementId, ResourceProfileId, ResourceRegion, StableCapability,
         TransferRule,
     };
-    use extent_contracts::{ExtentContentInterpretation, ExtentContentInterpretationId};
+    use access_vocabulary::extent_contracts::{ExtentContentInterpretation, ExtentContentInterpretationId};
     use layout_plans::{LayoutFieldEntryReport, LayoutPlacementReport, LayoutPlanReport};
 
     struct AccessPolicyEncoder(Vec<u8>);

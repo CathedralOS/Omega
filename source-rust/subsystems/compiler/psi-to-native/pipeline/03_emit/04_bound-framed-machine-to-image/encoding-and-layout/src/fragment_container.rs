@@ -12,7 +12,7 @@ use crate::{
     RelocationFreeObjectFromTextError, construct_relocation_free_object_from_text,
     validate_relocation_free_object_from_text,
 };
-use placed_body::{PlacedFunctionText, RetainedFrameApplication};
+use published_object::placed_body::{PlacedFunctionText, RetainedFrameApplication};
 use published_object::{
     BodyPublication, ObjectPublication, PublishedFunctionObject,
     RelocationFreeObjectContainerError, StagedOptimizedRelocationFreeObjectContainer,

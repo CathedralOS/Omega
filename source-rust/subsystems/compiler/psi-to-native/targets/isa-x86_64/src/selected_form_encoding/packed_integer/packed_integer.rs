@@ -6,7 +6,7 @@ use super::{
     X86_64SelectedFormEncodingError as Error, X86_64SelectedFormFootprint,
 };
 use selected_instructions::PackedShuffleFastPattern as Fast;
-use x86_64_encoding::packed_integer::Instruction as Insn;
+use crate::x86_64_encoding::packed_integer::Instruction as Insn;
 
 mod avx2_vector256;
 mod planar_u8;

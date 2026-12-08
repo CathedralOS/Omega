@@ -186,7 +186,7 @@ impl PlacementId {
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct ValidatedPlacement {
     pub(crate) identity: PlacementId,
-    pub(crate) content_interpretation: extent_contracts::ExtentContentInterpretation,
+    pub(crate) content_interpretation: access_vocabulary::extent_contracts::ExtentContentInterpretation,
     pub(crate) layout: LayoutPlanReport,
     pub(crate) access: ValidatedAccessFields,
     pub(crate) reach: BoundaryReach,
@@ -197,7 +197,7 @@ impl ValidatedPlacement {
         self.identity
     }
 
-    pub const fn content_interpretation(&self) -> extent_contracts::ExtentContentInterpretation {
+    pub const fn content_interpretation(&self) -> access_vocabulary::extent_contracts::ExtentContentInterpretation {
         self.content_interpretation
     }
 

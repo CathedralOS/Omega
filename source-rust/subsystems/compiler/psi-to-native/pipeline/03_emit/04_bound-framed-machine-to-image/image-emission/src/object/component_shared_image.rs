@@ -3,7 +3,7 @@ use published_object::NativeEntryBridge;
 
 #[derive(Debug)]
 pub enum ComponentSharedContainer {
-    Elf(image_elf::ElfSharedComponentImage),
+    Elf(crate::image_elf::ElfSharedComponentImage),
     MachO(image_macho::MachoSharedComponentImage),
     Pe(image_pe::PeSharedComponentImage),
 }
@@ -135,7 +135,7 @@ pub fn emit_component_shared_image(
 
 #[derive(Debug)]
 pub enum ForeignSharedLibraryContainer {
-    Elf(image_elf::ElfForeignSharedLibraryImage),
+    Elf(crate::image_elf::ElfForeignSharedLibraryImage),
     MachO(image_macho::MachoForeignSharedLibraryImage),
     Pe(image_pe::PeForeignSharedLibraryImage),
 }
@@ -171,7 +171,7 @@ pub fn emit_foreign_shared_library_container(
 ) -> Result<ForeignSharedLibraryContainer, (image::FinalImage, Diagnostic)> {
     match image.target.object_format {
         target::ObjectFormat::Elf => {
-            image_elf::emit_elf_foreign_shared_library(image, library_name, exports)
+            crate::image_elf::emit_elf_foreign_shared_library(image, library_name, exports)
                 .map(ForeignSharedLibraryContainer::Elf)
                 .map_err(|error| {
                     let (image, _, _, diagnostic) = error.into_parts();
@@ -204,9 +204,9 @@ pub(crate) fn emit_shared_function_container(
     name: Vec<u8>,
 ) -> Result<ComponentSharedContainer, (image::FinalImage, Diagnostic)> {
     match image.target.object_format {
-        target::ObjectFormat::Elf => image_elf::emit_elf_shared_component(
+        target::ObjectFormat::Elf => crate::image_elf::emit_elf_shared_component(
             image,
-            vec![image_elf::ElfComponentExport {
+            vec![crate::image_elf::ElfComponentExport {
                 symbol: export_symbol,
                 name,
                 slot_commitment,

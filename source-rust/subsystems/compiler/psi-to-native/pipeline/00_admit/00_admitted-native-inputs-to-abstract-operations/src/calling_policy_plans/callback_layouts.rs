@@ -11,7 +11,7 @@ use calling_conventions::{
     CallbackSlotGeometry, LayoutPlanId, NativeParameterId, NativePlace,
     callback_layout_field_slot_id, callback_layout_slot_id, callback_requirement_id,
 };
-use layout::CallbackLayoutCoordinates;
+use native_binding_admission::layout::CallbackLayoutCoordinates;
 use semantic_vocabulary::{
     AuthoredFieldStorage, ScalarApplicationId, StructuralFieldId, StructuralTypeId,
 };
@@ -114,7 +114,7 @@ where
             .filter(|identity| !identity.is_empty())
             .ok_or("callback record has no complete nominal data identity")?;
         let nominal_fields = self.module.layouts.native_layouts.fields(native)?;
-        let authored = layout::terminal_layout_identity(self.module, record, self.target)?;
+        let authored = native_binding_admission::layout::terminal_layout_identity(self.module, record, self.target)?;
         let mut storage = ReferenceStorageGeometry::new(
             self.module.types.structural_types.iter(),
             &mut self.extents,
@@ -122,7 +122,7 @@ where
         .with_target_carriers(Some(runtime_abi::target_carrier_layout(
             self.target.native_target(),
         )))
-        .with_record_storage(layout::TerminalRecordStorage {
+        .with_record_storage(native_binding_admission::layout::TerminalRecordStorage {
             module: self.module,
             target: self.target,
         });

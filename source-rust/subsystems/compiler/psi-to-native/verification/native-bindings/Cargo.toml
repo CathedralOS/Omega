@@ -9,9 +9,10 @@ path = "bindings.rs"
 
 [dependencies]
 application-identity = { path = "../../../psi/identities/applications" }
+arena = { path = "../../../../../foundation/arena" }
+layout-plans = { path = "../../../psi/layouts/geometry" }
 build-providers = { path = "../../../build/providers" }
 calling-conventions = { path = "../../targets/calling-conventions" }
-layout = { path = "../../targets/layout" }
 runtime-abi = { path = "../../targets/runtime-abi" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 service-surface = { path = "../../../psi/interfaces/service-surface" }

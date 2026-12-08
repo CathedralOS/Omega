@@ -24,6 +24,9 @@
 //! ```
 #![forbid(unsafe_code)]
 
+#[path = "../../../machine-code/placed/src/lib.rs"]
+pub mod placed_body;
+
 #[path = "../issuer/src/lib.rs"]
 pub mod issuer;
 

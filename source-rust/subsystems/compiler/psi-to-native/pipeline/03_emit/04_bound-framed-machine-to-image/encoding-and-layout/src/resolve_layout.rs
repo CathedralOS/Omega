@@ -65,7 +65,7 @@ use machine_code::{
     ResolvedMachineLayout, ResolvedSelectedBlockLayout, ResolvedSelectedFormRow,
     ResolvedSelectedFunctionLayout, SelectedFormEncoding, SelectedFunctionLayoutPolicy,
 };
-use placed_body::{PlacedFunctionText, RetainedFrameApplication};
+use published_object::placed_body::{PlacedFunctionText, RetainedFrameApplication};
 use published_object::{
     BodyPublication, PublishedFunctionObject, RelocationFreeObjectContainerError,
 };
@@ -235,7 +235,7 @@ pub fn publish_function_body(
     let native_layouts =
         code_layout::requested_native_code_layouts(&section, &application.functions);
     let text = PlacedFunctionText::from_placement(
-        placed_body::issuer::PLACER,
+        published_object::placed_body::issuer::PLACER,
         contracts.publication,
         contracts.encoded,
         Arc::clone(&body),
@@ -246,7 +246,7 @@ pub fn publish_function_body(
     );
     let frame_application = unframed.map(|unframed| {
         RetainedFrameApplication::from_placement(
-            placed_body::issuer::PLACER,
+            published_object::placed_body::issuer::PLACER,
             layout,
             exits,
             unframed,

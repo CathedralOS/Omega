@@ -5,14 +5,14 @@ sites and `.rela.dyn` data slots, encode `.plt`, `.got.plt`, `.rela.plt`,
 `.data`, and resolve all procedure-linkage fixups against Step 1 addresses.
 */
 
-use crate::bytes::write_u64;
-use crate::constants::{ELF64_GOT_WORD_SIZE, ELF64_RELA_SIZE, GOT_PLT_HEADER_WORDS};
-use crate::dynamic_layout::{
+use crate::image_elf::bytes::write_u64;
+use crate::image_elf::constants::{ELF64_GOT_WORD_SIZE, ELF64_RELA_SIZE, GOT_PLT_HEADER_WORDS};
+use crate::image_elf::dynamic_layout::{
     DynamicLayoutPlan, DynamicSectionIndex, checked_product, checked_sum, checked_sum_u64,
     checked_u32, checked_u64, require,
 };
-use crate::dynamic_tables::{DynamicTableAddresses, ElfDynamicImportBinding, encode_dynamic_table};
-use crate::imports::{ElfImportLocator, ElfImportRequest};
+use crate::image_elf::dynamic_tables::{DynamicTableAddresses, ElfDynamicImportBinding, encode_dynamic_table};
+use crate::image_elf::imports::{ElfImportLocator, ElfImportRequest};
 use diagnostics::Diagnostic;
 use image::{
     FinalDataRegion, FinalDataRegionOrigin, FinalImage, FinalImageRelocation,

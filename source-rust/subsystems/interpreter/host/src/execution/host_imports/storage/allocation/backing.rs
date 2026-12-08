@@ -12,7 +12,7 @@ use access_vocabulary::ResourceProfile;
 use access_vocabulary::ResourceProfileReceiptId;
 use access_vocabulary::ResourceRegion;
 use access_vocabulary::StableCapability;
-use extent_contracts::{
+use access_vocabulary::extent_contracts::{
     AddressSpaceId, ExtentLineageId, ExtentProvenanceId, ExtentRightId, ExtentRights, MappingEraId,
 };
 use std::sync::{Arc, Mutex};

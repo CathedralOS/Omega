@@ -15,7 +15,7 @@ pub(in crate::selected_form_encoding) fn validate(
         return Err(Error::AlternativeMismatch);
     };
     super::super::request_validation::validate_request(physical, kind, alternative, operands)?;
-    if bytes != x86_64_encoding::encode_immediate_port_write(port, value) {
+    if bytes != crate::x86_64_encoding::encode_immediate_port_write(port, value) {
         return Err(Error::EncodedFormMismatch);
     }
     Ok(ValidatedX86_64SelectedFormEncoding {
