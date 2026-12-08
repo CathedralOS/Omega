@@ -28,7 +28,6 @@ psi-entry-memory = { path = "../psi/execution-inputs/entry-memory" }
 provider-demand = { path = "representations/admitted-native-inputs/provider-demand" }
 host-provider-inputs = { path = "representations/admitted-native-inputs/host-providers" }
 declaration-scope = { path = "../foundation/declaration-scope" }
-native-scalar-inputs = { path = "pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/scalar-applications" }
 published-object-verification = { path = "verification/published-objects" }
 entry-planning = { path = "pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning" }
 provider-realization = { package = "admitted-native-inputs-to-abstract-operations", path = "pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations" }

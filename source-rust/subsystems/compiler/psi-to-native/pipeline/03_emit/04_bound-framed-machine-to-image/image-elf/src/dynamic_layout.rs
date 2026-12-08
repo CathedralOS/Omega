@@ -6,17 +6,17 @@ virtual addresses and file offsets under `elf_page_size` (`0x1000` on x86-64,
 branch/page envelopes.
 */
 
-use crate::constants::{
+use crate::image_elf::constants::{
     ELF_HEADER_SIZE, ELF64_DYNAMIC_ROW_SIZE, ELF64_RELA_SIZE, ELF64_SECTION_HEADER_SIZE,
     ELF64_SYMBOL_SIZE, IMAGE_BASE, PROGRAM_HEADER_SIZE, SECTION_COUNT, SHF_ALLOC, SHF_EXECINSTR,
     SHF_WRITE, elf_page_size,
 };
-use crate::dynamic_relocation::{LinkageClassification, classify_import_relocations};
-use crate::dynamic_tables::{
+use crate::image_elf::dynamic_relocation::{LinkageClassification, classify_import_relocations};
+use crate::image_elf::dynamic_tables::{
     EncodedImportTables, build_dynamic_import_tables, dynamic_table_byte_size,
 };
-use crate::entry_symbol::elf_entry_address;
-use crate::imports::{ElfImportLocator, ElfImportRequest, canonical_referenced_imports};
+use crate::image_elf::entry_symbol::elf_entry_address;
+use crate::image_elf::imports::{ElfImportLocator, ElfImportRequest, canonical_referenced_imports};
 use diagnostics::Diagnostic;
 use image::{FinalImage, FinalImageLayout, FinalImageSection};
 use native_object::SymbolKind;

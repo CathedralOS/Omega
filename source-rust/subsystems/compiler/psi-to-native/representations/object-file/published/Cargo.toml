@@ -11,9 +11,9 @@ function-identity = { path = "../../function-identity" }
 installation-admission = { path = "../../../verification/installation-admission" }
 machine-code = { path = "../../machine-code" }
 native-object = { path = ".." }
+optimization-core = { path = "../../optimization-records" }
 physical-program = { path = "../../post-allocation-machine/body-facts" }
 physical-recipes = { path = "../../selected-instructions/physical-recipes" }
-placed-body = { path = "../../machine-code/placed" }
 selected-instructions = { path = "../../selected-instructions" }
 semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
 target = { path = "../../../targets/target" }

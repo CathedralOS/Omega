@@ -309,7 +309,7 @@ mod field_regions {
 
     #[test]
     fn a_projected_swap_requires_its_own_permission_and_both_exclusive_borrows() {
-        use extent_contracts::LoanPolarity::{Exclusive, Shared};
+        use access_vocabulary::extent_contracts::LoanPolarity::{Exclusive, Shared};
         for (take, swap) in [(true, false), (false, true)] {
             let plan = region_plan(FieldAccess::Region {
                 byte_length: 16,
@@ -338,7 +338,7 @@ mod field_regions {
 
     #[test]
     fn projected_transfer_keeps_parent_range_permissions_and_source_borrow() {
-        use extent_contracts::LoanPolarity::{Exclusive, Shared};
+        use access_vocabulary::extent_contracts::LoanPolarity::{Exclusive, Shared};
         let plan = page_plan(true, true, 4096);
         let key = plan.access().plan().key_at(0).expect("parent field");
         for offset in [8, 4096] {
@@ -682,7 +682,7 @@ mod plan_validation {
 
     #[test]
     fn uart_access_plan_validates_geometry_and_borrow_polarity() {
-        use extent_contracts::LoanPolarity::{Exclusive, Shared};
+        use access_vocabulary::extent_contracts::LoanPolarity::{Exclusive, Shared};
         let plan = uart_access_fields();
 
         let status = plan
@@ -760,7 +760,7 @@ mod plan_validation {
 
     #[test]
     fn stable_compound_mutation_is_derived_from_permissions_and_borrow() {
-        use extent_contracts::LoanPolarity::{Exclusive, Shared};
+        use access_vocabulary::extent_contracts::LoanPolarity::{Exclusive, Shared};
         let layout = uart_layout();
         let plan = validate_access_fields(
             access_plan(

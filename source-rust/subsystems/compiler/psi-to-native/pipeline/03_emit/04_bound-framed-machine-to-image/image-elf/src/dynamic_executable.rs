@@ -4,15 +4,15 @@ from the Step 1 layout plan and Step 2 resolved sections/relocations, wrap the
 result in `ValidatedElfDynamicExecutable`, and expose `emit_elf_dynamic_executable`.
 */
 
-use crate::bytes::{write_u16, write_u32, write_u64};
-use crate::constants::{
+use crate::image_elf::bytes::{write_u16, write_u32, write_u64};
+use crate::image_elf::constants::{
     ELF_HEADER_SIZE, ELF64_SECTION_HEADER_SIZE, PROGRAM_HEADER_SIZE, SECTION_COUNT,
 };
-use crate::dynamic_layout::{
+use crate::image_elf::dynamic_layout::{
     COMPLETE_SECTION_NAME_TABLE, DYNAMIC_PROGRAM_HEADER_COUNT, DynamicLayoutPlan,
     DynamicSectionIndex, SECTION_NAME_TABLE_INDEX, plan_dynamic_layout, require,
 };
-use crate::dynamic_relocation::{ResolvedDynamicRelocations, resolve_dynamic_relocations};
+use crate::image_elf::dynamic_relocation::{ResolvedDynamicRelocations, resolve_dynamic_relocations};
 use diagnostics::Diagnostic;
 use image::{ExecutableImageOutput, FinalImage, place_data_extent, place_executable_extent};
 use target::{NormalizedElfInterpreterPlan, TargetProfile};

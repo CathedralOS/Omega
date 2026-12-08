@@ -31,7 +31,7 @@ use machine_code::{
     PlacedNormalizedForeignCallResolution, RelocationFreeTextSectionPlacement,
     TextSectionPlacementPolicy, TextSectionRelocationRequirements,
 };
-use placed_body::{PlacedFunctionText, RetainedFrameApplication};
+use published_object::placed_body::{PlacedFunctionText, RetainedFrameApplication};
 use selected_instructions::{MachineAlternativeKey, SelectedBlockId, SelectedInstructionId};
 use semantic_vocabulary::{MachineId, OperationId};
 use std::collections::{BTreeMap, BTreeSet};

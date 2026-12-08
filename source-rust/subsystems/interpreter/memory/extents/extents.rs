@@ -148,7 +148,7 @@ mod loans {
     use crate::extents::roots::root_origins::{
         ExtentProgramLocalOrigin, ExtentProviderIssuance, ExtentRootOrigin,
     };
-    use extent_contracts::{
+    use access_vocabulary::extent_contracts::{
         AddressSpaceId, ExtentLineageId, ExtentProvenanceId, ExtentRights, LoanPolarity,
         MappingEraId,
     };
@@ -281,7 +281,7 @@ mod roots {
         use crate::extents::roots::root_origins::{
             ExtentProgramLocalOrigin, ExtentProviderIssuance, ExtentRootOrigin,
         };
-        use extent_contracts::{
+        use access_vocabulary::extent_contracts::{
             AddressSpaceId, ExtentContentCustodyReceiptId, ExtentContentInterpretation,
             ExtentContentValidityReceiptId, ExtentLineageId, ExtentProvenanceId, ExtentRights,
             MappingEraId, ResidentClaimId,
@@ -502,7 +502,7 @@ mod roots {
 
     pub(crate) mod root_origins {
         use crate::extents::extent::diagnostic::{ExtentDiagnostic, nonzero_identity};
-        use extent_contracts::{
+        use access_vocabulary::extent_contracts::{
             ExtentAliasClassId, ExtentBackingId, ExtentCapacityId, ExtentCustodyRootId,
             ExtentEstablishmentRouteId, ExtentIssuanceId, ExtentLiveIssuancePremiseId,
             ExtentProviderCorrespondenceId, ExtentProviderId, ExtentProviderInvocationId,
@@ -727,7 +727,7 @@ pub use extent::{
     OwnedPartitionError, SplitError,
 };
 #[cfg(test)]
-use extent_contracts::*;
+use access_vocabulary::extent_contracts::*;
 pub use external_loans::{
     CompletionObligations, ExternalCompletionError, ExternalCompletionReceipt, ExternalLoan,
     ExternalLoanCompletion, ExternalLoanDirection, ExternalLoanGrant, ExternalLoanStartError,

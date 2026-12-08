@@ -220,13 +220,13 @@ pub(crate) mod activation_claims {
 
     use crate::extents::extent::diagnostic::ExtentDiagnostic;
     use crate::extents::extent::{Lineage, SplitBranch};
-    use extent_contracts::ExtentLineageId;
+    use access_vocabulary::extent_contracts::ExtentLineageId;
     use terminal_semantics::resource_bounds::{
         ActivationClaimBranch, ClaimBoundRow, aligned_claim_bound, compose_claim_bounds,
         validate_committed_within_bound,
     };
 
-    use extent_contracts::ActivationClaimSiteId;
+    use access_vocabulary::extent_contracts::ActivationClaimSiteId;
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
     pub struct ActivationClaimId(u64);
 
@@ -504,7 +504,7 @@ pub(crate) mod external_loans {
     use crate::extents::extent::diagnostic::ExtentDiagnostic;
     use crate::extents::loans::ExtentLoan;
     use arena::NormalizedIdentitySet;
-    use extent_contracts::{
+    use access_vocabulary::extent_contracts::{
         AddressSpaceId, ExtentLineageId, ExtentProvenanceId, ExtentRights, ExternalBorrowerId,
         ExternalCompletionFactId, ExternalLoanId, ExternalReachReceiptId, LoanPolarity,
         MappingEraId,
@@ -1040,7 +1040,7 @@ pub(crate) mod ordering_events {
     use std::collections::{BTreeMap, BTreeSet};
 
     use crate::extents::extent::diagnostic::{ExtentDiagnostic, validate_range};
-    use extent_contracts::{
+    use access_vocabulary::extent_contracts::{
         AddressSpaceId, DeviceInstanceId, ExtentLineageId, ExtentProvenanceId, ExternalLoanId,
         MappingEraId, MappingId, OrderingEventId, RuntimeScopeId,
     };

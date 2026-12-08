@@ -43,6 +43,9 @@
 //! ```
 #![forbid(unsafe_code)]
 
+#[path = "../scalar-applications/src/scalar_applications.rs"]
+pub mod scalar_applications;
+
 // Normalizes Terminal/native plans and Build receipts. Source inspection belongs
 // to the source coordinator; missing provider permission never falls back to
 // source or fabricates a proof.

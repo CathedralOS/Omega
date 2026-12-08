@@ -16,8 +16,8 @@ mod layout;
 
 mod sections;
 
-use crate::entry_symbol::elf_entry_address;
-use crate::imports::{ElfImportLocator, canonical_referenced_imports};
+use crate::image_elf::entry_symbol::elf_entry_address;
+use crate::image_elf::imports::{ElfImportLocator, canonical_referenced_imports};
 use headers::{write_data_program_header, write_elf_header, write_text_program_header};
 use sections::plan_elf_sections;
 

@@ -15,7 +15,7 @@ use calling_conventions::{
     BoundaryNativeParameterShape, BoundaryOpaqueApplication, ValidatedBoundaryEntryPlan,
     callback_nominal_report_fingerprint,
 };
-use layout::BoundaryValueLayout;
+use native_binding_admission::layout::BoundaryValueLayout;
 use terminal_semantics::inhabitation::{Inhabitation, Status, TerminalContracts};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,7 +25,7 @@ pub struct CanonicalCallingSignature {
     pub requirement_identity: String,
     pub policy: CallingPolicySignature,
     pub opaque_uses: Vec<CanonicalOpaqueUse>,
-    pub callback_paths: Vec<layout::CallbackLayoutCoordinates>,
+    pub callback_paths: Vec<native_binding_admission::layout::CallbackLayoutCoordinates>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,13 +150,13 @@ impl CanonicalCallingSignature {
             );
         }
         let scalar_projection = |scalar| closed.closed_types().scalar(scalar).ok();
-        let mut recipes = layout::TerminalBoundaryRecipes::with_closed_scalars(
+        let mut recipes = native_binding_admission::layout::TerminalBoundaryRecipes::with_closed_scalars(
             module,
             target.target_name(),
             extents,
             &scalar_projection,
         );
-        let layout_target = layout::LayoutTarget::for_profile(target)?;
+        let layout_target = native_binding_admission::layout::LayoutTarget::for_profile(target)?;
         let mut values = BoundaryValueLayout::new(layout_target);
         let mut parameters = Vec::with_capacity(telescope.parameters.len());
         let mut native_formals =

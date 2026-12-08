@@ -1,3 +1,6 @@
+#[path = "../../x86_64-encoding/src/lib.rs"]
+pub mod x86_64_encoding;
+
 /*
 We provide the x86-64 physical register model, register-constraint catalog,
 machine-effect catalog, frame and MXCSR custody protocols, hosted syscall

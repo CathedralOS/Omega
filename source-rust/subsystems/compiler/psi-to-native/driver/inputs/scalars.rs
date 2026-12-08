@@ -1,6 +1,6 @@
 //! Complete the scalar applications read by the target execution selected in stage 01.
 use diagnostics::Diagnostic;
-use native_scalar_inputs::EvaluationReceipt;
+use provider_realization::scalar_applications::EvaluationReceipt;
 use psi_scalar_applications::AdmittedScalarApplications;
 use target_bound_proposal::TerminalNativeRealizationProposal;
 
@@ -19,7 +19,7 @@ pub(crate) fn complete(
     if demand.is_empty() && conditions.is_empty() {
         return Ok(None);
     }
-    native_scalar_inputs::complete(
+    provider_realization::scalar_applications::complete(
         artifact,
         proposal.target_profile().target_name(),
         demand,

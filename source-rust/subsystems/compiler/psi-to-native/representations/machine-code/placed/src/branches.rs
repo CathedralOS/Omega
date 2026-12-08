@@ -1,5 +1,5 @@
 //! Checked relative-branch records carried with placed body evidence.
-use crate::issuer::PlacementIssuer;
+use crate::placed_body::issuer::PlacementIssuer;
 use selected_instructions::{SelectedBlockId, SelectedInstructionId};
 use semantic_vocabulary::MachineId;
 

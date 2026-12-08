@@ -12,10 +12,10 @@ use crate::extents::loans::ExtentLoan;
 use crate::extents::roots::root_grants::ValidatedExtentGeometry;
 use crate::extents::roots::root_origins::ExtentRootOrigin;
 use arena::NormalizedIdentitySet;
-use extent_contracts::LoanPolarity;
-use extent_contracts::MappingGrantId;
-use extent_contracts::MappingId;
-use extent_contracts::{
+use access_vocabulary::extent_contracts::LoanPolarity;
+use access_vocabulary::extent_contracts::MappingGrantId;
+use access_vocabulary::extent_contracts::MappingId;
+use access_vocabulary::extent_contracts::{
     AddressSpaceId, ExtentLineageId, ExtentProvenanceId, ExtentRights, MappingEraId,
 };
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,11 +25,11 @@ pub enum MappingSourceMode {
     BorrowedExclusive,
 }
 
-use extent_contracts::TranslationActivationFactId;
+use access_vocabulary::extent_contracts::TranslationActivationFactId;
 pub type TranslationInstallObligations = NormalizedIdentitySet<TranslationActivationFactId>;
-use extent_contracts::TranslationCompletionFactId;
+use access_vocabulary::extent_contracts::TranslationCompletionFactId;
 pub type TranslationReleaseObligations = NormalizedIdentitySet<TranslationCompletionFactId>;
-use extent_contracts::PeerWriteRevocationFactId;
+use access_vocabulary::extent_contracts::PeerWriteRevocationFactId;
 pub type PeerWriteRevocationObligations = NormalizedIdentitySet<PeerWriteRevocationFactId>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

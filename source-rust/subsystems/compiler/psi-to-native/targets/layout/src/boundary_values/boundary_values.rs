@@ -45,7 +45,7 @@ pub struct BoundaryValueLayout {
 }
 
 impl BoundaryValueLayout {
-    pub fn new(target: impl Into<crate::LayoutTarget>) -> Self {
+    pub fn new(target: impl Into<crate::layout::LayoutTarget>) -> Self {
         let (target, _) = target.into().into_parts();
         Self {
             target,
@@ -203,9 +203,9 @@ impl BoundaryValueLayout {
             }
             BoundaryValueRecipe::Reference { descriptor } => {
                 let layout = if *descriptor {
-                    crate::fat_descriptor_layout(self.target)
+                    crate::layout::fat_descriptor_layout(self.target)
                 } else {
-                    crate::pointer_layout(self.target)
+                    crate::layout::pointer_layout(self.target)
                 };
                 let byte_size = u16::try_from(layout.size).map_err(|_| {
                     "target pointer-shaped extent exceeds boundary shape range".to_owned()

@@ -204,7 +204,7 @@ pub(crate) fn emit_direct_executable_image_signed(
     let image = super::build_entry_image(artifact, &prepared)?;
     let final_image_symbol_digest = image::final_image_symbol_digest(&image);
     let output = match artifact.target.object_format {
-        ObjectFormat::Elf => image_elf::emit_elf_executable(image),
+        ObjectFormat::Elf => crate::image_elf::emit_elf_executable(image),
         ObjectFormat::MachO => match code_signature_identifier {
             Some(identifier) => image_macho::emit_macho_executable_signed(image, identifier),
             None => image_macho::emit_macho_executable(image),

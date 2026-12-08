@@ -2,7 +2,7 @@
 //! Failures return the grant; restriction conserves its scope, lineage and rights.
 #![forbid(unsafe_code)]
 use crate::extents::{Extent, ExtentLoan, ExtentRootOrigin};
-use extent_contracts::{
+use access_vocabulary::extent_contracts::{
     AddressSpaceId, ExtentLineageId, ExtentProvenanceId, ExtentRights, MappingEraId,
 };
 
@@ -204,7 +204,7 @@ impl AdmittedResourceProfile {
         loan: &ExtentLoan<'_>,
         plan: &access_admission::ValidatedPlacement,
     ) -> Result<access_admission::InitializationResourceCompatibility, AccessPlanDiagnostic> {
-        if loan.polarity() != extent_contracts::LoanPolarity::Exclusive {
+        if loan.polarity() != access_vocabulary::extent_contracts::LoanPolarity::Exclusive {
             return Err(AccessPlanDiagnostic(
                 "initialization requires an exclusive extent loan".into(),
             ));

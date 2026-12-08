@@ -9,10 +9,10 @@ deduplicated across string and version tables so output bytes do not depend on
 arena insertion order.
 */
 
-use crate::bytes::{write_u16, write_u32, write_u64};
-use crate::constants::{ELF64_RELA_SIZE, ELF64_SYMBOL_SIZE};
-use crate::dynamic_layout::{checked_product, checked_sum, checked_u32, checked_u64};
-use crate::imports::{ElfImportLocator, ElfImportRequest};
+use crate::image_elf::bytes::{write_u16, write_u32, write_u64};
+use crate::image_elf::constants::{ELF64_RELA_SIZE, ELF64_SYMBOL_SIZE};
+use crate::image_elf::dynamic_layout::{checked_product, checked_sum, checked_u32, checked_u64};
+use crate::image_elf::imports::{ElfImportLocator, ElfImportRequest};
 use diagnostics::Diagnostic;
 
 const STB_GLOBAL: u8 = 1;

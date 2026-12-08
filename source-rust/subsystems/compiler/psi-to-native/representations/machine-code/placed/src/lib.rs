@@ -16,7 +16,7 @@ use machine_code::{
     RelocationFreeTextSectionPlacement, ResolvedMachineProgram, WholeFunctionExitContract,
 };
 use optimization_core::OptimizationSelectionIdentity;
-use crate::issuer::PlacementIssuer;
+use crate::placed_body::issuer::PlacementIssuer;
 use semantic_vocabulary::MachineId;
 use std::sync::Arc;
 

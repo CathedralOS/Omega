@@ -139,7 +139,7 @@ impl NativeProgram {
     pub fn admit_runtime(
         self,
         entry_memory: &[PrivateEntryRamInitialization],
-        accounting: &mut impl Extend<native_scalar_inputs::EvaluationReceipt>,
+        accounting: &mut impl Extend<provider_realization::scalar_applications::EvaluationReceipt>,
     ) -> Result<AdmittedRuntimeProgram, Vec<Diagnostic>> {
         self.finish(entry_memory, accounting, false, driver::admit_runtime)
     }
@@ -147,7 +147,7 @@ impl NativeProgram {
     fn finish<T>(
         self,
         private_entry_ram: &[PrivateEntryRamInitialization],
-        accounting: &mut impl Extend<native_scalar_inputs::EvaluationReceipt>,
+        accounting: &mut impl Extend<provider_realization::scalar_applications::EvaluationReceipt>,
         retain_native_stage_inputs: bool,
         finish: impl FnOnce(
             RetainedTerminalArtifact,

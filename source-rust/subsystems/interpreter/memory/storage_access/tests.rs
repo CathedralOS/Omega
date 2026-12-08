@@ -1,9 +1,9 @@
 use access_admission::test_support::*;
-use extent_contracts::{AddressSpaceId, ExtentProvenanceId, ExtentRights};
+use access_vocabulary::extent_contracts::{AddressSpaceId, ExtentProvenanceId, ExtentRights};
 
 fn extent_id<T>(
     identity: u64,
-    constructor: fn(u64) -> Result<T, extent_contracts::ExtentDiagnostic>,
+    constructor: fn(u64) -> Result<T, access_vocabulary::extent_contracts::ExtentDiagnostic>,
 ) -> T {
     constructor(identity).expect("normalized extent identity")
 }
@@ -20,7 +20,7 @@ fn extent_rights(identities: &[u64]) -> ExtentRights {
     ExtentRights::from_normalized_identities(identities.iter().copied().map(|identity| {
         extent_id(
             identity,
-            extent_contracts::ExtentRightId::from_normalized_identity,
+            access_vocabulary::extent_contracts::ExtentRightId::from_normalized_identity,
         )
     }))
 }
@@ -58,14 +58,14 @@ fn uart_root_grant_with_mapping(
         provider_issuance(provider),
         extent_id(
             lineage,
-            extent_contracts::ExtentLineageId::from_normalized_identity,
+            access_vocabulary::extent_contracts::ExtentLineageId::from_normalized_identity,
         ),
         extent_id(2, AddressSpaceId::from_normalized_identity),
         extent_rights(&[3, 4]),
         extent_id(provenance, ExtentProvenanceId::from_normalized_identity),
         extent_id(
             era,
-            extent_contracts::MappingEraId::from_normalized_identity,
+            access_vocabulary::extent_contracts::MappingEraId::from_normalized_identity,
         ),
     )
 }

@@ -55,7 +55,6 @@ name = "access-admission"
 version = "0.1.0"
 dependencies = [
  "access-vocabulary",
- "extent-contracts",
  "layout-plans",
  "record-storage",
  "schema-reflection",
@@ -66,7 +65,7 @@ dependencies = [
 name = "access-vocabulary"
 version = "0.1.0"
 dependencies = [
- "extent-contracts",
+ "arena",
  "language-core",
  "record-storage",
 ]
@@ -90,14 +89,14 @@ dependencies = [
  "direct-boundary-bindings",
  "host-provider-inputs",
  "installation-conditions",
+ "interpreter-numeric-imports",
  "language-core",
- "layout",
  "layout-plans",
  "native-behavior-exclusions",
  "native-binding-admission",
  "native-execution-scope",
  "native-intrinsics",
- "native-scalar-inputs",
+ "numeric-intrinsic-admission",
  "optimization",
  "optimization-core",
  "optimization-selections",
@@ -745,14 +744,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "extent-contracts"
-version = "0.1.0"
-dependencies = [
- "arena",
- "record-storage",
-]
-
-[[package]]
 name = "find-msvc-tools"
 version = "0.1.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -849,19 +840,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "image-elf"
-version = "0.1.0"
-dependencies = [
- "arena",
- "diagnostics",
- "image",
- "machine-code",
- "native-object",
- "target",
- "wire",
-]
-
-[[package]]
 name = "image-emission"
 version = "0.1.0"
 dependencies = [
@@ -874,7 +852,6 @@ dependencies = [
  "function-identity",
  "iced-x86",
  "image",
- "image-elf",
  "image-macho",
  "image-pe",
  "installation-admission",
@@ -1057,7 +1034,6 @@ dependencies = [
  "target",
  "target-x86_64",
  "wire",
- "x86_64-encoding",
 ]
 
 [[package]]
@@ -1072,19 +1048,6 @@ version = "0.1.0"
 dependencies = [
  "record-storage",
  "source-provenance",
-]
-
-[[package]]
-name = "layout"
-version = "0.1.0"
-dependencies = [
- "arena",
- "calling-conventions",
- "layout-plans",
- "runtime-abi",
- "semantic-vocabulary",
- "target",
- "terminal-psi",
 ]
 
 [[package]]
@@ -1342,9 +1305,10 @@ version = "0.1.0"
 dependencies = [
  "access-admission",
  "application-identity",
+ "arena",
  "build-providers",
  "calling-conventions",
- "layout",
+ "layout-plans",
  "runtime-abi",
  "schema-reflection",
  "semantic-vocabulary",
@@ -1402,7 +1366,6 @@ dependencies = [
  "native-body-plan",
  "native-compiler",
  "native-object",
- "native-scalar-inputs",
  "optimization-core",
  "optimization-unit",
  "physical-program",
@@ -1523,26 +1486,6 @@ dependencies = [
  "native-compiler",
  "native-provider-runtime",
  "target",
-]
-
-[[package]]
-name = "native-scalar-inputs"
-version = "0.1.0"
-dependencies = [
- "build-providers",
- "build-time-evaluation",
- "interpreter-numeric-imports",
- "numeric-intrinsic-admission",
- "psi-provider-selections",
- "psi-scalar-applications",
- "psi-target-layouts",
- "runtime-abi",
- "semantic-vocabulary",
- "target",
- "target-provider-admission",
- "terminal-codec",
- "terminal-interpreter",
- "terminal-psi",
 ]
 
 [[package]]
@@ -1854,17 +1797,6 @@ dependencies = [
  "target-vocabulary",
  "target-x86_64",
  "terminal-psi",
-]
-
-[[package]]
-name = "placed-body"
-version = "0.1.0"
-dependencies = [
- "encoded-body",
- "machine-code",
- "optimization-core",
- "selected-instructions",
- "semantic-vocabulary",
 ]
 
 [[package]]
@@ -2321,9 +2253,9 @@ dependencies = [
  "installation-admission",
  "machine-code",
  "native-object",
+ "optimization-core",
  "physical-program",
  "physical-recipes",
- "placed-body",
  "selected-instructions",
  "semantic-vocabulary",
  "target",
@@ -2608,7 +2540,6 @@ dependencies = [
  "native-object",
  "optimization-core",
  "physical-recipes",
- "placed-body",
  "post-allocation-machine",
  "published-object",
  "rayon",
@@ -3463,7 +3394,6 @@ dependencies = [
  "bignum",
  "build-model",
  "closed-predicates",
- "extent-contracts",
  "language-core",
  "layout-plans",
  "numerics",
@@ -3516,7 +3446,6 @@ dependencies = [
  "calling-conventions",
  "compiler",
  "component-description",
- "extent-contracts",
  "interpreter-numeric-imports",
  "language-core",
  "native-artifact",
@@ -3553,7 +3482,6 @@ dependencies = [
  "arena",
  "bignum",
  "closed-predicates",
- "extent-contracts",
  "graphs",
  "language-core",
  "layout-planning",
@@ -3814,13 +3742,6 @@ name = "worker-budget"
 version = "0.1.0"
 dependencies = [
  "rayon",
-]
-
-[[package]]
-name = "x86_64-encoding"
-version = "0.1.0"
-dependencies = [
- "target-x86_64",
 ]
 
 [[package]]

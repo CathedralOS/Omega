@@ -74,7 +74,7 @@ impl MissingTargetSupplies {
         }
         // Scalar completion adds the admitted providers to this entry's proof scope.
         proposal.application_roots = Some(roots);
-        native_scalar_inputs::complete(
+        crate::scalar_applications::complete(
             &self.artifact,
             target,
             &[],

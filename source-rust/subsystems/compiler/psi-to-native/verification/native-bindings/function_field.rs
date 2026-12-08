@@ -62,7 +62,7 @@ pub fn resolve_function_field(
     .with_target_carriers(Some(runtime_abi::target_carrier_layout(
         target.native_target(),
     )))
-    .with_record_storage(layout::TerminalRecordStorage { module, target });
+    .with_record_storage(crate::layout::TerminalRecordStorage { module, target });
     let placement = geometry
         .record_fields(record.id)
         .map_err(|error| format!("function table has no closed native layout: {error}"))?

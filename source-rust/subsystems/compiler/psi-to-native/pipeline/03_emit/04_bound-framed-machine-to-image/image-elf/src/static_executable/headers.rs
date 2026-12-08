@@ -1,5 +1,5 @@
-use crate::bytes::{write_u16, write_u32, write_u64};
-use crate::constants::{ELF_HEADER_SIZE, IMAGE_BASE, PROGRAM_HEADER_COUNT, PROGRAM_HEADER_SIZE};
+use crate::image_elf::bytes::{write_u16, write_u32, write_u64};
+use crate::image_elf::constants::{ELF_HEADER_SIZE, IMAGE_BASE, PROGRAM_HEADER_COUNT, PROGRAM_HEADER_SIZE};
 
 pub(crate) fn write_elf_header(
     bytes: &mut Vec<u8>,

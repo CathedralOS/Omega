@@ -32,8 +32,8 @@ fn duplicate_import_rows_reject() {
 
 #[test]
 fn shared_component_bytes_preserve_import_sites_with_interleaved_relocations() {
-    use crate::test_support::{UTF8_IMPORTS, dynamic_import_inputs, text_entry};
-    use crate::{ElfComponentExport, emit_elf_shared_component};
+    use crate::image_elf::test_support::{UTF8_IMPORTS, dynamic_import_inputs, text_entry};
+    use crate::image_elf::{ElfComponentExport, emit_elf_shared_component};
 
     for target in [TargetProfile::LinuxX64, TargetProfile::LinuxArm64] {
         let (mut image, _, _) =
@@ -107,8 +107,8 @@ fn normalized_versioned_image(
         target_profile,
     )
     .expect("valid versioned ELF locator");
-    let mut image = crate::test_support::relocation_image(image_target, 20);
-    crate::test_support::import_with_text_relocations(
+    let mut image = crate::image_elf::test_support::relocation_image(image_target, 20);
+    crate::image_elf::test_support::import_with_text_relocations(
         &mut image,
         &format!(
             "__omega_foreign_import_{:016x}",
@@ -154,7 +154,7 @@ fn normalized_versioned_request_retains_raw_coordinates_profile_identity_and_sit
         [3, 15]
     );
 
-    let diagnostic = crate::emit_elf_executable(image)
+    let diagnostic = crate::image_elf::emit_elf_executable(image)
         .expect_err("versioned emission must stop before selecting a dynamic loader");
     assert!(diagnostic.message.contains("PT_INTERP"));
     assert!(diagnostic.message.contains("0x6c6962726177ff2e736f2e36"));

@@ -1,7 +1,7 @@
 use super::{classify_import_relocations, resolve_dynamic_relocations};
-use crate::dynamic_layout::{DynamicSectionIndex, plan_dynamic_layout};
-use crate::imports::canonical_referenced_imports;
-use crate::test_support::{
+use crate::image_elf::dynamic_layout::{DynamicSectionIndex, plan_dynamic_layout};
+use crate::image_elf::imports::canonical_referenced_imports;
+use crate::image_elf::test_support::{
     IMPORTS, UTF8_IMPORTS, dynamic_import_inputs, text_entry, versioned_import,
 };
 use image::{FinalImageRelocation, FinalImageSection};
@@ -11,7 +11,7 @@ use target::TargetProfile;
 #[test]
 fn data_slot_import_relocations_emit_exact_general_rela_rows() {
     for target in [TargetProfile::LinuxX64, TargetProfile::LinuxArm64] {
-        let mut image = crate::test_support::import_image(target, 8, 2);
+        let mut image = crate::image_elf::test_support::import_image(target, 8, 2);
         image.memory.data = vec![0; 16];
         text_entry(&mut image, 0);
         let sym = versioned_import(
@@ -34,7 +34,7 @@ fn data_slot_import_relocations_emit_exact_general_rela_rows() {
                 addend: 12,
                 kind: RelocationKind::Absolute64,
             });
-        let interp = crate::test_support::interpreter(target);
+        let interp = crate::image_elf::test_support::interpreter(target);
         let plan = plan_dynamic_layout(&image, &interp).unwrap();
         let resolved = resolve_dynamic_relocations(&image, &plan).unwrap();
         assert_eq!(plan.linkage.general_relocations.len(), 1);
@@ -61,7 +61,7 @@ fn malformed_call_placeholders_and_overlapping_relocations_reject() {
     let target = TargetProfile::LinuxX64;
     let (mut bad_opcode, _, imports) =
         dynamic_import_inputs(target, &IMPORTS, "__omega_bad_", "valid", "valid");
-    let bindings = crate::dynamic_tables::build_dynamic_import_tables(
+    let bindings = crate::image_elf::dynamic_tables::build_dynamic_import_tables(
         &imports,
         b"/lib64/ld-linux-x86-64.so.2",
     )
@@ -71,7 +71,7 @@ fn malformed_call_placeholders_and_overlapping_relocations_reject() {
     bad_opcode.memory.text[0] = 0x90;
     assert!(classify_import_relocations(target, &bad_opcode, &imports, &bindings).is_err());
 
-    let mut unaligned_data = crate::test_support::import_image(target, 8, 1);
+    let mut unaligned_data = crate::image_elf::test_support::import_image(target, 8, 1);
     unaligned_data.memory.data = vec![0; 16];
     let sym = versioned_import(
         &mut unaligned_data,
@@ -94,7 +94,7 @@ fn malformed_call_placeholders_and_overlapping_relocations_reject() {
             kind: RelocationKind::Absolute64,
         });
     let imports = canonical_referenced_imports(&unaligned_data).unwrap();
-    let bindings = crate::dynamic_tables::build_dynamic_import_tables(
+    let bindings = crate::image_elf::dynamic_tables::build_dynamic_import_tables(
         &imports,
         b"/lib64/ld-linux-x86-64.so.2",
     )

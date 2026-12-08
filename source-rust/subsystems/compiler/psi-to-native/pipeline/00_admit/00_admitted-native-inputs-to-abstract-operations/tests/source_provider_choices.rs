@@ -87,7 +87,7 @@ fn check_conditions(
     artifact: &Arc<terminal_codec::CanonicalTerminalArtifact>,
     proposal: &target_provider_admission::TerminalTargetProviderProposal,
 ) -> Result<(), String> {
-    native_scalar_inputs::complete(
+    admitted_native_inputs_to_abstract_operations::scalar_applications::complete(
         artifact,
         TARGET,
         &[],

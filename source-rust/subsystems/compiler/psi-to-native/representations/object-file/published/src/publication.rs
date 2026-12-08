@@ -5,7 +5,7 @@
 use crate::sections::{BodyObjectError, FunctionObjectSections};
 use machine_code::code_layout::{NativeCodeLayout, NativeCodeLayoutError};
 use native_object::{RelocationFreeObjectError, RelocationFreeObjectPlan};
-use placed_body::{
+use crate::placed_body::{
     PlacedBodyEvidence, PlacedFunctionText as IssuedPlacedText, RetainedFrameApplication,
 };
 use crate::issuer::ObjectPublisher;

@@ -48,8 +48,8 @@ pub fn validate_placement(
     let mut validated = ValidatedPlacement {
         identity,
         content_interpretation:
-            extent_contracts::ExtentContentInterpretation::from_sha256_commitment(
-                extent_contracts::ExtentContentInterpretationId::from_normalized_identity(
+            access_vocabulary::extent_contracts::ExtentContentInterpretation::from_sha256_commitment(
+                access_vocabulary::extent_contracts::ExtentContentInterpretationId::from_normalized_identity(
                     identity.compatibility_fingerprint(),
                 )
                 .map_err(|diagnostic| AccessPlanDiagnostic(diagnostic.to_string()))?,

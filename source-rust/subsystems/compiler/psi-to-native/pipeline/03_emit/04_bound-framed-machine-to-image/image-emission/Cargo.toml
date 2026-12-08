@@ -28,7 +28,6 @@ calling-conventions = { path = "../../../../targets/calling-conventions" }
 operation-operands = { path = "../../../../representations/operation-operands" }
 diagnostics = { path = "../../../../../../../foundation/diagnostics" }
 image = { path = "../image" }
-image-elf = { path = "../image-elf" }
 image-macho = { path = "../image-macho" }
 image-pe = { path = "../image-pe" }
 native-object = { path = "../../../../representations/object-file" }
@@ -44,6 +43,7 @@ terminal-psi = { path = "../../../../../psi" }
 terminal-semantics = { path = "../../../../../psi/semantics" }
 
 [dev-dependencies]
+image = { path = "../image", features = ["test-support"] }
 abstract-operations = { path = "../../../../representations/abstract-operations" }
 iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "instr_info"] }
 entry-planning = { path = "../../../02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning", features = ["test-support"] }

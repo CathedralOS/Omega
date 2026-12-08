@@ -1,7 +1,7 @@
 use language_core::atomic::{AtomicOrderingPlan, MemoryOrdering};
 
 /// Access plans name borrows with the same polarity the extent loan carries.
-pub type BorrowPolarity = extent_contracts::LoanPolarity;
+pub type BorrowPolarity = crate::extent_contracts::LoanPolarity;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AccessOperation {

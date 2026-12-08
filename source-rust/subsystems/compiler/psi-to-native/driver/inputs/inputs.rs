@@ -28,7 +28,7 @@ pub(crate) struct CheckedTargetInputs {
 /// A selected entry determines which providers and layout-dependent constants it uses.
 pub(crate) fn check_target_inputs(
     retained: &RetainedTerminalArtifact,
-    receipts: &mut Vec<native_scalar_inputs::EvaluationReceipt>,
+    receipts: &mut Vec<provider_realization::scalar_applications::EvaluationReceipt>,
 ) -> Result<CheckedTargetInputs, Vec<Diagnostic>> {
     let proposal = retained.native_realization_proposal();
     let execution =

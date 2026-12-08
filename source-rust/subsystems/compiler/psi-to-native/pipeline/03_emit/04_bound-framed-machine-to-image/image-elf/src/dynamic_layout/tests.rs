@@ -2,8 +2,8 @@ use super::{
     COMPLETE_SECTION_NAME_TABLE, DynamicSectionIndex, PF_R, PF_W, PF_X, PT_DYNAMIC, PT_INTERP,
     PT_LOAD, aarch64_page_delta_covers_extent, plan_dynamic_layout,
 };
-use crate::constants::elf_page_size;
-use crate::test_support::{IMPORTS, dynamic_import_inputs, import_image, text_entry};
+use crate::image_elf::constants::elf_page_size;
+use crate::image_elf::test_support::{IMPORTS, dynamic_import_inputs, import_image, text_entry};
 use target::TargetProfile;
 
 #[test]

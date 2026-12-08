@@ -7,10 +7,10 @@ use native_object::{RelocationKind, SymbolKind};
 use target::{Architecture, NativeTarget};
 
 use super::ElfComponentExport;
-use crate::bytes::name_at;
-use crate::constants::elf_page_size;
-use crate::dynamic_tables::{ElfDynamicSymbol, build_sysv_hash, derive_shared_import_contents};
-use crate::imports::canonical_referenced_imports;
+use crate::image_elf::bytes::name_at;
+use crate::image_elf::constants::elf_page_size;
+use crate::image_elf::dynamic_tables::{ElfDynamicSymbol, build_sysv_hash, derive_shared_import_contents};
+use crate::image_elf::imports::canonical_referenced_imports;
 
 const HEADER: usize = 64 + 5 * 56;
 const SECTION_COUNT: usize = 14;

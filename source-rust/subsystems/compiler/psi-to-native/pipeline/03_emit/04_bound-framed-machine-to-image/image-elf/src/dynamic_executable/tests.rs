@@ -1,6 +1,6 @@
 use super::emit_elf_dynamic_executable;
-use crate::constants::elf_page_size;
-use crate::test_support::{
+use crate::image_elf::constants::elf_page_size;
+use crate::image_elf::test_support::{
     IMPORTS, UTF8_IMPORTS, dynamic_import_inputs, import_fixture_interpreter_path,
     import_with_text_relocations, interpreter, text_entry,
 };
@@ -51,7 +51,7 @@ fn callback_image(target: TargetProfile) -> FinalImage {
         size: 8,
         kind: SymbolKind::Function,
     });
-    let import = crate::test_support::versioned_import(
+    let import = crate::image_elf::test_support::versioned_import(
         &mut image,
         "__omega_callback_registrar",
         b"libcallback-registrar.so",
@@ -310,7 +310,7 @@ fn non_utf8_import_symbol_rejects_with_custody_in_relocation_resolution() {
 #[test]
 fn mixed_versioned_and_component_only_dynamic_executables_emit_cleanly() {
     let target = TargetProfile::LinuxX64;
-    let mut image = crate::test_support::import_image(target, 8, 2);
+    let mut image = crate::image_elf::test_support::import_image(target, 8, 2);
     text_entry(&mut image, 0);
     let locator =
         target::NormalizedComponentLocator::for_image(target, b"component bytes", [9; 32]).unwrap();
