@@ -103,10 +103,11 @@ pub use instructions::{
 };
 pub use live_ranges::{
     ArchitecturalUnitAction, ArchitecturalUnitActionKind, ArchitecturalUnitLiveRange,
-    BlockPointDomain, CopyAffinity, DistinctUseDefTie, EarlyClobberConstraint, EarlyClobberUse,
-    EdgeRegisterTransfer, FunctionLiveRanges, LiveRangeEdgeConnector, LiveRangeFragment,
-    LiveRangePlan, LiveRangePoint, VirtualFixedConstraint, VirtualFixedConstraintSite,
-    VirtualInterference, VirtualInterferences, VirtualLiveRange, VirtualOccurrence,
+    BlockPointDomain, ConsecutiveRegisterTuple, CopyAffinity, DistinctUseDefTie,
+    EarlyClobberConstraint, EarlyClobberUse, EdgeRegisterTransfer, FunctionLiveRanges,
+    LiveRangeEdgeConnector, LiveRangeFragment, LiveRangePlan, LiveRangePoint,
+    VirtualFixedConstraint, VirtualFixedConstraintSite, VirtualInterference, VirtualInterferences,
+    VirtualLiveRange, VirtualOccurrence,
 };
 pub use liveness::{
     BlockLiveness, EntryDefinition, FunctionLiveness, InstructionLiveness, LivenessPlan,

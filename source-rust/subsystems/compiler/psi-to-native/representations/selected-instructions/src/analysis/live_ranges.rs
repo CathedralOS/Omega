@@ -36,6 +36,7 @@ pub struct FunctionLiveRanges {
     pub tied_pairs: Vec<DistinctUseDefTie>,
     pub edge_transfers: Vec<EdgeRegisterTransfer>,
     pub copy_affinities: Vec<CopyAffinity>,
+    pub consecutive_tuples: Vec<ConsecutiveRegisterTuple>,
     pub early_clobbers: Vec<EarlyClobberConstraint>,
     pub architectural_units: Vec<ArchitecturalUnitLiveRange>,
     pub interference: VirtualInterferences,
@@ -57,6 +58,12 @@ pub struct CopyAffinity {
     pub instruction: SelectedInstructionId,
     pub source: VirtualRegisterId,
     pub destination: VirtualRegisterId,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ConsecutiveRegisterTuple {
+    pub count: u8,
+    pub registers: [VirtualRegisterId; 4],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

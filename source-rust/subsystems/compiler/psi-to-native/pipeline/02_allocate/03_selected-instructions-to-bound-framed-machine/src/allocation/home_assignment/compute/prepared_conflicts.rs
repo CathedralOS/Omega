@@ -865,6 +865,7 @@ mod tests {
                 source: VirtualRegisterId(1),
                 destination: VirtualRegisterId(2),
             }],
+            consecutive_tuples: Vec::new(),
             early_clobbers: vec![EarlyClobberConstraint {
                 block: SelectedBlockId(0),
                 position: LivenessPosition(1),

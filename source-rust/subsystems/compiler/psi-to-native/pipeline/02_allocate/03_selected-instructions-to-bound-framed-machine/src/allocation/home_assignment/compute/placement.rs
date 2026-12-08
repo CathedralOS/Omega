@@ -2,7 +2,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
-use selected_instructions::{LiveRangePoint, VirtualRegisterId};
+use selected_instructions::{ConsecutiveRegisterTuple, LiveRangePoint, VirtualRegisterId};
 
 use super::domain::{AllocationDomain, build_domains};
 use super::prepared_affinities::PreparedAffinities;
@@ -36,6 +36,8 @@ pub(crate) fn compute_function(
         }
     }
     let affinities = PreparedAffinities::new(domains.len(), &domain_of, &ranges.copy_affinities);
+    let consecutive =
+        PreparedConsecutiveTuples::new(domains.len(), &domain_of, &ranges.consecutive_tuples);
     let conflicts = PreparedConflicts::new(
         function,
         &domains,
@@ -51,7 +53,9 @@ pub(crate) fn compute_function(
             &domains,
             max_reg_id,
             &affinities,
+            &consecutive,
             &conflicts,
+            physical,
             pressure,
         );
     }
@@ -72,11 +76,14 @@ pub(crate) fn compute_function(
         active[domain_index] = false;
         let view = preferred_view(
             domain_index,
+            &domains,
             &viable,
             &active,
             &homes,
             &affinities,
+            &consecutive,
             &conflicts,
+            physical,
         );
         let Some(view) = view else {
             let failure = RegisterHomeError::NoCompatibleHome {
@@ -150,13 +157,17 @@ fn assemble_homes(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn preferred_view(
     domain_index: usize,
+    domains: &[AllocationDomain<'_>],
     viable: &[Vec<RegisterViewId>],
     active: &[bool],
     homes: &[Option<RegisterViewId>],
     affinities: &PreparedAffinities,
+    consecutive: &PreparedConsecutiveTuples,
     conflicts: &PreparedConflicts,
+    physical: &ValidatedPhysicalRegisterModel,
 ) -> Option<RegisterViewId> {
     let candidates = viable[domain_index].as_slice();
     if candidates.is_empty() {
@@ -196,7 +207,7 @@ fn preferred_view(
             }
         }
     }
-    let mut leading = None::<(usize, usize, Reverse<usize>, RegisterViewId)>;
+    let mut leading = None::<(usize, usize, Reverse<usize>, usize, usize, RegisterViewId)>;
     for (pool_idx, &view) in pool.iter().enumerate() {
         let mut guaranteed = 0usize;
         for affinity in domain_affinities {
@@ -212,15 +223,32 @@ fn preferred_view(
             }
         }
         let stolen = stolen_by_pool[pool_idx];
-        let rank = (guaranteed, votes, Reverse(stolen));
-        if leading.is_none_or(|(best_guaranteed, best_votes, best_stolen, _)| {
-            rank > (best_guaranteed, best_votes, best_stolen)
-        }) {
-            leading = Some((guaranteed, votes, Reverse(stolen), view));
+        let (consec_matched, consec_feasible) =
+            consecutive.score_view_slice(domain_index, view, viable, homes, domains, physical);
+        let rank = (
+            guaranteed,
+            votes,
+            Reverse(stolen),
+            consec_matched,
+            consec_feasible,
+        );
+        if leading.is_none_or(
+            |(best_guaranteed, best_votes, best_stolen, best_cm, best_cf, _)| {
+                rank > (best_guaranteed, best_votes, best_stolen, best_cm, best_cf)
+            },
+        ) {
+            leading = Some((
+                guaranteed,
+                votes,
+                Reverse(stolen),
+                consec_matched,
+                consec_feasible,
+                view,
+            ));
         }
     }
     leading
-        .map(|(_, _, _, view)| view)
+        .map(|(_, _, _, _, _, view)| view)
         .or_else(|| pool.first().copied())
 }
 
@@ -472,7 +500,9 @@ fn compute_function_bitmask(
     domains: &[AllocationDomain<'_>],
     max_reg_id: usize,
     affinities: &PreparedAffinities,
+    consecutive: &PreparedConsecutiveTuples,
     conflicts: &PreparedConflicts,
+    physical: &ValidatedPhysicalRegisterModel,
     pressure: Option<&mut Vec<RegisterHomeError>>,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
     let viable_masks = domains
@@ -500,7 +530,9 @@ fn compute_function_bitmask(
             domains,
             max_reg_id,
             affinities,
+            consecutive,
             conflicts,
+            physical,
             pressure,
             viable_masks,
             degrees,
@@ -522,7 +554,9 @@ fn compute_function_bitmask(
             domains,
             max_reg_id,
             affinities,
+            consecutive,
             conflicts,
+            physical,
             pressure,
             viable_masks,
             degrees,
@@ -538,7 +572,9 @@ fn place_packed<K: PackedSelectionKey>(
     domains: &[AllocationDomain<'_>],
     max_reg_id: usize,
     affinities: &PreparedAffinities,
+    consecutive: &PreparedConsecutiveTuples,
     conflicts: &PreparedConflicts,
+    physical: &ValidatedPhysicalRegisterModel,
     mut pressure: Option<&mut Vec<RegisterHomeError>>,
     mut viable_masks: Vec<u128>,
     mut degrees: Vec<usize>,
@@ -570,12 +606,15 @@ fn place_packed<K: PackedSelectionKey>(
         active[domain_index] = false;
         let view = preferred_view_mask(
             domain_index,
+            domains,
             &viable_masks,
             &active,
             &homes,
             &assigned_partner_mask,
             affinities,
+            consecutive,
             conflicts,
+            physical,
         );
         let Some(view) = view else {
             let failure = RegisterHomeError::NoCompatibleHome {
@@ -647,14 +686,18 @@ fn place_packed<K: PackedSelectionKey>(
     Ok(assemble_homes(legality, &homes))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn preferred_view_mask(
     domain_index: usize,
+    domains: &[AllocationDomain<'_>],
     viable_masks: &[u128],
     active: &[bool],
     homes: &[Option<RegisterViewId>],
     assigned_partner_mask: &[u128],
     affinities: &PreparedAffinities,
+    consecutive: &PreparedConsecutiveTuples,
     conflicts: &PreparedConflicts,
+    physical: &ValidatedPhysicalRegisterModel,
 ) -> Option<RegisterViewId> {
     let candidates_mask = viable_masks[domain_index];
     if candidates_mask == 0 {
@@ -706,7 +749,7 @@ fn preferred_view_mask(
     } else {
         keeping_mask
     };
-    if affinities.is_empty() || pool_mask.is_power_of_two() {
+    if (affinities.is_empty() && consecutive.is_empty()) || pool_mask.is_power_of_two() {
         return Some(RegisterViewId(pool_mask.trailing_zeros() as u16));
     }
     let domain_affinities = affinities.get_domain_affinities(domain_index);
@@ -765,7 +808,14 @@ fn preferred_view_mask(
         }
     }
     if !conflicts.has_affinity_neighbor(domain_index) {
-        return Some(RegisterViewId(search_mask.trailing_zeros() as u16));
+        return Some(consecutive.pick_best_from_mask(
+            domain_index,
+            search_mask,
+            viable_masks,
+            homes,
+            domains,
+            physical,
+        ));
     }
     let mut stolen_mask = 0u128;
     let mut stolen_by_view = [0u16; 128];
@@ -798,10 +848,17 @@ fn preferred_view_mask(
     }
     let unstolen = search_mask & !stolen_mask;
     if unstolen != 0 {
-        return Some(RegisterViewId(unstolen.trailing_zeros() as u16));
+        return Some(consecutive.pick_best_from_mask(
+            domain_index,
+            unstolen,
+            viable_masks,
+            homes,
+            domains,
+            physical,
+        ));
     }
-    let mut best_view = RegisterViewId(search_mask.trailing_zeros() as u16);
     let mut best_stolen = u16::MAX;
+    let mut best_stolen_mask = 0u128;
     let mut sm = search_mask;
     while sm != 0 {
         let bit = sm.trailing_zeros() as u16;
@@ -809,10 +866,270 @@ fn preferred_view_mask(
         let stolen = stolen_by_view[usize::from(bit)];
         if stolen < best_stolen {
             best_stolen = stolen;
-            best_view = RegisterViewId(bit);
+            best_stolen_mask = 1u128 << bit;
+        } else if stolen == best_stolen {
+            best_stolen_mask |= 1u128 << bit;
         }
     }
-    Some(best_view)
+    Some(consecutive.pick_best_from_mask(
+        domain_index,
+        best_stolen_mask,
+        viable_masks,
+        homes,
+        domains,
+        physical,
+    ))
+}
+
+struct ConsecutiveTupleDomains {
+    count: u8,
+    domains: [Option<usize>; 4],
+    registers: [VirtualRegisterId; 4],
+}
+
+#[derive(Clone, Copy)]
+struct DomainConsecutiveRef {
+    tuple_index: u32,
+    slot: u8,
+}
+
+struct PreparedConsecutiveTuples {
+    tuples: Vec<ConsecutiveTupleDomains>,
+    offsets: Vec<u32>,
+    entries: Vec<DomainConsecutiveRef>,
+}
+
+impl PreparedConsecutiveTuples {
+    fn new(
+        domain_count: usize,
+        domain_of: &[u32],
+        raw_tuples: &[ConsecutiveRegisterTuple],
+    ) -> Self {
+        if raw_tuples.is_empty() {
+            return Self {
+                tuples: Vec::new(),
+                offsets: Vec::new(),
+                entries: Vec::new(),
+            };
+        }
+        let lookup = |id: VirtualRegisterId| -> Option<usize> {
+            domain_of
+                .get(id.0 as usize)
+                .copied()
+                .filter(|&d| d != u32::MAX)
+                .map(|d| d as usize)
+        };
+        let mut tuples = Vec::with_capacity(raw_tuples.len());
+        let mut counts = vec![0u32; domain_count];
+        for t in raw_tuples {
+            let count = usize::from(t.count).min(4);
+            let mut doms = [None; 4];
+            let mut any_valid = false;
+            for i in 0..count {
+                doms[i] = lookup(t.registers[i]);
+                if doms[i].is_some() {
+                    any_valid = true;
+                }
+            }
+            if !any_valid {
+                continue;
+            }
+            for &d in &doms[..count] {
+                if let Some(d) = d {
+                    counts[d] += 1;
+                }
+            }
+            tuples.push(ConsecutiveTupleDomains {
+                count: count as u8,
+                domains: doms,
+                registers: t.registers,
+            });
+        }
+        let mut offsets = vec![0u32; domain_count + 1];
+        for i in 0..domain_count {
+            offsets[i + 1] = offsets[i] + counts[i];
+        }
+        let mut cursors = offsets.clone();
+        let mut entries = vec![
+            DomainConsecutiveRef {
+                tuple_index: 0,
+                slot: 0,
+            };
+            offsets[domain_count] as usize
+        ];
+        for (ti, t) in tuples.iter().enumerate() {
+            for (slot, &dom) in t.domains.iter().enumerate().take(usize::from(t.count)) {
+                if let Some(d) = dom {
+                    let c = &mut cursors[d];
+                    entries[*c as usize] = DomainConsecutiveRef {
+                        tuple_index: ti as u32,
+                        slot: slot as u8,
+                    };
+                    *c += 1;
+                }
+            }
+        }
+        Self {
+            tuples,
+            offsets,
+            entries,
+        }
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    #[inline]
+    fn get(&self, domain: usize) -> &[DomainConsecutiveRef] {
+        if self.entries.is_empty() {
+            return &[];
+        }
+        let start = self.offsets[domain] as usize;
+        let end = self.offsets[domain + 1] as usize;
+        &self.entries[start..end]
+    }
+
+    fn pick_best_from_mask(
+        &self,
+        domain_index: usize,
+        mask: u128,
+        viable_masks: &[u128],
+        homes: &[Option<RegisterViewId>],
+        domains: &[AllocationDomain<'_>],
+        physical: &ValidatedPhysicalRegisterModel,
+    ) -> RegisterViewId {
+        let default_view = RegisterViewId(mask.trailing_zeros() as u16);
+        let refs = self.get(domain_index);
+        if refs.is_empty() || mask.is_power_of_two() {
+            return default_view;
+        }
+        let Some(class_views) = physical
+            .model()
+            .class(domains[domain_index].leader_member.class)
+            .map(|c| c.views.as_slice())
+        else {
+            return default_view;
+        };
+        let mut best_view = default_view;
+        let mut best_score = (0usize, 0usize);
+        let mut sm = mask;
+        while sm != 0 {
+            let bit = sm.trailing_zeros() as u16;
+            sm &= sm - 1;
+            let view = RegisterViewId(bit);
+            let Some(pos) = class_views.iter().position(|&v| v == view) else {
+                continue;
+            };
+            let mut matched = 0usize;
+            let mut feasible = 0usize;
+            for r in refs {
+                let tuple = &self.tuples[r.tuple_index as usize];
+                let my_slot = usize::from(r.slot);
+                let mut all_ok = true;
+                let mut tuple_matched = 0usize;
+                for other_slot in 0..usize::from(tuple.count) {
+                    if other_slot == my_slot {
+                        continue;
+                    }
+                    let target_pos = pos as isize + (other_slot as isize - my_slot as isize);
+                    let Some(&target_view) = usize::try_from(target_pos)
+                        .ok()
+                        .and_then(|tp| class_views.get(tp))
+                    else {
+                        all_ok = false;
+                        continue;
+                    };
+                    let other_reg = tuple.registers[other_slot];
+                    if let Some(other_home) = homes.get(other_reg.0 as usize).copied().flatten() {
+                        if other_home == target_view {
+                            tuple_matched += 1;
+                        } else {
+                            all_ok = false;
+                        }
+                    } else if let Some(other_dom) = tuple.domains[other_slot]
+                        && (viable_masks[other_dom] & (1u128 << target_view.0)) == 0
+                    {
+                        all_ok = false;
+                    }
+                }
+                matched += tuple_matched;
+                if all_ok {
+                    feasible += 1;
+                }
+            }
+            let score = (matched, feasible);
+            if score > best_score {
+                best_score = score;
+                best_view = view;
+            }
+        }
+        best_view
+    }
+
+    fn score_view_slice(
+        &self,
+        domain_index: usize,
+        view: RegisterViewId,
+        viable: &[Vec<RegisterViewId>],
+        homes: &[Option<RegisterViewId>],
+        domains: &[AllocationDomain<'_>],
+        physical: &ValidatedPhysicalRegisterModel,
+    ) -> (usize, usize) {
+        let refs = self.get(domain_index);
+        if refs.is_empty() {
+            return (0, 0);
+        }
+        let Some(class_views) = physical
+            .model()
+            .class(domains[domain_index].leader_member.class)
+            .map(|c| c.views.as_slice())
+        else {
+            return (0, 0);
+        };
+        let Some(pos) = class_views.iter().position(|&v| v == view) else {
+            return (0, 0);
+        };
+        let mut matched = 0usize;
+        let mut feasible = 0usize;
+        for r in refs {
+            let tuple = &self.tuples[r.tuple_index as usize];
+            let my_slot = usize::from(r.slot);
+            let mut all_ok = true;
+            let mut tuple_matched = 0usize;
+            for other_slot in 0..usize::from(tuple.count) {
+                if other_slot == my_slot {
+                    continue;
+                }
+                let target_pos = pos as isize + (other_slot as isize - my_slot as isize);
+                let Some(&target_view) = usize::try_from(target_pos)
+                    .ok()
+                    .and_then(|tp| class_views.get(tp))
+                else {
+                    all_ok = false;
+                    continue;
+                };
+                let other_reg = tuple.registers[other_slot];
+                if let Some(other_home) = homes.get(other_reg.0 as usize).copied().flatten() {
+                    if other_home == target_view {
+                        tuple_matched += 1;
+                    } else {
+                        all_ok = false;
+                    }
+                } else if let Some(other_dom) = tuple.domains[other_slot]
+                    && viable[other_dom].binary_search(&target_view).is_err()
+                {
+                    all_ok = false;
+                }
+            }
+            matched += tuple_matched;
+            if all_ok {
+                feasible += 1;
+            }
+        }
+        (matched, feasible)
+    }
 }
 
 fn narrow_by_partner_votes_mask(
@@ -1032,10 +1349,13 @@ mod tests {
             tied_pairs: Vec::new(),
             edge_transfers: Vec::new(),
             copy_affinities: vec![copy(0, 1, 2), copy(1, 2, 0)],
+            consecutive_tuples: Vec::new(),
             early_clobbers: Vec::new(),
         };
         let affinities =
             PreparedAffinities::new(domains.len(), &domain_of, &ranges.copy_affinities);
+        let consecutive =
+            PreparedConsecutiveTuples::new(domains.len(), &domain_of, &ranges.consecutive_tuples);
         let conflicts = PreparedConflicts::new(
             0,
             &domains,
@@ -1057,14 +1377,27 @@ mod tests {
         assert_ne!(low, high);
         let mask_choice = preferred_view_mask(
             1,
+            &domains,
             &masks,
             &active,
             &homes,
             &assigned_partner_mask,
             &affinities,
+            &consecutive,
             &conflicts,
+            env.physical(),
         );
-        let fallback_choice = preferred_view(1, &viable, &active, &homes, &affinities, &conflicts);
+        let fallback_choice = preferred_view(
+            1,
+            &domains,
+            &viable,
+            &active,
+            &homes,
+            &affinities,
+            &consecutive,
+            &conflicts,
+            env.physical(),
+        );
         assert_eq!(mask_choice, Some(high));
         assert_eq!(fallback_choice, Some(high));
     }
@@ -1108,10 +1441,13 @@ mod tests {
             tied_pairs: Vec::new(),
             edge_transfers: Vec::new(),
             copy_affinities: vec![copy(0, 1, 2), copy(1, 2, 0), copy(2, 1, 3)],
+            consecutive_tuples: Vec::new(),
             early_clobbers: Vec::new(),
         };
         let affinities =
             PreparedAffinities::new(domains.len(), &domain_of, &ranges.copy_affinities);
+        let consecutive =
+            PreparedConsecutiveTuples::new(domains.len(), &domain_of, &ranges.consecutive_tuples);
         let conflicts = PreparedConflicts::new(
             0,
             &domains,
@@ -1132,14 +1468,27 @@ mod tests {
 
         let mask_choice = preferred_view_mask(
             1,
+            &domains,
             &masks,
             &active,
             &homes,
             &assigned_partner_mask,
             &affinities,
+            &consecutive,
             &conflicts,
+            env.physical(),
         );
-        let fallback_choice = preferred_view(1, &viable, &active, &homes, &affinities, &conflicts);
+        let fallback_choice = preferred_view(
+            1,
+            &domains,
+            &viable,
+            &active,
+            &homes,
+            &affinities,
+            &consecutive,
+            &conflicts,
+            env.physical(),
+        );
         assert_eq!(mask_choice, Some(high));
         assert_eq!(fallback_choice, Some(high));
     }
@@ -1198,10 +1547,13 @@ mod tests {
             tied_pairs: Vec::new(),
             edge_transfers: Vec::new(),
             copy_affinities: vec![copy(0, 1, 2), copy(1, 2, 0), copy(2, 3, 4)],
+            consecutive_tuples: Vec::new(),
             early_clobbers: Vec::new(),
         };
         let affinities =
             PreparedAffinities::new(domains.len(), &domain_of, &ranges.copy_affinities);
+        let consecutive =
+            PreparedConsecutiveTuples::new(domains.len(), &domain_of, &ranges.consecutive_tuples);
         let conflicts = PreparedConflicts::new(
             0,
             &domains,
@@ -1218,13 +1570,117 @@ mod tests {
         assert!(conflicts.uses_bitmasks());
         let mask_choice = preferred_view_mask(
             1,
+            &domains,
             &masks,
             &active,
             &homes,
             &assigned_partner_mask,
             &affinities,
+            &consecutive,
             &conflicts,
+            env.physical(),
         );
         assert_eq!(mask_choice, Some(next));
+    }
+
+    #[test]
+    fn consecutive_tuple_steers_slot3_to_v3_and_partners_to_v0_v1_v2() {
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let vec_class = env
+            .constraint(env.selected_keys().packed_add_i16x8_reg.unwrap())
+            .unwrap()
+            .operands[2]
+            .class;
+        let vec_views: Vec<RegisterViewId> = env
+            .physical()
+            .model()
+            .class(vec_class)
+            .unwrap()
+            .views
+            .iter()
+            .take(8)
+            .copied()
+            .collect();
+        let all_mask = vec_views.iter().fold(0u128, |m, v| m | (1u128 << v.0));
+        let leg: Vec<_> = (0..4)
+            .map(|id| VirtualRegisterAllocationLegality {
+                virtual_register: VirtualRegisterId(id),
+                class: vec_class,
+                spans: Vec::new(),
+                early_clobber_points: Vec::new(),
+                entry_transitions: Vec::new(),
+            })
+            .collect();
+        let masks = [all_mask; 4];
+        let domains = setup_domains(&leg, &masks);
+        let domain_of = [0u32, 1, 2, 3];
+        let ranges = FunctionLiveRanges {
+            machine: MachineId::new(1).unwrap(),
+            block_domains: Vec::new(),
+            virtual_registers: Vec::new(),
+            architectural_units: Vec::new(),
+            interference: Vec::new().into(),
+            tied_pairs: Vec::new(),
+            edge_transfers: Vec::new(),
+            copy_affinities: Vec::new(),
+            consecutive_tuples: vec![ConsecutiveRegisterTuple {
+                count: 4,
+                registers: [
+                    VirtualRegisterId(0),
+                    VirtualRegisterId(1),
+                    VirtualRegisterId(2),
+                    VirtualRegisterId(3),
+                ],
+            }],
+            early_clobbers: Vec::new(),
+        };
+        let affinities =
+            PreparedAffinities::new(domains.len(), &domain_of, &ranges.copy_affinities);
+        let consecutive =
+            PreparedConsecutiveTuples::new(domains.len(), &domain_of, &ranges.consecutive_tuples);
+        let conflicts = PreparedConflicts::new(
+            0,
+            &domains,
+            &domain_of,
+            &ranges,
+            env.physical(),
+            &affinities,
+        )
+        .unwrap();
+        let active = [true, true, true, false];
+        let mut homes = [None, None, None, None];
+        let assigned_partner_mask = [0u128; 4];
+
+        // Placing slot 3 (e.g. loop-invariant alpha) first must prefer vec_views[3]
+        // so slots 0..2 can take vec_views[0..3] with zero st4 register moves.
+        let slot3 = preferred_view_mask(
+            3,
+            &domains,
+            &masks,
+            &active,
+            &homes,
+            &assigned_partner_mask,
+            &affinities,
+            &consecutive,
+            &conflicts,
+            env.physical(),
+        );
+        assert_eq!(slot3, Some(vec_views[3]));
+        homes[3] = slot3;
+
+        // Placing slot 0 next must match vec_views[0] (slot3 - 3).
+        let slot0 = preferred_view_mask(
+            0,
+            &domains,
+            &masks,
+            &[false, true, true, false],
+            &homes,
+            &assigned_partner_mask,
+            &affinities,
+            &consecutive,
+            &conflicts,
+            env.physical(),
+        );
+        assert_eq!(slot0, Some(vec_views[0]));
     }
 }

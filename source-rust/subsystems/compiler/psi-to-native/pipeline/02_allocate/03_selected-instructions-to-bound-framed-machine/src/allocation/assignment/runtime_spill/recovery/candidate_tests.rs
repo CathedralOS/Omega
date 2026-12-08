@@ -149,6 +149,7 @@ fn split_ranges(
             .map(|(argument, parameter)| transfer(*argument, *parameter))
             .collect(),
         copy_affinities: Vec::new(),
+        consecutive_tuples: Vec::new(),
         early_clobbers: Vec::new(),
         architectural_units: Vec::new(),
         interference: interference
@@ -1050,6 +1051,7 @@ fn cold_headroom_ranks_highest_degree_and_skips_loop_and_zero_relief_registers()
         tied_pairs: Vec::new(),
         edge_transfers: Vec::new(),
         copy_affinities: Vec::new(),
+        consecutive_tuples: Vec::new(),
         early_clobbers: Vec::new(),
     };
     let depths = [0u32, 1u32];
@@ -1118,6 +1120,7 @@ fn focused_batch_function_index_matches_full_index_for_indexed_and_fallback_regi
         tied_pairs: Vec::new(),
         edge_transfers: Vec::new(),
         copy_affinities: Vec::new(),
+        consecutive_tuples: Vec::new(),
         early_clobbers: Vec::new(),
     };
     let full = BatchFunctionIndex::with_function_and_depths(&ranges, None, None);

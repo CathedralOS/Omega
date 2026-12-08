@@ -32,6 +32,7 @@ fn range_receipt_counts_match_fresh_projection_after_partial_carry() {
             tied_pairs: Vec::new(),
             edge_transfers: Vec::new(),
             copy_affinities: Vec::new(),
+            consecutive_tuples: Vec::new(),
             early_clobbers: Vec::new(),
             architectural_units: Vec::new(),
             interference: Default::default(),

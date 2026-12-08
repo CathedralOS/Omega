@@ -20,6 +20,7 @@ pub(crate) fn compute_function(
     let tied_pairs = derive_tied_pairs(function_index, liveness)?;
     let edge_transfers = super::edge_transfers::derive(function_index, selected, liveness)?;
     let copy_affinities = super::copy_affinities::derive(function_index, selected)?;
+    let consecutive_tuples = super::copy_affinities::derive_consecutive_tuples(selected);
     let early_clobbers = derive_early_clobbers(function_index, liveness)?;
 
     // Each observed register definition is a fixed operand just like the
@@ -228,6 +229,7 @@ pub(crate) fn compute_function(
         tied_pairs,
         edge_transfers,
         copy_affinities,
+        consecutive_tuples,
         early_clobbers,
         architectural_units,
         interference,

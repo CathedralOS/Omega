@@ -1,5 +1,50 @@
 use crate::LiveRangeError;
-use selected_instructions::{CopyAffinity, SelectedFunction, SelectedInstructionKind};
+use selected_instructions::{
+    ConsecutiveRegisterTuple, CopyAffinity, SelectedFunction, SelectedInstructionKind,
+    VirtualRegisterId,
+};
+
+pub(super) fn derive_consecutive_tuples(
+    selected: &SelectedFunction,
+) -> Vec<ConsecutiveRegisterTuple> {
+    let mut tuples = Vec::new();
+    for block in &selected.blocks {
+        for instruction in &block.instructions {
+            let count = match instruction.kind {
+                SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs
+                | SelectedInstructionKind::PackedInterleave3U8x16RegsToMem => 3usize,
+                SelectedInstructionKind::PackedDeinterleave4U8x16MemToRegs
+                | SelectedInstructionKind::PackedInterleave4U8x16RegsToMem
+                | SelectedInstructionKind::PackedInterleave4U8x8RegsToMem => 4usize,
+                _ => continue,
+            };
+            if instruction.operands.len() != 1 + count {
+                continue;
+            }
+            let mut regs = [VirtualRegisterId(0); 4];
+            let mut distinct = true;
+            for i in 0..count {
+                let r = instruction.operands[1 + i].virtual_register;
+                if regs[..i].contains(&r) {
+                    distinct = false;
+                    break;
+                }
+                regs[i] = r;
+            }
+            if distinct {
+                tuples.push(ConsecutiveRegisterTuple {
+                    count: count as u8,
+                    registers: regs,
+                });
+            }
+        }
+    }
+    if tuples.len() > 1 {
+        tuples.sort_unstable();
+        tuples.dedup();
+    }
+    tuples
+}
 
 pub(super) fn derive(
     function_index: usize,
