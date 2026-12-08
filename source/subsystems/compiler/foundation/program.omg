@@ -1227,7 +1227,12 @@ public machine stream_decl_record_batch(
         }
         machine finish_arr(src: @[u8], prog: @|pops|::ProgramArena, fnh: u64, boff: u32, alen: u32, stride: u32, et_idx: u64) -> |ptab|::StreamFieldSummary
         requires et_idx < |ptab|::MAX_TYPES terminates? {
-            let ete: |ptab|::TypeEntry = prog.types[et_idx];
+            let raw_ete: |ptab|::TypeEntry = prog.types[et_idx];
+            let base_idx: u64 = match raw_ete.kind == |ptab|::TYK_QUAL && raw_ete.elem_ty > 0 && (raw_ete.elem_ty as u64) < |ptab|::MAX_TYPES {
+                true -> raw_ete.elem_ty as u64,
+                _ -> et_idx
+            };
+            let ete: |ptab|::TypeEntry = prog.types[base_idx];
             let is_data: bool = (ete.kind == |ptab|::TYK_RECORD || ete.kind == |ptab|::TYK_SUM) && ete.decl_id > 0 && ete.decl_id < |ptab|::MAX_DECLS;
             let ety: u16 = match is_data {
                 true -> 100,
@@ -2480,6 +2485,7 @@ public const TYK_OPAQUE: u8 = |ptab|::TYK_OPAQUE;
 public const TYK_PARAM_REF: u8 = |ptab|::TYK_PARAM_REF;
 public const TYK_PRIM: u8 = |ptab|::TYK_PRIM;
 public const TYK_PTR: u8 = |ptab|::TYK_PTR;
+public const TYK_QUAL: u8 = |ptab|::TYK_QUAL;
 public const TYK_RECORD: u8 = |ptab|::TYK_RECORD;
 public const TYK_REFLECT_DESC: u8 = |ptab|::TYK_REFLECT_DESC;
 public const TYK_SIMD: u8 = |ptab|::TYK_SIMD;

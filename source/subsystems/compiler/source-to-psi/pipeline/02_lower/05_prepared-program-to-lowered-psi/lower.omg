@@ -163,7 +163,7 @@ machine seed_params(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @muta
         };
         let eff_fc: u64 = match arr_fc > 0 { true -> arr_fc, _ -> 1 };
         let parsed_arr_ety: u16 = match is_arr_p {
-            true -> parse_param_arr_elem_ty(src, prog, p.type_start, p.type_len),
+            true -> parse_param_arr_elem_ty(src, prog, mono, p.type_start, p.type_len),
             _ -> |fir|::TY_NONE
         };
         let eff_ety: u16 = match is_arr_p {
@@ -216,66 +216,86 @@ machine seed_params(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @muta
             }
         }
     }
-    machine parse_param_arr_elem_ty(src: @[u8], prog: @|pops|::ProgramArena, s: u64, l: u64) -> u16 terminates? {
+    machine parse_param_arr_elem_ty(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, s: u64, l: u64) -> u16 terminates? {
         transition s <= src.length && l <= src.length - s && l > 3 {
-            true -> find_lb(src, prog, s, s + l),
+            true -> find_lb(src, prog, mono, s, s + l),
             _ -> |fir|::TY_NONE
         }
-        machine find_lb(src: @[u8], prog: @|pops|::ProgramArena, i: u64, e: u64) -> u16
+        machine find_lb(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, i: u64, e: u64) -> u16
         requires i <= e, e <= src.length terminates? {
             transition i < e {
-                true -> chk_lb(src, prog, i, e),
+                true -> chk_lb(src, prog, mono, i, e),
                 _ -> |fir|::TY_NONE
             }
         }
-        machine chk_lb(src: @[u8], prog: @|pops|::ProgramArena, i: u64, e: u64) -> u16
+        machine chk_lb(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, i: u64, e: u64) -> u16
         requires i < e, e <= src.length terminates? {
             transition src[i] == 91 {
-                true -> skip_ws(src, prog, i + 1, e),
-                _ -> find_lb(src, prog, i + 1, e)
+                true -> skip_ws(src, prog, mono, i + 1, e),
+                _ -> find_lb(src, prog, mono, i + 1, e)
             }
         }
-        machine skip_ws(src: @[u8], prog: @|pops|::ProgramArena, i: u64, e: u64) -> u16
+        machine skip_ws(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, i: u64, e: u64) -> u16
         requires i <= e, e <= src.length terminates? {
             transition i < e {
-                true -> chk_ws(src, prog, i, e),
+                true -> chk_ws(src, prog, mono, i, e),
                 _ -> |fir|::TY_NONE
             }
         }
-        machine chk_ws(src: @[u8], prog: @|pops|::ProgramArena, i: u64, e: u64) -> u16
+        machine chk_ws(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, i: u64, e: u64) -> u16
         requires i < e, e <= src.length terminates? {
             transition src[i] == 32 || src[i] == 9 {
-                true -> skip_ws(src, prog, i + 1, e),
-                _ -> find_sc(src, prog, i, i, e)
+                true -> skip_ws(src, prog, mono, i + 1, e),
+                _ -> find_sc(src, prog, mono, i, i, e, 0)
             }
         }
-        machine find_sc(src: @[u8], prog: @|pops|::ProgramArena, start: u64, i: u64, e: u64) -> u16
+        machine find_sc(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, start: u64, i: u64, e: u64, depth: u64) -> u16
         requires start <= i, i <= e, e <= src.length terminates? {
             transition i < e {
-                true -> chk_sc_e(src, prog, start, i, e),
+                true -> chk_sc_e(src, prog, mono, start, i, e, depth),
                 _ -> |fir|::TY_NONE
             }
         }
-        machine chk_sc_e(src: @[u8], prog: @|pops|::ProgramArena, start: u64, i: u64, e: u64) -> u16
+        machine chk_sc_e(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, start: u64, i: u64, e: u64, depth: u64) -> u16
         requires start <= i, i < e, e <= src.length terminates? {
-            transition src[i] == 59 {
-                true -> trim_end(src, prog, start, i),
-                _ -> find_sc(src, prog, start, i + 1, e)
+            let b: u8 = src[i];
+            transition {
+                depth == 0 && b == 59 -> trim_end(src, prog, mono, start, i),
+                (b == 91 || b == 60 || b == 40) && depth < 32 -> find_sc(src, prog, mono, start, i + 1, e, depth + 1),
+                (b == 93 || b == 62 || b == 41) && depth > 0 -> find_sc(src, prog, mono, start, i + 1, e, depth - 1),
+                _ -> find_sc(src, prog, mono, start, i + 1, e, depth)
             }
         }
-        machine trim_end(src: @[u8], prog: @|pops|::ProgramArena, start: u64, end_i: u64) -> u16
+        machine trim_end(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, start: u64, end_i: u64) -> u16
         requires start <= end_i, end_i <= src.length terminates? {
             transition end_i > start {
-                true -> chk_te(src, prog, start, end_i),
+                true -> chk_te(src, prog, mono, start, end_i),
                 _ -> |fir|::TY_NONE
             }
         }
-        machine chk_te(src: @[u8], prog: @|pops|::ProgramArena, start: u64, end_i: u64) -> u16
+        machine chk_te(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, start: u64, end_i: u64) -> u16
         requires start < end_i, end_i <= src.length terminates? {
             let b: u8 = src[end_i - 1];
             transition b == 32 || b == 9 {
-                true -> trim_end(src, prog, start, end_i - 1),
-                _ -> |llfp|::resolve_type_in_file(src, prog, prog.mods.active_fid, start, end_i - start)
+                true -> trim_end(src, prog, mono, start, end_i - 1),
+                _ -> resolve_elem(src, prog, mono, start, end_i - start)
+            }
+        }
+        machine resolve_elem(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, start: u64, len: u64) -> u16 terminates? {
+            let was_ok: bool = mono.ok;
+            let was_err: u8 = mono.err_code;
+            let was_pos: u64 = mono.err_pos;
+            let cur_sub: |mcor|::TypeSubst = mono.cur_subst;
+            let cur_d: u64 = mono.cur_depth;
+            let rt: |lcor|::ParamTypeInfo = |lcor|::resolve_type_subst(src, prog, mono, start, len, @cur_sub, cur_d);
+            match rt.type_id != |fir|::TY_NONE {
+                true -> rt.type_id,
+                _ -> {
+                    mono.ok = was_ok;
+                    mono.err_code = was_err;
+                    mono.err_pos = was_pos;
+                    |llfp|::resolve_type_in_file(src, prog, prog.mods.active_fid, start, len)
+                }
             }
         }
     }

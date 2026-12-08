@@ -692,6 +692,48 @@ machine g5_result_domain_overloads(
     ok_pos && ok_neg1 && ok_neg2
 }
 
+machine g5_qualified_array_elements(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> bool terminates? {
+    mutable pm: |pw_cod|::PsiModule;
+    mutable buf: |pw_cod|::PsiBuffer;
+    mutable st: |pw_cod|::PsiExecState;
+
+    // Positive: struct field `[i32 in |numeric_policy|::Wrapping; 2]`, borrowed param, and forwarding preserve Wrapping.
+    let pos: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; data Box { nums: [i32 in |numeric_policy|::Wrapping; 2]; } machine pick(xs: @[i32 in |numeric_policy|::Wrapping; 2]) -> i32 in |numeric_policy|::Wrapping { xs[0] + xs[1] } machine fwd(xs: @[i32 in |numeric_policy|::Wrapping; 2]) -> i32 in |numeric_policy|::Wrapping { pick(xs) } machine main() -> i32 { mutable b: Box; b.nums[0] = 20i32 as + |numeric_policy|::Wrapping; b.nums[1] = 22i32 as + |numeric_policy|::Wrapping; fwd(@b.nums) as - |numeric_policy|::Wrapping }";
+    let ok_prep: bool = |index|::scan_file(pos, ts, prog)
+        && compile_all_diag(pos, ts, prog, mono, ir, cs, @mutable pm) == 0;
+    pm.entry_machine_id = 4;
+    let res: |pw_cod|::PsiExecResult = match ok_prep
+        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
+        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm) {
+        true -> |psi|::run_psi_module(@pm, 5000, @mutable st),
+        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+    };
+    let ok_pos: bool = res.outcome == |psi|::PSI_OUTCOME_RETURNED && res.exit_code == 42;
+
+    // Negative 1: writing unqualified `20i32` into `[i32 in |numeric_policy|::Wrapping; 2]` struct field rejects.
+    let neg_wr: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; data Box { nums: [i32 in |numeric_policy|::Wrapping; 2]; } machine main() -> i32 { mutable b: Box; b.nums[0] = 20i32; 0 }";
+    let ok_neg1: bool = |index|::scan_file(neg_wr, ts, prog)
+        && compile_all_diag(neg_wr, ts, prog, mono, ir, cs, @mutable pm) != 0;
+
+    // Negative 2: returning `xs[0]` (`i32 in |numeric_policy|::Wrapping`) from `@[i32 in |numeric_policy|::Wrapping; 2]` as plain `i32` rejects.
+    let neg_rd: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine bad(xs: @[i32 in |numeric_policy|::Wrapping; 2]) -> i32 { xs[0] } machine main() -> i32 { 0 }";
+    let ok_neg2: bool = |index|::scan_file(neg_rd, ts, prog)
+        && compile_all_diag(neg_rd, ts, prog, mono, ir, cs, @mutable pm) != 0;
+
+    // Negative 3: passing unqualified `@[i32; 2]` to a callee expecting `@[i32 in |numeric_policy|::Wrapping; 2]` rejects.
+    let neg_arg: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; machine pick(xs: @[i32 in |numeric_policy|::Wrapping; 2]) -> i32 in |numeric_policy|::Wrapping { xs[0] } machine main() -> i32 { let a: [i32; 2] = [1i32, 2i32]; pick(@a) as - |numeric_policy|::Wrapping }";
+    let ok_neg3: bool = |index|::scan_file(neg_arg, ts, prog)
+        && compile_all_diag(neg_arg, ts, prog, mono, ir, cs, @mutable pm) != 0;
+
+    ok_pos && ok_neg1 && ok_neg2 && ok_neg3
+}
+
 machine g5_loader_stdlib_and_build_omg(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
@@ -703,6 +745,7 @@ machine g5_loader_stdlib_and_build_omg(
         && g5_mono_array_field(ts, prog, mono, ir, cs)
         && g5_qualified_domain_carrier(ts, prog)
         && g5_result_domain_overloads(ts, prog)
+        && g5_qualified_array_elements(ts, prog, mono, ir, cs)
 }
 
 public machine run_all_diag(

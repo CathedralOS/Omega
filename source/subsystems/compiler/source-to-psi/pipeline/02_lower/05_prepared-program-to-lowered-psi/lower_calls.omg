@@ -124,7 +124,9 @@ requires i < 4092 terminates? {
             _ -> ar_inf
         };
         vals[k] = ar.val_id;
-        let dom_ok: bool = ar.val_id == 0 || |lcor|::arg_domain_matches(prog, ar, eff_pty, p_elem, ir);
+        let dom_ok: bool = ar.val_id == 0
+            || (|lcor|::arg_domain_matches(prog, ar, eff_pty, p_elem, ir)
+                && |lcor|::arr_elem_domain_matches(src, prog, ar, cfid, fp, k, eff_pty, p_elem, ir));
         let next_i: u64 = match ar.next_tok < 4094 && |lcor|::tok_kind(ts, ar.next_tok) == |lex|::TOK_COMMA { true -> ar.next_tok + 1, _ -> ar.next_tok };
         transition ar.val_id > 0 && dom_ok && next_i > cur {
             true -> walk_tl(src, prog, ts, next_i, cid, cfid, fp, pc, k + 1, vals, rty, r_elem, pos, base, ir),
@@ -620,8 +622,10 @@ requires i < 4092 terminates? {
         };
         vals[k] = ar.val_id;
         let next_i: u64 = match ar.next_tok < 4094 && |lcor|::tok_kind(ts, ar.next_tok) == |lex|::TOK_COMMA { true -> ar.next_tok + 1, _ -> ar.next_tok };
+        let cfid_la: u64 = match cid > 0 && cid < |arena|::MAX_DECLS { true -> prog.decls[cid].file_id, _ -> prog.mods.active_fid };
         transition {
-            ar.val_id > 0 && !|lcor|::arg_domain_matches(prog, ar, pti.type_id, pti.elem_type, ir) -> {
+            ar.val_id > 0 && (!|lcor|::arg_domain_matches(prog, ar, pti.type_id, pti.elem_type, ir)
+                || !|lcor|::arr_elem_domain_matches(src, prog, ar, cfid_la, fp, k, pti.type_id, pti.elem_type, ir)) -> {
                 _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
                 |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
             },
@@ -752,8 +756,10 @@ requires i < 4092 terminates? {
             || (base_pti == |fir|::TY_DATA_BASE && |fir|::is_data_type(|fir|::strip_domains(prog, ar.type_id)));
         vals[k] = ar.val_id;
         let next_i: u64 = match ar.next_tok < 4094 && |lcor|::tok_kind(ts, ar.next_tok) == |lex|::TOK_COMMA { true -> ar.next_tok + 1, _ -> ar.next_tok };
+        let cfid_a: u64 = match cid > 0 && cid < |arena|::MAX_DECLS { true -> prog.decls[cid].file_id, _ -> prog.mods.active_fid };
         transition {
-            ar.val_id > 0 && ar_ty_ok && !|lcor|::arg_domain_matches(prog, ar, pti.type_id, pti.elem_type, ir) -> {
+            ar.val_id > 0 && ar_ty_ok && (!|lcor|::arg_domain_matches(prog, ar, pti.type_id, pti.elem_type, ir)
+                || !|lcor|::arr_elem_domain_matches(src, prog, ar, cfid_a, fp, k, pti.type_id, pti.elem_type, ir)) -> {
                 _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
                 |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
             },
@@ -2309,7 +2315,10 @@ requires i < 4094 terminates? {
             true -> a.next_tok + 1,
             _ -> a.next_tok
         };
-        arg_vals[arg_idx] = |lcst|::remember_record_argument(src, prog, callee_id, a, pos, ir);
+        let a_em_ok: bool = first_p == 0 || a.val_id == 0
+            || |lcor|::arr_elem_domain_matches(src, prog, a, cfid, first_p, arg_idx, pti.type_id, pti.elem_type, ir);
+        match !a_em_ok { true -> { _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos); }, _ -> {} };
+        arg_vals[arg_idx] = match a_em_ok { true -> |lcst|::remember_record_argument(src, prog, callee_id, a, pos, ir), _ -> 0 };
         transition arg_vals[arg_idx] > 0 && next_i > cur {
             true -> parse_args(src, prog, mono, prov, ts, next_i, callee_id, c_sub, first_p, p_cnt, arg_idx + 1, arg_vals, rty, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 140, pos)
@@ -2378,7 +2387,8 @@ machine lower_one_call_arg(src: @[u8], prog: @mutable |pops|::ProgramArena, mono
         _ -> res
     };
     ir.erased_mode = old_em;
-    transition first_p > 0 && res2.val_id > 0 && !|lcor|::arg_domain_matches(prog, res2, eff_pti.type_id, eff_pti.elem_type, ir) {
+    transition first_p > 0 && res2.val_id > 0 && (!|lcor|::arg_domain_matches(prog, res2, eff_pti.type_id, eff_pti.elem_type, ir)
+        || !|lcor|::arr_elem_domain_matches(src, prog, res2, callee_fid, first_p, arg_idx, eff_pti.type_id, eff_pti.elem_type, ir)) {
         true -> {
             _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
             |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
