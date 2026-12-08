@@ -6,13 +6,13 @@ use {omega}/language/core/process/process_exit.omg;
 // output effects occur.
 
 machine byte_slice(input: @|input_packet|::ConstructionInput, start: u64, end: u64) -> @[u8] {
-    transition start < end && end <= input.buffer_length as u64 && end <= 131072 {
+    transition start < end && end <= input.buffer_length as u64 && end <= 196608 {
         true -> view(input, start, end),
         _ -> empty(input)
     }
 
     machine view(input: @|input_packet|::ConstructionInput, start: u64, end: u64) -> @[u8]
-    requires start <= end && end <= 131072
+    requires start <= end && end <= 196608
     {
         @input.bytes[start..end]
     }

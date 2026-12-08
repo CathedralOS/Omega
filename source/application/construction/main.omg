@@ -17,7 +17,7 @@ machine copy_buffer(
     st: @mutable |alpha|::CompilerState,
     index: u64
 ) terminates? {
-    transition index < packet.buffer_length as u64 && index < 131072 {
+    transition index < packet.buffer_length as u64 && index < 196608 {
         true -> copy_one(packet, st, index),
         _ -> {}
     }
@@ -27,7 +27,7 @@ machine copy_buffer(
         st: @mutable |alpha|::CompilerState,
         index: u64
     )
-    requires index < 131072
+    requires index < 196608
     terminates?
     {
         |alpha|::pkt_put(st, index, packet.bytes[index]);

@@ -101,14 +101,14 @@ terminates?
     blocks?
     terminates?
     {
-        transition input.buffer_length > 131072 {
+        transition input.buffer_length > 196608 {
             true -> |input_packet|::capacity_exceeded(),
             _ -> blocks? check_bounds(input, extra)
         }
     }
 
     machine check_bounds(input: @mutable |input_packet|::ConstructionInput, extra: u64)
-    requires extra <= 2688, input.buffer_length <= 131072
+    requires extra <= 2688, input.buffer_length <= 196608
     blocks?
     terminates?
     {
@@ -146,14 +146,14 @@ terminates?
     }
 
     machine bytes(input: @mutable |input_packet|::ConstructionInput, index: u64) blocks? terminates? {
-        transition index < input.buffer_length as u64 && index < 131072 {
+        transition index < input.buffer_length as u64 && index < 196608 {
             true -> blocks? byte(input, index),
             _ -> blocks? end()
         }
     }
 
     machine byte(input: @mutable |input_packet|::ConstructionInput, index: u64)
-    requires index < 131072
+    requires index < 196608
     blocks?
     terminates?
     {

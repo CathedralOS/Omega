@@ -577,6 +577,93 @@ public machine main() -> u8 {
     )
 
 
+def verify_full_multi_unit_self_compilation(binary: Path) -> None:
+    """Compile all six authored units of source/application/construction/
+    (main.omg, alpha_compiler.omg, build_sources.omg, input.omg,
+    input_reader.omg, wire/codec.omg) with entry `entry_start` and verify a
+    FullGen1 == FullGen2 == FullGen3 Alpha fixed point plus end-to-end
+    Build validation and fresh compilation on FullGen2."""
+    constr_dir = Path(__file__).resolve().parents[1]
+    full_pkt = encode_packet(
+        packages=[("omega_construction", 0), ("wire", 0)],
+        edges=[(0, 1, "wire")],
+        units=[
+            (0, "main.omg", (constr_dir / "main.omg").read_bytes()),
+            (0, "alpha_compiler.omg", (constr_dir / "alpha_compiler.omg").read_bytes()),
+            (0, "build_sources.omg", (constr_dir / "build_sources.omg").read_bytes()),
+            (0, "input.omg", (constr_dir / "input.omg").read_bytes()),
+            (0, "input_reader.omg", (constr_dir / "input_reader.omg").read_bytes()),
+            (1, "codec.omg", (ROOT / "source/foundation/wire/codec.omg").read_bytes()),
+        ],
+        entry_unit=0,
+        entry_name="entry_start",
+        build_sources=[
+            (0, "build.omg", (constr_dir / "build.omg").read_bytes()),
+            (1, "build.omg", (ROOT / "source/foundation/wire/build.omg").read_bytes()),
+        ],
+        build_entries=[(0, 0), (1, 1)],
+    )
+
+    r1 = subprocess.run([str(binary)], input=full_pkt, capture_output=True)
+    assert r1.returncode == 0 and len(r1.stdout) > 0 and r1.stderr == b"", (
+        f"FullGen1 failed: exit={r1.returncode}, out={len(r1.stdout)}B"
+    )
+    gen1_tape = r1.stdout
+
+    with tempfile.TemporaryDirectory(prefix="omega-full-self-rebuild-") as td:
+        td_path = Path(td)
+        g1_tape_path = td_path / "full_gen1.tape"
+        g1_exe = td_path / "full_gen1"
+        g1_tape_path.write_bytes(gen1_tape)
+        compiled.stamp(g1_tape_path, g1_exe)
+
+        r2 = subprocess.run([str(g1_exe)], input=full_pkt, capture_output=True)
+        assert r2.returncode == 0 and r2.stderr == b"", f"FullGen2 failed: exit={r2.returncode}"
+        gen2_tape = r2.stdout
+        assert gen1_tape == gen2_tape, (
+            f"FullGen1 != FullGen2: {len(gen1_tape)}B vs {len(gen2_tape)}B"
+        )
+
+        g2_tape_path = td_path / "full_gen2.tape"
+        g2_exe = td_path / "full_gen2"
+        g2_tape_path.write_bytes(gen2_tape)
+        compiled.stamp(g2_tape_path, g2_exe)
+
+        r3 = subprocess.run([str(g2_exe)], input=full_pkt, capture_output=True)
+        assert r3.returncode == 0 and r3.stderr == b"", f"FullGen3 failed: exit={r3.returncode}"
+        assert r3.stdout == gen2_tape, "FullGen2 != FullGen3"
+
+        # Verify FullGen2 enforces closed-input Build validation (exit 253 on
+        # parent-traversal path) and reproduces native output on fresh code.
+        bad_build_pkt = encode_packet(
+            packages=[("demo", 0)],
+            edges=[],
+            units=[(0, "../bad.omg", b"public machine main() -> u8 { 0 }")],
+            entry_unit=0,
+            entry_name="main",
+        )
+        bb = subprocess.run([str(g2_exe)], input=bad_build_pkt, capture_output=True)
+        assert bb.returncode == 253 and bb.stdout == b""
+
+        fresh_pkt = encode_packet(
+            packages=[("fresh", 0)],
+            edges=[],
+            units=[(0, "main.omg", b"public machine main() -> u8 { (19 + 23) as u8 }\n")],
+            entry_unit=0,
+            entry_name="main",
+        )
+        f_nat = subprocess.run([str(binary)], input=fresh_pkt, capture_output=True)
+        f_g2 = subprocess.run([str(g2_exe)], input=fresh_pkt, capture_output=True)
+        assert f_nat.returncode == 0 and f_g2.returncode == 0 and f_nat.stdout == f_g2.stdout
+        nat_code, nat_out = run_alpha_native(f_g2.stdout, b"")
+        assert nat_code == 42 and nat_out == b""
+
+    print(
+        f"PASS: Full 6-unit FullGen1 == FullGen2 == FullGen3 fixed point verified "
+        f"({len(gen1_tape)} bytes, sha256={sha256_hex(gen1_tape)})"
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--omega", type=Path, required=True, help="path to omega compiler binary")
@@ -593,6 +680,7 @@ def main() -> None:
         args.omega.resolve(), args.binary.resolve(), args.project_build.resolve()
     )
     verify_self_rebuild_and_repeat_outputs(args.binary.resolve())
+    verify_full_multi_unit_self_compilation(args.binary.resolve())
 
 
 if __name__ == "__main__":

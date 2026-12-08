@@ -8,7 +8,7 @@ public const MAX_EDGES: u32 = 256;
 public const MAX_UNITS: u32 = 512;
 public const MAX_BUILD_UNITS: u32 = 512;
 public const MAX_ROW_WORDS: u64 = 6464;
-public const MAX_BUFFER_BYTES: u64 = 131072;
+public const MAX_BUFFER_BYTES: u64 = 196608;
 
 public const STATUS_UNSUPPORTED_EXECUTION: i32 = 246;
 public const STATUS_CAPACITY: i32 = 252;
@@ -27,7 +27,7 @@ public data ConstructionInput {
     // Three Product tables (64*3 + 256*4 + 512*5 = 3776), up to 64 two-word
     // Build entry selections (128), and up to 512 five-word Build file rows (2560).
     rows: [u32; 6464];
-    bytes: [u8; 131072];
+    bytes: [u8; 196608];
 }
 
 public machine malformed() reaches |process_exit|::ProcessExit {
