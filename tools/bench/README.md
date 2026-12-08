@@ -169,6 +169,8 @@ target/release/omega run --psi-work-budget 100000000 \
   - Writes `# omega-runtime-bench-results/1` TSV when `--out` is supplied.
 - `runtime-diff </out/baseline.tsv> </out/candidate.tsv>`
   - Compares two `# omega-runtime-bench-results/1` files kernel-by-kernel (`dKernel%`, `dRate%`, `dBin%`). Both files must contain the same set of kernel names, once each, in any order. A missing, extra, duplicate, or unparseable kernel row exits 1 before any timing deltas are printed. Use the same kernel filter and Rust comparator selection for both runs. Comparisons require matching iterations, work units, work kind, and token count (DIFFERENT WORK, exit 1). A changed checksum or failed run reports CHECKSUM/FAIL and exits 1.
+- `collect-dashboard --data-file <json> --revision <sha> --date <YYYY-MM-DD> --build-wall-s <sec> --compile-tsv <tsv> --runtime-tsv <tsv> [--profile <id>] [--profile-name <name>] [--omega-bin <path>] [--app-json <json>]... [--replace-apps]`
+  - Parses `# omega-bench-results/1` and `# omega-runtime-bench-results/1` TSV files, merges optional app carveout JSON files by `id`, optionally hashes `--omega-bin` with streaming SHA-256, updates the selected compiler profile in place, and upserts the matching `(revision, profile)` point in `history[]`.
 
 ## Frozen `suite/v1` roster (compiler throughput)
 
@@ -211,7 +213,7 @@ checked checksum verified against Psi on small inputs:
 ## Module layout
 
 - `build.omg`: Application manifest binding all six hosted targets and system services.
-- `main.omg`: CLI parser, command router (`list`, `run`, `diff`, `runtime-list`, `runtime`, `runtime-diff`), and `suite/v1` two-pass orchestrator.
+- `main.omg`: CLI parser, command router (`list`, `run`, `diff`, `runtime-list`, `runtime`, `runtime-diff`, `collect-dashboard`), and `suite/v1` two-pass orchestrator.
 - `workloads.omg`: Frozen `suite/v1` roster and filter matching.
 - `scale_gen.omg`: Deterministic `.omg` source generator for `scale_files` and `scale_joins`.
 - `stage_samples.omg`: Compares stage work across repeated builds and computes elapsed-time medians.
@@ -219,5 +221,10 @@ checked checksum verified against Psi on small inputs:
 - `report.omg`: One-screen stage table, scaling-ratio summary, and `# omega-bench-results/1` serializer.
 - `diff.omg`: Paired `suite/v1` TSV diff and slowdown-cause classifier.
 - `runtime_bench.omg`: Frozen `runtime/v1` native/Psi verifier, timed native runner, Rust `Psi 00` head-to-head parity comparator, `# omega-runtime-bench-results/1` serializer, and `runtime-diff`.
+- `collect_dashboard.omg`: Dashboard JSON collector (`collect-dashboard`) merging compile/runtime TSVs and app carveouts into `wiki/benchmarks/data/*.json`.
+- `dashboard_tsv.omg`: `# omega-bench-results/1` and `# omega-runtime-bench-results/1` TSV parsers and rounding helpers for dashboard collection.
+- `json_scan.omg`: Zero-allocation JSON value and container scanner.
+- `json_writer.omg`: Buffered 2-space indented JSON file writer with ASCII-safe string escaping.
+- `sha256_stream.omg`: Streaming FIPS 180-4 SHA-256 file hasher.
 - `text.omg`: Overflow-checked ASCII formatting, parsing, slicing, and median sorting primitives.
 - `runtime/`: Shared `harness/` package plus the 5 frozen runtime kernels (`omega_lexer/`, `numerical/`, `aggregate_memory/`, `call_heavy/`, `simd/`).
