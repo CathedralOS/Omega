@@ -17,7 +17,18 @@ impl<'a> Prover<'a> {
                 .or_else(|| self.order_with_carrier_bounds(goal))
                 .or_else(|| self.equivalent_integer_equality(goal))
                 .or_else(|| self.by_implication(goal))
-                .or_else(|| self.by_transport(goal))
+                // `prove_structural` already tried `by_transport` for
+                // mathematical integer relations before returning `Err`.
+                .or_else(|| {
+                    (!matches!(
+                        goal,
+                        Proposition::IntegerMathLessOrEqual(..)
+                            | Proposition::IntegerMathEqual(..)
+                            | Proposition::IntegerMathLessThan(..)
+                    ))
+                    .then(|| self.by_transport(goal))
+                    .flatten()
+                })
                 .ok_or(detail),
         };
         self.refuting = refuting;
@@ -425,25 +436,7 @@ impl<'a> Prover<'a> {
                                 .then(|| self.linear_order(goal))
                                 .flatten()
                         })
-                        .ok_or_else(|| {
-                            // Call actuals and data fields can name SSA values
-                            // whose checked definitions fix them to literals.
-                            // Only a proof of the opposite justifies falsehood.
-                            let opposite = if strict {
-                                Proposition::LessOrEqual(right.clone(), left.clone())
-                            } else {
-                                Proposition::LessThan(right.clone(), left.clone())
-                            };
-                            if self
-                                .closed(opposite.clone())
-                                .or_else(|| self.landed_transport(&opposite, true))
-                                .is_some()
-                            {
-                                "the instantiated fact is structurally false"
-                            } else {
-                                detail
-                            }
-                        })
+                        .ok_or(detail)
                 })
             }
             Proposition::Equal(left, right) => {

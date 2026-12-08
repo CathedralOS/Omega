@@ -687,6 +687,10 @@ pub(crate) struct Prover<'a> {
     /// nonzero mask are valid while all ancestors in the mask stay on
     /// `active_goals` and are evicted when the deepest ancestor pops.
     failed_goals: [std::collections::HashMap<Proposition, (Unproven, u128), CandidateHash>; 8],
+    /// Per-fact unit-disjunction classification (`0` = unknown, `1` = unit,
+    /// `2` = non-unit), allocated lazily on first `split_candidate` check so
+    /// repeated goals and case splits never re-test the same disjunction.
+    unit_disjunction_state: Vec<u8>,
     /// Rollback buckets indexed by the deepest `active_goals` depth an entry in
     /// `failed_goals` depends on; drained when that `active_goals` frame pops.
     scoped_failed_goals: Vec<Vec<(u8, Proposition)>>,
@@ -1295,6 +1299,7 @@ impl<'a> Prover<'a> {
             failed_goals: std::array::from_fn(|_| {
                 std::collections::HashMap::with_hasher(CandidateHash::default())
             }),
+            unit_disjunction_state: Vec::new(),
             scoped_failed_goals: Vec::new(),
             refuting: false,
             slack_search: false,
@@ -1399,8 +1404,13 @@ impl<'a> Prover<'a> {
                 .collect();
             let mut prove_lower = |candidate: IntegerValue| -> bool {
                 ScalarTerm::integer(integer, candidate).is_ok_and(|literal| {
-                    self.prove(&Proposition::LessOrEqual(literal, subject.clone()))
-                        .is_ok()
+                    with_search_stack(|| {
+                        self.prove_entered(
+                            &Proposition::LessOrEqual(literal, subject.clone()),
+                            false,
+                        )
+                    })
+                    .is_ok()
                 })
             };
             if let Some(&weakest) = lower_candidates.first()
@@ -1439,8 +1449,13 @@ impl<'a> Prover<'a> {
                 .collect();
             let mut prove_upper = |candidate: IntegerValue| -> bool {
                 ScalarTerm::integer(integer, candidate).is_ok_and(|literal| {
-                    self.prove(&Proposition::LessOrEqual(subject.clone(), literal))
-                        .is_ok()
+                    with_search_stack(|| {
+                        self.prove_entered(
+                            &Proposition::LessOrEqual(subject.clone(), literal),
+                            false,
+                        )
+                    })
+                    .is_ok()
                 })
             };
             if let Some(&weakest) = upper_candidates.last()
@@ -1507,10 +1522,14 @@ impl<'a> Prover<'a> {
     /// A certificate whose conclusion is exactly `goal`: directly, or by a
     /// case split over a disjunctive fact.
     pub(crate) fn prove(&mut self, goal: &Proposition) -> Result<ProofNode, Unproven> {
-        with_search_stack(|| self.prove_entered(goal))
+        with_search_stack(|| self.prove_entered(goal, true))
     }
 
-    fn prove_entered(&mut self, goal: &Proposition) -> Result<ProofNode, Unproven> {
+    fn prove_entered(
+        &mut self,
+        goal: &Proposition,
+        classify_false_order: bool,
+    ) -> Result<ProofNode, Unproven> {
         if let Some(index) = self.active_goals.iter().position(|active| active == goal) {
             if index < 128 {
                 self.active_goal_hit_mask |= 1u128 << index;
@@ -1533,8 +1552,18 @@ impl<'a> Prover<'a> {
         let failed_bucket = (usize::from(self.case_split) << 2)
             | (usize::from(self.refuting) << 1)
             | usize::from(self.interior_sum_search);
+        // Direct subgoals that never invoke `split_candidate` (nor spawn a
+        // local-premise `Falsehood` branch) do not depend on `active_cuts`,
+        // so failed refutation/transport subgoals share `failed_goals` even
+        // while `split_with_scope` holds a temporary cut.
+        let cuts_unchanged_or_unused = self.active_cuts.len() == self.initial_active_cuts
+            || (!self.case_split
+                && !matches!(
+                    goal,
+                    Proposition::Falsehood | Proposition::Implication { .. }
+                ));
         if !top_level
-            && self.active_cuts.len() == self.initial_active_cuts
+            && cuts_unchanged_or_unused
             && let Some(&(reason, dep_mask)) = self.failed_goals[failed_bucket].get(goal)
         {
             self.active_goal_hit_mask |= dep_mask;
@@ -1572,7 +1601,7 @@ impl<'a> Prover<'a> {
         self.subgoal_case_exhausted = saved_case_exhausted || inner_case_exhausted;
         self.subgoal_landing_truncated = saved_landing_truncated || inner_landing_truncated;
         if let Err(reason) = result
-            && self.active_cuts.len() == self.initial_active_cuts
+            && cuts_unchanged_or_unused
             && !self.steps_exhausted
             && !inner_case_exhausted
             && !inner_landing_truncated
@@ -1596,12 +1625,43 @@ impl<'a> Prover<'a> {
         if top_level && self.steps_exhausted {
             self.activity.exhausted_steps = self.activity.exhausted_steps.saturating_add(budget);
         }
+        if top_level
+            && classify_false_order
+            && result.is_err()
+            && !self.steps_exhausted
+            && !self.case_combinations_exhausted
+            && self.has_structurally_false_order(goal)
+        {
+            return Err("the instantiated fact is structurally false");
+        }
         result
+    }
+
+    /// Call actuals and data fields can name SSA values whose checked
+    /// definitions fix them to literals. Only a proof of the opposite
+    /// justifies falsehood, and only top-level failed goals report this detail.
+    fn has_structurally_false_order(&mut self, goal: &Proposition) -> bool {
+        match goal {
+            Proposition::LessOrEqual(left, right) | Proposition::LessThan(left, right) => {
+                let opposite = if matches!(goal, Proposition::LessThan(..)) {
+                    Proposition::LessOrEqual(right.clone(), left.clone())
+                } else {
+                    Proposition::LessThan(right.clone(), left.clone())
+                };
+                self.closed(opposite.clone())
+                    .or_else(|| self.landed_transport(&opposite, true))
+                    .is_some()
+            }
+            Proposition::Conjunction(parts) => parts
+                .iter()
+                .any(|part| self.has_structurally_false_order(part)),
+            _ => false,
+        }
     }
 
     fn prove_direct_subgoal(&mut self, goal: &Proposition) -> Result<ProofNode, Unproven> {
         let case_split = std::mem::replace(&mut self.case_split, false);
-        let result = self.prove(goal);
+        let result = with_search_stack(|| self.prove_entered(goal, false));
         self.case_split = case_split;
         result
     }

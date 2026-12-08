@@ -4818,6 +4818,95 @@ fn unit_disjunctions_propagate_before_exponential_branching() {
 }
 
 #[test]
+fn repeated_refutation_checks_preserve_scoped_bounds_and_unit_disjunction_state() {
+    let ty = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+    let scalar_type = ScalarType::Integer(ty);
+    let values = IdTable::from_rows((0..4u32).map(|position| {
+        (
+            ValueId::new(u64::from(position) + 1).unwrap(),
+            ValueRow {
+                scalar_type,
+                origin: ValueOrigin::MachineParameter { position },
+                rigid: None,
+            },
+        )
+    }))
+    .unwrap();
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let term =
+        |index: u32| ScalarTerm::value(ValueId::new(u64::from(index) + 1).unwrap(), scalar_type);
+    let lit =
+        |value: i64| ScalarTerm::integer(ty, IntegerValue::Signed(i128::from(value))).unwrap();
+
+    let x = term(0);
+    let y = term(1);
+    let z = term(2);
+    let w = term(3);
+
+    // `x >= 10` (from a disjunction bound) and `y == x` force `scoped_bounds`
+    // at depth 1 to carry a nested `DisjunctionElimination` binder when
+    // refuting `y <= 5` and `y <= 4` in sequence on the same prover.
+    let assumptions = vec![
+        Proposition::Disjunction(vec![
+            Proposition::LessOrEqual(lit(10), x.clone()),
+            Proposition::LessOrEqual(lit(20), x.clone()),
+        ]),
+        Proposition::Equal(y.clone(), x.clone()),
+        Proposition::Disjunction(vec![
+            Proposition::LessOrEqual(y.clone(), lit(5)),
+            Proposition::LessOrEqual(lit(1), z.clone()),
+        ]),
+        Proposition::Disjunction(vec![
+            Proposition::Equal(w.clone(), lit(0)),
+            Proposition::Equal(w.clone(), lit(1)),
+        ]),
+    ];
+
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+
+    let first = Proposition::Implication {
+        premise: Box::new(Proposition::LessOrEqual(y.clone(), lit(5))),
+        conclusion: Box::new(Proposition::LessOrEqual(lit(99), z.clone())),
+    };
+    let proof1 = prover.prove(&first).unwrap();
+    proof_admission::accept_certificate(&context, &first, &assumptions, &[], &proof1).unwrap();
+    assert!(!prover.scoped_bounds.is_empty());
+
+    let second = Proposition::Implication {
+        premise: Box::new(Proposition::LessOrEqual(y.clone(), lit(4))),
+        conclusion: Box::new(Proposition::LessOrEqual(lit(77), z.clone())),
+    };
+    let proof2 = prover.prove(&second).unwrap();
+    proof_admission::accept_certificate(&context, &second, &assumptions, &[], &proof2).unwrap();
+
+    let unit_goal = Proposition::LessOrEqual(lit(1), z.clone());
+    let proof3 = prover.prove(&unit_goal).unwrap();
+    proof_admission::accept_certificate(&context, &unit_goal, &assumptions, &[], &proof3).unwrap();
+    assert!(prover.unit_disjunction_state.contains(&1));
+
+    // Negative twin: a satisfiable premise (`y <= 15`) must not refute, and
+    // an open order failure must not be reported as structurally false.
+    let open_fail = Proposition::LessOrEqual(lit(2), z.clone());
+    assert_ne!(
+        prover.prove(&open_fail).unwrap_err(),
+        "the instantiated fact is structurally false"
+    );
+
+    // Structurally false top-level conjunction still reports exact falsehood.
+    let false_conj = Proposition::Conjunction(vec![
+        Proposition::LessOrEqual(lit(1), z.clone()),
+        Proposition::LessOrEqual(lit(1), lit(0)),
+    ]);
+    assert_eq!(
+        prover.prove(&false_conj).unwrap_err(),
+        "the instantiated fact is structurally false"
+    );
+}
+
+#[test]
 fn interior_sum_edges_memoize_without_exhausting_step_budget() {
     let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let u64_scalar = ScalarType::Integer(u64_ty);
