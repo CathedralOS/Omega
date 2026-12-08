@@ -182,3 +182,233 @@ fn bundle_precise_write_frames_share_and_clear_on_mutation() {
     let cleared = ModuleSummaries::from_reusable(&module, family, kept.into_reusable(), &[0]);
     assert!(cleared.precise_write_frame(id(MIDDLE)).is_none());
 }
+
+#[test]
+fn reference_ends_publish_callee_summaries_and_reuse_prepared_flows_across_workers() {
+    use crate::descriptors::row_source::DescriptorRowSource;
+    use crate::references::reference_ends::candidates_in;
+    use semantic_vocabulary::{PlaceId, StructuralPlaceKind, StructuralTypeId};
+    use terminal_psi::{
+        BoundaryParameterKind, ByteSequenceCarrier, StructuralAccess, StructuralArgument,
+        StructuralMultiplicity, StructuralOperationResult, StructuralParameterDeclaration,
+        StructuralPlaceDeclaration, StructuralResultDeclaration, StructuralTypeShape,
+        TerminalIdentityIndex,
+    };
+
+    let m_callee = id(1);
+    let m_caller = id(2);
+    let view_ty = StructuralTypeId::new(1).unwrap();
+    let view_decl = StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        requires: Vec::new(),
+        quotient_carrier: None,
+        id: view_ty,
+        identity: TerminalIdentityIndex(1),
+        owns_linear_claim: false,
+        no_code_affine_cleanup: true,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+            access: None,
+        }),
+        scalar_restriction: None,
+    };
+
+    let make_module = |callee_target: MachineId| {
+        let p_in = PlaceId::new(1).unwrap();
+        let p_res = PlaceId::new(2).unwrap();
+        let b_entry = BlockId::new(1).unwrap();
+        let op_call = OperationId::new(1).unwrap();
+        let view_param = StructuralParameterDeclaration {
+            place: p_in,
+            position: 0,
+            structural_type: view_ty,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::Owned,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        };
+
+        let callee = TerminalMachine {
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            id: m_callee,
+            attachment: None,
+            ranked_scc: None,
+            structural_places: vec![StructuralPlaceDeclaration {
+                id: p_in,
+                kind: StructuralPlaceKind::Parameter { position: 0 },
+            }],
+            block_entry_claims: Vec::new(),
+            call_formations: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: b_entry,
+            blocks: vec![Block::plain(
+                b_entry,
+                Vec::new(),
+                Terminator::ReturnStructural {
+                    edge: EdgeId::new(1).unwrap(),
+                    source: p_in,
+                    returned_claims: Vec::new(),
+                    cleanup_actions: Vec::new(),
+                },
+            )],
+            contract: MachineContract {
+                result: TerminalMachineResult::Structural(StructuralResultDeclaration {
+                    place: p_in,
+                    structural_type: view_ty,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    reference_sources: Vec::new(),
+                }),
+                parameters: Vec::new(),
+                structural_parameters: vec![view_param.clone()],
+                parameter_order: vec![BoundaryParameterKind::Structural],
+                ..MachineContract::empty(ContractId::new(1).unwrap())
+            },
+        };
+
+        let mut caller_entry = Block::plain(
+            b_entry,
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: EdgeId::new(1).unwrap(),
+                cleanup_actions: Vec::new(),
+            },
+        );
+        caller_entry.operations = vec![Operation::unsuspended(
+            op_call,
+            OperationResult::Structural(StructuralOperationResult {
+                place: p_res,
+                structural_type: view_ty,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            }),
+            OperationKind::CallStructural {
+                callee: callee_target,
+                structural_arguments: vec![StructuralArgument {
+                    place: p_in,
+                    path: Vec::new(),
+                    access: StructuralAccess::Owned,
+                }],
+                claim_transfers: Vec::new(),
+                requirement_obligations: Vec::new(),
+                crash_continuations: Vec::new(),
+                selected_evidence: Vec::new(),
+            },
+        )];
+        let caller = TerminalMachine {
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            id: m_caller,
+            attachment: None,
+            ranked_scc: None,
+            structural_places: vec![
+                StructuralPlaceDeclaration {
+                    id: p_in,
+                    kind: StructuralPlaceKind::Parameter { position: 0 },
+                },
+                StructuralPlaceDeclaration {
+                    id: p_res,
+                    kind: StructuralPlaceKind::OperationResult {
+                        producer: op_call,
+                        structural_type: view_ty,
+                    },
+                },
+            ],
+            block_entry_claims: Vec::new(),
+            call_formations: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: b_entry,
+            blocks: vec![caller_entry],
+            contract: MachineContract {
+                result: TerminalMachineResult::Unit,
+                parameters: Vec::new(),
+                structural_parameters: vec![view_param],
+                parameter_order: vec![BoundaryParameterKind::Structural],
+                ..MachineContract::empty(ContractId::new(2).unwrap())
+            },
+        };
+
+        let mut module = TerminalModule::for_entry(m_caller);
+        module.types.structural_types = vec![view_decl.clone()];
+        module.machines = vec![callee, caller];
+        module
+    };
+
+    let positive = make_module(m_callee);
+    let seq_analyses = ModuleAnalyses::new(&positive).unwrap();
+    let seq = worker_budget::ExecutionBudget::with_workers(1)
+        .unwrap()
+        .run(|| candidates_in(&seq_analyses))
+        .ok()
+        .expect("sequential candidates_in must succeed");
+    assert!(seq_analyses.holds_summary(m_callee));
+    assert!(!seq_analyses.holds_summary(m_caller));
+
+    let par_analyses = ModuleAnalyses::new(&positive).unwrap();
+    let par = worker_budget::ExecutionBudget::with_workers(4)
+        .unwrap()
+        .run(|| candidates_in(&par_analyses))
+        .ok()
+        .expect("parallel candidates_in must succeed");
+    assert!(par_analyses.holds_summary(m_callee));
+    assert!(!par_analyses.holds_summary(m_caller));
+    assert_eq!(seq.get(m_callee), par.get(m_callee));
+    assert_eq!(seq.get(m_caller), par.get(m_caller));
+
+    // A fresh analysis sharing `ModuleSummaries` with a pre-installed flow
+    // still answers `call_summary` from the published callee summary without
+    // replaying `m_caller`.
+    let rows = DescriptorRowSource::of(&par_analyses);
+    let graph = rows
+        .closure(DescriptorSlotKind::BorrowedStorage, [m_callee, m_caller])
+        .unwrap();
+    let mut fresh = par_analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
+    let flow = fresh.flow_arc(m_caller).unwrap();
+    fresh.release_storage_snapshots();
+    fresh.clear_prepared_flows();
+    let mut seeded = par_analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
+    seeded.install_prepared_flow(m_caller, flow);
+    assert!(
+        seeded
+            .call_summary(
+                m_caller,
+                (BlockId::new(1).unwrap(), 0),
+                OperationId::new(1).unwrap(),
+            )
+            .is_some(),
+        "seeded analysis must resolve call_summary through shared ModuleSummaries"
+    );
+
+    // Negative twin: calling an undeclared callee fails in both sequential
+    // and parallel modes without publishing a summary for the broken caller.
+    let negative = make_module(id(99));
+    let neg_seq = ModuleAnalyses::new(&negative).unwrap();
+    assert!(
+        worker_budget::ExecutionBudget::with_workers(1)
+            .unwrap()
+            .run(|| candidates_in(&neg_seq))
+            .is_err()
+    );
+    assert!(!neg_seq.holds_summary(m_caller));
+
+    let neg_par = ModuleAnalyses::new(&negative).unwrap();
+    assert!(
+        worker_budget::ExecutionBudget::with_workers(4)
+            .unwrap()
+            .run(|| candidates_in(&neg_par))
+            .is_err()
+    );
+    assert!(!neg_par.holds_summary(m_caller));
+}
