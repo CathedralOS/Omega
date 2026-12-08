@@ -1495,12 +1495,14 @@ impl TerminalExecution<'_> {
             }
         }
         let origin = self.reference_referents.remove(&key);
+        if !self.retired_descriptor_homes.is_empty() {
+            self.retired_storage_dirty = true;
+        }
         self.live_affine_frontier = frontier;
         if path.is_empty()
             && let Some(retired) = self.structural_values.remove(&source)
         {
-            self.retired_structural_homes
-                .push((source, retired, origin));
+            self.record_retired_structural_home(source, retired, origin);
         }
         Ok(())
     }

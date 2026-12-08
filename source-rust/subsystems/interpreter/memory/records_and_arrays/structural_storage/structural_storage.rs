@@ -173,8 +173,6 @@ impl crate::engine::execution::TerminalExecution<'_> {
     }
 
     pub(crate) fn reclaim_orphan_scalar_records(&mut self) {
-        use crate::engine::execution::SuspendedCallResult;
-        use std::collections::BTreeSet;
         let Some(cursor) = self.local_structural_identities.cursor() else {
             return;
         };
@@ -190,104 +188,35 @@ impl crate::engine::execution::TerminalExecution<'_> {
         if collect_scalars {
             self.next_scalar_collection_identity = cursor.saturating_add(1024);
         }
-        let hidden_backings = self.owned_activations.has_retained_backing()
-            || !self.primitive_loan_values.is_empty()
-            || !self.byte_sequence_values.is_empty()
-            || !self.element_view_values.is_empty()
-            || !self.structural_element_view_fields.is_empty()
-            || !self.structural_byte_descriptors.is_empty()
-            || self
-                .aggregate_argument_backings
-                .values()
-                .any(|backing| backing.byte_region.is_some())
-            || self.reference_referents.values().any(|referent| {
-                referent.primitive_loan.is_some() || referent.byte_region.is_some()
-            })
-            || self.call_stack.values().any(|frame| {
-                !frame.primitive_loan_values.is_empty()
-                    || frame
-                        .aggregate_argument_backings
-                        .values()
-                        .any(|backing| backing.byte_region.is_some())
-                    || !frame.byte_sequence_values.is_empty()
-                    || !frame.element_view_values.is_empty()
-                    || matches!(frame.result, SuspendedCallResult::OwnedCleanups { .. })
-            });
-        let defer_scalars = !collect_scalars
-            || self
-                .structural_scalar_fields
-                .len()
-                .saturating_add(self.array_initialization.rows.len())
-                < 4096;
-        if hidden_backings || (defer_scalars && !collect_atoms) {
+        // Skip full GC while a boundary effect is suspended (boundary buffers
+        // may hold guest storage handles not yet committed).
+        if self.awaiting_effect.is_some() {
             return;
         }
-        let mut roots = BTreeSet::new();
-        fn collect_frame_roots<'a>(
-            roots: &mut BTreeSet<u64>,
-            access_view_occurrences: impl Iterator<
-                Item = &'a crate::boundary_inputs::access_views::AccessViewOccurrence,
-            >,
-            structural_values: &crate::storage::runtime_rows::RuntimeRows<
-                semantic_vocabulary::PlaceId,
-                crate::boundary::values::TerminalStructuralValue,
-            >,
-            aggregate_argument_backings: &crate::storage::runtime_rows::RuntimeRows<
-                semantic_vocabulary::PlaceId,
-                crate::storage::reference::AggregateBacking,
-            >,
-        ) {
-            for occurrence in access_view_occurrences {
-                roots.insert(occurrence.referent.opaque_identity);
-            }
-            for value in structural_values.values().chain(
-                aggregate_argument_backings
-                    .values()
-                    .map(|backing| &backing.value),
-            ) {
-                roots.insert(value.opaque_identity);
-            }
+        let total_rows = self
+            .structural_scalar_fields
+            .len()
+            .saturating_add(self.array_initialization.rows.len())
+            .saturating_add(self.structural_cases.len())
+            .saturating_add(self.structural_primitive_storage.len())
+            .saturating_add(self.structural_byte_storage.len())
+            .saturating_add(self.structural_byte_sequence_fields.len());
+        let defer_scalars = !collect_scalars || total_rows < 4096;
+        if defer_scalars && !collect_atoms {
+            return;
         }
-        roots.extend(
-            self.borrowed_entry_storage
-                .iter()
-                .map(|(_, _, value)| value.opaque_identity),
-        );
-        collect_frame_roots(
-            &mut roots,
-            self.access_view_occurrences.values(),
-            &self.structural_values,
-            &self.aggregate_argument_backings,
-        );
-        for frame in self.call_stack.values() {
-            collect_frame_roots(
-                &mut roots,
-                frame.access_view_occurrences.values(),
-                &frame.structural_values,
-                &frame.aggregate_argument_backings,
-            );
-            if let SuspendedCallResult::Structural {
-                expected_reference_backings,
-                ..
-            } = &frame.result
-            {
-                for value in expected_reference_backings.iter().flatten() {
-                    roots.insert(value.value.opaque_identity);
-                }
-            }
-        }
-        if let Some(crate::boundary::results::TerminalExecutionResult::Structural(result)) =
-            &self.result
+        let retained = self.trace_retained_storage(None, None);
+        let mut roots = retained.retained_identities();
+        // Preserve any host/entry/component/provider-owned storage roots.
+        for place in self
+            .structural_primitive_entry_places
+            .values()
+            .chain(self.original_storage_roots.keys())
+            .chain(self.component_byte_arrays.keys())
+            .chain(self.component_lent_host_atoms.keys())
+            .chain(self.provider_storage.descriptors.keys())
         {
-            roots.insert(
-                result
-                    .observation_home
-                    .as_ref()
-                    .map_or(result.value.opaque_identity, |home| home.opaque_identity),
-            );
-        }
-        for referent in self.reference_referents.values() {
-            roots.insert(referent.view.opaque_identity);
+            roots.insert(place.opaque_identity);
         }
         self.structural_host_atoms
             .retain(|home, _| roots.contains(&home.opaque_identity));
@@ -302,29 +231,26 @@ impl crate::engine::execution::TerminalExecution<'_> {
         if defer_scalars {
             return;
         }
-        for key in self
-            .reference_referents
-            .keys()
-            .chain(self.structural_primitive_storage.keys())
-            .chain(self.structural_primitive_entry_places.values())
-            .chain(self.structural_byte_storage.keys())
-            .chain(self.structural_byte_descriptors.keys())
-            .chain(self.structural_cases.keys())
-        {
-            roots.insert(key.opaque_identity);
-        }
-        for key in self.structural_byte_sequence_fields.keys() {
-            roots.insert(key.parent.opaque_identity);
-        }
-        roots.extend(
-            self.private_entry_ram
-                .iter()
-                .map(|original| original.allocation.opaque_identity),
-        );
         self.array_initialization.reclaim_orphan_records(&mut roots);
         self.structural_scalar_fields
             .retain(|key, _| roots.contains(&key.parent.opaque_identity));
+        self.structural_cases
+            .retain(|home, _| roots.contains(&home.opaque_identity));
+        self.structural_primitive_storage
+            .retain(|home, _| roots.contains(&home.opaque_identity));
+        self.structural_byte_storage
+            .retain(|home, _| roots.contains(&home.opaque_identity));
+        self.structural_byte_sequence_fields
+            .retain(|key, _| roots.contains(&key.parent.opaque_identity));
+        self.structural_byte_descriptors
+            .retain(|home, _| roots.contains(&home.opaque_identity));
+        self.structural_element_view_fields
+            .retain(|home, _| roots.contains(&home.opaque_identity));
+        self.reference_referents
+            .retain(|home, _| roots.contains(&home.opaque_identity));
         self.package_owner_storage
             .retain(|home, _| roots.contains(&home.opaque_identity));
+        self.retired_structural_homes
+            .retain(|(_, value, _)| roots.contains(&value.opaque_identity));
     }
 }

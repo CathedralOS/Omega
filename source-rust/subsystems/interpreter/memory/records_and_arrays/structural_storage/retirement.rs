@@ -234,6 +234,13 @@ impl RetainedStorage {
         }
     }
 
+    pub(crate) fn retained_identities(&self) -> std::collections::BTreeSet<u64> {
+        self.regions
+            .iter()
+            .map(|region| region.root().opaque_identity)
+            .collect()
+    }
+
     fn reference_is_retained(&self, place: &StructuralRuntimePlace) -> bool {
         self.regions
             .iter()
@@ -287,6 +294,7 @@ impl TerminalExecution<'_> {
     pub(crate) fn queue_retired_descriptor_home(&mut self, root: StructuralRuntimePlace) {
         if self.descriptor_cells_exist(&root) && !self.retired_descriptor_homes.contains(&root) {
             self.retired_descriptor_homes.push(root);
+            self.retired_storage_dirty = true;
         }
     }
 
@@ -301,11 +309,11 @@ impl TerminalExecution<'_> {
         self.collect_retired_storage(None, Some(bindings));
     }
 
-    fn collect_retired_storage(
-        &mut self,
+    pub(crate) fn trace_retained_storage(
+        &self,
         continuation: Option<&CleanupContinuation>,
         bindings: Option<&BlockBindings>,
-    ) {
+    ) -> RetainedStorage {
         macro_rules! retain_frame {
             ($retained:expr, $frame:expr) => {{
                 for value in $frame
@@ -340,31 +348,6 @@ impl TerminalExecution<'_> {
                 }
             }};
         }
-        fn matching_keys<K: super::StorageKey, V>(
-            map: &impl std::borrow::Borrow<std::collections::BTreeMap<K, V>>,
-            root: &StructuralRuntimePlace,
-            mut pred: impl FnMut(&K, &V) -> bool,
-        ) -> Vec<K> {
-            super::cells(map, root)
-                .filter(|(k, v)| pred(k, v))
-                .map(|(key, _)| key.clone())
-                .collect()
-        }
-        let has_retired_arrays = self.scalar_array_values.has_retired()
-            || self
-                .call_stack
-                .values()
-                .any(|frame| frame.scalar_array_values.has_retired());
-        if self.retired_descriptor_homes.is_empty() && !has_retired_arrays {
-            return;
-        }
-        self.retired_descriptor_homes = std::mem::take(&mut self.retired_descriptor_homes)
-            .into_iter()
-            .filter(|root| self.descriptor_cells_exist(root))
-            .collect();
-        if self.retired_descriptor_homes.is_empty() && !has_retired_arrays {
-            return;
-        }
         let mut retained = RetainedStorage::default();
         self.owned_activations.retain_storage(&mut retained);
         if let Some(control) = &self.owned_step {
@@ -373,6 +356,15 @@ impl TerminalExecution<'_> {
         retain_frame!(retained, self);
         for original in &self.private_entry_ram {
             retained.value(&original.allocation);
+        }
+        for (_, _, value) in &self.borrowed_entry_storage {
+            retained.value(value);
+        }
+        if let Some(binding) = &self.returned_byte_sequence {
+            retained.byte_binding(binding);
+        }
+        if let Some(view) = &self.returned_element_view {
+            view.retain_storage(&mut retained);
         }
         for frame in self.call_stack.values() {
             retain_frame!(retained, frame);
@@ -399,6 +391,9 @@ impl TerminalExecution<'_> {
         }
         if let Some(TerminalExecutionResult::Structural(value)) = &self.result {
             retained.value(&value.value);
+            if let Some(home) = &value.observation_home {
+                retained.place(home.clone());
+            }
         }
 
         let mut cursor = 0;
@@ -446,6 +441,42 @@ impl TerminalExecution<'_> {
                 }
             }
         }
+        retained
+    }
+
+    fn collect_retired_storage(
+        &mut self,
+        continuation: Option<&CleanupContinuation>,
+        bindings: Option<&BlockBindings>,
+    ) {
+        fn matching_keys<K: super::StorageKey, V>(
+            map: &impl std::borrow::Borrow<std::collections::BTreeMap<K, V>>,
+            root: &StructuralRuntimePlace,
+            mut pred: impl FnMut(&K, &V) -> bool,
+        ) -> Vec<K> {
+            super::cells(map, root)
+                .filter(|(k, v)| pred(k, v))
+                .map(|(key, _)| key.clone())
+                .collect()
+        }
+        let has_retired_arrays = self.scalar_array_values.has_retired()
+            || self
+                .call_stack
+                .values()
+                .any(|frame| frame.scalar_array_values.has_retired());
+        if self.retired_descriptor_homes.is_empty() && !has_retired_arrays {
+            self.retired_storage_dirty = false;
+            return;
+        }
+        self.retired_descriptor_homes = std::mem::take(&mut self.retired_descriptor_homes)
+            .into_iter()
+            .filter(|root| self.descriptor_cells_exist(root))
+            .collect();
+        if self.retired_descriptor_homes.is_empty() && !has_retired_arrays {
+            self.retired_storage_dirty = false;
+            return;
+        }
+        let retained = self.trace_retained_storage(continuation, bindings);
         let current_depth = self.call_stack.current();
         self.scalar_array_values
             .collect_retired(|place| retained.frame_arrays.contains(&(current_depth, place)));
@@ -502,5 +533,6 @@ impl TerminalExecution<'_> {
                 self.retired_descriptor_homes.push(root);
             }
         }
+        self.retired_storage_dirty = false;
     }
 }

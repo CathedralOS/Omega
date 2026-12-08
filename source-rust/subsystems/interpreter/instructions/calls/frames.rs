@@ -103,11 +103,15 @@ impl TerminalExecution<'_> {
                 return Err(TerminalInterpretError::Storage(error));
             }
         };
+        let callee_values = match self.free_scalar_slabs.pop() {
+            Some(slab) => self.values.take_with_slab(slab),
+            None => self.values.take(),
+        };
         Ok(SuspendedCall {
             retired_structural_homes: std::mem::take(&mut self.retired_structural_homes),
             access_view_occurrences: std::mem::take(&mut self.access_view_occurrences),
             loan_completions,
-            values: self.values.take(),
+            values: callee_values,
             structural_values: self.structural_values.take(),
             linear_homes: self.linear_homes.take(),
             aggregate_argument_backings: self.aggregate_argument_backings.take(),

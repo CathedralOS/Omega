@@ -48,6 +48,8 @@ pub(crate) struct AdmittedTerminalProgram<'artifact> {
     /// first time an owned value's claims are checked.
     claim_roster:
         std::sync::OnceLock<Result<terminal_semantics::owned_structure::ClaimRoster, &'static str>>,
+    /// Pre-compiled flat VM representation of this program, built lazily once.
+    compiled: std::sync::OnceLock<crate::instructions::vm::CompiledProgram>,
 }
 
 /// One `WriteOnlyPrimitiveStore` of this program, by machine and
@@ -139,7 +141,19 @@ impl<'artifact> AdmittedTerminalProgram<'artifact> {
             primitive_stores: std::sync::OnceLock::new(),
             park_sites: Default::default(),
             claim_roster: std::sync::OnceLock::new(),
+            compiled: std::sync::OnceLock::new(),
         }
+    }
+
+    pub(crate) fn compiled(&self) -> Option<&crate::instructions::vm::CompiledProgram> {
+        #[cfg(test)]
+        if matches!(*self.catalogs, ProgramStorage::Fixture(_)) {
+            return None;
+        }
+        Some(
+            self.compiled
+                .get_or_init(|| crate::instructions::vm::CompiledProgram::compile(self)),
+        )
     }
 
     pub(crate) fn package_sites(

@@ -914,8 +914,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                         .reference_referents
                         .get(&StructuralRuntimePlace::from(&retired))
                         .cloned();
-                    self.retired_structural_homes
-                        .push((argument.place, retired, origin));
+                    self.record_retired_structural_home(argument.place, retired, origin);
                 }
                 None => {
                     return Err(TerminalInterpretError::VerifiedStructuralPlaceMissing(

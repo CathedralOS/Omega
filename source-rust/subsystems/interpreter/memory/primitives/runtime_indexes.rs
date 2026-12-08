@@ -13,6 +13,61 @@ impl TerminalExecution<'_> {
         operation: &'op Operation,
     ) -> Result<std::borrow::Cow<'op, Operation>, TerminalInterpretError> {
         use std::borrow::Cow;
+        use terminal_psi::OperationKind;
+        // Fast path: operations with no structural path operands can never
+        // contain runtime indices or case projections, so skip allocating
+        // the `structural_projections()` vector.
+        match &operation.kind {
+            OperationKind::IntegerConstant { .. }
+            | OperationKind::BooleanConstant { .. }
+            | OperationKind::IeeeFloatConstant { .. }
+            | OperationKind::IeeeFloatCompare { .. }
+            | OperationKind::ScalarRepresentationView { .. }
+            | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+            | OperationKind::BooleanNot { .. }
+            | OperationKind::BooleanEqual { .. }
+            | OperationKind::IntegerLessThan { .. }
+            | OperationKind::IntegerLessOrEqual { .. }
+            | OperationKind::IntegerEqual { .. }
+            | OperationKind::IntegerBitwiseNot { .. }
+            | OperationKind::IntegerBitOp { .. }
+            | OperationKind::IntegerExactCast { .. }
+            | OperationKind::IntegerWiden { .. }
+            | OperationKind::IntegerBitwiseAnd { .. }
+            | OperationKind::IntegerBitwiseOr { .. }
+            | OperationKind::IntegerBitwiseXor { .. }
+            | OperationKind::WrappingIntegerShiftLeft { .. }
+            | OperationKind::WrappingIntegerShiftRight { .. }
+            | OperationKind::ExactIntegerShiftLeft { .. }
+            | OperationKind::ExactIntegerShiftRight { .. }
+            | OperationKind::ExactIntegerAdd { .. }
+            | OperationKind::WrappingIntegerAdd { .. }
+            | OperationKind::ExactIntegerSubtract { .. }
+            | OperationKind::WrappingIntegerSubtract { .. }
+            | OperationKind::ExactIntegerMultiply { .. }
+            | OperationKind::WrappingIntegerMultiply { .. }
+            | OperationKind::ExactIntegerDivide { .. }
+            | OperationKind::ExactIntegerRemainder { .. }
+            | OperationKind::WrappingIntegerDivide { .. }
+            | OperationKind::WrappingIntegerRemainder { .. }
+            | OperationKind::SaturatingIntegerAdd { .. }
+            | OperationKind::SaturatingIntegerSubtract { .. }
+            | OperationKind::SaturatingIntegerMultiply { .. }
+            | OperationKind::SaturatingIntegerDivide { .. }
+            | OperationKind::SaturatingIntegerRemainder { .. }
+            | OperationKind::TrappingInteger { .. }
+            | OperationKind::FloatResultPolicy { .. }
+            | OperationKind::Call { .. }
+            | OperationKind::SelectMachine { .. }
+            | OperationKind::ReadScalarApplication { .. }
+            | OperationKind::EstablishScalarArray { .. }
+            | OperationKind::EstablishByteSequenceLiteral { .. }
+            | OperationKind::EstablishStructuralLocal { .. }
+            | OperationKind::EstablishZeroedStructural { .. }
+            | OperationKind::EstablishTrivialAffineLocal { .. }
+            | OperationKind::AtomicFence { .. } => return Ok(Cow::Borrowed(operation)),
+            _ => {}
+        }
         let projections = operation.kind.structural_projections();
         let count = projections.len();
         let mut selected = None;

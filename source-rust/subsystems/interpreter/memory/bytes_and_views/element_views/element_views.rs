@@ -846,7 +846,7 @@ impl ElementView {
 
 fn count(
     operand: &ValueId,
-    values: &RuntimeRows<ValueId, TerminalScalarValue>,
+    values: &crate::storage::scalar_slots::ScalarSlots,
 ) -> Result<usize, TerminalInterpretError> {
     let count_type = IntegerType::new(IntegerSign::Unsigned, 64).map_err(|_| malformed())?;
     let TerminalScalarValue::Integer {

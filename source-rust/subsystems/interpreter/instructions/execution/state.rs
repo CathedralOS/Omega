@@ -36,7 +36,8 @@ pub struct TerminalExecution<'artifact> {
         crate::SortedIdMap<BoundaryMachineId, crate::boundary::effects::AdmittedBoundarySupply>,
     pub(crate) native_code_layouts:
         Option<std::sync::Arc<crate::TerminalNativeCodeLayoutEnvironment>>,
-    pub(crate) values: RuntimeRows<ValueId, TerminalScalarValue>,
+    pub(crate) values: crate::storage::scalar_slots::ScalarSlots,
+    pub(crate) free_scalar_slabs: Vec<Vec<Option<TerminalScalarValue>>>,
     pub(crate) structural_values: RuntimeRows<PlaceId, TerminalStructuralValue>,
     pub(crate) linear_homes: RuntimeRows<PlaceId, TerminalStructuralValue>,
     pub(crate) borrowed_entry_storage: Vec<(u32, PlaceId, TerminalStructuralValue)>,
@@ -47,9 +48,10 @@ pub struct TerminalExecution<'artifact> {
     pub(crate) original_byte_cells: RuntimeRows<(u64, usize), OriginalByteCell>,
     pub(crate) reference_referents: RuntimeRows<StructuralRuntimePlace, ReferenceReferent>,
     pub(crate) retired_descriptor_homes: Vec<StructuralRuntimePlace>,
+    pub(crate) retired_storage_dirty: bool,
     pub(crate) retired_on_block_entry: BTreeMap<(MachineId, BlockId), std::sync::Arc<[PlaceId]>>,
     pub(crate) retired_structural_homes:
-        Vec<(PlaceId, TerminalStructuralValue, Option<ReferenceReferent>)>,
+        Vec<(PlaceId, TerminalStructuralValue, Option<Box<ReferenceReferent>>)>,
     pub(crate) structural_primitive_storage: ScalarStorageRows<StructuralRuntimePlace>,
     pub(crate) structural_primitive_entry_places: RuntimeRows<u32, StructuralRuntimePlace>,
     pub(crate) local_structural_identities: LocalStructuralIdentities,
@@ -118,10 +120,10 @@ pub struct TerminalExecution<'artifact> {
 pub(crate) struct SuspendedCall {
     // A retired producer only witnesses a return made by this call.
     pub(crate) retired_structural_homes:
-        Vec<(PlaceId, TerminalStructuralValue, Option<ReferenceReferent>)>,
+        Vec<(PlaceId, TerminalStructuralValue, Option<Box<ReferenceReferent>>)>,
     pub(crate) access_view_occurrences: BTreeMap<TerminalAccessViewInput, AccessViewOccurrence>,
     pub(crate) loan_completions: Vec<terminal_psi::LoanCompletion>,
-    pub(crate) values: RuntimeRows<ValueId, TerminalScalarValue>,
+    pub(crate) values: crate::storage::scalar_slots::ScalarSlots,
     pub(crate) structural_values: RuntimeRows<PlaceId, TerminalStructuralValue>,
     pub(crate) linear_homes: RuntimeRows<PlaceId, TerminalStructuralValue>,
     pub(crate) aggregate_argument_backings: RuntimeRows<PlaceId, AggregateBacking>,

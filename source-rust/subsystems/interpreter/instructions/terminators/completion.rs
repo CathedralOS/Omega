@@ -77,8 +77,7 @@ impl TerminalExecution<'_> {
                             &retired,
                         ))
                         .cloned();
-                    self.retired_structural_homes
-                        .push((*place, retired.clone(), origin));
+                    self.record_retired_structural_home(*place, retired.clone(), origin);
                     self.queue_retired_descriptor_home((&retired).into());
                 }
                 self.retire_home_companions(*place);
@@ -120,7 +119,8 @@ impl TerminalExecution<'_> {
     pub(crate) fn restore_return_caller(&mut self, caller: SuspendedCall) -> SuspendedCallResult {
         self.retired_structural_homes = caller.retired_structural_homes;
         self.access_view_occurrences = caller.access_view_occurrences;
-        self.values = caller.values;
+        let finished_values = std::mem::replace(&mut self.values, caller.values);
+        finished_values.recycle_into(&mut self.free_scalar_slabs);
         self.structural_values = caller.structural_values;
         self.linear_homes = caller.linear_homes;
         self.aggregate_argument_backings = caller.aggregate_argument_backings;
@@ -185,6 +185,9 @@ impl TerminalExecution<'_> {
         };
         let loan_completions = std::mem::take(&mut caller.loan_completions);
         let expected = self.restore_return_caller(caller);
+        if !self.retired_descriptor_homes.is_empty() || self.scalar_array_values.has_retired() {
+            self.retired_storage_dirty = true;
+        }
         if let Err(error) = self.install_return(&mut completed, &expected, &loan_completions) {
             self.failed_return = Some(FailedReturn {
                 _completed: completed,

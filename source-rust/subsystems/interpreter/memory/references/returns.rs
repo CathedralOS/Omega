@@ -411,7 +411,7 @@ impl TerminalExecution<'_> {
                     .chain(
                         self.retired_structural_homes
                             .iter()
-                            .map(|(place, value, origin)| (place, value, origin.as_ref())),
+                            .map(|(place, value, origin)| (place, value, origin.as_deref())),
                     );
                 for (place, value, retired_origin) in produced_entries {
                     if value.structural_type != *carrier_type

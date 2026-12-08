@@ -11,3 +11,4 @@ pub(crate) mod frame_store;
 pub(crate) mod structural;
 #[path = "instructions/terminators/terminators.rs"]
 pub(crate) mod terminators;
+pub(crate) mod vm;

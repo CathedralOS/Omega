@@ -688,7 +688,13 @@ impl TerminalExecution<'_> {
                     .reference_referents
                     .get(&StructuralRuntimePlace::from(&view))
                     .cloned();
-                self.retired_structural_homes.push((place.id, view, origin));
+                crate::storage::reference::push_retired_structural_home(
+                    &mut self.retired_structural_homes,
+                    Some(machine),
+                    place.id,
+                    view,
+                    origin,
+                );
             }
         }
     }

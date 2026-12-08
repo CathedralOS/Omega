@@ -883,8 +883,7 @@ impl TerminalExecution<'_> {
                     .reference_referents
                     .get(&StructuralRuntimePlace::from(&retired))
                     .cloned();
-                self.retired_structural_homes
-                    .push((value.place, retired, origin));
+                self.record_retired_structural_home(value.place, retired, origin);
             }
             self.scalar_array_values.remove(&value.place);
             self.element_view_values.remove(&value.place);

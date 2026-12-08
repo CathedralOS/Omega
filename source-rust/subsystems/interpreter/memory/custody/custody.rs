@@ -302,7 +302,7 @@ use crate::storage::reference;
 use crate::storage::runtime_rows::RuntimeRows;
 use build_model::accounting::EvaluationInvocationAccount;
 use semantic_vocabulary::{
-    ClaimId, PlaceId, ScalarType, StructuralFieldId, StructuralTypeId, ValueId,
+    ClaimId, PlaceId, ScalarType, StructuralFieldId, StructuralTypeId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use terminal_psi::TerminalMachine;
@@ -511,7 +511,7 @@ pub(crate) fn commit_cleanup_action(
     retired_homes: &mut Vec<(
         PlaceId,
         TerminalStructuralValue,
-        Option<crate::storage::reference::ReferenceReferent>,
+        Option<Box<crate::storage::reference::ReferenceReferent>>,
     )>,
     action: &TerminalAffineCleanupAction,
 ) -> Result<(), TerminalInterpretError> {
