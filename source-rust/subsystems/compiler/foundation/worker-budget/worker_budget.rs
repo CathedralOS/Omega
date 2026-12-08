@@ -24,16 +24,34 @@ thread_local! {
 /// Initial stack reserved for each compiler worker.
 pub const WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
 
+/// Default upper bound on compiler workers when `RAYON_NUM_THREADS` is unset.
+/// Beyond 16 concurrent workers on high-SMT hosts, per-worker checking memory
+/// and allocator thread-heap retention grow linearly (~75-100 MiB/worker) with
+/// no wall-time improvement.
+pub const DEFAULT_MAX_WORKERS: usize = 16;
+
+fn default_host_workers(available: usize) -> usize {
+    available.clamp(1, DEFAULT_MAX_WORKERS)
+}
+
 /// The invocation's fixed set of compiler workers.
 pub struct ExecutionBudget {
     pool: rayon::ThreadPool,
 }
 
 impl ExecutionBudget {
-    /// The host's default budget: `RAYON_NUM_THREADS`, otherwise the logical
-    /// CPUs this process may run on.
+    /// The host's default budget: `RAYON_NUM_THREADS` when explicitly set,
+    /// otherwise the logical CPUs this process may run on capped at
+    /// `DEFAULT_MAX_WORKERS`.
     pub fn for_host() -> Result<Self, rayon::ThreadPoolBuildError> {
-        Self::build(rayon::ThreadPoolBuilder::new())
+        let mut builder = rayon::ThreadPoolBuilder::new();
+        if std::env::var_os("RAYON_NUM_THREADS").is_none() {
+            let available = std::thread::available_parallelism()
+                .map(std::num::NonZeroUsize::get)
+                .unwrap_or(1);
+            builder = builder.num_threads(default_host_workers(available));
+        }
+        Self::build(builder)
     }
 
     /// A budget of exactly `workers` threads (at least one).
@@ -141,6 +159,16 @@ mod tests {
             within_budget(|| descend(96)),
             (0..=96).map(|d| d % 256).sum()
         );
+    }
+
+    #[test]
+    fn default_host_workers_clamps_to_safe_bounds() {
+        assert_eq!(default_host_workers(0), 1);
+        assert_eq!(default_host_workers(1), 1);
+        assert_eq!(default_host_workers(8), 8);
+        assert_eq!(default_host_workers(16), 16);
+        assert_eq!(default_host_workers(32), DEFAULT_MAX_WORKERS);
+        assert_eq!(default_host_workers(128), DEFAULT_MAX_WORKERS);
     }
 
     #[test]
