@@ -631,61 +631,65 @@ impl TypeIdentityContext<'_> {
             }
             Ok(None) => {}
         }
+        if let Some(builtin_atom) = program.symbols.builtin_type_atom(symbol) {
+            return if self.qualification == TypeIdentityQualification::Ordinary {
+                path
+            } else {
+                super::builtin_type_name(builtin_atom)
+            };
+        }
+        let source_span = program.symbols.symbol_provenance_source_span(symbol);
+        let source_file = source_span.and_then(|span| program.symbols.source_file(span));
+        let package = source_file.and_then(|file| {
+            (file.origin == source_admission::SourceOrigin::User)
+                .then_some(file.package_identity)
+                .flatten()
+        });
+        let is_toolchain = source_file.is_some_and(|file| file.origin.is_toolchain());
         if self.qualification == TypeIdentityQualification::Ordinary
-            && (program.symbols.builtin_type_atom(symbol).is_some()
-                || (program.symbols.symbol_package_identity(symbol).is_none()
-                    && !program
-                        .symbols
-                        .symbol_source_origin(symbol)
-                        .is_some_and(source_admission::SourceOrigin::is_toolchain)))
+            && package.is_none()
+            && !is_toolchain
         {
             return path;
-        }
-        if let Some(builtin_atom) = program.symbols.builtin_type_atom(symbol) {
-            return super::builtin_type_name(builtin_atom);
         }
         if let Some(foundation) = program.symbols.fixed_core_declaration_for_symbol(symbol) {
             return application_identity::type_identity::compiler_type_name(foundation.identity());
         }
-        let owner = if let Some(package) = program.symbols.symbol_package_identity(symbol) {
+        let owner = if let Some(package) = package {
             PackageQualifiedNominalOwner::Package(package.digest())
-        } else if program
-            .symbols
-            .symbol_source_origin(symbol)
-            .is_some_and(source_admission::SourceOrigin::is_toolchain)
-        {
-            let span = program.symbols.symbol_provenance_source_span(symbol);
-            span.and_then(|span| {
-                self.exact_toolchain_sources
-                    .iter()
-                    .find(|(source_id, _)| *source_id == span.source_id)
-                    .map(|(_, digest)| *digest)
-            })
-            // A caller that requires an exact owner but did not pass this
-            // source's digest gets the digest of the declaring file
-            // itself: the same value a complete source list supplies.
-            .or_else(|| {
-                self.missing_exact_nominal_owner?;
-                let file = program.symbols.source_file(span?)?;
-                program
-                    .symbols
-                    .toolchain_source_identity_digest(file.source_id)
-                    .ok()
-            })
-            .map(PackageQualifiedNominalOwner::ToolchainSource)
-            .unwrap_or_else(|| {
-                if let Some(missing) = self.missing_exact_nominal_owner {
-                    missing.set(true);
-                }
-                PackageQualifiedNominalOwner::Toolchain
-            })
+        } else if is_toolchain {
+            source_span
+                .and_then(|span| {
+                    self.exact_toolchain_sources
+                        .iter()
+                        .find(|(source_id, _)| *source_id == span.source_id)
+                        .map(|(_, digest)| *digest)
+                })
+                // A caller that requires an exact owner but did not pass this
+                // source's digest gets the digest of the declaring file
+                // itself: the same value a complete source list supplies.
+                .or_else(|| {
+                    self.missing_exact_nominal_owner?;
+                    let file = source_file?;
+                    program
+                        .symbols
+                        .toolchain_source_identity_digest(file.source_id)
+                        .ok()
+                })
+                .map(PackageQualifiedNominalOwner::ToolchainSource)
+                .unwrap_or_else(|| {
+                    if let Some(missing) = self.missing_exact_nominal_owner {
+                        missing.set(true);
+                    }
+                    PackageQualifiedNominalOwner::Toolchain
+                })
         } else {
             if let Some(missing) = self.missing_exact_nominal_owner {
                 missing.set(true);
             }
             PackageQualifiedNominalOwner::Unresolved
         };
-        let path = match program.file_declaration_path(symbol, path) {
+        let path = match program.file_declaration_path_with_source(symbol, source_file, path) {
             Ok(path) => path,
             Err(reason) => {
                 if let Some(missing) = self.missing_exact_nominal_owner {
