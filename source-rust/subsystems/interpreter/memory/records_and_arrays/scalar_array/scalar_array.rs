@@ -1734,7 +1734,11 @@ impl TerminalExecution<'_> {
                 | PackedIntegerBinaryOperation::WrappingSubI32x4
                 | PackedIntegerBinaryOperation::CmpGtI32x4
                 | PackedIntegerBinaryOperation::MinI32x4
-                | PackedIntegerBinaryOperation::MaxI32x4),
+                | PackedIntegerBinaryOperation::MaxI32x4
+                | PackedIntegerBinaryOperation::UnpackLowDoublewordsI32x4
+                | PackedIntegerBinaryOperation::UnpackHighDoublewordsI32x4
+                | PackedIntegerBinaryOperation::UnpackLowQuadwordsI32x4
+                | PackedIntegerBinaryOperation::UnpackHighQuadwordsI32x4),
             left,
             right,
         } = &operation.kind
@@ -1752,24 +1756,52 @@ impl TerminalExecution<'_> {
             let r_arr = self.packed_input_i64_lanes::<4>(right, |ty| {
                 (ty == result.structural_type).then_some(result_int)
             })?;
-            let elements = (0..4).map(|i| {
-                let lv = l_arr[i] as i32;
-                let rv = r_arr[i] as i32;
-                let v = match op {
-                    PackedIntegerBinaryOperation::WrappingAddI32x4 => lv.wrapping_add(rv),
-                    PackedIntegerBinaryOperation::WrappingMulI32x4 => lv.wrapping_mul(rv),
-                    PackedIntegerBinaryOperation::WrappingSubI32x4 => lv.wrapping_sub(rv),
-                    PackedIntegerBinaryOperation::CmpGtI32x4 => {
-                        if lv > rv {
-                            -1
-                        } else {
-                            0
+            let lanes: [i32; 4] = match op {
+                PackedIntegerBinaryOperation::UnpackLowDoublewordsI32x4 => [
+                    l_arr[0] as i32,
+                    r_arr[0] as i32,
+                    l_arr[1] as i32,
+                    r_arr[1] as i32,
+                ],
+                PackedIntegerBinaryOperation::UnpackHighDoublewordsI32x4 => [
+                    l_arr[2] as i32,
+                    r_arr[2] as i32,
+                    l_arr[3] as i32,
+                    r_arr[3] as i32,
+                ],
+                PackedIntegerBinaryOperation::UnpackLowQuadwordsI32x4 => [
+                    l_arr[0] as i32,
+                    l_arr[1] as i32,
+                    r_arr[0] as i32,
+                    r_arr[1] as i32,
+                ],
+                PackedIntegerBinaryOperation::UnpackHighQuadwordsI32x4 => [
+                    l_arr[2] as i32,
+                    l_arr[3] as i32,
+                    r_arr[2] as i32,
+                    r_arr[3] as i32,
+                ],
+                _ => std::array::from_fn(|i| {
+                    let lv = l_arr[i] as i32;
+                    let rv = r_arr[i] as i32;
+                    match op {
+                        PackedIntegerBinaryOperation::WrappingAddI32x4 => lv.wrapping_add(rv),
+                        PackedIntegerBinaryOperation::WrappingMulI32x4 => lv.wrapping_mul(rv),
+                        PackedIntegerBinaryOperation::WrappingSubI32x4 => lv.wrapping_sub(rv),
+                        PackedIntegerBinaryOperation::CmpGtI32x4 => {
+                            if lv > rv {
+                                -1
+                            } else {
+                                0
+                            }
                         }
+                        PackedIntegerBinaryOperation::MinI32x4 => lv.min(rv),
+                        PackedIntegerBinaryOperation::MaxI32x4 => lv.max(rv),
+                        _ => unreachable!(),
                     }
-                    PackedIntegerBinaryOperation::MinI32x4 => lv.min(rv),
-                    PackedIntegerBinaryOperation::MaxI32x4 => lv.max(rv),
-                    _ => unreachable!(),
-                };
+                }),
+            };
+            let elements = lanes.into_iter().map(|v| {
                 Ok(TerminalScalarValue::Integer {
                     scalar_type: result_int,
                     value: semantic_vocabulary::IntegerValue::Signed(i128::from(v)),
@@ -2543,6 +2575,10 @@ fn packed_binary_lanes(
         | UnpackHighDoublewordsU32x4
         | UnpackLowQuadwordsU32x4
         | UnpackHighQuadwordsU32x4
+        | UnpackLowDoublewordsI32x4
+        | UnpackHighDoublewordsI32x4
+        | UnpackLowQuadwordsI32x4
+        | UnpackHighQuadwordsI32x4
         | WrappingSubU8x16
         | MinU8x16
         | MaxU8x16

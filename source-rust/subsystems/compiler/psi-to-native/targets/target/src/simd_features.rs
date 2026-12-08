@@ -136,6 +136,10 @@ pub const fn packed_primitive_features(
         | P::UnpackHighDoublewordsU32x4
         | P::UnpackLowQuadwordsU32x4
         | P::UnpackHighQuadwordsU32x4
+        | P::UnpackLowDoublewordsI32x4
+        | P::UnpackHighDoublewordsI32x4
+        | P::UnpackLowQuadwordsI32x4
+        | P::UnpackHighQuadwordsI32x4
         | P::WrappingSubU8x16
         | P::MinU8x16
         | P::MaxU8x16

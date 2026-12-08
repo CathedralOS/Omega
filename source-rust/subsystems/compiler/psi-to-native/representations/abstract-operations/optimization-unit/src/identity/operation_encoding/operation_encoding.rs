@@ -350,6 +350,14 @@ field!(
             bytes.u8(67);
             bytes.u8(*count);
         }
+        semantic_vocabulary::PackedIntegerBinaryOperation::UnpackLowDoublewordsI32x4 => {
+            bytes.u8(68)
+        }
+        semantic_vocabulary::PackedIntegerBinaryOperation::UnpackHighDoublewordsI32x4 => {
+            bytes.u8(69)
+        }
+        semantic_vocabulary::PackedIntegerBinaryOperation::UnpackLowQuadwordsI32x4 => bytes.u8(70),
+        semantic_vocabulary::PackedIntegerBinaryOperation::UnpackHighQuadwordsI32x4 => bytes.u8(71),
     }
 );
 field!(

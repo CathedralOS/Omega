@@ -69,6 +69,10 @@ pub enum PackedIntegerBinaryOperation {
     CmpEqU64x2,
     CmpGtI64x2,
     AlignRightBytesU8x16 { count: u8 },
+    UnpackLowDoublewordsI32x4,
+    UnpackHighDoublewordsI32x4,
+    UnpackLowQuadwordsI32x4,
+    UnpackHighQuadwordsI32x4,
 }
 
 /// One read-only packed array produces a fresh fixed array.

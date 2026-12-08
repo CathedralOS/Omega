@@ -265,6 +265,30 @@ public machine pack_pair_i16x8(
     |simd|::Lanes { values: values }
 }
 
+public machine unpack_low_i32(left: @|simd|::Lanes<i32, 4>, right: @|simd|::Lanes<i32, 4>) -> |simd|::Lanes<i32, 4> {
+    mutable values: [i32; 4];
+    asm { vpunpckldq_i32x4 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+public machine unpack_high_i32(left: @|simd|::Lanes<i32, 4>, right: @|simd|::Lanes<i32, 4>) -> |simd|::Lanes<i32, 4> {
+    mutable values: [i32; 4];
+    asm { vpunpckhdq_i32x4 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+public machine unpack_low_i64(left: @|simd|::Lanes<i32, 4>, right: @|simd|::Lanes<i32, 4>) -> |simd|::Lanes<i32, 4> {
+    mutable values: [i32; 4];
+    asm { vpunpcklqdq_i32x4 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+public machine unpack_high_i64(left: @|simd|::Lanes<i32, 4>, right: @|simd|::Lanes<i32, 4>) -> |simd|::Lanes<i32, 4> {
+    mutable values: [i32; 4];
+    asm { vpunpckhqdq_i32x4 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
 public machine cmp_eq(
     left: @|simd|::Lanes<i32, 4>,
     right: @|simd|::Lanes<i32, 4>

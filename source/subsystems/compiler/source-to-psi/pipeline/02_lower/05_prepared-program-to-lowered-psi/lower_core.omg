@@ -1851,6 +1851,10 @@ public machine lookup_simd_packed_op(src: @[u8], s: u64, l: u64) -> u64 terminat
     let m135: [u8; 11] = "vtbl2_u8x16";
     let m136: [u8; 6] = "vnegps";
     let m137: [u8; 6] = "vbslps";
+    let m138: [u8; 16] = "vpunpckldq_i32x4";
+    let m139: [u8; 16] = "vpunpckhdq_i32x4";
+    let m140: [u8; 17] = "vpunpcklqdq_i32x4";
+    let m141: [u8; 17] = "vpunpckhqdq_i32x4";
     transition {
         span_eq(src, s, l, @m36[..]) -> |fir|::SIMD_PK_VCLMUL_STEP,
         span_eq(src, s, l, @m37[..]) -> |fir|::SIMD_PK_VADDPS,
@@ -1949,6 +1953,10 @@ public machine lookup_simd_packed_op(src: @[u8], s: u64, l: u64) -> u64 terminat
         span_eq(src, s, l, @m135[..]) -> |fir|::SIMD_PK_VTBL2_U8X16,
         span_eq(src, s, l, @m136[..]) -> |fir|::SIMD_PK_VNEGPS,
         span_eq(src, s, l, @m137[..]) -> |fir|::SIMD_PK_VBSLPS,
+        span_eq(src, s, l, @m138[..]) -> |fir|::SIMD_PK_VPUNPCKLDQ_I32X4,
+        span_eq(src, s, l, @m139[..]) -> |fir|::SIMD_PK_VPUNPCKHDQ_I32X4,
+        span_eq(src, s, l, @m140[..]) -> |fir|::SIMD_PK_VPUNPCKLQDQ_I32X4,
+        span_eq(src, s, l, @m141[..]) -> |fir|::SIMD_PK_VPUNPCKHQDQ_I32X4,
         _ -> 0
     }
     }
