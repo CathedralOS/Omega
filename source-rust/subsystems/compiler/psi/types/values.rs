@@ -57,7 +57,7 @@ pub(crate) mod places {
 
     impl ResolvedStructuralPathSegment {
         #[inline]
-        const fn variant_rank(self) -> u8 {
+        const fn variant_rank(&self) -> u8 {
             match self {
                 Self::Field(_) => 0,
                 Self::Case(_) => 1,
@@ -71,12 +71,15 @@ pub(crate) mod places {
                 Self::UnknownContents => 9,
             }
         }
-    }
 
-    impl PartialEq for ResolvedStructuralPathSegment {
-        #[inline]
-        fn eq(&self, other: &Self) -> bool {
-            match (*self, *other) {
+        // Keep the uncommon non-Field arms out of line so the common Field/Field
+        // check inlines into slice comparisons and binary searches.
+        #[inline(never)]
+        fn eq_other(&self, other: &Self) -> bool {
+            if self.variant_rank() != other.variant_rank() {
+                return false;
+            }
+            match (self, other) {
                 (Self::Field(a), Self::Field(b)) => a == b,
                 (Self::Case(a), Self::Case(b)) => a == b,
                 (Self::Referent, Self::Referent)
@@ -100,6 +103,47 @@ pub(crate) mod places {
                     },
                 ) => t1 == t2 && s1 == s2,
                 _ => false,
+            }
+        }
+
+        #[inline(never)]
+        fn cmp_other(&self, other: &Self) -> std::cmp::Ordering {
+            let rank = self.variant_rank().cmp(&other.variant_rank());
+            if rank != std::cmp::Ordering::Equal {
+                return rank;
+            }
+            match (self, other) {
+                (Self::Field(a), Self::Field(b)) => a.cmp(b),
+                (Self::Case(a), Self::Case(b)) => a.cmp(b),
+                (Self::FixedIndex(a), Self::FixedIndex(b)) => a.cmp(b),
+                (
+                    Self::FixedRange { start: s1, end: e1 },
+                    Self::FixedRange { start: s2, end: e2 },
+                ) => s1.cmp(s2).then_with(|| e1.cmp(e2)),
+                (Self::RuntimeIndex { selector: a }, Self::RuntimeIndex { selector: b }) => {
+                    a.cmp(b)
+                }
+                (
+                    Self::RepresentationView {
+                        structural_type: t1,
+                        stored_scalar: s1,
+                    },
+                    Self::RepresentationView {
+                        structural_type: t2,
+                        stored_scalar: s2,
+                    },
+                ) => t1.cmp(t2).then_with(|| s1.cmp(s2)),
+                _ => std::cmp::Ordering::Equal,
+            }
+        }
+    }
+
+    impl PartialEq for ResolvedStructuralPathSegment {
+        #[inline]
+        fn eq(&self, other: &Self) -> bool {
+            match (self, other) {
+                (Self::Field(a), Self::Field(b)) => a == b,
+                _ => self.eq_other(other),
             }
         }
     }
@@ -139,28 +183,9 @@ pub(crate) mod places {
     impl Ord for ResolvedStructuralPathSegment {
         #[inline]
         fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-            match (*self, *other) {
-                (Self::Field(a), Self::Field(b)) => a.cmp(&b),
-                (Self::Case(a), Self::Case(b)) => a.cmp(&b),
-                (Self::FixedIndex(a), Self::FixedIndex(b)) => a.cmp(&b),
-                (
-                    Self::FixedRange { start: s1, end: e1 },
-                    Self::FixedRange { start: s2, end: e2 },
-                ) => s1.cmp(&s2).then_with(|| e1.cmp(&e2)),
-                (Self::RuntimeIndex { selector: a }, Self::RuntimeIndex { selector: b }) => {
-                    a.cmp(&b)
-                }
-                (
-                    Self::RepresentationView {
-                        structural_type: t1,
-                        stored_scalar: s1,
-                    },
-                    Self::RepresentationView {
-                        structural_type: t2,
-                        stored_scalar: s2,
-                    },
-                ) => t1.cmp(&t2).then_with(|| s1.cmp(&s2)),
-                (a, b) => a.variant_rank().cmp(&b.variant_rank()),
+            match (self, other) {
+                (Self::Field(a), Self::Field(b)) => a.cmp(b),
+                _ => self.cmp_other(other),
             }
         }
     }

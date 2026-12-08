@@ -46,17 +46,32 @@ fn chunk_index_for<Value>(
 }
 
 fn push_split_chunks<Value>(out: &mut Vec<Arc<ChunkRows<Value>>>, rows: ChunkRows<Value>) {
-    if rows.is_empty() {
+    let total = rows.len();
+    if total == 0 {
         return;
     }
-    if rows.len() <= CHUNK_SPLIT_THRESHOLD {
+    if total <= CHUNK_SPLIT_THRESHOLD {
         out.push(Arc::new(rows));
         return;
     }
-    let chunk_count = rows.len().div_ceil(CHUNK_TARGET);
-    let base_size = rows.len() / chunk_count;
-    let remainder = rows.len() % chunk_count;
-    let mut iter = rows.into_iter();
+    push_split_chunks_iter(out, total, rows.into_iter());
+}
+
+fn push_split_chunks_iter<Value>(
+    out: &mut Vec<Arc<ChunkRows<Value>>>,
+    total: usize,
+    mut iter: impl Iterator<Item = (DescriptorLocation, Value)>,
+) {
+    if total == 0 {
+        return;
+    }
+    let chunk_count = if total <= CHUNK_SPLIT_THRESHOLD {
+        1
+    } else {
+        total.div_ceil(CHUNK_TARGET)
+    };
+    let base_size = total / chunk_count;
+    let remainder = total % chunk_count;
     for i in 0..chunk_count {
         let len = base_size + usize::from(i < remainder);
         let mut chunk = Vec::with_capacity(len);
@@ -1009,12 +1024,10 @@ impl<Value> LocationMap<Value> {
                         if !small_buf.is_empty() {
                             push_split_chunks(&mut chunks, std::mem::take(&mut small_buf));
                         }
-                        let mut root_rows = Vec::with_capacity(root_len);
-                        if let Some(val) = whole {
-                            root_rows.push((DescriptorLocation::whole(root), val));
-                        }
-                        root_rows.extend(projected);
-                        push_split_chunks(&mut chunks, root_rows);
+                        let whole_iter = whole
+                            .into_iter()
+                            .map(|val| (DescriptorLocation::whole(root), val));
+                        push_split_chunks_iter(&mut chunks, root_len, whole_iter.chain(projected));
                     } else {
                         if small_buf.len() + root_len > CHUNK_TARGET && !small_buf.is_empty() {
                             chunks.push(Arc::new(std::mem::take(&mut small_buf)));
@@ -1775,12 +1788,11 @@ fn replace_subtrees_page<Value: Clone + PartialEq>(
         let PageData::Chunked(chunks_mut) = Arc::get_mut(page).expect("unique page") else {
             unreachable!();
         };
-        let old_chunks = std::mem::take(chunks_mut);
-        let mut rebuilt = Vec::with_capacity(old_chunks.len());
-        for ci in 0..chunk_count {
-            let next_first = old_chunks.get(ci + 1).map(|c| &c[0].0);
-            let chunk = &old_chunks[ci];
-            let slice = std::mem::take(&mut per_chunk[ci]);
+        let mut old_iter = std::mem::take(chunks_mut).into_iter().peekable();
+        let mut rebuilt = Vec::with_capacity(chunk_count);
+        for slice in per_chunk {
+            let mut chunk = old_iter.next().expect("exact chunk count");
+            let next_first = old_iter.peek().map(|c| &c[0].0);
             while active_prefixes
                 .last()
                 .is_some_and(|prefix| !prefix.contains(&chunk[0].0))
@@ -1788,7 +1800,7 @@ fn replace_subtrees_page<Value: Clone + PartialEq>(
                 active_prefixes.pop();
             }
             if active_prefixes.is_empty() && slice.is_empty() {
-                rebuilt.push(Arc::clone(chunk));
+                rebuilt.push(chunk);
                 continue;
             }
             if !active_prefixes.is_empty()
@@ -1800,13 +1812,17 @@ fn replace_subtrees_page<Value: Clone + PartialEq>(
                 continue;
             }
             if active_prefixes.is_empty()
-                && Arc::strong_count(chunk) > 1
+                && Arc::strong_count(&chunk) > 1
                 && replace_slice_already_matches(chunk.as_slice(), &slice, next_first)
             {
-                rebuilt.push(Arc::clone(chunk));
+                rebuilt.push(chunk);
                 continue;
             }
-            let merged = replace_subtrees_cloned(chunk.as_slice(), slice, &mut active_prefixes);
+            let merged = if let Some(existing) = Arc::get_mut(&mut chunk) {
+                replace_subtrees_owned(std::mem::take(existing), slice, &mut active_prefixes)
+            } else {
+                replace_subtrees_cloned(chunk.as_slice(), slice, &mut active_prefixes)
+            };
             push_split_chunks(&mut rebuilt, merged);
         }
         *chunks_mut = rebuilt;

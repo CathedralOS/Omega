@@ -25,8 +25,14 @@ impl<'a> Replay<'a> {
         let mut root_entries = Vec::with_capacity(machine.places.len());
         let mut indirect = Vec::new();
         let mut unknown_projected_roots = Vec::new();
+        let mut places_strictly_sorted = true;
+        let mut prev_place: Option<PlaceId> = None;
 
         for (row, root_indep) in machine.places.iter().zip(place_independent) {
+            if prev_place.is_some_and(|prev| prev >= row.place) {
+                places_strictly_sorted = false;
+            }
+            prev_place = Some(row.place);
             let template = self.slot_kind.entry_inventory_template_indexed(
                 &self.type_index,
                 machine,
@@ -53,6 +59,14 @@ impl<'a> Replay<'a> {
             let all_projected_redirect = !matches!(root_indep, Some(true));
             let check_per_path_redirect =
                 matches!(root_indep, Some(true)) && template.any_path_may_redirect;
+            if all_projected_redirect {
+                indirect.reserve(sorted_non_empty.len() + usize::from(root_indep.is_none()));
+            }
+            // Push the whole root before its sorted non-empty paths so `indirect`
+            // stays strictly sorted whenever `machine.places` is strictly ordered.
+            if root_indep.is_none() {
+                indirect.push(DescriptorLocation::whole(row.place));
+            }
 
             if is_initialized_parameter
                 && let DescriptorDefinition::Parameter {
@@ -129,19 +143,20 @@ impl<'a> Replay<'a> {
                 }
             }
 
-            if root_indep.is_none() {
-                indirect.push(DescriptorLocation::whole(row.place));
-            }
             if has_unknown_projected {
                 unknown_projected_roots.push(row.place);
             }
             root_entries.push((row.place, Some(whole), projected));
         }
 
-        indirect.sort_unstable();
-        indirect.dedup();
-        unknown_projected_roots.sort_unstable();
-        unknown_projected_roots.dedup();
+        if !places_strictly_sorted {
+            indirect.sort_unstable();
+            indirect.dedup();
+            unknown_projected_roots.sort_unstable();
+            unknown_projected_roots.dedup();
+        }
+        debug_assert!(indirect.windows(2).all(|w| w[0] < w[1]));
+        debug_assert!(unknown_projected_roots.windows(2).all(|w| w[0] < w[1]));
 
         let state = State {
             slots: Arc::new(super::state::Slots {
@@ -1322,6 +1337,7 @@ impl<'a> Replay<'a> {
             )
             .ok_or("cannot record the references written by the callee")?;
         }
+        let mut direct_result_updates: Option<Vec<(DescriptorLocation, Value)>> = None;
         if let Some(result) = &call.result {
             let result_type = *machine
                 .place_types
@@ -1335,6 +1351,12 @@ impl<'a> Replay<'a> {
                     .result
                     .slots()
                     .ok_or("the callee has no account of its returned references")?
+            };
+            let use_direct_vec = replacements.is_empty();
+            let mut slot_updates: Vec<(DescriptorLocation, Value)> = if use_direct_vec {
+                Vec::with_capacity(slots.len())
+            } else {
+                Vec::new()
             };
             for slot in slots {
                 slot.visit(
@@ -1364,25 +1386,48 @@ impl<'a> Replay<'a> {
                             }
                         }
                         let incoming = known.then_some(origins);
-                        match replacements
-                            .get_mut(&DescriptorPayloadTarget::current(destination.clone()))
-                        {
-                            None => {
-                                replacements.insert(
-                                    DescriptorPayloadTarget::current(destination),
-                                    incoming,
-                                );
+                        if use_direct_vec {
+                            slot_updates.push((destination, incoming));
+                        } else {
+                            match replacements.entry(DescriptorPayloadTarget::current(destination))
+                            {
+                                std::collections::btree_map::Entry::Vacant(slot) => {
+                                    slot.insert(incoming);
+                                }
+                                std::collections::btree_map::Entry::Occupied(mut slot) => {
+                                    match (slot.get_mut().as_mut(), incoming) {
+                                        (Some(existing), Some(incoming)) => {
+                                            existing.extend(incoming);
+                                        }
+                                        _ => *slot.get_mut() = None,
+                                    }
+                                }
                             }
-                            Some(existing) => match (existing.as_mut(), incoming) {
-                                (Some(existing), Some(incoming)) => existing.extend(incoming),
-                                _ => *existing = None,
-                            },
                         }
                         Ok::<(), ()>(())
                     },
                 )
                 .map_err(|()| "a returned reference does not match the result's declared type")?;
             }
+            if use_direct_vec && !slot_updates.windows(2).all(|w| w[0].0 < w[1].0) {
+                slot_updates.sort_by(|(a, _), (b, _)| a.cmp(b));
+                let mut merged: Vec<(DescriptorLocation, Value)> =
+                    Vec::with_capacity(slot_updates.len());
+                for (location, incoming) in slot_updates {
+                    if let Some((last_loc, last_val)) = merged.last_mut()
+                        && *last_loc == location
+                    {
+                        match (last_val.as_mut(), incoming) {
+                            (Some(existing), Some(incoming)) => existing.extend(incoming),
+                            _ => *last_val = None,
+                        }
+                    } else {
+                        merged.push((location, incoming));
+                    }
+                }
+                slot_updates = merged;
+            }
+            let mut direct_overwrites: Vec<(DescriptorLocation, Value)> = Vec::new();
             for packet in summary.result.contents() {
                 let mut destination = result.clone();
                 destination.path.extend_from_slice(&packet.path);
@@ -1448,7 +1493,7 @@ impl<'a> Replay<'a> {
                             .ok_or("returned borrowed contents have no source in this call")?,
                     );
                 }
-                if origins.is_empty() {
+                let value = if origins.is_empty() {
                     if !summary.result_cases.excludes_payload(
                         &*self.type_index,
                         result_type,
@@ -1458,29 +1503,93 @@ impl<'a> Replay<'a> {
                     }
                     // Absence supplies no contents or access. The result's
                     // case facts below keep this payload unreachable.
-                    replacements.insert(DescriptorPayloadTarget::current(destination), None);
+                    None
                 } else {
-                    replacements
-                        .insert(DescriptorPayloadTarget::current(destination), Some(origins));
+                    Some(origins)
+                };
+                if use_direct_vec {
+                    direct_overwrites.push((destination, value));
+                } else {
+                    replacements.insert(DescriptorPayloadTarget::current(destination), value);
                 }
             }
-            let unknown = if summary.result.is_unobserved() {
-                self.slot_kind
-                    .owned_slots_indexed(&self.type_index, result.root, result_type)
-                    .ok_or("the call result's borrowed fields cannot be identified")?
-                    .into_iter()
-                    .map(|slot| slot.path)
-                    .collect::<Vec<_>>()
-            } else {
-                summary.result.unknown().to_vec()
-            };
-            for path in &unknown {
+            let unknown: std::borrow::Cow<'_, [Vec<DescriptorPathSegment>]> =
+                if summary.result.is_unobserved() {
+                    std::borrow::Cow::Owned(
+                        self.slot_kind
+                            .owned_slots_indexed(&self.type_index, result.root, result_type)
+                            .ok_or("the call result's borrowed fields cannot be identified")?
+                            .into_iter()
+                            .map(|slot| slot.path)
+                            .collect::<Vec<_>>(),
+                    )
+                } else {
+                    std::borrow::Cow::Borrowed(summary.result.unknown())
+                };
+            for path in unknown.as_ref() {
                 let mut destination = result.clone();
                 destination.path.extend_from_slice(path);
-                replacements.insert(DescriptorPayloadTarget::current(destination), None);
+                if use_direct_vec {
+                    direct_overwrites.push((destination, None));
+                } else {
+                    replacements.insert(DescriptorPayloadTarget::current(destination), None);
+                }
+            }
+            if use_direct_vec {
+                if !direct_overwrites.is_empty() {
+                    // Preserve last-write-wins order across contents then unknown
+                    // overwrites via stable sort + dedup, then overlay onto slot_updates.
+                    if !direct_overwrites.windows(2).all(|w| w[0].0 < w[1].0) {
+                        direct_overwrites.sort_by(|(a, _), (b, _)| a.cmp(b));
+                        let mut deduped: Vec<(DescriptorLocation, Value)> =
+                            Vec::with_capacity(direct_overwrites.len());
+                        for entry in direct_overwrites {
+                            if let Some(last) = deduped.last_mut()
+                                && last.0 == entry.0
+                            {
+                                *last = entry;
+                            } else {
+                                deduped.push(entry);
+                            }
+                        }
+                        direct_overwrites = deduped;
+                    }
+                    if slot_updates.is_empty() {
+                        slot_updates = direct_overwrites;
+                    } else {
+                        let mut combined =
+                            Vec::with_capacity(slot_updates.len() + direct_overwrites.len());
+                        let mut left = slot_updates.into_iter().peekable();
+                        let mut right = direct_overwrites.into_iter().peekable();
+                        while let (Some((lk, _)), Some((rk, _))) = (left.peek(), right.peek()) {
+                            match lk.cmp(rk) {
+                                std::cmp::Ordering::Less => {
+                                    combined.push(left.next().expect("peeked"));
+                                }
+                                std::cmp::Ordering::Greater => {
+                                    combined.push(right.next().expect("peeked"));
+                                }
+                                std::cmp::Ordering::Equal => {
+                                    let _ = left.next();
+                                    combined.push(right.next().expect("peeked"));
+                                }
+                            }
+                        }
+                        combined.extend(left);
+                        combined.extend(right);
+                        slot_updates = combined;
+                    }
+                }
+                direct_result_updates = Some(slot_updates);
             }
         }
-        Self::install_contents(after, replacements);
+        if let Some(storage_updates) = direct_result_updates {
+            if !storage_updates.is_empty() {
+                after.slots_mut().replace_subtrees_sorted(storage_updates);
+            }
+        } else {
+            Self::install_contents(after, replacements);
+        }
         if let Some(result) = &call.result {
             summary
                 .result_cases
