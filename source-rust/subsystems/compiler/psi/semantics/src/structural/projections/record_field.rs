@@ -1,8 +1,8 @@
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{CanonicalStructuralPathSegment, StructuralCaseId, StructuralTypeId};
 use terminal_psi::{
-    StructuralAccess, StructuralFieldDeclaration, StructuralPathSegment, StructuralTypeDeclaration,
-    StructuralTypeShape, find_structural_case, live_field_by_id,
+    StructuralAccess, StructuralFieldDeclaration, StructuralPathSegment, StructuralTypeShape,
+    find_structural_case, live_field_by_id,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -12,7 +12,7 @@ pub enum SequenceFieldObservation {
 }
 
 pub fn sequence_field_allows_observation<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     field: &terminal_psi::StructuralFieldType,
     observation: SequenceFieldObservation,
 ) -> bool {
@@ -25,7 +25,7 @@ pub fn sequence_field_allows_observation<'types>(
             }
         }
     } else if let Some(identity) = field.as_structural() {
-        let Some(declaration) = exactly_one(types, |row| row.id == identity) else {
+        let Some(declaration) = crate::structural_declaration(types, identity) else {
             return false;
         };
         match declaration.shape {
@@ -54,7 +54,7 @@ pub struct RecordFieldCarrier {
 }
 
 pub fn record_field_carrier<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     path: &[CanonicalStructuralPathSegment],
 ) -> Option<RecordFieldCarrier> {
@@ -76,7 +76,7 @@ pub struct CasePayloadCarrier<'types> {
 }
 
 pub fn case_payload_carrier<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     path: &[CanonicalStructuralPathSegment],
 ) -> Option<CasePayloadCarrier<'types>> {
@@ -95,7 +95,7 @@ pub fn case_payload_carrier<'types>(
 }
 
 pub fn observed_field_declaration<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     path: &[CanonicalStructuralPathSegment],
     field: semantic_vocabulary::StructuralFieldId,
@@ -115,7 +115,7 @@ pub fn observed_field_declaration<'types>(
 }
 
 pub fn static_field_projection<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
     field: semantic_vocabulary::StructuralFieldId,
@@ -252,7 +252,7 @@ fn projected_fields<'types>(
 }
 
 pub fn observed_field_backing_access<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     path: &[CanonicalStructuralPathSegment],
     access: StructuralAccess,
@@ -272,7 +272,7 @@ pub fn observed_field_backing_access<'types>(
 }
 
 fn walk_record_fields<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     path: &[CanonicalStructuralPathSegment],
 ) -> Option<(StructuralTypeId, Vec<StructuralPathSegment>, bool)> {
@@ -317,7 +317,6 @@ fn walk_record_fields<'types>(
             return None;
         }
         if let CanonicalStructuralPathSegment::FixedIndex(element_index) = segment {
-            let declaration = crate::structural_declaration(types.clone(), structural_type)?;
             let element = match &declaration.shape {
                 StructuralTypeShape::FixedArray {
                     element,
@@ -341,7 +340,6 @@ fn walk_record_fields<'types>(
         let CanonicalStructuralPathSegment::Field(field) = segment else {
             return None;
         };
-        let declaration = crate::structural_declaration(types.clone(), structural_type)?;
         let fields = match payload_fields.take() {
             Some(fields) => fields,
             None => declaration.shape.direct_fields()?,

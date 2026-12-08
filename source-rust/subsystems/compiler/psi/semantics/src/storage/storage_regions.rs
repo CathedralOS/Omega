@@ -15,7 +15,7 @@ pub(crate) fn crosses_unaliased_reference(path: &[StructuralPathSegment]) -> boo
 }
 
 pub(crate) fn projected_storage_region<'a>(
-    declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    declarations: impl crate::StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
     field: Option<StructuralFieldId>,
@@ -47,7 +47,7 @@ pub(crate) fn projected_storage_region<'a>(
 }
 
 pub(crate) fn canonical_field_storage_region<'a>(
-    declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    declarations: impl crate::StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[CanonicalStructuralPathSegment],
     field: StructuralFieldId,

@@ -204,6 +204,11 @@ pub fn call_write_regions(
     if call.structural_arguments.len() != callee.structural_parameters.len() {
         return Err("write-frame actuals do not match the structural telescope".to_owned());
     }
+    let type_index = std::cell::LazyCell::new(|| {
+        crate::descriptor_lifetimes::locations::StructuralTypeIndex::new(
+            &module.types.structural_types,
+        )
+    });
     let mut regions = Vec::with_capacity(frame.len());
     for (ordinal, fields) in frame {
         let (kind, parameter) = callee
@@ -252,26 +257,23 @@ pub fn call_write_regions(
         let root = caller
             .structural_place_type(actual.place)
             .ok_or("write-frame actual has no declared root")?;
-        let selected = crate::runtime_structural_path_tip(
-            module.types.structural_types.iter(),
-            root,
-            &actual.path,
-        )
-        .map(|declaration| declaration.id)
-        .or_else(|| {
-            crate::borrowed_primitive_projection_declaration(
-                module.types.structural_types.iter(),
-                root,
-                &actual.path,
-                Some(formal.structural_type),
-            )
-        });
+        let types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_> = &type_index;
+        let selected = crate::runtime_structural_path_tip(types, root, &actual.path)
+            .map(|declaration| declaration.id)
+            .or_else(|| {
+                crate::borrowed_primitive_projection_declaration(
+                    types,
+                    root,
+                    &actual.path,
+                    Some(formal.structural_type),
+                )
+            });
         if selected != Some(formal.structural_type) {
             let actual_declaration = selected
-                .and_then(|ty| module.structural_type(ty))
+                .and_then(|ty| types.find(ty))
                 .map(|ty| ty.declaration_identity);
-            let formal_declaration = module
-                .structural_type(formal.structural_type)
+            let formal_declaration = types
+                .find(formal.structural_type)
                 .map(|ty| ty.declaration_identity);
             if actual_declaration.is_some_and(|identity| !identity.is_absent())
                 && actual_declaration == formal_declaration
@@ -292,7 +294,7 @@ pub fn call_write_regions(
                 .map(CanonicalStructuralPathSegment::Field)
                 .collect();
             let relative = crate::canonical_field_storage_region(
-                module.types.structural_types.iter(),
+                types,
                 formal.structural_type,
                 &prefix,
                 *last,
@@ -307,25 +309,17 @@ pub fn call_write_regions(
             .copied()
             .map(CanonicalStructuralPathSegment::Field)
             .collect();
-        let mutation = crate::shared_mutation(
-            module.types.structural_types.iter(),
-            formal.structural_type,
-            &field_path,
-        );
+        let mutation = crate::shared_mutation_indexed(types, formal.structural_type, &field_path);
         if mutation == crate::SharedMutation::Unbounded
-            || crate::canonical_structural_path_tip(
-                module.types.structural_types.iter(),
-                formal.structural_type,
-                &field_path,
-            )
-            .is_some_and(|declaration| {
-                matches!(
-                    declaration.shape,
-                    terminal_psi::StructuralTypeShape::Reference { .. }
-                        | terminal_psi::StructuralTypeShape::ElementView { .. }
-                        | terminal_psi::StructuralTypeShape::ByteSequence(_)
-                )
-            })
+            || crate::canonical_structural_path_tip(types, formal.structural_type, &field_path)
+                .is_some_and(|declaration| {
+                    matches!(
+                        declaration.shape,
+                        terminal_psi::StructuralTypeShape::Reference { .. }
+                            | terminal_psi::StructuralTypeShape::ElementView { .. }
+                            | terminal_psi::StructuralTypeShape::ByteSequence(_)
+                    )
+                })
         {
             return Ok(None);
         }
@@ -337,12 +331,7 @@ pub fn call_write_regions(
         }) {
             return Ok(None);
         }
-        let region = crate::projected_storage_region(
-            module.types.structural_types.iter(),
-            root,
-            &path,
-            None,
-        );
+        let region = crate::projected_storage_region(types, root, &path, None);
         if region.indirect {
             return Ok(None);
         }
@@ -419,6 +408,7 @@ pub fn precise_call_write_regions(
     if call.structural_arguments.len() != callee.structural_parameters.len() {
         return Err("write-frame actuals do not match the structural telescope".to_owned());
     }
+    let types = analysis.type_index();
     let mut regions = Vec::with_capacity(targets.len());
     for target in targets {
         match target {
@@ -473,26 +463,22 @@ pub fn precise_call_write_regions(
                 let root = caller
                     .structural_place_type(actual.place)
                     .ok_or("write-frame actual has no declared root")?;
-                let selected = crate::runtime_structural_path_tip(
-                    module.types.structural_types.iter(),
-                    root,
-                    &actual.path,
-                )
-                .map(|declaration| declaration.id)
-                .or_else(|| {
-                    crate::borrowed_primitive_projection_declaration(
-                        module.types.structural_types.iter(),
-                        root,
-                        &actual.path,
-                        Some(formal.structural_type),
-                    )
-                });
+                let selected = crate::runtime_structural_path_tip(types, root, &actual.path)
+                    .map(|declaration| declaration.id)
+                    .or_else(|| {
+                        crate::borrowed_primitive_projection_declaration(
+                            types,
+                            root,
+                            &actual.path,
+                            Some(formal.structural_type),
+                        )
+                    });
                 if selected != Some(formal.structural_type) {
                     let actual_declaration = selected
-                        .and_then(|ty| module.structural_type(ty))
+                        .and_then(|ty| types.find(ty))
                         .map(|ty| ty.declaration_identity);
-                    let formal_declaration = module
-                        .structural_type(formal.structural_type)
+                    let formal_declaration = types
+                        .find(formal.structural_type)
                         .map(|ty| ty.declaration_identity);
                     if actual_declaration.is_some_and(|identity| !identity.is_absent())
                         && actual_declaration == formal_declaration
@@ -537,11 +523,8 @@ pub fn precise_call_write_regions(
                 ) else {
                     return call_write_regions(module, caller, operation);
                 };
-                let mutation = crate::shared_mutation(
-                    module.types.structural_types.iter(),
-                    formal.structural_type,
-                    &canonical_path,
-                );
+                let mutation =
+                    crate::shared_mutation_indexed(types, formal.structural_type, &canonical_path);
                 // A callee can change a shared formal only through an inline
                 // atomic cell. Any other write keeps the whole-formal frame.
                 let shared = formal.access == terminal_psi::StructuralAccess::SharedBorrow;
@@ -550,7 +533,7 @@ pub fn precise_call_write_regions(
                 }
                 if mutation == crate::SharedMutation::Unbounded
                     || crate::canonical_structural_path_tip(
-                        module.types.structural_types.iter(),
+                        types,
                         formal.structural_type,
                         &canonical_path,
                     )
@@ -576,12 +559,7 @@ pub fn precise_call_write_regions(
                 }) {
                     return Ok(None);
                 }
-                let region = crate::projected_storage_region(
-                    module.types.structural_types.iter(),
-                    root,
-                    &path,
-                    None,
-                );
+                let region = crate::projected_storage_region(types, root, &path, None);
                 if region.indirect {
                     return Ok(None);
                 }
