@@ -185,10 +185,9 @@ public data SmallTokenStream {
 //   2. Call lex_slice(@src[..], @mutable ts) and check the bool return.
 //   3. Read ts.tokens[1 ..= ts.count]; never trust tokens when ok == false.
 //   4. Reuse the same TokenStream for the next file/body via lex_slice (auto-resets).
-public machine lifecycle_example() -> bool terminates? {
-    mutable ts: TokenStream;
+public machine lifecycle_example(ts: @mutable TokenStream) -> bool terminates? {
     let src: [u8; 10] = "let x = 1;";
-    let ok: bool = lex_slice(@src[..], @mutable ts);
+    let ok: bool = lex_slice(@src[..], ts);
     // Misuse note: reading ts.tokens[1] without checking `ok` would observe
     // partial tokens left behind by a failed scan. Always gate on `ok`.
     ok && ts.count == 5 && ts.tokens[1].kind == TOK_LET

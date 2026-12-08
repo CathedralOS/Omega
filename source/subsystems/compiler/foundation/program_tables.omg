@@ -255,7 +255,7 @@ public const PKG_INVALID: u16                 = 65535;
 // --- M10 Termination & Ranking constants & flat SoA TermTable ---
 
 public const MAX_RANK_ARITY: u8 = 4;
-public const MAX_RANK_COMPS: u64 = 4096;
+public const MAX_RANK_COMPS: u64 = 512;
 public const MAX_CALL_EDGES: u64 = 16384;
 
 public const TERM_NONE: u8 = 0;
@@ -301,7 +301,7 @@ public data TermTable {
     scc_id: [u16; 4096];           // 1-based SCC ID (0 = unassigned)
     in_cycle: [u8; 4096];          // 1 if scc_size > 1 or self-edge d -> d
 
-    rank_comps: [RankCompSpan; 4096];
+    rank_comps: [RankCompSpan; 512];
     has_named_rank: bool;
     rank_comp_count: u16;
 

@@ -205,7 +205,7 @@ reaches |process_authority|::StandardOutput
             |lr_hlp|::slice_eq(cmd_slice, "check") && s1 < e1 -> blocks? read_and_exec(1, "check", @line[s1..e1], "", src_buf, ts, prog, ir, cs),
             |lr_hlp|::slice_eq(cmd_slice, "run") && s1 < e1 -> blocks? read_and_exec(2, "run", @line[s1..e1], "", src_buf, ts, prog, ir, cs),
             |lr_hlp|::slice_eq(cmd_slice, "build") && s1 < e1 && s2 < e2 -> blocks? read_and_exec(3, "build", @line[s1..e1], @line[s2..e2], src_buf, ts, prog, ir, cs),
-            |lr_hlp|::slice_eq(cmd_slice, "check-project") && s1 < e1 -> blocks? batch_check_one_project_line(@line[s1..e1], ts, prog),
+            |lr_hlp|::slice_eq(cmd_slice, "check-project") && s1 < e1 -> blocks? batch_check_one_project_line(@line[s1..e1], ts, prog, ir, cs),
             _ -> bad_usage()
         }
     }
@@ -1641,9 +1641,9 @@ reaches |process_authority|::StandardOutput
       + |fsauth|::FilesystemNamespaceMutation terminates? {
     mutable st: |pl_pool|::StreamPassStats;
     mutable link: |pl_pool|::StreamLinkView;
-    mutable fix_kind: [u8; 131072];
-    mutable fix_pos: [u32; 131072];
-    mutable fix_target: [u32; 131072];
+    mutable fix_kind: [u8; 65536];
+    mutable fix_pos: [u32; 65536];
+    mutable fix_target: [u32; 65536];
     |loader|::stream_link_init(@mutable link, code);
     let ok: bool = blocks? run_passes_build_leaf(
         eff_target, plan.disable_optimization || plan.floor_only, pool, sidx, pol, ts, prog, @mutable st,
@@ -1927,7 +1927,9 @@ machine batch_check_one_project(
     path: @[u8],
     pool: @mutable |pl_pool|::ProjectPool,
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
 ) -> bool
 blocks?
 reaches |process_authority|::StandardOutput
@@ -1940,7 +1942,7 @@ reaches |process_authority|::StandardOutput
     let plen: u64 = pool.len;
     let admitted: bool = loaded && |loader|::admit_declarations(pool, prog);
     let ok: bool = match admitted && plen <= |loader|::POOL_CAP {
-        true -> blocks? batch_check_with_policies(path, pool, plen, @mutable sidx, ts, prog),
+        true -> blocks? batch_check_with_policies(path, pool, plen, @mutable sidx, ts, prog, ir, cs),
         _ -> {
             match loaded && !admitted {
                 true -> emit_batch_line("FAIL", "check", |loader|::LOAD_ERR_MATHEMATICAL_DECLARATION as u64, path),
@@ -1958,7 +1960,9 @@ reaches |process_authority|::StandardOutput
         plen: u64,
         sidx: @mutable |pops|::StreamDeclIndex,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena
+        prog: @mutable |pops|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |cst|::CheckState
     ) -> bool
     requires plen <= |loader|::POOL_CAP, pool.len <= |loader|::POOL_CAP
     blocks?
@@ -1984,8 +1988,8 @@ reaches |process_authority|::StandardOutput
                 emit_batch_line("FAIL", "build", code, path);
                 false
             },
-            pool.streaming_mode -> blocks? check_stream_leaf(path, pool, sidx, @pol, ts, prog),
-            _ -> check_direct_leaf(path, @pool.buf[0..plen], pool.entry_fid, pool.entry_name_start, pool.entry_name_len, @pol, ts, prog)
+            pool.streaming_mode -> blocks? check_stream_leaf(path, pool, sidx, @pol, ts, prog, ir, cs),
+            _ -> check_direct_leaf(path, @pool.buf[0..plen], pool.entry_fid, pool.entry_name_start, pool.entry_name_len, @pol, ts, prog, ir, cs)
         }
     }
 
@@ -2008,14 +2012,14 @@ reaches |process_authority|::StandardOutput
         entry_name_l: u64,
         pol: @|lr_hlp|::BuildPolicyState,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena
+        prog: @mutable |pops|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |cst|::CheckState
     ) -> bool reaches |process_authority|::StandardOutput terminates? {
-        mutable ir: |fir|::FlatIR;
-        mutable cs: |cst|::CheckState;
         mutable ef: |sa_cor|::ExclFacts;
         ir.ok = true; ir.err_kind = 0; ir.err_pos = 0;
         cs.ok = true; cs.err_kind = 0; cs.err_pos = 0;
-        let ok0: bool = |cli|::cli_check_loaded_prog_prov_excl(src, ts, prog, @pol.prov, @mutable ef, @mutable ir, @mutable cs);
+        let ok0: bool = |cli|::cli_check_loaded_prog_prov_excl(src, ts, prog, @pol.prov, @mutable ef, ir, cs);
         let excl_rc: u8 = match ok0 {
             true -> |lr_hlp|::verify_direct_excl_and_unsafe(src, prog, pol, @ef, entry_fid, entry_name_s, entry_name_l),
             _ -> 0
@@ -2063,7 +2067,9 @@ reaches |process_authority|::StandardOutput
         sidx: @mutable |pops|::StreamDeclIndex,
         pol: @|lr_hlp|::BuildPolicyState,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena
+        prog: @mutable |pops|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |cst|::CheckState
     ) -> bool
     blocks?
     reaches |process_authority|::StandardOutput
@@ -2071,8 +2077,6 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        mutable ir: |fir|::FlatIR;
-        mutable cs: |cst|::CheckState;
         mutable out: |obuf|::OutputBuffer;
         mutable st: |pl_pool|::StreamPassStats;
         mutable link: |pl_pool|::StreamLinkView;
@@ -2086,12 +2090,12 @@ reaches |process_authority|::StandardOutput
         let ok: bool = match use_pol {
             true -> blocks? stream_project_passes_pol(
                 pool, sidx, @pol.prov, pol.excl_svc_mask, pol.excl_std_mask, @pol.excl_targets, |loader|::STREAM_MODE_CHECK, |cli|::TGT_WINDOWS_X86_64, false,
-                ts, prog, @mutable ir, @mutable cs, @mutable out, @mutable st,
+                ts, prog, ir, cs, @mutable out, @mutable st,
                 @mutable link, @mutable dummy_k[..], @mutable dummy_p[..], @mutable dummy_t[..]
             ),
             _ -> blocks? |loader|::stream_project_passes(
                 pool, sidx, |loader|::STREAM_MODE_CHECK, |cli|::TGT_WINDOWS_X86_64, false,
-                ts, prog, @mutable ir, @mutable cs, @mutable out, @mutable st,
+                ts, prog, ir, cs, @mutable out, @mutable st,
                 @mutable link, @mutable dummy_k[..], @mutable dummy_p[..], @mutable dummy_t[..]
             )
         };
@@ -2116,7 +2120,9 @@ reaches |process_authority|::StandardOutput
 machine batch_check_one_project_line(
     path: @[u8],
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
 )
 blocks?
 reaches |process_authority|::StandardOutput
@@ -2125,7 +2131,7 @@ reaches |process_authority|::StandardOutput
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
     mutable pool: |pl_pool|::ProjectPool;
-    let _ok: bool = blocks? batch_check_one_project(path, @mutable pool, ts, prog);
+    let _ok: bool = blocks? batch_check_one_project(path, @mutable pool, ts, prog, ir, cs);
 }
 
 // Streams a newline-delimited manifest file of `build.omg` paths (arbitrary size, 8,825+ entries)
@@ -2257,7 +2263,9 @@ reaches |process_authority|::StandardOutput
             transition sl[s] == 35 {
                 true -> {},
                 _ -> {
-                    let ok: bool = blocks? batch_check_one_project(@sl[s..e], pool, ts, prog);
+                    mutable ir: |fir|::FlatIR;
+                    mutable cs: |cst|::CheckState;
+                    let ok: bool = blocks? batch_check_one_project(@sl[s..e], pool, ts, prog, @mutable ir, @mutable cs);
                     $total = match $total < 1000000000 { true -> $total + 1, _ -> $total };
                     match ok {
                         true -> { $ok_cnt = match $ok_cnt < 1000000000 { true -> $ok_cnt + 1, _ -> $ok_cnt }; },

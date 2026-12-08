@@ -13,10 +13,12 @@ use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_path_calls.omg as
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_pratt.omg as lprt;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_stmts.omg as lstm;
 
-public machine lifecycle_example() -> bool terminates? {
-    mutable ts: |lex|::TokenStream;
-    mutable prog: |pops|::ProgramArena;
-    mutable ir: |fir|::FlatIR;
+public machine lifecycle_example(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR
+) -> bool terminates? {
+    |arena|::reset_program(prog);
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     // Pass 1 populates Decl[1]; Pass 2 lowers Decl[1] into FlatIR.
     prog.decls[1] = |ptab|::Decl {
@@ -39,7 +41,7 @@ public machine lifecycle_example() -> bool terminates? {
     };
     prog.decl_count = 1;
     prog.ok = true;
-    let ok: bool = lower_machine(@src[..], @mutable prog, 1, @mutable ts, @mutable ir);
+    let ok: bool = lower_machine(@src[..], prog, 1, ts, ir);
     ok && ir.ok && ir.inst_count == 4 && ir.insts[3].op == |fir|::OP_ADD_TRAP && ts.count == 0
 }
 
@@ -869,12 +871,11 @@ machine ensure_pending_plans(
         let saved_d: u64 = mono.cur_depth;
         mutable pool: |peval|::EvalIrPool;
         |peval|::reset_eval_pool(@mutable pool);
-        mutable tmp_ir: |fir|::FlatIR;
-        mutable eval_ts: |lex|::TokenStream;
-        let lp_ok: bool = eval_lp_loop(src, prog, mono, prov, @mutable eval_ts, @mutable pool, @mutable tmp_ir, 1);
-        let ap_ok: bool = lp_ok && eval_ap_loop(src, prog, mono, prov, @mutable eval_ts, @mutable pool, @mutable tmp_ir, 4);
+        let lp_ok: bool = eval_lp_loop(src, prog, mono, prov, ts, @mutable pool, err_ir, 1);
+        let ap_ok: bool = lp_ok && eval_ap_loop(src, prog, mono, prov, ts, @mutable pool, err_ir, 4);
         mono.cur_subst = saved_sub;
         mono.cur_depth = saved_d;
+        |fir|::reset_flat_ir(err_ir);
         transition ap_ok {
             true -> true,
             _ -> |fir|::fail_ir_kind(err_ir, |arena|::CHK_LAYOUT_PLAN_INVALID, 0)

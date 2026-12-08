@@ -114,19 +114,20 @@ public machine compile_program_to_elf64(
     }
 }
 
-public machine elf64_lifecycle_example() -> bool terminates? {
-    mutable ts: |lex|::TokenStream;
-    mutable prog: |pops|::ProgramArena;
-    mutable ir: |fir|::FlatIR;
-    mutable cs: |cst|::CheckState;
-    mutable out: |obuf|::OutputBuffer;
+public machine elf64_lifecycle_example(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool terminates? {
     mutable img: |elf64|::Elf64Image;
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
-    let ok: bool = |index|::scan_file(@src[..], @mutable ts, @mutable prog)
-        && |lower|::lower_machine(@src[..], @mutable prog, 1, @mutable ts, @mutable ir)
-        && |chk|::check_machine(@mutable prog, @ir, @mutable cs)
-        && |emit|::emit_x64(@prog, @ir, @cs, |emit|::ABI_SYSV64, @mutable out)
-        && |elf64|::emit_elf64(@out, 1, @mutable img);
+    let ok: bool = |index|::scan_file(@src[..], ts, prog)
+        && |lower|::lower_machine(@src[..], prog, 1, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_SYSV64, out)
+        && |elf64|::emit_elf64(out, 1, @mutable img);
     ok && img.ok && out.len > 0 && out.len < 32 && img.len == 134 + out.len && img.bytes[0] == 127 && img.bytes[1] == 69 && img.bytes[132] == 15 && img.bytes[133] == 5
 }
 
@@ -288,14 +289,16 @@ public machine compile_program_to_pe64(
     compile_program_to_pe64_mono(src, ts, prog, @mutable mono, ir, cs, out, img)
 }
 
-public machine pe64_lifecycle_example() -> bool terminates? {
-    mutable ts: |lex|::TokenStream;
-    mutable prog: |pops|::ProgramArena;
-    mutable ir: |fir|::FlatIR;
-    mutable cs: |cst|::CheckState;
-    mutable out: |obuf|::OutputBuffer;
-    mutable img: |pe64|::Pe64Image;
+public machine pe64_lifecycle_example(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool terminates? {
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
-    compile_program_to_pe64(@src[..], @mutable ts, @mutable prog, @mutable ir, @mutable cs, @mutable out, @mutable img)
+    compile_program_to_pe64_mono(@src[..], ts, prog, mono, ir, cs, out, img)
         && img.ok && img.len == |pe64|::PE64_IMAGE_SIZE && img.bytes[0] == 77 && img.bytes[1] == 90
 }

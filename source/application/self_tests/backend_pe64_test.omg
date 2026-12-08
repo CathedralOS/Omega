@@ -647,8 +647,8 @@ public machine run_shard_0(
     out: @mutable |obuf|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
 ) -> bool terminates? {
-    |e2e|::pe64_lifecycle_example()
-        && |e2e|::elf64_lifecycle_example()
+    |e2e|::pe64_lifecycle_example(ts, prog, mono, ir, cs, out, img)
+        && |e2e|::elf64_lifecycle_example(ts, prog, ir, cs, out)
         && test_pe64_multi_machine_and_determinism(ts, prog, mono, ir, cs, out, img)
         && test_pe64_neg_rejects_bad_program(ts, prog, mono, ir, cs, out, img)
         && test_pe64_multi_file_modules(ts, prog, mono, ir, cs, out, img)

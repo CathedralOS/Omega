@@ -2209,7 +2209,7 @@ public machine resolve_named_ranks(src: @[u8], prog: @mutable |pops|::ProgramAre
                 true -> { prog.term.rank_view[did] = |arena|::RANK_VIEW_SLICE_LEN; true },
                 false -> |arena|::fail_program_kind(prog, |arena|::CHK_TERM_MISSING_MEASURE, comp.start)
             },
-            view == |arena|::RANK_VIEW_INC_TO -> match prog.term.rank_arity[did] == 1 && first > 0 && first < 1024 {
+            view == |arena|::RANK_VIEW_INC_TO -> match prog.term.rank_arity[did] == 1 && first > 0 && first < |arena|::MAX_RANK_COMPS {
                 true -> {
                     prog.term.rank_comps[first].aux_start = arg_s;
                     prog.term.rank_comps[first].aux_len = arg_l;
@@ -2218,7 +2218,7 @@ public machine resolve_named_ranks(src: @[u8], prog: @mutable |pops|::ProgramAre
                 },
                 false -> |arena|::fail_program_kind(prog, |arena|::CHK_TERM_MISSING_MEASURE, comp.start)
             },
-            view == |arena|::RANK_VIEW_BOUNDED_DIST -> match prog.term.rank_arity[did] == 2 && first > 0 && first + 1 < 1024 {
+            view == |arena|::RANK_VIEW_BOUNDED_DIST -> match prog.term.rank_arity[did] == 2 && first > 0 && first + 1 < |arena|::MAX_RANK_COMPS {
                 true -> {
                     let c1: |ptab|::RankCompSpan = prog.term.rank_comps[first + 1];
                     prog.term.rank_comps[first].aux_start = c1.start;
