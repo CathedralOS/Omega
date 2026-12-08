@@ -147,11 +147,9 @@ pub(crate) fn read(
         return super::super::fragmented_scalar::read(
             builder,
             row,
-            place,
-            pointer,
+            super::super::fragmented_scalar::StorageTarget::place(place, pointer, indices),
             byte_offset,
             fragments,
-            indices,
         );
     }
     let codec = read_storage_codec(source, row).ok_or_else(|| invalid())?;

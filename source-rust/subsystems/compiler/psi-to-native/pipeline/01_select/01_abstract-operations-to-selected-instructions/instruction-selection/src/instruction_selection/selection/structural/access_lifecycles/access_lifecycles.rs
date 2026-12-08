@@ -401,24 +401,30 @@ fn transfer_image(
                     ImageDirection::Encode => (value, value_offset, image, image_offset),
                     ImageDirection::Decode => (image, image_offset, value, value_offset),
                 };
+                let source_target = fragmented_scalar::StorageTarget {
+                    place: source.place,
+                    pointer: source.pointer,
+                    storage: source.storage,
+                };
+                let destination_target = fragmented_scalar::StorageTarget {
+                    place: destination.place,
+                    pointer: destination.pointer,
+                    storage: destination.storage,
+                };
                 for position in 0..chunk.byte_count {
                     let bits = fragmented_scalar::load_container(
                         builder,
                         row,
-                        source.place,
-                        source.pointer,
+                        source_target,
                         offset(source_offset, u64::from(position))?,
                         1,
-                        source.storage,
                     )?;
                     fragmented_scalar::store_container(
                         builder,
                         row,
-                        destination.place,
-                        destination.pointer,
+                        destination_target,
                         offset(destination_offset, u64::from(position))?,
                         1,
-                        destination.storage,
                         bits,
                         None,
                     )?;
@@ -671,6 +677,11 @@ impl ScalarImageCodec {
         row: &LegalizedScalarInstruction,
         home: ImageHome,
     ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let target = fragmented_scalar::StorageTarget {
+            place: home.place,
+            pointer: home.pointer,
+            storage: home.storage,
+        };
         match self {
             Self::Fragments(fragments) => {
                 let (first, _) = fragments
@@ -679,21 +690,17 @@ impl ScalarImageCodec {
                 fragmented_scalar::read_register(
                     builder,
                     row,
-                    home.place,
-                    home.pointer,
+                    target,
                     offset(home.byte_offset, first)?,
                     fragments,
-                    home.storage,
                 )
             }
             Self::Bytes { byte_offset, width } => fragmented_scalar::load_container(
                 builder,
                 row,
-                home.place,
-                home.pointer,
+                target,
                 offset(home.byte_offset, u64::from(*byte_offset))?,
                 *width,
-                home.storage,
             ),
         }
     }
@@ -705,15 +712,18 @@ impl ScalarImageCodec {
         home: ImageHome,
         bits: VirtualRegisterId,
     ) -> Result<(), SelectedInstructionError> {
+        let target = fragmented_scalar::StorageTarget {
+            place: home.place,
+            pointer: home.pointer,
+            storage: home.storage,
+        };
         match self {
             Self::Bytes { byte_offset, width } => fragmented_scalar::store_container(
                 builder,
                 row,
-                home.place,
-                home.pointer,
+                target,
                 offset(home.byte_offset, u64::from(*byte_offset))?,
                 *width,
-                home.storage,
                 bits,
                 None,
             ),
@@ -724,11 +734,9 @@ impl ScalarImageCodec {
                 fragmented_scalar::write_register(
                     builder,
                     row,
-                    home.place,
-                    home.pointer,
+                    target,
                     offset(home.byte_offset, first)?,
                     fragments,
-                    home.storage,
                     bits,
                     None,
                 )

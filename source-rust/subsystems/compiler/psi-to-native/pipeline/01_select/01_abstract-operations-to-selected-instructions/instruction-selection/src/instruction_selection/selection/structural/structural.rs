@@ -619,14 +619,9 @@ pub(in crate::instruction_selection::selection::structural) fn store_scalar_to_p
     fragmented_scalar::store_container(
         builder,
         row,
-        place,
-        pointer,
+        fragmented_scalar::StorageTarget::place(place, pointer, &[]),
         offset,
         u32::from(width),
-        fragmented_scalar::StorageAccess::Place {
-            indices: &[],
-            byte_offset: 0,
-        },
         register,
         Some(value),
     )
