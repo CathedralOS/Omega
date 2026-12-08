@@ -298,6 +298,10 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
             scalar_float_compare_reg: Some(crate::AARCH64_SCALAR_FLOAT_COMPARE_REG),
             scalar_float_compare_flags: Some(crate::AARCH64_SCALAR_FLOAT_COMPARE_FLAGS),
             select_i64: Some(crate::AARCH64_SELECT_I64),
+            conditional_compare_i64: Some(crate::AARCH64_CONDITIONAL_COMPARE_I64),
+            conditional_compare_i64_immediate: Some(
+                crate::AARCH64_CONDITIONAL_COMPARE_I64_IMMEDIATE,
+            ),
             branch_if_zero: Some(crate::AARCH64_BRANCH_IF_ZERO),
             load8_frame: Some(crate::AARCH64_LOAD8_FRAME),
             load16_frame: Some(crate::AARCH64_LOAD16_FRAME),

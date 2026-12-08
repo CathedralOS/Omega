@@ -43,6 +43,8 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | CompareI64
         | CompareI64Zero
         | CompareI64Immediate { .. }
+        | ConditionalCompareI64 { .. }
+        | ConditionalCompareI64Immediate { .. }
         | ExactAddI64 { .. }
         | ExactSubtractI64 { .. }
         | ExactMultiplyI64 { .. }

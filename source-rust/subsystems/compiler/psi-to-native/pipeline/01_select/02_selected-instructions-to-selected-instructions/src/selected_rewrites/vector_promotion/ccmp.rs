@@ -1,0 +1,790 @@
+/*
+  AArch64 conditional-compare (`ccmp`) chain folding.
+
+  Rewrites single-block boolean compare-select chains produced by scalar
+  if-conversion (`cmp; cset; cmp; csel #1/#0`) into `cmp; ccmp...; cset`,
+  eliminating intermediate boolean materializations, `mov #1`/`mov #0`
+  constants, and `csel` instructions when NZCV flags are not live past the
+  select. Runs only on targets whose constraint catalog supplies
+  `conditional_compare_i64` and `conditional_compare_i64_immediate` (AArch64).
+*/
+
+use register_environment::ValidatedTargetRegisterEnvironment;
+use register_model::{RegisterInstructionConstraint, RegisterOperandAccess, RegisterUnitId};
+use selected_instructions::compaction::{EdgeRegister, successor_registers};
+use selected_instructions::{
+    SelectI64Condition, SelectedBlock, SelectedConstraintKeys, SelectedFunction,
+    SelectedInstruction, SelectedInstructionId, SelectedInstructionKind, SelectedTerminator,
+    VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction, terminator_successors,
+};
+use semantic_vocabulary::IntegerValue;
+
+use super::cleanup::{make_operands, merge_provenance_into as merge_provenance_data};
+use super::slot_analysis::collect_multi_def_vregs;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BoolCombineOp {
+    Or,
+    And,
+}
+
+#[derive(Clone, Copy)]
+struct ChainMeta {
+    head_cond: SelectI64Condition,
+    out_cond: SelectI64Condition,
+    uniform_op: Option<BoolCombineOp>,
+    chain_len: usize,
+}
+
+#[derive(Clone, Copy)]
+struct ActiveBoolChain {
+    vreg: VirtualRegisterId,
+    mat_idx: usize,
+    first_idx: usize,
+    last_idx: usize,
+    meta: ChainMeta,
+}
+
+#[derive(Clone, Copy)]
+enum CcmpForm {
+    Imm(u8),
+    Reg { swap: bool },
+}
+
+fn materialize_boolean_kind(cond: SelectI64Condition) -> Option<SelectedInstructionKind> {
+    match cond {
+        SelectI64Condition::Equal => Some(SelectedInstructionKind::MaterializeBooleanEqual),
+        SelectI64Condition::U64LessThan => {
+            Some(SelectedInstructionKind::MaterializeBooleanU64LessThan)
+        }
+        SelectI64Condition::I64LessThan => {
+            Some(SelectedInstructionKind::MaterializeBooleanI64LessThan)
+        }
+        SelectI64Condition::U64LessOrEqual => {
+            Some(SelectedInstructionKind::MaterializeBooleanU64LessOrEqual)
+        }
+        SelectI64Condition::I64LessOrEqual => {
+            Some(SelectedInstructionKind::MaterializeBooleanI64LessOrEqual)
+        }
+        SelectI64Condition::NotEqual
+        | SelectI64Condition::U64GreaterOrEqual
+        | SelectI64Condition::I64GreaterOrEqual
+        | SelectI64Condition::U64GreaterThan
+        | SelectI64Condition::I64GreaterThan => None,
+    }
+}
+
+fn inst_reads_nzcv(inst: &SelectedInstruction, nzcv_units: &[RegisterUnitId]) -> bool {
+    inst.implicit_uses.iter().any(|u| nzcv_units.contains(u))
+}
+
+fn inst_writes_nzcv(inst: &SelectedInstruction, nzcv_units: &[RegisterUnitId]) -> bool {
+    inst.implicit_defs.iter().any(|u| nzcv_units.contains(u))
+        || inst.clobbers.iter().any(|u| nzcv_units.contains(u))
+}
+
+fn is_plain_compare(kind: SelectedInstructionKind) -> bool {
+    matches!(
+        kind,
+        SelectedInstructionKind::CompareI64
+            | SelectedInstructionKind::CompareI64Zero
+            | SelectedInstructionKind::CompareI64Immediate { .. }
+    )
+}
+
+fn is_ccmp(kind: SelectedInstructionKind) -> bool {
+    matches!(
+        kind,
+        SelectedInstructionKind::ConditionalCompareI64 { .. }
+            | SelectedInstructionKind::ConditionalCompareI64Immediate { .. }
+    )
+}
+
+fn is_simple_inst(inst: &SelectedInstruction, mem_access_insts: &[SelectedInstructionId]) -> bool {
+    mem_access_insts.binary_search(&inst.id).is_err()
+        && inst.provenance.obligations.is_empty()
+        && inst
+            .operands
+            .iter()
+            .all(|op| op.fixed_view.is_none() && op.tied_to.is_none())
+}
+
+fn origin_instruction(origin: VirtualRegisterOrigin) -> Option<SelectedInstructionId> {
+    match origin {
+        VirtualRegisterOrigin::InstructionScratch { instruction, .. }
+        | VirtualRegisterOrigin::StructuralObservation { instruction, .. }
+        | VirtualRegisterOrigin::ScalarAbiAddress { instruction, .. }
+        | VirtualRegisterOrigin::SpillAddress { instruction, .. }
+        | VirtualRegisterOrigin::AbiTransport { instruction, .. }
+        | VirtualRegisterOrigin::InstructionResult { instruction, .. } => Some(instruction),
+        VirtualRegisterOrigin::ActivationOwner
+        | VirtualRegisterOrigin::EntryParameter { .. }
+        | VirtualRegisterOrigin::StructuralParameter { .. }
+        | VirtualRegisterOrigin::BlockParameter { .. } => None,
+    }
+}
+
+fn ccmp_form_for(
+    inst: &SelectedInstruction,
+    cond: SelectI64Condition,
+    allow_swap: bool,
+) -> Option<(CcmpForm, SelectI64Condition)> {
+    match inst.kind {
+        SelectedInstructionKind::CompareI64Zero if inst.operands.len() == 1 => {
+            Some((CcmpForm::Imm(0), cond))
+        }
+        SelectedInstructionKind::CompareI64Immediate { immediate } if inst.operands.len() == 1 => {
+            let imm5 = match immediate {
+                IntegerValue::Unsigned(v) if v <= 31 => Some(v as u8),
+                IntegerValue::Signed(v) if (0..=31).contains(&v) => Some(v as u8),
+                _ => None,
+            }?;
+            Some((CcmpForm::Imm(imm5), cond))
+        }
+        SelectedInstructionKind::CompareI64 if inst.operands.len() == 2 => {
+            if materialize_boolean_kind(cond).is_some() {
+                Some((CcmpForm::Reg { swap: false }, cond))
+            } else if allow_swap && materialize_boolean_kind(cond.swap_operands()).is_some() {
+                Some((CcmpForm::Reg { swap: true }, cond.swap_operands()))
+            } else {
+                Some((CcmpForm::Reg { swap: false }, cond))
+            }
+        }
+        _ => None,
+    }
+}
+
+fn rewrite_compare_to_ccmp(
+    inst: &mut SelectedInstruction,
+    form: CcmpForm,
+    ccmp_cond: SelectI64Condition,
+    nzcv: u8,
+    ccmp_reg_row: &RegisterInstructionConstraint,
+    ccmp_imm_row: &RegisterInstructionConstraint,
+) {
+    match form {
+        CcmpForm::Imm(imm5) => {
+            let lhs = inst.operands[0].virtual_register;
+            inst.kind = SelectedInstructionKind::ConditionalCompareI64Immediate {
+                immediate: imm5,
+                condition: ccmp_cond,
+                nzcv,
+            };
+            inst.constraint = ccmp_imm_row.key;
+            inst.operands = make_operands(ccmp_imm_row, &[lhs]);
+            inst.implicit_uses = ccmp_imm_row.implicit_uses.clone();
+            inst.implicit_defs = ccmp_imm_row.implicit_defs.clone();
+            inst.clobbers = ccmp_imm_row.clobbers.clone();
+        }
+        CcmpForm::Reg { swap } => {
+            let lhs = inst.operands[0].virtual_register;
+            let rhs = inst.operands[1].virtual_register;
+            let ops = if swap { [rhs, lhs] } else { [lhs, rhs] };
+            inst.kind = SelectedInstructionKind::ConditionalCompareI64 {
+                condition: ccmp_cond,
+                nzcv,
+            };
+            inst.constraint = ccmp_reg_row.key;
+            inst.operands = make_operands(ccmp_reg_row, &ops);
+            inst.implicit_uses = ccmp_reg_row.implicit_uses.clone();
+            inst.implicit_defs = ccmp_reg_row.implicit_defs.clone();
+            inst.clobbers = ccmp_reg_row.clobbers.clone();
+        }
+    }
+}
+
+fn rewrite_select_to_materialize_boolean(
+    inst: &mut SelectedInstruction,
+    mat_kind: SelectedInstructionKind,
+    dst: VirtualRegisterId,
+    mat_row: &RegisterInstructionConstraint,
+) {
+    inst.kind = mat_kind;
+    inst.constraint = mat_row.key;
+    inst.operands = make_operands(mat_row, &[dst]);
+    inst.implicit_uses = mat_row.implicit_uses.clone();
+    inst.implicit_defs = mat_row.implicit_defs.clone();
+    inst.clobbers = mat_row.clobbers.clone();
+}
+
+fn nzcv_live_after(block: &SelectedBlock, after_idx: usize, nzcv_units: &[RegisterUnitId]) -> bool {
+    for inst in &block.instructions[after_idx + 1..] {
+        if inst_reads_nzcv(inst, nzcv_units) {
+            return true;
+        }
+        if inst_writes_nzcv(inst, nzcv_units) {
+            return false;
+        }
+    }
+    inst_reads_nzcv(terminator_instruction(&block.terminator), nzcv_units)
+}
+
+fn combine_uniform_op(
+    chain_len: usize,
+    prev: Option<BoolCombineOp>,
+    op: BoolCombineOp,
+) -> Option<BoolCombineOp> {
+    if chain_len == 1 || prev == Some(op) {
+        Some(op)
+    } else {
+        None
+    }
+}
+
+fn count_vreg_uses(function: &SelectedFunction) -> Vec<usize> {
+    let max_id = function
+        .virtual_registers
+        .iter()
+        .map(|r| r.id.0 as usize)
+        .max()
+        .unwrap_or(0);
+    let mut uses = vec![0usize; max_id + 1];
+    let mut bump = |v: VirtualRegisterId| {
+        let idx = v.0 as usize;
+        if idx >= uses.len() {
+            uses.resize(idx + 1, 0);
+        }
+        uses[idx] += 1;
+    };
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            for op in &inst.operands {
+                if !matches!(op.access, RegisterOperandAccess::Def) {
+                    bump(op.virtual_register);
+                }
+            }
+        }
+        for op in &terminator_instruction(&block.terminator).operands {
+            if !matches!(op.access, RegisterOperandAccess::Def) {
+                bump(op.virtual_register);
+            }
+        }
+        for succ in terminator_successors(&block.terminator) {
+            successor_registers(succ, |role, reg| {
+                if matches!(role, EdgeRegister::Argument) {
+                    bump(reg);
+                }
+            });
+        }
+    }
+    uses
+}
+
+fn vreg_use_count(uses: &[usize], v: VirtualRegisterId) -> usize {
+    uses.get(v.0 as usize).copied().unwrap_or(0)
+}
+
+fn dec_vreg_use(uses: &mut [usize], v: VirtualRegisterId) {
+    if let Some(slot) = uses.get_mut(v.0 as usize) {
+        *slot = slot.saturating_sub(1);
+    }
+}
+
+fn other_origin_depends(
+    origin_pairs: &[(SelectedInstructionId, VirtualRegisterId)],
+    inst_id: SelectedInstructionId,
+    allowed_vreg: Option<VirtualRegisterId>,
+    use_counts: &[usize],
+) -> bool {
+    let start = origin_pairs.partition_point(|&(id, _)| id < inst_id);
+    for &(id, reg) in &origin_pairs[start..] {
+        if id != inst_id {
+            break;
+        }
+        if Some(reg) != allowed_vreg && vreg_use_count(use_counts, reg) > 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Folds single-block AArch64 boolean compare-select chains into `cmp` + `ccmp`
+/// chains followed by a single `MaterializeBoolean*`.
+pub(super) fn fold_select_chains_to_ccmp(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+) -> bool {
+    let (Some(ccmp_reg_key), Some(ccmp_imm_key), Some(_select_key)) = (
+        keys.conditional_compare_i64,
+        keys.conditional_compare_i64_immediate,
+        keys.select_i64,
+    ) else {
+        return false;
+    };
+    let (Some(ccmp_reg_row), Some(ccmp_imm_row), Some(mat_row)) = (
+        environment.constraint(ccmp_reg_key),
+        environment.constraint(ccmp_imm_key),
+        environment.constraint(keys.materialize_boolean),
+    ) else {
+        return false;
+    };
+    let nzcv_units = &ccmp_imm_row.implicit_uses;
+    if nzcv_units.is_empty() || mat_row.operands.len() != 1 {
+        return false;
+    }
+
+    let mut mem_access_insts: Vec<SelectedInstructionId> = function
+        .memory_accesses
+        .iter()
+        .map(|a| a.instruction)
+        .collect();
+    mem_access_insts.sort_unstable();
+    mem_access_insts.dedup();
+
+    let mut origin_pairs: Vec<(SelectedInstructionId, VirtualRegisterId)> = function
+        .virtual_registers
+        .iter()
+        .filter_map(|r| origin_instruction(r.origin).map(|id| (id, r.id)))
+        .collect();
+    origin_pairs.sort_unstable();
+
+    let mut multi_def_sorted: Vec<VirtualRegisterId> =
+        collect_multi_def_vregs(function).into_iter().collect();
+    multi_def_sorted.sort_unstable();
+
+    let mut use_counts = count_vreg_uses(function);
+    let mut rehomed_to_op0: Vec<SelectedInstructionId> = Vec::new();
+    let mut any_changed = false;
+
+    for block in &mut function.blocks {
+        if block.instructions.len() < 4 {
+            continue;
+        }
+        let mut chain_metas: Vec<(SelectedInstructionId, ChainMeta)> = Vec::new();
+        let mut block_changed = false;
+
+        loop {
+            let folded = fold_one_select_in_block(
+                block,
+                nzcv_units,
+                ccmp_reg_row,
+                ccmp_imm_row,
+                mat_row,
+                &mem_access_insts,
+                &origin_pairs,
+                &multi_def_sorted,
+                &mut use_counts,
+                &mut chain_metas,
+                &mut rehomed_to_op0,
+            );
+            if !folded {
+                break;
+            }
+            block_changed = true;
+            any_changed = true;
+        }
+
+        if block_changed {
+            cleanup_dead_materialize_i64(
+                block,
+                &mem_access_insts,
+                &origin_pairs,
+                &multi_def_sorted,
+                &use_counts,
+            );
+        }
+    }
+
+    if !rehomed_to_op0.is_empty() {
+        rehomed_to_op0.sort_unstable();
+        rehomed_to_op0.dedup();
+        for reg in &mut function.virtual_registers {
+            if let VirtualRegisterOrigin::InstructionScratch {
+                instruction,
+                operand,
+            } = &mut reg.origin
+                && rehomed_to_op0.binary_search(instruction).is_ok()
+            {
+                *operand = 0;
+            }
+        }
+    }
+
+    any_changed
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fold_one_select_in_block(
+    block: &mut SelectedBlock,
+    nzcv_units: &[RegisterUnitId],
+    ccmp_reg_row: &RegisterInstructionConstraint,
+    ccmp_imm_row: &RegisterInstructionConstraint,
+    mat_row: &RegisterInstructionConstraint,
+    mem_access_insts: &[SelectedInstructionId],
+    origin_pairs: &[(SelectedInstructionId, VirtualRegisterId)],
+    multi_def_sorted: &[VirtualRegisterId],
+    use_counts: &mut [usize],
+    chain_metas: &mut Vec<(SelectedInstructionId, ChainMeta)>,
+    rehomed_to_op0: &mut Vec<SelectedInstructionId>,
+) -> bool {
+    let mut const_01: Vec<(VirtualRegisterId, u8)> = Vec::new();
+    let mut bool_chains: Vec<ActiveBoolChain> = Vec::new();
+    let mut flag_chain_idxs: Vec<usize> = Vec::new();
+    let mut live_plain_cmp: Option<usize> = None;
+
+    let set_const = |list: &mut Vec<(VirtualRegisterId, u8)>, v: VirtualRegisterId, c: u8| {
+        if let Some(entry) = list.iter_mut().find(|(r, _)| *r == v) {
+            entry.1 = c;
+        } else {
+            list.push((v, c));
+        }
+    };
+    let get_const = |list: &[(VirtualRegisterId, u8)], v: VirtualRegisterId| -> Option<u8> {
+        list.iter().find(|(r, _)| *r == v).map(|&(_, c)| c)
+    };
+
+    for i in 0..block.instructions.len() {
+        let inst = &block.instructions[i];
+
+        if let SelectedInstructionKind::SelectI64 {
+            condition: sel_cond,
+        } = inst.kind
+            && inst.operands.len() == 3
+            && inst.operands[0].access == RegisterOperandAccess::Use
+            && inst.operands[1].access == RegisterOperandAccess::Use
+            && inst.operands[2].access == RegisterOperandAccess::Def
+            && inst_reads_nzcv(inst, nzcv_units)
+            && is_simple_inst(inst, mem_access_insts)
+            && let Some(cmp2_idx) = live_plain_cmp
+            && !nzcv_live_after(block, i, nzcv_units)
+        {
+            let t_vreg = inst.operands[0].virtual_register;
+            let f_vreg = inst.operands[1].virtual_register;
+            let dst_vreg = inst.operands[2].virtual_register;
+
+            let candidate = match (get_const(&const_01, t_vreg), get_const(&const_01, f_vreg)) {
+                (Some(1), None) => Some((BoolCombineOp::Or, sel_cond, f_vreg, t_vreg)),
+                (None, Some(1)) => Some((BoolCombineOp::Or, sel_cond.invert(), t_vreg, f_vreg)),
+                (None, Some(0)) => Some((BoolCombineOp::And, sel_cond, t_vreg, f_vreg)),
+                (Some(0), None) => Some((BoolCombineOp::And, sel_cond.invert(), f_vreg, t_vreg)),
+                _ => None,
+            };
+
+            if let Some((op, c2, inner_vreg, const_vreg)) = candidate
+                && let Some(&chain1) = bool_chains.iter().find(|c| c.vreg == inner_vreg)
+                && chain1.mat_idx < cmp2_idx
+                && cmp2_idx < i
+                && vreg_use_count(use_counts, inner_vreg) == 1
+                && multi_def_sorted.binary_search(&inner_vreg).is_err()
+                && !other_origin_depends(origin_pairs, inst.id, Some(dst_vreg), use_counts)
+                && !other_origin_depends(
+                    origin_pairs,
+                    block.instructions[chain1.mat_idx].id,
+                    Some(inner_vreg),
+                    use_counts,
+                )
+                && !other_origin_depends(
+                    origin_pairs,
+                    block.instructions[cmp2_idx].id,
+                    None,
+                    use_counts,
+                )
+                && is_simple_inst(&block.instructions[chain1.mat_idx], mem_access_insts)
+                && is_simple_inst(&block.instructions[cmp2_idx], mem_access_insts)
+            {
+                let gap_a_clean = ((chain1.last_idx + 1)..cmp2_idx).all(|k| {
+                    k == chain1.mat_idx
+                        || (!inst_reads_nzcv(&block.instructions[k], nzcv_units)
+                            && !inst_writes_nzcv(&block.instructions[k], nzcv_units))
+                });
+                let gap_b_clean = ((cmp2_idx + 1)..i).all(|k| {
+                    !inst_reads_nzcv(&block.instructions[k], nzcv_units)
+                        && !inst_writes_nzcv(&block.instructions[k], nzcv_units)
+                });
+
+                if gap_a_clean && gap_b_clean {
+                    // Case A: keep `chain1` first and turn `cmp2` into `ccmp`.
+                    if let Some((form, eff_c2)) =
+                        ccmp_form_for(&block.instructions[cmp2_idx], c2, true)
+                        && let Some(mat_kind) = materialize_boolean_kind(eff_c2)
+                    {
+                        let (ccmp_cond, nzcv) = match op {
+                            BoolCombineOp::Or => {
+                                (chain1.meta.out_cond.invert(), eff_c2.aarch64_nzcv_true())
+                            }
+                            BoolCombineOp::And => {
+                                (chain1.meta.out_cond, eff_c2.aarch64_nzcv_false())
+                            }
+                        };
+                        let sel_id = block.instructions[i].id;
+                        rewrite_compare_to_ccmp(
+                            &mut block.instructions[cmp2_idx],
+                            form,
+                            ccmp_cond,
+                            nzcv,
+                            ccmp_reg_row,
+                            ccmp_imm_row,
+                        );
+                        rewrite_select_to_materialize_boolean(
+                            &mut block.instructions[i],
+                            mat_kind,
+                            dst_vreg,
+                            mat_row,
+                        );
+                        let mat_prov =
+                            std::mem::take(&mut block.instructions[chain1.mat_idx].provenance);
+                        merge_provenance_data(&mut block.instructions[i].provenance, mat_prov);
+                        block.instructions.remove(chain1.mat_idx);
+
+                        dec_vreg_use(use_counts, inner_vreg);
+                        dec_vreg_use(use_counts, const_vreg);
+                        rehomed_to_op0.push(sel_id);
+
+                        let new_meta = ChainMeta {
+                            head_cond: chain1.meta.head_cond,
+                            out_cond: eff_c2,
+                            uniform_op: combine_uniform_op(
+                                chain1.meta.chain_len,
+                                chain1.meta.uniform_op,
+                                op,
+                            ),
+                            chain_len: chain1.meta.chain_len + 1,
+                        };
+                        update_chain_meta(chain_metas, sel_id, new_meta);
+                        return true;
+                    }
+
+                    // Case B: move `cmp2` before `chain1.first_idx` and turn `chain1`'s
+                    // head compare into `ccmp` (sound when `chain1` is length 1 or all
+                    // existing `ccmp` steps in `chain1` use the same associative op).
+                    let head_idx = chain1.first_idx;
+                    let uniform_ok =
+                        chain1.meta.chain_len == 1 || chain1.meta.uniform_op == Some(op);
+                    if uniform_ok
+                        && let Some(mat_kind) = materialize_boolean_kind(chain1.meta.out_cond)
+                        && is_simple_inst(&block.instructions[head_idx], mem_access_insts)
+                        && let Some((head_form, _)) = ccmp_form_for(
+                            &block.instructions[head_idx],
+                            chain1.meta.head_cond,
+                            false,
+                        )
+                    {
+                        let cmp2_inputs_safe =
+                            block.instructions[cmp2_idx].operands.iter().all(|use_op| {
+                                (head_idx..cmp2_idx).all(|k| {
+                                    block.instructions[k].operands.iter().all(|op_k| {
+                                        !op_k.access.writes()
+                                            || op_k.virtual_register != use_op.virtual_register
+                                    })
+                                })
+                            });
+                        let span_flags_clean = ((head_idx + 1)..cmp2_idx).all(|k| {
+                            k == chain1.mat_idx
+                                || (k <= chain1.last_idx && is_ccmp(block.instructions[k].kind))
+                                || (!inst_reads_nzcv(&block.instructions[k], nzcv_units)
+                                    && !inst_writes_nzcv(&block.instructions[k], nzcv_units))
+                        });
+                        if cmp2_inputs_safe && span_flags_clean {
+                            let (ccmp_cond, nzcv) = match op {
+                                BoolCombineOp::Or => {
+                                    (c2.invert(), chain1.meta.head_cond.aarch64_nzcv_true())
+                                }
+                                BoolCombineOp::And => {
+                                    (c2, chain1.meta.head_cond.aarch64_nzcv_false())
+                                }
+                            };
+                            let sel_id = block.instructions[i].id;
+                            let cmp2_inst = block.instructions.remove(cmp2_idx);
+                            block.instructions.insert(head_idx, cmp2_inst);
+                            // `head_idx..cmp2_idx` shifted right by 1; `i` is unchanged.
+                            rewrite_compare_to_ccmp(
+                                &mut block.instructions[head_idx + 1],
+                                head_form,
+                                ccmp_cond,
+                                nzcv,
+                                ccmp_reg_row,
+                                ccmp_imm_row,
+                            );
+                            rewrite_select_to_materialize_boolean(
+                                &mut block.instructions[i],
+                                mat_kind,
+                                dst_vreg,
+                                mat_row,
+                            );
+                            let mat_prov = std::mem::take(
+                                &mut block.instructions[chain1.mat_idx + 1].provenance,
+                            );
+                            merge_provenance_data(&mut block.instructions[i].provenance, mat_prov);
+                            block.instructions.remove(chain1.mat_idx + 1);
+
+                            dec_vreg_use(use_counts, inner_vreg);
+                            dec_vreg_use(use_counts, const_vreg);
+                            rehomed_to_op0.push(sel_id);
+
+                            let new_meta = ChainMeta {
+                                head_cond: c2,
+                                out_cond: chain1.meta.out_cond,
+                                uniform_op: Some(op),
+                                chain_len: chain1.meta.chain_len + 1,
+                            };
+                            update_chain_meta(chain_metas, sel_id, new_meta);
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Advance per-instruction state.
+        let inst = &block.instructions[i];
+        if inst_writes_nzcv(inst, nzcv_units) {
+            if is_plain_compare(inst.kind) {
+                flag_chain_idxs.clear();
+                flag_chain_idxs.push(i);
+                live_plain_cmp = Some(i);
+            } else if is_ccmp(inst.kind) && !flag_chain_idxs.is_empty() {
+                flag_chain_idxs.push(i);
+                live_plain_cmp = None;
+            } else {
+                flag_chain_idxs.clear();
+                live_plain_cmp = None;
+            }
+        }
+
+        for op in &inst.operands {
+            if op.access.writes() {
+                const_01.retain(|&(r, _)| r != op.virtual_register);
+                bool_chains.retain(|c| c.vreg != op.virtual_register);
+            }
+        }
+
+        if is_simple_inst(inst, mem_access_insts) {
+            match inst.kind {
+                SelectedInstructionKind::MaterializeI64 { value }
+                    if inst.operands.len() == 1
+                        && inst.operands[0].access == RegisterOperandAccess::Def =>
+                {
+                    match value {
+                        IntegerValue::Unsigned(0) | IntegerValue::Signed(0) => {
+                            set_const(&mut const_01, inst.operands[0].virtual_register, 0);
+                        }
+                        IntegerValue::Unsigned(1) | IntegerValue::Signed(1) => {
+                            set_const(&mut const_01, inst.operands[0].virtual_register, 1);
+                        }
+                        _ => {}
+                    }
+                }
+                kind if SelectI64Condition::from_materialize_boolean(kind).is_some()
+                    && inst.operands.len() == 1
+                    && inst.operands[0].access == RegisterOperandAccess::Def
+                    && inst_reads_nzcv(inst, nzcv_units)
+                    && !flag_chain_idxs.is_empty() =>
+                {
+                    if let Some(cond) = SelectI64Condition::from_materialize_boolean(kind) {
+                        let meta = chain_metas
+                            .iter()
+                            .find(|&&(id, _)| id == inst.id)
+                            .map(|&(_, m)| m)
+                            .filter(|m| m.chain_len == flag_chain_idxs.len())
+                            .or_else(|| {
+                                (flag_chain_idxs.len() == 1).then_some(ChainMeta {
+                                    head_cond: cond,
+                                    out_cond: cond,
+                                    uniform_op: None,
+                                    chain_len: 1,
+                                })
+                            });
+                        if let Some(meta) = meta {
+                            let vreg = inst.operands[0].virtual_register;
+                            bool_chains.retain(|c| c.vreg != vreg);
+                            bool_chains.push(ActiveBoolChain {
+                                vreg,
+                                mat_idx: i,
+                                first_idx: flag_chain_idxs[0],
+                                last_idx: *flag_chain_idxs.last().unwrap(),
+                                meta,
+                            });
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    false
+}
+
+fn update_chain_meta(
+    chain_metas: &mut Vec<(SelectedInstructionId, ChainMeta)>,
+    id: SelectedInstructionId,
+    meta: ChainMeta,
+) {
+    if let Some(entry) = chain_metas.iter_mut().find(|(k, _)| *k == id) {
+        entry.1 = meta;
+    } else {
+        chain_metas.push((id, meta));
+    }
+}
+
+fn cleanup_dead_materialize_i64(
+    block: &mut SelectedBlock,
+    mem_access_insts: &[SelectedInstructionId],
+    origin_pairs: &[(SelectedInstructionId, VirtualRegisterId)],
+    multi_def_sorted: &[VirtualRegisterId],
+    use_counts: &[usize],
+) {
+    let len = block.instructions.len();
+    let mut delete = vec![false; len];
+    let mut removed_any = false;
+
+    for i in (0..len).rev() {
+        let inst = &block.instructions[i];
+        if !matches!(inst.kind, SelectedInstructionKind::MaterializeI64 { .. })
+            || !is_simple_inst(inst, mem_access_insts)
+            || !inst.implicit_defs.is_empty()
+            || !inst.clobbers.is_empty()
+            || inst.operands.len() != 1
+            || inst.operands[0].access != RegisterOperandAccess::Def
+        {
+            continue;
+        }
+        let def_vreg = inst.operands[0].virtual_register;
+        if vreg_use_count(use_counts, def_vreg) != 0
+            || multi_def_sorted.binary_search(&def_vreg).is_ok()
+            || other_origin_depends(origin_pairs, inst.id, Some(def_vreg), use_counts)
+        {
+            continue;
+        }
+        let later_host = ((i + 1)..len).find(|&k| !delete[k]);
+        if later_host.is_none() {
+            let can_transfer_to_term =
+                !matches!(
+                    block.terminator,
+                    SelectedTerminator::OperationInvokeNoNormal { .. }
+                        | SelectedTerminator::OperationTrap { .. }
+                ) && !terminator_successors(&block.terminator).iter().any(|s| {
+                    matches!(
+                        s.role,
+                        selected_instructions::SelectedSuccessorRole::OperationContinuation { .. }
+                    )
+                });
+            if (!can_transfer_to_term && !inst.provenance.work.is_empty())
+                || !inst.provenance.edges.is_empty()
+            {
+                continue;
+            }
+        }
+        let dead_prov = std::mem::take(&mut block.instructions[i].provenance);
+        if let Some(host_idx) = later_host {
+            merge_provenance_data(&mut block.instructions[host_idx].provenance, dead_prov);
+        } else {
+            let term_prov =
+                &mut selected_instructions::terminator_instruction_mut(&mut block.terminator)
+                    .provenance;
+            merge_provenance_data(term_prov, dead_prov);
+        }
+        delete[i] = true;
+        removed_any = true;
+    }
+
+    if removed_any {
+        let mut idx = 0usize;
+        block.instructions.retain(|_| {
+            let keep = !delete[idx];
+            idx += 1;
+            keep
+        });
+    }
+}

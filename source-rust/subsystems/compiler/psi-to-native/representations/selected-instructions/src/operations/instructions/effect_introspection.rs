@@ -613,7 +613,9 @@ impl SelectedInstructionKind {
             | Self::MaterializeBooleanI64LessThan
             | Self::MaterializeBooleanU64LessOrEqual
             | Self::MaterializeBooleanI64LessOrEqual
-            | Self::SelectI64 { .. } => InstructionEffect {
+            | Self::SelectI64 { .. }
+            | Self::ConditionalCompareI64 { .. }
+            | Self::ConditionalCompareI64Immediate { .. } => InstructionEffect {
                 memory: MemoryEffect::None,
                 may_trap: false,
                 touches_flags: true,
@@ -1089,6 +1091,8 @@ impl SelectedInstructionKind {
             | Self::CompareI64Zero
             | Self::CompareI64
             | Self::CompareI64Immediate { .. }
+            | Self::ConditionalCompareI64 { .. }
+            | Self::ConditionalCompareI64Immediate { .. }
             | Self::MaterializeI64 { .. }
             | Self::ExactDivideU64 { .. }
             | Self::ExactRemainderU64 { .. }

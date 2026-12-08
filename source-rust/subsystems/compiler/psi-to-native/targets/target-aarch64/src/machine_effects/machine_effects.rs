@@ -880,6 +880,17 @@ fn encoded_effects(
             effects.implicit_unit_defs = units("nzcv")?;
             effects
         }
+        S::ConditionalCompareI64 | S::ConditionalCompareI64Immediate => {
+            let reads = if semantic == S::ConditionalCompareI64 {
+                vec![0, 1]
+            } else {
+                vec![0]
+            };
+            let mut effects = plain(reads, vec![]);
+            effects.implicit_unit_uses = units("nzcv")?;
+            effects.implicit_unit_defs = units("nzcv")?;
+            effects
+        }
         S::MaterializeBooleanEqual
         | S::MaterializeBooleanU64LessThan
         | S::MaterializeBooleanI64LessThan

@@ -181,7 +181,10 @@ fn form_shape(kind: Kind) -> Result<(Family, usize, u32), Error> {
             (Family::ReturnAggregate, usize::from(fragment_count), 0)
         }
         Kind::ReturnUnit => (Family::ReturnUnit, 0, 0),
-        Kind::MultiplyAddI64 | Kind::ShiftedAluI64 { .. } => {
+        Kind::MultiplyAddI64
+        | Kind::ShiftedAluI64 { .. }
+        | Kind::ConditionalCompareI64 { .. }
+        | Kind::ConditionalCompareI64Immediate { .. } => {
             return Err(Error::AlternativeMismatch);
         }
         selected_instructions::layout_dependent_selected_transfers!()

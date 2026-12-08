@@ -398,6 +398,8 @@ pub fn target_register_environment_identity(
         selected_keys.scalar_float_compare_reg,
         selected_keys.scalar_float_compare_flags,
         selected_keys.select_i64,
+        selected_keys.conditional_compare_i64,
+        selected_keys.conditional_compare_i64_immediate,
         selected_keys.branch_if_zero,
         selected_keys.load8_frame,
         selected_keys.load16_frame,

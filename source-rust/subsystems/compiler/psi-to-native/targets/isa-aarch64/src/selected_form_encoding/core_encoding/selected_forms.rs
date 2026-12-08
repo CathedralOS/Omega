@@ -104,6 +104,8 @@ enum SimpleForm {
     Cmp0,
     CmpImm(IntegerValue),
     CmpReg,
+    CcmpReg(u8, u8),
+    CcmpImm(u8, u8, u8),
     Rri12(u32, IntegerValue),
     Rrr(u32),
     Rrrr(u32),
@@ -114,13 +116,14 @@ impl SimpleForm {
     const fn operands(self) -> usize {
         match self {
             Self::Fixed(_) => 0,
-            Self::Cset(_) | Self::Cmp0 | Self::CmpImm(_) => 1,
+            Self::Cset(_) | Self::Cmp0 | Self::CmpImm(_) | Self::CcmpImm(_, _, _) => 1,
             Self::Rr(_)
             | Self::Ror(_)
             | Self::Rr2(_, _)
             | Self::Copy
             | Self::RmRd(_)
             | Self::CmpReg
+            | Self::CcmpReg(_, _)
             | Self::Rri12(_, _) => 2,
             Self::Rrr(_) | Self::Rem(_) | Self::Csel(_) => 3,
             Self::Rrrr(_) => 4,
@@ -140,6 +143,8 @@ impl SimpleForm {
             | Self::Rri12(_, _) => (vec![0], vec![1], false, false),
             Self::Cmp0 | Self::CmpImm(_) => (vec![0], vec![], true, false),
             Self::CmpReg => (vec![0, 1], vec![], true, false),
+            Self::CcmpImm(_, _, _) => (vec![0], vec![], true, true),
+            Self::CcmpReg(_, _) => (vec![0, 1], vec![], true, true),
             Self::Rrr(_) | Self::Rem(_) => (vec![0, 1], vec![2], false, false),
             Self::Rrrr(_) => (vec![0, 1, 2], vec![3], false, false),
         }
@@ -173,6 +178,30 @@ impl SimpleForm {
             Self::Cmp0 => w.push(enc::cmp_imm(true, r[0], 0)),
             Self::CmpImm(imm) => w.push(enc::cmp_imm(true, r[0], u12(imm)?)),
             Self::CmpReg => w.push(enc::cmp_reg(r[0], r[1])),
+            Self::CcmpReg(cond, nzcv) => {
+                if nzcv > 15 {
+                    return Err(Error::EncodedFormMismatch);
+                }
+                w.push(
+                    0xfa40_0000
+                        | (u32::from(r[1]) << 16)
+                        | (u32::from(cond) << 12)
+                        | (u32::from(r[0]) << 5)
+                        | u32::from(nzcv),
+                );
+            }
+            Self::CcmpImm(imm5, cond, nzcv) => {
+                if imm5 > 31 || nzcv > 15 {
+                    return Err(Error::EncodedFormMismatch);
+                }
+                w.push(
+                    0xfa40_0800
+                        | (u32::from(imm5) << 16)
+                        | (u32::from(cond) << 12)
+                        | (u32::from(r[0]) << 5)
+                        | u32::from(nzcv),
+                );
+            }
             Self::Rri12(op, imm) => w.push(enc::rri12(op, r[1], r[0], u12(imm)?)),
             Self::Rrr(op) => w.push(enc::rrr(op, r[2], r[0], r[1])),
             Self::Rrrr(op) => w.push(
@@ -195,6 +224,22 @@ impl SimpleForm {
     }
 }
 
+const fn aarch64_select_cond(condition: selected_instructions::SelectI64Condition) -> u8 {
+    use selected_instructions::SelectI64Condition as C;
+    match condition {
+        C::Equal => enc::EQ,
+        C::NotEqual => enc::NE,
+        C::U64LessThan => enc::LO,
+        C::I64LessThan => enc::LT,
+        C::U64GreaterOrEqual => enc::HS,
+        C::I64GreaterOrEqual => enc::GE,
+        C::U64LessOrEqual => enc::LS,
+        C::I64LessOrEqual => enc::LE,
+        C::U64GreaterThan => enc::HI,
+        C::I64GreaterThan => enc::GT,
+    }
+}
+
 #[rustfmt::skip]
 fn simple_form(kind: Kind) -> Option<(Fam, SimpleForm)> {
     use SimpleForm as S;
@@ -206,22 +251,19 @@ fn simple_form(kind: Kind) -> Option<(Fam, SimpleForm)> {
         Kind::MaterializeBooleanI64LessThan => (Fam::MaterializeBooleanI64LessThan, S::Cset(enc::LT)),
         Kind::MaterializeBooleanU64LessOrEqual => (Fam::MaterializeBooleanU64LessOrEqual, S::Cset(enc::LS)),
         Kind::MaterializeBooleanI64LessOrEqual => (Fam::MaterializeBooleanI64LessOrEqual, S::Cset(enc::LE)),
-        Kind::SelectI64 { condition } => {
-            use selected_instructions::SelectI64Condition as C;
-            let cond = match condition {
-                C::Equal => enc::EQ,
-                C::NotEqual => enc::NE,
-                C::U64LessThan => enc::LO,
-                C::I64LessThan => enc::LT,
-                C::U64GreaterOrEqual => enc::HS,
-                C::I64GreaterOrEqual => enc::GE,
-                C::U64LessOrEqual => enc::LS,
-                C::I64LessOrEqual => enc::LE,
-                C::U64GreaterThan => enc::HI,
-                C::I64GreaterThan => enc::GT,
-            };
-            (Fam::SelectI64, S::Csel(cond))
-        }
+        Kind::SelectI64 { condition } => (Fam::SelectI64, S::Csel(aarch64_select_cond(condition))),
+        Kind::ConditionalCompareI64 { condition, nzcv } => (
+            Fam::ConditionalCompareI64,
+            S::CcmpReg(aarch64_select_cond(condition), nzcv),
+        ),
+        Kind::ConditionalCompareI64Immediate {
+            immediate,
+            condition,
+            nzcv,
+        } => (
+            Fam::ConditionalCompareI64Immediate,
+            S::CcmpImm(immediate, aarch64_select_cond(condition), nzcv),
+        ),
         Kind::ExtendIntegerWord(extension) => {
             // SBFM/UBFM extract and extend bits [0, bits) from the source.
             let base = if extension.is_signed() { 0x9340_0000 } else { 0xd340_0000 };

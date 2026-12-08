@@ -330,6 +330,8 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
             scalar_float_compare_reg: Some(crate::X86_64_SCALAR_FLOAT_COMPARE_REG),
             scalar_float_compare_flags: Some(crate::X86_64_SCALAR_FLOAT_COMPARE_FLAGS),
             select_i64: Some(crate::X86_64_SELECT_I64),
+            conditional_compare_i64: None,
+            conditional_compare_i64_immediate: None,
             branch_if_zero: None,
             load8_frame: Some(crate::X86_64_LOAD8_FRAME),
             load16_frame: Some(crate::X86_64_LOAD16_FRAME),
