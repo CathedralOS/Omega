@@ -36,7 +36,9 @@ use {compiler_source_to_psi}/representations/mono.omg as mono;
 use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg as lower;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use cli/standalone.omg as cli;
+use cli/standalone_core.omg as sa_cor;
 use cli/project_loader.omg as loader;
+use cli/project_loader_pool.omg as pl_pool;
 
 // --- Group 1: Extent-backed growable slab & linear conservation ---
 
@@ -1130,14 +1132,14 @@ machine g5_cross_batch_fixup_call_16k() -> bool terminates? {
 machine g6_build_dag_and_cycle(ts: @mutable |lex|::TokenStream) -> bool terminates? {
     let src: [u8; 121] = "let a = from_source(Source::Path { location: \"../foundation\" }); let b = from_source(Source::Bundled { name: \"system\" });";
     let lex_ok: bool = |lex|::lex_slice(@src[..], ts);
-    mutable deps: |cli|::BuildDepList;
+    mutable deps: |sa_cor|::BuildDepList;
     let parse_ok: bool = lex_ok && |cli|::parse_build_dependencies(@src[..], ts, @mutable deps)
         && deps.ok && deps.count == 2
         && deps.entries[0].kind == |cli|::DEP_SRC_PATH && deps.entries[0].loc_len == 13
         && deps.entries[1].kind == |cli|::DEP_SRC_BUNDLED && deps.entries[1].loc_len == 6;
 
     // Positive DAG: diamond 0 <- 1, 0 <- 2, 1 <- 3, 2 <- 3 => deterministic order [0, 1, 2, 3]
-    mutable dag: |cli|::BuildDag;
+    mutable dag: |sa_cor|::BuildDag;
     let init_ok: bool = |cli|::build_dag_init(@mutable dag, 4)
         && |cli|::build_dag_add_dep(@mutable dag, 1, 0)
         && |cli|::build_dag_add_dep(@mutable dag, 2, 0)
@@ -1156,7 +1158,7 @@ machine g6_build_dag_and_cycle(ts: @mutable |lex|::TokenStream) -> bool terminat
     parse_ok && dag_ok && neg_cyc && ok_chain
 
     machine test_build_chain_depth_and_cycle() -> bool terminates? {
-        mutable pool: |loader|::ProjectPool;
+        mutable pool: |pl_pool|::ProjectPool;
         |loader|::project_pool_init(@mutable pool);
         let p0: [u8; 6]  = "b0.omg";
         let p1: [u8; 13] = "sub/../b1.omg";

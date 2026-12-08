@@ -34,6 +34,7 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/macho64_arm64.omg as macho_a64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64_arm64.omg as pe_a64;
 use cli/standalone.omg as cli;
+use cli/standalone_core.omg as sa_cor;
 
 // --- Helpers ---
 
@@ -396,7 +397,7 @@ machine test_group9_build_and_cli(
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
-    mutable cfg: |cli|::BuildConfig;
+    mutable cfg: |sa_cor|::BuildConfig;
     mutable prov: |arena|::ProviderTable;
 
     // Positive: build.omg with all 5 hosted targets
@@ -414,9 +415,9 @@ machine test_group9_build_and_cli(
     let cmd1: [u8; 13] = "check app.omg";
     let cmd2: [u8; 32] = "run --target linux_arm64 app.omg";
     let cmd3: [u8; 57] = "build --target windows_arm64 --emit-psi out.psi build.omg";
-    let r1: |cli|::CliRequest = |cli|::parse_cli_line(@cmd1[..], |cli|::TGT_WINDOWS_X86_64);
-    let r2: |cli|::CliRequest = |cli|::parse_cli_line(@cmd2[..], |cli|::TGT_WINDOWS_X86_64);
-    let r3: |cli|::CliRequest = |cli|::parse_cli_line(@cmd3[..], |cli|::TGT_WINDOWS_X86_64);
+    let r1: |sa_cor|::CliRequest = |cli|::parse_cli_line(@cmd1[..], |cli|::TGT_WINDOWS_X86_64);
+    let r2: |sa_cor|::CliRequest = |cli|::parse_cli_line(@cmd2[..], |cli|::TGT_WINDOWS_X86_64);
+    let r3: |sa_cor|::CliRequest = |cli|::parse_cli_line(@cmd3[..], |cli|::TGT_WINDOWS_X86_64);
     let src_ok: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     let cli_pos: bool = r1.ok && r1.cmd == |cli|::CMD_CHECK
         && r2.ok && r2.cmd == |cli|::CMD_RUN && r2.target == |cli|::TGT_LINUX_ARM64
@@ -426,7 +427,7 @@ machine test_group9_build_and_cli(
 
     // Negative twin A: unknown `--target solaris_sparc` -> CHK_BUILD_UNKNOWN_TARGET
     let cmd_bad: [u8; 34] = "run --target solaris_sparc app.omg";
-    let r_bad: |cli|::CliRequest = |cli|::parse_cli_line(@cmd_bad[..], |cli|::TGT_WINDOWS_X86_64);
+    let r_bad: |sa_cor|::CliRequest = |cli|::parse_cli_line(@cmd_bad[..], |cli|::TGT_WINDOWS_X86_64);
     let neg_tgt: bool = !r_bad.ok && r_bad.err_code == |cli|::CHK_BUILD_UNKNOWN_TARGET;
 
     // Negative twin B: duplicate ProgramEntry bind -> CHK_BUILD_DUP_ENTRY
@@ -448,7 +449,7 @@ machine test_group9_enable_unsafe_part1(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    cfg: @mutable |cli|::BuildConfig,
+    cfg: @mutable |sa_cor|::BuildConfig,
     prov: @mutable |arena|::ProviderTable
 ) -> bool terminates? {
     // 1. Positive: all 4 core UnsafeAtom boundary traits admitted (bits 3,4,5,7 -> mask 4+8+16+64 = 92)
@@ -513,7 +514,7 @@ machine test_group9_enable_unsafe_part2(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
-    cfg: @mutable |cli|::BuildConfig,
+    cfg: @mutable |sa_cor|::BuildConfig,
     prov: @mutable |arena|::ProviderTable
 ) -> bool terminates? {
     // 7. End-to-end `cli_check_loaded_prog_prov` & `cli_build_loaded_prog_emit_mask_prov` with `upgrade_mutability`
@@ -548,7 +549,7 @@ machine test_group9_enable_unsafe(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
-    cfg: @mutable |cli|::BuildConfig,
+    cfg: @mutable |sa_cor|::BuildConfig,
     prov: @mutable |arena|::ProviderTable
 ) -> bool terminates? {
     test_group9_enable_unsafe_part1(ts, prog, ir, cs, cfg, prov)

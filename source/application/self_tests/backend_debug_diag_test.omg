@@ -19,6 +19,7 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/macho64_arm64.omg as macho;
 use cli/diagnostics.omg as diag;
 use cli/standalone.omg as cli;
+use cli/standalone_core.omg as sa_cor;
 
 machine rd_u16_le(b: @[u8], off: u64) -> u16
 requires off < 1000000, off + 2 <= b.length terminates? {
@@ -374,7 +375,7 @@ machine test_g6_diagnostics_renderer(
 // --- G7: Parallel Package Wave Scheduler (4-Package Diamond & Cycle Refusal) ---
 
 machine test_g7_package_wave_scheduler() -> bool terminates? {
-    mutable q: |cli|::PackageJobQueue;
+    mutable q: |sa_cor|::PackageJobQueue;
     |cli|::reset_job_queue(@mutable q);
     // 4-package diamond: 0 (root); 1 & 2 depend on 0; 3 depends on 1 & 2:
     let e0: bool = |cli|::enqueue_pkg_job(@mutable q, 100, 0);
@@ -382,13 +383,13 @@ machine test_g7_package_wave_scheduler() -> bool terminates? {
     let e2: bool = |cli|::enqueue_pkg_job(@mutable q, 102, 1); // bit 0
     let e3: bool = |cli|::enqueue_pkg_job(@mutable q, 103, 6); // bits 1 | 2
 
-    let w1: |cli|::WaveBatch = |cli|::schedule_next_wave(@q);
+    let w1: |sa_cor|::WaveBatch = |cli|::schedule_next_wave(@q);
     |cli|::mark_wave_complete(@mutable q, w1.wave_mask);
-    let w2: |cli|::WaveBatch = |cli|::schedule_next_wave(@q);
+    let w2: |sa_cor|::WaveBatch = |cli|::schedule_next_wave(@q);
     |cli|::mark_wave_complete(@mutable q, w2.wave_mask);
-    let w3: |cli|::WaveBatch = |cli|::schedule_next_wave(@q);
+    let w3: |sa_cor|::WaveBatch = |cli|::schedule_next_wave(@q);
     |cli|::mark_wave_complete(@mutable q, w3.wave_mask);
-    let w4: |cli|::WaveBatch = |cli|::schedule_next_wave(@q);
+    let w4: |sa_cor|::WaveBatch = |cli|::schedule_next_wave(@q);
 
     // Run full diamond via WorkerExecutor trait (`SequentialExecutor`):
     |cli|::reset_job_queue(@mutable q);
@@ -401,7 +402,7 @@ machine test_g7_package_wave_scheduler() -> bool terminates? {
     // Negative twin: 2-package cycle (0 <-> 1) refused with WAVE_CYCLE_ERR:
     |cli|::reset_job_queue(@mutable q);
     let _c0: bool = |cli|::enqueue_pkg_job(@mutable q, 200, 2) && |cli|::enqueue_pkg_job(@mutable q, 201, 1);
-    let cyc_w: |cli|::WaveBatch = |cli|::schedule_next_wave(@q);
+    let cyc_w: |sa_cor|::WaveBatch = |cli|::schedule_next_wave(@q);
     let cyc_cnt: u64 = |cli|::run_package_waves(@mutable q);
 
     e0 && e1 && e2 && e3
