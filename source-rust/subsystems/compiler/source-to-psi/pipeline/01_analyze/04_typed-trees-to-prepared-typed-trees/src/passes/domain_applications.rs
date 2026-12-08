@@ -4,12 +4,18 @@ use crate::source_state::{CallableApplication, TypedTrees, domain, types};
 use semantic_vocabulary::SemanticDomainId;
 use symbols::SymbolHandle;
 
-pub(crate) fn prepare(program: &mut TypedTrees) -> Vec<prepared_source::DomainSchema> {
+pub(crate) fn prepare(
+    program: &mut TypedTrees,
+    demanded: Option<&crate::source_state::references::DeclarationSelection>,
+) -> Vec<prepared_source::DomainSchema> {
     // A family's own predicates are checked even when no caller applies it.
     // Use the same argument substitution as for any other application.
     let mut schemas = Vec::new();
     for position in 0..program.domain_definitions().len() {
         let domain = program.domain_definitions().at(position);
+        if demanded.is_some_and(|d| !d.contains(domain.symbol)) {
+            continue;
+        }
         if domain.type_parameters.is_empty()
             || (domain.predicate_presence == language_core::DomainPredicatePresence::Absent
                 && domain.facts.is_empty()
@@ -223,7 +229,7 @@ mod tests {
                 .retain_domain_application(declaration, argument, indices)
                 .unwrap();
         }
-        assert!(prepare(&mut program).is_empty());
+        assert!(prepare(&mut program, None).is_empty());
         let rows = &program.applied_domain_applications;
         assert_eq!(
             rows.get(0)
@@ -246,7 +252,7 @@ mod tests {
             &TypeReferenceNode::Unit
         );
         let prepared = rows.clone();
-        assert!(prepare(&mut program).is_empty());
+        assert!(prepare(&mut program, None).is_empty());
         assert_eq!(program.applied_domain_applications, prepared);
     }
 }

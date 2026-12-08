@@ -237,6 +237,9 @@ pub(crate) struct EvaluatedValues {
     /// The declarations each evaluated constant's computation reached, as
     /// the order saw them. The receipt join compares exactly these.
     pub constant_reaches: super::constants::ConstantReaches,
+    /// The transitive closure of declarations demanded by this request, reused
+    /// by stage 04 to avoid specializing unused bundled-library trees.
+    pub demanded: crate::source_state::references::DeclarationSelection,
 }
 
 fn key(symbol: SymbolHandle) -> (u32, u32) {
@@ -307,6 +310,7 @@ pub(super) fn settle_in_demand_order(
     kinds: &mut [&mut dyn DemandedValues],
     dependencies: ComputationDependencyRows,
     mut first_program: Option<PreparedBuildMachineProgram>,
+    demanded: Option<Arc<crate::source_state::references::DeclarationSelection>>,
     accounting: &mut SourceCompletionAccounting,
     timings: &mut crate::CompileTimings,
 ) -> Result<(), Vec<Diagnostic>> {
@@ -362,6 +366,7 @@ pub(super) fn settle_in_demand_order(
                 demand.compilation.purpose,
                 demand.source_consent.clone(),
             )?
+            .with_demanded(demanded.clone())
             .with_shared_layouts(shared_layouts.clone()),
         };
         let mut judged = RoundProgram::from_calls(calls, number);

@@ -22,8 +22,22 @@ struct Read {
     expression: ExpressionHandle,
 }
 
-pub(crate) fn prepare(program: &mut TypedTrees) -> Result<(), String> {
-    let mut reads = reads(program)?;
+pub(crate) fn prepare(
+    program: &mut TypedTrees,
+    demanded: Option<&crate::source_state::references::DeclarationSelection>,
+) -> Result<(), String> {
+    let has_demanded_trait_default = program.conformances().iter().any(|conformance| {
+        conformance.rows.iter().any(|row| {
+            row.source == ConformanceRowSource::TraitDefault
+                && demanded.is_none_or(|d| {
+                    d.contains(row.realization_machine) || d.contains(conformance.symbol)
+                })
+        })
+    });
+    if !has_demanded_trait_default {
+        return Ok(());
+    }
+    let mut reads = reads(program, demanded)?;
     reads.sort_by_key(|read| (read.member.machine.arena_index(), read.binder.arena_index()));
     for member in reads.chunk_by(|left, right| left.member == right.member) {
         bind_member(program, member)?;
@@ -31,7 +45,10 @@ pub(crate) fn prepare(program: &mut TypedTrees) -> Result<(), String> {
     Ok(())
 }
 
-fn reads(program: &TypedTrees) -> Result<Vec<Read>, String> {
+fn reads(
+    program: &TypedTrees,
+    demanded: Option<&crate::source_state::references::DeclarationSelection>,
+) -> Result<Vec<Read>, String> {
     let mut owners = None;
     let mut reads = Vec::new();
     for (expression, node) in program.expression_table.iter_expressions_from(0) {
@@ -60,6 +77,7 @@ fn reads(program: &TypedTrees) -> Result<Vec<Read>, String> {
         let mut selected = None;
         for owner in owners.expression_owners(expression) {
             if let Some(member) = enclosing_default(program, owner, symbol.parent)
+                && demanded.is_none_or(|d| d.contains(member.machine))
                 && selected
                     .replace(member)
                     .is_some_and(|previous| previous != member)

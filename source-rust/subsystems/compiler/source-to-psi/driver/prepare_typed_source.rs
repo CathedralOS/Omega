@@ -120,14 +120,12 @@ impl<'request> SourcePreparationRequest<'request> {
                         .with_refusal_kind(DriverRefusalKind::AccountingValidationFailed),
                 ]
             })?;
-            Ok((program, evaluated.inputs))
+            Ok((program, evaluated.inputs, evaluated.demanded))
         })();
         accounting.release_constant_inputs();
         match result {
-            Ok((program, values)) => Ok(SettledSource {
-                program,
-                accounting,
-                selected_declarations: self
+            Ok((program, values, mut demanded)) => {
+                let selected_declarations: Vec<_> = self
                     .admission
                     .layout_scopes
                     .iter()
@@ -150,9 +148,20 @@ impl<'request> SourcePreparationRequest<'request> {
                             .copied()
                             .map(SelectedDeclaration::MachineApplication),
                     )
-                    .collect(),
-                values,
-            }),
+                    .collect();
+                for selection in &selected_declarations {
+                    if let SelectedDeclaration::Provider(provider) = selection {
+                        demanded.include(provider.declaration);
+                    }
+                }
+                Ok(SettledSource {
+                    program,
+                    accounting,
+                    selected_declarations,
+                    values,
+                    demanded: Some(demanded),
+                })
+            }
             Err(diagnostics) => Err(SourcePreparationFailure {
                 diagnostics,
                 accounting,

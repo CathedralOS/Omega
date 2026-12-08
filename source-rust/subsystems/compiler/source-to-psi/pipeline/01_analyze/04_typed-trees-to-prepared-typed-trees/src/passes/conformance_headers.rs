@@ -38,7 +38,12 @@ pub(crate) fn prepare_for_conformance(
 /// A concrete conformance supplies its required header even when no
 /// source call enters the member. Close the same requirement as an
 /// explicit call using the row's declaring (possibly inherited) scope.
-pub(crate) fn prepare(program: &mut TypedTrees) -> Result<(), String> {
+pub(crate) fn prepare(
+    program: &mut TypedTrees,
+    demanded: Option<&crate::source_state::references::DeclarationSelection>,
+    original_machines: usize,
+    original_conformances: usize,
+) -> Result<(), String> {
     let mut requests = Vec::new();
     let mut request = |receiver: AppliedTraitScope<'_>, required: &signature::StateSignature| {
         if !required.type_parameters.is_empty()
@@ -54,7 +59,18 @@ pub(crate) fn prepare(program: &mut TypedTrees) -> Result<(), String> {
             required.name.clone(),
         ));
     };
-    for conformance in program.conformances() {
+    for (position, conformance) in program.conformances().iter().enumerate() {
+        if position < original_conformances
+            && demanded.is_some_and(|d| {
+                !d.contains(conformance.symbol)
+                    && !conformance
+                        .rows
+                        .iter()
+                        .any(|row| d.contains(row.realization_machine))
+            })
+        {
+            continue;
+        }
         if !conformance.type_parameters.is_empty() || !conformance.lifetime_parameters.is_empty() {
             continue;
         }
@@ -72,7 +88,10 @@ pub(crate) fn prepare(program: &mut TypedTrees) -> Result<(), String> {
             }
         }
     }
-    for machine in program.machines() {
+    for (position, machine) in program.machines().iter().enumerate() {
+        if position < original_machines && demanded.is_some_and(|d| !d.contains(machine.symbol)) {
+            continue;
+        }
         for edge in program.machine_trait_conformances(machine) {
             if edge.arguments.is_empty() && edge.trait_lifetime_arguments.is_empty() {
                 continue;
@@ -88,7 +107,10 @@ pub(crate) fn prepare(program: &mut TypedTrees) -> Result<(), String> {
         }
     }
     let mut roots = Vec::new();
-    for machine in program.machines() {
+    for (position, machine) in program.machines().iter().enumerate() {
+        if position < original_machines && demanded.is_some_and(|d| !d.contains(machine.symbol)) {
+            continue;
+        }
         for formal in program.machine_type_parameters(machine) {
             if let crate::source_state::data::TypeParameterKind::Const { type_reference } =
                 formal.kind
@@ -100,7 +122,18 @@ pub(crate) fn prepare(program: &mut TypedTrees) -> Result<(), String> {
             }
         }
     }
-    for declaration in program.conformances() {
+    for (position, declaration) in program.conformances().iter().enumerate() {
+        if position < original_conformances
+            && demanded.is_some_and(|d| {
+                !d.contains(declaration.symbol)
+                    && !declaration
+                        .rows
+                        .iter()
+                        .any(|row| d.contains(row.realization_machine))
+            })
+        {
+            continue;
+        }
         let Some(application) = AppliedTraitScope::from_conformance(program, declaration) else {
             continue;
         };

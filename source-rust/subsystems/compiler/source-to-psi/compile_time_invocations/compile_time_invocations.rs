@@ -229,6 +229,7 @@ pub(crate) fn evaluate_specialized_const_arguments(
         &mut [&mut arguments],
         dependencies,
         None,
+        Some(std::sync::Arc::new(demanded)),
         accounting,
         &mut Default::default(),
     )?;
@@ -269,6 +270,7 @@ pub(crate) fn evaluate_specialized_layouts(
         &mut [&mut layouts],
         dependencies,
         None,
+        Some(std::sync::Arc::new(checked)),
         accounting,
         &mut Default::default(),
     )?;
@@ -330,6 +332,7 @@ pub(crate) fn evaluate_demanded_values_with_timings(
             start.elapsed().as_micros(),
         );
     }
+    let demanded_shared = std::sync::Arc::new(demanded);
     let first_program = timings.record_result(
         StageMeta::new(
             "preparation / check layout policies",
@@ -345,7 +348,8 @@ pub(crate) fn evaluate_demanded_values_with_timings(
                     demand.authority.clone(),
                     demand.compilation.purpose,
                     demand.source_consent.clone(),
-                )?;
+                )?
+                .with_demanded(Some(std::sync::Arc::clone(&demanded_shared)));
                 let precompiled = layouts.precompile_plans(
                     program,
                     &bootstrap,
@@ -363,6 +367,7 @@ pub(crate) fn evaluate_demanded_values_with_timings(
         &mut [&mut layouts, &mut plans, &mut arguments, &mut initializers],
         dependencies,
         first_program,
+        Some(std::sync::Arc::clone(&demanded_shared)),
         accounting,
         timings,
     )?;
@@ -375,8 +380,11 @@ pub(crate) fn evaluate_demanded_values_with_timings(
             .map(|(symbol, reached)| (*symbol, reached.clone())),
     );
     inputs.extend(constants);
+    let demanded = std::sync::Arc::try_unwrap(demanded_shared)
+        .unwrap_or_else(|shared| (*shared).clone());
     Ok(EvaluatedValues {
         inputs,
         constant_reaches,
+        demanded,
     })
 }

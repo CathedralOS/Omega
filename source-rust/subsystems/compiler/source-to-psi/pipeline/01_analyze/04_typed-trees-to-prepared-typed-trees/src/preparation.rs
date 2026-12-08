@@ -79,6 +79,11 @@ pub trait SpecializedDemand {
 pub struct PreparationValues<'a> {
     pub materialized: &'a [prepared_source::ValueInputs],
     pub specialized: Option<&'a mut dyn SpecializedDemand>,
+    /// When present, restricts specialization, default-argument binding,
+    /// conformance-header instantiation, and domain-schema preparation to the
+    /// declarations in this demanded closure (plus any declarations generated
+    /// while preparing them).
+    pub demanded: Option<&'a crate::source_state::references::DeclarationSelection>,
 }
 
 impl<'a, T: AsRef<[prepared_source::ValueInputs]> + ?Sized> From<&'a T> for PreparationValues<'a> {
@@ -86,6 +91,7 @@ impl<'a, T: AsRef<[prepared_source::ValueInputs]> + ?Sized> From<&'a T> for Prep
         Self {
             materialized: values.as_ref(),
             specialized: None,
+            demanded: None,
         }
     }
 }
@@ -108,6 +114,7 @@ pub fn prepare_typed_trees<'a>(
     let PreparationValues {
         materialized,
         mut specialized,
+        demanded,
     } = values.into();
     let mut values = materialized.to_vec();
     passes::integer_families::prepare(&mut program).map_err(|reason| {
@@ -132,15 +139,23 @@ pub fn prepare_typed_trees<'a>(
             ]
         })?;
     }
-    passes::default_arguments::prepare(&mut program).map_err(|reason| {
+    passes::default_arguments::prepare(&mut program, demanded).map_err(|reason| {
         vec![
             Diagnostic::error(reason)
                 .with_refusal_kind(PreparationRefusalKind::DefaultArgumentBindingFailed),
         ]
     })?;
-    let entries = passes::specialization::prepare_selected(&mut program, selected)?;
+    let original_machines = program.machines().len();
+    let original_conformances = program.conformances().len();
+    let entries = passes::specialization::prepare_selected(&mut program, selected, demanded)?;
     let first_requirement_type = program.type_reference_table.type_reference_count();
-    passes::conformance_headers::prepare(&mut program).map_err(|reason| {
+    passes::conformance_headers::prepare(
+        &mut program,
+        demanded,
+        original_machines,
+        original_conformances,
+    )
+    .map_err(|reason| {
         vec![
             Diagnostic::error(reason)
                 .with_refusal_kind(PreparationRefusalKind::ConformanceHeaderPreparationFailed),
@@ -163,7 +178,7 @@ pub fn prepare_typed_trees<'a>(
         ]
     })?;
     let first_domain_type = program.type_reference_table.type_reference_count();
-    let domain_schemas = passes::domain_applications::prepare(&mut program);
+    let domain_schemas = passes::domain_applications::prepare(&mut program, demanded);
     // Machine and data specializations can close const expressions that were
     // open in the template (`u<bits::<T>()>`, `[u8; bits::<T>()]`). Settle
     // those expressions before integer-family reduction and specialized layout
@@ -358,5 +373,89 @@ mod tests {
         let before = program.clone();
         let frozen = prepare_typed_trees(program, &[], &[]).unwrap();
         assert_eq!(frozen.into_inner(), before);
+    }
+
+    #[test]
+    fn demanded_selection_skips_undemanded_domain_schemas() {
+        use crate::source_state::data::{TypeParameter, TypeParameterKind};
+        use crate::source_state::domain::DomainDefinition;
+        use crate::source_state::name::Identifier;
+        use crate::source_state::references::DeclarationSelection;
+        use crate::source_state::types::TypeReferenceNode;
+        use crate::source_symbols::SymbolTableBuilder;
+        use symbols::{SymbolKind, SymbolNameRef};
+
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let domains = builder.insert_children(
+            root,
+            [
+                (SymbolKind::Domain, SymbolNameRef::Static("Demanded")),
+                (SymbolKind::Domain, SymbolNameRef::Static("Unused")),
+            ],
+        );
+        let demanded_sym = domains.handle_at(0);
+        let unused_sym = domains.handle_at(1);
+        let demanded_param = builder
+            .insert_children(
+                demanded_sym,
+                [(SymbolKind::TypeParameter, SymbolNameRef::Static("T"))],
+            )
+            .handle_at(0);
+        let unused_param = builder
+            .insert_children(
+                unused_sym,
+                [(SymbolKind::TypeParameter, SymbolNameRef::Static("U"))],
+            )
+            .handle_at(0);
+        let mut program = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        for (sym, name, param, param_name) in [
+            (demanded_sym, "Demanded", demanded_param, "T"),
+            (unused_sym, "Unused", unused_param, "U"),
+        ] {
+            let target = program
+                .type_reference_table
+                .insert(TypeReferenceNode::Named {
+                    symbol: param,
+                    name: Identifier::generated(param_name),
+                });
+            let parameters = program.data_type_parameters.insert_many([TypeParameter {
+                symbol: param,
+                name: Identifier::generated(param_name),
+                kind: TypeParameterKind::Type,
+                ..Default::default()
+            }]);
+            let identity = program.semantic_domains.intern(name);
+            program.push_domain_definition(DomainDefinition {
+                symbol: sym,
+                name: Identifier::generated(name),
+                target_type: target,
+                type_parameters: parameters,
+                predicate_presence: language_core::DomainPredicatePresence::Present,
+                semantic_id: identity,
+                ..Default::default()
+            });
+        }
+        let mut selection = DeclarationSelection::from_symbols([demanded_sym]);
+        selection.include(demanded_sym);
+        let prepared = prepare_typed_trees(
+            program,
+            PreparationValues {
+                materialized: &[],
+                specialized: None,
+                demanded: Some(&selection),
+            },
+            &[],
+        )
+        .unwrap();
+        let schemas: Vec<_> = prepared
+            .domain_schemas()
+            .iter()
+            .map(|schema| schema.declaration)
+            .collect();
+        assert_eq!(schemas, vec![demanded_sym]);
     }
 }

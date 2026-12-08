@@ -810,6 +810,7 @@ fn each_value_is_evaluated_once_after_the_values_it_reads() {
     let EvaluatedValues {
         inputs: values,
         constant_reaches,
+        ..
     } = evaluate_with_reaches(&mut typed, request(&[entry]), None, &mut accounting).unwrap();
     // One invocation per value, each named by the declaration that asked,
     // and none before a value it reads.
@@ -1428,6 +1429,7 @@ fn one_round_freezes_the_callers_of_its_constants_and_its_arguments() {
     let EvaluatedValues {
         inputs: values,
         constant_reaches,
+        ..
     } = evaluate_with_reaches(&mut typed, request(&[entry]), None, &mut accounting).unwrap();
     let mut evaluated = evaluations(&typed, &accounting);
     evaluated.sort();
