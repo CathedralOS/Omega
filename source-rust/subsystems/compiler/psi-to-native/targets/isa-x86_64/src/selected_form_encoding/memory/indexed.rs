@@ -34,17 +34,11 @@ fn encode_bytes(width: u16, [base, index, dst]: [u8; 3]) -> Vec<u8> {
         2 => bytes.extend([0x0f, 0xb7]),
         _ => bytes.push(0x8b),
     }
-    let mode = if width == 1 {
-        2
-    } else {
-        u8::from(base & 7 == 5)
-    };
+    let mode = u8::from(base & 7 == 5);
     bytes.push(modrm(mode, dst, 4));
     bytes.push(((width.trailing_zeros() as u8) << 6) | ((index & 7) << 3) | (base & 7));
     if mode == 1 {
         bytes.push(0);
-    } else if mode == 2 {
-        bytes.extend([0; 4]);
     }
     bytes
 }

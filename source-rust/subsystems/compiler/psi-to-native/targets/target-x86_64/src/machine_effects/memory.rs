@@ -782,7 +782,7 @@ pub(super) fn declaration(
                 index_operand: 1,
                 byte_count: 1,
             },
-            Size::ExactBytes(9),
+            crate::encoder_resolved(5, Some(6)),
         ),
         Semantic::Load8 | Semantic::Load16 => (
             MachineMemoryEffect::ReadPointerV1,

@@ -830,7 +830,7 @@ fn size(semantic: Semantic) -> Size {
         Semantic::CompareI64Zero | Semantic::CompareI64 => Size::ExactBytes(3),
         // A copy between the same register encodes to nothing.
         Semantic::CopyI64 => crate::encoder_resolved(0, Some(3)),
-        Semantic::CompareI64Immediate => Size::ExactBytes(7),
+        Semantic::CompareI64Immediate => crate::encoder_resolved(4, Some(7)),
         Semantic::Float32ToBits | Semantic::BitsToFloat32 => crate::encoder_resolved(4, Some(5)),
         Semantic::Float64ToBits | Semantic::BitsToFloat64 => Size::ExactBytes(5),
         Semantic::PackedMaterializeZero
@@ -1007,7 +1007,7 @@ fn size(semantic: Semantic) -> Size {
         Semantic::ShiftLeftI64Immediate
         | Semantic::ShiftRightU64Immediate
         | Semantic::ShiftRightI64Immediate => crate::encoder_resolved(4, Some(7)),
-        Semantic::BitwiseAndI64Mask => crate::encoder_resolved(7, Some(10)),
+        Semantic::BitwiseAndI64Mask => crate::encoder_resolved(4, Some(10)),
         Semantic::ConditionalBranchNonZero
         | Semantic::ConditionalBranchZero
         | Semantic::ConditionalBranchU64LessThan

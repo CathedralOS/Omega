@@ -307,7 +307,7 @@ fn expected_size(
                 MachineSizeKnowledge::ExactBytes(41)
             }
             SaturatingMultiply(_) => MachineSizeKnowledge::ExactBytes(24),
-            CompareI64Immediate => MachineSizeKnowledge::ExactBytes(7),
+            CompareI64Immediate => resolved(4, 7),
             BitwiseAndI64 | BitwiseXorI64 => resolved(3, 6),
             ByteViewAddress | WrappingAddI64 | ExactAddI64 => resolved(4, 5),
             ExactAddI64Immediate | ExactSubtractI64Immediate => resolved(4, 8),
