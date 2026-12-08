@@ -2730,6 +2730,9 @@ pub(super) fn fuse_neon_reg_ops(
                             inst.kind = SelectedInstructionKind::PackedMulAddI32x4Reg;
                             inst.constraint = key;
                             inst.operands = make_operands(row, &[a, b, c, dst]);
+                            inst.implicit_uses = row.implicit_uses.clone();
+                            inst.implicit_defs = row.implicit_defs.clone();
+                            inst.clobbers = row.clobbers.clone();
                             fused_transfers.push((b_idx, mul_idx, i_idx));
                         }
                     }

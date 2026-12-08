@@ -373,13 +373,30 @@ impl BlockEntry {
                 if !instruction.clobbers.is_empty() || !instruction.implicit_defs.is_empty() {
                     unit_writer_indices.push(index);
                 }
-                if matches!(
-                    instruction.kind,
+                match instruction.kind {
                     crate::SelectedInstructionKind::CopyI64
-                        | crate::SelectedInstructionKind::CopyFloat64
-                ) {
-                    if let [source, destination] = instruction.operands.as_slice() {
-                        if source.virtual_register != destination.virtual_register {
+                    | crate::SelectedInstructionKind::CopyFloat64
+                    | crate::SelectedInstructionKind::PackedCopy128Reg
+                    | crate::SelectedInstructionKind::PackedCopy256Reg => {
+                        if let [source, destination] = instruction.operands.as_slice() {
+                            if source.virtual_register != destination.virtual_register {
+                                copy_affinities.push(CopyAffinity {
+                                    block: self.block.id,
+                                    instruction: instruction.id,
+                                    source: source.virtual_register,
+                                    destination: destination.virtual_register,
+                                });
+                            }
+                        } else {
+                            has_malformed_copy = true;
+                        }
+                    }
+                    crate::SelectedInstructionKind::PackedFmaF32x4Reg
+                    | crate::SelectedInstructionKind::PackedFmaF64x2Reg
+                    | crate::SelectedInstructionKind::PackedMulAddI32x4Reg => {
+                        if let [_, _, source, destination] = instruction.operands.as_slice()
+                            && source.virtual_register != destination.virtual_register
+                        {
                             copy_affinities.push(CopyAffinity {
                                 block: self.block.id,
                                 instruction: instruction.id,
@@ -387,9 +404,22 @@ impl BlockEntry {
                                 destination: destination.virtual_register,
                             });
                         }
-                    } else {
-                        has_malformed_copy = true;
                     }
+                    crate::SelectedInstructionKind::PackedFmaF32x8Reg
+                    | crate::SelectedInstructionKind::PackedBitSelectF32x4Reg
+                    | crate::SelectedInstructionKind::PackedBitSelectI16x8Reg => {
+                        if let [source, _, _, destination] = instruction.operands.as_slice()
+                            && source.virtual_register != destination.virtual_register
+                        {
+                            copy_affinities.push(CopyAffinity {
+                                block: self.block.id,
+                                instruction: instruction.id,
+                                source: source.virtual_register,
+                                destination: destination.virtual_register,
+                            });
+                        }
+                    }
+                    _ => {}
                 }
                 if matches!(instruction.kind, MaterializeI64 { .. })
                     && let [operand] = instruction.operands.as_slice()
@@ -1446,5 +1476,98 @@ mod span_tests {
         assert_eq!(moved_insns.as_ptr(), ptr_before);
         shared_copy.replace_block_contents(0, moved_insns, moved_term);
         assert_eq!(shared_copy[0].instructions.as_ptr(), ptr_before);
+    }
+
+    #[test]
+    fn block_copy_affinities_cover_packed_copies_fma_and_bit_select() {
+        let op = |index: u16, reg: u32, access: RegisterOperandAccess| SelectedOperand {
+            operand: index,
+            virtual_register: VirtualRegisterId(reg),
+            access,
+            class: RegisterClassId(0),
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let inst = |id: u32, kind: SelectedInstructionKind, operands: Vec<SelectedOperand>| {
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint: RegisterConstraintKey::instruction(1),
+                operands,
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            }
+        };
+        let blocks: SelectedBlocks = vec![SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![
+                inst(
+                    0,
+                    SelectedInstructionKind::PackedCopy128Reg,
+                    vec![
+                        op(0, 1, RegisterOperandAccess::Use),
+                        op(1, 2, RegisterOperandAccess::Def),
+                    ],
+                ),
+                inst(
+                    1,
+                    SelectedInstructionKind::PackedCopy256Reg,
+                    vec![
+                        op(0, 3, RegisterOperandAccess::Use),
+                        op(1, 4, RegisterOperandAccess::Def),
+                    ],
+                ),
+                inst(
+                    2,
+                    SelectedInstructionKind::PackedFmaF32x4Reg,
+                    vec![
+                        op(0, 10, RegisterOperandAccess::Use),
+                        op(1, 11, RegisterOperandAccess::Use),
+                        op(2, 12, RegisterOperandAccess::Use),
+                        op(3, 13, RegisterOperandAccess::Def),
+                    ],
+                ),
+                inst(
+                    3,
+                    SelectedInstructionKind::PackedFmaF32x8Reg,
+                    vec![
+                        op(0, 20, RegisterOperandAccess::Use),
+                        op(1, 21, RegisterOperandAccess::Use),
+                        op(2, 22, RegisterOperandAccess::Use),
+                        op(3, 23, RegisterOperandAccess::Def),
+                    ],
+                ),
+                inst(
+                    4,
+                    SelectedInstructionKind::PackedBitSelectF32x4Reg,
+                    vec![
+                        op(0, 30, RegisterOperandAccess::Use),
+                        op(1, 31, RegisterOperandAccess::Use),
+                        op(2, 32, RegisterOperandAccess::Use),
+                        op(3, 33, RegisterOperandAccess::Def),
+                    ],
+                ),
+            ],
+            terminator: SelectedTerminator::Return {
+                instruction: inst(5, SelectedInstructionKind::ReturnUnit, vec![]),
+                psi_return_edge: EdgeId::new(1).unwrap(),
+            },
+        }]
+        .into();
+
+        let (affinities, malformed) = blocks.block_copy_affinities(0).unwrap();
+        assert!(!malformed);
+        let pairs: Vec<(u32, u32, u32)> = affinities
+            .iter()
+            .map(|a| (a.instruction.0, a.source.0, a.destination.0))
+            .collect();
+        assert_eq!(
+            pairs,
+            vec![(0, 1, 2), (1, 3, 4), (2, 12, 13), (3, 20, 23), (4, 30, 33)]
+        );
     }
 }

@@ -1104,38 +1104,6 @@ pub fn aarch64_register_constraint_catalog(
             ],
         ),
         (
-            AARCH64_PACKED_FMA_F32X4_REG,
-            vec![
-                allocatable(0, RegisterOperandAccess::Use, VECTOR128),
-                allocatable(1, RegisterOperandAccess::Use, VECTOR128),
-                allocatable(2, RegisterOperandAccess::Use, VECTOR128),
-                RegisterOperandConstraint {
-                    operand: 3,
-                    access: RegisterOperandAccess::Def,
-                    class: VECTOR128,
-                    fixed_view: None,
-                    tied_to: None,
-                    early_clobber: true,
-                },
-            ],
-        ),
-        (
-            AARCH64_PACKED_FMA_F64X2_REG,
-            vec![
-                allocatable(0, RegisterOperandAccess::Use, VECTOR128),
-                allocatable(1, RegisterOperandAccess::Use, VECTOR128),
-                allocatable(2, RegisterOperandAccess::Use, VECTOR128),
-                RegisterOperandConstraint {
-                    operand: 3,
-                    access: RegisterOperandAccess::Def,
-                    class: VECTOR128,
-                    fixed_view: None,
-                    tied_to: None,
-                    early_clobber: true,
-                },
-            ],
-        ),
-        (
             AARCH64_PACKED_ABS_DIFF_I16X8_REG,
             vec![
                 allocatable(0, RegisterOperandAccess::Use, VECTOR128),
@@ -1848,6 +1816,24 @@ pub fn aarch64_register_constraint_catalog(
             vec![
                 allocatable(0, RegisterOperandAccess::Use, VECTOR128),
                 allocatable(1, RegisterOperandAccess::Def, VECTOR128),
+            ],
+        ),
+        (
+            AARCH64_PACKED_FMA_F32X4_REG,
+            vec![
+                allocatable(0, RegisterOperandAccess::Use, VECTOR128),
+                allocatable(1, RegisterOperandAccess::Use, VECTOR128),
+                allocatable(2, RegisterOperandAccess::Use, VECTOR128),
+                allocatable(3, RegisterOperandAccess::Def, VECTOR128),
+            ],
+        ),
+        (
+            AARCH64_PACKED_FMA_F64X2_REG,
+            vec![
+                allocatable(0, RegisterOperandAccess::Use, VECTOR128),
+                allocatable(1, RegisterOperandAccess::Use, VECTOR128),
+                allocatable(2, RegisterOperandAccess::Use, VECTOR128),
+                allocatable(3, RegisterOperandAccess::Def, VECTOR128),
             ],
         ),
     ] {

@@ -69,26 +69,55 @@ pub(super) fn derive(
             continue;
         }
         for instruction in &block.instructions {
-            if !matches!(
-                instruction.kind,
-                SelectedInstructionKind::CopyI64 | SelectedInstructionKind::CopyFloat64
-            ) {
-                continue;
+            match instruction.kind {
+                SelectedInstructionKind::CopyI64
+                | SelectedInstructionKind::CopyFloat64
+                | SelectedInstructionKind::PackedCopy128Reg
+                | SelectedInstructionKind::PackedCopy256Reg => {
+                    let [source, destination] = instruction.operands.as_slice() else {
+                        return Err(LiveRangeError::FunctionMismatch {
+                            function: function_index,
+                        });
+                    };
+                    if source.virtual_register != destination.virtual_register {
+                        rows.push(CopyAffinity {
+                            block: block.id,
+                            instruction: instruction.id,
+                            source: source.virtual_register,
+                            destination: destination.virtual_register,
+                        });
+                    }
+                }
+                SelectedInstructionKind::PackedFmaF32x4Reg
+                | SelectedInstructionKind::PackedFmaF64x2Reg
+                | SelectedInstructionKind::PackedMulAddI32x4Reg => {
+                    if let [_, _, source, destination] = instruction.operands.as_slice()
+                        && source.virtual_register != destination.virtual_register
+                    {
+                        rows.push(CopyAffinity {
+                            block: block.id,
+                            instruction: instruction.id,
+                            source: source.virtual_register,
+                            destination: destination.virtual_register,
+                        });
+                    }
+                }
+                SelectedInstructionKind::PackedFmaF32x8Reg
+                | SelectedInstructionKind::PackedBitSelectF32x4Reg
+                | SelectedInstructionKind::PackedBitSelectI16x8Reg => {
+                    if let [source, _, _, destination] = instruction.operands.as_slice()
+                        && source.virtual_register != destination.virtual_register
+                    {
+                        rows.push(CopyAffinity {
+                            block: block.id,
+                            instruction: instruction.id,
+                            source: source.virtual_register,
+                            destination: destination.virtual_register,
+                        });
+                    }
+                }
+                _ => {}
             }
-            let [source, destination] = instruction.operands.as_slice() else {
-                return Err(LiveRangeError::FunctionMismatch {
-                    function: function_index,
-                });
-            };
-            if source.virtual_register == destination.virtual_register {
-                continue;
-            }
-            rows.push(CopyAffinity {
-                block: block.id,
-                instruction: instruction.id,
-                source: source.virtual_register,
-                destination: destination.virtual_register,
-            });
         }
     }
     if rows.windows(2).any(|w| w[0] > w[1]) {
