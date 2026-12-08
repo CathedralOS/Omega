@@ -33,6 +33,15 @@ pub fn compositions(
     caller: &TerminalMachine,
     operation: &Operation,
 ) -> Result<Vec<ContentPartitionComposition>, &'static str> {
+    compositions_with(module, None, caller, operation)
+}
+
+pub(super) fn compositions_with(
+    module: &TerminalModule,
+    analyses: Option<&crate::ModuleAnalyses<'_>>,
+    caller: &TerminalMachine,
+    operation: &Operation,
+) -> Result<Vec<ContentPartitionComposition>, &'static str> {
     let OperationKind::BoundaryCall {
         boundary,
         structural_arguments,
@@ -45,6 +54,10 @@ pub fn compositions(
     let declaration = module
         .boundary_machine(*boundary)
         .ok_or("content call has no declared requirement")?;
+    let types = crate::descriptor_lifetimes::locations::IndexedOrSlice::new(
+        analyses.map(crate::ModuleAnalyses::types),
+        &module.types.structural_types,
+    );
     let mut rows = Vec::new();
     for guarantee in &declaration.content_guarantees {
         let BoundaryContentGuarantee::Conservation(guarantee) = guarantee else {
@@ -61,6 +74,8 @@ pub fn compositions(
             .ok_or("content composition needs an owned structural result")?;
         let call = Call {
             module,
+            analyses,
+            types,
             caller,
             declaration,
             result,
@@ -80,11 +95,12 @@ pub fn compositions(
 /// substitutions, consumed claims and the actual returned claim binding together.
 fn for_machine(
     module: &TerminalModule,
+    analyses: Option<&crate::ModuleAnalyses<'_>>,
     machine: &TerminalMachine,
 ) -> Result<Vec<ContentPartitionComposition>, &'static str> {
     let mut rows = Vec::new();
     for operation in machine.operations() {
-        rows.extend(compositions(module, machine, operation)?);
+        rows.extend(compositions_with(module, analyses, machine, operation)?);
     }
     rows.sort_unstable();
     Ok(rows)
@@ -96,7 +112,7 @@ pub(super) fn verify_compositions_in(
     machine: &TerminalMachine,
 ) -> Result<(), &'static str> {
     let module = analyses.module();
-    let expected = for_machine(module, machine)?;
+    let expected = for_machine(module, Some(analyses), machine)?;
     let mut actual = Vec::new();
     for row in &machine.content_partition_compositions {
         let producer = machine
@@ -123,8 +139,10 @@ pub(super) fn verify_compositions_in(
     Ok(())
 }
 
-struct Call<'a> {
+struct Call<'a, 'm> {
     module: &'a TerminalModule,
+    analyses: Option<&'a crate::ModuleAnalyses<'m>>,
+    types: crate::descriptor_lifetimes::locations::IndexedOrSlice<'a>,
     caller: &'a TerminalMachine,
     declaration: &'a BoundaryMachineDeclaration,
     result: &'a StructuralOperationResult,
@@ -132,7 +150,7 @@ struct Call<'a> {
     receipts: &'a [CompletionReceipt],
 }
 
-impl Call<'_> {
+impl Call<'_, '_> {
     fn input(
         &self,
         source: &ContentStructuralPlace,
@@ -154,7 +172,7 @@ impl Call<'_> {
             return Err("content conservation input has no owned claim transfer");
         }
         let path = structural_path(
-            self.module.types.structural_types.iter(),
+            self.types,
             &self.module.identities,
             formal.structural_type,
             &source.segments,
@@ -169,12 +187,8 @@ impl Call<'_> {
             .caller
             .structural_place_type(argument.place)
             .ok_or("content input actual has no structural carrier")?;
-        let actual = crate::runtime_structural_path_tip(
-            self.module.types.structural_types.iter(),
-            actual_type,
-            &argument.path,
-        )
-        .ok_or("content call actual does not select a structural carrier")?;
+        let actual = crate::runtime_structural_path_tip(self.types, actual_type, &argument.path)
+            .ok_or("content call actual does not select a structural carrier")?;
         if actual.id != formal.structural_type {
             return Err("content call actual does not match its formal carrier");
         }
@@ -200,7 +214,7 @@ impl Call<'_> {
             return Err("content call requires the active case of its projected input claim");
         }
         let segments = content_path(
-            self.module.types.structural_types.iter(),
+            self.types,
             &self.module.identities,
             actual_type,
             &actual_path,
@@ -222,7 +236,7 @@ impl Call<'_> {
         carrier: semantic_vocabulary::StructuralTypeId,
     ) -> Result<ContentStructuralPlace, &'static str> {
         let path = structural_path(
-            self.module.types.structural_types.iter(),
+            self.types,
             &self.module.identities,
             carrier,
             &source.segments,
@@ -268,7 +282,7 @@ impl Call<'_> {
         let mut inputs = BTreeSet::new();
         let mut has_output = false;
         let mut substitutions = BTreeMap::new();
-        let mut origins = ancestry::OriginTraversal::new();
+        let mut origins = ancestry::OriginTraversal::new().with_analyses(self.analyses);
         law.try_for_each_projection(|projection, source| {
             let owner = self
                 .module

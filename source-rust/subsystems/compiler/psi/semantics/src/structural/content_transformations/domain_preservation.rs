@@ -302,7 +302,7 @@ fn visit_scalar_fields(
 
 /// Resolve a content expression's field names against its exact structural carrier.
 pub fn content_scalar_path<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     identities: &TerminalIdentityTable,
     carrier: StructuralTypeId,
     path: &[String],
@@ -310,7 +310,7 @@ pub fn content_scalar_path<'a>(
     let mut current = carrier;
     let mut canonical = Vec::with_capacity(path.len());
     for (index, identity) in path.iter().enumerate() {
-        let declaration = exactly_one(types.clone(), |declaration| declaration.id == current)?;
+        let declaration = types.unique(current)?;
         let field = exactly_one(declaration.shape.direct_fields()?.iter(), |field| {
             identities.text(field.identity) == Some(identity.as_str())
                 && !field.relevance.is_erased()

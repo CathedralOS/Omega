@@ -455,6 +455,86 @@ impl<'a> crate::StructuralDeclarations<'a> for &StructuralTypeIndex<'a> {
     }
 }
 
+/// Type-declaration lookup that uses an already-built `StructuralTypeIndex`
+/// when one is available and falls back to scanning the slice otherwise.
+#[derive(Clone, Copy)]
+pub(crate) enum IndexedOrSlice<'a> {
+    Indexed(&'a StructuralTypeIndex<'a>),
+    Slice(&'a [StructuralTypeDeclaration]),
+}
+
+impl<'a> IndexedOrSlice<'a> {
+    pub(crate) fn new(
+        types: Option<&'a StructuralTypeIndex<'a>>,
+        declarations: &'a [StructuralTypeDeclaration],
+    ) -> Self {
+        match types {
+            Some(index) => Self::Indexed(index),
+            None => Self::Slice(declarations),
+        }
+    }
+}
+
+impl<'a> crate::StructuralDeclarations<'a> for IndexedOrSlice<'a> {
+    fn find_declaration(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
+        match self {
+            Self::Indexed(index) => StructuralTypeIndex::find(index, id),
+            Self::Slice(declarations) => declarations.iter().find(|row| row.id == id),
+        }
+    }
+
+    fn any_with_id(
+        &self,
+        id: StructuralTypeId,
+        predicate: impl Fn(&StructuralTypeDeclaration) -> bool,
+    ) -> bool {
+        match self {
+            Self::Indexed(index) => StructuralTypeIndex::any_with_id(index, id, predicate),
+            Self::Slice(declarations) => declarations
+                .iter()
+                .any(|row| row.id == id && predicate(row)),
+        }
+    }
+
+    fn unique(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
+        match self {
+            Self::Indexed(index) => StructuralTypeIndex::unique(index, id),
+            Self::Slice(declarations) => declarations.iter().unique(id),
+        }
+    }
+
+    fn representation_view(
+        &self,
+        view: StructuralTypeId,
+        stored: Option<ScalarType>,
+    ) -> Option<&'a StructuralTypeDeclaration> {
+        match self {
+            Self::Indexed(index) => index.representation_view(view, stored),
+            Self::Slice(declarations) => declarations.iter().representation_view(view, stored),
+        }
+    }
+
+    fn inline_carrier(
+        &self,
+        field: &StructuralFieldDeclaration,
+    ) -> Option<&'a StructuralTypeDeclaration> {
+        match self {
+            Self::Indexed(index) => index.inline_carrier(field),
+            Self::Slice(declarations) => declarations.iter().inline_carrier(field),
+        }
+    }
+
+    fn leaf_declaration(
+        &self,
+        field_type: &StructuralFieldType,
+    ) -> Option<&'a StructuralTypeDeclaration> {
+        match self {
+            Self::Indexed(index) => index.leaf_declaration(field_type),
+            Self::Slice(declarations) => declarations.iter().leaf_declaration(field_type),
+        }
+    }
+}
+
 pub fn canonical_descriptor_location(
     types: &[StructuralTypeDeclaration],
     root: PlaceId,

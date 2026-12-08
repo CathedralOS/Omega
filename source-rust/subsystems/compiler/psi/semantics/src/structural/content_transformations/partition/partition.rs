@@ -86,7 +86,14 @@ pub(crate) fn require_decomposition_laws(
             if !laws(machine, owner).any(|(law, _)| {
                 !claims_published
                     || !matches!(
-                        checked_return(module, machine, law),
+                        checked_return(
+                            module,
+                            crate::descriptor_lifetimes::locations::IndexedOrSlice::Slice(
+                                &module.types.structural_types,
+                            ),
+                            machine,
+                            law,
+                        ),
                         Err(Failure::Invalid(_))
                     )
             }) {
@@ -109,6 +116,9 @@ pub(crate) fn require_decomposition_laws(
         .result
         .structural()
         .ok_or("qualified decomposition requires an owned structural result")?;
+    let types = std::cell::LazyCell::new(|| {
+        crate::descriptor_lifetimes::StructuralTypeIndex::new(&module.types.structural_types)
+    });
     for id in &formal.qualifications {
         let owner = conserved(id, formal.structural_type)?;
         let covered = laws(machine, owner).any(|(law, exchange)| {
@@ -128,8 +138,16 @@ pub(crate) fn require_decomposition_laws(
             // A non-partition law licenses opening its input only when every
             // output projection's domain is declared or promised on the result
             // (including through a boundary requirement this machine implements).
+            let indexed = crate::descriptor_lifetimes::locations::IndexedOrSlice::Indexed(&types);
             exchange.outputs.iter().all(|output| {
-                output_domain_declared_or_promised(module, machine, result, output, law.algebra())
+                output_domain_declared_or_promised(
+                    module,
+                    indexed,
+                    machine,
+                    result,
+                    output,
+                    law.algebra(),
+                )
             })
         });
         if !covered {
@@ -149,24 +167,23 @@ pub(crate) fn require_decomposition_laws(
 
 fn output_domain_declared_or_promised(
     module: &TerminalModule,
+    types: crate::descriptor_lifetimes::locations::IndexedOrSlice<'_>,
     machine: &TerminalMachine,
     result: &terminal_psi::StructuralResultDeclaration,
     output: &ExchangeTerm<'_>,
     algebra: &semantic_vocabulary::ContentAlgebra,
 ) -> bool {
     let Some(path) = super::structural_path(
-        module.types.structural_types.iter(),
+        types,
         &module.identities,
         result.structural_type,
         &output.place.segments,
     ) else {
         return false;
     };
-    let Some((canonical, carrier)) = crate::canonical_static_projection(
-        module.types.structural_types.iter(),
-        result.structural_type,
-        &path,
-    ) else {
+    let Some((canonical, carrier)) =
+        crate::canonical_static_projection(types, result.structural_type, &path)
+    else {
         return false;
     };
     let Some(domain) =
@@ -320,11 +337,15 @@ pub(crate) fn checked_casts(
 ) -> Result<Casts, super::ConservationRefusal> {
     let mut casts = Casts::new();
     let mut unproved = None;
+    let types = std::cell::LazyCell::new(|| {
+        crate::descriptor_lifetimes::StructuralTypeIndex::new(&module.types.structural_types)
+    });
     for clause in &machine.ensures {
         if let Proposition::ContentConservation(law) = &clause.proposition {
+            let indexed = crate::descriptor_lifetimes::locations::IndexedOrSlice::Indexed(&types);
             // An equation between one input and one result may instead hold
             // by forwarding the unchanged claim, which casts nothing.
-            let proof = match checked_return(module, machine, law) {
+            let proof = match checked_return(module, indexed, machine, law) {
                 Ok(proof) => proof,
                 Err(failure) if !is_partition(law) => {
                     if matches!(failure, Failure::Unproved(_)) {
@@ -352,6 +373,7 @@ pub(crate) fn checked_casts(
 /// The equation identifies which owned inputs and result fields to compare.
 pub(super) fn checked_return(
     module: &TerminalModule,
+    types: crate::descriptor_lifetimes::locations::IndexedOrSlice<'_>,
     machine: &TerminalMachine,
     law: &ContentConservation,
 ) -> Result<Proof, Failure> {
@@ -413,18 +435,15 @@ pub(super) fn checked_return(
             return Err("partition changes its returned subject".into());
         }
         let path = super::structural_path(
-            module.types.structural_types.iter(),
+            types,
             &module.identities,
             result.structural_type,
             &subject.place.segments,
         )
         .ok_or("partition refers to an unknown returned field")?;
-        let (field, carrier) = crate::canonical_static_projection(
-            module.types.structural_types.iter(),
-            result.structural_type,
-            &path,
-        )
-        .ok_or("partition output must be a static structural place")?;
+        let (field, carrier) =
+            crate::canonical_static_projection(types, result.structural_type, &path)
+                .ok_or("partition output must be a static structural place")?;
         let domain =
             crate::exactly_one::exactly_one(module.types.structural_domains.iter(), |domain| {
                 domain.carrier == carrier.id
@@ -489,7 +508,7 @@ pub(super) fn checked_return(
             return Err("partition must cover every returned occurrence of its domain".into());
         }
     }
-    let arrivals = returns::check(module, machine, &inputs, &outputs, law.algebra())?;
+    let arrivals = returns::check(module, types, machine, &inputs, &outputs, law.algebra())?;
     Ok(Proof {
         inputs: claims,
         arrivals,

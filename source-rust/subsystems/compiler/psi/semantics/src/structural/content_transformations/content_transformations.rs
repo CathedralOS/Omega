@@ -62,7 +62,7 @@ pub fn verify_module(analyses: &crate::ModuleAnalyses<'_>) -> Result<(), &'stati
 }
 
 pub fn structural_path<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     identities: &TerminalIdentityTable,
     root: StructuralTypeId,
     segments: &[ContentPlaceSegment],
@@ -97,7 +97,7 @@ pub fn structural_path<'a>(
 /// Name the static fields, cases and indices of a structural claim. Case IDs
 /// are local to the sum reached at their position in the path.
 pub fn content_path<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     identities: &TerminalIdentityTable,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],

@@ -186,15 +186,14 @@ pub fn validate_normal_returns(module: &terminal_psi::TerminalModule) -> Result<
 
 /// An owned cleanup is selected by the exact carrier declaration, not by
 /// an attached method name or by a special kind of value parameter.
-pub fn owned_target<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration>,
-    machines: impl Iterator<Item = &'a TerminalMachine>,
+pub fn owned_target<'t, 'm>(
+    types: impl crate::StructuralDeclarations<'t>,
+    machines: impl Iterator<Item = &'m TerminalMachine>,
     cleanup: &terminal_psi::OwnedCleanupInvocation,
-) -> Result<&'a TerminalMachine, &'static str> {
+) -> Result<&'m TerminalMachine, &'static str> {
     use terminal_psi::StructuralAccess;
     let declaration = types
-        .into_iter()
-        .find(|declaration| declaration.id == cleanup.structural_type)
+        .find_declaration(cleanup.structural_type)
         .ok_or("owned cleanup subject declaration is absent")?;
     let selection = declaration
         .nominal_cleanup

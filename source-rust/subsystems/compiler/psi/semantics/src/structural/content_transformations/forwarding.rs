@@ -36,10 +36,14 @@ fn checked_returns_with(
 ) -> Result<Vec<(usize, Vec<ClaimId>)>, super::ConservationRefusal> {
     let mut proved = Vec::new();
     let mut origins = ancestry::OriginTraversal::unchanged_content().with_analyses(analyses);
+    let types = crate::descriptor_lifetimes::locations::IndexedOrSlice::new(
+        analyses.map(crate::module_analyses::ModuleAnalyses::types),
+        &module.types.structural_types,
+    );
     for (ordinal, clause) in machine.ensures.iter().enumerate() {
         if let Proposition::ContentConservation(law) = &clause.proposition {
             let input = if super::partition::is_partition(law) {
-                super::partition::checked_return(module, machine, law)
+                super::partition::checked_return(module, types, machine, law)
                     .map_err(|failure| failure.at(clause.obligation))?
                     .inputs
             } else {
@@ -48,7 +52,7 @@ fn checked_returns_with(
                 match forwarded_projection(module, machine, law, &mut origins) {
                     Ok(claim) => vec![claim],
                     Err(forwarding) => {
-                        match super::partition::checked_return(module, machine, law) {
+                        match super::partition::checked_return(module, types, machine, law) {
                             Ok(proof) => proof.inputs,
                             Err(failure @ super::partition::Failure::Unproved(_)) => {
                                 return Err(failure.at(clause.obligation));
@@ -129,6 +133,7 @@ fn projection_subjects(
 
 fn result_path(
     module: &TerminalModule,
+    types: crate::descriptor_lifetimes::locations::IndexedOrSlice<'_>,
     machine: &TerminalMachine,
     output: &ContentStructuralPlace,
 ) -> Result<Vec<StructuralPathSegment>, &'static str> {
@@ -138,7 +143,7 @@ fn result_path(
         .filter(|result| result.place == output.root)
         .ok_or("content forwarding does not observe the declared result")?;
     structural_path(
-        module.types.structural_types.iter(),
+        types,
         &module.identities,
         result.structural_type,
         &output.segments,
@@ -155,13 +160,13 @@ fn forwarded_projection(
     origins: &mut ancestry::OriginTraversal,
 ) -> Result<ClaimId, &'static str> {
     let (projection, entry, output) = projection_subjects(law)?;
-    let returned_path = result_path(module, machine, output)?;
+    let returned_path = result_path(module, origins.types(module), machine, output)?;
     let formal = machine
         .structural_parameter(entry.root)
         .filter(|formal| formal.access == StructuralAccess::Owned)
         .ok_or("content forwarding needs the actual owned entry parameter")?;
     let path = structural_path(
-        module.types.structural_types.iter(),
+        origins.types(module),
         &module.identities,
         formal.structural_type,
         &entry.segments,
@@ -282,7 +287,9 @@ pub(super) fn call_input(
         let Ok((owner, _, output)) = projection_subjects(law) else {
             continue;
         };
-        if owner == projection && result_path(module, callee, output)? == path {
+        if owner == projection
+            && result_path(module, origins.types(module), callee, output)? == path
+        {
             let claim = forwarded_projection(module, callee, law, origins)?;
             if input.replace(claim).is_some_and(|old| old != claim) {
                 return Err("call result has conflicting content inputs");

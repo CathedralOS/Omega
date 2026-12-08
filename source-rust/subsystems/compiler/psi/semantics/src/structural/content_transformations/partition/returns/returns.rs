@@ -304,6 +304,7 @@ impl Flow {
     fn call(
         &mut self,
         module: &TerminalModule,
+        types: crate::descriptor_lifetimes::locations::IndexedOrSlice<'_>,
         op: &Operation,
         algebra: &ContentAlgebra,
     ) -> Checked<()> {
@@ -352,7 +353,7 @@ impl Flow {
             if conserving == 1 {
                 self.held.remove(&key);
                 exchanged.push((formal.place, held_projection));
-            } else if conserving == 0 && opens_parameter(module, callee, formal.place, 0)? {
+            } else if conserving == 0 && opens_parameter(module, types, callee, formal.place, 0)? {
                 self.open(record)?;
             } else {
                 return Err(
@@ -387,7 +388,7 @@ impl Flow {
                 let path = (output.place.root == declared.place)
                     .then(|| {
                         crate::content_transformations::structural_path(
-                            module.types.structural_types.iter(),
+                            types,
                             &module.identities,
                             result.structural_type,
                             &output.place.segments,
@@ -500,6 +501,7 @@ impl Flow {
     fn operation(
         &mut self,
         module: &TerminalModule,
+        types: crate::descriptor_lifetimes::locations::IndexedOrSlice<'_>,
         op: &Operation,
         algebra: &ContentAlgebra,
     ) -> Checked<()> {
@@ -529,7 +531,7 @@ impl Flow {
                 let record = self.argument(module, opened)?;
                 self.open(record)
             }
-            kind if kind.direct_callee().is_some() => self.call(module, op, algebra),
+            kind if kind.direct_callee().is_some() => self.call(module, types, op, algebra),
             // A boundary call given only scalars and returning nothing can
             // neither receive nor produce a record.
             Op::BoundaryCall {
@@ -720,6 +722,7 @@ impl Flow {
     fn coordinate(
         &mut self,
         module: &TerminalModule,
+        types: crate::descriptor_lifetimes::locations::IndexedOrSlice<'_>,
         record: &Record,
         expr: &ContentProjectionScalar,
         depth: usize,
@@ -728,11 +731,14 @@ impl Flow {
         if depth > 128 {
             return Err("content projection expression is too deep");
         }
-        let next = |flow: &mut Self, x| flow.coordinate(module, record, x, depth + 1).map(Box::new);
+        let next = |flow: &mut Self, x| {
+            flow.coordinate(module, types, record, x, depth + 1)
+                .map(Box::new)
+        };
         checked(match expr {
             Expr::RuntimeScalarEmbedding(names) => {
                 let (_, ty) = crate::domain_preservation::content_scalar_path(
-                    module.types.structural_types.iter(),
+                    types,
                     &module.identities,
                     record.ty,
                     names,
@@ -784,6 +790,7 @@ impl Flow {
 /// carrier's declared cleanup machine, which is judged the same way.
 fn opens_parameter(
     module: &TerminalModule,
+    types: crate::descriptor_lifetimes::locations::IndexedOrSlice<'_>,
     machine: &TerminalMachine,
     place: PlaceId,
     depth: usize,
@@ -822,15 +829,12 @@ fn opens_parameter(
         if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) = action
             && whole(&cleanup.subject)
         {
-            let target = crate::nominal_cleanup::owned_target(
-                module.types.structural_types.iter(),
-                module.machines.iter(),
-                cleanup,
-            )?;
+            let target =
+                crate::nominal_cleanup::owned_target(types, module.machines.iter(), cleanup)?;
             let [formal] = target.structural_parameters.as_slice() else {
                 return Ok(false);
             };
-            return opens_parameter(module, target, formal.place, depth + 1);
+            return opens_parameter(module, types, target, formal.place, depth + 1);
         }
     }
     Ok(false)
@@ -885,6 +889,7 @@ fn assume_all(
 
 pub(super) fn check(
     module: &TerminalModule,
+    types: crate::descriptor_lifetimes::locations::IndexedOrSlice<'_>,
     machine: &TerminalMachine,
     inputs: &[Input],
     outputs: &[Output<'_>],
@@ -937,7 +942,7 @@ pub(super) fn check(
             .checked_sub(block.operations.len() + 1)
             .ok_or("content partition exceeds its receiving work budget")?;
         for op in &block.operations {
-            flow.operation(module, op, algebra)?;
+            flow.operation(module, types, op, algebra)?;
         }
         if block
             .terminator
@@ -997,6 +1002,7 @@ pub(super) fn check(
                     pieces.observe(
                         &mut flow,
                         module,
+                        types,
                         &record,
                         output.expression,
                         &mut remaining,
@@ -1018,7 +1024,14 @@ pub(super) fn check(
                 for (record, projection) in leaving.iter().filter(|_| !restated) {
                     let expression =
                         projection_expression(module, record.ty, *projection, algebra)?;
-                    originals.observe(&mut flow, module, record, expression, &mut remaining)?;
+                    originals.observe(
+                        &mut flow,
+                        module,
+                        types,
+                        record,
+                        expression,
+                        &mut remaining,
+                    )?;
                 }
                 if restated {
                     pieces = Measurements::new(algebra.kind);

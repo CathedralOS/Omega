@@ -57,6 +57,17 @@ impl<'a, 'm> OriginTraversal<'a, 'm> {
         self.analyses
     }
 
+    pub(super) fn types<'s>(
+        &'s self,
+        module: &'s TerminalModule,
+    ) -> crate::descriptor_lifetimes::locations::IndexedOrSlice<'s> {
+        crate::descriptor_lifetimes::locations::IndexedOrSlice::new(
+            self.analyses
+                .map(crate::module_analyses::ModuleAnalyses::types),
+            &module.types.structural_types,
+        )
+    }
+
     fn visit(&mut self) -> Result<(), &'static str> {
         self.remaining = self
             .remaining
@@ -282,6 +293,7 @@ fn boundary_input_origins(
     operation: &Operation,
     output: ClaimId,
     projection: ContentProjectionIdentity,
+    traversal: &OriginTraversal<'_, '_>,
 ) -> Result<Vec<ClaimId>, &'static str> {
     let result = operation
         .result
@@ -396,7 +408,7 @@ fn boundary_input_origins(
                         "content ancestry access lifecycle boundary has no matching lifecycle plan",
                     )?;
                 let output_tip = crate::runtime_structural_path_tip(
-                    module.types.structural_types.iter(),
+                    traversal.types(module),
                     result.structural_type,
                     &binding.path,
                 )
@@ -416,7 +428,9 @@ fn boundary_input_origins(
         }
     }
     let mut origin = None;
-    for row in super::boundary_calls::compositions(module, machine, operation)? {
+    for row in
+        super::boundary_calls::compositions_with(module, traversal.analyses(), machine, operation)?
+    {
         let (
             ContentTerm::Projection {
                 projection: left,
@@ -442,7 +456,7 @@ fn boundary_input_origins(
             _ => continue,
         };
         let path = super::structural_path(
-            module.types.structural_types.iter(),
+            traversal.types(module),
             &module.identities,
             result.structural_type,
             &returned.segments,
@@ -590,7 +604,7 @@ pub(super) fn local_roots(
                                             && *version
                                                 == semantic_vocabulary::ContentPlaceVersion::Current
                                             && crate::canonical_structural_storage_path(
-                                                module.types.structural_types.iter(),
+                                                traversal.types(module),
                                                 carrier,
                                                 path,
                                             )
@@ -619,7 +633,7 @@ pub(super) fn local_roots(
                     continue;
                 }
                 candidates.push(boundary_input_origins(
-                    module, machine, operation, claim, projection,
+                    module, machine, operation, claim, projection, traversal,
                 )?);
             }
             for parents in candidates {
