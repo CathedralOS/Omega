@@ -449,6 +449,10 @@ name = "internal_vector128_abi"
 path = "tests/native/optimizations/internal_vector128_abi.rs"
 
 [[test]]
+name = "dynamic_slice_element_store"
+path = "tests/native/optimizations/dynamic_slice_element_store.rs"
+
+[[test]]
 name = "unimplemented_native_optimizations"
 path = "tests/native/optimizations/unimplemented_native_optimizations.rs"
 

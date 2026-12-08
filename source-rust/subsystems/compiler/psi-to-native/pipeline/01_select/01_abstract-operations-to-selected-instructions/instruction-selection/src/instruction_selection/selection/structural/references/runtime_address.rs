@@ -420,3 +420,18 @@ pub(crate) fn scalar_reference(
     )?;
     Ok(Some((address, codec)))
 }
+
+/// Loads only the backing address word (offset 0) of a borrowed scalar
+/// descriptor when the codec word (offset 8) is statically known.
+pub(crate) fn scalar_reference_address(
+    builder: &mut Builder<'_>,
+    row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
+    place: PlaceId,
+    pointer: VirtualRegisterId,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let (home, displacement) = super::super::memory_pointer(builder, row, place, pointer, 0, 8)?;
+    let address = transport_register(builder, place, 0)?;
+    footprint(builder, row, place, 0, 8, &[], Written::None)?;
+    builder.emit_load64(displacement, home, address, super::super::provenance(row))?;
+    Ok(address)
+}
