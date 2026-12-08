@@ -37,7 +37,7 @@ impl<Id: Clone, T: Clone> DerefMut for CheckingRows<Id, T> {
 }
 
 impl<Id: Eq + Hash, T: Eq + Hash> CheckingRows<Id, T> {
-    fn share(&mut self, tables: &mut HashSet<Arc<IdTable<Id, T>>>) {
+    fn share(&mut self, tables: &mut HashSet<Arc<IdTable<Id, T>>, arena::BuildIndexHasher>) {
         if let Some(existing) = tables.get(self.0.as_ref()) {
             self.0 = Arc::clone(existing);
         } else {
@@ -48,8 +48,8 @@ impl<Id: Eq + Hash, T: Eq + Hash> CheckingRows<Id, T> {
 
 #[derive(Default)]
 pub struct LoopCheckingRows {
-    values: HashSet<Arc<Vec<ValueRow>>>,
-    places: HashSet<Arc<IdTable<ExactPlaceId, PlaceRow>>>,
+    values: HashSet<Arc<Vec<ValueRow>>, arena::BuildIndexHasher>,
+    places: HashSet<Arc<IdTable<ExactPlaceId, PlaceRow>>, arena::BuildIndexHasher>,
 }
 
 impl LoopCheckingRows {

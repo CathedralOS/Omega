@@ -1,12 +1,11 @@
 //! Node numbers and slice offsets belong to one machine. An interner compares
 //! the complete row after a hash match, including when two hashes collide.
 use std::collections::HashMap;
-use std::hash::{BuildHasher, Hash, RandomState};
+use std::hash::{BuildHasher, Hash};
 
 #[derive(Debug, Clone, Default)]
 struct Index {
-    hash: RandomState,
-    heads: HashMap<u64, u32>,
+    heads: HashMap<u64, u32, arena::BuildIndexHasher>,
     previous: Vec<Option<u32>>,
 }
 
@@ -68,11 +67,10 @@ impl<T: Eq + Hash> Rows<T> {
         }
         assert!(self.body.is_none(), "body rows already shared");
         let block = std::mem::take(&mut self.phase);
-        self.phase.index.hash = block.index.hash.clone();
         self.body = Some(std::sync::Arc::new(block));
     }
     pub fn intern(&mut self, value: T) -> u32 {
-        let hash = self.phase.index.hash.hash_one(&value);
+        let hash = arena::BuildIndexHasher.hash_one(&value);
         let offset = if let Some(body) = &self.body {
             if let Some(id) = body
                 .index
@@ -209,7 +207,6 @@ impl<T: Eq + Hash + Clone> Slices<T> {
         }
         assert!(self.body.is_none(), "body operands already shared");
         let block = std::mem::take(&mut self.phase);
-        self.phase.index.hash = block.index.hash.clone();
         self.body = Some(std::sync::Arc::new(block));
     }
     pub fn get(&self, span: Span) -> &[T] {
@@ -226,7 +223,7 @@ impl<T: Eq + Hash + Clone> Slices<T> {
         if elements.is_empty() {
             return Span { start: 0, len: 0 };
         }
-        let hash = self.phase.index.hash.hash_one(elements);
+        let hash = arena::BuildIndexHasher.hash_one(elements);
         let offset = if let Some(body) = &self.body {
             if let Some(id) = body
                 .index

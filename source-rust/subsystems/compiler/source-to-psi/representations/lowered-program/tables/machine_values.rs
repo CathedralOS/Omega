@@ -85,7 +85,10 @@ impl MachineValues {
             .expect("issued value IDs are dense")
     }
 
-    pub(super) fn share(&mut self, sections: &mut HashSet<Arc<Vec<ValueRow>>>) {
+    pub(super) fn share(
+        &mut self,
+        sections: &mut HashSet<Arc<Vec<ValueRow>>, arena::BuildIndexHasher>,
+    ) {
         for section in [&mut self.produced, &mut self.observation_tail] {
             if let Some(existing) = sections.get(section.as_ref()) {
                 *section = Arc::clone(existing);
@@ -125,7 +128,7 @@ mod tests {
         long.push(second);
         let short_observation = short.push(observed);
         let long_observation = long.push(observed);
-        let mut sections = HashSet::new();
+        let mut sections = HashSet::default();
         short.share(&mut sections);
         long.share(&mut sections);
         assert!(!Arc::ptr_eq(&short.produced, &long.produced));
