@@ -54,6 +54,7 @@ public const PF_ADDR_TAKEN: u8 = 1;
 public const PF_FLOAT: u8      = 2;
 public const PF_PARAM: u8      = 4;
 public const PF_WRITTEN: u8    = 8;
+public const PF_VEC_PARAM: u8  = 16;
 
 // Compact ~4.9 KiB stack-local register allocation plan.
 public data RegAllocPlan {
@@ -72,7 +73,8 @@ public data RegAllocPlan {
     block_end: [u16; 512];       // 1024 B: last inst idx of block
     backedge_src: [u16; 8];      // 16 B: jump/branch/self-tail inst idx
     backedge_dst: [u16; 8];      // 16 B: target loop header inst idx
-    param_places: [u8; 8];       // 8 B: PlaceId of non-erased params 0..7
+    param_places: [u8; 8];       // 8 B: PlaceId of non-erased GPR params 0..7
+    vec_param_places: [u8; 8];   // 8 B: PlaceId of non-erased 128-bit SIMD params 0..7
     call_pos: [u16; 16];         // 32 B: inst indices of real calls (up to 16)
     spill_slot_count: u16;       // 2 B: total compacted 8B Val spill slots (<= 2048)
     callee_saved_mask: u32;      // 4 B: bitmask of callee-saved GPRs used
@@ -82,7 +84,8 @@ public data RegAllocPlan {
     callee_saved_fp_count: u8;   // 1 B: popcount of callee_saved_fp_mask (0..=8)
     backedge_count: u8;          // 1 B: <= 8
     call_count: u8;              // 1 B: <= 16 (255 = saturated >16)
-    param_count: u8;             // 1 B: non-erased param count (<= 8 for self-tail)
+    param_count: u8;             // 1 B: non-erased GPR param count (<= 8 for self-tail)
+    vec_param_count: u8;         // 1 B: non-erased 128-bit SIMD param count (<= 8)
     has_call: u8;                // 1 B: 1 if any real call exists
     has_self_tail: u8;           // 1 B: 1 if any self-tail-call backedge exists
     has_stack_place: u8;         // 1 B: 1 if any non-erased Place is unpromoted
@@ -795,6 +798,7 @@ public machine plan_regalloc(
         plan.backedge_count = 0;
         plan.call_count = 0;
         plan.param_count = 0;
+        plan.vec_param_count = 0;
         plan.has_call = 0;
         plan.has_self_tail = 0;
         plan.has_stack_place = 0;
@@ -858,21 +862,25 @@ public machine plan_regalloc(
         plan.param_places[2] = 0; plan.param_places[3] = 0;
         plan.param_places[4] = 0; plan.param_places[5] = 0;
         plan.param_places[6] = 0; plan.param_places[7] = 0;
+        plan.vec_param_places[0] = 0; plan.vec_param_places[1] = 0;
+        plan.vec_param_places[2] = 0; plan.vec_param_places[3] = 0;
+        plan.vec_param_places[4] = 0; plan.vec_param_places[5] = 0;
+        plan.vec_param_places[6] = 0; plan.vec_param_places[7] = 0;
     }
 
     // --- Pass 1: Classify Places ---
     machine classify_places(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, plan: @mutable RegAllocPlan) terminates? {
         let start_k: u64 = match self_sret { true -> 1, _ -> 0 };
-        walk_p(prog, ir, arch, 1, start_k, plan);
+        walk_p(prog, ir, arch, 1, start_k, 0, plan);
     }
-    machine walk_p(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, pid: u64, reg_k: u64, plan: @mutable RegAllocPlan) terminates? {
-        transition pid <= ir.place_count && pid < 128 && reg_k < 256 {
-            true -> step_p(prog, ir, arch, pid, reg_k, plan),
+    machine walk_p(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, pid: u64, reg_k: u64, vec_k: u64, plan: @mutable RegAllocPlan) terminates? {
+        transition pid <= ir.place_count && pid < 128 && reg_k < 256 && vec_k < 256 {
+            true -> step_p(prog, ir, arch, pid, reg_k, vec_k, plan),
             _ -> {}
         }
     }
-    machine step_p(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, pid: u64, reg_k: u64, plan: @mutable RegAllocPlan)
-    requires pid < 128, reg_k < 256 terminates? {
+    machine step_p(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, pid: u64, reg_k: u64, vec_k: u64, plan: @mutable RegAllocPlan)
+    requires pid < 128, reg_k < 256, vec_k < 256 terminates? {
         let p: |fir|::Place = ir.places[pid];
         let erased: bool = (ir.place_flags[pid] & |fir|::PLACE_ERASED) != 0 || |fir|::is_erased_type(prog, p.type_id);
         let bty: u16 = match p.type_id > |fir|::TY_QUAL_BASE || p.type_id == |fir|::TY_U32_WRAP || p.type_id == |fir|::TY_U64_WRAP {
@@ -880,36 +888,47 @@ public machine plan_regalloc(
             _ -> p.type_id
         };
         let is_param: bool = p.kind == |fir|::PLACE_PARAM;
+        let is_vec: bool = |fir|::is_simd_type(bty);
         let is_flt: bool = is_fp_or_vec_type(arch, bty);
         let is_gpr: bool = is_scalar_gpr_type(bty);
         let max_r: u64 = abi_max_reg_args(arch);
-        let next_k: u64 = match is_param && !erased {
+        let max_v: u64 = match arch == ARCH_X64_WIN { true -> 4, _ -> 8 };
+        let next_k: u64 = match is_param && !erased && !is_vec {
             true -> match bty == |fir|::TY_SLICE && arch == ARCH_X64_SYSV {
                 true -> (reg_k + 2),
                 _ -> (reg_k + 1)
             },
             _ -> reg_k
         };
-        let _u: bool = update_p(pid, erased, is_param, is_flt, is_gpr, reg_k, max_r, plan);
-        transition { _ -> walk_p(prog, ir, arch, pid + 1, next_k, plan) }
+        let next_vk: u64 = match is_param && !erased && is_vec {
+            true -> (vec_k + 1),
+            _ -> vec_k
+        };
+        let _u: bool = update_p(pid, erased, is_param, is_vec, is_flt, is_gpr, reg_k, max_r, vec_k, max_v, plan);
+        transition { _ -> walk_p(prog, ir, arch, pid + 1, next_k, next_vk, plan) }
     }
-    machine update_p(pid: u64, erased: bool, is_param: bool, is_flt: bool, is_gpr: bool, reg_k: u64, max_r: u64, plan: @mutable RegAllocPlan) -> bool
+    machine update_p(pid: u64, erased: bool, is_param: bool, is_vec: bool, is_flt: bool, is_gpr: bool, reg_k: u64, max_r: u64, vec_k: u64, max_v: u64, plan: @mutable RegAllocPlan) -> bool
     requires pid < 128 terminates? {
         transition erased {
             true -> true,
-            _ -> do_up(pid, is_param, is_flt, is_gpr, reg_k, max_r, plan)
+            _ -> do_up(pid, is_param, is_vec, is_flt, is_gpr, reg_k, max_r, vec_k, max_v, plan)
         }
     }
-    machine do_up(pid: u64, is_param: bool, is_flt: bool, is_gpr: bool, reg_k: u64, max_r: u64, plan: @mutable RegAllocPlan) -> bool
+    machine do_up(pid: u64, is_param: bool, is_vec: bool, is_flt: bool, is_gpr: bool, reg_k: u64, max_r: u64, vec_k: u64, max_v: u64, plan: @mutable RegAllocPlan) -> bool
     requires pid < 128 terminates? {
         let mut_f: u8 = (match is_param { true -> PF_PARAM, _ -> 0 })
             | (match is_flt { true -> PF_FLOAT, _ -> 0 })
+            | (match is_param && is_vec { true -> PF_VEC_PARAM, _ -> 0 })
             | (match !is_gpr && !is_flt { true -> PF_ADDR_TAKEN, _ -> 0 });
-        let stack_p: bool = is_param && reg_k >= max_r;
+        let stack_p: bool = is_param && match is_vec { true -> (vec_k >= max_v), _ -> (reg_k >= max_r) };
         plan.place_flags[pid] = mut_f | (match stack_p { true -> PF_ADDR_TAKEN, _ -> 0 });
         plan.has_stack_param = match stack_p { true -> 1, _ -> plan.has_stack_param };
-        let _rec: bool = match is_param && !stack_p && reg_k < 8 {
+        let _rec: bool = match is_param && !stack_p && !is_vec && reg_k < 8 {
             true -> rec_param(pid as u8, reg_k, plan),
+            _ -> true
+        };
+        let _recv: bool = match is_param && !stack_p && is_vec && vec_k < 8 {
+            true -> rec_vec_param(pid as u8, vec_k, plan),
             _ -> true
         };
         true
@@ -918,6 +937,12 @@ public machine plan_regalloc(
     requires reg_k < 8 terminates? {
         plan.param_places[reg_k] = pid;
         plan.param_count = (reg_k + 1) as u8;
+        true
+    }
+    machine rec_vec_param(pid: u8, vec_k: u64, plan: @mutable RegAllocPlan) -> bool
+    requires vec_k < 8 terminates? {
+        plan.vec_param_places[vec_k] = pid;
+        plan.vec_param_count = (vec_k + 1) as u8;
         true
     }
 
@@ -1463,10 +1488,40 @@ public machine plan_regalloc(
     machine promote_places(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, plan: @mutable RegAllocPlan) terminates? {
         mutable used_gpr: u32 = 0;
         mutable used_fp: u32 = 0;
-        // First pass: coalesce scalar GPR params directly into their incoming ABI arg regs when safe!
+        // First pass: coalesce scalar GPR params and live 128-bit SIMD params directly into their incoming ABI arg regs!
         coalesce_params(prog, ir, arch, 0, @mutable used_gpr, plan);
+        coalesce_vec_params(arch, 0, @mutable used_fp, plan);
         // Second pass: promote remaining scalar GPR and FP Places
         promote_rest(prog, ir, arch, 1, @mutable used_gpr, @mutable used_fp, plan);
+    }
+    machine coalesce_vec_params(arch: u8, k: u64, used_fp: @mutable u32, plan: @mutable RegAllocPlan) terminates? {
+        transition arch == ARCH_A64 && k < (plan.vec_param_count as u64) && k < 7 && plan.has_call == 0 && (plan.clobber_mask & 2147483648u32) == 0 {
+            true -> step_cvp(arch, k, used_fp, plan),
+            _ -> {}
+        }
+    }
+    machine step_cvp(arch: u8, k: u64, used_fp: @mutable u32, plan: @mutable RegAllocPlan)
+    requires k < 7 terminates? {
+        let pid: u64 = plan.vec_param_places[k] as u64;
+        let _ok: bool = match pid > 0 && pid < 128 {
+            true -> try_coalesce_v(k, pid, used_fp, plan),
+            _ -> true
+        };
+        transition { _ -> coalesce_vec_params(arch, k + 1, used_fp, plan) }
+    }
+    machine try_coalesce_v(k: u64, pid: u64, used_fp: @mutable u32, plan: @mutable RegAllocPlan) -> bool
+    requires k < 7, pid < 128 terminates? {
+        let pf: u8 = plan.place_flags[pid];
+        let r: u8 = k as u8; // AArch64 v0..v6
+        let b: u32 = bit_u32(r);
+        let ok: bool = plan.place_first_use[pid] > 0
+            && (pf & PF_ADDR_TAKEN) == 0
+            && (pf & PF_FLOAT) != 0
+            && ($used_fp & b) == 0;
+        transition ok {
+            true -> assign_cp(pid, r, b, used_fp, plan),
+            _ -> true
+        }
     }
     machine coalesce_params(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, k: u64, used_gpr: @mutable u32, plan: @mutable RegAllocPlan) terminates? {
         transition k < (plan.param_count as u64) && k < 8 && plan.has_call == 0 {
@@ -1514,7 +1569,10 @@ public machine plan_regalloc(
         let p: |fir|::Place = ir.places[pid];
         let erased: bool = (ir.place_flags[pid] & |fir|::PLACE_ERASED) != 0 || |fir|::is_erased_type(prog, p.type_id);
         let pf: u8 = plan.place_flags[pid];
-        let _ok: bool = match !erased && plan.place_reg[pid] == REG_NONE {
+        // Dead vector-param frame DCE (#10439): an unused 128-bit SIMD parameter
+        // needs neither a register nor a stack frame slot.
+        let dead_vec_param: bool = (pf & PF_VEC_PARAM) != 0 && plan.place_first_use[pid] == 0;
+        let _ok: bool = match !erased && !dead_vec_param && plan.place_reg[pid] == REG_NONE {
             true -> do_pr(arch, pid, pf, is_scalar_float_type(p.type_id), used_gpr, used_fp, plan),
             _ -> true
         };

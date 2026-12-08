@@ -545,6 +545,77 @@ machine test_g10_wave2_a64_spill_and_dup_broadcast(
     ok_u8 && ok_u16_a64 && ok_u16_x64 && ok_u64_a64 && ok_u64_x64
 }
 
+// --- G11: Wave 3 — 128-bit SIMD Register ABI (`v0..v7`/`xmm0..xmm7`) & Dead Vector-Param Frame DCE ---
+machine test_g11_wave3_simd_abi_and_dead_vec_dce(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool terminates? {
+    let ty_u32x4: u16 = |fir|::TY_SIMD_BASE + ((5u16 << 3) | 2u16); // elem=5 (u32), lanes=4 (code 2)
+
+    // 1. AArch64 coalesced vector identity: `id(v: u32x4) -> u32x4 { v }` -> 4-byte frameless `ret`!
+    |arena|::reset_program(prog);
+    |fir|::reset_flat_ir(ir);
+    ir.ret_type = ty_u32x4;
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: 1, lifetime_origin: 0, type_id: ty_u32x4, elem_type: 0, name_start: 0, name_len: 0, byte_offset: 16, check_slot: 1, field_count: 1 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: ty_u32x4, def_inst: 1, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: ty_u32x4, dst: 1, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: ty_u32x4, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: 2, term_inst: 2 }, 0);
+    ir.frame_bytes = 16;
+    ir.ok = true;
+    cs.ok = true;
+
+    mutable plan_a: |ra|::RegAllocPlan;
+    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_A64, false, @mutable plan_a);
+    |emit|::reset_output(out);
+    let ok_a64_id: bool = |a64|::emit_arm64_with_ready_plan(prog, ir, cs, |a64|::ABI_MACOS_ARM64, @plan_a, out)
+        && plan_a.place_reg[1] == 0
+        && plan_a.val_reg[1] == 0
+        && plan_a.is_leaf_frameless == 1
+        && out.len == 4; // single `ret`!
+
+    // x86-64 vector identity returns via xmm0 cleanly:
+    mutable plan_x: |ra|::RegAllocPlan;
+    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_SYSV, false, @mutable plan_x);
+    |emit|::reset_output(out);
+    let ok_x64_id: bool = |emit|::emit_x64_with_ready_plan(prog, ir, cs, |obuf|::ABI_SYSV64, @plan_x, out) && out.len > 0;
+
+    // 2. Dead vector-param frame DCE: `(dead_v: u32x4, x: u64) -> u64 { x }` stays frameless on AArch64 & x86-64!
+    |fir|::reset_flat_ir(ir);
+    ir.ret_type = |fir|::TY_U64;
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: 1, lifetime_origin: 0, type_id: ty_u32x4, elem_type: 0, name_start: 0, name_len: 0, byte_offset: 16, check_slot: 1, field_count: 1 }, 0);
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: 1, lifetime_origin: 0, type_id: |fir|::TY_U64, elem_type: 0, name_start: 0, name_len: 0, byte_offset: 24, check_slot: 2, field_count: 1 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U64, dst: 1, arg0: 2, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: 2, term_inst: 2 }, 0);
+    ir.frame_bytes = 24;
+    ir.ok = true;
+    cs.ok = true;
+
+    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_A64, false, @mutable plan_a);
+    |emit|::reset_output(out);
+    let ok_dce_a64: bool = |a64|::emit_arm64_with_ready_plan(prog, ir, cs, |a64|::ABI_MACOS_ARM64, @plan_a, out)
+        && plan_a.has_stack_place == 0
+        && plan_a.is_leaf_frameless == 1
+        && plan_a.place_reg[1] == |ra|::REG_NONE
+        && plan_a.place_reg[2] == 0 // x0 (not shifted by vector param!)
+        && out.len == 4;
+
+    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_SYSV, false, @mutable plan_x);
+    |emit|::reset_output(out);
+    let ok_dce_x64: bool = |emit|::emit_x64_with_ready_plan(prog, ir, cs, |obuf|::ABI_SYSV64, @plan_x, out)
+        && plan_x.has_stack_place == 0
+        && plan_x.is_leaf_frameless == 1
+        && plan_x.place_reg[1] == |ra|::REG_NONE
+        && plan_x.place_reg[2] == 7 // rdi (not shifted by vector param!)
+        && out.len > 0 && out.len <= 8;
+
+    ok_a64_id && ok_x64_id && ok_dce_a64 && ok_dce_x64
+}
+
 public machine run_all_diag(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
@@ -608,6 +679,12 @@ public machine run_all_diag(
     machine g10(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
         transition test_g10_wave2_a64_spill_and_dup_broadcast(prog, ir, cs, out) {
             false -> 10,
+            _ -> g11(prog, ir, cs, out)
+        }
+    }
+    machine g11(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
+        transition test_g11_wave3_simd_abi_and_dead_vec_dce(prog, ir, cs, out) {
+            false -> 11,
             _ -> 0
         }
     }

@@ -664,10 +664,34 @@ public machine emit_qword_mov2(out: @mutable |obuf|::OutputBuffer, src_off: u64,
 
 // Emit `F3 0F <op> 85 <disp32>` (`movdqu xmm0, [rbp - off]` / `movdqu [rbp - off], xmm0`).
 public machine emit_xmm0_rbp_movdqu(out: @mutable |obuf|::OutputBuffer, op: u8, off: u64) -> bool terminates? {
-    transition off > 0 && off <= 33554432 {
-        true -> (push_u8(out, 243) && push_u8(out, 15) && push_u8(out, op) && push_u8(out, 133)
+    emit_xmm_rbp_movdqu(out, 0, op, off)
+}
+
+// Emit `F3 [REX.R] 0F <op> ModRM(xmm, [rbp - off])` (`op=111` movdqu load, `op=127` movdqu store).
+public machine emit_xmm_rbp_movdqu(out: @mutable |obuf|::OutputBuffer, xmm: u8, op: u8, off: u64) -> bool terminates? {
+    let hi: bool = xmm >= 8;
+    let reg3: u8 = (xmm & 7) << 3;
+    transition {
+        off > 0 && off <= 128 -> (push_u8(out, 243)
+            && match hi { true -> push_u8(out, 68), _ -> true }
+            && push_u8(out, 15) && push_u8(out, op) && push_u8(out, (69 + reg3) as u8)
+            && push_u8(out, ((256 - off) & 255) as u8)),
+        off > 0 && off <= 33554432 -> (push_u8(out, 243)
+            && match hi { true -> push_u8(out, 68), _ -> true }
+            && push_u8(out, 15) && push_u8(out, op) && push_u8(out, (133 + reg3) as u8)
             && push_u32_le(out, neg_disp32(off as u32))),
         _ -> false
+    }
+}
+
+// Emit `[REX] 0F 28 ModRM(11, dst, src)` (`movaps xmm_dst, xmm_src`; 0 bytes when `dst == src`).
+public machine emit_movaps_rr(out: @mutable |obuf|::OutputBuffer, dst_x: u8, src_x: u8) -> bool terminates? {
+    let rex: u8 = 64u8 | (match dst_x >= 8 { true -> 4u8, _ -> 0u8 }) | (match src_x >= 8 { true -> 1u8, _ -> 0u8 });
+    transition dst_x == src_x {
+        true -> true,
+        _ -> (match rex != 64u8 { true -> push_u8(out, rex), _ -> true }
+            && push_u8(out, 15) && push_u8(out, 40)
+            && push_u8(out, (192 + ((dst_x & 7) << 3) + (src_x & 7)) as u8))
     }
 }
 
