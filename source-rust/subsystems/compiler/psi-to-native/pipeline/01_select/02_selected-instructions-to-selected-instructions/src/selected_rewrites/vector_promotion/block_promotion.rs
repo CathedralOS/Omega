@@ -426,34 +426,52 @@ impl<'a> BlockCtx<'a> {
                     {
                         let dst = inst.operands[1].virtual_register;
                         let total_off = offset + *byte_offset;
-                        let can_elide_flush = self.load_overlaps_pending(slot, total_off, width)
-                            && self.dst_consumed_only_symbolically(
-                                &orig_insts[(idx + 1)..],
-                                block,
-                                &block_local_ptrs,
-                                dst,
-                                &self.slot_bytes[&slot]
-                                    [(total_off as usize)..(total_off as usize + width as usize)],
-                            );
+                        let mut bytes = [SymByte::Const(0); 8];
+                        let src_slice = &self.slot_bytes[&slot]
+                            [(total_off as usize)..(total_off as usize + width as usize)];
+                        bytes[..(width as usize)].copy_from_slice(src_slice);
+                        let can_forward_base = width == 8
+                            && !self.multi_def_vregs.contains(&dst)
+                            && inst.provenance.obligations.is_empty()
+                            && inst.provenance.edges.is_empty()
+                            && inst.operands[1].fixed_view.is_none();
+                        let forward_gpr = can_forward_base
+                            .then(|| match_gpr_bytes(&bytes))
+                            .flatten()
+                            .filter(|src_vreg| !self.multi_def_vregs.contains(src_vreg));
+                        let forward_vec_half = if forward_gpr.is_none()
+                            && can_forward_base
+                            && let Some((src_vec, is_high)) = match_vec_half_bytes(&bytes)
+                            && !self.multi_def_vregs.contains(&src_vec)
+                        {
+                            let key = if is_high {
+                                self.keys.packed_high_to_gpr64
+                            } else {
+                                self.keys.packed_to_gpr64
+                            };
+                            key.map(|k| (src_vec, is_high, k))
+                        } else {
+                            None
+                        };
+                        let can_elide_flush = forward_gpr.is_some()
+                            || forward_vec_half.is_some()
+                            || (self.load_overlaps_pending(slot, total_off, width)
+                                && self.dst_consumed_only_symbolically(
+                                    &orig_insts[(idx + 1)..],
+                                    block,
+                                    &block_local_ptrs,
+                                    dst,
+                                    src_slice,
+                                ));
                         if !can_elide_flush {
                             self.flush_pending_overlap(&mut out, slot, total_off, width, false)?;
                         }
                         if !self.multi_def_vregs.contains(&dst) {
-                            let mut bytes = [SymByte::Const(0); 8];
-                            let src_slice = &self.slot_bytes[&slot]
-                                [(total_off as usize)..(total_off as usize + width as usize)];
-                            bytes[..(width as usize)].copy_from_slice(src_slice);
                             self.gpr_bytes.insert(dst, bytes);
                             if let Some((c, _)) = extract_const_pair(&bytes) {
                                 self.gpr_const.insert(dst, c);
                             }
-                            if width == 8
-                                && inst.provenance.obligations.is_empty()
-                                && inst.provenance.edges.is_empty()
-                                && inst.operands[1].fixed_view.is_none()
-                                && let Some(src_vreg) = match_gpr_bytes(&bytes)
-                                && !self.multi_def_vregs.contains(&src_vreg)
-                            {
+                            if let Some(src_vreg) = forward_gpr {
                                 if let Some(orig) = self.resolve_ptr(src_vreg) {
                                     self.ptr_origin.insert(dst, orig);
                                 }
@@ -467,6 +485,26 @@ impl<'a> BlockCtx<'a> {
                                     implicit_uses: copy_row.implicit_uses.clone(),
                                     implicit_defs: copy_row.implicit_defs.clone(),
                                     clobbers: copy_row.clobbers.clone(),
+                                    provenance: inst.provenance.clone(),
+                                });
+                                self.mem_delete.insert(inst.id);
+                                continue;
+                            }
+                            if let Some((src_vec, is_high, extract_key)) = forward_vec_half {
+                                let extract_row = constraint_row(self.environment, extract_key)?;
+                                let kind = if is_high {
+                                    SelectedInstructionKind::PackedHighToGpr64
+                                } else {
+                                    SelectedInstructionKind::PackedToGpr64
+                                };
+                                out.push(SelectedInstruction {
+                                    id: inst.id,
+                                    kind,
+                                    constraint: extract_key,
+                                    operands: make_operands(extract_row, &[src_vec, dst]),
+                                    implicit_uses: extract_row.implicit_uses.clone(),
+                                    implicit_defs: extract_row.implicit_defs.clone(),
+                                    clobbers: extract_row.clobbers.clone(),
                                     provenance: inst.provenance.clone(),
                                 });
                                 self.mem_delete.insert(inst.id);

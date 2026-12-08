@@ -3,10 +3,23 @@ use selected_instructions::IeeeFloatArithmeticOperation as FloatOp;
 use semantic_vocabulary::IeeeFloatComparisonOperation as Rel;
 
 #[derive(Clone, Copy)]
+enum PendingScalarAddr {
+    Offset {
+        base: VirtualRegisterId,
+        byte_offset: u32,
+    },
+    Indexed {
+        base: VirtualRegisterId,
+        index: VirtualRegisterId,
+        shift: u8,
+    },
+}
+
+#[derive(Clone, Copy)]
 struct PendingScalarLoad {
     load_id: SelectedInstructionId,
-    base: VirtualRegisterId,
-    byte_offset: u32,
+    out_idx: usize,
+    addr: PendingScalarAddr,
     double: bool,
 }
 
@@ -19,6 +32,7 @@ struct ScalarFloatKeys<'a> {
     compare_key: RegisterConstraintKey,
     compare_row: &'a RegisterInstructionConstraint,
     bits_use_vec128: bool,
+    bits_use_float64: bool,
     gpr_to_vec32_kind: SelectedInstructionKind,
     gpr_to_vec32_key: RegisterConstraintKey,
     gpr_to_vec32_row: &'a RegisterInstructionConstraint,
@@ -40,6 +54,14 @@ struct ScalarFloatKeys<'a> {
     store_64_key: RegisterConstraintKey,
     store_64_row: &'a RegisterInstructionConstraint,
     copy_128: Option<(RegisterConstraintKey, &'a RegisterInstructionConstraint)>,
+    float64_to_vec128: Option<(RegisterConstraintKey, &'a RegisterInstructionConstraint)>,
+    vec128_to_float64: Option<(RegisterConstraintKey, &'a RegisterInstructionConstraint)>,
+    copy_float64: Option<(RegisterConstraintKey, &'a RegisterInstructionConstraint)>,
+    gpr64_class: RegisterClassId,
+    copy_i64_key: RegisterConstraintKey,
+    copy_i64_row: &'a RegisterInstructionConstraint,
+    add_i64_key: RegisterConstraintKey,
+    add_i64_row: &'a RegisterInstructionConstraint,
 }
 
 impl<'a> ScalarFloatKeys<'a> {
@@ -172,6 +194,71 @@ impl<'a> ScalarFloatKeys<'a> {
         let copy_128 = packed_keys
             .copy_128_reg
             .and_then(|k| Some((k, environment.constraint(k)?)));
+        let copy_i64_row = environment.constraint(keys.copy_i64)?;
+        let add_i64_row = environment.constraint(keys.add_i64)?;
+        let gpr64_class = copy_i64_row.operands.first()?.class;
+
+        // On AArch64, BitsToFloat*/Float*ToBits and ScalarFloat*Reg use FLOAT64 (d0..d31)
+        // while PackedLoad/Store32/64 use VECTOR128 (v0..v31), bridged with 0-byte (when
+        // allocated to the same index) Float64ToVector128 / Vector128ToFloat64.
+        let (bits_use_float64, float64_to_vec128, vec128_to_float64, copy_float64) =
+            if !bits_use_vec128_flag
+                && let (
+                    Some(f2v_key),
+                    Some(v2f_key),
+                    Some(b2f32_key),
+                    Some(f322b_key),
+                    Some(b2f64_key),
+                    Some(f642b_key),
+                ) = (
+                    keys.float64_to_vector128,
+                    keys.vector128_to_float64,
+                    keys.bits_to_float32,
+                    keys.float32_to_bits,
+                    keys.bits_to_float64,
+                    keys.float64_to_bits,
+                )
+                && let (
+                    Some(f2v_row),
+                    Some(v2f_row),
+                    Some(b2f32_row),
+                    Some(f322b_row),
+                    Some(b2f64_row),
+                    Some(f642b_row),
+                ) = (
+                    environment.constraint(f2v_key),
+                    environment.constraint(v2f_key),
+                    environment.constraint(b2f32_key),
+                    environment.constraint(f322b_key),
+                    environment.constraint(b2f64_key),
+                    environment.constraint(f642b_key),
+                )
+                && f2v_row.operands.len() == 2
+                && v2f_row.operands.len() == 2
+                && f2v_row.operands[1].class == vec128_class
+                && v2f_row.operands[0].class == vec128_class
+                && f2v_row.operands[0].class == v2f_row.operands[1].class
+                && b2f32_row.operands.get(1)?.class == f2v_row.operands[0].class
+                && f322b_row.operands.first()?.class == f2v_row.operands[0].class
+                && b2f64_row.operands.get(1)?.class == f2v_row.operands[0].class
+                && f642b_row.operands.first()?.class == f2v_row.operands[0].class
+            {
+                let copy_f64 = keys.copy_float64.and_then(|k| {
+                    let row = environment.constraint(k)?;
+                    (row.operands.len() == 2
+                        && row.operands[0].class == f2v_row.operands[0].class
+                        && row.operands[1].class == f2v_row.operands[0].class)
+                        .then_some((k, row))
+                });
+                (
+                    true,
+                    Some((f2v_key, f2v_row)),
+                    Some((v2f_key, v2f_row)),
+                    copy_f64,
+                )
+            } else {
+                (false, None, None, None)
+            };
 
         Some(Self {
             binary_key,
@@ -181,6 +268,7 @@ impl<'a> ScalarFloatKeys<'a> {
             compare_key,
             compare_row,
             bits_use_vec128: bits_use_vec128_flag,
+            bits_use_float64,
             gpr_to_vec32_kind,
             gpr_to_vec32_key,
             gpr_to_vec32_row,
@@ -202,6 +290,14 @@ impl<'a> ScalarFloatKeys<'a> {
             store_64_key: packed_keys.store_64,
             store_64_row,
             copy_128,
+            float64_to_vec128,
+            vec128_to_float64,
+            copy_float64,
+            gpr64_class,
+            copy_i64_key: keys.copy_i64,
+            copy_i64_row,
+            add_i64_key: keys.add_i64,
+            add_i64_row,
         })
     }
 }
@@ -210,6 +306,31 @@ fn has_fixed_or_tied(inst: &SelectedInstruction) -> bool {
     inst.operands
         .iter()
         .any(|o| o.fixed_view.is_some() || o.tied_to.is_some())
+}
+
+fn alloc_gpr64_vreg(
+    next_vreg_id: &mut u32,
+    added_vregs: &mut Vec<VirtualRegister>,
+    gpr64_class: RegisterClassId,
+    inst_id: SelectedInstructionId,
+    operand: u16,
+) -> VirtualRegisterId {
+    let id = VirtualRegisterId(*next_vreg_id);
+    *next_vreg_id += 1;
+    added_vregs.push(VirtualRegister {
+        id,
+        scalar_type: ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 integer type"),
+        ),
+        class: gpr64_class,
+        origin: VirtualRegisterOrigin::InstructionScratch {
+            instruction: inst_id,
+            operand,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    });
+    id
 }
 
 fn alloc_vec128_vreg(
@@ -489,7 +610,10 @@ pub(super) fn promote_scalar_floats(
     // Pass B: Promote instructions per block (pre-seeded with shadow VECTOR128 BlockParameters,
     // and inheriting `gpr_to_xmm` across single-predecessor edges such as EdgeTransfer blocks
     // so loop back-edges pass promoted XMM registers directly with zero GPR<->XMM round-trips).
+    let arch = environment.physical().model().architecture;
     let mut exit_gpr_to_xmm: Vec<Option<HashMap<(VirtualRegisterId, bool), VirtualRegisterId>>> =
+        vec![None; function.blocks.len()];
+    let mut exit_gpr_to_f64: Vec<Option<HashMap<(VirtualRegisterId, bool), VirtualRegisterId>>> =
         vec![None; function.blocks.len()];
     // Compute a simple reverse postorder from entry_block so single predecessors are visited first.
     let mut rpo: Vec<usize> = Vec::with_capacity(function.blocks.len());
@@ -543,19 +667,51 @@ pub(super) fn promote_scalar_floats(
         for fp in &block_float_params[b_idx] {
             gpr_to_xmm.insert((fp.param_gpr, fp.double), fp.param_xmm);
         }
+        let mut gpr_to_f64: HashMap<(VirtualRegisterId, bool), VirtualRegisterId> =
+            if incoming_edges[b_idx].len() == 1
+                && let Some(pred_map) = &exit_gpr_to_f64[incoming_edges[b_idx][0].0]
+            {
+                pred_map.clone()
+            } else {
+                HashMap::new()
+            };
         let mut pending_loads: HashMap<VirtualRegisterId, PendingScalarLoad> = HashMap::new();
+        let mut shifted_by: HashMap<VirtualRegisterId, (VirtualRegisterId, u8)> = HashMap::new();
+        let mut shifted_vregs: HashMap<(VirtualRegisterId, u8), VirtualRegisterId> = HashMap::new();
+        let mut indexed_addrs: HashMap<
+            (VirtualRegisterId, VirtualRegisterId, u8),
+            VirtualRegisterId,
+        > = HashMap::new();
         let mut out: Vec<SelectedInstruction> =
             Vec::with_capacity(function.blocks[b_idx].instructions.len());
 
         let invalidate_vreg =
             |vreg: VirtualRegisterId,
              gpr_to_xmm: &mut HashMap<(VirtualRegisterId, bool), VirtualRegisterId>,
-             pending_loads: &mut HashMap<VirtualRegisterId, PendingScalarLoad>| {
+             gpr_to_f64: &mut HashMap<(VirtualRegisterId, bool), VirtualRegisterId>,
+             pending_loads: &mut HashMap<VirtualRegisterId, PendingScalarLoad>,
+             shifted_by: &mut HashMap<VirtualRegisterId, (VirtualRegisterId, u8)>,
+             shifted_vregs: &mut HashMap<(VirtualRegisterId, u8), VirtualRegisterId>,
+             indexed_addrs: &mut HashMap<
+                (VirtualRegisterId, VirtualRegisterId, u8),
+                VirtualRegisterId,
+            >| {
                 gpr_to_xmm.remove(&(vreg, false));
                 gpr_to_xmm.remove(&(vreg, true));
                 gpr_to_xmm.retain(|_, &mut xmm| xmm != vreg);
+                gpr_to_f64.remove(&(vreg, false));
+                gpr_to_f64.remove(&(vreg, true));
+                gpr_to_f64.retain(|_, &mut f| f != vreg);
                 pending_loads.remove(&vreg);
-                pending_loads.retain(|_, l| l.base != vreg);
+                pending_loads.retain(|_, l| match l.addr {
+                    PendingScalarAddr::Offset { base, .. } => base != vreg,
+                    PendingScalarAddr::Indexed { base, index, .. } => base != vreg && index != vreg,
+                });
+                shifted_by.remove(&vreg);
+                shifted_by.retain(|_, (idx, _)| *idx != vreg);
+                shifted_vregs.retain(|&(idx, _), &mut dst| idx != vreg && dst != vreg);
+                indexed_addrs
+                    .retain(|&(base, idx, _), &mut dst| base != vreg && idx != vreg && dst != vreg);
             };
 
         let ensure_xmm =
@@ -577,32 +733,23 @@ pub(super) fn promote_scalar_floats(
                 let xmm = alloc_vec128_vreg(next_vreg_id, added_vregs, vec128_class, inst_id, 1);
                 if let Some(&load) = pending_loads.get(&gpr)
                     && load.double == double
+                    && let PendingScalarAddr::Offset { base, byte_offset } = load.addr
                 {
                     let (kind, key, row) = if double {
                         (
-                            SelectedInstructionKind::PackedLoad64ZeroExtend {
-                                byte_offset: load.byte_offset,
-                            },
+                            SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset },
                             sf.load_64_key,
                             sf.load_64_row,
                         )
                     } else {
                         (
-                            SelectedInstructionKind::PackedLoad32ZeroExtend {
-                                byte_offset: load.byte_offset,
-                            },
+                            SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset },
                             sf.load_32_key,
                             sf.load_32_row,
                         )
                     };
-                    out.push(build_inst(
-                        inst_id,
-                        kind,
-                        key,
-                        row,
-                        &[load.base, xmm],
-                        SelectedInstructionProvenance::default(),
-                    ));
+                    let prov = std::mem::take(&mut out[load.out_idx].provenance);
+                    out.push(build_inst(inst_id, kind, key, row, &[base, xmm], prov));
                     folded_ext_load_groups.push(FoldedExtLoadGroup::from_pair(
                         load.load_id,
                         None,
@@ -637,33 +784,79 @@ pub(super) fn promote_scalar_floats(
                 xmm
             };
 
-        let can_transfer_to_term = !matches!(
-            function.blocks[b_idx].terminator,
-            SelectedTerminator::OperationInvokeNoNormal { .. }
-                | SelectedTerminator::OperationTrap { .. }
-        ) && !terminator_successors(&function.blocks[b_idx].terminator)
-            .iter()
-            .any(|s| matches!(s.role, SelectedSuccessorRole::OperationContinuation { .. }));
         for mut inst in std::mem::take(&mut function.blocks[b_idx].instructions) {
             if !has_fixed_or_tied(&inst) {
                 match inst.kind {
+                    SelectedInstructionKind::ShiftLeftI64Immediate { shift }
+                        if inst.operands.len() == 2 =>
+                    {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        invalidate_vreg(
+                            dst,
+                            &mut gpr_to_xmm,
+                            &mut gpr_to_f64,
+                            &mut pending_loads,
+                            &mut shifted_by,
+                            &mut shifted_vregs,
+                            &mut indexed_addrs,
+                        );
+                        if !multi_def_vregs.contains(&src) && !multi_def_vregs.contains(&dst) {
+                            shifted_by.insert(dst, (src, shift));
+                            shifted_vregs.insert((src, shift), dst);
+                        }
+                        out.push(inst);
+                        continue;
+                    }
+                    SelectedInstructionKind::WrappingAddI64 if inst.operands.len() == 3 => {
+                        let lhs = inst.operands[0].virtual_register;
+                        let rhs = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        invalidate_vreg(
+                            dst,
+                            &mut gpr_to_xmm,
+                            &mut gpr_to_f64,
+                            &mut pending_loads,
+                            &mut shifted_by,
+                            &mut shifted_vregs,
+                            &mut indexed_addrs,
+                        );
+                        if !multi_def_vregs.contains(&dst) {
+                            if let Some(&(idx, shift)) = shifted_by.get(&rhs)
+                                && !multi_def_vregs.contains(&lhs)
+                            {
+                                indexed_addrs.insert((lhs, idx, shift), dst);
+                            } else if let Some(&(idx, shift)) = shifted_by.get(&lhs)
+                                && !multi_def_vregs.contains(&rhs)
+                            {
+                                indexed_addrs.insert((rhs, idx, shift), dst);
+                            }
+                        }
+                        out.push(inst);
+                        continue;
+                    }
                     SelectedInstructionKind::Load32 { byte_offset } if inst.operands.len() == 2 => {
                         let base = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        invalidate_vreg(dst, &mut gpr_to_xmm, &mut pending_loads);
+                        invalidate_vreg(
+                            dst,
+                            &mut gpr_to_xmm,
+                            &mut gpr_to_f64,
+                            &mut pending_loads,
+                            &mut shifted_by,
+                            &mut shifted_vregs,
+                            &mut indexed_addrs,
+                        );
                         if !multi_def_vregs.contains(&dst)
                             && !multi_def_vregs.contains(&base)
-                            && (is_pure_provenance(&inst.provenance)
-                                || (can_transfer_to_term
-                                    && inst.provenance.obligations.is_empty()
-                                    && inst.provenance.edges.is_empty()))
+                            && packed_mem_offset_supported(arch, byte_offset, 4)
                         {
                             pending_loads.insert(
                                 dst,
                                 PendingScalarLoad {
                                     load_id: inst.id,
-                                    base,
-                                    byte_offset,
+                                    out_idx: out.len(),
+                                    addr: PendingScalarAddr::Offset { base, byte_offset },
                                     double: false,
                                 },
                             );
@@ -674,21 +867,64 @@ pub(super) fn promote_scalar_floats(
                     SelectedInstructionKind::Load64 { byte_offset } if inst.operands.len() == 2 => {
                         let base = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        invalidate_vreg(dst, &mut gpr_to_xmm, &mut pending_loads);
+                        invalidate_vreg(
+                            dst,
+                            &mut gpr_to_xmm,
+                            &mut gpr_to_f64,
+                            &mut pending_loads,
+                            &mut shifted_by,
+                            &mut shifted_vregs,
+                            &mut indexed_addrs,
+                        );
                         if !multi_def_vregs.contains(&dst)
                             && !multi_def_vregs.contains(&base)
-                            && (is_pure_provenance(&inst.provenance)
-                                || (can_transfer_to_term
-                                    && inst.provenance.obligations.is_empty()
-                                    && inst.provenance.edges.is_empty()))
+                            && packed_mem_offset_supported(arch, byte_offset, 8)
                         {
                             pending_loads.insert(
                                 dst,
                                 PendingScalarLoad {
                                     load_id: inst.id,
-                                    base,
-                                    byte_offset,
+                                    out_idx: out.len(),
+                                    addr: PendingScalarAddr::Offset { base, byte_offset },
                                     double: true,
+                                },
+                            );
+                        }
+                        out.push(inst);
+                        continue;
+                    }
+                    SelectedInstructionKind::Load32Indexed
+                    | SelectedInstructionKind::Load64Indexed
+                        if inst.operands.len() == 3 =>
+                    {
+                        let double = matches!(inst.kind, SelectedInstructionKind::Load64Indexed);
+                        let base = inst.operands[0].virtual_register;
+                        let index = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        invalidate_vreg(
+                            dst,
+                            &mut gpr_to_xmm,
+                            &mut gpr_to_f64,
+                            &mut pending_loads,
+                            &mut shifted_by,
+                            &mut shifted_vregs,
+                            &mut indexed_addrs,
+                        );
+                        if !multi_def_vregs.contains(&dst)
+                            && !multi_def_vregs.contains(&base)
+                            && !multi_def_vregs.contains(&index)
+                        {
+                            pending_loads.insert(
+                                dst,
+                                PendingScalarLoad {
+                                    load_id: inst.id,
+                                    out_idx: out.len(),
+                                    addr: PendingScalarAddr::Indexed {
+                                        base,
+                                        index,
+                                        shift: if double { 3 } else { 2 },
+                                    },
+                                    double,
                                 },
                             );
                         }
@@ -698,11 +934,22 @@ pub(super) fn promote_scalar_floats(
                     SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        invalidate_vreg(dst, &mut gpr_to_xmm, &mut pending_loads);
+                        invalidate_vreg(
+                            dst,
+                            &mut gpr_to_xmm,
+                            &mut gpr_to_f64,
+                            &mut pending_loads,
+                            &mut shifted_by,
+                            &mut shifted_vregs,
+                            &mut indexed_addrs,
+                        );
                         if !multi_def_vregs.contains(&dst) {
                             for double in [false, true] {
                                 if let Some(&xmm) = gpr_to_xmm.get(&(src, double)) {
                                     gpr_to_xmm.insert((dst, double), xmm);
+                                }
+                                if let Some(&f) = gpr_to_f64.get(&(src, double)) {
+                                    gpr_to_f64.insert((dst, double), f);
                                 }
                             }
                             if let Some(&load) = pending_loads.get(&src) {
@@ -719,9 +966,39 @@ pub(super) fn promote_scalar_floats(
                         let double = matches!(inst.kind, SelectedInstructionKind::Float64ToBits);
                         let xmm = inst.operands[0].virtual_register;
                         let gpr = inst.operands[1].virtual_register;
-                        invalidate_vreg(gpr, &mut gpr_to_xmm, &mut pending_loads);
+                        invalidate_vreg(
+                            gpr,
+                            &mut gpr_to_xmm,
+                            &mut gpr_to_f64,
+                            &mut pending_loads,
+                            &mut shifted_by,
+                            &mut shifted_vregs,
+                            &mut indexed_addrs,
+                        );
                         if !multi_def_vregs.contains(&gpr) && !multi_def_vregs.contains(&xmm) {
                             gpr_to_xmm.insert((gpr, double), xmm);
+                        }
+                        out.push(inst);
+                        continue;
+                    }
+                    SelectedInstructionKind::Float32ToBits
+                    | SelectedInstructionKind::Float64ToBits
+                        if sf.bits_use_float64 && inst.operands.len() == 2 =>
+                    {
+                        let double = matches!(inst.kind, SelectedInstructionKind::Float64ToBits);
+                        let f_src = inst.operands[0].virtual_register;
+                        let gpr = inst.operands[1].virtual_register;
+                        invalidate_vreg(
+                            gpr,
+                            &mut gpr_to_xmm,
+                            &mut gpr_to_f64,
+                            &mut pending_loads,
+                            &mut shifted_by,
+                            &mut shifted_vregs,
+                            &mut indexed_addrs,
+                        );
+                        if !multi_def_vregs.contains(&gpr) && !multi_def_vregs.contains(&f_src) {
+                            gpr_to_f64.insert((gpr, double), f_src);
                         }
                         out.push(inst);
                         continue;
@@ -733,7 +1010,15 @@ pub(super) fn promote_scalar_floats(
                         let double = matches!(inst.kind, SelectedInstructionKind::BitsToFloat64);
                         let gpr = inst.operands[0].virtual_register;
                         let xmm = inst.operands[1].virtual_register;
-                        invalidate_vreg(xmm, &mut gpr_to_xmm, &mut pending_loads);
+                        invalidate_vreg(
+                            xmm,
+                            &mut gpr_to_xmm,
+                            &mut gpr_to_f64,
+                            &mut pending_loads,
+                            &mut shifted_by,
+                            &mut shifted_vregs,
+                            &mut indexed_addrs,
+                        );
                         if let Some(&existing_xmm) = gpr_to_xmm.get(&(gpr, double))
                             && let Some((copy_key, copy_row)) = sf.copy_128
                         {
@@ -746,6 +1031,149 @@ pub(super) fn promote_scalar_floats(
                         } else if !multi_def_vregs.contains(&gpr) && !multi_def_vregs.contains(&xmm)
                         {
                             gpr_to_xmm.insert((gpr, double), xmm);
+                        }
+                        out.push(inst);
+                        continue;
+                    }
+                    SelectedInstructionKind::BitsToFloat32
+                    | SelectedInstructionKind::BitsToFloat64
+                        if sf.bits_use_float64 && inst.operands.len() == 2 =>
+                    {
+                        let double = matches!(inst.kind, SelectedInstructionKind::BitsToFloat64);
+                        let gpr = inst.operands[0].virtual_register;
+                        let f_dst = inst.operands[1].virtual_register;
+                        invalidate_vreg(
+                            f_dst,
+                            &mut gpr_to_xmm,
+                            &mut gpr_to_f64,
+                            &mut pending_loads,
+                            &mut shifted_by,
+                            &mut shifted_vregs,
+                            &mut indexed_addrs,
+                        );
+                        if let Some(&existing_f) = gpr_to_f64.get(&(gpr, double))
+                            && let Some((copy_key, copy_row)) = sf.copy_float64
+                        {
+                            inst.kind = SelectedInstructionKind::CopyFloat64;
+                            inst.constraint = copy_key;
+                            inst.operands = make_operands(copy_row, &[existing_f, f_dst]);
+                            inst.implicit_uses = copy_row.implicit_uses.clone();
+                            inst.implicit_defs = copy_row.implicit_defs.clone();
+                            inst.clobbers = copy_row.clobbers.clone();
+                        } else if let Some(&load) = pending_loads.get(&gpr)
+                            && load.double == double
+                            && let Some((v2f_key, v2f_row)) = sf.vec128_to_float64
+                        {
+                            let (base, byte_offset) = match load.addr {
+                                PendingScalarAddr::Offset { base, byte_offset } => {
+                                    (base, byte_offset)
+                                }
+                                PendingScalarAddr::Indexed { base, index, shift } => {
+                                    let addr = if let Some(&existing) =
+                                        indexed_addrs.get(&(base, index, shift))
+                                    {
+                                        existing
+                                    } else {
+                                        let shifted =
+                                            if let Some(&s) = shifted_vregs.get(&(index, shift)) {
+                                                s
+                                            } else {
+                                                let sh_id = SelectedInstructionId(*next_inst_id);
+                                                *next_inst_id += 1;
+                                                let s = alloc_gpr64_vreg(
+                                                    next_vreg_id,
+                                                    &mut added_vregs,
+                                                    sf.gpr64_class,
+                                                    sh_id,
+                                                    1,
+                                                );
+                                                out.push(build_inst(
+                                                sh_id,
+                                                SelectedInstructionKind::ShiftLeftI64Immediate {
+                                                    shift,
+                                                },
+                                                sf.copy_i64_key,
+                                                sf.copy_i64_row,
+                                                &[index, s],
+                                                SelectedInstructionProvenance::default(),
+                                            ));
+                                                shifted_by.insert(s, (index, shift));
+                                                shifted_vregs.insert((index, shift), s);
+                                                s
+                                            };
+                                        let add_id = SelectedInstructionId(*next_inst_id);
+                                        *next_inst_id += 1;
+                                        let a = alloc_gpr64_vreg(
+                                            next_vreg_id,
+                                            &mut added_vregs,
+                                            sf.gpr64_class,
+                                            add_id,
+                                            2,
+                                        );
+                                        out.push(build_inst(
+                                            add_id,
+                                            SelectedInstructionKind::WrappingAddI64,
+                                            sf.add_i64_key,
+                                            sf.add_i64_row,
+                                            &[base, shifted, a],
+                                            SelectedInstructionProvenance::default(),
+                                        ));
+                                        indexed_addrs.insert((base, index, shift), a);
+                                        a
+                                    };
+                                    (addr, 0)
+                                }
+                            };
+                            let load_id = SelectedInstructionId(*next_inst_id);
+                            *next_inst_id += 1;
+                            let v_tmp = alloc_vec128_vreg(
+                                next_vreg_id,
+                                &mut added_vregs,
+                                vec128_class,
+                                load_id,
+                                1,
+                            );
+                            let (load_kind, load_key, load_row) = if double {
+                                (
+                                    SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset },
+                                    sf.load_64_key,
+                                    sf.load_64_row,
+                                )
+                            } else {
+                                (
+                                    SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset },
+                                    sf.load_32_key,
+                                    sf.load_32_row,
+                                )
+                            };
+                            let load_prov = std::mem::take(&mut out[load.out_idx].provenance);
+                            out.push(build_inst(
+                                load_id,
+                                load_kind,
+                                load_key,
+                                load_row,
+                                &[base, v_tmp],
+                                load_prov,
+                            ));
+                            folded_ext_load_groups.push(FoldedExtLoadGroup::from_pair(
+                                load.load_id,
+                                None,
+                                load_id,
+                            ));
+                            inst.kind = SelectedInstructionKind::Vector128ToFloat64;
+                            inst.constraint = v2f_key;
+                            inst.operands = make_operands(v2f_row, &[v_tmp, f_dst]);
+                            inst.implicit_uses = v2f_row.implicit_uses.clone();
+                            inst.implicit_defs = v2f_row.implicit_defs.clone();
+                            inst.clobbers = v2f_row.clobbers.clone();
+                            if !multi_def_vregs.contains(&gpr) && !multi_def_vregs.contains(&f_dst)
+                            {
+                                gpr_to_f64.insert((gpr, double), f_dst);
+                            }
+                        } else if !multi_def_vregs.contains(&gpr)
+                            && !multi_def_vregs.contains(&f_dst)
+                        {
+                            gpr_to_f64.insert((gpr, double), f_dst);
                         }
                         out.push(inst);
                         continue;
@@ -818,7 +1246,15 @@ pub(super) fn promote_scalar_floats(
                             SelectedInstructionProvenance::default(),
                         ));
                         rebound_defs.insert((dst_gpr, inst.id), conv_id);
-                        invalidate_vreg(dst_gpr, &mut gpr_to_xmm, &mut pending_loads);
+                        invalidate_vreg(
+                            dst_gpr,
+                            &mut gpr_to_xmm,
+                            &mut gpr_to_f64,
+                            &mut pending_loads,
+                            &mut shifted_by,
+                            &mut shifted_vregs,
+                            &mut indexed_addrs,
+                        );
                         if !multi_def_vregs.contains(&dst_gpr) {
                             gpr_to_xmm.insert((dst_gpr, double), dst_xmm);
                         }
@@ -885,7 +1321,15 @@ pub(super) fn promote_scalar_floats(
                             SelectedInstructionProvenance::default(),
                         ));
                         rebound_defs.insert((dst_gpr, inst.id), conv_id);
-                        invalidate_vreg(dst_gpr, &mut gpr_to_xmm, &mut pending_loads);
+                        invalidate_vreg(
+                            dst_gpr,
+                            &mut gpr_to_xmm,
+                            &mut gpr_to_f64,
+                            &mut pending_loads,
+                            &mut shifted_by,
+                            &mut shifted_vregs,
+                            &mut indexed_addrs,
+                        );
                         if !multi_def_vregs.contains(&dst_gpr) {
                             gpr_to_xmm.insert((dst_gpr, dst_double), dst_xmm);
                         }
@@ -928,7 +1372,15 @@ pub(super) fn promote_scalar_floats(
                             &[lhs_xmm, rhs_xmm, dst_gpr],
                             inst.provenance,
                         ));
-                        invalidate_vreg(dst_gpr, &mut gpr_to_xmm, &mut pending_loads);
+                        invalidate_vreg(
+                            dst_gpr,
+                            &mut gpr_to_xmm,
+                            &mut gpr_to_f64,
+                            &mut pending_loads,
+                            &mut shifted_by,
+                            &mut shifted_vregs,
+                            &mut indexed_addrs,
+                        );
                         continue;
                     }
                     SelectedInstructionKind::Store {
@@ -937,32 +1389,89 @@ pub(super) fn promote_scalar_floats(
                     } if inst.operands.len() == 2 => {
                         let base = inst.operands[0].virtual_register;
                         let val = inst.operands[1].virtual_register;
-                        if let Some(&xmm_val) = gpr_to_xmm.get(&(val, false)) {
-                            inst.kind = SelectedInstructionKind::PackedStore32 { byte_offset };
-                            inst.constraint = sf.store_32_key;
-                            inst.operands = make_operands(sf.store_32_row, &[base, xmm_val]);
-                            inst.implicit_uses = sf.store_32_row.implicit_uses.clone();
-                            inst.implicit_defs = sf.store_32_row.implicit_defs.clone();
-                            inst.clobbers = sf.store_32_row.clobbers.clone();
+                        if packed_mem_offset_supported(arch, byte_offset, 4) {
+                            if let Some(&xmm_val) = gpr_to_xmm.get(&(val, false)) {
+                                inst.kind = SelectedInstructionKind::PackedStore32 { byte_offset };
+                                inst.constraint = sf.store_32_key;
+                                inst.operands = make_operands(sf.store_32_row, &[base, xmm_val]);
+                                inst.implicit_uses = sf.store_32_row.implicit_uses.clone();
+                                inst.implicit_defs = sf.store_32_row.implicit_defs.clone();
+                                inst.clobbers = sf.store_32_row.clobbers.clone();
+                            } else if sf.bits_use_float64
+                                && let Some(&f_val) = gpr_to_f64.get(&(val, false))
+                                && let Some((f2v_key, f2v_row)) = sf.float64_to_vec128
+                            {
+                                let bridge_id = SelectedInstructionId(*next_inst_id);
+                                *next_inst_id += 1;
+                                let v_tmp = alloc_vec128_vreg(
+                                    next_vreg_id,
+                                    &mut added_vregs,
+                                    vec128_class,
+                                    bridge_id,
+                                    1,
+                                );
+                                out.push(build_inst(
+                                    bridge_id,
+                                    SelectedInstructionKind::Float64ToVector128,
+                                    f2v_key,
+                                    f2v_row,
+                                    &[f_val, v_tmp],
+                                    SelectedInstructionProvenance::default(),
+                                ));
+                                inst.kind = SelectedInstructionKind::PackedStore32 { byte_offset };
+                                inst.constraint = sf.store_32_key;
+                                inst.operands = make_operands(sf.store_32_row, &[base, v_tmp]);
+                                inst.implicit_uses = sf.store_32_row.implicit_uses.clone();
+                                inst.implicit_defs = sf.store_32_row.implicit_defs.clone();
+                                inst.clobbers = sf.store_32_row.clobbers.clone();
+                            }
                         }
                         pending_loads.clear();
                         out.push(inst);
                         continue;
                     }
-                    SelectedInstructionKind::Store64 { byte_offset, .. }
-                    | SelectedInstructionKind::Store {
+                    SelectedInstructionKind::Store {
                         byte_offset,
                         byte_size: 8,
                     } if inst.operands.len() == 2 => {
                         let base = inst.operands[0].virtual_register;
                         let val = inst.operands[1].virtual_register;
-                        if let Some(&xmm_val) = gpr_to_xmm.get(&(val, true)) {
-                            inst.kind = SelectedInstructionKind::PackedStore64 { byte_offset };
-                            inst.constraint = sf.store_64_key;
-                            inst.operands = make_operands(sf.store_64_row, &[base, xmm_val]);
-                            inst.implicit_uses = sf.store_64_row.implicit_uses.clone();
-                            inst.implicit_defs = sf.store_64_row.implicit_defs.clone();
-                            inst.clobbers = sf.store_64_row.clobbers.clone();
+                        if packed_mem_offset_supported(arch, byte_offset, 8) {
+                            if let Some(&xmm_val) = gpr_to_xmm.get(&(val, true)) {
+                                inst.kind = SelectedInstructionKind::PackedStore64 { byte_offset };
+                                inst.constraint = sf.store_64_key;
+                                inst.operands = make_operands(sf.store_64_row, &[base, xmm_val]);
+                                inst.implicit_uses = sf.store_64_row.implicit_uses.clone();
+                                inst.implicit_defs = sf.store_64_row.implicit_defs.clone();
+                                inst.clobbers = sf.store_64_row.clobbers.clone();
+                            } else if sf.bits_use_float64
+                                && let Some(&f_val) = gpr_to_f64.get(&(val, true))
+                                && let Some((f2v_key, f2v_row)) = sf.float64_to_vec128
+                            {
+                                let bridge_id = SelectedInstructionId(*next_inst_id);
+                                *next_inst_id += 1;
+                                let v_tmp = alloc_vec128_vreg(
+                                    next_vreg_id,
+                                    &mut added_vregs,
+                                    vec128_class,
+                                    bridge_id,
+                                    1,
+                                );
+                                out.push(build_inst(
+                                    bridge_id,
+                                    SelectedInstructionKind::Float64ToVector128,
+                                    f2v_key,
+                                    f2v_row,
+                                    &[f_val, v_tmp],
+                                    SelectedInstructionProvenance::default(),
+                                ));
+                                inst.kind = SelectedInstructionKind::PackedStore64 { byte_offset };
+                                inst.constraint = sf.store_64_key;
+                                inst.operands = make_operands(sf.store_64_row, &[base, v_tmp]);
+                                inst.implicit_uses = sf.store_64_row.implicit_uses.clone();
+                                inst.implicit_defs = sf.store_64_row.implicit_defs.clone();
+                                inst.clobbers = sf.store_64_row.clobbers.clone();
+                            }
                         }
                         pending_loads.clear();
                         out.push(inst);
@@ -978,7 +1487,15 @@ pub(super) fn promote_scalar_floats(
                     op.access,
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                 ) {
-                    invalidate_vreg(op.virtual_register, &mut gpr_to_xmm, &mut pending_loads);
+                    invalidate_vreg(
+                        op.virtual_register,
+                        &mut gpr_to_xmm,
+                        &mut gpr_to_f64,
+                        &mut pending_loads,
+                        &mut shifted_by,
+                        &mut shifted_vregs,
+                        &mut indexed_addrs,
+                    );
                 }
             }
             if register_op_purity(&inst.kind).is_none()
@@ -1098,6 +1615,7 @@ pub(super) fn promote_scalar_floats(
 
         function.blocks[b_idx].instructions = out;
         exit_gpr_to_xmm[b_idx] = Some(gpr_to_xmm);
+        exit_gpr_to_f64[b_idx] = Some(gpr_to_f64);
     }
 
     if !rebound_defs.is_empty() {

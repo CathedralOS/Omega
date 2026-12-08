@@ -1072,6 +1072,68 @@ impl<'a> BlockCtx<'a> {
                 }
                 return Ok((Some(id), v));
             }
+            // (c) General 4x32-bit GPR lanes [g0, g1, g2, g3] -> pack into two 64-bit GPRs
+            //     and assemble with PackedFromGpr64Pair (fmov d, lo; ins v.d[1], hi on AArch64;
+            //     movq + pinsrq on x86-64). Avoids 4x str w + ldr q partial store-forwarding
+            //     stalls; cleanup.rs elides ZeroExtendU32 when g0/g2 are already 32-bit clean.
+            let (_, g0_lo) = self.emit_def_inst(
+                out,
+                SelectedInstructionKind::ZeroExtendU32,
+                self.keys.copy_i64,
+                &[g0],
+                false,
+                SelectedInstructionProvenance::default(),
+            )?;
+            let (_, g1_hi) = self.emit_def_inst(
+                out,
+                SelectedInstructionKind::ShiftLeftI64Immediate { shift: 32 },
+                self.keys.copy_i64,
+                &[g1],
+                false,
+                SelectedInstructionProvenance::default(),
+            )?;
+            let (_, lo) = self.emit_def_inst(
+                out,
+                SelectedInstructionKind::BitwiseOrI64,
+                self.keys.subtract_i64,
+                &[g0_lo, g1_hi],
+                false,
+                SelectedInstructionProvenance::default(),
+            )?;
+            let (_, g2_lo) = self.emit_def_inst(
+                out,
+                SelectedInstructionKind::ZeroExtendU32,
+                self.keys.copy_i64,
+                &[g2],
+                false,
+                SelectedInstructionProvenance::default(),
+            )?;
+            let (_, g3_hi) = self.emit_def_inst(
+                out,
+                SelectedInstructionKind::ShiftLeftI64Immediate { shift: 32 },
+                self.keys.copy_i64,
+                &[g3],
+                false,
+                SelectedInstructionProvenance::default(),
+            )?;
+            let (_, hi) = self.emit_def_inst(
+                out,
+                SelectedInstructionKind::BitwiseOrI64,
+                self.keys.subtract_i64,
+                &[g2_lo, g3_hi],
+                false,
+                SelectedInstructionProvenance::default(),
+            )?;
+            let (id, v) = self.emit_def_inst(
+                out,
+                SelectedInstructionKind::PackedFromGpr64Pair,
+                self.packed_keys.from_gpr64_pair,
+                &[lo, hi],
+                true,
+                prov_for_only_op.unwrap_or_default(),
+            )?;
+            self.vec_high8_zero.insert(v, false);
+            return Ok((Some(id), v));
         }
 
         // 4. Memory load from Local(slot): flush any deferred overlapping vec writes first.
