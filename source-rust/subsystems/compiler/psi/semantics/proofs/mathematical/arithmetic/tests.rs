@@ -1358,10 +1358,11 @@ fn frozen_prefix_overlay_shares_terms_and_round_trips_wire_format() {
     assert_eq!(arena.len(), base_len);
 
     // Inserting a novel compound term appends after `base_len` and hash-conses locally.
-    let fresh = arena.apply_binary(le, zero, zero);
+    let marker = arena.insert(Term::Variable(99));
+    let fresh = arena.apply_binary(le, marker, zero);
     let after_fresh = arena.len();
     assert!(after_fresh > base_len);
-    let fresh_again = arena.apply_binary(le, zero, zero);
+    let fresh_again = arena.apply_binary(le, marker, zero);
     assert_eq!(fresh, fresh_again);
     assert_eq!(arena.len(), after_fresh);
 

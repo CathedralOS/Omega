@@ -472,7 +472,8 @@ fn required_integer_theory_tier(
     scan_props(&mut prop_work, &mut scalar_work, &mut tier);
 
     let mut nodes = vec![proof];
-    let mut visited = std::collections::HashSet::<*const ProofNode>::new();
+    let mut visited: std::collections::HashSet<*const ProofNode, arena::BuildIndexHasher> =
+        std::collections::HashSet::default();
     while let Some(node) = nodes.pop() {
         if !visited.insert(std::ptr::from_ref(node)) {
             continue;

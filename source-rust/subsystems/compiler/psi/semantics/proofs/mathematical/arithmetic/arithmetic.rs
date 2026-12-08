@@ -1031,6 +1031,18 @@ impl CheckedIntegerPrefix {
             }
         }
         let mut inferred = crate::typing::InferredTypes::new();
+        if certificate.signature.len() == prefix_len {
+            return crate::certificate::verify_certificate_judgment_with_signature(
+                arena,
+                &self.signature,
+                &mut inferred,
+                certificate.level_arity,
+                &certificate.context,
+                certificate.term,
+                certificate.expected,
+                budget,
+            );
+        }
         let signature = crate::signature::check_signature_extension_with_cache(
             arena,
             self.signature.clone(),
@@ -1108,6 +1120,12 @@ fn checked_order_prefix() -> &'static CheckedIntegerPrefix {
             theory
                 .ensure_order_laws(arena, declarations)
                 .expect("emit integer order laws");
+            theory
+                .ensure_clamp_laws(arena, declarations)
+                .expect("emit integer clamp laws");
+            theory
+                .ensure_binary_add_laws(arena, declarations)
+                .expect("emit integer binary add laws");
         })
     })
 }
@@ -1119,9 +1137,6 @@ fn checked_standard_prefix() -> &'static CheckedIntegerPrefix {
             theory
                 .ensure_compare_laws(arena, declarations)
                 .expect("emit integer compare laws");
-            theory
-                .ensure_clamp_laws(arena, declarations)
-                .expect("emit integer clamp laws");
             theory
                 .ensure_mul_laws(arena, declarations)
                 .expect("emit integer mul laws");
