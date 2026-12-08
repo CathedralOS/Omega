@@ -65,5 +65,40 @@ it instantiates. A reviewer verifies those citations before the framing.
 
 ## Open questions
 
-None.
+### 1. Child-process standard input, file-backed stdio, and live child handles in `ProgramLauncher`
+
+**Decision needed:** Should `ProgramLauncher` add child `stdin` supply, file-backed stdio redirection for large outputs, or a linear live-child handle, or should `omega run` keep `ProgramLauncher` strictly synchronous wait-to-exit with bounded in-memory stdout/stderr capture only?
+
+**Why it matters:** Standalone host CLI tools and `omega run` workflow scripts replacing Python across Omega, Cathedral, Squalr-Omega, and `omega-prism` routinely pipe binary inputs into a child process (such as compilers, codecs, disassemblers, or compiled tools), capture multi-megabyte binary stdout without truncation, or start a helper process, read its readiness line, run a second command against it, and then shut it down (for example, `Squalr-Omega`'s `tools/native_probe_driver.py` and over 100 `omega-prism` codec/harness drivers). Today those scripts cannot move to `omega run` without an external shell or Python wrapper.
+
+**Contracts checked and found silent:**
+- [Launching a program from a Build](wiki/spec/build/program_launch.md#source-interface), [Completion](wiki/spec/build/program_launch.md#completion), and [Runtime Product launches](wiki/spec/build/program_launch.md#runtime-product-launches) specify only `launch_program(path, arguments)` and `launch_captured(logical_path, arguments, timeout_ms, stdout_buf, stderr_buf) -> CapturedRunResult`, which wait to exit with no `stdin` parameter, no file-backed stdio redirection, and fixed-size caller slices that truncate larger output.
+- [Command-line tools](wiki/spec/build/command_line.md#runtime-directory-mappings) defines `--run-program`, `--run-program-read`, `--run-program-write`, and `--run-program-timeout`, with no stdio or live-child contract.
+- [Embedding and interpreted components](wiki/spec/build/embedding.md#closing-and-failure) requires bounded settlement and custody on fault or cancellation, which directly constrains whether an interpreted Product may hold an open live child handle across guest execution.
+- Checked [`source/library/system/program_launch.omg`](source/library/system/program_launch.omg): exposes only `launch_program` and `launch_captured`.
+
+**Alternatives:**
+- **Option A (synchronous stdio extensions only):** Keep wait-to-exit confinement (every child tree terminates before the launch call returns) and extend `ProgramLauncher` with (1) an optional borrowed `stdin: @[u8]` slice and (2) file-backed `stdin_path` / `stdout_path` / `stderr_path` resolved inside the grant's existing `--run-program-read` / `--run-program-write` paths so multi-megabyte binary I/O never truncates into fixed stack buffers. Leave multi-process interactive daemon orchestration outside `omega run`.
+- **Option B (synchronous stdio + linear `ChildProcess` handle):** Add Option A plus a linear `ChildProcess` handle supporting incremental stdin write, stdout/stderr read, wait, and mandatory host-enforced process-tree termination on drop, timeout, fault, or cancellation under `embedding.md#closing-and-failure`.
+- **Option C (status quo):** Keep `ProgramLauncher` limited to `launch_program` and fixed-buffer `launch_captured`, accepting that stdin-feeding, large-stdout, and interactive child drivers remain in shell/Python or native host wrappers.
+
+**Dependent work:** Obsoleting stdin-driven and large-output Python drivers across `omega-prism` (e.g., `tests/m2_frame_scale/check_*.py`, `tests/m4_aac/verify_*.py`, `tests/m4_mp3/pcm/*.py`) and `Squalr-Omega` (`tools/native_probe_driver.py`).
+
+### 2. Launching executables produced during an `omega run` session
+
+**Decision needed:** Should `omega run` keep startup-only executable identity pinning for `ProgramLaunch`, or add an explicit opt-in grant allowing a script to execute a binary compiled inside a granted writable directory during the same run?
+
+**Why it matters:** Build-and-verify scripts replacing Python across `Squalr-Omega`, `Cathedral`, and `omega-prism` compile a target binary (via `omega build` or a host C compiler) and immediately run that freshly produced executable to verify its output. Under the current grant rule, a single `omega run` script cannot execute any binary that did not already exist with its final file identity before `omega run` started, forcing an outer shell script to split build and execution across separate `omega run` invocations.
+
+**Contracts checked:**
+- [Launching a program from a Build](wiki/spec/build/program_launch.md#grant-and-delegation) states: *"The host resolves the external locator at grant creation and pins the executable's identity and runtime files through launch; replacing the file at that path later cannot authorize the new binary."*
+- [Runtime Product launches](wiki/spec/build/program_launch.md#runtime-product-launches) applies the same startup-pinned grant model to `omega run --run-program`.
+- [Command-line tools](wiki/spec/build/command_line.md#runtime-directory-mappings) provides no opt-in grant for launching newly built outputs produced inside a granted writable mount.
+
+**Alternatives:**
+- **Option A (keep startup pinning):** Preserve the current trust boundary strictly: `omega run` can launch only pre-existing executables pinned at startup, and build-then-run workflows must either use `omega build --compare-tests` (for Omega targets) or split build and execution in an outer shell driver.
+- **Option B (explicit scoped build-output launch grant):** Keep `--run-program` startup-pinned by default, and add an explicit opt-in CLI grant (for example, `--run-allow-exec-dir <guest-dir>`) that permits launching newly created executables confined to a specific writable guest directory under the same timeout, no-ambient-env, and read/write confinement rules.
+
+**Dependent work:** Replacing build-then-run Python orchestration scripts in `Squalr-Omega` (`tools/native_probe_driver.py`, native execution leg of `tools/verify`), `Cathedral` (`tools/ports/*/check.py`, `tools/storage-lab/build.py`), and `omega-prism` (`tests/m4_aac/verify_*.py`, `tests/m2_frame_scale/run.sh` callers).
+
 
