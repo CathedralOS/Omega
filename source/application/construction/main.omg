@@ -86,14 +86,23 @@ terminates?
     terminates?
     {
         let role: u32 = |build_sources|::unit_owner_role(packet, unit);
-        match role == 0 {
-            true -> {
-                let us: u64 = |build_sources|::unit_source_start(packet, unit);
-                let ue: u64 = |build_sources|::unit_source_end(packet, unit);
-                |alpha|::add_src_unit(st, us, ue);
-            },
-            _ -> {}
-        };
+        transition role == 0 {
+            true -> collect_add(packet, st, unit),
+            _ -> collect_authored_units(packet, st, unit + 1)
+        }
+    }
+
+    machine collect_add(
+        packet: @|input_packet|::ConstructionInput,
+        st: @mutable |alpha|::CompilerState,
+        unit: u32
+    )
+    requires unit < packet.unit_count
+    terminates?
+    {
+        let us: u64 = |build_sources|::unit_source_start(packet, unit);
+        let ue: u64 = |build_sources|::unit_source_end(packet, unit);
+        |alpha|::add_src_unit(st, us, ue);
         transition { _ -> collect_authored_units(packet, st, unit + 1) }
     }
 }

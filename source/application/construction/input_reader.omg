@@ -102,184 +102,182 @@ machine shift_all_offsets(input: @mutable |input_packet|::ConstructionInput, cut
 terminates?
 {
     shift_entry(input, cut, delta);
-    transition input.package_count <= 64 && input.edge_count <= 256 && input.unit_count <= 512 && input.build_unit_count <= 512 {
-        true -> shift_pkgs(input, cut, delta, 0),
+    let pc: u32 = input.package_count;
+    let ec: u32 = input.edge_count;
+    let uc: u32 = input.unit_count;
+    let bc: u32 = input.build_unit_count;
+    transition pc <= 64 && ec <= 256 && uc <= 512 && bc <= 512 {
+        true -> shift_pkgs(input, cut, delta, pc, ec, uc, bc, 0),
         _ -> {}
     }
 
-    machine shift_pkgs(input: @mutable |input_packet|::ConstructionInput, cut: u32, delta: u32, p: u32)
-    requires input.package_count <= 64, input.edge_count <= 256, input.unit_count <= 512, input.build_unit_count <= 512
+    machine shift_pkgs(input: @mutable |input_packet|::ConstructionInput, cut: u32, delta: u32, pc: u32, ec: u32, uc: u32, bc: u32, p: u32)
+    requires pc <= 64, ec <= 256, uc <= 512, bc <= 512
     terminates?
     {
-        transition p < input.package_count && p < 64 {
-            true -> shift_pkg_one(input, cut, delta, p),
-            _ -> shift_edges(input, cut, delta, 0)
+        transition p < pc && p < 64 {
+            true -> shift_pkg_one(input, cut, delta, pc, ec, uc, bc, p),
+            _ -> shift_edges(input, cut, delta, pc, ec, uc, bc, 0)
         }
     }
 
-    machine shift_pkg_one(input: @mutable |input_packet|::ConstructionInput, cut: u32, delta: u32, p: u32)
-    requires p < 64, input.package_count <= 64, input.edge_count <= 256, input.unit_count <= 512, input.build_unit_count <= 512
+    machine shift_pkg_one(input: @mutable |input_packet|::ConstructionInput, cut: u32, delta: u32, pc: u32, ec: u32, uc: u32, bc: u32, p: u32)
+    requires p < 64, pc <= 64, ec <= 256, uc <= 512, bc <= 512
     terminates?
     {
         shift_pair(input, p as u64 * 3, cut, delta);
-        transition { _ -> shift_pkgs(input, cut, delta, p + 1) }
+        transition { _ -> shift_pkgs(input, cut, delta, pc, ec, uc, bc, p + 1) }
     }
 
-    machine shift_edges(input: @mutable |input_packet|::ConstructionInput, cut: u32, delta: u32, e: u32)
-    requires input.package_count <= 64, input.edge_count <= 256, input.unit_count <= 512, input.build_unit_count <= 512
+    machine shift_edges(input: @mutable |input_packet|::ConstructionInput, cut: u32, delta: u32, pc: u32, ec: u32, uc: u32, bc: u32, e: u32)
+    requires pc <= 64, ec <= 256, uc <= 512, bc <= 512
     terminates?
     {
-        transition e < input.edge_count && e < 256 {
-            true -> shift_edge_one(input, cut, delta, e),
-            _ -> shift_units(input, cut, delta, 0)
+        transition e < ec && e < 256 {
+            true -> shift_edge_one(input, cut, delta, pc, ec, uc, bc, e),
+            _ -> shift_units(input, cut, delta, pc, ec, uc, bc, 0)
         }
     }
 
-    machine shift_edge_one(input: @mutable |input_packet|::ConstructionInput, cut: u32, delta: u32, e: u32)
-    requires e < 256, input.package_count <= 64, input.edge_count <= 256, input.unit_count <= 512, input.build_unit_count <= 512
+    machine shift_edge_one(input: @mutable |input_packet|::ConstructionInput, cut: u32, delta: u32, pc: u32, ec: u32, uc: u32, bc: u32, e: u32)
+    requires e < 256, pc <= 64, ec <= 256, uc <= 512, bc <= 512
     terminates?
     {
-        let base: u64 = input.package_count as u64 * 3 + e as u64 * 4 + 2;
+        let base: u64 = pc as u64 * 3 + e as u64 * 4 + 2;
         shift_pair(input, base, cut, delta);
-        transition { _ -> shift_edges(input, cut, delta, e + 1) }
+        transition { _ -> shift_edges(input, cut, delta, pc, ec, uc, bc, e + 1) }
     }
 
-    machine shift_units(input: @mutable |input_packet|::ConstructionInput, cut: u32, delta: u32, u: u32)
-    requires input.package_count <= 64, input.edge_count <= 256, input.unit_count <= 512, input.build_unit_count <= 512
+    machine shift_units(input: @mutable |input_packet|::ConstructionInput, cut: u32, delta: u32, pc: u32, ec: u32, uc: u32, bc: u32, u: u32)
+    requires pc <= 64, ec <= 256, uc <= 512, bc <= 512
     terminates?
     {
-        transition u < input.unit_count && u < 512 {
-            true -> shift_unit_one(input, cut, delta, u),
-            _ -> shift_builds_check(input, cut, delta)
+        transition u < uc && u < 512 {
+            true -> shift_unit_one(input, cut, delta, pc, ec, uc, bc, u),
+            _ -> shift_builds(input, cut, delta, pc, ec, uc, bc, 0)
         }
     }
 
-    machine shift_unit_one(input: @mutable |input_packet|::ConstructionInput, cut: u32, delta: u32, u: u32)
-    requires u < 512, input.package_count <= 64, input.edge_count <= 256, input.unit_count <= 512, input.build_unit_count <= 512
+    machine shift_unit_one(input: @mutable |input_packet|::ConstructionInput, cut: u32, delta: u32, pc: u32, ec: u32, uc: u32, bc: u32, u: u32)
+    requires u < 512, pc <= 64, ec <= 256, uc <= 512, bc <= 512
     terminates?
     {
-        let base: u64 = input.package_count as u64 * 3 + input.edge_count as u64 * 4 + u as u64 * 5;
+        let base: u64 = pc as u64 * 3 + ec as u64 * 4 + u as u64 * 5;
         shift_pair(input, base + 1, cut, delta);
         shift_pair(input, base + 3, cut, delta);
-        transition { _ -> shift_units(input, cut, delta, u + 1) }
+        transition { _ -> shift_units(input, cut, delta, pc, ec, uc, bc, u + 1) }
     }
 
-    machine shift_builds_check(input: @mutable |input_packet|::ConstructionInput, cut: u32, delta: u32)
-    requires input.package_count <= 64, input.edge_count <= 256, input.unit_count <= 512, input.build_unit_count <= 512
+    machine shift_builds(input: @mutable |input_packet|::ConstructionInput, cut: u32, delta: u32, pc: u32, ec: u32, uc: u32, bc: u32, b: u32)
+    requires pc <= 64, ec <= 256, uc <= 512, bc <= 512
     terminates?
     {
-        transition input.has_build_sources {
-            true -> shift_builds(input, cut, delta, 0),
+        transition b < bc && b < 512 {
+            true -> shift_build_one(input, cut, delta, pc, ec, uc, bc, b),
             _ -> {}
         }
     }
 
-    machine shift_builds(input: @mutable |input_packet|::ConstructionInput, cut: u32, delta: u32, b: u32)
-    requires input.package_count <= 64, input.edge_count <= 256, input.unit_count <= 512, input.build_unit_count <= 512
+    machine shift_build_one(input: @mutable |input_packet|::ConstructionInput, cut: u32, delta: u32, pc: u32, ec: u32, uc: u32, bc: u32, b: u32)
+    requires b < 512, pc <= 64, ec <= 256, uc <= 512, bc <= 512
     terminates?
     {
-        transition b < input.build_unit_count && b < 512 {
-            true -> shift_build_one(input, cut, delta, b),
-            _ -> {}
-        }
-    }
-
-    machine shift_build_one(input: @mutable |input_packet|::ConstructionInput, cut: u32, delta: u32, b: u32)
-    requires b < 512, input.package_count <= 64, input.edge_count <= 256, input.unit_count <= 512, input.build_unit_count <= 512
-    terminates?
-    {
-        let base: u64 = input.package_count as u64 * 5 + input.edge_count as u64 * 4 + input.unit_count as u64 * 5 + b as u64 * 5;
+        let base: u64 = pc as u64 * 5 + ec as u64 * 4 + uc as u64 * 5 + b as u64 * 5;
         shift_pair(input, base + 1, cut, delta);
         shift_pair(input, base + 3, cut, delta);
-        transition { _ -> shift_builds(input, cut, delta, b + 1) }
+        transition { _ -> shift_builds(input, cut, delta, pc, ec, uc, bc, b + 1) }
     }
 }
 
 machine find_next_skip(input: @|input_packet|::ConstructionInput, min_pos: u32, limit: u32) -> u64
 terminates?
 {
-    transition input.package_count <= 64 && input.edge_count <= 256 && input.unit_count <= 512 && input.build_unit_count <= 512 {
-        true -> scan_units(input, min_pos, limit, 0, 0, limit),
+    let pc: u32 = input.package_count;
+    let ec: u32 = input.edge_count;
+    let uc: u32 = input.unit_count;
+    let bc: u32 = input.build_unit_count;
+    transition pc <= 64 && ec <= 256 && uc <= 512 && bc <= 512 {
+        true -> scan_units(input, min_pos, limit, pc, ec, uc, bc, 0, 0, limit),
         _ -> 0
     }
 
-    machine scan_units(input: @|input_packet|::ConstructionInput, min_pos: u32, limit: u32, u: u32, best_id: u64, best_ss: u32) -> u64
-    requires input.package_count <= 64, input.edge_count <= 256, input.unit_count <= 512, input.build_unit_count <= 512
+    machine scan_units(input: @|input_packet|::ConstructionInput, min_pos: u32, limit: u32, pc: u32, ec: u32, uc: u32, bc: u32, u: u32, best_id: u64, best_ss: u32) -> u64
+    requires pc <= 64, ec <= 256, uc <= 512, bc <= 512
     terminates?
     {
-        transition u < input.unit_count && u < 512 {
-            true -> check_unit(input, min_pos, limit, u, best_id, best_ss),
-            _ -> scan_builds_check(input, min_pos, limit, best_id, best_ss)
+        transition u < uc && u < 512 {
+            true -> check_unit(input, min_pos, limit, pc, ec, uc, bc, u, best_id, best_ss),
+            _ -> scan_builds(input, min_pos, limit, pc, ec, uc, bc, 0, best_id, best_ss)
         }
     }
 
-    machine check_unit(input: @|input_packet|::ConstructionInput, min_pos: u32, limit: u32, u: u32, best_id: u64, best_ss: u32) -> u64
-    requires u < 512, input.package_count <= 64, input.edge_count <= 256, input.unit_count <= 512, input.build_unit_count <= 512
+    machine check_unit(input: @|input_packet|::ConstructionInput, min_pos: u32, limit: u32, pc: u32, ec: u32, uc: u32, bc: u32, u: u32, best_id: u64, best_ss: u32) -> u64
+    requires u < 512, pc <= 64, ec <= 256, uc <= 512, bc <= 512
     terminates?
     {
-        let base: u64 = input.package_count as u64 * 3 + input.edge_count as u64 * 4 + u as u64 * 5;
+        let base: u64 = pc as u64 * 3 + ec as u64 * 4 + u as u64 * 5;
         let owner: u32 = read_row(input, base);
         let ss: u32 = read_row(input, base + 1);
         let se: u32 = read_row(input, base + 2);
-        transition owner < input.package_count && owner < 64 && ss >= min_pos && ss < se && se <= limit && ss < best_ss {
-            true -> check_unit_role(input, min_pos, limit, u, owner, ss, best_id, best_ss),
-            _ -> scan_units(input, min_pos, limit, u + 1, best_id, best_ss)
+        transition owner < pc && owner < 64 && ss >= min_pos && ss < se && se <= limit && ss < best_ss {
+            true -> check_unit_role(input, min_pos, limit, pc, ec, uc, bc, u, owner, ss, best_id, best_ss),
+            _ -> scan_units(input, min_pos, limit, pc, ec, uc, bc, u + 1, best_id, best_ss)
         }
     }
 
-    machine check_unit_role(input: @|input_packet|::ConstructionInput, min_pos: u32, limit: u32, u: u32, owner: u32, ss: u32, best_id: u64, best_ss: u32) -> u64
-    requires u < 512, owner < 64, input.package_count <= 64, input.edge_count <= 256, input.unit_count <= 512, input.build_unit_count <= 512
+    machine check_unit_role(input: @|input_packet|::ConstructionInput, min_pos: u32, limit: u32, pc: u32, ec: u32, uc: u32, bc: u32, u: u32, owner: u32, ss: u32, best_id: u64, best_ss: u32) -> u64
+    requires u < 512, owner < 64, pc <= 64, ec <= 256, uc <= 512, bc <= 512
     terminates?
     {
         let role: u32 = read_row(input, owner as u64 * 3 + 2);
         transition role != 0 {
-            true -> scan_units(input, min_pos, limit, u + 1, 1024 + u as u64, ss),
-            _ -> scan_units(input, min_pos, limit, u + 1, best_id, best_ss)
+            true -> scan_units(input, min_pos, limit, pc, ec, uc, bc, u + 1, 1024 + u as u64, ss),
+            _ -> scan_units(input, min_pos, limit, pc, ec, uc, bc, u + 1, best_id, best_ss)
         }
     }
 
-    machine scan_builds_check(input: @|input_packet|::ConstructionInput, min_pos: u32, limit: u32, best_id: u64, best_ss: u32) -> u64
-    requires input.package_count <= 64, input.edge_count <= 256, input.unit_count <= 512, input.build_unit_count <= 512
+    machine scan_builds(input: @|input_packet|::ConstructionInput, min_pos: u32, limit: u32, pc: u32, ec: u32, uc: u32, bc: u32, b: u32, best_id: u64, best_ss: u32) -> u64
+    requires pc <= 64, ec <= 256, uc <= 512, bc <= 512
     terminates?
     {
-        transition input.has_build_sources {
-            true -> scan_builds(input, min_pos, limit, 0, best_id, best_ss),
+        transition b < bc && b < 512 {
+            true -> check_build(input, min_pos, limit, pc, ec, uc, bc, b, best_id, best_ss),
             _ -> best_id
         }
     }
 
-    machine scan_builds(input: @|input_packet|::ConstructionInput, min_pos: u32, limit: u32, b: u32, best_id: u64, best_ss: u32) -> u64
-    requires input.package_count <= 64, input.edge_count <= 256, input.unit_count <= 512, input.build_unit_count <= 512
+    machine check_build(input: @|input_packet|::ConstructionInput, min_pos: u32, limit: u32, pc: u32, ec: u32, uc: u32, bc: u32, b: u32, best_id: u64, best_ss: u32) -> u64
+    requires b < 512, pc <= 64, ec <= 256, uc <= 512, bc <= 512
     terminates?
     {
-        transition b < input.build_unit_count && b < 512 {
-            true -> check_build(input, min_pos, limit, b, best_id, best_ss),
-            _ -> best_id
-        }
-    }
-
-    machine check_build(input: @|input_packet|::ConstructionInput, min_pos: u32, limit: u32, b: u32, best_id: u64, best_ss: u32) -> u64
-    requires b < 512, input.package_count <= 64, input.edge_count <= 256, input.unit_count <= 512, input.build_unit_count <= 512
-    terminates?
-    {
-        let base: u64 = input.package_count as u64 * 5 + input.edge_count as u64 * 4 + input.unit_count as u64 * 5 + b as u64 * 5;
+        let base: u64 = pc as u64 * 5 + ec as u64 * 4 + uc as u64 * 5 + b as u64 * 5;
         let sup: u32 = read_row(input, base);
         let ss: u32 = read_row(input, base + 1);
         let se: u32 = read_row(input, base + 2);
-        transition sup < input.package_count && sup < 64 && ss >= min_pos && ss < se && se <= limit && se - ss > 8192 && ss < best_ss {
-            true -> check_build_role(input, min_pos, limit, b, sup, ss, best_id, best_ss),
-            _ -> scan_builds(input, min_pos, limit, b + 1, best_id, best_ss)
+        transition sup < pc && sup < 64 && ss >= min_pos && ss < se && se <= limit && ss < best_ss {
+            true -> check_build_len(input, min_pos, limit, pc, ec, uc, bc, b, sup, ss, se, best_id, best_ss),
+            _ -> scan_builds(input, min_pos, limit, pc, ec, uc, bc, b + 1, best_id, best_ss)
         }
     }
 
-    machine check_build_role(input: @|input_packet|::ConstructionInput, min_pos: u32, limit: u32, b: u32, sup: u32, ss: u32, best_id: u64, best_ss: u32) -> u64
-    requires b < 512, sup < 64, input.package_count <= 64, input.edge_count <= 256, input.unit_count <= 512, input.build_unit_count <= 512
+    machine check_build_len(input: @|input_packet|::ConstructionInput, min_pos: u32, limit: u32, pc: u32, ec: u32, uc: u32, bc: u32, b: u32, sup: u32, ss: u32, se: u32, best_id: u64, best_ss: u32) -> u64
+    requires b < 512, sup < 64, ss < se, pc <= 64, ec <= 256, uc <= 512, bc <= 512
+    terminates?
+    {
+        transition se - ss > 8192 {
+            true -> check_build_role(input, min_pos, limit, pc, ec, uc, bc, b, sup, ss, best_id, best_ss),
+            _ -> scan_builds(input, min_pos, limit, pc, ec, uc, bc, b + 1, best_id, best_ss)
+        }
+    }
+
+    machine check_build_role(input: @|input_packet|::ConstructionInput, min_pos: u32, limit: u32, pc: u32, ec: u32, uc: u32, bc: u32, b: u32, sup: u32, ss: u32, best_id: u64, best_ss: u32) -> u64
+    requires b < 512, sup < 64, pc <= 64, ec <= 256, uc <= 512, bc <= 512
     terminates?
     {
         let role: u32 = read_row(input, sup as u64 * 3 + 2);
         transition role != 0 {
-            true -> scan_builds(input, min_pos, limit, b + 1, 2048 + b as u64, ss),
-            _ -> scan_builds(input, min_pos, limit, b + 1, best_id, best_ss)
+            true -> scan_builds(input, min_pos, limit, pc, ec, uc, bc, b + 1, 2048 + b as u64, ss),
+            _ -> scan_builds(input, min_pos, limit, pc, ec, uc, bc, b + 1, best_id, best_ss)
         }
     }
 }
@@ -360,22 +358,35 @@ terminates?
     {
         let kind: u64 = found / 1024;
         let idx: u64 = found % 1024;
-        transition input.package_count <= 64 && input.edge_count <= 256 && input.unit_count <= 512 && idx < 512 {
-            true -> blocks? skip_row(input, written, remaining, kind, idx),
+        let pc: u32 = input.package_count;
+        let ec: u32 = input.edge_count;
+        let uc: u32 = input.unit_count;
+        transition pc <= 64 && ec <= 256 && uc <= 512 && idx < 512 {
+            true -> blocks? skip_row(input, written, remaining, pc, ec, uc, kind, idx),
             _ -> |input_packet|::malformed()
         }
     }
 
-    machine skip_row(input: @mutable |input_packet|::ConstructionInput, written: u32, remaining: u32, kind: u64, idx: u64)
-    requires input.package_count <= 64, input.edge_count <= 256, input.unit_count <= 512, idx < 512
+    machine skip_row(input: @mutable |input_packet|::ConstructionInput, written: u32, remaining: u32, pc: u32, ec: u32, uc: u32, kind: u64, idx: u64)
+    requires pc <= 64, ec <= 256, uc <= 512, idx < 512
     blocks?
     terminates?
     {
-        let unit_base: u64 = input.package_count as u64 * 3 + input.edge_count as u64 * 4;
-        let build_base: u64 = input.package_count as u64 * 5 + input.edge_count as u64 * 4 + input.unit_count as u64 * 5;
+        let unit_base: u64 = pc as u64 * 3 + ec as u64 * 4;
+        let build_base: u64 = pc as u64 * 5 + ec as u64 * 4 + uc as u64 * 5;
         transition kind == 2 {
-            true -> blocks? skip_row_at(input, written, remaining, build_base + idx * 5),
-            _ -> blocks? skip_row_at(input, written, remaining, unit_base + idx * 5)
+            true -> blocks? check_row_off(input, written, remaining, build_base + idx * 5),
+            _ -> blocks? check_row_off(input, written, remaining, unit_base + idx * 5)
+        }
+    }
+
+    machine check_row_off(input: @mutable |input_packet|::ConstructionInput, written: u32, remaining: u32, row_off: u64)
+    blocks?
+    terminates?
+    {
+        transition row_off < 6462 {
+            true -> blocks? skip_row_at(input, written, remaining, row_off),
+            _ -> |input_packet|::malformed()
         }
     }
 
@@ -403,6 +414,24 @@ terminates?
         write_row(input, row_off + 1, 0);
         write_row(input, row_off + 2, 0);
         shift_all_offsets(input, se, skip_len);
+        transition { _ -> blocks? compact_next(input, ss, remaining, skip_len) }
+    }
+
+    machine compact_next(input: @mutable |input_packet|::ConstructionInput, ss: u32, remaining: u32, skip_len: u32)
+    blocks?
+    terminates?
+    {
+        transition skip_len <= remaining {
+            true -> blocks? compact_next_ok(input, ss, remaining, skip_len),
+            _ -> |input_packet|::malformed()
+        }
+    }
+
+    machine compact_next_ok(input: @mutable |input_packet|::ConstructionInput, ss: u32, remaining: u32, skip_len: u32)
+    requires skip_len <= remaining
+    blocks?
+    terminates?
+    {
         transition { _ -> blocks? stream_compact(input, ss, remaining - skip_len) }
     }
 }
