@@ -8,7 +8,7 @@ Shared by `emit_arm64.omg` and `emit_arm64_simd.omg`.
 */
 
 use {compiler_foundation}/flat_ir.omg as fir;
-use pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use representations/output_buffer.omg as obuf;
 use representations/regalloc_plan.omg as ra;
 
 public const ABI_AAPCS64: u8     = 3;
@@ -50,7 +50,7 @@ public machine enc_neon_rr(base: u32, rd: u32, rn: u32) -> u32 terminates? {
 }
 
 // Unscaled 128-bit load/store (`ldur q, [sp, #off]` / `stur q, [sp, #off]`) when off is 8-byte aligned.
-public machine a64_ldr_q_sp(vt: u32, off: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+public machine a64_ldr_q_sp(vt: u32, off: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     transition (off & 15) == 0 {
         true -> emit_word(out, enc_ldr_q(vt, REG_SP, off)),
         _ -> match off <= 255 {
@@ -60,7 +60,7 @@ public machine a64_ldr_q_sp(vt: u32, off: u32, out: @mutable |emit|::OutputBuffe
     }
 }
 
-public machine a64_str_q_sp(vt: u32, off: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+public machine a64_str_q_sp(vt: u32, off: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     transition (off & 15) == 0 {
         true -> emit_word(out, enc_str_q(vt, REG_SP, off)),
         _ -> match off <= 255 {
@@ -70,7 +70,7 @@ public machine a64_str_q_sp(vt: u32, off: u32, out: @mutable |emit|::OutputBuffe
     }
 }
 
-public machine a64_mov_v16b(vd: u32, vn: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+public machine a64_mov_v16b(vd: u32, vn: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     transition vd == vn {
         true -> true,
         _ -> emit_word(out, enc_neon_rrr(1319115776u32, vd, vn, vn))
@@ -740,12 +740,12 @@ public machine enc_fdiv_v2d(rd: u32, rn: u32, rm: u32) -> u32 terminates? {
 
 // --- OutputBuffer word & fixup helpers ---
 
-public machine emit_word(out: @mutable |emit|::OutputBuffer, w: u32) -> bool terminates? {
+public machine emit_word(out: @mutable |obuf|::OutputBuffer, w: u32) -> bool terminates? {
     transition out.len <= 65532 {
         true -> wr(out, w),
         _ -> fail_w(out)
     }
-    machine wr(out: @mutable |emit|::OutputBuffer, w: u32) -> bool
+    machine wr(out: @mutable |obuf|::OutputBuffer, w: u32) -> bool
     requires out.len <= 65532 terminates? {
         let p: u64 = out.len;
         out.bytes[p]     = (w & 255) as u8;
@@ -755,25 +755,25 @@ public machine emit_word(out: @mutable |emit|::OutputBuffer, w: u32) -> bool ter
         out.len = p + 4;
         true
     }
-    machine fail_w(out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine fail_w(out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         out.ok = false;
         false
     }
 }
 
-public machine push_a64_fixup(out: @mutable |emit|::OutputBuffer, kind: u8, patch_pos: u64, target_id: u64) -> bool terminates? {
+public machine push_a64_fixup(out: @mutable |obuf|::OutputBuffer, kind: u8, patch_pos: u64, target_id: u64) -> bool terminates? {
     transition out.fixup_count < 2048 && patch_pos <= 65532 && target_id <= 4294967295 {
         true -> wr(out, kind, patch_pos, target_id),
         _ -> fail_f(out)
     }
-    machine wr(out: @mutable |emit|::OutputBuffer, kind: u8, patch_pos: u64, target_id: u64) -> bool
+    machine wr(out: @mutable |obuf|::OutputBuffer, kind: u8, patch_pos: u64, target_id: u64) -> bool
     requires out.fixup_count < 2048, patch_pos <= 65532, target_id <= 4294967295 terminates? {
         let idx: u64 = out.fixup_count;
-        out.fixups[idx] = |emit|::Fixup { kind: kind, patch_pos: patch_pos as u32, target_id: target_id as u32 };
+        out.fixups[idx] = |obuf|::Fixup { kind: kind, patch_pos: patch_pos as u32, target_id: target_id as u32 };
         out.fixup_count = idx + 1;
         true
     }
-    machine fail_f(out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine fail_f(out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         out.ok = false;
         false
     }
@@ -783,7 +783,7 @@ public machine push_a64_fixup(out: @mutable |emit|::OutputBuffer, kind: u8, patc
 // sequence: choose `movn` when strictly fewer 16-bit chunks differ from
 // `0xFFFF` than from `0x0000`, and start at the first non-default halfword
 // so single-chunk shifted constants (such as `-0.0625` or `1 << 32`) emit one word.
-public machine emit_mov_imm64(out: @mutable |emit|::OutputBuffer, rd: u32, val: u64) -> bool terminates? {
+public machine emit_mov_imm64(out: @mutable |obuf|::OutputBuffer, rd: u32, val: u64) -> bool terminates? {
     let hw0: u32 = (val & 65535) as u32;
     let hw1: u32 = ((val >> 16) & 65535) as u32;
     let hw2: u32 = ((val >> 32) & 65535) as u32;
@@ -801,7 +801,7 @@ public machine emit_mov_imm64(out: @mutable |emit|::OutputBuffer, rd: u32, val: 
         _ -> emit_movz_seq(out, rd, hw0, hw1, hw2, hw3)
     }
 
-    machine emit_movn_seq(out: @mutable |emit|::OutputBuffer, rd: u32, hw0: u32, hw1: u32, hw2: u32, hw3: u32) -> bool terminates? {
+    machine emit_movn_seq(out: @mutable |obuf|::OutputBuffer, rd: u32, hw0: u32, hw1: u32, hw2: u32, hw3: u32) -> bool terminates? {
         let first: u32 = match hw0 != 65535 {
             true -> 0,
             _ -> match hw1 != 65535 {
@@ -824,7 +824,7 @@ public machine emit_mov_imm64(out: @mutable |emit|::OutputBuffer, rd: u32, val: 
         ok2 && match first < 3 && hw3 != 65535 { true -> emit_word(out, enc_movk(rd, hw3, 3)), _ -> true }
     }
 
-    machine emit_movz_seq(out: @mutable |emit|::OutputBuffer, rd: u32, hw0: u32, hw1: u32, hw2: u32, hw3: u32) -> bool terminates? {
+    machine emit_movz_seq(out: @mutable |obuf|::OutputBuffer, rd: u32, hw0: u32, hw1: u32, hw2: u32, hw3: u32) -> bool terminates? {
         let first: u32 = match hw0 != 0 {
             true -> 0,
             _ -> match hw1 != 0 {
@@ -875,21 +875,21 @@ public data A64ParCopy {
     src_val: [u64; 8];
 }
 
-public machine a64_mov_rr(out: @mutable |emit|::OutputBuffer, rd: u32, rm: u32) -> bool terminates? {
+public machine a64_mov_rr(out: @mutable |obuf|::OutputBuffer, rd: u32, rm: u32) -> bool terminates? {
     transition rd == rm {
         true -> true,
         _ -> emit_word(out, enc_mov_reg(rd, rm))
     }
 }
 
-public machine a64_fmov_rr(out: @mutable |emit|::OutputBuffer, is_f64: bool, rd: u32, rn: u32) -> bool terminates? {
+public machine a64_fmov_rr(out: @mutable |obuf|::OutputBuffer, is_f64: bool, rd: u32, rn: u32) -> bool terminates? {
     transition rd == rn {
         true -> true,
         _ -> emit_word(out, match is_f64 { true -> enc_fmov_d(rd, rn), _ -> enc_fmov_s(rd, rn) })
     }
 }
 
-public machine a64_load_val_gpr(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, vid: u64, dst_r: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+public machine a64_load_val_gpr(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, vid: u64, dst_r: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     let vr: u8 = |ra|::get_val_reg(plan, vid);
     transition {
         vr != |ra|::REG_NONE -> a64_mov_rr(out, dst_r, vr as u32),
@@ -898,7 +898,7 @@ public machine a64_load_val_gpr(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, p
     }
 }
 
-public machine a64_store_gpr_val(plan: @|ra|::RegAllocPlan, pc: u64, src_r: u32, vid: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+public machine a64_store_gpr_val(plan: @|ra|::RegAllocPlan, pc: u64, src_r: u32, vid: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     let vr: u8 = |ra|::get_val_reg(plan, vid);
     transition vr != |ra|::REG_NONE {
         true -> a64_mov_rr(out, vr as u32, src_r),
@@ -906,7 +906,7 @@ public machine a64_store_gpr_val(plan: @|ra|::RegAllocPlan, pc: u64, src_r: u32,
     }
 }
 
-public machine a64_load_val_fp(plan: @|ra|::RegAllocPlan, pc: u64, vid: u64, dst_v: u32, is_f64: bool, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+public machine a64_load_val_fp(plan: @|ra|::RegAllocPlan, pc: u64, vid: u64, dst_v: u32, is_f64: bool, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     let vr: u8 = |ra|::get_val_reg(plan, vid);
     transition vr != |ra|::REG_NONE {
         true -> a64_fmov_rr(out, is_f64, dst_v, vr as u32),
@@ -914,7 +914,7 @@ public machine a64_load_val_fp(plan: @|ra|::RegAllocPlan, pc: u64, vid: u64, dst
     }
 }
 
-public machine a64_store_fp_val(plan: @|ra|::RegAllocPlan, pc: u64, src_v: u32, vid: u64, is_f64: bool, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+public machine a64_store_fp_val(plan: @|ra|::RegAllocPlan, pc: u64, src_v: u32, vid: u64, is_f64: bool, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     let vr: u8 = |ra|::get_val_reg(plan, vid);
     transition vr != |ra|::REG_NONE {
         true -> a64_fmov_rr(out, is_f64, vr as u32, src_v),
@@ -922,7 +922,7 @@ public machine a64_store_fp_val(plan: @|ra|::RegAllocPlan, pc: u64, src_v: u32, 
     }
 }
 
-public machine a64_ldr_pair_sp(rt1: u32, rt2: u32, off: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+public machine a64_ldr_pair_sp(rt1: u32, rt2: u32, off: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     transition {
         off <= 504 && (off & 7) == 0 -> emit_word(out, enc_ldp_uimm(rt1, rt2, REG_SP, off)),
         off <= 32752 && (off & 7) == 0 -> (emit_word(out, enc_ldr_uimm(rt1, REG_SP, off)) && emit_word(out, enc_ldr_uimm(rt2, REG_SP, off + 8))),
@@ -930,7 +930,7 @@ public machine a64_ldr_pair_sp(rt1: u32, rt2: u32, off: u32, out: @mutable |emit
     }
 }
 
-public machine a64_str_pair_sp(rt1: u32, rt2: u32, off: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+public machine a64_str_pair_sp(rt1: u32, rt2: u32, off: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     transition {
         off <= 504 && (off & 7) == 0 -> emit_word(out, enc_stp_uimm(rt1, rt2, REG_SP, off)),
         off <= 32752 && (off & 7) == 0 -> (emit_word(out, enc_str_uimm(rt1, REG_SP, off)) && emit_word(out, enc_str_uimm(rt2, REG_SP, off + 8))),

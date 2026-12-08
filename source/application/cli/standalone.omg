@@ -38,6 +38,7 @@ use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi
 use {compiler_source_to_psi}/driver/driver.omg as driver;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/driver/driver.omg as native;
 use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as fshost;
@@ -5454,7 +5455,7 @@ public machine cli_build_loaded_prog_emit_mask_prov_excl(
     ef: @mutable ExclFacts,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> u64 terminates? {
     reset_excl_facts(ef);
     |emit|::reset_output(out);
@@ -5481,7 +5482,7 @@ public machine cli_build_loaded_prog_emit_mask_prov_excl(
         ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
         prov: @|arena|::ProviderTable, ef: @mutable ExclFacts, mt: @mutable |mono|::MonoTable,
         did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-        out: @mutable |emit|::OutputBuffer
+        out: @mutable |obuf|::OutputBuffer
     ) -> u64 terminates? {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step(src, efid, ens, enl, target, disable_opt_mask, ts, prog, prov, ef, mt, did, main_id, ir, cs, out),
@@ -5495,7 +5496,7 @@ public machine cli_build_loaded_prog_emit_mask_prov_excl(
         ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
         prov: @|arena|::ProviderTable, ef: @mutable ExclFacts, mt: @mutable |mono|::MonoTable,
         did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-        out: @mutable |emit|::OutputBuffer
+        out: @mutable |obuf|::OutputBuffer
     ) -> u64
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
@@ -5514,7 +5515,7 @@ public machine cli_build_loaded_prog_emit_mask_prov_excl(
         src: @[u8], target: u8, disable_opt_mask: u64,
         ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
         prov: @|arena|::ProviderTable, ef: @mutable ExclFacts, mt: @mutable |mono|::MonoTable,
-        did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer
+        did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer
     ) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
         transition optimize_body_with_mask_prov_excl(src, prog, mt, prov, ef, did, ts, ir, cs, disable_opt_mask) {
@@ -5536,7 +5537,7 @@ public machine cli_build_loaded_prog_emit_mask_prov(
     prov: @|arena|::ProviderTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> u64 terminates? {
     mutable ef: ExclFacts;
     ef.dirty = 0;
@@ -5557,7 +5558,7 @@ public machine cli_build_loaded_prog_emit_mask(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> u64 terminates? {
     mutable prov: |arena|::ProviderTable;
     |arena|::reset_providers(@mutable prov, target);
@@ -5578,7 +5579,7 @@ public machine cli_build_loaded_prog_emit_opt(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> u64 terminates? {
     let dmask: u64 = match disable_opt { true -> |popt|::OPT_ALL_MASK, _ -> 0 };
     cli_build_loaded_prog_emit_mask(src, entry_fid, entry_name_s, entry_name_l, target, dmask, ts, prog, ir, cs, out)
@@ -5594,7 +5595,7 @@ public machine cli_build_loaded_prog_emit(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> u64 terminates? {
     cli_build_loaded_prog_emit_opt(src, entry_fid, entry_name_s, entry_name_l, target, false, ts, prog, ir, cs, out)
 }
@@ -5674,7 +5675,7 @@ public machine cli_build_emit_code(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> u64 terminates? {
     |emit|::reset_output(out);
     mutable mt: |mono|::MonoTable;
@@ -5685,7 +5686,7 @@ public machine cli_build_emit_code(
     };
     prog.private_progress_checked = false;
     result
-    machine walk(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
+    machine walk(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step(src, target, ts, prog, mt, did, main_id, ir, cs, out),
             _ -> match |chk|::verify_program_termination(prog, cs) {
@@ -5693,7 +5694,7 @@ public machine cli_build_emit_code(
             }
         }
     }
-    machine step(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64
+    machine step(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
         let is_m: bool = |driver|::selects_body(prog, did, false);
@@ -5707,7 +5708,7 @@ public machine cli_build_emit_code(
             _ -> 0
         }
     }
-    machine emit_for_target(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool
+    machine emit_for_target(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
         let lowered: bool = |driver|::check_body(src, prog, mt, did, ts, ir, cs);
         transition lowered {
@@ -6844,12 +6845,12 @@ requires did < |arena|::MAX_DECLS terminates? {
 }
 
 public machine cli_stream_emit_body(
-    target: u8, prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @|cst|::CheckState, out: @mutable |emit|::OutputBuffer
+    target: u8, prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @|cst|::CheckState, out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
     |native|::emit_body(target, prog, ir, cs, out)
 }
 
-public machine cli_stream_patch_calls(target: u8, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+public machine cli_stream_patch_calls(target: u8, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     |native|::patch_calls(target, out)
 }
 

@@ -36,6 +36,7 @@ use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/che
 use {compiler_foundation}/check_state.omg as cst;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
 
 // --- Compact helpers ---
@@ -56,15 +57,15 @@ machine compile_and_check(
         && |chk|::check_machine(prog, ir, cs)
 }
 
-machine has_x64_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool terminates? {
+machine has_x64_seq3(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool terminates? {
     walk(out, b0, b1, b2, 0)
-    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool terminates? {
+    machine walk(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool terminates? {
         transition i < 65534 && i + 2 < out.len {
             true -> step(out, b0, b1, b2, i),
             _ -> false
         }
     }
-    machine step(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool
+    machine step(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool
     requires i < 65534 terminates? {
         transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 && out.bytes[i + 2] == b2 {
             true -> true,
@@ -73,15 +74,15 @@ machine has_x64_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool
     }
 }
 
-machine has_a64_word(out: @|emit|::OutputBuffer, want: u32) -> bool terminates? {
+machine has_a64_word(out: @|obuf|::OutputBuffer, want: u32) -> bool terminates? {
     walk(out, want, 0)
-    machine walk(out: @|emit|::OutputBuffer, want: u32, i: u64) -> bool terminates? {
+    machine walk(out: @|obuf|::OutputBuffer, want: u32, i: u64) -> bool terminates? {
         transition i < 65532 && i + 3 < out.len {
             true -> step(out, want, i),
             _ -> false
         }
     }
-    machine step(out: @|emit|::OutputBuffer, want: u32, i: u64) -> bool
+    machine step(out: @|obuf|::OutputBuffer, want: u32, i: u64) -> bool
     requires i < 65532 terminates? {
         let w: u32 = (out.bytes[i] as u32)
             | ((out.bytes[i + 1] as u32) << 8)
@@ -294,7 +295,7 @@ machine g5_dispatch_and_native(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
     mutable pm: |psi|::PsiModule;
     mutable buf: |psi|::PsiBuffer;
@@ -518,7 +519,7 @@ machine g10_addresses_align_layout(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
     mutable pm: |psi|::PsiModule;
     mutable buf: |psi|::PsiBuffer;
@@ -713,7 +714,7 @@ public machine run_all_diag(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> u64 terminates? {
     transition {
         !g1_runtime_callables(ts, prog, ir, cs) -> 1,
@@ -737,7 +738,7 @@ public machine run_all(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
     g1_runtime_callables(ts, prog, ir, cs)
         && g2_static_vs_runtime_callables(ts, prog, ir, cs)

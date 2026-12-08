@@ -33,6 +33,7 @@ use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-progra
 use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg as lower;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/driver/driver.omg as native;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/unwind_debug.omg as ud;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/macho64_common.omg as mc;
@@ -120,7 +121,7 @@ machine str_eq_at(b: @[u8], off: u64, want: @[u8]) -> bool terminates? {
 
 // --- G1 Helpers (isolated arenas) ---
 
-machine compile_x64_src_to_out(src: @[u8], out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
+machine compile_x64_src_to_out(src: @[u8], out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
     mutable ts: |lex|::TokenStream;
     mutable prog: |arena|::ProgramArena;
     mutable ir: |fir|::FlatIR;
@@ -128,7 +129,7 @@ machine compile_x64_src_to_out(src: @[u8], out: @mutable |emit|::OutputBuffer) -
     |cli|::cli_build_emit_code(src, |cli|::TGT_MACOS_X86_64, @mutable ts, @mutable prog, @mutable ir, @mutable cs, out)
 }
 
-machine emit_exit_ir_for_target(target: u8, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+machine emit_exit_ir_for_target(target: u8, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     mutable ts: |lex|::TokenStream;
     mutable prog: |arena|::ProgramArena;
     mutable ir: |fir|::FlatIR;
@@ -159,7 +160,7 @@ machine emit_exit_ir_for_target(target: u8, out: @mutable |emit|::OutputBuffer) 
         && |native|::emit_body(target, @prog, @ir, @cs, out)
 }
 
-machine check_g1_static_image(out: @mutable |emit|::OutputBuffer, main_id: u64) -> bool terminates? {
+machine check_g1_static_image(out: @mutable |obuf|::OutputBuffer, main_id: u64) -> bool terminates? {
     mutable img: |mc|::MachO64Image;
     let built: bool = |mx64|::emit_macho64_x86_64(out, main_id, @mutable img);
     let pos: |ov|::ObjVerifyResult = |ov|::verify_object_for_target(|cli|::TGT_MACOS_X86_64, @img.bytes[..], img.len);
@@ -199,7 +200,7 @@ machine check_g1_static_image(out: @mutable |emit|::OutputBuffer, main_id: u64) 
     img.bytes[16392] = s_16392;
 
     // Negative twins 4-5 (#9408): static emit_macho64_x86_64 refuses unresolved external relocations
-    out.fixups[0] = |emit|::Fixup {
+    out.fixups[0] = |obuf|::Fixup {
         kind: |emit|::FIXUP_DLL_IMPORT,
         patch_pos: 0,
         target_id: |emit|::WIN32_IMP_EXIT_PROCESS,
@@ -221,7 +222,7 @@ machine check_g1_static_image(out: @mutable |emit|::OutputBuffer, main_id: u64) 
 // --- G1: Static Mach-O x86-64 + Darwin BSD Syscall + Tamper/W^X/Reloc Twins ---
 
 machine test_g1_macho64_x64_static() -> bool terminates? {
-    mutable out: |emit|::OutputBuffer;
+    mutable out: |obuf|::OutputBuffer;
     let ok_darwin_exit: bool = emit_exit_ir_for_target(|cli|::TGT_MACOS_X86_64, @mutable out);
     // `mov eax, 0x2000001; syscall` = [B8, 01, 00, 00, 02, 0F, 05]
     let darwin_seq: [u8; 7] = [184, 1, 0, 0, 2, 15, 5];
@@ -368,7 +369,7 @@ machine test_g3_macho64_x64_dylib() -> bool terminates? {
 
 machine compile_g4_debug_x64(
     src: @[u8],
-    out: @mutable |emit|::OutputBuffer,
+    out: @mutable |obuf|::OutputBuffer,
     ut: @mutable |ud|::UnwindTable,
     lm: @mutable |ud|::LineMapTable
 ) -> bool terminates? {
@@ -387,7 +388,7 @@ machine compile_g4_debug_x64(
 }
 
 machine test_g4_macho64_x64_debug() -> bool terminates? {
-    mutable out: |emit|::OutputBuffer;
+    mutable out: |obuf|::OutputBuffer;
     mutable ut: |ud|::UnwindTable;
     mutable lm: |ud|::LineMapTable;
     mutable img: |mc|::MachO64Image;
@@ -466,7 +467,7 @@ machine test_g5_macho64_x64_stream() -> bool terminates? {
 // --- G6: `obj_verify.omg` x86-64 Stub & `CS_CodeDirectory` Negative Twins ---
 
 machine test_g6_macho64_x64_obj_verify() -> bool terminates? {
-    mutable out: |emit|::OutputBuffer;
+    mutable out: |obuf|::OutputBuffer;
     mutable img: |mc|::MachO64Image;
     |emit|::reset_output(@mutable out);
     // Minimal x64 machine `mov eax, 42; ret`

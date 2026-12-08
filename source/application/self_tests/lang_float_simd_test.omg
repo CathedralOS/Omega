@@ -42,6 +42,7 @@ use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi
 use {compiler_source_to_psi}/driver/driver.omg as s2p_drv;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg as pe64;
 
@@ -87,15 +88,15 @@ machine run_single_psi(
     }
 }
 
-machine has_x64_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool terminates? {
+machine has_x64_seq3(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool terminates? {
     walk(out, b0, b1, b2, 0)
-    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool terminates? {
+    machine walk(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool terminates? {
         transition i < 65534 && i + 2 < out.len {
             true -> step(out, b0, b1, b2, i),
             _ -> false
         }
     }
-    machine step(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool
+    machine step(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool
     requires i < 65534 terminates? {
         transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 && out.bytes[i + 2] == b2 {
             true -> true,
@@ -104,15 +105,15 @@ machine has_x64_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool
     }
 }
 
-machine has_x64_seq4(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8) -> bool terminates? {
+machine has_x64_seq4(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8) -> bool terminates? {
     walk(out, b0, b1, b2, b3, 0)
-    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8, i: u64) -> bool terminates? {
+    machine walk(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8, i: u64) -> bool terminates? {
         transition i < 65533 && i + 3 < out.len {
             true -> step(out, b0, b1, b2, b3, i),
             _ -> false
         }
     }
-    machine step(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8, i: u64) -> bool
+    machine step(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8, i: u64) -> bool
     requires i < 65533 terminates? {
         transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 && out.bytes[i + 2] == b2 && out.bytes[i + 3] == b3 {
             true -> true,
@@ -121,15 +122,15 @@ machine has_x64_seq4(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8)
     }
 }
 
-machine has_a64_word(out: @|emit|::OutputBuffer, want: u32) -> bool terminates? {
+machine has_a64_word(out: @|obuf|::OutputBuffer, want: u32) -> bool terminates? {
     walk(out, want, 0)
-    machine walk(out: @|emit|::OutputBuffer, want: u32, i: u64) -> bool terminates? {
+    machine walk(out: @|obuf|::OutputBuffer, want: u32, i: u64) -> bool terminates? {
         transition i < 65532 && i + 3 < out.len {
             true -> step(out, want, i),
             _ -> false
         }
     }
-    machine step(out: @|emit|::OutputBuffer, want: u32, i: u64) -> bool
+    machine step(out: @|obuf|::OutputBuffer, want: u32, i: u64) -> bool
     requires i < 65532 terminates? {
         let w: u32 = (out.bytes[i] as u32)
             | ((out.bytes[i + 1] as u32) << 8)
@@ -442,7 +443,7 @@ machine test_g9_x64_sse2_emit(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
     mutable img: |pe64|::Pe64Image;
     let src_flt: [u8; 161] = "machine main() -> u32 { let a: f32x4 = Simd::splat(1.5f32); let b: f32x4 = a + a; let c: f64 = 1.0 + 2.0; let x: f32 = Simd::extract(b, 0); |float|::to_bits(x) }";
@@ -514,7 +515,7 @@ machine test_g10_arm64_neon_emit(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
     let src_a64: [u8; 161] = "machine main() -> u32 { let a: f32x4 = Simd::splat(1.5f32); let b: f32x4 = a + a; let c: f64 = 1.0 + 2.0; let x: f32 = Simd::extract(b, 0); |float|::to_bits(x) }";
     let ok_chk: bool = compile_and_check(@src_a64[..], ts, prog, mono, ir, cs, 1);
@@ -558,7 +559,7 @@ public machine run_all(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
     test_g1_float_lex_parse(ts, prog, mono, ir, cs)
         && test_g2_scalar_arith_fma(ts, prog, mono, ir, cs)

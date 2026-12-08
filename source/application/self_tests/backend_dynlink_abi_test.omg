@@ -5,6 +5,7 @@ use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg as elf64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64_arm64.omg as elf64_a64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/macho64_common.omg as macho_c;
@@ -321,7 +322,7 @@ machine test_g6_pe64_x64_multi_dll(buf: @mutable [u8]) -> bool terminates? {
 }
 
 machine test_g6_output_linked_win32(buf: @mutable [u8]) -> bool terminates? {
-    mutable out: |emit|::OutputBuffer;
+    mutable out: |obuf|::OutputBuffer;
     |emit|::reset_output(@mutable out);
     // Synthetic verified machine body calling 2 Win32 DllImports across 2 DLLs:
     //   [0..5]   E8 00 00 00 00  (call KERNEL32.dll!GetStdHandle, WIN32_IMP_GET_STD_HANDLE=1)
@@ -335,8 +336,8 @@ machine test_g6_output_linked_win32(buf: @mutable [u8]) -> bool terminates? {
     out.decl_offsets[1] = 0;
     out.decl_emitted[1] = 1;
     out.dirty_decl_max = 1;
-    out.fixups[0] = |emit|::Fixup { kind: |emit|::FIXUP_DLL_IMPORT, patch_pos: 0, target_id: |emit|::WIN32_IMP_GET_STD_HANDLE };
-    out.fixups[1] = |emit|::Fixup { kind: |emit|::FIXUP_DLL_IMPORT, patch_pos: 5, target_id: |emit|::WIN32_IMP_UCRT_WRITE };
+    out.fixups[0] = |obuf|::Fixup { kind: |emit|::FIXUP_DLL_IMPORT, patch_pos: 0, target_id: |emit|::WIN32_IMP_GET_STD_HANDLE };
+    out.fixups[1] = |obuf|::Fixup { kind: |emit|::FIXUP_DLL_IMPORT, patch_pos: 5, target_id: |emit|::WIN32_IMP_UCRT_WRITE };
     out.fixup_count = 2;
     out.has_dll_import = 1;
     // Also exercise all 10 system Win32 bindings across KERNEL32.dll + ucrtbase.dll in mask:

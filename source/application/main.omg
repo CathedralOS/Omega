@@ -11,6 +11,7 @@ use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/che
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/check_test.omg as check_test;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use self_tests/backend_x64_emit_test.omg as emit_test;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg as pe64;
 use self_tests/backend_pe64_test.omg as pe64_test;
@@ -222,7 +223,7 @@ terminates? {
             mutable mono: |mono|::MonoTable;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
-            mutable out: |emit|::OutputBuffer;
+            mutable out: |obuf|::OutputBuffer;
             let code: u64 = |emit_test|::run_all_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out) as u64;
             code
         }
@@ -233,7 +234,7 @@ terminates? {
             mutable mono: |mono|::MonoTable;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
-            mutable out: |emit|::OutputBuffer;
+            mutable out: |obuf|::OutputBuffer;
             mutable img: |pe64|::Pe64Image;
             let code: u64 = bool_to_code(|pe64_test|::run_shard_0(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out, @mutable img));
             code
@@ -245,7 +246,7 @@ terminates? {
             mutable mono: |mono|::MonoTable;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
-            mutable out: |emit|::OutputBuffer;
+            mutable out: |obuf|::OutputBuffer;
             mutable img: |pe64|::Pe64Image;
             let code: u64 = bool_to_code(|pe64_test|::run_shard_1(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out, @mutable img));
             code
@@ -257,7 +258,7 @@ terminates? {
             mutable mono: |mono|::MonoTable;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
-            mutable out: |emit|::OutputBuffer;
+            mutable out: |obuf|::OutputBuffer;
             mutable img: |pe64|::Pe64Image;
             let code: u64 = bool_to_code(|pe64_test|::run_shard_2(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out, @mutable img));
             code
@@ -269,7 +270,7 @@ terminates? {
             mutable mono: |mono|::MonoTable;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
-            mutable out: |emit|::OutputBuffer;
+            mutable out: |obuf|::OutputBuffer;
             mutable img: |pe64|::Pe64Image;
             let code: u64 = bool_to_code(|pe64_test|::run_shard_3(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out, @mutable img));
             code
@@ -280,7 +281,7 @@ terminates? {
             mutable prog: |arena|::ProgramArena;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
-            mutable out: |emit|::OutputBuffer;
+            mutable out: |obuf|::OutputBuffer;
             let code: u64 = bool_to_code(|m14_test|::run_all(@mutable ts, @mutable prog, @mutable ir, @mutable cs, @mutable out));
             code
         }
@@ -291,7 +292,7 @@ terminates? {
             mutable mono: |mono|::MonoTable;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
-            mutable out: |emit|::OutputBuffer;
+            mutable out: |obuf|::OutputBuffer;
             let code: u64 = bool_to_code(|m15_test|::run_all(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out));
             code
         }
@@ -302,7 +303,7 @@ terminates? {
             mutable mono: |mono|::MonoTable;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
-            mutable out: |emit|::OutputBuffer;
+            mutable out: |obuf|::OutputBuffer;
             let code: u64 = |m16_test|::run_all_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out);
             code
         }
@@ -313,7 +314,7 @@ terminates? {
             mutable mono: |mono|::MonoTable;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
-            mutable out: |emit|::OutputBuffer;
+            mutable out: |obuf|::OutputBuffer;
             let code: u64 = |m17_test|::run_all_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out);
             code
         }
@@ -324,7 +325,7 @@ terminates? {
             mutable mono: |mono|::MonoTable;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
-            mutable out: |emit|::OutputBuffer;
+            mutable out: |obuf|::OutputBuffer;
             let code: u64 = |m18_test|::run_all_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out);
             code
         }
@@ -340,7 +341,7 @@ terminates? {
         machine exec_layer13() -> u64 reaches none terminates? {
             mutable ts: |lex|::TokenStream;
             mutable prog: |arena|::ProgramArena;
-            mutable out: |emit|::OutputBuffer;
+            mutable out: |obuf|::OutputBuffer;
             let code: u64 = |m20_test|::run_all_diag(@mutable ts, @mutable prog, @mutable out);
             code
         }
@@ -351,7 +352,7 @@ terminates? {
             mutable mono: |mono|::MonoTable;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
-            mutable out: |emit|::OutputBuffer;
+            mutable out: |obuf|::OutputBuffer;
             let code: u64 = |m21_test|::run_all_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out) as u64;
             code
         }
@@ -361,7 +362,7 @@ terminates? {
             mutable prog: |arena|::ProgramArena;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
-            mutable out: |emit|::OutputBuffer;
+            mutable out: |obuf|::OutputBuffer;
             let code: u64 = |m22_test|::run_all_diag(@mutable ts, @mutable prog, @mutable ir, @mutable cs, @mutable out) as u64;
             code
         }

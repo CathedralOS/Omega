@@ -32,6 +32,7 @@ use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as chk;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use representations/output_buffer.omg as obuf;
 use representations/regalloc_plan.omg as ra;
 use pipeline/03_emit/05_machine-program-to-verified-image/unwind_debug.omg as ud;
 use pipeline/03_emit/05_machine-program-to-verified-image/a64_enc.omg as enc;
@@ -194,12 +195,12 @@ public machine enc_fmul_v4s(rd: u32, rn: u32, rm: u32) -> u32 terminates? { |enc
 public machine enc_fmul_v2d(rd: u32, rn: u32, rm: u32) -> u32 terminates? { |enc|::enc_fmul_v2d(rd, rn, rm) }
 public machine enc_fdiv_v4s(rd: u32, rn: u32, rm: u32) -> u32 terminates? { |enc|::enc_fdiv_v4s(rd, rn, rm) }
 public machine enc_fdiv_v2d(rd: u32, rn: u32, rm: u32) -> u32 terminates? { |enc|::enc_fdiv_v2d(rd, rn, rm) }
-public machine emit_word(out: @mutable |emit|::OutputBuffer, w: u32) -> bool terminates? { |enc|::emit_word(out, w) }
-public machine push_a64_fixup(out: @mutable |emit|::OutputBuffer, kind: u8, patch_pos: u64, target_id: u64) -> bool terminates? { |enc|::push_a64_fixup(out, kind, patch_pos, target_id) }
-public machine emit_mov_imm64(out: @mutable |emit|::OutputBuffer, rd: u32, val: u64) -> bool terminates? { |enc|::emit_mov_imm64(out, rd, val) }
+public machine emit_word(out: @mutable |obuf|::OutputBuffer, w: u32) -> bool terminates? { |enc|::emit_word(out, w) }
+public machine push_a64_fixup(out: @mutable |obuf|::OutputBuffer, kind: u8, patch_pos: u64, target_id: u64) -> bool terminates? { |enc|::push_a64_fixup(out, kind, patch_pos, target_id) }
+public machine emit_mov_imm64(out: @mutable |obuf|::OutputBuffer, rd: u32, val: u64) -> bool terminates? { |enc|::emit_mov_imm64(out, rd, val) }
 
 // Rideau-Serpette-Leroy O(K) parallel copy for AArch64 GPRs (cycle breaker: x16 = REG_X16).
-machine emit_parallel_copy_gpr_a64(pc: @mutable |enc|::A64ParCopy, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+machine emit_parallel_copy_gpr_a64(pc: @mutable |enc|::A64ParCopy, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     mutable done: [u8; 8];
     init_d(pc, 0, @mutable done);
     let ok1: bool = res_m(pc, @mutable done, 0, out);
@@ -213,10 +214,10 @@ machine emit_parallel_copy_gpr_a64(pc: @mutable |enc|::A64ParCopy, out: @mutable
         done[i] = match pc.src_kind[i] == 0 && pc.dst[i] == pc.src_reg[i] { true -> 1, _ -> 0 };
         transition { _ -> init_d(pc, i + 1, done) }
     }
-    machine res_m(pc: @mutable |enc|::A64ParCopy, done: @mutable [u8; 8], iter: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine res_m(pc: @mutable |enc|::A64ParCopy, done: @mutable [u8; 8], iter: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         transition iter < 20 { true -> s_rm(pc, done, iter, out), _ -> true }
     }
-    machine s_rm(pc: @mutable |enc|::A64ParCopy, done: @mutable [u8; 8], iter: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    machine s_rm(pc: @mutable |enc|::A64ParCopy, done: @mutable [u8; 8], iter: u64, out: @mutable |obuf|::OutputBuffer) -> bool
     requires iter < 20 terminates? {
         let ready: u64 = fr(pc, done, 0);
         transition ready < 8 { true -> dr(pc, done, ready, iter, out), _ -> bc(pc, done, iter, out) }
@@ -235,12 +236,12 @@ machine emit_parallel_copy_gpr_a64(pc: @mutable |enc|::A64ParCopy, out: @mutable
     requires j < 8 terminates? {
         transition done[j] == 0 && pc.src_kind[j] == 0 && pc.src_reg[j] == r { true -> true, _ -> ls(pc, done, r, j + 1) }
     }
-    machine dr(pc: @mutable |enc|::A64ParCopy, done: @mutable [u8; 8], i: u64, iter: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    machine dr(pc: @mutable |enc|::A64ParCopy, done: @mutable [u8; 8], i: u64, iter: u64, out: @mutable |obuf|::OutputBuffer) -> bool
     requires i < 8, iter < 20 terminates? {
         done[i] = 1;
         transition |enc|::a64_mov_rr(out, pc.dst[i] as u32, pc.src_reg[i] as u32) { true -> res_m(pc, done, iter + 1, out), _ -> false }
     }
-    machine bc(pc: @mutable |enc|::A64ParCopy, done: @mutable [u8; 8], iter: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    machine bc(pc: @mutable |enc|::A64ParCopy, done: @mutable [u8; 8], iter: u64, out: @mutable |obuf|::OutputBuffer) -> bool
     requires iter < 20 terminates? {
         let cyc: u64 = fp(pc, done, 0);
         transition cyc < 8 { true -> do_bc(pc, done, cyc, iter, out), _ -> true }
@@ -252,7 +253,7 @@ machine emit_parallel_copy_gpr_a64(pc: @mutable |enc|::A64ParCopy, out: @mutable
     requires i < 8 terminates? {
         transition done[i] == 0 && pc.src_kind[i] == 0 { true -> i, _ -> fp(pc, done, i + 1) }
     }
-    machine do_bc(pc: @mutable |enc|::A64ParCopy, done: @mutable [u8; 8], cyc: u64, iter: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    machine do_bc(pc: @mutable |enc|::A64ParCopy, done: @mutable [u8; 8], cyc: u64, iter: u64, out: @mutable |obuf|::OutputBuffer) -> bool
     requires cyc < 8, iter < 20 terminates? {
         let vr: u8 = pc.dst[cyc];
         let ok: bool = |enc|::a64_mov_rr(out, REG_X16, vr as u32);
@@ -267,10 +268,10 @@ machine emit_parallel_copy_gpr_a64(pc: @mutable |enc|::A64ParCopy, out: @mutable
         pc.src_reg[j] = match done[j] == 0 && pc.src_kind[j] == 0 && pc.src_reg[j] == old_r { true -> new_r, _ -> pc.src_reg[j] };
         transition { _ -> rw(pc, done, old_r, new_r, j + 1) }
     }
-    machine nonreg_m(pc: @|enc|::A64ParCopy, done: @[u8; 8], i: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine nonreg_m(pc: @|enc|::A64ParCopy, done: @[u8; 8], i: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         transition i < pc.count && i < 8 { true -> snr(pc, done, i, out), _ -> true }
     }
-    machine snr(pc: @|enc|::A64ParCopy, done: @[u8; 8], i: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    machine snr(pc: @|enc|::A64ParCopy, done: @[u8; 8], i: u64, out: @mutable |obuf|::OutputBuffer) -> bool
     requires i < 8 terminates? {
         let ok: bool = match done[i] != 0 || pc.src_kind[i] == 0 {
             true -> true,
@@ -286,7 +287,7 @@ machine emit_parallel_copy_gpr_a64(pc: @mutable |enc|::A64ParCopy, out: @mutable
 }
 
 // Parallel copy for AArch64 FP regs (cycle breaker: v7 = REG_V7).
-machine emit_parallel_copy_fp_a64(pc: @mutable |enc|::A64ParCopy, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+machine emit_parallel_copy_fp_a64(pc: @mutable |enc|::A64ParCopy, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     mutable done: [u8; 8];
     init_d(pc, 0, @mutable done);
     let ok1: bool = res_m(pc, @mutable done, 0, out);
@@ -300,10 +301,10 @@ machine emit_parallel_copy_fp_a64(pc: @mutable |enc|::A64ParCopy, out: @mutable 
         done[i] = match pc.src_kind[i] == 0 && pc.dst[i] == pc.src_reg[i] { true -> 1, _ -> 0 };
         transition { _ -> init_d(pc, i + 1, done) }
     }
-    machine res_m(pc: @mutable |enc|::A64ParCopy, done: @mutable [u8; 8], iter: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine res_m(pc: @mutable |enc|::A64ParCopy, done: @mutable [u8; 8], iter: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         transition iter < 20 { true -> s_rm(pc, done, iter, out), _ -> true }
     }
-    machine s_rm(pc: @mutable |enc|::A64ParCopy, done: @mutable [u8; 8], iter: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    machine s_rm(pc: @mutable |enc|::A64ParCopy, done: @mutable [u8; 8], iter: u64, out: @mutable |obuf|::OutputBuffer) -> bool
     requires iter < 20 terminates? {
         let ready: u64 = fr(pc, done, 0);
         transition ready < 8 { true -> dr(pc, done, ready, iter, out), _ -> bc(pc, done, iter, out) }
@@ -322,12 +323,12 @@ machine emit_parallel_copy_fp_a64(pc: @mutable |enc|::A64ParCopy, out: @mutable 
     requires j < 8 terminates? {
         transition done[j] == 0 && pc.src_kind[j] == 0 && pc.src_reg[j] == r { true -> true, _ -> ls(pc, done, r, j + 1) }
     }
-    machine dr(pc: @mutable |enc|::A64ParCopy, done: @mutable [u8; 8], i: u64, iter: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    machine dr(pc: @mutable |enc|::A64ParCopy, done: @mutable [u8; 8], i: u64, iter: u64, out: @mutable |obuf|::OutputBuffer) -> bool
     requires i < 8, iter < 20 terminates? {
         done[i] = 1;
         transition |enc|::a64_fmov_rr(out, true, pc.dst[i] as u32, pc.src_reg[i] as u32) { true -> res_m(pc, done, iter + 1, out), _ -> false }
     }
-    machine bc(pc: @mutable |enc|::A64ParCopy, done: @mutable [u8; 8], iter: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    machine bc(pc: @mutable |enc|::A64ParCopy, done: @mutable [u8; 8], iter: u64, out: @mutable |obuf|::OutputBuffer) -> bool
     requires iter < 20 terminates? {
         let cyc: u64 = fp(pc, done, 0);
         transition cyc < 8 { true -> do_bc(pc, done, cyc, iter, out), _ -> true }
@@ -339,7 +340,7 @@ machine emit_parallel_copy_fp_a64(pc: @mutable |enc|::A64ParCopy, out: @mutable 
     requires i < 8 terminates? {
         transition done[i] == 0 && pc.src_kind[i] == 0 { true -> i, _ -> fp(pc, done, i + 1) }
     }
-    machine do_bc(pc: @mutable |enc|::A64ParCopy, done: @mutable [u8; 8], cyc: u64, iter: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    machine do_bc(pc: @mutable |enc|::A64ParCopy, done: @mutable [u8; 8], cyc: u64, iter: u64, out: @mutable |obuf|::OutputBuffer) -> bool
     requires cyc < 8, iter < 20 terminates? {
         let vr: u8 = pc.dst[cyc];
         let ok: bool = |enc|::a64_fmov_rr(out, true, |enc|::REG_V7, vr as u32);
@@ -354,10 +355,10 @@ machine emit_parallel_copy_fp_a64(pc: @mutable |enc|::A64ParCopy, out: @mutable 
         pc.src_reg[j] = match done[j] == 0 && pc.src_kind[j] == 0 && pc.src_reg[j] == old_r { true -> new_r, _ -> pc.src_reg[j] };
         transition { _ -> rw(pc, done, old_r, new_r, j + 1) }
     }
-    machine nonreg_m(pc: @|enc|::A64ParCopy, done: @[u8; 8], i: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine nonreg_m(pc: @|enc|::A64ParCopy, done: @[u8; 8], i: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         transition i < pc.count && i < 8 { true -> snr(pc, done, i, out), _ -> true }
     }
-    machine snr(pc: @|enc|::A64ParCopy, done: @[u8; 8], i: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    machine snr(pc: @|enc|::A64ParCopy, done: @[u8; 8], i: u64, out: @mutable |obuf|::OutputBuffer) -> bool
     requires i < 8 terminates? {
         let ok: bool = match done[i] != 0 || pc.src_kind[i] == 0 {
             true -> true,
@@ -455,7 +456,7 @@ public machine callee_saved_inst_count_a64(plan: @|ra|::RegAllocPlan, cs_base: u
 
 // Save/restore callee-saved x19..x28 and scalar FP d8..d15 at `[sp + cs_base + slot * 8]`,
 // pairing adjacent consecutive registers within `[sp, #0..=504]` into 64-bit `stp`/`ldp`.
-public machine emit_callee_saved_a64(plan: @|ra|::RegAllocPlan, cs_base: u64, is_restore: bool, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+public machine emit_callee_saved_a64(plan: @|ra|::RegAllocPlan, cs_base: u64, is_restore: bool, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     transition plan.callee_saved_count == 0 && plan.callee_saved_fp_count == 0 {
         true -> true,
         _ -> match cs_base <= 16384 && plan.callee_saved_count <= 32 {
@@ -464,14 +465,14 @@ public machine emit_callee_saved_a64(plan: @|ra|::RegAllocPlan, cs_base: u64, is
             _ -> false
         }
     }
-    machine walk_gpr(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    machine walk_gpr(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, out: @mutable |obuf|::OutputBuffer) -> bool
     requires base <= 16384 terminates? {
         transition i < 10 && slot < 12 {
             true -> step_gpr(plan, base, is_r, i, slot, out),
             _ -> true
         }
     }
-    machine step_gpr(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    machine step_gpr(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, out: @mutable |obuf|::OutputBuffer) -> bool
     requires base <= 16384, i < 10, slot < 12 terminates? {
         let r1: u8 = |ra|::callee_pool_reg(|ra|::ARCH_A64, i);
         let u1: bool = r1 != |ra|::REG_NONE && (plan.callee_saved_mask & |ra|::bit_u32(r1)) != 0;
@@ -480,7 +481,7 @@ public machine emit_callee_saved_a64(plan: @|ra|::RegAllocPlan, cs_base: u64, is
             _ -> check_pair_gpr(plan, base, is_r, i, slot, r1, out)
         }
     }
-    machine check_pair_gpr(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, r1: u8, out: @mutable |emit|::OutputBuffer) -> bool
+    machine check_pair_gpr(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, r1: u8, out: @mutable |obuf|::OutputBuffer) -> bool
     requires base <= 16384, i < 10, slot < 12 terminates? {
         let off64: u64 = base + slot * 8;
         let can_pair: bool = i < 9 && slot < 11 && off64 <= 504 && (off64 & 7) == 0 && r1 >= 19 && r1 <= 27;
@@ -489,7 +490,7 @@ public machine emit_callee_saved_a64(plan: @|ra|::RegAllocPlan, cs_base: u64, is
             _ -> emit_single_gpr(plan, base, is_r, i, slot, r1, off64 as u32, out)
         }
     }
-    machine try_pair_gpr(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, r1: u8, off: u32, out: @mutable |emit|::OutputBuffer) -> bool
+    machine try_pair_gpr(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, r1: u8, off: u32, out: @mutable |obuf|::OutputBuffer) -> bool
     requires base <= 16384, i < 9, slot < 11, r1 >= 19, r1 <= 27 terminates? {
         let r2: u8 = |ra|::callee_pool_reg(|ra|::ARCH_A64, i + 1);
         let u2: bool = r2 == r1 + 1 && (plan.callee_saved_mask & |ra|::bit_u32(r2)) != 0;
@@ -498,7 +499,7 @@ public machine emit_callee_saved_a64(plan: @|ra|::RegAllocPlan, cs_base: u64, is
             _ -> emit_single_gpr(plan, base, is_r, i, slot, r1, off, out)
         }
     }
-    machine emit_pair_gpr(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, r1: u8, r2: u8, off: u32, out: @mutable |emit|::OutputBuffer) -> bool
+    machine emit_pair_gpr(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, r1: u8, r2: u8, off: u32, out: @mutable |obuf|::OutputBuffer) -> bool
     requires base <= 16384, i < 9, slot < 11 terminates? {
         let w: u32 = match is_r {
             true -> enc_ldp_uimm(r1 as u32, r2 as u32, REG_SP, off),
@@ -509,7 +510,7 @@ public machine emit_callee_saved_a64(plan: @|ra|::RegAllocPlan, cs_base: u64, is
             _ -> false
         }
     }
-    machine emit_single_gpr(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, r1: u8, off: u32, out: @mutable |emit|::OutputBuffer) -> bool
+    machine emit_single_gpr(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, r1: u8, off: u32, out: @mutable |obuf|::OutputBuffer) -> bool
     requires base <= 16384, i < 10, slot < 12 terminates? {
         let w: u32 = match is_r {
             true -> enc_ldr_uimm(r1 as u32, REG_SP, off),
@@ -520,14 +521,14 @@ public machine emit_callee_saved_a64(plan: @|ra|::RegAllocPlan, cs_base: u64, is
             _ -> false
         }
     }
-    machine walk_fp(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    machine walk_fp(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, out: @mutable |obuf|::OutputBuffer) -> bool
     requires base <= 16640 terminates? {
         transition i < 8 && slot < 8 {
             true -> step_fp(plan, base, is_r, i, slot, out),
             _ -> true
         }
     }
-    machine step_fp(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    machine step_fp(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, out: @mutable |obuf|::OutputBuffer) -> bool
     requires base <= 16640, i < 8, slot < 8 terminates? {
         let r1: u8 = |ra|::fp_callee_pool_reg(|ra|::ARCH_A64, i);
         let u1: bool = r1 != |ra|::REG_NONE && (plan.callee_saved_fp_mask & |ra|::bit_u32(r1)) != 0;
@@ -536,7 +537,7 @@ public machine emit_callee_saved_a64(plan: @|ra|::RegAllocPlan, cs_base: u64, is
             _ -> check_pair_fp(plan, base, is_r, i, slot, r1, out)
         }
     }
-    machine check_pair_fp(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, r1: u8, out: @mutable |emit|::OutputBuffer) -> bool
+    machine check_pair_fp(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, r1: u8, out: @mutable |obuf|::OutputBuffer) -> bool
     requires base <= 16640, i < 8, slot < 8 terminates? {
         let off64: u64 = base + slot * 8;
         let can_pair: bool = i < 7 && slot < 7 && off64 <= 504 && (off64 & 7) == 0 && r1 >= 8 && r1 <= 14;
@@ -545,7 +546,7 @@ public machine emit_callee_saved_a64(plan: @|ra|::RegAllocPlan, cs_base: u64, is
             _ -> emit_single_fp(plan, base, is_r, i, slot, r1, off64 as u32, out)
         }
     }
-    machine try_pair_fp(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, r1: u8, off: u32, out: @mutable |emit|::OutputBuffer) -> bool
+    machine try_pair_fp(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, r1: u8, off: u32, out: @mutable |obuf|::OutputBuffer) -> bool
     requires base <= 16640, i < 7, slot < 7, r1 >= 8, r1 <= 14 terminates? {
         let r2: u8 = |ra|::fp_callee_pool_reg(|ra|::ARCH_A64, i + 1);
         let u2: bool = r2 == r1 + 1 && (plan.callee_saved_fp_mask & |ra|::bit_u32(r2)) != 0;
@@ -554,7 +555,7 @@ public machine emit_callee_saved_a64(plan: @|ra|::RegAllocPlan, cs_base: u64, is
             _ -> emit_single_fp(plan, base, is_r, i, slot, r1, off, out)
         }
     }
-    machine emit_pair_fp(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, r1: u8, r2: u8, off: u32, out: @mutable |emit|::OutputBuffer) -> bool
+    machine emit_pair_fp(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, r1: u8, r2: u8, off: u32, out: @mutable |obuf|::OutputBuffer) -> bool
     requires base <= 16640, i < 7, slot < 7 terminates? {
         let w: u32 = match is_r {
             true -> enc_ldp_d_uimm(r1 as u32, r2 as u32, REG_SP, off),
@@ -565,7 +566,7 @@ public machine emit_callee_saved_a64(plan: @|ra|::RegAllocPlan, cs_base: u64, is
             _ -> false
         }
     }
-    machine emit_single_fp(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, r1: u8, off: u32, out: @mutable |emit|::OutputBuffer) -> bool
+    machine emit_single_fp(plan: @|ra|::RegAllocPlan, base: u64, is_r: bool, i: u64, slot: u64, r1: u8, off: u32, out: @mutable |obuf|::OutputBuffer) -> bool
     requires base <= 16640, i < 8, slot < 8 terminates? {
         let w: u32 = match is_r {
             true -> enc_ldr_d_uimm(r1 as u32, REG_SP, off),
@@ -579,7 +580,7 @@ public machine emit_callee_saved_a64(plan: @|ra|::RegAllocPlan, cs_base: u64, is
 }
 
 // Zero-overhead AArch64 self-tail-call loop lowering: RSL parallel copy + `b block_1`!
-machine emit_self_tail_loop_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc_n: u64, ins: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+machine emit_self_tail_loop_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc_n: u64, ins: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     mutable gpc: |enc|::A64ParCopy;
     mutable fpc: |enc|::A64ParCopy;
     gpc.count = 0;
@@ -588,14 +589,14 @@ machine emit_self_tail_loop_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, p
         true -> collect(ir, plan, pc_n, ins.arg1, ins.imm, 0, @mutable gpc, @mutable fpc, out),
         _ -> false
     }
-    machine collect(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc_n: u64, first_a: u64, argc: u64, k: u64, gpc: @mutable |enc|::A64ParCopy, fpc: @mutable |enc|::A64ParCopy, out: @mutable |emit|::OutputBuffer) -> bool
+    machine collect(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc_n: u64, first_a: u64, argc: u64, k: u64, gpc: @mutable |enc|::A64ParCopy, fpc: @mutable |enc|::A64ParCopy, out: @mutable |obuf|::OutputBuffer) -> bool
     requires first_a <= 512, argc <= 8, first_a + argc <= 512 terminates? {
         transition k < argc && first_a + k < 512 {
             true -> step_c(ir, plan, pc_n, first_a, argc, k, first_a + k, gpc, fpc, out),
             _ -> finish(gpc, fpc, out)
         }
     }
-    machine step_c(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc_n: u64, first_a: u64, argc: u64, k: u64, slot: u64, gpc: @mutable |enc|::A64ParCopy, fpc: @mutable |enc|::A64ParCopy, out: @mutable |emit|::OutputBuffer) -> bool
+    machine step_c(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc_n: u64, first_a: u64, argc: u64, k: u64, slot: u64, gpc: @mutable |enc|::A64ParCopy, fpc: @mutable |enc|::A64ParCopy, out: @mutable |obuf|::OutputBuffer) -> bool
     requires first_a <= 512, argc <= 8, first_a + argc <= 512, k < 8, slot < 512 terminates? {
         let vid: u64 = ir.call_args[slot];
         let pid: u64 = plan.param_places[k] as u64;
@@ -604,7 +605,7 @@ machine emit_self_tail_loop_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, p
             _ -> false
         }
     }
-    machine bind_one(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc_n: u64, first_a: u64, argc: u64, k: u64, vid: u64, pid: u64, gpc: @mutable |enc|::A64ParCopy, fpc: @mutable |enc|::A64ParCopy, out: @mutable |emit|::OutputBuffer) -> bool
+    machine bind_one(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc_n: u64, first_a: u64, argc: u64, k: u64, vid: u64, pid: u64, gpc: @mutable |enc|::A64ParCopy, fpc: @mutable |enc|::A64ParCopy, out: @mutable |obuf|::OutputBuffer) -> bool
     requires first_a <= 512, argc <= 8, first_a + argc <= 512, k < 8, vid < 1024, pid < 128 terminates? {
         let preg: u8 = plan.place_reg[pid];
         let is_fp: bool = (plan.place_flags[pid] & |ra|::PF_FLOAT) != 0;
@@ -644,7 +645,7 @@ machine emit_self_tail_loop_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, p
         pc.count = c + 1;
         true
     }
-    machine finish(gpc: @mutable |enc|::A64ParCopy, fpc: @mutable |enc|::A64ParCopy, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine finish(gpc: @mutable |enc|::A64ParCopy, fpc: @mutable |enc|::A64ParCopy, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         let ok1: bool = emit_parallel_copy_gpr_a64(gpc, out) && emit_parallel_copy_fp_a64(fpc, out);
         let p: u64 = out.len;
         ok1 && push_a64_fixup(out, FIXUP_A64_B26, p, 1) && emit_word(out, enc_b(0))
@@ -747,7 +748,7 @@ machine emit_tail_call_a64(
     pc: u64,
     cs_base: u64,
     ins: |fir|::Inst,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
     mutable apc: |enc|::A64ParCopy;
     apc.count = 0;
@@ -792,7 +793,7 @@ machine emit_tail_call_a64(
 
 // --- Per-instruction AArch64 lowering (register-aware + peephole!) ---
 
-machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cur_blk: u64, cs_base: u64, abi: u8, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cur_blk: u64, cs_base: u64, abi: u8, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     let pc: u64 = ir.place_count;
     transition inst.op {
         0  -> true,                                   // OP_NOP (psi_opt eliminated)
@@ -876,11 +877,11 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         179 -> emit_int_bit_op_a64(ir, plan, pc, inst, out), // OP_INT_BIT_OP
         _  -> true
     }
-    machine emit_borrow_address(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_borrow_address(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         transition inst.arg0 > 0 && inst.arg0 <= ir.place_count && inst.arg0 < 128 && inst.dst > 0 && inst.dst <= ir.val_count && inst.dst < 1024 {
             true -> address(ir, plan, pc, inst, inst.arg0, out), _ -> false
         }
-        machine address(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, pid: u64, out: @mutable |emit|::OutputBuffer) -> bool
+        machine address(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, pid: u64, out: @mutable |obuf|::OutputBuffer) -> bool
         requires pid > 0, pid < 128 terminates? {
             let field: u64 = match inst.op == |fir|::OP_BORROW { true -> 0, _ -> inst.imm & 4294967295 };
             let slot: u32 = |enc|::place_off(pid);
@@ -918,12 +919,12 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             _ -> 3
         }
     }
-    machine emit_a64_atomic_ptr(ir: @|fir|::FlatIR, pid: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_a64_atomic_ptr(ir: @|fir|::FlatIR, pid: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         transition pid > 0 && pid < 128 {
             true -> do_ptr(ir, pid, out),
             _ -> false
         }
-        machine do_ptr(ir: @|fir|::FlatIR, pid: u64, out: @mutable |emit|::OutputBuffer) -> bool
+        machine do_ptr(ir: @|fir|::FlatIR, pid: u64, out: @mutable |obuf|::OutputBuffer) -> bool
         requires pid < 128 terminates? {
             let off: u32 = |enc|::place_off(pid);
             let is_b: bool = |fir|::is_borrow_type(ir.places[pid].type_id);
@@ -933,7 +934,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             }
         }
     }
-    machine emit_atomic_load_a64(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_atomic_load_a64(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         let sz: u64 = a64_atomic_sz(a64_atomic_bty(prog, inst.type_id));
         let sc: u32 = a64_atomic_sz_code(sz);
         let ord: u64 = inst.imm & 255;
@@ -943,7 +944,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             _ -> false
         }
     }
-    machine emit_atomic_store_a64(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_atomic_store_a64(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         let sz: u64 = a64_atomic_sz(a64_atomic_bty(prog, inst.type_id));
         let sc: u32 = a64_atomic_sz_code(sz);
         let ord: u64 = inst.imm & 255;
@@ -953,7 +954,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             _ -> false
         }
     }
-    machine emit_atomic_swap_a64(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_atomic_swap_a64(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         let sz: u64 = a64_atomic_sz(a64_atomic_bty(prog, inst.type_id));
         let sc: u32 = a64_atomic_sz_code(sz);
         let ord: u64 = inst.imm & 255;
@@ -967,7 +968,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             _ -> false
         }
     }
-    machine emit_atomic_cas_a64(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_atomic_cas_a64(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         let sz: u64 = a64_atomic_sz(a64_atomic_bty(prog, inst.type_id));
         let sc: u32 = a64_atomic_sz_code(sz);
         let succ: u64 = inst.imm & 15;
@@ -976,7 +977,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             true -> do_cas(ir, plan, pc, inst.dst, inst.arg1, sz, sc, out),
             _ -> false
         }
-        machine do_cas(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, dst: u64, ca: u64, sz: u64, sc: u32, out: @mutable |emit|::OutputBuffer) -> bool
+        machine do_cas(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, dst: u64, ca: u64, sz: u64, sc: u32, out: @mutable |obuf|::OutputBuffer) -> bool
         requires ca < 511 terminates? {
             let exp_v: u64 = ir.call_args[ca];
             let des_v: u64 = ir.call_args[ca + 1];
@@ -985,7 +986,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
                 _ -> false
             }
         }
-        machine emit_seq(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, dst: u64, exp_v: u64, des_v: u64, sz: u64, sc: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        machine emit_seq(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, dst: u64, exp_v: u64, des_v: u64, sz: u64, sc: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
             let ok_load: bool = |enc|::a64_load_val_gpr(ir, plan, pc, exp_v, REG_X7, out)
                 && |enc|::a64_load_val_gpr(ir, plan, pc, des_v, REG_X6, out);
             let ok_norm: bool = ok_load && match sz == 1 {
@@ -1018,7 +1019,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
                 && |enc|::a64_store_gpr_val(plan, pc, REG_X8, dst, out)
         }
     }
-    machine emit_atomic_rmw_a64(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_atomic_rmw_a64(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         let sz: u64 = a64_atomic_sz(a64_atomic_bty(prog, inst.type_id));
         let sc: u32 = a64_atomic_sz_code(sz);
         let ord: u64 = inst.imm & 15;
@@ -1042,7 +1043,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             _ -> false
         }
     }
-    machine emit_atomic_fence_a64(ord: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_atomic_fence_a64(ord: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         transition ord {
             0 -> true,                              // ORD_NO_ORDERING (0B)
             1 -> emit_word(out, enc_dmb_ishld()),   // ORD_RECEIVE -> DMB ISHLD
@@ -1052,14 +1053,14 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             _ -> false
         }
     }
-    machine emit_m18_asm_a64(op_id: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_m18_asm_a64(op_id: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         transition op_id {
             19 -> emit_word(out, 3573751935u32), // WFI (0xD503207F)
             20 -> emit_word(out, 3573759935u32), // DMB SY (0xD5033FBF)
             _  -> emit_word(out, 3573751839u32)  // NOP (0xD503201F)
         }
     }
-    machine emit_m18_foreign_a64(flags: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_m18_foreign_a64(flags: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         transition {
             // Returning DLL/table call: guarded FPCR save/restore envelope
             // (`mrs x9, fpcr; nop; mrs x10, fpcr; cmp x10, x9; b.eq +8; msr fpcr, x9`):
@@ -1074,17 +1075,17 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             _ -> true
         }
     }
-    machine emit_m17_claim_a64(bound: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_m17_claim_a64(bound: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         let al: u64 = match bound <= 4080 { true -> (((bound + 15) / 16) * 16), _ -> 16 };
         // SUB sp, sp, #al = 0xD10003FF | ((al & 4095) << 10)
         emit_word(out, (3506439167u32 | (((al & 4095) as u32) << 10)))
     }
-    machine emit_m17_rel_a64(bound: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_m17_rel_a64(bound: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         let al: u64 = match bound <= 4080 { true -> (((bound + 15) / 16) * 16), _ -> 16 };
         // ADD sp, sp, #al = 0x910003FF | ((al & 4095) << 10)
         emit_word(out, (2432697343u32 | (((al & 4095) as u32) << 10)))
     }
-    machine emit_m17_dmb_a64(role: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_m17_dmb_a64(role: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         // Real non-erased ARM64 barriers: DMB ISHST (0xD5033ABF), DMB SY (0xD5033FBF), DMB ISHLD (0xD50339BF)
         transition role {
             1 -> emit_word(out, 3573758655u32), // Publication -> DMB ISHST
@@ -1095,12 +1096,12 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             _ -> false
         }
     }
-    machine emit_m16_sel(pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_m16_sel(pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         // ADR x9, #0 = 0x10000009 (268435465)
         emit_word(out, 268435465u32)
             && emit_word(out, enc_str_uimm(REG_X9, REG_SP, |enc|::val_off(pc, inst.dst)))
     }
-    machine emit_m16_call_ind(pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_m16_call_ind(pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         // BLR x9 = 0xD63F0120 (3594453280)
         let ok: bool = emit_word(out, enc_ldr_uimm(REG_X9, REG_SP, |enc|::val_off(pc, inst.arg0)))
             && emit_word(out, 3594453280u32);
@@ -1109,21 +1110,21 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             _ -> ok
         }
     }
-    machine emit_m16_saddr(pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_m16_saddr(pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         // ADD x9, sp, #off
         emit_word(out, enc_add_imm(REG_X9, REG_SP, |enc|::place_off(inst.arg0)))
             && emit_word(out, enc_str_uimm(REG_X9, REG_SP, |enc|::val_off(pc, inst.dst)))
     }
-    machine emit_m16_imm(pc: u64, dst: u64, imm: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_m16_imm(pc: u64, dst: u64, imm: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         emit_mov_imm64(out, REG_X9, imm)
             && emit_word(out, enc_str_uimm(REG_X9, REG_SP, |enc|::val_off(pc, dst)))
     }
-    machine emit_const(plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_const(plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         transition |ra|::is_folded_all(plan, inst.dst) {
             true -> true, // 0 bytes: folded into add/sub/cmp imm12!
             _ -> do_c(plan, pc, inst, out)
         }
-        machine do_c(plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        machine do_c(plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
             let bits: u64 = |ra|::const_signed_bits(inst);
             let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
             transition dr != |ra|::REG_NONE {
@@ -1135,7 +1136,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             }
         }
     }
-    machine emit_const_fp(plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_const_fp(plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
         let is_f64: bool = inst.type_id != |fir|::TY_F32;
         transition dr != |ra|::REG_NONE {
@@ -1145,7 +1146,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
                 _ -> (emit_mov_imm64(out, REG_X16, inst.imm) && emit_word(out, enc_str_uimm(REG_X16, REG_SP, |enc|::val_off(pc, inst.dst))))
             }
         }
-        machine emit_const_fp_reg(is_f64: bool, rd: u32, bits: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        machine emit_const_fp_reg(is_f64: bool, rd: u32, bits: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
             let fenc: u32 = a64_scalar_float_imm_enc(is_f64, bits);
             transition {
                 fenc == A64_FIMM_ZERO -> emit_word(out, enc_movi_d_zero(rd)),
@@ -1157,7 +1158,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             }
         }
     }
-    machine emit_read(plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_read(plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
         let pr: u8 = |ra|::get_place_reg(plan, inst.arg0);
         let is_vec: bool = |fir|::is_simd_type(inst.type_id);
@@ -1177,7 +1178,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             _ -> (emit_word(out, enc_ldr_uimm(REG_X16, REG_SP, |enc|::place_off(inst.arg0))) && emit_word(out, enc_str_uimm(REG_X16, REG_SP, |enc|::val_off(pc, inst.dst))))
         }
     }
-    machine emit_store(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_store(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         let pr: u8 = |ra|::get_place_reg(plan, inst.dst);
         let sr: u8 = |ra|::get_val_reg(plan, inst.arg0);
         let is_vec: bool = |fir|::is_simd_type(inst.type_id);
@@ -1195,7 +1196,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             _ -> (|enc|::a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X16, out) && emit_word(out, enc_str_uimm(REG_X16, REG_SP, |enc|::place_off(inst.dst))))
         }
     }
-    machine emit_bin(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, kind: u8, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_bin(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, kind: u8, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
         let r0: u8 = |ra|::get_val_reg(plan, inst.arg0);
         let r1: u8 = |ra|::get_val_reg(plan, inst.arg1);
@@ -1224,14 +1225,14 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         };
         ok_op && match dr != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }
 
-        machine emit_udiv_pow2(rd: u32, rn: u32, k: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        machine emit_udiv_pow2(rd: u32, rn: u32, k: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
             transition k == 0 {
                 true -> |enc|::a64_mov_rr(out, rd, rn),
                 _ -> emit_word(out, enc_lsr_imm(rd, rn, k))
             }
         }
 
-        machine emit_sh_imm(ty: u16, kind: u8, rd: u32, rn: u32, k: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        machine emit_sh_imm(ty: u16, kind: u8, rd: u32, rn: u32, k: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
             transition {
                 k == 0 -> |enc|::a64_mov_rr(out, rd, rn),
                 kind == 8 -> emit_word(out, enc_lsl_imm(rd, rn, k)),
@@ -1240,7 +1241,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             }
         }
 
-        machine do_bin_rr(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, kind: u8, rd: u32, rn: u32, r1: u8, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        machine do_bin_rr(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, kind: u8, rd: u32, rn: u32, r1: u8, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
             let rm: u32 = match r1 != |ra|::REG_NONE { true -> (r1 as u32), _ -> REG_X17 };
             let ok1: bool = match r1 != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_load_val_gpr(ir, plan, pc, inst.arg1, REG_X17, out) };
             let w: u32 = match kind {
@@ -1257,7 +1258,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             ok1 && emit_word(out, w)
         }
     }
-    machine emit_mod(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_mod(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
         let r0: u8 = |ra|::get_val_reg(plan, inst.arg0);
         let r1: u8 = |ra|::get_val_reg(plan, inst.arg1);
@@ -1275,14 +1276,14 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         };
         ok_q && match dr != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }
 
-        machine emit_umod_pow2(rd: u32, rn: u32, k: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        machine emit_umod_pow2(rd: u32, rn: u32, k: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
             transition k >= 1 && k < 64 {
                 true -> emit_word(out, enc_ubfm(rd, rn, 0, k - 1)),
                 _ -> emit_word(out, enc_movz(rd, 0, 0))
             }
         }
 
-        machine do_mod_div(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, rd: u32, rn: u32, r1: u8, rm: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        machine do_mod_div(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, rd: u32, rn: u32, r1: u8, rm: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
             let ok1: bool = match r1 != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_load_val_gpr(ir, plan, pc, inst.arg1, REG_X17, out) };
             let dw: u32 = match |fir|::is_signed_type(inst.type_id) { true -> enc_sdiv(REG_X16, rn, rm), _ -> enc_udiv(REG_X16, rn, rm) };
             ok1 && match rn == REG_X16 {
@@ -1293,7 +1294,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             }
         }
     }
-    machine emit_un(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, kind: u8, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_un(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, kind: u8, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
         let r0: u8 = |ra|::get_val_reg(plan, inst.arg0);
         let rd: u32 = match dr != |ra|::REG_NONE { true -> (dr as u32), _ -> REG_X16 };
@@ -1309,7 +1310,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             && match mask_s { true -> emit_word(out, enc_sbfm(rd, rd, 0, (bw - 1) as u32)), _ -> true }
             && match dr != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }
     }
-    machine emit_int_bit_op_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_int_bit_op_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         let is_64: bool = inst.type_id == |fir|::TY_U64;
         let is_32: bool = inst.type_id == |fir|::TY_U32;
         transition (is_64 || is_32) && inst.imm <= |fir|::BITOP_BSWAP {
@@ -1319,7 +1320,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         machine enc_rr(op: u32, rd: u32, rn: u32) -> u32 terminates? {
             op | ((rn & 31) << 5) | (rd & 31)
         }
-        machine do_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, is_64: bool, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        machine do_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, is_64: bool, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
             let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
             let r0: u8 = |ra|::get_val_reg(plan, inst.arg0);
             let rd: u32 = match dr != |ra|::REG_NONE { true -> (dr as u32), _ -> REG_X16 };
@@ -1336,12 +1337,12 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             ok_op && match dr != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }
         }
     }
-    machine emit_log_not(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_log_not(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         transition |ra|::is_fused_cmp(plan, inst.dst) {
             true -> true,
             _ -> emit_log_not_mat(ir, plan, pc, inst, out)
         }
-        machine emit_log_not_mat(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        machine emit_log_not_mat(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
             let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
             let r0: u8 = |ra|::get_val_reg(plan, inst.arg0);
             let rd: u32 = match dr != |ra|::REG_NONE { true -> (dr as u32), _ -> REG_X16 };
@@ -1351,12 +1352,12 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
                 && match dr != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }
         }
     }
-    machine emit_select_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_select_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         transition |ra|::is_scalar_float_type(inst.type_id) {
             true -> emit_select_fp_a64(ir, plan, pc, inst, out),
             _ -> emit_select_gpr_a64(ir, plan, pc, inst, out)
         }
-        machine emit_select_gpr_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        machine emit_select_gpr_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
             let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
             let rc: u8 = |ra|::get_val_reg(plan, inst.arg0);
             let r1: u8 = |ra|::get_val_reg(plan, inst.arg1);
@@ -1373,7 +1374,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             ok_2 && emit_word(out, enc_csel(rd, rn, rm, COND_NE))
                 && match dr != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }
         }
-        machine emit_select_fp_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        machine emit_select_fp_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
             let is_f64: bool = inst.type_id == |fir|::TY_F64;
             let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
             let rc: u8 = |ra|::get_val_reg(plan, inst.arg0);
@@ -1393,7 +1394,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
                 && match dr != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_store_fp_val(plan, pc, REG_V30, inst.dst, is_f64, out) }
         }
     }
-    machine emit_cast(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_cast(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         let same_fp: bool = |ra|::is_scalar_float_type(inst.type_id)
             && inst.arg0 > 0 && inst.arg0 < |fir|::MAX_VALS && ir.vals[inst.arg0].type_id == inst.type_id;
         let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
@@ -1412,7 +1413,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             }
         }
     }
-    machine emit_process_exit_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, abi: u8, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_process_exit_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, abi: u8, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         let ok0: bool = |enc|::a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X0, out);
         ok0 && match abi == ABI_MACOS_ARM64 {
             true -> (emit_word(out, enc_movz(REG_X16, 1, 0)) && emit_word(out, enc_svc(128)) && emit_word(out, enc_brk(0))),
@@ -1422,7 +1423,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             }
         }
     }
-    machine emit_policy_arith_a64(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, kind: u8, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_policy_arith_a64(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, kind: u8, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
         let bty: u16 = match inst.type_id > |fir|::TY_QUAL_BASE || inst.type_id == |fir|::TY_U32_WRAP || inst.type_id == |fir|::TY_U64_WRAP {
             true -> |fir|::strip_domains(prog, inst.type_id),
@@ -1455,7 +1456,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             },
             _ -> false
         }
-        machine norm_wrap_a64(w: u64, sig: bool, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        machine norm_wrap_a64(w: u64, sig: bool, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
             transition w >= 1 && w < 64 {
                 true -> emit_word(out, match sig {
                     true -> enc_sbfm(REG_X9, REG_X9, 0, (w - 1) as u32),
@@ -1464,7 +1465,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
                 _ -> true
             }
         }
-        machine clamp_sat_a64(w: u64, sig: bool, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        machine clamp_sat_a64(w: u64, sig: bool, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
             let max_u: u64 = match w {
                 8 -> 255,
                 16 -> 65535,
@@ -1504,7 +1505,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             }
         }
     }
-    machine emit_cmp_pair_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, a0: u64, a1: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_cmp_pair_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, a0: u64, a1: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         let r0: u8 = |ra|::get_val_reg(plan, a0);
         let r1: u8 = |ra|::get_val_reg(plan, a1);
         let rn: u32 = match r0 != |ra|::REG_NONE { true -> (r0 as u32), _ -> REG_X16 };
@@ -1526,12 +1527,12 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             _  -> cond     // COND_EQ / COND_NE unchanged
         }
     }
-    machine emit_cmp(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, cond: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_cmp(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, cond: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         transition |ra|::is_fused_cmp(plan, inst.dst) {
             true -> true, // Fused into adjacent OP_BRANCH!
             _ -> do_c(ir, plan, pc, inst, cond, out)
         }
-        machine do_c(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, cond: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        machine do_c(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, cond: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
             let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
             let rd: u32 = match dr != |ra|::REG_NONE { true -> (dr as u32), _ -> REG_X16 };
             let swap: bool = !|ra|::is_const_imm(plan, inst.arg1) && |ra|::is_const_imm(plan, inst.arg0);
@@ -1543,23 +1544,23 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
                 && match dr != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }
         }
     }
-    machine emit_jmp(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cs_base: u64, cur_blk: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_jmp(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cs_base: u64, cur_blk: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         transition cur_blk < 255 && inst.arg0 == cur_blk + 1 {
             true -> true, // 0-byte fallthrough!
             _ -> try_lr_a64(ir, plan, pc, cs_base, inst.arg0, out)
         }
-        machine try_lr_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cs_base: u64, tgt: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        machine try_lr_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cs_base: u64, tgt: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
             let ret_idx: u64 = |ra|::leaf_return_trampoline_inst(ir, plan, tgt);
             transition ret_idx > 0 && ret_idx < |fir|::MAX_INSTS {
                 true -> do_lr_a64(ir, plan, pc, cs_base, ret_idx, out),
                 _ -> do_j(tgt, out)
             }
         }
-        machine do_lr_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cs_base: u64, ret_idx: u64, out: @mutable |emit|::OutputBuffer) -> bool
+        machine do_lr_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cs_base: u64, ret_idx: u64, out: @mutable |obuf|::OutputBuffer) -> bool
         requires ret_idx < |fir|::MAX_INSTS terminates? {
             emit_ret(ir, plan, pc, cs_base, ir.insts[ret_idx], out)
         }
-        machine do_j(tgt: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        machine do_j(tgt: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
             let p: u64 = out.len;
             push_a64_fixup(out, FIXUP_A64_B26, p, tgt) && emit_word(out, enc_b(0))
         }
@@ -1574,7 +1575,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             _ -> COND_GE
         }
     }
-    machine emit_fcmp_pair_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, a0: u64, a1: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_fcmp_pair_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, a0: u64, a1: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         let is_f64: bool = a0 > 0 && a0 < 1024 && ir.vals[a0].type_id != |fir|::TY_F32;
         let r0: u8 = |ra|::get_val_reg(plan, a0);
         let r1: u8 = |ra|::get_val_reg(plan, a1);
@@ -1584,12 +1585,12 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         let ok1: bool = ok0 && match r1 != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_load_val_fp(plan, pc, a1, REG_V1, is_f64, out) };
         ok1 && emit_word(out, match is_f64 { true -> enc_fcmp_d(vn, vm), _ -> enc_fcmp_s(vn, vm) })
     }
-    machine emit_br(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cur_blk: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_br(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cur_blk: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         transition |ra|::is_fused_cmp(plan, inst.arg0) && inst.arg0 > 0 && inst.arg0 < 1024 {
             true -> do_fused_br(ir, plan, pc, cur_blk, inst.arg0, inst.arg1, inst.imm, out),
             _ -> do_plain_br(ir, plan, pc, cur_blk, inst.arg0, inst.arg1, inst.imm, out)
         }
-        machine do_fused_br(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cur_blk: u64, cv: u64, t_blk: u64, f_blk: u64, out: @mutable |emit|::OutputBuffer) -> bool
+        machine do_fused_br(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cur_blk: u64, cv: u64, t_blk: u64, f_blk: u64, out: @mutable |obuf|::OutputBuffer) -> bool
         requires cv < 1024 terminates? {
             let di: u64 = plan.val_def[cv] as u64;
             transition di > 0 && di < 1024 {
@@ -1597,7 +1598,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
                 _ -> false
             }
         }
-        machine emit_fc_br(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cur_blk: u64, ci: |fir|::Inst, t_blk: u64, f_blk: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        machine emit_fc_br(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cur_blk: u64, ci: |fir|::Inst, t_blk: u64, f_blk: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
             transition {
                 ci.op == |fir|::OP_FCMP -> (emit_fcmp_pair_a64(ir, plan, pc, ci.arg0, ci.arg1, out)
                     && emit_bcond_targets(cur_blk, fcmp_cond_a64(ci.imm), t_blk, f_blk, out)),
@@ -1605,7 +1606,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
                 _ -> emit_int_fc_br(ir, plan, pc, cur_blk, ci, t_blk, f_blk, out)
             }
         }
-        machine emit_int_fc_br(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cur_blk: u64, ci: |fir|::Inst, t_blk: u64, f_blk: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        machine emit_int_fc_br(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cur_blk: u64, ci: |fir|::Inst, t_blk: u64, f_blk: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
             let swap: bool = !|ra|::is_const_imm(plan, ci.arg1) && |ra|::is_const_imm(plan, ci.arg0);
             let lhs: u64 = match swap { true -> ci.arg1, _ -> ci.arg0 };
             let rhs: u64 = match swap { true -> ci.arg0, _ -> ci.arg1 };
@@ -1622,7 +1623,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
                 _ -> emit_int_cmp_br(ir, plan, pc, cur_blk, ci, lhs, rhs, swap, t_blk, f_blk, out)
             }
         }
-        machine emit_int_cmp_br(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cur_blk: u64, ci: |fir|::Inst, lhs: u64, rhs: u64, swap: bool, t_blk: u64, f_blk: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        machine emit_int_cmp_br(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cur_blk: u64, ci: |fir|::Inst, lhs: u64, rhs: u64, swap: bool, t_blk: u64, f_blk: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
             let sig: bool = ci.arg0 > 0 && ci.arg0 < 1024 && |fir|::is_signed_type(ir.vals[ci.arg0].type_id);
             let cond: u32 = match ci.op {
                 7  -> match sig { true -> COND_LT, _ -> COND_LO },
@@ -1634,27 +1635,27 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             emit_cmp_pair_a64(ir, plan, pc, lhs, rhs, out)
                 && emit_bcond_targets(cur_blk, fcond, t_blk, f_blk, out)
         }
-        machine emit_bcond_targets(cur_blk: u64, cond: u32, t_blk: u64, f_blk: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        machine emit_bcond_targets(cur_blk: u64, cond: u32, t_blk: u64, f_blk: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
             transition {
                 cur_blk < 255 && f_blk == cur_blk + 1 -> emit_bcond_one(cond, t_blk, out),
                 cur_blk < 255 && t_blk == cur_blk + 1 -> emit_bcond_one(cond ^ 1, f_blk, out),
                 _ -> (emit_bcond_one(cond, t_blk, out) && emit_b_one(f_blk, out))
             }
         }
-        machine emit_bcond_one(cond: u32, tgt: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        machine emit_bcond_one(cond: u32, tgt: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
             let p: u64 = out.len;
             push_a64_fixup(out, FIXUP_A64_B19, p, tgt) && emit_word(out, enc_b_cond(cond, 0))
         }
-        machine emit_cb_one(is_zero: bool, r: u32, tgt: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        machine emit_cb_one(is_zero: bool, r: u32, tgt: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
             let p: u64 = out.len;
             push_a64_fixup(out, FIXUP_A64_B19, p, tgt)
                 && emit_word(out, match is_zero { true -> enc_cbz(r, 0), _ -> enc_cbnz(r, 0) })
         }
-        machine emit_b_one(tgt: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        machine emit_b_one(tgt: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
             let p: u64 = out.len;
             push_a64_fixup(out, FIXUP_A64_B26, p, tgt) && emit_word(out, enc_b(0))
         }
-        machine do_plain_br(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cur_blk: u64, cv: u64, t_blk: u64, f_blk: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        machine do_plain_br(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cur_blk: u64, cv: u64, t_blk: u64, f_blk: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
             let cr: u8 = |ra|::get_val_reg(plan, cv);
             let r: u32 = match cr != |ra|::REG_NONE { true -> (cr as u32), _ -> REG_X16 };
             let ok0: bool = match cr != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_load_val_gpr(ir, plan, pc, cv, REG_X16, out) };
@@ -1663,7 +1664,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
                 _ -> emit_cb_targets(cur_blk, r, t_blk, f_blk, out)
             }
         }
-        machine emit_cb_targets(cur_blk: u64, r: u32, t_blk: u64, f_blk: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        machine emit_cb_targets(cur_blk: u64, r: u32, t_blk: u64, f_blk: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
             transition {
                 cur_blk < 255 && f_blk == cur_blk + 1 -> emit_cb_one(false, r, t_blk, out),
                 cur_blk < 255 && t_blk == cur_blk + 1 -> emit_cb_one(true, r, f_blk, out),
@@ -1671,7 +1672,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             }
         }
     }
-    machine emit_call(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_call(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         mutable apc: |enc|::A64ParCopy;
         apc.count = 0;
         let ok_c: bool = collect_ca(ir, plan, pc, inst.arg1, inst.imm, 0, @mutable apc);
@@ -1724,7 +1725,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             collect_ca(ir, plan, pc, first, cnt, k + 1, apc)
         }
     }
-    machine emit_ret(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cs_base: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_ret(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cs_base: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         let is_vec: bool = |fir|::is_simd_type(ir.ret_type);
         let is_fp: bool = |ra|::is_scalar_float_type(ir.ret_type);
         let vr: u8 = |ra|::get_val_reg(plan, inst.arg0);
@@ -1749,7 +1750,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
                 && emit_word(out, enc_ret()))
         }
     }
-    machine emit_fbin(plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, sub: u8, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_fbin(plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, sub: u8, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         let is_f64: bool = inst.type_id != |fir|::TY_F32;
         let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
         let r0: u8 = |ra|::get_val_reg(plan, inst.arg0);
@@ -1775,7 +1776,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         };
         ok1 && emit_word(out, op_w) && match dr != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_store_fp_val(plan, pc, REG_V0, inst.dst, is_f64, out) }
     }
-    machine emit_fneg(plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_fneg(plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         let is_f64: bool = inst.type_id != |fir|::TY_F32;
         let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
         let r0: u8 = |ra|::get_val_reg(plan, inst.arg0);
@@ -1785,7 +1786,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         ok0 && emit_word(out, match is_f64 { true -> enc_fneg_d(vd, vn), _ -> enc_fneg_s(vd, vn) })
             && match dr != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_store_fp_val(plan, pc, |enc|::REG_V7, inst.dst, is_f64, out) }
     }
-    machine emit_ffma(plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_ffma(plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         let is_f64: bool = inst.type_id != |fir|::TY_F32;
         let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
         let r0: u8 = |ra|::get_val_reg(plan, inst.arg0);
@@ -1801,12 +1802,12 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         ok2 && emit_word(out, match is_f64 { true -> enc_fmadd_d(vd, vn, vm, va), _ -> enc_fmadd_s(vd, vn, vm, va) })
             && match dr != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_store_fp_val(plan, pc, |enc|::REG_V7, inst.dst, is_f64, out) }
     }
-    machine emit_fcmp(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_fcmp(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         transition |ra|::is_fused_cmp(plan, inst.dst) {
             true -> true, // Fused into adjacent OP_BRANCH!
             _ -> do_fc(ir, plan, pc, inst, out)
         }
-        machine do_fc(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        machine do_fc(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
             let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
             let rd: u32 = match dr != |ra|::REG_NONE { true -> (dr as u32), _ -> REG_X16 };
             emit_fcmp_pair_a64(ir, plan, pc, inst.arg0, inst.arg1, out)
@@ -1814,7 +1815,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
                 && match dr != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }
         }
     }
-    machine emit_fcvt(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_fcvt(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         let kind: u64 = inst.imm >> 4;
         let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
         let r0: u8 = |ra|::get_val_reg(plan, inst.arg0);
@@ -1842,7 +1843,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             }
         }
     }
-    machine emit_fclass(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_fclass(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         let is_f64: bool = inst.arg0 > 0 && inst.arg0 < 1024 && ir.vals[inst.arg0].type_id != |fir|::TY_F32;
         let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
         let r0: u8 = |ra|::get_val_reg(plan, inst.arg0);
@@ -1857,9 +1858,9 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
 
 // --- Fixup Patching (2-state loop, fail-closed range & alignment checks) ---
 
-machine patch_one_a64_fixup(out: @mutable |emit|::OutputBuffer, fidx: u64, include_calls: bool) -> bool
+machine patch_one_a64_fixup(out: @mutable |obuf|::OutputBuffer, fidx: u64, include_calls: bool) -> bool
 requires fidx < 2048 terminates? {
-    let f: |emit|::Fixup = out.fixups[fidx];
+    let f: |obuf|::Fixup = out.fixups[fidx];
     let p: u64 = f.patch_pos as u64;
     let tid: u64 = f.target_id as u64;
     transition f.kind {
@@ -1868,88 +1869,88 @@ requires fidx < 2048 terminates? {
         6 -> do_p6(out, fidx, p, tid),
         _ -> true
     }
-    machine do_p4(out: @mutable |emit|::OutputBuffer, fidx: u64, p: u64, tid: u64) -> bool
+    machine do_p4(out: @mutable |obuf|::OutputBuffer, fidx: u64, p: u64, tid: u64) -> bool
     requires fidx < 2048 terminates? {
         let ok: bool = patch_b26_blk(out, p, tid);
         finish_patch(out, fidx, ok)
     }
-    machine do_p5(out: @mutable |emit|::OutputBuffer, fidx: u64, p: u64, tid: u64, include_calls: bool) -> bool
+    machine do_p5(out: @mutable |obuf|::OutputBuffer, fidx: u64, p: u64, tid: u64, include_calls: bool) -> bool
     requires fidx < 2048 terminates? {
         transition include_calls {
             true -> do_p5_run(out, fidx, p, tid),
             _ -> true
         }
     }
-    machine do_p5_run(out: @mutable |emit|::OutputBuffer, fidx: u64, p: u64, tid: u64) -> bool
+    machine do_p5_run(out: @mutable |obuf|::OutputBuffer, fidx: u64, p: u64, tid: u64) -> bool
     requires fidx < 2048 terminates? {
         let ok: bool = patch_bl26_decl(out, p, tid);
         finish_patch(out, fidx, ok)
     }
-    machine do_p6(out: @mutable |emit|::OutputBuffer, fidx: u64, p: u64, tid: u64) -> bool
+    machine do_p6(out: @mutable |obuf|::OutputBuffer, fidx: u64, p: u64, tid: u64) -> bool
     requires fidx < 2048 terminates? {
         let ok: bool = patch_b19_blk(out, p, tid);
         finish_patch(out, fidx, ok)
     }
-    machine finish_patch(out: @mutable |emit|::OutputBuffer, fidx: u64, ok: bool) -> bool
+    machine finish_patch(out: @mutable |obuf|::OutputBuffer, fidx: u64, ok: bool) -> bool
     requires fidx < 2048 terminates? {
         transition ok {
             true -> clear_f(out, fidx),
             _ -> false
         }
     }
-    machine clear_f(out: @mutable |emit|::OutputBuffer, fidx: u64) -> bool
+    machine clear_f(out: @mutable |obuf|::OutputBuffer, fidx: u64) -> bool
     requires fidx < 2048 terminates? {
-        out.fixups[fidx] = |emit|::Fixup { kind: 0, patch_pos: 0, target_id: 0 };
+        out.fixups[fidx] = |obuf|::Fixup { kind: 0, patch_pos: 0, target_id: 0 };
         true
     }
-    machine patch_b26_blk(out: @mutable |emit|::OutputBuffer, p: u64, tid: u64) -> bool terminates? {
+    machine patch_b26_blk(out: @mutable |obuf|::OutputBuffer, p: u64, tid: u64) -> bool terminates? {
         transition tid > 0 && tid < 256 && p <= 65532 {
             true -> do_b26_blk(out, p, tid),
             _ -> false
         }
     }
-    machine do_b26_blk(out: @mutable |emit|::OutputBuffer, p: u64, tid: u64) -> bool
+    machine do_b26_blk(out: @mutable |obuf|::OutputBuffer, p: u64, tid: u64) -> bool
     requires tid < 256, p <= 65532 terminates? {
         let tgt: u64 = out.block_offsets[tid];
         do_b26(out, p, tgt)
     }
-    machine patch_bl26_decl(out: @mutable |emit|::OutputBuffer, p: u64, tid: u64) -> bool terminates? {
+    machine patch_bl26_decl(out: @mutable |obuf|::OutputBuffer, p: u64, tid: u64) -> bool terminates? {
         transition tid > 0 && tid < |arena|::MAX_DECLS && p <= 65532 {
             true -> check_decl(out, p, tid),
             _ -> false
         }
     }
-    machine check_decl(out: @mutable |emit|::OutputBuffer, p: u64, tid: u64) -> bool
+    machine check_decl(out: @mutable |obuf|::OutputBuffer, p: u64, tid: u64) -> bool
     requires tid < |arena|::MAX_DECLS, p <= 65532 terminates? {
         transition out.decl_emitted[tid] == 1 {
             true -> do_bl26_decl(out, p, tid),
             _ -> false
         }
     }
-    machine do_bl26_decl(out: @mutable |emit|::OutputBuffer, p: u64, tid: u64) -> bool
+    machine do_bl26_decl(out: @mutable |obuf|::OutputBuffer, p: u64, tid: u64) -> bool
     requires tid < |arena|::MAX_DECLS, p <= 65532 terminates? {
         let tgt: u64 = out.decl_offsets[tid];
         do_b26(out, p, tgt)
     }
-    machine patch_b19_blk(out: @mutable |emit|::OutputBuffer, p: u64, tid: u64) -> bool terminates? {
+    machine patch_b19_blk(out: @mutable |obuf|::OutputBuffer, p: u64, tid: u64) -> bool terminates? {
         transition tid > 0 && tid < 256 && p <= 65532 {
             true -> do_b19_blk(out, p, tid),
             _ -> false
         }
     }
-    machine do_b19_blk(out: @mutable |emit|::OutputBuffer, p: u64, tid: u64) -> bool
+    machine do_b19_blk(out: @mutable |obuf|::OutputBuffer, p: u64, tid: u64) -> bool
     requires tid < 256, p <= 65532 terminates? {
         let tgt: u64 = out.block_offsets[tid];
         do_b19(out, p, tgt)
     }
-    machine do_b26(out: @mutable |emit|::OutputBuffer, p: u64, tgt: u64) -> bool
+    machine do_b26(out: @mutable |obuf|::OutputBuffer, p: u64, tgt: u64) -> bool
     requires p <= 65532 terminates? {
         transition (p & 3) == 0 && (tgt & 3) == 0 {
             true -> apply_b26(out, p, tgt),
             _ -> false
         }
     }
-    machine apply_b26(out: @mutable |emit|::OutputBuffer, p: u64, tgt: u64) -> bool
+    machine apply_b26(out: @mutable |obuf|::OutputBuffer, p: u64, tgt: u64) -> bool
     requires p <= 65532 terminates? {
         // Signed 26-bit word offset: |delta_bytes| < 134217728 (128 MiB)
         let fwd: bool = tgt >= p;
@@ -1959,7 +1960,7 @@ requires fidx < 2048 terminates? {
             _ -> false
         }
     }
-    machine write_b26(out: @mutable |emit|::OutputBuffer, p: u64, tgt: u64) -> bool
+    machine write_b26(out: @mutable |obuf|::OutputBuffer, p: u64, tgt: u64) -> bool
     requires p <= 65532 terminates? {
         let old_w: u32 = (out.bytes[p] as u32)
             | ((out.bytes[p + 1] as u32) << 8)
@@ -1976,14 +1977,14 @@ requires fidx < 2048 terminates? {
         out.bytes[p + 3] = ((new_w >> 24) & 255) as u8;
         true
     }
-    machine do_b19(out: @mutable |emit|::OutputBuffer, p: u64, tgt: u64) -> bool
+    machine do_b19(out: @mutable |obuf|::OutputBuffer, p: u64, tgt: u64) -> bool
     requires p <= 65532 terminates? {
         transition (p & 3) == 0 && (tgt & 3) == 0 {
             true -> apply_b19(out, p, tgt),
             _ -> false
         }
     }
-    machine apply_b19(out: @mutable |emit|::OutputBuffer, p: u64, tgt: u64) -> bool
+    machine apply_b19(out: @mutable |obuf|::OutputBuffer, p: u64, tgt: u64) -> bool
     requires p <= 65532 terminates? {
         // Signed 19-bit word offset: |delta_bytes| < 1048576 (1 MiB)
         let fwd: bool = tgt >= p;
@@ -1993,7 +1994,7 @@ requires fidx < 2048 terminates? {
             _ -> false
         }
     }
-    machine write_b19(out: @mutable |emit|::OutputBuffer, p: u64, tgt: u64) -> bool
+    machine write_b19(out: @mutable |obuf|::OutputBuffer, p: u64, tgt: u64) -> bool
     requires p <= 65532 terminates? {
         let old_w: u32 = (out.bytes[p] as u32)
             | ((out.bytes[p + 1] as u32) << 8)
@@ -2012,43 +2013,43 @@ requires fidx < 2048 terminates? {
     }
 }
 
-public machine patch_arm64_fixups(out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+public machine patch_arm64_fixups(out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     walk(out, 0)
-    machine walk(out: @mutable |emit|::OutputBuffer, i: u64) -> bool terminates? {
+    machine walk(out: @mutable |obuf|::OutputBuffer, i: u64) -> bool terminates? {
         transition i < out.fixup_count && i < 2048 {
             true -> step(out, i),
             _ -> true
         }
     }
-    machine step(out: @mutable |emit|::OutputBuffer, i: u64) -> bool
+    machine step(out: @mutable |obuf|::OutputBuffer, i: u64) -> bool
     requires i < 2048 terminates? {
         transition patch_one_a64_fixup(out, i, true) {
             true -> walk(out, i + 1),
             _ -> fail_p(out)
         }
     }
-    machine fail_p(out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine fail_p(out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         out.ok = false;
         false
     }
 }
 
-machine patch_arm64_block_fixups(out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+machine patch_arm64_block_fixups(out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     walk(out, 0)
-    machine walk(out: @mutable |emit|::OutputBuffer, i: u64) -> bool terminates? {
+    machine walk(out: @mutable |obuf|::OutputBuffer, i: u64) -> bool terminates? {
         transition i < out.fixup_count && i < 2048 {
             true -> step(out, i),
             _ -> true
         }
     }
-    machine step(out: @mutable |emit|::OutputBuffer, i: u64) -> bool
+    machine step(out: @mutable |obuf|::OutputBuffer, i: u64) -> bool
     requires i < 2048 terminates? {
         transition patch_one_a64_fixup(out, i, false) {
             true -> walk(out, i + 1),
             _ -> fail_p(out)
         }
     }
-    machine fail_p(out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine fail_p(out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         out.ok = false;
         false
     }
@@ -2061,7 +2062,7 @@ public machine emit_arm64_append(
     ir: @|fir|::FlatIR,
     cs: @|chk|::CheckState,
     abi: u8,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
     mutable plan: |ra|::RegAllocPlan;
     emit_arm64_append_plan(prog, ir, cs, abi, @mutable plan, out)
@@ -2073,7 +2074,7 @@ public machine emit_arm64_append_plan(
     cs: @|chk|::CheckState,
     abi: u8,
     plan: @mutable |ra|::RegAllocPlan,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
     transition ir.ok && cs.ok && (abi == ABI_AAPCS64 || abi == ABI_WIN_ARM64 || abi == ABI_MACOS_ARM64) && ir.place_count < 128 && ir.val_count < 1024 {
         true -> run_plan_and_emit(prog, ir, cs, abi, plan, out),
@@ -2085,7 +2086,7 @@ public machine emit_arm64_append_plan(
         cs: @|chk|::CheckState,
         abi: u8,
         plan: @mutable |ra|::RegAllocPlan,
-        out: @mutable |emit|::OutputBuffer
+        out: @mutable |obuf|::OutputBuffer
     ) -> bool terminates? {
         |ra|::plan_regalloc(prog, ir, |ra|::ARCH_A64, false, plan);
         emit_arm64_with_ready_plan(prog, ir, cs, abi, plan, out)
@@ -2098,19 +2099,19 @@ public machine emit_arm64_with_ready_plan(
     cs: @|chk|::CheckState,
     abi: u8,
     plan: @|ra|::RegAllocPlan,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
     transition ir.ok && cs.ok && (abi == ABI_AAPCS64 || abi == ABI_WIN_ARM64 || abi == ABI_MACOS_ARM64) {
         true -> begin_fn(prog, ir, abi, plan, out),
         _ -> fail_e(out)
     }
-    machine begin_fn(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, plan: @|ra|::RegAllocPlan, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine begin_fn(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         transition ir.place_count < 128 && ir.val_count < 1024 && plan.plan_ready != 0 && plan.arch == |ra|::ARCH_A64 && plan.plan_sret == 0 {
             true -> do_begin(prog, ir, abi, plan, out),
             _ -> fail_e(out)
         }
     }
-    machine do_begin(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, plan: @|ra|::RegAllocPlan, out: @mutable |emit|::OutputBuffer) -> bool
+    machine do_begin(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::OutputBuffer) -> bool
     requires ir.place_count < 128, ir.val_count < 1024 terminates? {
         let start_off: u64 = out.len;
         let did: u64 = ir.decl_id;
@@ -2132,38 +2133,38 @@ public machine emit_arm64_with_ready_plan(
             _ -> fail_e(out)
         }
     }
-    machine record_decl(out: @mutable |emit|::OutputBuffer, did: u64, off: u64) -> bool terminates? {
+    machine record_decl(out: @mutable |obuf|::OutputBuffer, did: u64, off: u64) -> bool terminates? {
         transition did > 0 && did < |arena|::MAX_DECLS {
             true -> do_rec(out, did, off),
             _ -> true
         }
     }
-    machine do_rec(out: @mutable |emit|::OutputBuffer, did: u64, off: u64) -> bool
+    machine do_rec(out: @mutable |obuf|::OutputBuffer, did: u64, off: u64) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
         out.decl_offsets[did] = off;
         out.decl_emitted[did] = 1;
         out.dirty_decl_max = match did > out.dirty_decl_max { true -> did, _ -> out.dirty_decl_max };
         true
     }
-    machine emit_sub_sp(out: @mutable |emit|::OutputBuffer, frame_bytes: u64) -> bool terminates? {
+    machine emit_sub_sp(out: @mutable |obuf|::OutputBuffer, frame_bytes: u64) -> bool terminates? {
         match frame_bytes <= 4095 {
             true -> emit_word(out, enc_sub_imm(REG_SP, REG_SP, frame_bytes as u32)),
             _ -> emit_mov_imm64(out, REG_X16, frame_bytes) && emit_word(out, enc_sub_reg(REG_SP, REG_SP, REG_X16))
         }
     }
-    machine setup_params(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine setup_params(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         mutable pc: |enc|::A64ParCopy;
         pc.count = 0;
         let ok_s: bool = spill_params(ir, plan, 1, 0, @mutable pc, out);
         ok_s && emit_parallel_copy_gpr_a64(@mutable pc, out)
     }
-    machine spill_params(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pid: u64, arg_idx: u64, pc: @mutable |enc|::A64ParCopy, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine spill_params(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pid: u64, arg_idx: u64, pc: @mutable |enc|::A64ParCopy, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         transition pid <= ir.place_count && pid < 128 && arg_idx < 64 {
             true -> step_sp(ir, plan, pid, arg_idx, pc, out),
             _ -> true
         }
     }
-    machine step_sp(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pid: u64, arg_idx: u64, pc: @mutable |enc|::A64ParCopy, out: @mutable |emit|::OutputBuffer) -> bool
+    machine step_sp(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pid: u64, arg_idx: u64, pc: @mutable |enc|::A64ParCopy, out: @mutable |obuf|::OutputBuffer) -> bool
     requires pid < 128, arg_idx < 64 terminates? {
         let is_p: bool = ir.places[pid].kind == |fir|::PLACE_PARAM;
         let preg: u8 = plan.place_reg[pid];
@@ -2197,7 +2198,7 @@ public machine emit_arm64_with_ready_plan(
         pc.count = c + 1;
         true
     }
-    machine spill_one(pid: u64, arg_idx: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    machine spill_one(pid: u64, arg_idx: u64, out: @mutable |obuf|::OutputBuffer) -> bool
     requires arg_idx < 64 terminates? {
         match arg_idx < 8 {
             true -> emit_word(out, enc_str_uimm(arg_idx as u32, REG_SP, |enc|::place_off(pid))),
@@ -2205,13 +2206,13 @@ public machine emit_arm64_with_ready_plan(
                 && emit_word(out, enc_str_uimm(REG_X16, REG_SP, |enc|::place_off(pid)))
         }
     }
-    machine walk_blocks(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cs_base: u64, abi: u8, bi: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine walk_blocks(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cs_base: u64, abi: u8, bi: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         transition bi <= ir.block_count && bi < 256 {
             true -> step_blk(prog, ir, plan, cs_base, abi, bi, out),
             _ -> finish_fn(out)
         }
     }
-    machine step_blk(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cs_base: u64, abi: u8, bi: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    machine step_blk(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cs_base: u64, abi: u8, bi: u64, out: @mutable |obuf|::OutputBuffer) -> bool
     requires bi < 256 terminates? {
         out.block_offsets[bi] = out.len;
         let b: |fir|::Block = ir.blocks[bi];
@@ -2223,13 +2224,13 @@ public machine emit_arm64_with_ready_plan(
             _ -> fail_e(out)
         }
     }
-    machine walk_insts(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cs_base: u64, abi: u8, bi: u64, idx: u64, end_i: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine walk_insts(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cs_base: u64, abi: u8, bi: u64, idx: u64, end_i: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         transition idx < end_i && idx < 1024 {
             true -> step_i(prog, ir, plan, cs_base, abi, bi, idx, end_i, out),
             _ -> true
         }
     }
-    machine step_i(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cs_base: u64, abi: u8, bi: u64, idx: u64, end_i: u64, out: @mutable |emit|::OutputBuffer) -> bool
+    machine step_i(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cs_base: u64, abi: u8, bi: u64, idx: u64, end_i: u64, out: @mutable |obuf|::OutputBuffer) -> bool
     requires idx < 1024 terminates? {
         let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
         let is_st: bool = !erased && |ra|::is_self_tail_at(prog, ir, idx, end_i, |ra|::ARCH_A64, false);
@@ -2250,17 +2251,17 @@ public machine emit_arm64_with_ready_plan(
             _ -> false
         }
     }
-    machine finish_fn(out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine finish_fn(out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         transition patch_arm64_block_fixups(out) {
             true -> mark_ok(out),
             _ -> fail_e(out)
         }
     }
-    machine mark_ok(out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine mark_ok(out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         out.ok = true;
         true
     }
-    machine fail_e(out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine fail_e(out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         out.ok = false;
         false
     }
@@ -2271,7 +2272,7 @@ public machine emit_arm64(
     ir: @|fir|::FlatIR,
     cs: @|chk|::CheckState,
     abi: u8,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
     |emit|::reset_output(out);
     emit_arm64_append(prog, ir, cs, abi, out) && patch_arm64_fixups(out)
@@ -2286,7 +2287,7 @@ public machine emit_arm64_append_debug(
     cs: @|chk|::CheckState,
     abi: u8,
     file_id: u16,
-    out: @mutable |emit|::OutputBuffer,
+    out: @mutable |obuf|::OutputBuffer,
     ut: @mutable |ud|::UnwindTable,
     lm: @mutable |ud|::LineMapTable
 ) -> bool terminates? {
@@ -2303,7 +2304,7 @@ public machine emit_arm64_append_debug(
         ir: @|fir|::FlatIR,
         file_id: u16,
         start_off: u64,
-        out: @|emit|::OutputBuffer,
+        out: @|obuf|::OutputBuffer,
         ut: @mutable |ud|::UnwindTable,
         lm: @mutable |ud|::LineMapTable
     ) -> bool
@@ -2322,7 +2323,7 @@ public machine emit_arm64_append_debug(
         file_id: u16,
         start_off: u64,
         code_len: u64,
-        out: @|emit|::OutputBuffer,
+        out: @|obuf|::OutputBuffer,
         ut: @mutable |ud|::UnwindTable,
         lm: @mutable |ud|::LineMapTable
     ) -> bool
@@ -2362,7 +2363,7 @@ public machine emit_arm64_append_debug(
         prog: @|arena|::ProgramArena,
         ir: @|fir|::FlatIR,
         file_id: u16,
-        out: @|emit|::OutputBuffer,
+        out: @|obuf|::OutputBuffer,
         lm: @mutable |ud|::LineMapTable,
         bi: u64,
         cur: |ud|::LineCursor
@@ -2378,7 +2379,7 @@ public machine emit_arm64_append_debug(
         prog: @|arena|::ProgramArena,
         ir: @|fir|::FlatIR,
         file_id: u16,
-        out: @|emit|::OutputBuffer,
+        out: @|obuf|::OutputBuffer,
         lm: @mutable |ud|::LineMapTable,
         bi: u64,
         cur: |ud|::LineCursor

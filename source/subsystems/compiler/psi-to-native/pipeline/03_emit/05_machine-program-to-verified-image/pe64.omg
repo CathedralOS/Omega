@@ -43,6 +43,7 @@ Windows x86-64.
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/arena_slab.omg as slab;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use representations/output_buffer.omg as obuf;
 use pipeline/03_emit/05_machine-program-to-verified-image/unwind_debug.omg as ud;
 
 public const PE64_IMAGE_SIZE: u64 = 66560;
@@ -309,12 +310,12 @@ machine write_rt_stubs(img: @mutable Pe64Image) terminates? {
     put_u8(img, 839, 72); put_u8(img, 840, 15); put_u8(img, 841, 182); put_u8(img, 842, 4); put_u8(img, 843, 8); put_u8(img, 844, 195); // movzx rax, byte [rax+rcx]; ret
 }
 
-machine write_text(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, main_off: u64, write_stubs: bool) -> bool terminates? {
+machine write_text(img: @mutable Pe64Image, out: @|obuf|::OutputBuffer, main_off: u64, write_stubs: bool) -> bool terminates? {
     transition out.ok && out.len <= 65072 && main_off < out.len {
         true -> do_write(img, out, main_off, write_stubs),
         _ -> false
     }
-    machine do_write(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, main_off: u64, write_stubs: bool) -> bool
+    machine do_write(img: @mutable Pe64Image, out: @|obuf|::OutputBuffer, main_off: u64, write_stubs: bool) -> bool
     requires out.len <= 65072, main_off < out.len terminates? {
         put_u8(img, 512, 72); put_u8(img, 513, 131); put_u8(img, 514, 236); put_u8(img, 515, 40);
         put_u8(img, 516, 232);
@@ -334,15 +335,15 @@ machine write_text(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, main_off
         };
         true
     }
-    machine patch_iat_fixups(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64) terminates? {
+    machine patch_iat_fixups(img: @mutable Pe64Image, out: @|obuf|::OutputBuffer, i: u64) terminates? {
         transition i < out.fixup_count && i < |emit|::OUT_MAX_FIXUPS {
             true -> step_iat(img, out, i),
             _ -> {}
         }
     }
-    machine step_iat(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
+    machine step_iat(img: @mutable Pe64Image, out: @|obuf|::OutputBuffer, i: u64)
     requires i < |emit|::OUT_MAX_FIXUPS terminates? {
-        let f: |emit|::Fixup = out.fixups[i];
+        let f: |obuf|::Fixup = out.fixups[i];
         let p: u64 = f.patch_pos as u64;
         maybe_patch_iat(img, f.kind, p);
         transition { _ -> patch_iat_fixups(img, out, i + 1) }
@@ -357,7 +358,7 @@ machine write_text(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, main_off
     requires p <= 65192 terminates? {
         put_u32(img, 848 + p, (65548 - p) as u32);
     }
-    machine copy_code(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
+    machine copy_code(img: @mutable Pe64Image, out: @|obuf|::OutputBuffer, i: u64)
     requires out.len <= 65200 terminates? {
         transition {
             i <= 65168 && i + 32 <= out.len -> step32(img, out, i),
@@ -365,7 +366,7 @@ machine write_text(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, main_off
             _ -> {}
         }
     }
-    machine step32(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
+    machine step32(img: @mutable Pe64Image, out: @|obuf|::OutputBuffer, i: u64)
     requires out.len <= 65200, i <= 65168 terminates? {
         img.bytes[848 + i] = out.bytes[i]; img.bytes[848 + i + 1] = out.bytes[i + 1];
         img.bytes[848 + i + 2] = out.bytes[i + 2]; img.bytes[848 + i + 3] = out.bytes[i + 3];
@@ -385,7 +386,7 @@ machine write_text(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, main_off
         img.bytes[848 + i + 30] = out.bytes[i + 30]; img.bytes[848 + i + 31] = out.bytes[i + 31];
         transition { _ -> copy_code(img, out, i + 32) }
     }
-    machine step(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
+    machine step(img: @mutable Pe64Image, out: @|obuf|::OutputBuffer, i: u64)
     requires out.len <= 65200, i < 65200 terminates? {
         img.bytes[848 + i] = out.bytes[i];
         transition { _ -> copy_code(img, out, i + 1) }
@@ -425,7 +426,7 @@ machine zero_pe64_code(img: @mutable Pe64Image, start_i: u64, end_i: u64) termin
     }
 }
 
-public machine emit_pe64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mutable Pe64Image) -> bool terminates? {
+public machine emit_pe64(out: @|obuf|::OutputBuffer, main_decl_id: u64, img: @mutable Pe64Image) -> bool terminates? {
     let prev_end: u64 = img.dirty_code_end;
     img.len = 0;
     img.ok = false;
@@ -433,14 +434,14 @@ public machine emit_pe64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mu
         true -> check_main(out, main_decl_id, prev_end, img),
         _ -> false
     }
-    machine check_main(out: @|emit|::OutputBuffer, did: u64, prev_end: u64, img: @mutable Pe64Image) -> bool
+    machine check_main(out: @|obuf|::OutputBuffer, did: u64, prev_end: u64, img: @mutable Pe64Image) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
         transition out.decl_emitted[did] == 1 {
             true -> build_img(out, out.decl_offsets[did], prev_end, img),
             _ -> false
         }
     }
-    machine build_img(out: @|emit|::OutputBuffer, main_off: u64, prev_end: u64, img: @mutable Pe64Image) -> bool terminates? {
+    machine build_img(out: @|obuf|::OutputBuffer, main_off: u64, prev_end: u64, img: @mutable Pe64Image) -> bool terminates? {
         let pristine: bool = prev_end == 0;
         let cap: u64 = match prev_end <= 66048 { true -> prev_end, _ -> 66048 };
         let d_end: u64 = match out.len <= 65200 { true -> 848 + out.len, _ -> 66048 };
@@ -463,13 +464,13 @@ public machine emit_pe64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mu
 
 // --- M18 UEFI PE32+ EFI Application Emitter (`Subsystem = 10`, zero `.idata`, `.reloc`, >= 128 KiB stack) ---
 
-public machine emit_uefi_pe64(code: @|emit|::OutputBuffer, stack_bytes: u64, img: @mutable Pe64Image) -> bool terminates? {
+public machine emit_uefi_pe64(code: @|obuf|::OutputBuffer, stack_bytes: u64, img: @mutable Pe64Image) -> bool terminates? {
     reset_pe64(img);
     transition code.ok && code.len <= |emit|::OUT_BUF_CAP && stack_bytes >= 131072 {
         true -> build_efi(code, stack_bytes, img),
         _ -> false
     }
-    machine build_efi(code: @|emit|::OutputBuffer, stack_bytes: u64, img: @mutable Pe64Image) -> bool
+    machine build_efi(code: @|obuf|::OutputBuffer, stack_bytes: u64, img: @mutable Pe64Image) -> bool
     requires code.len <= |emit|::OUT_BUF_CAP terminates? {
         // DOS + PE\0\0 + COFF (AMD64, 2 sections: .text & .reloc, Characteristics = 0x22)
         put_u8(img, 0, 77); put_u8(img, 1, 90); put_u32(img, 60, 128);
@@ -513,14 +514,14 @@ public machine emit_uefi_pe64(code: @|emit|::OutputBuffer, stack_bytes: u64, img
         img.ok = true;
         true
     }
-    machine copy_code(code: @|emit|::OutputBuffer, img: @mutable Pe64Image, i: u64)
+    machine copy_code(code: @|obuf|::OutputBuffer, img: @mutable Pe64Image, i: u64)
     requires code.len <= |emit|::OUT_BUF_CAP terminates? {
         transition i < code.len && i < |emit|::OUT_BUF_CAP {
             true -> step_cc(code, img, i),
             _ -> {}
         }
     }
-    machine step_cc(code: @|emit|::OutputBuffer, img: @mutable Pe64Image, i: u64)
+    machine step_cc(code: @|obuf|::OutputBuffer, img: @mutable Pe64Image, i: u64)
     requires code.len <= |emit|::OUT_BUF_CAP, i < |emit|::OUT_BUF_CAP terminates? {
         img.bytes[512 + i] = code.bytes[i];
         transition { _ -> copy_code(code, img, i + 1) }
@@ -802,7 +803,7 @@ public machine emit_pe64_dynamic(
 // Sets DataDirectory[3] (Exception Table) and DataDirectory[6] (Debug Directory).
 
 public machine emit_pe64_debug(
-    out: @|emit|::OutputBuffer,
+    out: @|obuf|::OutputBuffer,
     main_decl_id: u64,
     ut: @|ud|::UnwindTable,
     lm: @|ud|::LineMapTable,
@@ -815,7 +816,7 @@ public machine emit_pe64_debug(
         _ -> false
     }
 
-    machine check_main(out: @|emit|::OutputBuffer, did: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, pdb_name: @[u8], img: @mutable Pe64Image) -> bool
+    machine check_main(out: @|obuf|::OutputBuffer, did: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, pdb_name: @[u8], img: @mutable Pe64Image) -> bool
     requires out.len <= 63152, did < |arena|::MAX_DECLS terminates? {
         transition out.decl_emitted[did] == 1 {
             true -> check_off(out, out.decl_offsets[did], ut, lm, pdb_name, img),
@@ -823,7 +824,7 @@ public machine emit_pe64_debug(
         }
     }
 
-    machine check_off(out: @|emit|::OutputBuffer, main_off: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, pdb_name: @[u8], img: @mutable Pe64Image) -> bool
+    machine check_off(out: @|obuf|::OutputBuffer, main_off: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, pdb_name: @[u8], img: @mutable Pe64Image) -> bool
     requires out.len <= 63152 terminates? {
         transition main_off < out.len {
             true -> build_debug_img(out, main_off, ut, lm, pdb_name, img),
@@ -831,7 +832,7 @@ public machine emit_pe64_debug(
         }
     }
 
-    machine build_debug_img(out: @|emit|::OutputBuffer, main_off: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, pdb_name: @[u8], img: @mutable Pe64Image) -> bool
+    machine build_debug_img(out: @|obuf|::OutputBuffer, main_off: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, pdb_name: @[u8], img: @mutable Pe64Image) -> bool
     requires out.len <= 63152, main_off < out.len terminates? {
         img.dirty_code_end = PE64_IMAGE_SIZE;
         // 1. Write .pdata (0xFE00..0x10000, RVA 0x12000) & .xdata (0x10000..0x10200, RVA 0x13000):
@@ -862,7 +863,7 @@ public machine emit_pe64_debug(
         }
     }
 
-    machine finish_pe_debug(out: @|emit|::OutputBuffer, main_off: u64, pdata_sz: u32, img: @mutable Pe64Image) -> bool
+    machine finish_pe_debug(out: @|obuf|::OutputBuffer, main_off: u64, pdata_sz: u32, img: @mutable Pe64Image) -> bool
     requires out.len <= 63152, main_off < out.len terminates? {
         write_debug_headers(img, pdata_sz);
         write_debug_idata(img);
@@ -885,13 +886,13 @@ public machine emit_pe64_debug(
         true
     }
 
-    machine copy_code_dbg(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
+    machine copy_code_dbg(img: @mutable Pe64Image, out: @|obuf|::OutputBuffer, i: u64)
     requires out.len <= 63152 terminates? {
         transition i < out.len && i < 63152 {
             true -> step_c(img, out, i),
             _ -> {}
         }
-        machine step_c(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
+        machine step_c(img: @mutable Pe64Image, out: @|obuf|::OutputBuffer, i: u64)
         requires out.len <= 63152, i < 63152 terminates? {
             img.bytes[1042 + i] = out.bytes[i];
             transition { _ -> copy_code_dbg(img, out, i + 1) }
@@ -2417,7 +2418,7 @@ public machine emit_pe64_linked_from_view(
 // `FIXUP_IAT_EXIT_PROCESS` fixups) into a general multi-DLL PE32+ x86-64 executable
 // via M26's `PeLinkSpec` (`KERNEL32.dll` + `ucrtbase.dll` + `api-ms-win-core-synch-l1-2-0.dll`).
 public machine emit_pe64_from_output_linked(
-    out: @|emit|::OutputBuffer,
+    out: @|obuf|::OutputBuffer,
     main_decl_id: u64,
     img: @mutable |slab|::ImageView,
     b: @mutable [u8]
@@ -2432,7 +2433,7 @@ public machine emit_pe64_from_output_linked(
         img.err_code = |slab|::SLAB_ERR_CAPACITY;
         pe_fail_linked_layout()
     }
-    machine check_main(out: @|emit|::OutputBuffer, did: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> Pe64LinkedLayout
+    machine check_main(out: @|obuf|::OutputBuffer, did: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> Pe64LinkedLayout
     requires out.len > 0, out.len <= |emit|::OUT_BUF_CAP, did < |arena|::MAX_DECLS terminates? {
         let main_off: u64 = out.decl_offsets[did];
         transition out.decl_emitted[did] == 1 && main_off < out.len {
@@ -2440,7 +2441,7 @@ public machine emit_pe64_from_output_linked(
             _ -> fail_out(img)
         }
     }
-    machine build_spec_and_emit(out: @|emit|::OutputBuffer, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> Pe64LinkedLayout
+    machine build_spec_and_emit(out: @|obuf|::OutputBuffer, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> Pe64LinkedLayout
     requires out.len > 0, out.len <= |emit|::OUT_BUF_CAP, main_off < out.len terminates? {
         mutable spec: PeLinkSpec;
         pe_link_spec_init(PE_SUBSYS_CONSOLE, false, false, @mutable spec);
@@ -2452,7 +2453,7 @@ public machine emit_pe64_from_output_linked(
         }
     }
     machine run_emit_and_patch_all(
-        out: @|emit|::OutputBuffer,
+        out: @|obuf|::OutputBuffer,
         spec: @PeLinkSpec,
         imp_map: @[u8; 36],
         main_off: u64,
@@ -2476,15 +2477,15 @@ public machine emit_pe64_from_output_linked(
             }
         }
     }
-    machine patch_out_fixups(out: @|emit|::OutputBuffer, lay: Pe64LinkedLayout, imp_map: @[u8; 36], img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool terminates? {
+    machine patch_out_fixups(out: @|obuf|::OutputBuffer, lay: Pe64LinkedLayout, imp_map: @[u8; 36], img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool terminates? {
         transition i < out.fixup_count && i < |emit|::OUT_MAX_FIXUPS {
             true -> step_pf(out, lay, imp_map, img, b, i),
             _ -> true
         }
     }
-    machine step_pf(out: @|emit|::OutputBuffer, lay: Pe64LinkedLayout, imp_map: @[u8; 36], img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool
+    machine step_pf(out: @|obuf|::OutputBuffer, lay: Pe64LinkedLayout, imp_map: @[u8; 36], img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool
     requires i < |emit|::OUT_MAX_FIXUPS terminates? {
-        let f: |emit|::Fixup = out.fixups[i];
+        let f: |obuf|::Fixup = out.fixups[i];
         let ok: bool = match f.kind == |emit|::FIXUP_DLL_IMPORT {
             true -> write_dll_call(lay, imp_map, f.patch_pos as u64, f.target_id as u64, out.len, img, b),
             _ -> match f.kind == |emit|::FIXUP_IAT_EXIT_PROCESS {
