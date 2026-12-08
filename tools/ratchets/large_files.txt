@@ -4,7 +4,6 @@
 3242 source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/scalar_graph/arithmetic/integer_arithmetic.rs
 4112 source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/structural/aggregates/place_aliasing.rs
 4363 source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/transport/jump_contraction.rs
-4181 source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/transport/view_descriptor_loads.rs
 3902 source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/call_inlining/call_inlining.rs
 3013 source-rust/subsystems/compiler/psi-to-native/targets/target-x86_64/src/register_model/constraint_catalog.rs
 5265 source-rust/subsystems/compiler/psi-to-native/targets/x86_64-encoding/src/packed_integer.rs

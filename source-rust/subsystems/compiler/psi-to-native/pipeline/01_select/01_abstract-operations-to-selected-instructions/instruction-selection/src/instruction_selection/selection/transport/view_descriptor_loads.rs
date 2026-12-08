@@ -24,11 +24,13 @@ SSA subexpressions right after `tail_call::promote`:
    together with its `ReadPlace` metadata and any `CopyI64` that becomes unused
    as a result. `FrameAddress` instructions and their `AddressLocal` evidence
    rows are left untouched for Stage 09 `established_views`.
-4. Same-block local-slot 64-bit store-to-load forwarding: forwards
-   `Store64(Local(slot), off, val)` into later same-block `Load64` reads through
-   an SSA `FrameAddress(Local(slot))` when no overlapping store, call, or opaque
-   write intervenes, merging the removed load's work and operation provenance
-   onto the block's terminator.
+4. Local-slot 64-bit store-to-load forwarding: forwards
+   `Store64(Local(slot), off, val)` and 8-byte `Store` writes through an SSA
+   `FrameAddress(Local(slot))` (and `CopyI64` / `AddressOffset` derivations)
+   into later `Load64` reads within the same block or across single-predecessor
+   pure control-flow edges when no overlapping store, call, or opaque write
+   intervenes, merging the removed load's work and operation provenance onto
+   the block's terminator.
 5. Call-free pure SSA expression reuse: reuses identical pure SSA integer and
    addressing expressions across dominator-tree paths that contain no calls on
    any intermediate path from the immediate dominator (avoiding live-range
@@ -65,7 +67,8 @@ pub(crate) fn cleanup(function: &mut SelectedFunction) {
         let mut usage = RegisterUsage::new(function);
         let mut base_view = compute_base_views(function, &inst_accesses, &usage, &view_places);
         let cfg = CfgDominators::compute(function);
-        let mutability = DescriptorMutability::analyze(function, &inst_accesses);
+        let view_aliases = collect_view_aliases(function, &inst_accesses, &base_view, &view_places);
+        let mutability = DescriptorMutability::analyze(function, &inst_accesses, view_aliases);
 
         // 1. Hoist loop-used or repeated immutable entry-parameter view-descriptor
         //    loads to the top of the entry block when the entry block has no
@@ -108,6 +111,7 @@ pub(crate) fn cleanup(function: &mut SelectedFunction) {
                 &inst_accesses,
                 &usage,
                 &base_view,
+                &view_places,
                 &cfg,
                 &mutability,
                 &is_hoisted_vreg,
@@ -128,6 +132,7 @@ pub(crate) fn cleanup(function: &mut SelectedFunction) {
                 &inst_accesses,
                 &usage,
                 &base_view,
+                &view_places,
                 &mutability,
                 &is_hoisted_vreg,
                 &mut available_words,
@@ -440,15 +445,25 @@ struct DescriptorMutability {
     has_any_call: bool,
     written_places: Vec<PlaceId>,
     written_slots: Vec<LocalStorageSlotId>,
+    /// Pairs `(access_place, root_place)` where a view descriptor read through
+    /// `root_place`'s register carries `ReadPlace { place: access_place }` (for
+    /// example after `shared_parameters` dissolves a block parameter onto an
+    /// entry `StructuralParameter`).
+    aliases: Vec<(PlaceId, PlaceId)>,
 }
 
 impl DescriptorMutability {
-    fn analyze(function: &SelectedFunction, inst_accesses: &InstructionAccessIndex) -> Self {
+    fn analyze(
+        function: &SelectedFunction,
+        inst_accesses: &InstructionAccessIndex,
+        aliases: Vec<(PlaceId, PlaceId)>,
+    ) -> Self {
         let mut result = Self {
             has_opaque_write: false,
             has_any_call: false,
             written_places: Vec::new(),
             written_slots: Vec::new(),
+            aliases,
         };
 
         for block in &function.blocks {
@@ -469,9 +484,29 @@ impl DescriptorMutability {
         }
         result.written_places.sort_unstable();
         result.written_places.dedup();
+        if !result.aliases.is_empty() && !result.written_places.is_empty() {
+            let mut extra = Vec::new();
+            for &(access_place, root_place) in &result.aliases {
+                if result.written_places.binary_search(&access_place).is_ok() {
+                    extra.push(root_place);
+                }
+                if result.written_places.binary_search(&root_place).is_ok() {
+                    extra.push(access_place);
+                }
+            }
+            if !extra.is_empty() {
+                result.written_places.extend(extra);
+                result.written_places.sort_unstable();
+                result.written_places.dedup();
+            }
+        }
         result.written_slots.sort_unstable();
         result.written_slots.dedup();
         result
+    }
+
+    fn aliases_place(&self, written: PlaceId, root: PlaceId) -> bool {
+        self.aliases.binary_search(&(written, root)).is_ok()
     }
 
     fn record_instruction(
@@ -546,6 +581,7 @@ fn is_internal_omega_call(kind: SelectedInstructionKind) -> bool {
         kind,
         SelectedInstructionKind::CallUnit { .. }
             | SelectedInstructionKind::CallScalar { .. }
+            | SelectedInstructionKind::CallAggregate { .. }
             | SelectedInstructionKind::TailCall { .. }
             | SelectedInstructionKind::InvokeNoNormal { .. }
     )
@@ -664,10 +700,10 @@ fn hoist_entry_parameter_descriptor_loads(
                     && usage.uses_of(dst) > 0
                     && let Some((place, None)) = base_view.get(base.0 as usize).copied().flatten()
                     && let Ok(param_idx) = entry_params.binary_search_by_key(&place, |&(p, _)| p)
-                    && is_pure_descriptor_read(
+                    && is_any_view_descriptor_read(
                         &function.memory_accesses,
                         inst_accesses.of(inst.id),
-                        place,
+                        view_places,
                         offset,
                     )
                     && let Some(dst_vreg) = function.virtual_registers.get(dst.0 as usize)
@@ -812,6 +848,7 @@ fn reuse_in_dom_tree(
     inst_accesses: &InstructionAccessIndex,
     usage: &RegisterUsage,
     base_view: &[Option<(PlaceId, Option<LocalStorageSlotId>)>],
+    view_places: &[PlaceId],
     cfg: &CfgDominators,
     mutability: &DescriptorMutability,
     is_hoisted_vreg: &[bool],
@@ -827,6 +864,7 @@ fn reuse_in_dom_tree(
         inst_accesses,
         usage,
         base_view,
+        view_places,
         mutability,
         is_hoisted_vreg,
         available_words,
@@ -854,6 +892,7 @@ fn reuse_in_dom_tree(
             inst_accesses,
             usage,
             base_view,
+            view_places,
             cfg,
             mutability,
             is_hoisted_vreg,
@@ -872,6 +911,7 @@ fn reuse_in_block(
     inst_accesses: &InstructionAccessIndex,
     usage: &RegisterUsage,
     base_view: &[Option<(PlaceId, Option<LocalStorageSlotId>)>],
+    view_places: &[PlaceId],
     mutability: &DescriptorMutability,
     is_hoisted_vreg: &[bool],
     available_words: &mut Vec<(DescriptorWordKey, VirtualRegisterId)>,
@@ -904,10 +944,10 @@ fn reuse_in_block(
                 && !usage.has_fixed_operand(dst)
                 && (usage.uses_of(dst) > 0 || hoisted)
                 && let Some((place, slot_opt)) = base_view.get(base.0 as usize).copied().flatten()
-                && is_pure_descriptor_read(
+                && is_any_view_descriptor_read(
                     &function.memory_accesses,
                     inst_accesses.of(inst.id),
-                    place,
+                    view_places,
                     offset,
                 )
             {
@@ -1370,20 +1410,45 @@ fn address_local_view_place(
     found
 }
 
-fn is_pure_descriptor_read(
-    all_accesses: &[SelectedMemoryAccess],
-    indices: &[usize],
-    place: PlaceId,
-    byte_offset: u32,
-) -> bool {
-    !indices.is_empty()
-        && indices.iter().all(|&idx| {
-            let access = &all_accesses[idx];
-            matches!(access.role, SelectedMemoryAccessRole::ReadPlace)
-                && access.place == place
-                && access.byte_offset == byte_offset
-                && access.byte_count == 8
-        })
+fn collect_view_aliases(
+    function: &SelectedFunction,
+    inst_accesses: &InstructionAccessIndex,
+    base_view: &[Option<(PlaceId, Option<LocalStorageSlotId>)>],
+    view_places: &[PlaceId],
+) -> Vec<(PlaceId, PlaceId)> {
+    let mut aliases = Vec::new();
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            if let SelectedInstructionKind::Load64 {
+                byte_offset: offset @ (0 | 8),
+            } = inst.kind
+                && inst.operands.len() == 2
+                && inst.operands[0].access == RegisterOperandAccess::Use
+                && let Some((root_place, _)) = base_view
+                    .get(inst.operands[0].virtual_register.0 as usize)
+                    .copied()
+                    .flatten()
+            {
+                let indices = inst_accesses.of(inst.id);
+                if is_any_view_descriptor_read(
+                    &function.memory_accesses,
+                    indices,
+                    view_places,
+                    offset,
+                ) {
+                    for &idx in indices {
+                        let access_place = function.memory_accesses[idx].place;
+                        if access_place != root_place {
+                            aliases.push((access_place, root_place));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    aliases.sort_unstable();
+    aliases.dedup();
+    aliases
 }
 
 fn is_any_view_descriptor_read(
@@ -1596,7 +1661,9 @@ fn invalidate_available_for_instruction(
             | SelectedMemoryAccessRole::AddressLocal { .. }
             | SelectedMemoryAccessRole::AddressOutgoing { .. } => {}
             SelectedMemoryAccessRole::WritePlace => {
-                available_words.retain(|&((place, _, _), _)| place != access.place);
+                available_words.retain(|&((place, _, _), _)| {
+                    place != access.place && !mutability.aliases_place(access.place, place)
+                });
             }
             SelectedMemoryAccessRole::WriteLocal { slot } => {
                 available_words.retain(|&((_, slot_opt, _), _)| slot_opt != Some(slot));
@@ -1667,26 +1734,37 @@ fn apply_substitutions(
     }
 }
 
-/// Forward same-block 64-bit stores to a local stack slot (`Store64(Local(slot), off, val)`)
-/// into later `Load64` reads of the same `(slot, offset)` when no intervening
+/// Forward 64-bit stores to a local stack slot (`Store64(Local(slot), off, val)`
+/// and 8-byte `Store` writes through a local-slot `FrameAddress` / `AddressOffset`)
+/// into later `Load64` reads of the same `(slot, offset)` within the same block
+/// or across single-predecessor pure control-flow edges when no intervening
 /// call, opaque write, or overlapping store can alter that slot.
 fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool {
     let vreg_count = function.virtual_registers.len();
     if vreg_count == 0 {
         return false;
     }
-    let has_local_store = function.blocks.iter().any(|block| {
-        block.instructions.iter().any(|inst| {
-            matches!(
-                inst.kind,
-                SelectedInstructionKind::Store64 {
+    let mut has_local_addr = false;
+    let mut has_load64 = false;
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            match inst.kind {
+                SelectedInstructionKind::FrameAddress {
                     slot: FrameStorageSlotId::Local(_),
                     ..
-                }
-            )
-        })
-    });
-    if !has_local_store {
+                } => has_local_addr = true,
+                SelectedInstructionKind::Load64 { .. } => has_load64 = true,
+                _ => {}
+            }
+            if has_local_addr && has_load64 {
+                break;
+            }
+        }
+        if has_local_addr && has_load64 {
+            break;
+        }
+    }
+    if !has_local_addr || !has_load64 {
         return false;
     }
 
@@ -1695,9 +1773,23 @@ fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool {
     let edge_transported = collect_edge_transported_registers(function);
 
     // Map every SSA `FrameAddress { slot: Local(slot), byte_offset }` (and SSA
-    // `CopyI64` copies of it) to `(slot, byte_offset)`.
+    // `CopyI64` / `AddressOffset` derivations of it) to `(slot, byte_offset)`,
+    // and track SSA pointers derived from entry `StructuralParameter`s (which
+    // point to caller-owned storage and cannot alias any function-local slot).
     let mut local_addr: Vec<Option<(LocalStorageSlotId, u32)>> = vec![None; vreg_count];
-    let mut copy_edges: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
+    let mut param_ptr: Vec<bool> = vec![false; vreg_count];
+    for vreg in &function.virtual_registers {
+        if matches!(
+            vreg.origin,
+            VirtualRegisterOrigin::StructuralParameter { .. }
+        ) && usage.is_ssa_value(vreg.id)
+            && (vreg.id.0 as usize) < vreg_count
+        {
+            param_ptr[vreg.id.0 as usize] = true;
+        }
+    }
+    let mut addr_edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)> = Vec::new();
+    let mut param_edges: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
     for block in &function.blocks {
         for inst in &block.instructions {
             match inst.kind {
@@ -1720,6 +1812,8 @@ fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool {
                         && inst.operands[1].access == RegisterOperandAccess::Def
                         && inst.operands[0].fixed_view.is_none()
                         && inst.operands[1].fixed_view.is_none()
+                        && inst.operands[0].tied_to.is_none()
+                        && inst.operands[1].tied_to.is_none()
                         && inst.clobbers.is_empty()
                         && inst.implicit_defs.is_empty()
                         && inst.implicit_uses.is_empty() =>
@@ -1727,7 +1821,45 @@ fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool {
                     let src = inst.operands[0].virtual_register;
                     let dst = inst.operands[1].virtual_register;
                     if usage.is_ssa_value(dst) {
-                        copy_edges.push((src, dst));
+                        addr_edges.push((src, dst, 0));
+                        param_edges.push((src, dst));
+                    }
+                }
+                SelectedInstructionKind::AddressOffset { byte_offset }
+                    if inst.operands.len() == 2
+                        && inst.operands[0].access == RegisterOperandAccess::Use
+                        && inst.operands[1].access == RegisterOperandAccess::Def
+                        && inst.operands[0].fixed_view.is_none()
+                        && inst.operands[1].fixed_view.is_none()
+                        && inst.operands[0].tied_to.is_none()
+                        && inst.operands[1].tied_to.is_none()
+                        && inst.clobbers.is_empty()
+                        && inst.implicit_defs.is_empty()
+                        && inst.implicit_uses.is_empty() =>
+                {
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    if usage.is_ssa_value(dst) {
+                        addr_edges.push((src, dst, byte_offset));
+                        param_edges.push((src, dst));
+                    }
+                }
+                SelectedInstructionKind::ByteViewAddress
+                    if inst.operands.len() == 3
+                        && inst.operands[0].access == RegisterOperandAccess::Use
+                        && inst.operands[2].access == RegisterOperandAccess::Def
+                        && inst.operands[0].fixed_view.is_none()
+                        && inst.operands[2].fixed_view.is_none()
+                        && inst.operands[0].tied_to.is_none()
+                        && inst.operands[2].tied_to.is_none()
+                        && inst.clobbers.is_empty()
+                        && inst.implicit_defs.is_empty()
+                        && inst.implicit_uses.is_empty() =>
+                {
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[2].virtual_register;
+                    if usage.is_ssa_value(dst) {
+                        param_edges.push((src, dst));
                     }
                 }
                 _ => {}
@@ -1736,18 +1868,53 @@ fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool {
     }
     loop {
         let mut changed = false;
-        for &(src, dst) in &copy_edges {
+        for &(src, dst, delta) in &addr_edges {
             let dst_idx = dst.0 as usize;
             if dst_idx < vreg_count
                 && local_addr[dst_idx].is_none()
-                && let Some(loc) = local_addr.get(src.0 as usize).copied().flatten()
+                && let Some((slot, off)) = local_addr.get(src.0 as usize).copied().flatten()
+                && let Some(new_off) = off.checked_add(delta)
             {
-                local_addr[dst_idx] = Some(loc);
+                local_addr[dst_idx] = Some((slot, new_off));
+                changed = true;
+            }
+        }
+        for &(src, dst) in &param_edges {
+            let dst_idx = dst.0 as usize;
+            if dst_idx < vreg_count
+                && !param_ptr[dst_idx]
+                && param_ptr.get(src.0 as usize).copied().unwrap_or(false)
+            {
+                param_ptr[dst_idx] = true;
                 changed = true;
             }
         }
         if !changed {
             break;
+        }
+    }
+
+    let cfg = CfgDominators::compute(function);
+    let max_block_id = function
+        .blocks
+        .iter()
+        .map(|b| b.id.0 as usize + 1)
+        .max()
+        .unwrap_or(0);
+    let mut id_to_idx = vec![usize::MAX; max_block_id];
+    for (idx, block) in function.blocks.iter().enumerate() {
+        id_to_idx[block.id.0 as usize] = idx;
+    }
+    let mut edge_pred_counts = vec![0u32; function.blocks.len()];
+    for block in &function.blocks {
+        for succ in terminator_successors(&block.terminator) {
+            let s_idx = id_to_idx
+                .get(succ.block.0 as usize)
+                .copied()
+                .unwrap_or(usize::MAX);
+            if s_idx < edge_pred_counts.len() {
+                edge_pred_counts[s_idx] = edge_pred_counts[s_idx].saturating_add(1);
+            }
         }
     }
 
@@ -1765,9 +1932,29 @@ fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool {
     > = vec![None; function.blocks.len()];
     let mut any_forwarded = false;
 
-    for (block_idx, block) in function.blocks.iter().enumerate() {
+    struct ForwardCtx<'a> {
+        function: &'a SelectedFunction,
+        inst_accesses: &'a InstructionAccessIndex,
+        usage: &'a RegisterUsage,
+        edge_transported: &'a [bool],
+        local_addr: &'a [Option<(LocalStorageSlotId, u32)>],
+        param_ptr: &'a [bool],
+        cfg: &'a CfgDominators,
+        edge_pred_counts: &'a [u32],
+        substitutions: &'a mut [Option<VirtualRegisterId>],
+        deleted: &'a mut [bool],
+        merged_term_prov:
+            &'a mut [Option<selected_instructions::SelectedInstructionProvenanceData>],
+        any_forwarded: &'a mut bool,
+    }
+
+    fn scan_block(
+        block_idx: usize,
+        stored: &mut Vec<((LocalStorageSlotId, u32), VirtualRegisterId)>,
+        ctx: &mut ForwardCtx<'_>,
+    ) {
+        let block = &ctx.function.blocks[block_idx];
         let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
-        let mut stored: Vec<((LocalStorageSlotId, u32), VirtualRegisterId)> = Vec::new();
         for inst in &block.instructions {
             match inst.kind {
                 SelectedInstructionKind::Store64 {
@@ -1785,17 +1972,58 @@ fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool {
                         && inst.operands[0].tied_to.is_none()
                         && inst.implicit_defs.is_empty()
                     {
-                        let val =
-                            resolve_substitution(inst.operands[0].virtual_register, &substitutions);
-                        if (usage.is_ssa_value(val) || usage.is_edge_only_parameter(val))
-                            && !is_entry_fixed(function, val)
-                            && !usage.has_tied_use(val)
-                            && !usage.has_fixed_operand(val)
+                        let val = resolve_substitution(
+                            inst.operands[0].virtual_register,
+                            ctx.substitutions,
+                        );
+                        if (ctx.usage.is_ssa_value(val) || ctx.usage.is_edge_only_parameter(val))
+                            && !is_entry_fixed(ctx.function, val)
+                            && !ctx.usage.has_tied_use(val)
+                            && !ctx.usage.has_fixed_operand(val)
                         {
                             stored.push(((slot, byte_offset), val));
                         }
                     }
                     continue;
+                }
+                SelectedInstructionKind::Store {
+                    byte_offset,
+                    byte_size,
+                } if inst.operands.len() == 2
+                    && inst.operands[0].access == RegisterOperandAccess::Use
+                    && inst.operands[1].access == RegisterOperandAccess::Use
+                    && inst.clobbers.is_empty()
+                    && inst.implicit_defs.is_empty() =>
+                {
+                    let ptr =
+                        resolve_substitution(inst.operands[0].virtual_register, ctx.substitutions);
+                    if let Some((slot, addr_off)) =
+                        ctx.local_addr.get(ptr.0 as usize).copied().flatten()
+                        && let Some(total_off) = addr_off.checked_add(byte_offset)
+                    {
+                        let store_end = total_off.saturating_add(u32::from(byte_size));
+                        stored.retain(|&((s, off), _)| {
+                            !(s == slot && off < store_end && total_off < off.saturating_add(8))
+                        });
+                        if byte_size == 8
+                            && inst.operands[1].fixed_view.is_none()
+                            && inst.operands[1].tied_to.is_none()
+                        {
+                            let val = resolve_substitution(
+                                inst.operands[1].virtual_register,
+                                ctx.substitutions,
+                            );
+                            if (ctx.usage.is_ssa_value(val)
+                                || ctx.usage.is_edge_only_parameter(val))
+                                && !is_entry_fixed(ctx.function, val)
+                                && !ctx.usage.has_tied_use(val)
+                                && !ctx.usage.has_fixed_operand(val)
+                            {
+                                stored.push(((slot, total_off), val));
+                            }
+                        }
+                        continue;
+                    }
                 }
                 SelectedInstructionKind::Load64 {
                     byte_offset: load_off,
@@ -1815,28 +2043,29 @@ fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool {
                             && inst.provenance.obligations.is_empty())) =>
                 {
                     let base =
-                        resolve_substitution(inst.operands[0].virtual_register, &substitutions);
+                        resolve_substitution(inst.operands[0].virtual_register, ctx.substitutions);
                     let dst = inst.operands[1].virtual_register;
                     if let Some((slot, addr_off)) =
-                        local_addr.get(base.0 as usize).copied().flatten()
+                        ctx.local_addr.get(base.0 as usize).copied().flatten()
                         && let Some(total_off) = addr_off.checked_add(load_off)
-                        && usage.is_ssa_value(dst)
-                        && !is_entry_fixed(function, dst)
-                        && !usage.has_tied_use(dst)
-                        && !usage.has_fixed_operand(dst)
-                        && !edge_transported
+                        && ctx.usage.is_ssa_value(dst)
+                        && !is_entry_fixed(ctx.function, dst)
+                        && !ctx.usage.has_tied_use(dst)
+                        && !ctx.usage.has_fixed_operand(dst)
+                        && !ctx
+                            .edge_transported
                             .get(dst.0 as usize)
                             .copied()
                             .unwrap_or(true)
                         && let Some(&(_, val)) =
                             stored.iter().find(|&&(k, _)| k == (slot, total_off))
-                        && same_register_class_and_type(function, val, dst)
+                        && same_register_class_and_type(ctx.function, val, dst)
                     {
-                        substitutions[dst.0 as usize] = Some(val);
-                        deleted[inst.id.0 as usize] = true;
-                        any_forwarded = true;
+                        ctx.substitutions[dst.0 as usize] = Some(val);
+                        ctx.deleted[inst.id.0 as usize] = true;
+                        *ctx.any_forwarded = true;
                         if term_accepts_prov {
-                            append_merged_provenance(&mut merged_term_prov[block_idx], inst);
+                            append_merged_provenance(&mut ctx.merged_term_prov[block_idx], inst);
                         }
                         continue;
                     }
@@ -1858,13 +2087,36 @@ fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool {
             if is_non_writing_instruction(inst.kind) {
                 continue;
             }
-            let indices = inst_accesses.of(inst.id);
-            if !is_plain_store_with_explicit_writes(inst.kind, &function.memory_accesses, indices) {
+            if matches!(
+                inst.kind,
+                SelectedInstructionKind::Store { .. }
+                    | SelectedInstructionKind::StoreEncodedScalar
+                    | SelectedInstructionKind::StorePacked { .. }
+                    | SelectedInstructionKind::PackedStore32 { .. }
+                    | SelectedInstructionKind::PackedStore64 { .. }
+                    | SelectedInstructionKind::PackedStore128 { .. }
+                    | SelectedInstructionKind::PackedStore256 { .. }
+            ) && inst.clobbers.is_empty()
+                && inst.implicit_defs.is_empty()
+                && let Some(ptr_op) = inst.operands.first()
+                && ptr_op.access == RegisterOperandAccess::Use
+            {
+                let ptr = resolve_substitution(ptr_op.virtual_register, ctx.substitutions);
+                if ctx.param_ptr.get(ptr.0 as usize).copied().unwrap_or(false) {
+                    continue;
+                }
+            }
+            let indices = ctx.inst_accesses.of(inst.id);
+            if !is_plain_store_with_explicit_writes(
+                inst.kind,
+                &ctx.function.memory_accesses,
+                indices,
+            ) {
                 stored.clear();
                 continue;
             }
             for &idx in indices {
-                match function.memory_accesses[idx].role {
+                match ctx.function.memory_accesses[idx].role {
                     SelectedMemoryAccessRole::WriteByteSequence { .. }
                     | SelectedMemoryAccessRole::WriteElementView { .. }
                     | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
@@ -1889,6 +2141,100 @@ fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool {
         }
     }
 
+    fn walk_dom_tree(
+        block_idx: usize,
+        mut stored: Vec<((LocalStorageSlotId, u32), VirtualRegisterId)>,
+        ctx: &mut ForwardCtx<'_>,
+        visited: &mut [bool],
+    ) {
+        visited[block_idx] = true;
+        scan_block(block_idx, &mut stored, ctx);
+        if ctx.cfg.dom_children[block_idx].is_empty() {
+            return;
+        }
+        let block = &ctx.function.blocks[block_idx];
+        let term = terminator_instruction(&block.terminator);
+        let can_propagate = !stored.is_empty()
+            && terminator_is_pure_transfer(&block.terminator)
+            && term.clobbers.is_empty()
+            && term.implicit_defs.is_empty()
+            && ctx.inst_accesses.of(term.id).is_empty();
+        if can_propagate {
+            for op in &term.operands {
+                if matches!(
+                    op.access,
+                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                ) {
+                    stored.retain(|&(_, val)| val != op.virtual_register);
+                }
+            }
+        }
+        let succs = if can_propagate && !stored.is_empty() {
+            terminator_successors(&block.terminator)
+        } else {
+            Vec::new()
+        };
+        let entry_idx = ctx.cfg.entry_idx;
+        let children = ctx.cfg.dom_children[block_idx].clone();
+        for child_idx in children {
+            let child_block_id = ctx.function.blocks[child_idx].id;
+            let child_stored = if can_propagate
+                && !stored.is_empty()
+                && Some(child_idx) != entry_idx
+                && ctx.edge_pred_counts[child_idx] == 1
+                && let Some(succ) = succs.iter().find(|s| s.block == child_block_id)
+            {
+                let mut next = stored.clone();
+                for binding in &succ.bindings {
+                    if let SelectedValueTransport::Registers { parameter, .. } = binding.transport {
+                        next.retain(|&(_, val)| val != parameter);
+                    }
+                }
+                if let Some(case) = &succ.structural_case {
+                    for payload in &case.payloads {
+                        match payload.transport {
+                            SelectedCasePayloadTransport::Registers { parameter, .. }
+                            | SelectedCasePayloadTransport::Unmaterialized { parameter } => {
+                                next.retain(|&(_, val)| val != parameter);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                next
+            } else {
+                Vec::new()
+            };
+            walk_dom_tree(child_idx, child_stored, ctx, visited);
+        }
+    }
+
+    let mut ctx = ForwardCtx {
+        function,
+        inst_accesses: &inst_accesses,
+        usage: &usage,
+        edge_transported: &edge_transported,
+        local_addr: &local_addr,
+        param_ptr: &param_ptr,
+        cfg: &cfg,
+        edge_pred_counts: &edge_pred_counts,
+        substitutions: &mut substitutions,
+        deleted: &mut deleted,
+        merged_term_prov: &mut merged_term_prov,
+        any_forwarded: &mut any_forwarded,
+    };
+
+    let mut visited = vec![false; function.blocks.len()];
+    if let Some(entry_idx) = cfg.entry_idx {
+        walk_dom_tree(entry_idx, Vec::new(), &mut ctx, &mut visited);
+    }
+    for (block_idx, &was_visited) in visited.iter().enumerate() {
+        if !was_visited {
+            let mut stored = Vec::new();
+            scan_block(block_idx, &mut stored, &mut ctx);
+        }
+    }
+
     if !any_forwarded {
         return false;
     }
@@ -1903,6 +2249,19 @@ fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool {
     flush_merged_terminator_provenance(function, merged_term_prov);
     remove_deleted_instructions(function, &deleted);
     true
+}
+
+fn terminator_is_pure_transfer(terminator: &selected_instructions::SelectedTerminator) -> bool {
+    matches!(
+        terminator,
+        selected_instructions::SelectedTerminator::Jump { .. }
+            | selected_instructions::SelectedTerminator::ConditionalBranch { .. }
+            | selected_instructions::SelectedTerminator::ConditionalBranchZero { .. }
+            | selected_instructions::SelectedTerminator::ConditionalBranchU64LessThan { .. }
+            | selected_instructions::SelectedTerminator::ConditionalBranchI64LessThan { .. }
+            | selected_instructions::SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+            | selected_instructions::SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+    )
 }
 
 fn terminator_accepts_merged_provenance(
@@ -2588,1594 +2947,4 @@ fn collect_edge_transported_registers(function: &SelectedFunction) -> Vec<bool> 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::cleanup;
-    use register_model::{RegisterClassId, RegisterConstraintKey, RegisterOperandAccess};
-    use selected_instructions::{
-        FrameStorageSlotId, LocalStorageSlotId, SelectedBlock, SelectedBlockId,
-        SelectedBlockOrigin, SelectedFunction, SelectedFunctionContracts, SelectedInstruction,
-        SelectedInstructionId, SelectedInstructionKind, SelectedMemoryAccess,
-        SelectedMemoryAccessOrigin, SelectedMemoryAccessRole, SelectedOperand, SelectedTerminator,
-        VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
-    };
-    use semantic_vocabulary::{
-        BlockId, EdgeId, IntegerSign, IntegerType, MachineId, OperationId, PlaceId, ScalarType,
-        StructuralPlaceKind, StructuralTypeId, ValueId,
-    };
-    use std::sync::Arc;
-    use target_vocabulary::LegalizedStructuralContract;
-    use terminal_psi::{
-        ByteSequenceCarrier, StructuralAccess, StructuralMultiplicity, StructuralPlaceDeclaration,
-        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
-    };
-
-    fn u64_ty() -> ScalarType {
-        ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap())
-    }
-
-    fn op(operand: u16, reg: u32, access: RegisterOperandAccess) -> SelectedOperand {
-        SelectedOperand {
-            operand,
-            virtual_register: VirtualRegisterId(reg),
-            class: RegisterClassId(0),
-            access,
-            fixed_view: None,
-            tied_to: None,
-            early_clobber: false,
-        }
-    }
-
-    fn vreg(id: u32, origin: VirtualRegisterOrigin) -> VirtualRegister {
-        VirtualRegister {
-            id: VirtualRegisterId(id),
-            scalar_type: u64_ty(),
-            class: RegisterClassId(0),
-            origin,
-            definition_site: None,
-            entry_fixed_view: None,
-        }
-    }
-
-    fn inst(
-        id: u32,
-        kind: SelectedInstructionKind,
-        operands: Vec<SelectedOperand>,
-    ) -> SelectedInstruction {
-        SelectedInstruction {
-            id: SelectedInstructionId(id),
-            kind,
-            constraint: RegisterConstraintKey::instruction(0),
-            operands,
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
-            provenance: Default::default(),
-        }
-    }
-
-    fn make_view_function(
-        mut instructions: Vec<SelectedInstruction>,
-        virtual_registers: Vec<VirtualRegister>,
-        memory_accesses: Vec<SelectedMemoryAccess>,
-        live_out_reg: u32,
-    ) -> SelectedFunction {
-        let place = PlaceId::new(1).unwrap();
-        let view_ty = StructuralTypeId::new(1).unwrap();
-        let keep_id = instructions.len() as u32;
-        instructions.push(inst(
-            keep_id,
-            SelectedInstructionKind::CompareI64Zero,
-            vec![op(0, live_out_reg, RegisterOperandAccess::Use)],
-        ));
-        let ret_id = SelectedInstructionId(instructions.len() as u32);
-        let ret = SelectedInstruction {
-            id: ret_id,
-            kind: SelectedInstructionKind::ReturnUnit,
-            constraint: RegisterConstraintKey::instruction(0),
-            operands: Vec::new(),
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
-            provenance: Default::default(),
-        };
-        let block = SelectedBlock {
-            id: SelectedBlockId(0),
-            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-            instructions,
-            terminator: SelectedTerminator::Return {
-                instruction: ret,
-                psi_return_edge: EdgeId::new(1).unwrap(),
-            },
-        };
-        SelectedFunction {
-            contracts: Arc::new(SelectedFunctionContracts {
-                structural_block_parameters: Vec::new(),
-                machine: MachineId::new(1).unwrap(),
-                attachment: None,
-                provenance: Default::default(),
-                structural: Some(LegalizedStructuralContract {
-                    result: None,
-                    structural_types: vec![StructuralTypeDeclaration {
-                        declaration_identity: Default::default(),
-                        requires: Vec::new(),
-                        quotient_carrier: None,
-                        id: view_ty,
-                        identity: TerminalIdentityIndex(1),
-                        owns_linear_claim: false,
-                        no_code_affine_cleanup: false,
-                        multiplicity: StructuralMultiplicity::Affine,
-                        descriptor_cleanup: false,
-                        has_erased_lifetimes: false,
-                        nominal_cleanup: None,
-                        scalar_restriction: None,
-                        shape: StructuralTypeShape::ByteSequence(
-                            ByteSequenceCarrier::BorrowedView {
-                                access: Some(StructuralAccess::SharedBorrow),
-                            },
-                        ),
-                    }]
-                    .into(),
-                    parameters: Vec::new(),
-                    structural_places: vec![StructuralPlaceDeclaration {
-                        id: place,
-                        kind: StructuralPlaceKind::OperationResult {
-                            producer: OperationId::new(1).unwrap(),
-                            structural_type: view_ty,
-                        },
-                    }],
-                    entry_claims: Vec::new(),
-                    published_service_ceiling: Vec::new(),
-                }),
-                local_storage_slots: Vec::new(),
-                outgoing_arguments: Vec::new(),
-                calls: Vec::new(),
-                normalized_foreign_calls: Vec::new(),
-                memory_accesses,
-                boundary_settlements: Vec::new(),
-                virtual_registers,
-            }),
-            entry_block: SelectedBlockId(0),
-            blocks: vec![block].into(),
-        }
-    }
-
-    #[test]
-    fn eliminates_dead_view_len_load_and_reuses_ptr_across_element_write() {
-        let place = PlaceId::new(1).unwrap();
-        let slot = LocalStorageSlotId::StructuralBlockParameter {
-            block: BlockId::new(1).unwrap(),
-            place,
-        };
-        let instructions = vec![
-            inst(
-                0,
-                SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot),
-                    byte_offset: 0,
-                },
-                vec![op(0, 0, RegisterOperandAccess::Def)],
-            ),
-            inst(
-                1,
-                SelectedInstructionKind::CopyI64,
-                vec![
-                    op(0, 0, RegisterOperandAccess::Use),
-                    op(1, 1, RegisterOperandAccess::Def),
-                ],
-            ),
-            inst(
-                2,
-                SelectedInstructionKind::Load64 { byte_offset: 8 },
-                vec![
-                    op(0, 1, RegisterOperandAccess::Use),
-                    op(1, 2, RegisterOperandAccess::Def),
-                ],
-            ),
-            inst(
-                3,
-                SelectedInstructionKind::Load64 { byte_offset: 0 },
-                vec![
-                    op(0, 0, RegisterOperandAccess::Use),
-                    op(1, 3, RegisterOperandAccess::Def),
-                ],
-            ),
-            inst(
-                4,
-                SelectedInstructionKind::Store {
-                    byte_offset: 0,
-                    byte_size: 8,
-                },
-                vec![
-                    op(0, 3, RegisterOperandAccess::Use),
-                    op(1, 3, RegisterOperandAccess::Use),
-                ],
-            ),
-            inst(
-                5,
-                SelectedInstructionKind::Load64 { byte_offset: 0 },
-                vec![
-                    op(0, 0, RegisterOperandAccess::Use),
-                    op(1, 4, RegisterOperandAccess::Def),
-                ],
-            ),
-            inst(
-                6,
-                SelectedInstructionKind::WrappingAddI64,
-                vec![
-                    op(0, 3, RegisterOperandAccess::Use),
-                    op(1, 4, RegisterOperandAccess::Use),
-                    op(2, 5, RegisterOperandAccess::Def),
-                ],
-            ),
-        ];
-        let vregs = [(0, 0), (1, 1), (2, 2), (3, 3), (4, 5), (5, 6)]
-            .into_iter()
-            .map(|(id, def_inst)| {
-                vreg(
-                    id,
-                    VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(def_inst),
-                        source_value: ValueId::new(u64::from(id) + 1).unwrap(),
-                    },
-                )
-            })
-            .collect();
-        let accesses = vec![
-            SelectedMemoryAccess {
-                instruction: SelectedInstructionId(0),
-                origin: SelectedMemoryAccessOrigin::Block(BlockId::new(1).unwrap()),
-                place,
-                role: SelectedMemoryAccessRole::AddressLocal { slot },
-                byte_offset: 0,
-                byte_count: 16,
-            },
-            SelectedMemoryAccess {
-                instruction: SelectedInstructionId(2),
-                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
-                place,
-                role: SelectedMemoryAccessRole::ReadPlace,
-                byte_offset: 8,
-                byte_count: 8,
-            },
-            SelectedMemoryAccess {
-                instruction: SelectedInstructionId(3),
-                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(2).unwrap()),
-                place,
-                role: SelectedMemoryAccessRole::ReadPlace,
-                byte_offset: 0,
-                byte_count: 8,
-            },
-            SelectedMemoryAccess {
-                instruction: SelectedInstructionId(4),
-                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(3).unwrap()),
-                place: PlaceId::new(2).unwrap(),
-                role: SelectedMemoryAccessRole::WritePlace,
-                byte_offset: 0,
-                byte_count: 8,
-            },
-            SelectedMemoryAccess {
-                instruction: SelectedInstructionId(5),
-                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(4).unwrap()),
-                place,
-                role: SelectedMemoryAccessRole::ReadPlace,
-                byte_offset: 0,
-                byte_count: 8,
-            },
-        ];
-        let mut function = make_view_function(instructions, vregs, accesses, 5);
-        cleanup(&mut function);
-
-        let kinds: Vec<_> = function.blocks[0]
-            .instructions
-            .iter()
-            .map(|i| i.kind)
-            .collect();
-        assert_eq!(
-            kinds
-                .iter()
-                .filter(|k| matches!(k, SelectedInstructionKind::FrameAddress { .. }))
-                .count(),
-            1,
-            "FrameAddress (AddressLocal) must be preserved"
-        );
-        assert_eq!(
-            kinds
-                .iter()
-                .filter(|k| matches!(k, SelectedInstructionKind::Load64 { byte_offset: 8 }))
-                .count(),
-            0,
-            "dead .len Load64(+8) must be deleted"
-        );
-        assert_eq!(
-            kinds
-                .iter()
-                .filter(|k| matches!(k, SelectedInstructionKind::CopyI64))
-                .count(),
-            0,
-            "CopyI64 freed by dead .len Load64(+8) must be deleted"
-        );
-        assert_eq!(
-            kinds
-                .iter()
-                .filter(|k| matches!(k, SelectedInstructionKind::Load64 { byte_offset: 0 }))
-                .count(),
-            1,
-            "second .ptr Load64(+0) across disjoint place write must reuse first load"
-        );
-    }
-
-    #[test]
-    fn descriptor_write_and_call_invalidate_cached_view_ptr() {
-        let place = PlaceId::new(1).unwrap();
-        let slot = LocalStorageSlotId::StructuralBlockParameter {
-            block: BlockId::new(1).unwrap(),
-            place,
-        };
-        let build_with_barrier =
-            |barrier: SelectedInstruction, barrier_access: Option<SelectedMemoryAccess>| {
-                let instructions = vec![
-                    inst(
-                        0,
-                        SelectedInstructionKind::FrameAddress {
-                            slot: FrameStorageSlotId::Local(slot),
-                            byte_offset: 0,
-                        },
-                        vec![op(0, 0, RegisterOperandAccess::Def)],
-                    ),
-                    inst(
-                        1,
-                        SelectedInstructionKind::Load64 { byte_offset: 0 },
-                        vec![
-                            op(0, 0, RegisterOperandAccess::Use),
-                            op(1, 1, RegisterOperandAccess::Def),
-                        ],
-                    ),
-                    barrier,
-                    inst(
-                        3,
-                        SelectedInstructionKind::Load64 { byte_offset: 0 },
-                        vec![
-                            op(0, 0, RegisterOperandAccess::Use),
-                            op(1, 2, RegisterOperandAccess::Def),
-                        ],
-                    ),
-                    inst(
-                        4,
-                        SelectedInstructionKind::WrappingAddI64,
-                        vec![
-                            op(0, 1, RegisterOperandAccess::Use),
-                            op(1, 2, RegisterOperandAccess::Use),
-                            op(2, 3, RegisterOperandAccess::Def),
-                        ],
-                    ),
-                ];
-                let vregs = (0..4)
-                    .map(|id| {
-                        vreg(
-                            id,
-                            VirtualRegisterOrigin::InstructionResult {
-                                instruction: SelectedInstructionId(id),
-                                source_value: ValueId::new(u64::from(id) + 1).unwrap(),
-                            },
-                        )
-                    })
-                    .collect();
-                let mut accesses = vec![
-                    SelectedMemoryAccess {
-                        instruction: SelectedInstructionId(0),
-                        origin: SelectedMemoryAccessOrigin::Block(BlockId::new(1).unwrap()),
-                        place,
-                        role: SelectedMemoryAccessRole::AddressLocal { slot },
-                        byte_offset: 0,
-                        byte_count: 16,
-                    },
-                    SelectedMemoryAccess {
-                        instruction: SelectedInstructionId(1),
-                        origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
-                        place,
-                        role: SelectedMemoryAccessRole::ReadPlace,
-                        byte_offset: 0,
-                        byte_count: 8,
-                    },
-                    SelectedMemoryAccess {
-                        instruction: SelectedInstructionId(3),
-                        origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(3).unwrap()),
-                        place,
-                        role: SelectedMemoryAccessRole::ReadPlace,
-                        byte_offset: 0,
-                        byte_count: 8,
-                    },
-                ];
-                if let Some(a) = barrier_access {
-                    accesses.push(a);
-                }
-                make_view_function(instructions, vregs, accesses, 3)
-            };
-
-        // Negative 1: WriteLocal to the descriptor's own slot must invalidate the cache.
-        let mut func_write = build_with_barrier(
-            inst(
-                2,
-                SelectedInstructionKind::Store {
-                    byte_offset: 0,
-                    byte_size: 8,
-                },
-                vec![
-                    op(0, 0, RegisterOperandAccess::Use),
-                    op(1, 1, RegisterOperandAccess::Use),
-                ],
-            ),
-            Some(SelectedMemoryAccess {
-                instruction: SelectedInstructionId(2),
-                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(2).unwrap()),
-                place,
-                role: SelectedMemoryAccessRole::WriteLocal { slot },
-                byte_offset: 0,
-                byte_count: 8,
-            }),
-        );
-        cleanup(&mut func_write);
-        let ptr_loads_write = func_write.blocks[0]
-            .instructions
-            .iter()
-            .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { byte_offset: 0 }))
-            .count();
-        assert_eq!(
-            ptr_loads_write, 2,
-            "WriteLocal to the view descriptor slot must invalidate cached .ptr load"
-        );
-
-        // Negative 2: Call instruction must invalidate the cache.
-        let mut func_call = build_with_barrier(
-            inst(
-                2,
-                SelectedInstructionKind::CallUnit {
-                    target: selected_instructions::SelectedCallTarget::Machine(
-                        MachineId::new(2).unwrap(),
-                    ),
-                },
-                Vec::new(),
-            ),
-            None,
-        );
-        cleanup(&mut func_call);
-        let ptr_loads_call = func_call.blocks[0]
-            .instructions
-            .iter()
-            .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { byte_offset: 0 }))
-            .count();
-        assert_eq!(
-            ptr_loads_call, 2,
-            "Call instruction must invalidate cached .ptr load"
-        );
-    }
-
-    #[test]
-    fn tied_use_prevents_view_descriptor_ptr_substitution() {
-        let place = PlaceId::new(1).unwrap();
-        let slot = LocalStorageSlotId::StructuralBlockParameter {
-            block: BlockId::new(1).unwrap(),
-            place,
-        };
-        let mut tied_def = op(2, 3, RegisterOperandAccess::Def);
-        tied_def.tied_to = Some(1);
-        let instructions = vec![
-            inst(
-                0,
-                SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot),
-                    byte_offset: 0,
-                },
-                vec![op(0, 0, RegisterOperandAccess::Def)],
-            ),
-            inst(
-                1,
-                SelectedInstructionKind::Load64 { byte_offset: 0 },
-                vec![
-                    op(0, 0, RegisterOperandAccess::Use),
-                    op(1, 1, RegisterOperandAccess::Def),
-                ],
-            ),
-            inst(
-                2,
-                SelectedInstructionKind::Load64 { byte_offset: 0 },
-                vec![
-                    op(0, 0, RegisterOperandAccess::Use),
-                    op(1, 2, RegisterOperandAccess::Def),
-                ],
-            ),
-            inst(
-                3,
-                SelectedInstructionKind::WrappingAddI64,
-                vec![
-                    op(0, 1, RegisterOperandAccess::Use),
-                    op(1, 2, RegisterOperandAccess::Use),
-                    tied_def,
-                ],
-            ),
-        ];
-        let vregs = (0..4)
-            .map(|id| {
-                vreg(
-                    id,
-                    VirtualRegisterOrigin::InstructionResult {
-                        instruction: SelectedInstructionId(id),
-                        source_value: ValueId::new(u64::from(id) + 1).unwrap(),
-                    },
-                )
-            })
-            .collect();
-        let accesses = vec![
-            SelectedMemoryAccess {
-                instruction: SelectedInstructionId(0),
-                origin: SelectedMemoryAccessOrigin::Block(BlockId::new(1).unwrap()),
-                place,
-                role: SelectedMemoryAccessRole::AddressLocal { slot },
-                byte_offset: 0,
-                byte_count: 16,
-            },
-            SelectedMemoryAccess {
-                instruction: SelectedInstructionId(1),
-                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
-                place,
-                role: SelectedMemoryAccessRole::ReadPlace,
-                byte_offset: 0,
-                byte_count: 8,
-            },
-            SelectedMemoryAccess {
-                instruction: SelectedInstructionId(2),
-                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(2).unwrap()),
-                place,
-                role: SelectedMemoryAccessRole::ReadPlace,
-                byte_offset: 0,
-                byte_count: 8,
-            },
-        ];
-        let mut function = make_view_function(instructions, vregs, accesses, 3);
-        cleanup(&mut function);
-        let ptr_loads = function.blocks[0]
-            .instructions
-            .iter()
-            .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { byte_offset: 0 }))
-            .count();
-        assert_eq!(
-            ptr_loads, 2,
-            "second .ptr load consumed by a tied operand must not be substituted"
-        );
-    }
-
-    #[test]
-    fn reuses_view_ptr_in_successor_block_through_entry_copy() {
-        let place = PlaceId::new(1).unwrap();
-        let entry_instructions = vec![inst(
-            0,
-            SelectedInstructionKind::CopyI64,
-            vec![
-                op(0, 0, RegisterOperandAccess::Use),
-                op(1, 1, RegisterOperandAccess::Def),
-            ],
-        )];
-        let loop_instructions = vec![
-            inst(
-                2,
-                SelectedInstructionKind::CopyI64,
-                vec![
-                    op(0, 1, RegisterOperandAccess::Use),
-                    op(1, 2, RegisterOperandAccess::Def),
-                ],
-            ),
-            inst(
-                3,
-                SelectedInstructionKind::Load64 { byte_offset: 0 },
-                vec![
-                    op(0, 2, RegisterOperandAccess::Use),
-                    op(1, 3, RegisterOperandAccess::Def),
-                ],
-            ),
-            inst(
-                4,
-                SelectedInstructionKind::CopyI64,
-                vec![
-                    op(0, 1, RegisterOperandAccess::Use),
-                    op(1, 4, RegisterOperandAccess::Def),
-                ],
-            ),
-            inst(
-                5,
-                SelectedInstructionKind::Load64 { byte_offset: 0 },
-                vec![
-                    op(0, 4, RegisterOperandAccess::Use),
-                    op(1, 5, RegisterOperandAccess::Def),
-                ],
-            ),
-            inst(
-                6,
-                SelectedInstructionKind::WrappingAddI64,
-                vec![
-                    op(0, 3, RegisterOperandAccess::Use),
-                    op(1, 5, RegisterOperandAccess::Use),
-                    op(2, 6, RegisterOperandAccess::Def),
-                ],
-            ),
-        ];
-        let mut vregs = vec![vreg(
-            0,
-            VirtualRegisterOrigin::StructuralParameter {
-                place,
-                parameter_index: 0,
-            },
-        )];
-        for id in 1..7u32 {
-            vregs.push(vreg(
-                id,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(id),
-                    source_value: ValueId::new(u64::from(id) + 1).unwrap(),
-                },
-            ));
-        }
-        let accesses = vec![
-            SelectedMemoryAccess {
-                instruction: SelectedInstructionId(3),
-                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
-                place,
-                role: SelectedMemoryAccessRole::ReadPlace,
-                byte_offset: 0,
-                byte_count: 8,
-            },
-            SelectedMemoryAccess {
-                instruction: SelectedInstructionId(5),
-                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(2).unwrap()),
-                place,
-                role: SelectedMemoryAccessRole::ReadPlace,
-                byte_offset: 0,
-                byte_count: 8,
-            },
-        ];
-        let mut function = make_view_function(entry_instructions, vregs, accesses, 6);
-        let entry_block = function.blocks[0].id;
-        let loop_block = selected_instructions::SelectedBlockId(1);
-        let ret_term = function.blocks[0].terminator.clone();
-        function.blocks[0].terminator = selected_instructions::SelectedTerminator::Jump {
-            instruction: inst(1, SelectedInstructionKind::Jump, Vec::new()),
-            successor: selected_instructions::SelectedSuccessor {
-                role: selected_instructions::SelectedSuccessorRole::Semantic,
-                psi_edge: None,
-                block: loop_block,
-                source_target: BlockId::new(2).unwrap(),
-                bindings: Vec::new(),
-                structural_bindings: Vec::new(),
-                structural_case: None,
-                work: Vec::new(),
-            },
-        };
-        function.blocks.push(SelectedBlock {
-            id: loop_block,
-            origin: selected_instructions::SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-            instructions: loop_instructions,
-            terminator: ret_term,
-        });
-        assert_eq!(function.entry_block, entry_block);
-        cleanup(&mut function);
-
-        let ptr_loads = function.blocks[1]
-            .instructions
-            .iter()
-            .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { byte_offset: 0 }))
-            .count();
-        assert_eq!(
-            ptr_loads, 1,
-            "second .ptr load in successor block must reuse the first through entry CopyI64"
-        );
-        let loop_copies = function.blocks[1]
-            .instructions
-            .iter()
-            .filter(|i| matches!(i.kind, SelectedInstructionKind::CopyI64))
-            .count();
-        assert_eq!(
-            loop_copies, 1,
-            "dead CopyI64 feeding the eliminated .ptr load must also be removed"
-        );
-    }
-
-    #[test]
-    fn hoists_loop_descriptor_loads_to_entry_block() {
-        let place = PlaceId::new(1).unwrap();
-        let entry_instructions = vec![inst(
-            0,
-            SelectedInstructionKind::CopyI64,
-            vec![
-                op(0, 0, RegisterOperandAccess::Use),
-                op(1, 1, RegisterOperandAccess::Def),
-            ],
-        )];
-        let loop_instructions = vec![
-            inst(
-                2,
-                SelectedInstructionKind::Load64 { byte_offset: 0 },
-                vec![
-                    op(0, 1, RegisterOperandAccess::Use),
-                    op(1, 2, RegisterOperandAccess::Def),
-                ],
-            ),
-            inst(
-                3,
-                SelectedInstructionKind::Load64 { byte_offset: 8 },
-                vec![
-                    op(0, 1, RegisterOperandAccess::Use),
-                    op(1, 3, RegisterOperandAccess::Def),
-                ],
-            ),
-            inst(
-                4,
-                SelectedInstructionKind::WrappingAddI64,
-                vec![
-                    op(0, 2, RegisterOperandAccess::Use),
-                    op(1, 3, RegisterOperandAccess::Use),
-                    op(2, 4, RegisterOperandAccess::Def),
-                ],
-            ),
-        ];
-        let mut vregs = vec![vreg(
-            0,
-            VirtualRegisterOrigin::StructuralParameter {
-                place,
-                parameter_index: 0,
-            },
-        )];
-        for id in 1..5u32 {
-            vregs.push(vreg(
-                id,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(id),
-                    source_value: ValueId::new(u64::from(id) + 1).unwrap(),
-                },
-            ));
-        }
-        let accesses = vec![
-            SelectedMemoryAccess {
-                instruction: SelectedInstructionId(2),
-                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
-                place,
-                role: SelectedMemoryAccessRole::ReadPlace,
-                byte_offset: 0,
-                byte_count: 8,
-            },
-            SelectedMemoryAccess {
-                instruction: SelectedInstructionId(3),
-                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(2).unwrap()),
-                place,
-                role: SelectedMemoryAccessRole::ReadPlace,
-                byte_offset: 8,
-                byte_count: 8,
-            },
-        ];
-        let mut function = make_view_function(entry_instructions, vregs, accesses, 4);
-        let loop_block = SelectedBlockId(1);
-        let exit_block = SelectedBlockId(2);
-        let ret_term = function.blocks[0].terminator.clone();
-        function.blocks[0].terminator = SelectedTerminator::Jump {
-            instruction: inst(1, SelectedInstructionKind::Jump, Vec::new()),
-            successor: selected_instructions::SelectedSuccessor {
-                role: selected_instructions::SelectedSuccessorRole::Semantic,
-                psi_edge: None,
-                block: loop_block,
-                source_target: BlockId::new(2).unwrap(),
-                bindings: Vec::new(),
-                structural_bindings: Vec::new(),
-                structural_case: None,
-                work: Vec::new(),
-            },
-        };
-        function.blocks.push(SelectedBlock {
-            id: loop_block,
-            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-            instructions: loop_instructions,
-            terminator: SelectedTerminator::ConditionalBranchZero {
-                instruction: inst(
-                    5,
-                    SelectedInstructionKind::ConditionalBranchZero,
-                    vec![op(0, 4, RegisterOperandAccess::Use)],
-                ),
-                when_nonzero: selected_instructions::SelectedSuccessor {
-                    role: selected_instructions::SelectedSuccessorRole::Semantic,
-                    psi_edge: None,
-                    block: loop_block,
-                    source_target: BlockId::new(2).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
-                when_zero: selected_instructions::SelectedSuccessor {
-                    role: selected_instructions::SelectedSuccessorRole::Semantic,
-                    psi_edge: None,
-                    block: exit_block,
-                    source_target: BlockId::new(3).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
-            },
-        });
-        function.blocks.push(SelectedBlock {
-            id: exit_block,
-            origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
-            instructions: Vec::new(),
-            terminator: ret_term,
-        });
-
-        cleanup(&mut function);
-
-        let entry_loads = function.blocks[0]
-            .instructions
-            .iter()
-            .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { .. }))
-            .count();
-        let loop_loads = function.blocks[1]
-            .instructions
-            .iter()
-            .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { .. }))
-            .count();
-        assert_eq!(entry_loads, 2, "entry block must hoist both .ptr and .len");
-        assert_eq!(loop_loads, 0, "loop block must have zero descriptor loads");
-    }
-
-    #[test]
-    fn does_not_hoist_when_descriptor_place_is_written() {
-        let place = PlaceId::new(1).unwrap();
-        let entry_instructions = vec![inst(
-            0,
-            SelectedInstructionKind::CopyI64,
-            vec![
-                op(0, 0, RegisterOperandAccess::Use),
-                op(1, 1, RegisterOperandAccess::Def),
-            ],
-        )];
-        let loop_instructions = vec![
-            inst(
-                2,
-                SelectedInstructionKind::Load64 { byte_offset: 0 },
-                vec![
-                    op(0, 1, RegisterOperandAccess::Use),
-                    op(1, 2, RegisterOperandAccess::Def),
-                ],
-            ),
-            inst(
-                3,
-                SelectedInstructionKind::Store {
-                    byte_offset: 0,
-                    byte_size: 8,
-                },
-                vec![
-                    op(0, 1, RegisterOperandAccess::Use),
-                    op(1, 2, RegisterOperandAccess::Use),
-                ],
-            ),
-        ];
-        let mut vregs = vec![vreg(
-            0,
-            VirtualRegisterOrigin::StructuralParameter {
-                place,
-                parameter_index: 0,
-            },
-        )];
-        for id in 1..3u32 {
-            vregs.push(vreg(
-                id,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(id),
-                    source_value: ValueId::new(u64::from(id) + 1).unwrap(),
-                },
-            ));
-        }
-        let accesses = vec![
-            SelectedMemoryAccess {
-                instruction: SelectedInstructionId(2),
-                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
-                place,
-                role: SelectedMemoryAccessRole::ReadPlace,
-                byte_offset: 0,
-                byte_count: 8,
-            },
-            SelectedMemoryAccess {
-                instruction: SelectedInstructionId(3),
-                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(2).unwrap()),
-                place,
-                role: SelectedMemoryAccessRole::WritePlace,
-                byte_offset: 0,
-                byte_count: 8,
-            },
-        ];
-        let mut function = make_view_function(entry_instructions, vregs, accesses, 2);
-        let loop_block = SelectedBlockId(1);
-        let exit_block = SelectedBlockId(2);
-        let ret_term = function.blocks[0].terminator.clone();
-        function.blocks[0].terminator = SelectedTerminator::Jump {
-            instruction: inst(1, SelectedInstructionKind::Jump, Vec::new()),
-            successor: selected_instructions::SelectedSuccessor {
-                role: selected_instructions::SelectedSuccessorRole::Semantic,
-                psi_edge: None,
-                block: loop_block,
-                source_target: BlockId::new(2).unwrap(),
-                bindings: Vec::new(),
-                structural_bindings: Vec::new(),
-                structural_case: None,
-                work: Vec::new(),
-            },
-        };
-        function.blocks.push(SelectedBlock {
-            id: loop_block,
-            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-            instructions: loop_instructions,
-            terminator: SelectedTerminator::ConditionalBranchZero {
-                instruction: inst(
-                    4,
-                    SelectedInstructionKind::ConditionalBranchZero,
-                    vec![op(0, 2, RegisterOperandAccess::Use)],
-                ),
-                when_nonzero: selected_instructions::SelectedSuccessor {
-                    role: selected_instructions::SelectedSuccessorRole::Semantic,
-                    psi_edge: None,
-                    block: loop_block,
-                    source_target: BlockId::new(2).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
-                when_zero: selected_instructions::SelectedSuccessor {
-                    role: selected_instructions::SelectedSuccessorRole::Semantic,
-                    psi_edge: None,
-                    block: exit_block,
-                    source_target: BlockId::new(3).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
-            },
-        });
-        function.blocks.push(SelectedBlock {
-            id: exit_block,
-            origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
-            instructions: Vec::new(),
-            terminator: ret_term,
-        });
-
-        cleanup(&mut function);
-
-        let entry_loads = function.blocks[0]
-            .instructions
-            .iter()
-            .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { .. }))
-            .count();
-        let loop_loads = function.blocks[1]
-            .instructions
-            .iter()
-            .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { .. }))
-            .count();
-        assert_eq!(entry_loads, 0, "written descriptor must not be hoisted");
-        assert_eq!(loop_loads, 1, "loop load must stay inside the loop");
-    }
-
-    #[test]
-    fn write_local_and_explicit_copy_bytes_do_not_block_entry_descriptor_hoisting() {
-        let place = PlaceId::new(1).unwrap();
-        let local_slot = LocalStorageSlotId::StructuralBlockParameter {
-            block: BlockId::new(1).unwrap(),
-            place: PlaceId::new(9).unwrap(),
-        };
-        let entry_instructions = vec![inst(
-            0,
-            SelectedInstructionKind::CopyI64,
-            vec![
-                op(0, 0, RegisterOperandAccess::Use),
-                op(1, 1, RegisterOperandAccess::Def),
-            ],
-        )];
-        let loop_instructions = vec![
-            inst(
-                2,
-                SelectedInstructionKind::Load64 { byte_offset: 0 },
-                vec![
-                    op(0, 1, RegisterOperandAccess::Use),
-                    op(1, 2, RegisterOperandAccess::Def),
-                ],
-            ),
-            // CopyBytes with an explicit WriteLocal destination writes only to
-            // a function-local slot, never to the caller-owned entry descriptor.
-            inst(
-                3,
-                SelectedInstructionKind::CopyBytes,
-                vec![
-                    op(0, 2, RegisterOperandAccess::Use),
-                    op(1, 1, RegisterOperandAccess::Use),
-                ],
-            ),
-        ];
-        let mut vregs = vec![vreg(
-            0,
-            VirtualRegisterOrigin::StructuralParameter {
-                place,
-                parameter_index: 0,
-            },
-        )];
-        for id in 1..3u32 {
-            vregs.push(vreg(
-                id,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(id),
-                    source_value: ValueId::new(u64::from(id) + 1).unwrap(),
-                },
-            ));
-        }
-        let accesses = vec![
-            SelectedMemoryAccess {
-                instruction: SelectedInstructionId(2),
-                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
-                place,
-                role: SelectedMemoryAccessRole::ReadPlace,
-                byte_offset: 0,
-                byte_count: 8,
-            },
-            SelectedMemoryAccess {
-                instruction: SelectedInstructionId(3),
-                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(2).unwrap()),
-                place,
-                role: SelectedMemoryAccessRole::WriteLocal { slot: local_slot },
-                byte_offset: 0,
-                byte_count: 8,
-            },
-        ];
-        let mut function = make_view_function(entry_instructions, vregs, accesses, 2);
-        let loop_block = SelectedBlockId(1);
-        let exit_block = SelectedBlockId(2);
-        let ret_term = function.blocks[0].terminator.clone();
-        function.blocks[0].terminator = SelectedTerminator::Jump {
-            instruction: inst(1, SelectedInstructionKind::Jump, Vec::new()),
-            successor: selected_instructions::SelectedSuccessor {
-                role: selected_instructions::SelectedSuccessorRole::Semantic,
-                psi_edge: None,
-                block: loop_block,
-                source_target: BlockId::new(2).unwrap(),
-                bindings: Vec::new(),
-                structural_bindings: Vec::new(),
-                structural_case: None,
-                work: Vec::new(),
-            },
-        };
-        function.blocks.push(SelectedBlock {
-            id: loop_block,
-            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-            instructions: loop_instructions,
-            terminator: SelectedTerminator::ConditionalBranchZero {
-                instruction: inst(
-                    4,
-                    SelectedInstructionKind::ConditionalBranchZero,
-                    vec![op(0, 2, RegisterOperandAccess::Use)],
-                ),
-                when_nonzero: selected_instructions::SelectedSuccessor {
-                    role: selected_instructions::SelectedSuccessorRole::Semantic,
-                    psi_edge: None,
-                    block: loop_block,
-                    source_target: BlockId::new(2).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
-                when_zero: selected_instructions::SelectedSuccessor {
-                    role: selected_instructions::SelectedSuccessorRole::Semantic,
-                    psi_edge: None,
-                    block: exit_block,
-                    source_target: BlockId::new(3).unwrap(),
-                    bindings: Vec::new(),
-                    structural_bindings: Vec::new(),
-                    structural_case: None,
-                    work: Vec::new(),
-                },
-            },
-        });
-        function.blocks.push(SelectedBlock {
-            id: exit_block,
-            origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
-            instructions: Vec::new(),
-            terminator: ret_term,
-        });
-
-        cleanup(&mut function);
-
-        let entry_loads = function.blocks[0]
-            .instructions
-            .iter()
-            .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { .. }))
-            .count();
-        let loop_loads = function.blocks[1]
-            .instructions
-            .iter()
-            .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { .. }))
-            .count();
-        assert_eq!(entry_loads, 1, "entry descriptor should be hoisted");
-        assert_eq!(loop_loads, 0, "loop load should reuse hoisted entry word");
-    }
-
-    #[test]
-    fn forward_local_slot_loads_forwards_store64_and_respects_calls_and_work() {
-        use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
-
-        let slot = LocalStorageSlotId::StructuralBlockParameter {
-            block: BlockId::new(1).unwrap(),
-            place: PlaceId::new(10).unwrap(),
-        };
-        let work_op = OperationId::new(77).unwrap();
-        let make_load = |id: u32, addr_reg: u32, dst_reg: u32, with_work: bool| {
-            let mut i = inst(
-                id,
-                SelectedInstructionKind::Load64 { byte_offset: 0 },
-                vec![
-                    op(0, addr_reg, RegisterOperandAccess::Use),
-                    op(1, dst_reg, RegisterOperandAccess::Def),
-                ],
-            );
-            if with_work {
-                i.provenance = selected_instructions::SelectedInstructionProvenance::from_data(
-                    selected_instructions::SelectedInstructionProvenanceData {
-                        operations: vec![work_op],
-                        values: Vec::new(),
-                        edges: Vec::new(),
-                        obligations: Vec::new(),
-                        work: vec![WorkSettlement {
-                            site: PsiProvenance::Operation(work_op),
-                            units: 1,
-                        }],
-                    },
-                );
-            }
-            i
-        };
-
-        // Positive: Store64 -> FrameAddress -> Load64 (with WorkSettlement) forwards
-        // `v0` and preserves work on the block terminator.
-        // Negative: a second Load64 after a CallUnit is NOT forwarded.
-        let instructions = vec![
-            inst(
-                0,
-                SelectedInstructionKind::MaterializeI64 {
-                    value: semantic_vocabulary::IntegerValue::Unsigned(42),
-                },
-                vec![op(0, 0, RegisterOperandAccess::Def)],
-            ),
-            inst(
-                1,
-                SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(slot),
-                    byte_offset: 0,
-                },
-                vec![op(0, 0, RegisterOperandAccess::Use)],
-            ),
-            inst(
-                2,
-                SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot),
-                    byte_offset: 0,
-                },
-                vec![op(0, 1, RegisterOperandAccess::Def)],
-            ),
-            make_load(3, 1, 2, true),
-            inst(
-                4,
-                SelectedInstructionKind::CallUnit {
-                    target: selected_instructions::SelectedCallTarget::Machine(
-                        MachineId::new(2).unwrap(),
-                    ),
-                },
-                Vec::new(),
-            ),
-            make_load(5, 1, 3, false),
-            inst(
-                6,
-                SelectedInstructionKind::WrappingAddI64,
-                vec![
-                    op(0, 2, RegisterOperandAccess::Use),
-                    op(1, 3, RegisterOperandAccess::Use),
-                    op(2, 4, RegisterOperandAccess::Def),
-                ],
-            ),
-        ];
-        let vregs = vec![
-            vreg(
-                0,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(0),
-                    source_value: ValueId::new(1).unwrap(),
-                },
-            ),
-            vreg(
-                1,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(2),
-                    source_value: ValueId::new(2).unwrap(),
-                },
-            ),
-            vreg(
-                2,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(3),
-                    source_value: ValueId::new(3).unwrap(),
-                },
-            ),
-            vreg(
-                3,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(5),
-                    source_value: ValueId::new(4).unwrap(),
-                },
-            ),
-            vreg(
-                4,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(6),
-                    source_value: ValueId::new(5).unwrap(),
-                },
-            ),
-        ];
-        let mut function = make_view_function(instructions, vregs, Vec::new(), 4);
-        cleanup(&mut function);
-
-        let loads = function.blocks[0]
-            .instructions
-            .iter()
-            .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { .. }))
-            .count();
-        assert_eq!(
-            loads, 1,
-            "first Load64 should forward from Store64 while post-call Load64 stays"
-        );
-        let term = selected_instructions::terminator_instruction(&function.blocks[0].terminator);
-        assert_eq!(
-            term.provenance.work.len(),
-            1,
-            "forwarded load's WorkSettlement must be preserved on the terminator"
-        );
-    }
-
-    #[test]
-    fn reuse_pure_expressions_reuses_call_free_dom_exprs_and_blocks_cross_call_merge() {
-        use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
-
-        let make_succ = |target: u32, src_block: u64| selected_instructions::SelectedSuccessor {
-            role: selected_instructions::SelectedSuccessorRole::Semantic,
-            psi_edge: None,
-            block: SelectedBlockId(target),
-            source_target: BlockId::new(src_block).unwrap(),
-            bindings: Vec::new(),
-            structural_bindings: Vec::new(),
-            structural_case: None,
-            work: Vec::new(),
-        };
-
-        // Block 0 (entry): v1 = v0 + 4; branch -> block 1 (call-free) or block 2 (has call).
-        // Block 1: recomputes v2 = v0 + 4 (should reuse v1, preserving work on terminator) -> block 3.
-        // Block 2: CallUnit -> block 3.
-        // Block 3 (merge dominated by block 0, but reachable via call in block 2):
-        //   recomputes v3 = v0 + 4 -> MUST NOT reuse v1 across the call in block 2.
-        let mut b1_add = inst(
-            3,
-            SelectedInstructionKind::AddressOffset { byte_offset: 4 },
-            vec![
-                op(0, 0, RegisterOperandAccess::Use),
-                op(1, 2, RegisterOperandAccess::Def),
-            ],
-        );
-        b1_add.provenance = selected_instructions::SelectedInstructionProvenance::from_data(
-            selected_instructions::SelectedInstructionProvenanceData {
-                operations: vec![OperationId::new(3).unwrap()],
-                values: Vec::new(),
-                edges: Vec::new(),
-                obligations: vec![semantic_vocabulary::ObligationId::new(1).unwrap()],
-                work: vec![WorkSettlement {
-                    site: PsiProvenance::Operation(OperationId::new(3).unwrap()),
-                    units: 1,
-                }],
-            },
-        );
-
-        let entry_insts = vec![
-            inst(
-                0,
-                SelectedInstructionKind::MaterializeI64 {
-                    value: semantic_vocabulary::IntegerValue::Unsigned(10),
-                },
-                vec![op(0, 0, RegisterOperandAccess::Def)],
-            ),
-            inst(
-                1,
-                SelectedInstructionKind::AddressOffset { byte_offset: 4 },
-                vec![
-                    op(0, 0, RegisterOperandAccess::Use),
-                    op(1, 1, RegisterOperandAccess::Def),
-                ],
-            ),
-        ];
-        let vregs = vec![
-            vreg(
-                0,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(0),
-                    source_value: ValueId::new(1).unwrap(),
-                },
-            ),
-            vreg(
-                1,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(1),
-                    source_value: ValueId::new(2).unwrap(),
-                },
-            ),
-            vreg(
-                2,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(3),
-                    source_value: ValueId::new(3).unwrap(),
-                },
-            ),
-            vreg(
-                3,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(7),
-                    source_value: ValueId::new(4).unwrap(),
-                },
-            ),
-            vreg(
-                4,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(4),
-                    source_value: ValueId::new(5).unwrap(),
-                },
-            ),
-        ];
-        let mut function = make_view_function(entry_insts, vregs, Vec::new(), 3);
-        let ret_term = function.blocks[0].terminator.clone();
-        function.blocks[0].terminator = SelectedTerminator::ConditionalBranchZero {
-            instruction: inst(
-                2,
-                SelectedInstructionKind::ConditionalBranchZero,
-                vec![op(0, 1, RegisterOperandAccess::Use)],
-            ),
-            when_nonzero: make_succ(1, 2),
-            when_zero: make_succ(2, 3),
-        };
-        function.blocks.push(SelectedBlock {
-            id: SelectedBlockId(1),
-            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-            instructions: vec![
-                b1_add,
-                inst(
-                    4,
-                    SelectedInstructionKind::WrappingAddI64,
-                    vec![
-                        op(0, 2, RegisterOperandAccess::Use),
-                        op(1, 0, RegisterOperandAccess::Use),
-                        op(2, 4, RegisterOperandAccess::Def),
-                    ],
-                ),
-            ],
-            terminator: SelectedTerminator::Jump {
-                instruction: inst(5, SelectedInstructionKind::Jump, Vec::new()),
-                successor: make_succ(3, 4),
-            },
-        });
-        function.blocks.push(SelectedBlock {
-            id: SelectedBlockId(2),
-            origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
-            instructions: vec![inst(
-                6,
-                SelectedInstructionKind::CallUnit {
-                    target: selected_instructions::SelectedCallTarget::Machine(
-                        MachineId::new(2).unwrap(),
-                    ),
-                },
-                Vec::new(),
-            )],
-            terminator: SelectedTerminator::Jump {
-                instruction: inst(8, SelectedInstructionKind::Jump, Vec::new()),
-                successor: make_succ(3, 4),
-            },
-        });
-        function.blocks.push(SelectedBlock {
-            id: SelectedBlockId(3),
-            origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
-            instructions: vec![inst(
-                7,
-                SelectedInstructionKind::AddressOffset { byte_offset: 4 },
-                vec![
-                    op(0, 0, RegisterOperandAccess::Use),
-                    op(1, 3, RegisterOperandAccess::Def),
-                ],
-            )],
-            terminator: ret_term,
-        });
-
-        cleanup(&mut function);
-
-        let b1_adds = function.blocks[1]
-            .instructions
-            .iter()
-            .filter(|i| matches!(i.kind, SelectedInstructionKind::AddressOffset { .. }))
-            .count();
-        let b3_adds = function.blocks[3]
-            .instructions
-            .iter()
-            .filter(|i| matches!(i.kind, SelectedInstructionKind::AddressOffset { .. }))
-            .count();
-        assert_eq!(
-            b1_adds, 0,
-            "call-free dominated block 1 must reuse entry's `v0 + 4`"
-        );
-        assert_eq!(
-            selected_instructions::terminator_instruction(&function.blocks[1].terminator)
-                .provenance
-                .work
-                .len(),
-            1,
-            "block 1 terminator must preserve removed add's WorkSettlement"
-        );
-        assert_eq!(
-            b3_adds, 1,
-            "merge block 3 reachable via call in block 2 must not reuse entry's `v0 + 4` across the call"
-        );
-    }
-
-    #[test]
-    fn reuse_pure_expressions_preserves_distinct_fixed_view_uses() {
-        let f64_vreg = |id: u32, inst_id: u32, val_id: u64| -> VirtualRegister {
-            let mut reg = vreg(
-                id,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(inst_id),
-                    source_value: ValueId::new(val_id).unwrap(),
-                },
-            );
-            reg.scalar_type = ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary64);
-            reg.class = RegisterClassId(1);
-            reg
-        };
-
-        let mut arg0 = op(0, 1, RegisterOperandAccess::Use);
-        arg0.class = RegisterClassId(1);
-        arg0.fixed_view = Some(register_model::RegisterViewId(71));
-        let mut arg1 = op(1, 2, RegisterOperandAccess::Use);
-        arg1.class = RegisterClassId(1);
-        arg1.fixed_view = Some(register_model::RegisterViewId(72));
-
-        let fp_def = |operand: u16, reg: u32| {
-            let mut operand_desc = op(operand, reg, RegisterOperandAccess::Def);
-            operand_desc.class = RegisterClassId(1);
-            operand_desc
-        };
-        let fp_use = |operand: u16, reg: u32| {
-            let mut operand_desc = op(operand, reg, RegisterOperandAccess::Use);
-            operand_desc.class = RegisterClassId(1);
-            operand_desc
-        };
-
-        let instructions = vec![
-            inst(
-                0,
-                SelectedInstructionKind::MaterializeI64 {
-                    value: semantic_vocabulary::IntegerValue::Unsigned(0x3ff0_0000_0000_0000),
-                },
-                vec![op(0, 0, RegisterOperandAccess::Def)],
-            ),
-            // Two identical `BitsToFloat64` defs feeding distinct fixed call argument views.
-            inst(
-                1,
-                SelectedInstructionKind::BitsToFloat64,
-                vec![op(0, 0, RegisterOperandAccess::Use), fp_def(1, 1)],
-            ),
-            inst(
-                2,
-                SelectedInstructionKind::BitsToFloat64,
-                vec![op(0, 0, RegisterOperandAccess::Use), fp_def(1, 2)],
-            ),
-            inst(
-                3,
-                SelectedInstructionKind::CallUnit {
-                    target: selected_instructions::SelectedCallTarget::Machine(
-                        MachineId::new(2).unwrap(),
-                    ),
-                },
-                vec![arg0, arg1],
-            ),
-            // Two identical unpinned `BitsToFloat64` defs after the call must still merge.
-            inst(
-                4,
-                SelectedInstructionKind::BitsToFloat64,
-                vec![op(0, 0, RegisterOperandAccess::Use), fp_def(1, 3)],
-            ),
-            inst(
-                5,
-                SelectedInstructionKind::BitsToFloat64,
-                vec![op(0, 0, RegisterOperandAccess::Use), fp_def(1, 4)],
-            ),
-            inst(
-                6,
-                SelectedInstructionKind::Float64ToBits,
-                vec![fp_use(0, 3), op(1, 5, RegisterOperandAccess::Def)],
-            ),
-            inst(
-                7,
-                SelectedInstructionKind::Float64ToBits,
-                vec![fp_use(0, 4), op(1, 6, RegisterOperandAccess::Def)],
-            ),
-            inst(
-                8,
-                SelectedInstructionKind::WrappingAddI64,
-                vec![
-                    op(0, 5, RegisterOperandAccess::Use),
-                    op(1, 6, RegisterOperandAccess::Use),
-                    op(2, 7, RegisterOperandAccess::Def),
-                ],
-            ),
-        ];
-
-        let vregs = vec![
-            vreg(
-                0,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(0),
-                    source_value: ValueId::new(1).unwrap(),
-                },
-            ),
-            f64_vreg(1, 1, 2),
-            f64_vreg(2, 2, 3),
-            f64_vreg(3, 4, 4),
-            f64_vreg(4, 5, 5),
-            vreg(
-                5,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(6),
-                    source_value: ValueId::new(6).unwrap(),
-                },
-            ),
-            vreg(
-                6,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(7),
-                    source_value: ValueId::new(7).unwrap(),
-                },
-            ),
-            vreg(
-                7,
-                VirtualRegisterOrigin::InstructionResult {
-                    instruction: SelectedInstructionId(8),
-                    source_value: ValueId::new(8).unwrap(),
-                },
-            ),
-        ];
-
-        let mut function = make_view_function(instructions, vregs, Vec::new(), 7);
-        cleanup(&mut function);
-
-        let call = function.blocks[0]
-            .instructions
-            .iter()
-            .find(|i| matches!(i.kind, SelectedInstructionKind::CallUnit { .. }))
-            .expect("call must remain");
-        assert_ne!(
-            call.operands[0].virtual_register, call.operands[1].virtual_register,
-            "CSE must not merge registers pinned to distinct fixed views on the same call"
-        );
-        let bitcasts = function.blocks[0]
-            .instructions
-            .iter()
-            .filter(|i| matches!(i.kind, SelectedInstructionKind::BitsToFloat64))
-            .count();
-        assert_eq!(
-            bitcasts, 3,
-            "the two fixed-view bitcasts must stay distinct while the two unpinned post-call bitcasts merge into one"
-        );
-    }
-}
+mod tests;
