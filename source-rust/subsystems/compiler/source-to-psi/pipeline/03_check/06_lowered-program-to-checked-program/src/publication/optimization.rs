@@ -247,7 +247,21 @@ impl<'a> Propagation<'a> {
             | Op::IntegerEqual { left, right }
             | Op::IntegerLessThan { left, right }
             | Op::IntegerLessOrEqual { left, right } => {
-                let ordering = match (self.read(block, left), self.read(block, right)) {
+                let lhs_fact = self.read(block, left);
+                let rhs_fact = self.read(block, right);
+                if left == right {
+                    if matches!(lhs_fact, Fact::Unseen) {
+                        return Fact::Unseen;
+                    }
+                    return Fact::Boolean(match operation {
+                        Op::IntegerLessThan { .. } => false,
+                        Op::BooleanEqual { .. }
+                        | Op::IntegerEqual { .. }
+                        | Op::IntegerLessOrEqual { .. } => true,
+                        _ => unreachable!(),
+                    });
+                }
+                let ordering = match (lhs_fact, rhs_fact) {
                     (Fact::Varying, _) | (_, Fact::Varying) => return Fact::Varying,
                     (Fact::Unseen, _) | (_, Fact::Unseen) => return Fact::Unseen,
                     (Fact::Boolean(left), Fact::Boolean(right)) => left.cmp(&right),
@@ -320,18 +334,74 @@ impl<'a> Propagation<'a> {
             | Op::SaturatingIntegerAdd { left, right }
             | Op::SaturatingIntegerSubtract { left, right }
             | Op::SaturatingIntegerMultiply { left, right } => {
-                match (self.read(block, left), self.read(block, right)) {
+                let Some(ty) = result_type.as_integer() else {
+                    return Fact::Varying;
+                };
+                if self.integer_type(left) != Some(ty) || self.integer_type(right) != Some(ty) {
+                    return Fact::Varying;
+                }
+                let lhs_fact = self.read(block, left);
+                let rhs_fact = self.read(block, right);
+                let zero = match ty.sign() {
+                    IntegerSign::Signed => IntegerValue::Signed(0),
+                    IntegerSign::Unsigned => IntegerValue::Unsigned(0),
+                };
+                if left == right
+                    && matches!(
+                        operation,
+                        Op::IntegerBitwiseXor { .. }
+                            | Op::WrappingIntegerSubtract { .. }
+                            | Op::SaturatingIntegerSubtract { .. }
+                    )
+                {
+                    return if matches!(lhs_fact, Fact::Unseen) {
+                        Fact::Unseen
+                    } else {
+                        Fact::Integer(zero)
+                    };
+                }
+                match operation {
+                    Op::IntegerBitwiseAnd { .. }
+                    | Op::WrappingIntegerMultiply { .. }
+                    | Op::SaturatingIntegerMultiply { .. }
+                        if matches!(lhs_fact, Fact::Integer(v) if is_int_zero(v))
+                            || matches!(rhs_fact, Fact::Integer(v) if is_int_zero(v)) =>
+                    {
+                        return Fact::Integer(zero);
+                    }
+                    Op::IntegerBitwiseOr { .. }
+                        if matches!(lhs_fact, Fact::Integer(v) if is_int_all_ones(result_type, v))
+                            || matches!(
+                                rhs_fact,
+                                Fact::Integer(v) if is_int_all_ones(result_type, v)
+                            ) =>
+                    {
+                        return all_ones_value(result_type).map_or(Fact::Varying, Fact::Integer);
+                    }
+                    Op::SaturatingIntegerAdd { .. }
+                        if ty.sign() == IntegerSign::Unsigned
+                            && (matches!(
+                                lhs_fact,
+                                Fact::Integer(v) if is_int_all_ones(result_type, v)
+                            ) || matches!(
+                                rhs_fact,
+                                Fact::Integer(v) if is_int_all_ones(result_type, v)
+                            )) =>
+                    {
+                        return all_ones_value(result_type).map_or(Fact::Varying, Fact::Integer);
+                    }
+                    Op::SaturatingIntegerSubtract { .. }
+                        if ty.sign() == IntegerSign::Unsigned
+                            && matches!(lhs_fact, Fact::Integer(v) if is_int_zero(v)) =>
+                    {
+                        return Fact::Integer(zero);
+                    }
+                    _ => {}
+                }
+                match (lhs_fact, rhs_fact) {
                     (Fact::Varying, _) | (_, Fact::Varying) => Fact::Varying,
                     (Fact::Unseen, _) | (_, Fact::Unseen) => Fact::Unseen,
                     (Fact::Integer(lhs), Fact::Integer(rhs)) => {
-                        let Some(ty) = result_type.as_integer() else {
-                            return Fact::Varying;
-                        };
-                        if self.integer_type(left) != Some(ty)
-                            || self.integer_type(right) != Some(ty)
-                        {
-                            return Fact::Varying;
-                        }
                         let folded = match operation {
                             Op::IntegerBitwiseAnd { .. } => ty.bitwise_and(lhs, rhs),
                             Op::IntegerBitwiseOr { .. } => ty.bitwise_or(lhs, rhs),
@@ -351,19 +421,27 @@ impl<'a> Propagation<'a> {
             }
             Op::WrappingIntegerShiftLeft { value, count }
             | Op::WrappingIntegerShiftRight { value, count } => {
-                match (self.read(block, value), self.read(block, count)) {
+                let Some(ty) = result_type.as_integer() else {
+                    return Fact::Varying;
+                };
+                let Some(count_ty) = self.integer_type(count) else {
+                    return Fact::Varying;
+                };
+                if self.integer_type(value) != Some(ty) {
+                    return Fact::Varying;
+                }
+                let lhs_fact = self.read(block, value);
+                let rhs_fact = self.read(block, count);
+                if matches!(lhs_fact, Fact::Integer(v) if is_int_zero(v)) {
+                    return Fact::Integer(match ty.sign() {
+                        IntegerSign::Signed => IntegerValue::Signed(0),
+                        IntegerSign::Unsigned => IntegerValue::Unsigned(0),
+                    });
+                }
+                match (lhs_fact, rhs_fact) {
                     (Fact::Varying, _) | (_, Fact::Varying) => Fact::Varying,
                     (Fact::Unseen, _) | (_, Fact::Unseen) => Fact::Unseen,
                     (Fact::Integer(lhs), Fact::Integer(rhs)) => {
-                        let Some(ty) = result_type.as_integer() else {
-                            return Fact::Varying;
-                        };
-                        let Some(count_ty) = self.integer_type(count) else {
-                            return Fact::Varying;
-                        };
-                        if self.integer_type(value) != Some(ty) {
-                            return Fact::Varying;
-                        }
                         let folded = match operation {
                             Op::WrappingIntegerShiftLeft { .. } => {
                                 ty.wrapping_shift_left(lhs, count_ty, rhs)
