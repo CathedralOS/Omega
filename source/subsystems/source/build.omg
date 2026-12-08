@@ -1,3 +1,6 @@
+use lexer_test.omg as lex_test;
+
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "omega_source" };
+    _ = builder.tests.group::<|lex_test|::LexerTests::run, |lex_test|::with_token_stream>();
 }

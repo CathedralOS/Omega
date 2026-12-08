@@ -48,6 +48,7 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg as pe64;
+use app_test_fixtures.omg as fix;
 
 // --- Helpers ---
 
@@ -590,24 +591,144 @@ machine test_g10_arm64_neon_emit(
     words_ok && neg_un && ok_pk_emit && neg_pk_bad && ok_fuse_emit
 }
 
-// --- Layer 8 Dispatcher (10/10 groups) ---
+machine m15_g1_float_lex_parse(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgMonoIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g1_float_lex_parse(ts, prog, mono, ir, cs));
+}
 
-public machine run_all(
+machine m15_g2_scalar_arith_fma(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgMonoIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g2_scalar_arith_fma(ts, prog, mono, ir, cs));
+}
+
+machine m15_g3_ieee_cmp_soundness(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgMonoIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g3_ieee_cmp_soundness(ts, prog, mono, ir, cs));
+}
+
+machine m15_g4_domains_policies(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgMonoIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g4_domains_policies(ts, prog, mono, ir, cs));
+}
+
+machine m15_g5_conversions(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgMonoIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g5_conversions(ts, prog, mono, ir, cs));
+}
+
+machine m15_g6_simd_int_ops(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgMonoIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g6_simd_int_ops(ts, prog, mono, ir, cs));
+}
+
+machine m15_g7_simd_shuffle_float(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgMonoIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g7_simd_shuffle_float(ts, prog, mono, ir, cs));
+}
+
+machine m15_g8_simd_mem_align(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgMonoIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g8_simd_mem_align(ts, prog, mono, ir, cs));
+}
+
+machine m15_g9_x64_sse2_emit(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
-) -> bool terminates? {
-    test_g1_float_lex_parse(ts, prog, mono, ir, cs)
-        && test_g2_scalar_arith_fma(ts, prog, mono, ir, cs)
-        && test_g3_ieee_cmp_soundness(ts, prog, mono, ir, cs)
-        && test_g4_domains_policies(ts, prog, mono, ir, cs)
-        && test_g5_conversions(ts, prog, mono, ir, cs)
-        && test_g6_simd_int_ops(ts, prog, mono, ir, cs)
-        && test_g7_simd_shuffle_float(ts, prog, mono, ir, cs)
-        && test_g8_simd_mem_align(ts, prog, mono, ir, cs)
-        && test_g9_x64_sse2_emit(ts, prog, mono, ir, cs, out)
-        && test_g10_arm64_neon_emit(ts, prog, mono, ir, cs, out)
+)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g9_x64_sse2_emit(ts, prog, mono, ir, cs, out));
+}
+
+machine m15_g10_arm64_neon_emit(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g10_arm64_neon_emit(ts, prog, mono, ir, cs, out));
 }

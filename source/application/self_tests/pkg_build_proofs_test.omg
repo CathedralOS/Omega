@@ -44,6 +44,7 @@ use {omega_package_manager}/security.omg as sec;
 use {omega_package_manager}/review.omg as rev;
 use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
+use app_test_fixtures.omg as fix;
 
 // --- Compact IR helper for Pass 3 M19 opcode twins ---
 
@@ -416,7 +417,6 @@ machine g9_exclusions_opt_shapes(prog: @mutable |pops|::ProgramArena, ir: @mutab
         && cs.err_kind == |cst|::CHK_BOUNDARY_SHAPE;
 
     excl_pos && excl_neg_trap && excl_neg_hist && ok_opt && sh_pos && sh_neg_erased && sh_neg_slice
-        && g9_build_exclude_service(prog, ir, cs)
 }
 
 machine g9_build_exclude_service_part1(
@@ -475,7 +475,6 @@ machine g9_build_exclude_service_part2(
     ef: @mutable |sa_cor|::ExclFacts
 ) -> bool terminates? {
     let b_pos: @[u8] = "machine unused(b: @mutable BuildPlan) { Build::exclude_service::<Disk>(b); } machine build(builder: @mutable BuildPlan) { Build::select_provider::<TermOut, SilentOut>(builder, windows_x86_64); Build::select_provider::<Disk, SilentDisk>(builder, windows_x86_64); Build::exclude_service::<TermOut>(builder); Build::exclude_service::<TermOut>(builder); }";
-    let p_pos: @[u8] = "public boundary trait TermOut { machine emit() reaches TermOut; } public boundary trait Disk { machine sync() reaches Disk; } public SilentOut satisfies TermOut { machine emit() reaches none {} } public SilentDisk satisfies Disk { machine sync() reaches none {} } machine noop_log() reaches TermOut {} machine dormant() reaches TermOut { TermOut::emit(); } machine dormant_disk() reaches Disk { Disk::sync(); } machine main() reaches TermOut { noop_log(); }";
     mutable excl_mask: u64 = 0;
     mutable err_pos: u64 = 0;
 
@@ -498,26 +497,7 @@ machine g9_build_exclude_service_part2(
         && |cli|::cli_check_loaded_prog_prov_excl(p_par, ts, prog, prov, ef, ir, cs)
         && |cli|::verify_excluded_services_closure_with_facts(p_par, prog, prov, ef, true, 0, 0, 0, excl_mask) == |arena|::CHK_BEHAVIOR_EXCLUDED;
 
-    // 6. Opt-independence: `disable_opt_mask = 0` vs `OPT_ALL_MASK` give identical exclusion verdict on both positive and negative programs:
-    let opt_indep_ok: bool = g9_excl_opt_invariance_leaf(b_pos, p_pos, p_neg_call, ts, prog, cfg, prov, ef, ir, cs);
-
-    // 7. M5a regression twins (B1 OP_IO_CALL/OP_CONST_INT, B3 alias scope + bogus alias, B5 nested uncalled machine, Minor 1 & 2):
-    let m5a_ok: bool = g9_m5a_regression_twins(ts, prog, cfg, prov, ef, ir, cs);
-
-    neg_call && neg_parent && opt_indep_ok && m5a_ok
-}
-
-machine g9_build_exclude_service(
-    prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
-    cs: @mutable |cst|::CheckState
-) -> bool terminates? {
-    mutable ts: |lex|::TokenStream;
-    mutable cfg: |sa_cor|::BuildConfig;
-    mutable prov: |ptab|::ProviderTable;
-    mutable ef: |sa_cor|::ExclFacts;
-    g9_build_exclude_service_part1(prog, ir, cs, @mutable ts, @mutable cfg, @mutable prov, @mutable ef)
-        && g9_build_exclude_service_part2(prog, ir, cs, @mutable ts, @mutable cfg, @mutable prov, @mutable ef)
+    neg_call && neg_parent
 }
 
 machine g9_m5a_twins_b1(
@@ -580,10 +560,7 @@ machine g9_m5a_twins_b3_m1(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |ptab|::ProviderTable,
-    ef: @mutable |sa_cor|::ExclFacts,
-    ir: @mutable |fir|::FlatIR,
-    cs: @mutable |cst|::CheckState
+    prov: @mutable |ptab|::ProviderTable
 ) -> bool terminates? {
     mutable mask: u64 = 0;
     mutable ep: u64 = 0;
@@ -623,22 +600,7 @@ machine g9_m5a_twins_b3_m1(
         && |cli|::resolve_build_policies_with_prog(b_33m, cfg, src_2f, prog, |cli|::TGT_WINDOWS_X86_64, prov, @mutable mask, @mutable ep) == 0
         && mask == 0;
 
-    let r2_ok: bool = g9_r2_regression_twins(src_2f, ts, cfg, prov, ef, prog, ir, cs);
-
-    b3_pos_ok && b3_bogus_rej && b5_ok && m2_ok && m1_ok && r2_ok
-}
-
-machine g9_m5a_regression_twins(
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena,
-    cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |ptab|::ProviderTable,
-    ef: @mutable |sa_cor|::ExclFacts,
-    ir: @mutable |fir|::FlatIR,
-    cs: @mutable |cst|::CheckState
-) -> bool terminates? {
-    g9_m5a_twins_b1(ts, prog, cfg, prov, ef, ir, cs)
-        && g9_m5a_twins_b3_m1(ts, prog, cfg, prov, ef, ir, cs)
+    b3_pos_ok && b3_bogus_rej && b5_ok && m2_ok && m1_ok
 }
 
 machine g9_find_first_bnd_op(prog: @|pops|::ProgramArena, d: u64) -> u64 terminates? {
@@ -820,23 +782,7 @@ machine g9_r2_twins_alias_ambig(
         && |cli|::parse_build_file(b_sp_ambig, ts, cfg, prov)
         && |cli|::resolve_build_policies_with_prog(b_sp_ambig, cfg, src_2f, prog, |cli|::TGT_WINDOWS_X86_64, prov, @mutable svc_m, @mutable ep) == |arena|::CHK_BOUNDARY_UNBOUND;
 
-    let r3_ok: bool = g9_r3_regression_twins(src_2h4, src_2f, ts, cfg, prov, ef, prog, ir, cs);
-
-    un_par_ok && r2_b3_neg && r2_b3_pos && r2_b4_ok && r3_ok
-}
-
-machine g9_r2_regression_twins(
-    src_2f: @[u8],
-    ts: @mutable |lex|::TokenStream,
-    cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |ptab|::ProviderTable,
-    ef: @mutable |sa_cor|::ExclFacts,
-    prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
-    cs: @mutable |cst|::CheckState
-) -> bool terminates? {
-    g9_r2_twins_clk_fs(ts, cfg, prov, ef, prog, ir, cs)
-        && g9_r2_twins_alias_ambig(src_2f, ts, cfg, prov, ef, prog, ir, cs)
+    un_par_ok && r2_b3_neg && r2_b3_pos && r2_b4_ok
 }
 
 machine g9_r3_twins_f1_b1(
@@ -1052,22 +998,7 @@ machine g9_r3_b4_cap129(
     }
 }
 
-machine g9_r3_regression_twins(
-    src_2h4: @[u8],
-    src_2f: @[u8],
-    ts: @mutable |lex|::TokenStream,
-    cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |ptab|::ProviderTable,
-    ef: @mutable |sa_cor|::ExclFacts,
-    prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
-    cs: @mutable |cst|::CheckState
-) -> bool terminates? {
-    g9_r3_twins_f1_b1(src_2h4, ts, cfg, prov, prog)
-        && g9_r3_twins_b2_b3(ts, cfg, prov, ef, prog, ir, cs)
-        && g9_r3_twins_b4(src_2f, ts, cfg, prov, prog)
-        && g9_r4_regression_twins(ts, cfg, prov, ef, prog, ir, cs)
-}
+
 
 machine g9_r4_twins_req_col(
     ts: @mutable |lex|::TokenStream,
@@ -1457,24 +1388,7 @@ machine g9_r7_nt23_sys(
     nt23_ok && sys1_ok
 }
 
-machine g9_r4_regression_twins(
-    ts: @mutable |lex|::TokenStream,
-    cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |ptab|::ProviderTable,
-    ef: @mutable |sa_cor|::ExclFacts,
-    prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
-    cs: @mutable |cst|::CheckState
-) -> bool terminates? {
-    g9_r4_twins_req_col(ts, cfg, prov, ef, prog, ir, cs)
-        && g9_r4_twins_plus_sat(ts, cfg, prov, ef, prog, ir, cs)
-        && g9_r4_twins_sys_dep(ts, cfg, prov, prog)
-        && g9_r5_twins_interp_policy(ts, cfg, prov, prog)
-        && g9_r5_twins_sat_space(ts, cfg, prov, prog)
-        && g9_r7_eu_sel(ts, cfg, prov, ef, prog, ir, cs)
-        && g9_r7_nt1(ts, cfg, prov)
-        && g9_r7_nt23_sys(ts, cfg, prov)
-}
+
 
 machine g9_excl_opt_invariance_leaf(
     b_pos: @[u8],
@@ -1668,25 +1582,386 @@ machine g12_psi_admission_and_struct_pred(prog: @mutable |pops|::ProgramArena, i
     ok_admit && ok_hist && ok_sp_psi && p3_pos && p3_neg_erased && p3_neg_ieee
 }
 
-// Returns 0 if all 12 Layer 12 groups pass, or 1..=12 naming the first failing group.
-public machine run_all_diag(
+machine m19_g1_package_key()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g1_package_key());
+}
+
+machine m19_g2_lockfile()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g2_lockfile());
+}
+
+machine m19_g3_dep_graph()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g3_dep_graph());
+}
+
+machine m19_g4_security_and_review()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g4_security_and_review());
+}
+
+machine m19_g5_test_groups_and_compare()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g5_test_groups_and_compare());
+}
+
+machine m19_g6_component_wx_macos()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g6_component_wx_macos());
+}
+
+machine m19_g7_launch_phys_network(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
-) -> u64 terminates? {
-    transition {
-        !g1_package_key()                              -> 1,
-        !g2_lockfile()                                 -> 2,
-        !g3_dep_graph()                                -> 3,
-        !g4_security_and_review()                      -> 4,
-        !g5_test_groups_and_compare()                  -> 5,
-        !g6_component_wx_macos()                       -> 6,
-        !g7_launch_phys_network(prog, ir, cs)          -> 7,
-        !g8_scoped_config_ocreq()                      -> 8,
-        !g9_exclusions_opt_shapes(prog, ir, cs)        -> 9,
-        !g10_quotients(prog, ir, cs)                   -> 10,
-        !g11_classicality_and_kernel(prog, ir, cs)     -> 11,
-        !g12_psi_admission_and_struct_pred(prog, ir, cs) -> 12,
-        _ -> 0
-    }
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g7_launch_phys_network(prog, ir, cs));
+}
+
+machine m19_g8_scoped_config_ocreq()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g8_scoped_config_ocreq());
+}
+
+machine m19_g9_exclusions_opt_shapes(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g9_exclusions_opt_shapes(prog, ir, cs));
+}
+
+machine m19_g9_exclude_svc_part1(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable prov: |ptab|::ProviderTable;
+    mutable ef: |sa_cor|::ExclFacts;
+    |fix|::require_true(g9_build_exclude_service_part1(prog, ir, cs, ts, @mutable cfg, @mutable prov, @mutable ef));
+}
+
+machine m19_g9_exclude_svc_part2(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable prov: |ptab|::ProviderTable;
+    mutable ef: |sa_cor|::ExclFacts;
+    |fix|::require_true(g9_build_exclude_service_part2(prog, ir, cs, ts, @mutable cfg, @mutable prov, @mutable ef));
+}
+
+machine m19_g9_excl_opt_invariance(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    let b_pos: @[u8] = "machine unused(b: @mutable BuildPlan) { Build::exclude_service::<Disk>(b); } machine build(builder: @mutable BuildPlan) { Build::select_provider::<TermOut, SilentOut>(builder, windows_x86_64); Build::select_provider::<Disk, SilentDisk>(builder, windows_x86_64); Build::exclude_service::<TermOut>(builder); Build::exclude_service::<TermOut>(builder); }";
+    let p_pos: @[u8] = "public boundary trait TermOut { machine emit() reaches TermOut; } public boundary trait Disk { machine sync() reaches Disk; } public SilentOut satisfies TermOut { machine emit() reaches none {} } public SilentDisk satisfies Disk { machine sync() reaches none {} } machine noop_log() reaches TermOut {} machine dormant() reaches TermOut { TermOut::emit(); } machine dormant_disk() reaches Disk { Disk::sync(); } machine main() reaches TermOut { noop_log(); }";
+    let p_neg_call: @[u8] = "public boundary trait TermOut { machine emit() reaches TermOut; } public boundary trait Disk { machine sync() reaches Disk; } public SilentOut satisfies TermOut { machine emit() reaches none {} } public SilentDisk satisfies Disk { machine sync() reaches none {} } machine main() reaches TermOut { TermOut::emit(); }";
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable prov: |ptab|::ProviderTable;
+    mutable ef: |sa_cor|::ExclFacts;
+    |fix|::require_true(g9_excl_opt_invariance_leaf(b_pos, p_pos, p_neg_call, ts, prog, @mutable cfg, @mutable prov, @mutable ef, ir, cs));
+}
+
+machine m19_g9_m5a_twins_b1(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable prov: |ptab|::ProviderTable;
+    mutable ef: |sa_cor|::ExclFacts;
+    |fix|::require_true(g9_m5a_twins_b1(ts, prog, @mutable cfg, @mutable prov, @mutable ef, ir, cs));
+}
+
+machine m19_g9_m5a_twins_b3_m1(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable prov: |ptab|::ProviderTable;
+    |fix|::require_true(g9_m5a_twins_b3_m1(ts, prog, @mutable cfg, @mutable prov));
+}
+
+machine m19_g9_r2_twins_clk_fs(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable prov: |ptab|::ProviderTable;
+    mutable ef: |sa_cor|::ExclFacts;
+    |fix|::require_true(g9_r2_twins_clk_fs(ts, @mutable cfg, @mutable prov, @mutable ef, prog, ir, cs));
+}
+
+machine m19_g9_r2_twins_alias_ambig(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    let src_2f: @[u8] = "other.omgmain.omgpublic boundary trait TermOut { machine emit() reaches TermOut; }public boundary trait TermOut { machine emit() reaches TermOut; } public SilentOut satisfies TermOut { machine emit() reaches none {} } machine main() {}";
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable prov: |ptab|::ProviderTable;
+    mutable ef: |sa_cor|::ExclFacts;
+    |fix|::require_true(g9_r2_twins_alias_ambig(src_2f, ts, @mutable cfg, @mutable prov, @mutable ef, prog, ir, cs));
+}
+
+machine m19_g9_r3_twins_f1_b1(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    let src_2h4: @[u8] = "other.omgmain.omgpublic boundary trait TermOut { machine emit() reaches TermOut; } public OtherSilent satisfies TermOut { machine emit() reaches none {} }use other.omg as other; public boundary trait TermOut { machine emit() reaches TermOut; } public SilentOut satisfies TermOut { machine emit() reaches none {} } machine main() reaches TermOut { TermOut::emit(); }";
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable prov: |ptab|::ProviderTable;
+    |fix|::require_true(g9_r3_twins_f1_b1(src_2h4, ts, @mutable cfg, @mutable prov, prog));
+}
+
+machine m19_g9_r3_twins_b2_b3(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable prov: |ptab|::ProviderTable;
+    mutable ef: |sa_cor|::ExclFacts;
+    |fix|::require_true(g9_r3_twins_b2_b3(ts, @mutable cfg, @mutable prov, @mutable ef, prog, ir, cs));
+}
+
+machine m19_g9_r3_twins_b4(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    let src_2f: @[u8] = "other.omgmain.omgpublic boundary trait TermOut { machine emit() reaches TermOut; }public boundary trait TermOut { machine emit() reaches TermOut; } public SilentOut satisfies TermOut { machine emit() reaches none {} } machine main() {}";
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable prov: |ptab|::ProviderTable;
+    |fix|::require_true(g9_r3_twins_b4(src_2f, ts, @mutable cfg, @mutable prov, prog));
+}
+
+machine m19_g9_r4_twins_req_col(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable prov: |ptab|::ProviderTable;
+    mutable ef: |sa_cor|::ExclFacts;
+    |fix|::require_true(g9_r4_twins_req_col(ts, @mutable cfg, @mutable prov, @mutable ef, prog, ir, cs));
+}
+
+machine m19_g9_r4_twins_plus_sat(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable prov: |ptab|::ProviderTable;
+    mutable ef: |sa_cor|::ExclFacts;
+    |fix|::require_true(g9_r4_twins_plus_sat(ts, @mutable cfg, @mutable prov, @mutable ef, prog, ir, cs));
+}
+
+machine m19_g9_r4_twins_sys_dep(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable prov: |ptab|::ProviderTable;
+    |fix|::require_true(g9_r4_twins_sys_dep(ts, @mutable cfg, @mutable prov, prog));
+}
+
+machine m19_g9_r5_twins_interp_policy(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable prov: |ptab|::ProviderTable;
+    |fix|::require_true(g9_r5_twins_interp_policy(ts, @mutable cfg, @mutable prov, prog));
+}
+
+machine m19_g9_r5_twins_sat_space(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable prov: |ptab|::ProviderTable;
+    |fix|::require_true(g9_r5_twins_sat_space(ts, @mutable cfg, @mutable prov, prog));
+}
+
+machine m19_g9_r7_eu_sel(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable prov: |ptab|::ProviderTable;
+    mutable ef: |sa_cor|::ExclFacts;
+    |fix|::require_true(g9_r7_eu_sel(ts, @mutable cfg, @mutable prov, @mutable ef, prog, ir, cs));
+}
+
+machine m19_g9_r7_nt1(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies |fix|::AppTsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable prov: |ptab|::ProviderTable;
+    |fix|::require_true(g9_r7_nt1(ts, @mutable cfg, @mutable prov));
+}
+
+machine m19_g9_r7_nt23_sys(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies |fix|::AppTsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cfg: |sa_cor|::BuildConfig;
+    mutable prov: |ptab|::ProviderTable;
+    |fix|::require_true(g9_r7_nt23_sys(ts, @mutable cfg, @mutable prov));
+}
+
+machine m19_g10_quotients(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g10_quotients(prog, ir, cs));
+}
+
+machine m19_g11_classicality_and_kernel(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g11_classicality_and_kernel(prog, ir, cs));
+}
+
+machine m19_g12_psi_admission_and_struct_pred(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g12_psi_admission_and_struct_pred(prog, ir, cs));
 }

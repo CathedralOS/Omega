@@ -41,6 +41,7 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/macho64_x64.omg as mx64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/obj_verify.omg as ov;
 use cli/standalone.omg as cli;
+use app_test_fixtures.omg as fix;
 
 // --- Bounds-checked byte helpers ---
 
@@ -512,14 +513,50 @@ machine test_g6_macho64_x64_obj_verify() -> bool terminates? {
         && !neg_cd.ok && neg_cd.err_code == |cst|::CHK_OBJ_ENTRY_OR_RELOC
 }
 
-public machine run_all_diag() -> u8 terminates? {
-    transition {
-        !test_g1_macho64_x64_static() -> 1,
-        !test_g2_macho64_x64_linked_exec() -> 2,
-        !test_g3_macho64_x64_dylib() -> 3,
-        !test_g4_macho64_x64_debug() -> 4,
-        !test_g5_macho64_x64_stream() -> 5,
-        !test_g6_macho64_x64_obj_verify() -> 6,
-        _ -> 0
-    }
+machine macho64_x64_g1_static()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g1_macho64_x64_static());
+}
+
+machine macho64_x64_g2_linked_exec()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g2_macho64_x64_linked_exec());
+}
+
+machine macho64_x64_g3_dylib()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g3_macho64_x64_dylib());
+}
+
+machine macho64_x64_g4_debug()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g4_macho64_x64_debug());
+}
+
+machine macho64_x64_g5_stream()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g5_macho64_x64_stream());
+}
+
+machine macho64_x64_g6_obj_verify()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g6_macho64_x64_obj_verify());
 }

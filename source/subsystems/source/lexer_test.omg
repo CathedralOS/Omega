@@ -227,20 +227,145 @@ machine test_lex_use_digit_prefixed_segments(ts: @mutable |lex|::TokenStream) ->
     ok && pure_ok && after_ok && bad
 }
 
-public machine run_all(ts: @mutable |lex|::TokenStream) -> bool terminates? {
-    |lex|::lifecycle_example(ts)
-        && test_lex_empty(ts)
-        && test_lex_basic(ts)
-        && test_lex_keyword_prefixes_and_retired(ts)
-        && test_lex_comments_and_ops(ts)
-        && test_lex_eof_single_ops(ts)
-        && test_lex_string_escapes(ts)
-        && test_lex_neg_bad_escapes(ts)
-        && test_lex_neg_whitespace_and_illegal(ts)
-        && test_high_byte_after_ident(ts, 128)
-        && test_lex_neg_unterminated(ts)
-        && test_lex_int_radix_and_suffixes(ts)
-        && test_lex_neg_bad_int_literals(ts)
-        && test_lex_use_digit_components(ts)
-        && test_lex_use_digit_prefixed_segments(ts)
+public trait LexerTests {
+    machine run(ts: @mutable |lex|::TokenStream) crashes? Trap terminates?;
+}
+
+public data LexerTestFn = machine(ts: @mutable |lex|::TokenStream) crashes? Trap terminates?;
+
+public machine with_token_stream<const Test: LexerTestFn>()
+crashes? Trap
+terminates?
+{
+    mutable ts: |lex|::TokenStream;
+    Test(@mutable ts);
+}
+
+machine require_true(ok: bool) crashes? Trap {
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {}
+    machine fail() crashes? Trap { crash Trap; }
+}
+
+machine lex_lifecycle_example(ts: @mutable |lex|::TokenStream)
+    satisfies LexerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|lex|::lifecycle_example(ts));
+}
+
+machine lex_empty(ts: @mutable |lex|::TokenStream)
+    satisfies LexerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_lex_empty(ts));
+}
+
+machine lex_basic(ts: @mutable |lex|::TokenStream)
+    satisfies LexerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_lex_basic(ts));
+}
+
+machine lex_keyword_prefixes_and_retired(ts: @mutable |lex|::TokenStream)
+    satisfies LexerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_lex_keyword_prefixes_and_retired(ts));
+}
+
+machine lex_comments_and_ops(ts: @mutable |lex|::TokenStream)
+    satisfies LexerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_lex_comments_and_ops(ts));
+}
+
+machine lex_eof_single_ops(ts: @mutable |lex|::TokenStream)
+    satisfies LexerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_lex_eof_single_ops(ts));
+}
+
+machine lex_string_escapes(ts: @mutable |lex|::TokenStream)
+    satisfies LexerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_lex_string_escapes(ts));
+}
+
+machine lex_neg_bad_escapes(ts: @mutable |lex|::TokenStream)
+    satisfies LexerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_lex_neg_bad_escapes(ts));
+}
+
+machine lex_neg_whitespace_and_illegal(ts: @mutable |lex|::TokenStream)
+    satisfies LexerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_lex_neg_whitespace_and_illegal(ts));
+}
+
+machine lex_high_byte_after_ident(ts: @mutable |lex|::TokenStream)
+    satisfies LexerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_high_byte_after_ident(ts, 128));
+}
+
+machine lex_neg_unterminated(ts: @mutable |lex|::TokenStream)
+    satisfies LexerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_lex_neg_unterminated(ts));
+}
+
+machine lex_int_radix_and_suffixes(ts: @mutable |lex|::TokenStream)
+    satisfies LexerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_lex_int_radix_and_suffixes(ts));
+}
+
+machine lex_neg_bad_int_literals(ts: @mutable |lex|::TokenStream)
+    satisfies LexerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_lex_neg_bad_int_literals(ts));
+}
+
+machine lex_use_digit_components(ts: @mutable |lex|::TokenStream)
+    satisfies LexerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_lex_use_digit_components(ts));
+}
+
+machine lex_use_digit_prefixed_segments(ts: @mutable |lex|::TokenStream)
+    satisfies LexerTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_lex_use_digit_prefixed_segments(ts));
 }

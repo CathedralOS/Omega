@@ -1,4 +1,9 @@
 use {omega}/build/dependency.omg;
+use index_test.omg as index_test;
+use lower_test.omg as lower_test;
+use case_copies_test.omg as case_copies_test;
+use check_test.omg as check_test;
+use soundness_test.omg as soundness_test;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "compiler_source_to_psi" };
@@ -14,4 +19,9 @@ machine build(builder: @mutable BuildPlan) {
     let bignum: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
         location: "../../../foundation/bignum"
     }));
+    _ = builder.tests.group::<|index_test|::IndexTests::run, |index_test|::with_index_arenas>();
+    _ = builder.tests.group::<|lower_test|::LowerTests::run, |lower_test|::with_lower_arenas>();
+    _ = builder.tests.group::<|case_copies_test|::CheckIrTests::run, |case_copies_test|::with_check_ir>();
+    _ = builder.tests.group::<|check_test|::CheckTests::run, |check_test|::with_check_arenas>();
+    _ = builder.tests.group::<|soundness_test|::SoundnessTests::run, |soundness_test|::with_soundness_arenas>();
 }

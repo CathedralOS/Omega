@@ -5,15 +5,25 @@
       "main.omg"
     ],
     "uses": [
-      "kernel"
+      "kernel",
+      "kernel_test"
     ],
     "root": "tests/fixtures/bootstrap/kernel_terms/pass/self_test"
+  },
+  {
+    "name": "kernel_test",
+    "role": 1,
+    "files": [
+      "math_kernel_test.omg"
+    ],
+    "uses": [
+      "kernel"
+    ]
   },
   {
     "name": "kernel",
     "role": 1,
     "files": [
-      "math_kernel_test.omg",
       "certificate.omg",
       "signature.omg",
       "quotient.omg",

@@ -135,3 +135,48 @@ machine block(ir: @mutable |fir|::FlatIR, first: u64, last: u64)
 requires first <= last && last < 1024 terminates? {
     _ = |fir|::push_block(ir, |fir|::Block { first_inst: first, inst_count: last - first + 1, term_inst: last }, 0);
 }
+
+public trait CheckIrTests {
+    machine run(
+        prog: @mutable |pops|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |cst|::CheckState
+    ) crashes? Trap terminates?;
+}
+
+public data CheckIrTestFn = machine(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) crashes? Trap terminates?;
+
+public machine with_check_ir<const Test: CheckIrTestFn>()
+crashes? Trap
+terminates?
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |fir|::FlatIR;
+    mutable cs: |cst|::CheckState;
+    Test(@mutable prog, @mutable ir, @mutable cs);
+}
+
+machine require_true(ok: bool) crashes? Trap {
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {}
+    machine fail() crashes? Trap { crash Trap; }
+}
+
+machine check_copied_case_guards(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckIrTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(copied_case_guards(prog, ir, cs));
+}

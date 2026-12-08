@@ -23,6 +23,7 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64_arm64.omg as elf64_a64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64_arm64.omg as pe64_a64;
 use self_tests/e2e_helpers.omg as e2e;
+use app_test_fixtures.omg as fix;
 
 machine images_equal(a: @|pe64|::Pe64Image, b: @|pe64|::Pe64Image) -> bool terminates? {
     transition a.ok && b.ok && a.len == 66560 && b.len == 66560 && a.dirty_code_end == b.dirty_code_end && a.dirty_code_end <= 66048 {
@@ -636,126 +637,6 @@ machine test_pe64_scaled_arena_and_fnv1a_lookup(
     let ok_u: bool = !|e2e|::compile_program_to_pe64_mono(@unk[..], ts, prog, mono, ir, cs, out, img) && !img.ok;
 
     ok_p && ok_d && ok_u
-}
-
-public machine run_shard_0(
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena,
-    mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
-    cs: @mutable |cst|::CheckState,
-    out: @mutable |obuf|::OutputBuffer,
-    img: @mutable |pe64|::Pe64Image
-) -> bool terminates? {
-    |e2e|::pe64_lifecycle_example(ts, prog, mono, ir, cs, out, img)
-        && |e2e|::elf64_lifecycle_example(ts, prog, ir, cs, out)
-        && test_pe64_multi_machine_and_determinism(ts, prog, mono, ir, cs, out, img)
-        && test_pe64_neg_rejects_bad_program(ts, prog, mono, ir, cs, out, img)
-        && test_pe64_multi_file_modules(ts, prog, mono, ir, cs, out, img)
-        && test_pe64_nested_tail_loop_and_match(ts, prog, mono, ir, cs, out, img)
-        && test_elf64_same_output_buffer(ts, prog, mono, ir, cs, out, img)
-        && test_pe64_mutable_borrow_param(ts, prog, mono, ir, cs, out, img)
-        && test_pe64_strings_and_wrapping(ts, prog, mono, ir, cs, out, img)
-}
-
-public machine run_shard_1(
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena,
-    mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
-    cs: @mutable |cst|::CheckState,
-    out: @mutable |obuf|::OutputBuffer,
-    img: @mutable |pe64|::Pe64Image
-) -> bool terminates? {
-    test_pe64_multi_arm_transition(ts, prog, mono, ir, cs, out, img)
-        && test_pe64_win32_io_intrinsics(ts, prog, mono, ir, cs, out, img)
-        && test_pe64_slices_and_relational_bounds(ts, prog, mono, ir, cs, out, img)
-        && test_pe64_radix_escapes_and_slice_lit(ts, prog, mono, ir, cs, out, img)
-        && test_pe64_pratt_precedence(ts, prog, mono, ir, cs, out, img)
-        && test_pe64_short_circuit_and_or(ts, prog, mono, ir, cs, out, img)
-        && test_pe64_lazy_match(ts, prog, mono, ir, cs, out, img)
-        && test_pe64_signed_ints_and_negation(ts, prog, mono, ir, cs, out, img)
-        && test_pe64_bitwise_layout_and_nested_data(ts, prog, mono, ir, cs, out, img)
-        && test_pe64_mut_slices_and_subslices(ts, prog, mono, ir, cs, out, img)
-        && test_pe64_sums_and_exhaustiveness(ts, prog, mono, ir, cs, out, img)
-}
-
-public machine run_shard_2(
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena,
-    mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
-    cs: @mutable |cst|::CheckState,
-    out: @mutable |obuf|::OutputBuffer,
-    img: @mutable |pe64|::Pe64Image
-) -> bool terminates? {
-    test_pe64_range_and_record_patterns(ts, prog, mono, ir, cs, out, img)
-        && test_pe64_never_type(ts, prog, mono, ir, cs, out, img)
-        && test_pe64_general_contracts(ts, prog, mono, ir, cs, out, img)
-        && test_pe64_loop_invariants(ts, prog, mono, ir, cs, out, img)
-        && run_m4_abi_and_scaling(ts, prog, mono, ir, cs, out, img)
-        && run_m5_ownership_and_lifetimes(ts, prog, mono, ir, cs, out, img)
-        && run_m6_generics_and_mono(ts, prog, mono, ir, cs, out, img)
-}
-
-public machine run_shard_3(
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena,
-    mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
-    cs: @mutable |cst|::CheckState,
-    out: @mutable |obuf|::OutputBuffer,
-    img: @mutable |pe64|::Pe64Image
-) -> bool terminates? {
-    run_m7_traits_and_boundaries(ts, prog, mono, ir, cs, out, img)
-        && run_m8_effects_and_process_exit(ts, prog, mono, ir, cs, out, img)
-        && run_m9_domains_and_cleanup(ts, prog, mono, ir, cs, out, img)
-        && run_m10_termination(ts, prog, mono, ir, cs, out, img)
-        && run_m11_proof_kernel(ts, prog, mono, ir, cs, out, img)
-        && run_m12_resources_and_authority(ts, prog, mono, ir, cs, out, img)
-        && run_m13_layouts_codecs_recasts(ts, prog, mono, ir, cs, out, img)
-        && test_pe64_stage3_streaming_and_selfhost_imports()
-        && test_macos_x86_64_and_6target_streaming(ts, prog, ir, cs, out)
-        && run_multi_target_repeat_determinism(ts, prog, mono, ir, cs, out)
-}
-
-public machine run_shard_3_diag(
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena,
-    mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
-    cs: @mutable |cst|::CheckState,
-    out: @mutable |obuf|::OutputBuffer,
-    img: @mutable |pe64|::Pe64Image
-) -> u64 terminates? {
-    transition run_m7_traits_and_boundaries(ts, prog, mono, ir, cs, out, img) { true -> s2(ts, prog, mono, ir, cs, out, img), _ -> 1 }
-    machine s2(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> u64 terminates? { transition run_m8_effects_and_process_exit(ts, prog, mono, ir, cs, out, img) { true -> s3(ts, prog, mono, ir, cs, out, img), _ -> 2 } }
-    machine s3(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> u64 terminates? { transition run_m9_domains_and_cleanup(ts, prog, mono, ir, cs, out, img) { true -> s4(ts, prog, mono, ir, cs, out, img), _ -> 3 } }
-    machine s4(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> u64 terminates? { transition run_m10_termination(ts, prog, mono, ir, cs, out, img) { true -> s5(ts, prog, mono, ir, cs, out, img), _ -> 4 } }
-    machine s5(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> u64 terminates? { transition run_m11_proof_kernel(ts, prog, mono, ir, cs, out, img) { true -> s6(ts, prog, mono, ir, cs, out, img), _ -> 5 } }
-    machine s6(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> u64 terminates? { transition run_m12_resources_and_authority(ts, prog, mono, ir, cs, out, img) { true -> s7(ts, prog, mono, ir, cs, out, img), _ -> 6 } }
-    machine s7(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> u64 terminates? { transition run_m13_layouts_codecs_recasts(ts, prog, mono, ir, cs, out, img) { true -> s8(ts, prog, mono, ir, cs, out, img), _ -> 7 } }
-    machine s8(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> u64 terminates? { transition test_pe64_stage3_streaming_and_selfhost_imports() { true -> s9(ts, prog, mono, ir, cs, out), _ -> 8 } }
-    machine s9(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
-        let d9: u64 = test_macos_x86_64_and_6target_streaming_diag(ts, prog, ir, cs, out);
-        transition d9 == 0 { true -> s10(ts, prog, mono, ir, cs, out), _ -> d9 }
-    }
-    machine s10(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? { transition run_multi_target_repeat_determinism(ts, prog, mono, ir, cs, out) { true -> 0, _ -> 10 } }
-}
-
-public machine run_all(
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena,
-    mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
-    cs: @mutable |cst|::CheckState,
-    out: @mutable |obuf|::OutputBuffer,
-    img: @mutable |pe64|::Pe64Image
-) -> bool terminates? {
-    run_shard_0(ts, prog, mono, ir, cs, out, img)
-        && run_shard_1(ts, prog, mono, ir, cs, out, img)
-        && run_shard_2(ts, prog, mono, ir, cs, out, img)
-        && run_shard_3(ts, prog, mono, ir, cs, out, img)
 }
 
 machine test_pe64_m5_affine_copy_linear(
@@ -1666,4 +1547,713 @@ machine test_macos_x86_64_and_6target_streaming(
     out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
     test_macos_x86_64_and_6target_streaming_diag(ts, prog, ir, cs, out) == 0
+}
+
+machine pe64_lifecycle_example(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(|e2e|::pe64_lifecycle_example(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_elf64_lifecycle_example(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(|e2e|::elf64_lifecycle_example(ts, prog, ir, cs, out));
+}
+
+machine pe64_stage3_streaming_and_selfhost_imports()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_stage3_streaming_and_selfhost_imports());
+}
+
+machine pe64_macos_x86_64_and_6target_streaming(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_macos_x86_64_and_6target_streaming(ts, prog, ir, cs, out));
+}
+
+machine pe64_macho64_arm64_repeat_determinism(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_macho64_arm64_repeat_determinism(ts, prog, mono, ir, cs, out));
+}
+
+machine pe64_elf64_arm64_repeat_determinism(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_elf64_arm64_repeat_determinism(ts, prog, mono, ir, cs, out));
+}
+
+machine pe64_pe64_arm64_repeat_determinism(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_arm64_repeat_determinism(ts, prog, mono, ir, cs, out));
+}
+
+machine pe64_elf64_x64_repeat_determinism(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_elf64_x64_repeat_determinism(ts, prog, ir, cs, out));
+}
+
+machine pe64_multi_machine_and_determinism(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_multi_machine_and_determinism(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_neg_rejects_bad_program(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_neg_rejects_bad_program(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_multi_file_modules(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_multi_file_modules(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_nested_tail_loop_and_match(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_nested_tail_loop_and_match(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_elf64_same_output_buffer(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_elf64_same_output_buffer(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_mutable_borrow_param(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_mutable_borrow_param(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_strings_and_wrapping(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_strings_and_wrapping(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_multi_arm_transition(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_multi_arm_transition(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_win32_io_intrinsics(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_win32_io_intrinsics(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_slices_and_relational_bounds(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_slices_and_relational_bounds(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_radix_escapes_and_slice_lit(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_radix_escapes_and_slice_lit(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_pratt_precedence(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_pratt_precedence(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_short_circuit_and_or(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_short_circuit_and_or(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_lazy_match(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_lazy_match(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_signed_ints_and_negation(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_signed_ints_and_negation(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_bitwise_layout_and_nested_data(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_bitwise_layout_and_nested_data(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_mut_slices_and_subslices(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_mut_slices_and_subslices(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_sums_and_exhaustiveness(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_sums_and_exhaustiveness(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_range_and_record_patterns(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_range_and_record_patterns(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_never_type(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_never_type(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_general_contracts(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_general_contracts(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_loop_invariants(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_loop_invariants(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_win64_6arg_and_sysv64_8arg(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    mutable elf: |elf64|::Elf64Image;
+    |fix|::require_true(test_pe64_win64_6arg_and_sysv64_8arg(ts, prog, mono, ir, cs, out, img, @mutable elf));
+}
+
+machine pe64_byval_record_slice_and_sret(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    mutable elf: |elf64|::Elf64Image;
+    |fix|::require_true(test_pe64_byval_record_slice_and_sret(ts, prog, mono, ir, cs, out, img, @mutable elf));
+}
+
+machine pe64_scaled_arena_and_fnv1a_lookup(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_scaled_arena_and_fnv1a_lookup(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_m5_affine_copy_linear(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_m5_affine_copy_linear(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_m5_nll_reborrow_and_write(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_m5_nll_reborrow_and_write(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_m5_lifetimes_and_restoration(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_m5_lifetimes_and_restoration(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_m6_generics_const_width_and_aliases(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_m6_generics_const_width_and_aliases(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_m6_bounds_type_eq_and_nested(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_m6_bounds_type_eq_and_nested(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_m7_traits_satisfies_and_boundaries(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_m7_traits_satisfies_and_boundaries(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_m8_effects_crash_and_process_exit(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_m8_effects_crash_and_process_exit(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_m9_domains_policies_and_cleanup(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_m9_domains_policies_and_cleanup(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_m10_termination_and_zero_overhead(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_m10_termination_and_zero_overhead(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_m11_proof_kernel_and_zero_bytes(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_m11_proof_kernel_and_zero_bytes(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_m12_atomics_tso_and_zero_work_bytes(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_m12_atomics_tso_and_zero_work_bytes(ts, prog, mono, ir, cs, out, img));
+}
+
+machine pe64_m13_layouts_recasts_and_wire_be(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+)
+    satisfies |fix|::AppPe64Tests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_pe64_m13_layouts_recasts_and_wire_be(ts, prog, mono, ir, cs, out, img));
 }

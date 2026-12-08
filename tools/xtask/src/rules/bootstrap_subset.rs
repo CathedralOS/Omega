@@ -420,6 +420,16 @@ pub(super) fn bootstrap_subset_violations(root: &Path) -> Vec<String> {
     }
 
     for path in files {
+        // Test modules (`*_test.omg`) are outside the self-host compiler closure
+        // and use full-Omega requirement traits and generic test adapters
+        // (matching `boundary/source_pipeline.rs`).
+        if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with("_test.omg"))
+        {
+            continue;
+        }
         let rel = path
             .strip_prefix(root)
             .unwrap_or(&path)

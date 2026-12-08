@@ -669,6 +669,38 @@ public machine demo(x: @[u8]) -> u64 requires x.length > 0 terminates? {
     let empty = ScratchRepository::new();
     let missing = bootstrap_subset_violations(&empty.root);
     assert_eq!(missing.len(), SELF_HOST_SUBSET_ROOTS.len());
+
+    // `*_test.omg` modules under guarded roots are exempt from the subset check,
+    // while non-test `.omg` files in the same root still fail.
+    for dir in SELF_HOST_SUBSET_ROOTS {
+        fs::create_dir_all(empty.root.join(dir)).unwrap();
+    }
+    let compiler_dir = empty.root.join("source/subsystems/compiler/math-kernel");
+    fs::create_dir_all(&compiler_dir).unwrap();
+    fs::write(
+        compiler_dir.join("math_kernel_test.omg"),
+        "public trait Tests { machine run() crashes? Trap; }\n\
+         public data TestFn = machine() crashes? Trap;\n\
+         public machine adapter<const Test: TestFn>() crashes? Trap { Test(); }\n\
+         machine g1() satisfies Tests::run crashes? Trap {}\n",
+    )
+    .unwrap();
+    assert!(
+        bootstrap_subset_violations(&empty.root).is_empty(),
+        "expected *_test.omg to be exempt from bootstrap subset check"
+    );
+
+    fs::write(
+        compiler_dir.join("prod.omg"),
+        "public trait ProdTrait { machine go(); }\n",
+    )
+    .unwrap();
+    let prod_violations = bootstrap_subset_violations(&empty.root);
+    assert_eq!(prod_violations.len(), 1, "{prod_violations:?}");
+    assert!(
+        prod_violations[0].contains("prod.omg") && prod_violations[0].contains("trait"),
+        "{prod_violations:?}"
+    );
 }
 
 #[test]

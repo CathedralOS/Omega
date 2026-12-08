@@ -1,6 +1,6 @@
 // Support file: Layer 17 (M24 — 1:1 Port of source-rust sMLTT Mathematical Proof Kernel).
 // 12 positive/negative twin groups covering Layers A, B, and C.
-// MathKernelState (~112 KiB) is allocated ONLY inside `run_all_diag()` (leaf frame).
+// MathKernelState (~112 KiB) is allocated ONLY inside `with_math_kernel()` (test adapter frame).
 
 use levels.omg as lvl;
 use term.omg as tm;
@@ -675,55 +675,6 @@ machine test_authored_foundation(ks: @mutable |cert|::MathKernelState) -> bool t
     }
 }
 
-// Leaf-frame dispatcher: allocates MathKernelState (~112 KiB) ONLY here and passes `@mutable ks`.
-// Returns 0 on all groups passing, or 1..14 identifying the first failing group.
-public machine run_all_diag() -> u32 terminates? {
-    mutable ks: |cert|::MathKernelState;
-    transition test_g1_levels(@mutable ks) { true -> g2(@mutable ks), _ -> 1 }
-    machine g2(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
-        transition test_g2_term_and_subst(ks) { true -> g3(ks), _ -> 2 }
-    }
-    machine g3(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
-        transition test_g3_whnf_and_budget(ks) { true -> g4(ks), _ -> 3 }
-    }
-    machine g4(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
-        transition test_g4_typing_and_eta(ks) { true -> g5(ks), _ -> 4 }
-    }
-    machine g5(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
-        transition test_g5_strict_and_id(ks) { true -> g6(ks), _ -> 5 }
-    }
-    machine g6(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
-        transition test_g6_signature_and_closure(ks) { true -> g7(ks), _ -> 6 }
-    }
-    machine g7(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
-        transition test_g7_nat_inductive(ks) { true -> g8(ks), _ -> 7 }
-    }
-    machine g8(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
-        transition test_g8_mutual_even_odd(ks) { true -> g9(ks), _ -> 8 }
-    }
-    machine g9(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
-        transition test_g9_quotient_scheme(ks) { true -> g10(ks), _ -> 9 }
-    }
-    machine g10(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
-        transition test_g10_well_founded_acc(ks) { true -> g11(ks), _ -> 10 }
-    }
-    machine g11(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
-        transition test_g11_retaining_and_cache(ks) { true -> g12(ks), _ -> 11 }
-    }
-    machine g12(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
-        transition test_g12_certificates_and_batch(ks) { true -> g13(ks), _ -> 12 }
-    }
-    machine g13(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
-        transition test_g13_ast_lowering_and_quotient_wiring(ks) { true -> g14(ks), _ -> 13 }
-    }
-    machine g14(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
-        transition test_authored_foundation(ks) { true -> g15(ks), _ -> 14 }
-    }
-    machine g15(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
-        transition test_data_fields_and_machine_axioms(ks) { true -> 0, _ -> 15 }
-    }
-}
-
 // Data type axioms (`MATH_AXIOM_TYPE0`), record field projections (`MATH_AXIOM_FIELD_PROJ`),
 // and cross-file machine signatures type-check `int_pair_equivalent`-shaped propositions while
 // rejecting unknown fields, ill-typed applications, and private cross-file references.
@@ -803,6 +754,306 @@ machine test_data_fields_and_machine_axioms(ks: @mutable |cert|::MathKernelState
     }
 }
 
-public machine run_all() -> bool terminates? {
-    run_all_diag() == 0
+public trait MathKernelTests {
+    machine run(ks: @mutable |cert|::MathKernelState) crashes? Trap terminates?;
+}
+
+public data MathKernelTestFn = machine(ks: @mutable |cert|::MathKernelState) crashes? Trap terminates?;
+
+public machine with_math_kernel<const Test: MathKernelTestFn>()
+crashes? Trap
+terminates?
+{
+    mutable ks: |cert|::MathKernelState;
+    Test(@mutable ks);
+}
+
+machine require_true(ok: bool) crashes? Trap {
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {}
+    machine fail() crashes? Trap { crash Trap; }
+}
+
+machine g1_levels(ks: @mutable |cert|::MathKernelState)
+    satisfies MathKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_g1_levels(ks));
+}
+
+machine g2_term_and_subst(ks: @mutable |cert|::MathKernelState)
+    satisfies MathKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_g2_term_and_subst(ks));
+}
+
+machine g3_whnf_and_budget(ks: @mutable |cert|::MathKernelState)
+    satisfies MathKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_g3_whnf_and_budget(ks));
+}
+
+machine g4_typing_and_eta(ks: @mutable |cert|::MathKernelState)
+    satisfies MathKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_g4_typing_and_eta(ks));
+}
+
+machine g5_strict_and_id(ks: @mutable |cert|::MathKernelState)
+    satisfies MathKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_g5_strict_and_id(ks));
+}
+
+machine g6_signature_and_closure(ks: @mutable |cert|::MathKernelState)
+    satisfies MathKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_g6_signature_and_closure(ks));
+}
+
+machine g7_nat_inductive(ks: @mutable |cert|::MathKernelState)
+    satisfies MathKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_g7_nat_inductive(ks));
+}
+
+machine g8_mutual_even_odd(ks: @mutable |cert|::MathKernelState)
+    satisfies MathKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_g8_mutual_even_odd(ks));
+}
+
+machine g9a_quotient_scheme_and_closures(ks: @mutable |cert|::MathKernelState)
+    satisfies MathKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    |cert|::math_kernel_reset(ks);
+    mutable decls: [|tm|::Declaration; 64];
+    let n: u32 = |quot|::quotient_scheme(@mutable ks.la, @mutable ks.ta, @mutable decls);
+    mutable b: |lvl|::Budget = |lvl|::budget_new(200000);
+    let sr: |sig|::SigCheckRes = check_sig_n(ks, @decls, n, @mutable b);
+    let cl_trans: u64 = |sig|::declaration_assumption_closure(@ks.ta, @ks.sa, |quot|::QUOTIENT_ID_TRANS);
+    let cl_lb: u64 = |sig|::declaration_assumption_closure(@ks.ta, @ks.sa, |quot|::QUOTIENT_LIFT_BETA);
+    let cl_cov: u64 = |sig|::declaration_assumption_closure(@ks.ta, @ks.sa, |quot|::QUOTIENT_COVERAGE);
+    let beta_bit: u64 = (1 as u64) << 8;
+    let eff_bit: u64 = (1 as u64) << 5;
+    require_true(
+        n == 20 && sr.err == |lvl|::ERR_OK
+            && cl_trans == 0
+            && (cl_lb & beta_bit) != 0
+            && (cl_lb & eff_bit) == 0
+            && (cl_cov & beta_bit) == 0
+    );
+}
+
+machine g9b_quotient_scheme_negative(ks: @mutable |cert|::MathKernelState)
+    satisfies MathKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    |cert|::math_kernel_reset(ks);
+    mutable decls: [|tm|::Declaration; 64];
+    let n: u32 = |quot|::quotient_scheme(@mutable ks.la, @mutable ks.ta, @mutable decls);
+    mutable b: |lvl|::Budget = |lvl|::budget_new(200000);
+    let sr_prefix: |sig|::SigCheckRes = check_sig_n(ks, @decls, 4, @mutable b);
+    let two_bad: u32 = |tm|::term_two(@mutable ks.ta);
+    decls[4] = |tm|::decl_assumption(2, two_bad);
+    ks.sa.count = 4;
+    let sr_bad: |sig|::SigCheckRes = |sig|::extend_signature(@mutable ks.la, @mutable ks.ta, @mutable ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, @decls[4..7], @mutable b);
+    require_true(
+        n == 20 && sr_prefix.err == |lvl|::ERR_OK
+            && sr_bad.err != |lvl|::ERR_OK && sr_bad.failed_decl == 6
+    );
+}
+
+machine g10_well_founded_acc(ks: @mutable |cert|::MathKernelState)
+    satisfies MathKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_g10_well_founded_acc(ks));
+}
+
+machine g11_retaining_and_cache(ks: @mutable |cert|::MathKernelState)
+    satisfies MathKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_g11_retaining_and_cache(ks));
+}
+
+machine g12_certificates_and_batch(ks: @mutable |cert|::MathKernelState)
+    satisfies MathKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_g12_certificates_and_batch(ks));
+}
+
+machine g13a_quotient_scheme(ks: @mutable |cert|::MathKernelState)
+    satisfies MathKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable b: |lvl|::Budget = |lvl|::budget_new(200000);
+    |cert|::math_kernel_reset(ks);
+    let q_ok: u8 = |cert|::verify_quotient_scheme(ks, @mutable b);
+    require_true(q_ok == |lvl|::ERR_OK);
+}
+
+machine g13b_quotient_cert_pos(ks: @mutable |cert|::MathKernelState)
+    satisfies MathKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable b: |lvl|::Budget = |lvl|::budget_new(200000);
+    |cert|::math_kernel_reset(ks);
+    let two: u32 = |tm|::term_two(@mutable ks.ta);
+    let z0: u32 = |tm|::term_two_zero(@mutable ks.ta);
+    mutable qc_pos: |cert|::MathematicalCertificate = |cert|::cert_closed(z0, two);
+    let qc_pos_err: u8 = |cert|::verify_quotient_certificate(ks, @mutable qc_pos, @mutable b);
+    require_true(qc_pos_err == |lvl|::ERR_OK);
+}
+
+machine g13c_quotient_cert_neg(ks: @mutable |cert|::MathKernelState)
+    satisfies MathKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable b: |lvl|::Budget = |lvl|::budget_new(200000);
+    |cert|::math_kernel_reset(ks);
+    let two: u32 = |tm|::term_two(@mutable ks.ta);
+    mutable qc_neg: |cert|::MathematicalCertificate = |cert|::cert_closed(two, two);
+    let qc_neg_err: u8 = |cert|::verify_quotient_certificate(ks, @mutable qc_neg, @mutable b);
+    require_true(qc_neg_err == |lvl|::ERR_TYPE_MISMATCH);
+}
+
+machine g13d_ast_lowering_pos(ks: @mutable |cert|::MathKernelState)
+    satisfies MathKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable b: |lvl|::Budget = |lvl|::budget_new(200000);
+    let src_pos: @[u8] = "A|Type 0|id_two|(x : Two) -> Two|\\x : Two. x|id_a|(x : A) -> A|\\x : A. x|eq_zero|Id(Two, false, false)|refl(Two, false)|MyNat|MyNat -> MyNat|Q|Two|id_two(true)";
+    mutable aliases: [|cert|::MathImport; 1];
+    mutable parameters: [|cert|::MathParameter; 1];
+    mutable d_pos: [|cert|::MathDeclDesc; 7];
+    d_pos[0] = |cert|::math_decl_axiom(0, 1, 2, 6);
+    d_pos[1] = |cert|::math_decl_theorem(9, 6, 16, 16, 33, 11);
+    d_pos[2] = |cert|::math_decl_theorem(45, 4, 50, 12, 63, 9);
+    d_pos[3] = |cert|::math_decl_theorem(73, 7, 81, 21, 103, 16);
+    mutable d_nat: |cert|::MathDeclDesc = |cert|::math_decl_empty();
+    d_nat.kind = |cert|::MATH_DECL_INDUCTIVE;
+    d_nat.name_start = 120; d_nat.name_len = 5;
+    d_nat.type_start = 2;   d_nat.type_len = 6;
+    d_nat.ctor_count = 2;
+    d_nat.ctor_type_start[0] = 120; d_nat.ctor_type_len[0] = 5;
+    d_nat.ctor_type_start[1] = 126; d_nat.ctor_type_len[1] = 14;
+    d_pos[4] = d_nat;
+    d_pos[5] = |cert|::math_decl_quotient(141, 1, |cert|::QUOT_FLAG_REQUIRED, 2, 6);
+    d_pos[6] = |cert|::math_decl_proof_term(143, 3, 147, 12);
+
+    let r_pos: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src_pos, @d_pos[0..7], @aliases[0..0], @parameters[0..0], @mutable b);
+    require_true(
+        r_pos.err == |lvl|::ERR_OK
+            && r_pos.verified_count == 7
+            && (r_pos.assumption_mask & 1u64) != 0
+    );
+}
+
+machine g13e_ast_lowering_neg_quotient(ks: @mutable |cert|::MathKernelState)
+    satisfies MathKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable b: |lvl|::Budget = |lvl|::budget_new(200000);
+    let src_n3: @[u8] = "Bad|Type 0|(Bad -> Two) -> Bad";
+    mutable aliases: [|cert|::MathImport; 1];
+    mutable parameters: [|cert|::MathParameter; 1];
+    let d_n4: [|cert|::MathDeclDesc; 1] = [
+        |cert|::math_decl_quotient(0, 3, |cert|::QUOT_FLAG_MERE_EQ | |cert|::QUOT_FLAG_OPAQUE, 4, 6)
+    ];
+    let r_n4: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src_n3, @d_n4[0..1], @aliases[0..0], @parameters[0..0], @mutable b);
+    require_true(r_n4.err == |lvl|::ERR_INVALID_INDUCTIVE);
+}
+
+machine g13f_ast_lowering_neg_and_identity(ks: @mutable |cert|::MathKernelState)
+    satisfies MathKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable b: |lvl|::Budget = |lvl|::budget_new(200000);
+    mutable aliases: [|cert|::MathImport; 1];
+    mutable parameters: [|cert|::MathParameter; 1];
+
+    let src_n1: @[u8] = "bad|Two|Type 0";
+    let d_n1: [|cert|::MathDeclDesc; 1] = [|cert|::math_decl_theorem(0, 3, 4, 3, 8, 6)];
+    let r_n1: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src_n1, @d_n1[0..1], @aliases[0..0], @parameters[0..0], @mutable b);
+
+    let src_n2: @[u8] = "bad_eq|Id(Two, false, true)|refl(Two, false)";
+    let d_n2: [|cert|::MathDeclDesc; 1] = [|cert|::math_decl_theorem(0, 6, 7, 20, 28, 16)];
+    let r_n2: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src_n2, @d_n2[0..1], @aliases[0..0], @parameters[0..0], @mutable b);
+
+    let src_n3: @[u8] = "Bad|Type 0|(Bad -> Two) -> Bad";
+    mutable d_bad_ind: |cert|::MathDeclDesc = |cert|::math_decl_empty();
+    d_bad_ind.kind = |cert|::MATH_DECL_INDUCTIVE;
+    d_bad_ind.name_start = 0; d_bad_ind.name_len = 3;
+    d_bad_ind.type_start = 4; d_bad_ind.type_len = 6;
+    d_bad_ind.ctor_count = 1;
+    d_bad_ind.ctor_type_start[0] = 11; d_bad_ind.ctor_type_len[0] = 19;
+    let d_n3: [|cert|::MathDeclDesc; 1] = [d_bad_ind];
+    let r_n3: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src_n3, @d_n3[0..1], @aliases[0..0], @parameters[0..0], @mutable b);
+
+    let src_n5: @[u8] = "bad_ref|Two|ghost_var";
+    let d_n5: [|cert|::MathDeclDesc; 1] = [|cert|::math_decl_theorem(0, 7, 8, 3, 12, 9)];
+    let r_n5: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src_n5, @d_n5[0..1], @aliases[0..0], @parameters[0..0], @mutable b);
+
+    let d_n6: [|cert|::MathDeclDesc; 1] = [|cert|::math_decl_theorem(0, 7, 8, 3, 0, 0)];
+    let r_n6: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src_n5, @d_n6[0..1], @aliases[0..0], @parameters[0..0], @mutable b);
+
+    require_true(
+        r_n1.err == |lvl|::ERR_TYPE_MISMATCH
+            && r_n2.err == |lvl|::ERR_TYPE_MISMATCH
+            && r_n3.err == |lvl|::ERR_NON_STRICTLY_POSITIVE
+            && r_n5.err == |lvl|::ERR_UNBOUND_VARIABLE
+            && r_n6.err == |lvl|::ERR_DUMMY_TERM
+            && identity_verdict(ks, 47, 1) == |lvl|::ERR_OK
+            && identity_verdict(ks, 45, 1) == |lvl|::ERR_TYPE_MISMATCH
+            && identity_verdict(ks, 47, 2) == |lvl|::ERR_UNBOUND_VARIABLE
+    );
+}
+
+machine g14_authored_foundation(ks: @mutable |cert|::MathKernelState)
+    satisfies MathKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_authored_foundation(ks));
+}
+
+machine g15_data_fields_and_machine_axioms(ks: @mutable |cert|::MathKernelState)
+    satisfies MathKernelTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_data_fields_and_machine_axioms(ks));
 }

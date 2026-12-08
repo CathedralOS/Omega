@@ -292,7 +292,7 @@ machine test_dag_rel_intersect(prog: @mutable |pops|::ProgramArena, ir: @mutable
     !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_INDEX_OOB && cs.err_pos == 99
 }
 
-machine test_check_dag_cfg_joins(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+machine test_check_dag_cfg_joins_hull(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     // 1. Join-block interval hull positive twin: match yields [10, 20]; 20 + 235 = 255 <= 255 -> OK!
     let pos: [u8; 81] = "machine f(c: bool) -> u8 { let x: u8 = match c { true -> 10, _ -> 20 }; x + 235 }";
     let ok_p: bool = compile_and_check(@pos[..], ts, prog, mono, ir, cs) && cs.ok;
@@ -301,7 +301,13 @@ machine test_check_dag_cfg_joins(ts: @mutable |lex|::TokenStream, prog: @mutable
     let neg: [u8; 81] = "machine f(c: bool) -> u8 { let x: u8 = match c { true -> 10, _ -> 20 }; x + 236 }";
     let ok_n: bool = !compile_and_check(@neg[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW;
 
-    ok_p && ok_n && test_dag_loan_merge(prog, ir, cs) && test_dag_rel_intersect(prog, ir, cs)
+    ok_p && ok_n
+}
+
+machine test_check_dag_cfg_joins(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+    test_check_dag_cfg_joins_hull(ts, prog, mono, ir, cs)
+        && test_dag_loan_merge(prog, ir, cs)
+        && test_dag_rel_intersect(prog, ir, cs)
 }
 
 machine test_check_signed_ints_and_negation(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
@@ -373,7 +379,7 @@ machine test_check_mut_slices_and_subslices(ts: @mutable |lex|::TokenStream, pro
     ok_p1 && ok_p2 && ok_n1 && ok_n2
 }
 
-machine test_check_sums_and_exhaustiveness(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+machine test_check_sums_and_exhaustiveness_core(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     // Positive: sum `data Opt [copy] { case None; case Some(v: u64); }`, layout 16B/align 8, `size_of`/`align_of`, exhaustive match + payload bind.
     let pos: [u8; 214] = "data Opt [copy] { case None; case Some(v: u64); } machine main() -> u64 { let o: Opt = Opt::Some(42); let sz: u64 = size_of::<Opt>(); let al: u64 = align_of::<Opt>(); match o { Opt::None -> 0, Opt::Some(x) -> x } }";
     let ok_p: bool = |index|::scan_file(@pos[..], ts, prog)
@@ -411,7 +417,11 @@ machine test_check_sums_and_exhaustiveness(ts: @mutable |lex|::TokenStream, prog
         && !|chk|::check_machine(prog, ir, cs)
         && cs.err_kind == |cst|::CHK_CALL_PRECOND;
 
-    ok_calls && ok_p && ok_n && ok_alone && ok_with_record && |case_copies|::copied_case_guards(prog, ir, cs)
+    ok_calls && ok_p && ok_n && ok_alone && ok_with_record
+}
+
+machine test_check_sums_and_exhaustiveness(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+    test_check_sums_and_exhaustiveness_core(ts, prog, mono, ir, cs) && |case_copies|::copied_case_guards(prog, ir, cs)
 }
 
 machine test_check_range_and_record_patterns(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
@@ -2703,60 +2713,6 @@ machine test_check_m4_r2_regressions(
         && ok_const_lin && ok_box_sl && ok_p06d
 }
 
-public machine run_shard_0_diag(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
-    transition {
-        !|chk|::lifecycle_example(prog, ir, cs) -> 1,
-        !test_check_named_callable_factory(ts, prog, mono, ir, cs) -> 99,
-        !test_check_evidence_binder_parity(ts, prog, mono, ir, cs) -> 100,
-        !test_check_nested_machine_unification(ts, prog, mono, ir, cs) -> 101,
-        !test_check_divmod_remainder_bounds(ts, prog, mono, ir, cs) -> 102,
-        !test_check_shift_and_bitwise_bounds(ts, prog, mono, ir, cs) -> 103,
-        !test_check_bitnot_wrap_trap_rel_bounds(ts, prog, mono, ir, cs) -> 104,
-        !test_check_write_only_standing_invariants(ts, prog, mono, ir, cs) -> 105,
-        !test_check_math_app_forwarding_core(ts, prog, mono, ir, cs) -> 106,
-        !test_check_math_app_forwarding_mutations(ts, prog, mono, ir, cs) -> 107,
-        !test_check_byte_obs_clauses_views(ts, prog, mono, ir, cs) -> 108,
-        !test_check_byte_obs_clauses_mutations(ts, prog, mono, ir, cs) -> 109,
-        !test_check_independent_contract_guards_pos(ts, prog, mono, ir, cs) -> 110,
-        !test_check_independent_contract_guards_neg(ts, prog, mono, ir, cs) -> 111,
-        !test_check_m3_track_b_and_hooks(ts, prog, mono, ir, cs) -> 112,
-        !test_check_m4_track_c_qualified_atomics_and_tasks(ts, prog, mono, ir, cs) -> 113,
-        !test_check_m4_r2_regressions(ts, prog, mono, ir, cs) -> 114,
-        !test_check_pos_const_add(ts, prog, mono, ir, cs) -> 2,
-        !test_check_pos_mutable_flow(ts, prog, mono, ir, cs) -> 3,
-        !test_check_neg_overflow_and_underflow(ts, prog, mono, ir, cs) -> 4,
-        !test_check_neg_unbounded_params(ts, prog, mono, ir, cs) -> 5,
-        !test_check_mutated_ir_controls(prog, ir, cs) -> 6,
-        !test_check_transition_guards(ts, prog, mono, ir, cs) -> 7,
-        !test_check_calls_and_requires(ts, prog, mono, ir, cs) -> 8,
-        !test_check_data_records(ts, prog, mono, ir, cs) -> 9,
-        !test_check_arrays_and_borrows(ts, prog, mono, ir, cs) -> 10,
-        !test_check_const_ops_and_casts(ts, prog, mono, ir, cs) -> 11,
-        !test_check_u16_shifts_and_logic(ts, prog, mono, ir, cs) -> 12,
-        !test_check_dag_cfg_joins(ts, prog, mono, ir, cs) -> 13,
-        !test_check_signed_ints_and_negation(ts, prog, mono, ir, cs) -> 14,
-        !test_check_bitwise_layout_and_nested_data(ts, prog, mono, ir, cs) -> 15,
-        !test_check_mut_slices_and_subslices(ts, prog, mono, ir, cs) -> 16,
-        !test_check_sums_and_exhaustiveness(ts, prog, mono, ir, cs) -> 17,
-        !test_check_range_and_record_patterns(ts, prog, mono, ir, cs) -> 18,
-        !test_check_never_type(ts, prog, mono, ir, cs) -> 19,
-        !test_check_general_contracts(ts, prog, mono, ir, cs) -> 20,
-        !test_check_loop_invariants(ts, prog, mono, ir, cs) -> 21,
-        _ -> 0
-    }
-}
-
-public machine run_shard_1_diag(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
-    transition {
-        !test_check_m5_affine_and_copy(ts, prog, mono, ir, cs) -> 22,
-        !test_check_m5_linear_and_cfg_join(ts, prog, mono, ir, cs) -> 23,
-        !test_check_m5_partial_move_and_restore(ts, prog, mono, ir, cs) -> 24,
-        !test_check_m5_per_field_nll_and_reborrow(ts, prog, mono, ir, cs) -> 25,
-        !test_check_m5_write_and_lifetimes(ts, prog, mono, ir, cs) -> 26,
-        _ -> run_m6_generics(ts, prog, mono, ir, cs)
-    }
-}
-
 machine test_ct_ls_recast_pos(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
@@ -3125,42 +3081,507 @@ machine test_check_wave5_pr1(ts: @mutable |lex|::TokenStream, prog: @mutable |po
     }
 }
 
-public machine run_shard_2_diag(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
-    let ok_base: bool = test_check_track_a_soundness_and_plans(ts, prog, mono, ir, cs);
-    let ok_r3: bool = test_check_track_a_r3_remediation(ts, prog, mono, ir, cs);
-    let ok_r4d: bool = test_check_track_a_r4_domains(ts, prog, mono, ir, cs);
-    let ok_r4ap: bool = test_check_track_a_r4_ap_a11b_wo(ts, prog, mono, ir, cs);
-    let ok_r4z: bool = test_check_track_a_r4_zii(ts, prog, mono, ir, cs);
-    let ok_r4ar: bool = test_check_track_a_r4_arr_recast(ts, prog, mono, ir, cs);
-    let ok_subp: bool = test_check_sub_pair_monotonicity(ts, prog, mono, ir, cs);
-    let r_w5: u64 = test_check_wave5_pr1(ts, prog, mono, ir, cs);
-    match {
-        !ok_base || !ok_r3 -> 105,
-        !ok_r4d -> 106,
-        !ok_r4ap -> 107,
-        !ok_r4z -> 108,
-        !ok_r4ar -> 109,
-        !ok_subp -> 110,
-        r_w5 != 0 -> r_w5,
-        _ -> run_m10_termination(ts, prog, mono, ir, cs)
-    }
+public trait CheckTests {
+    machine run(
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |cst|::CheckState
+    ) crashes? Trap terminates?;
 }
 
-public machine run_all_diag(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
-    let r0: u64 = run_shard_0_diag(ts, prog, mono, ir, cs);
-    transition r0 != 0 {
-        true -> r0,
-        _ -> step1(ts, prog, mono, ir, cs)
-    }
-    machine step1(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
-        let r1: u64 = run_shard_1_diag(ts, prog, mono, ir, cs);
-        transition r1 != 0 {
-            true -> r1,
-            _ -> run_shard_2_diag(ts, prog, mono, ir, cs)
-        }
-    }
+public data CheckTestFn = machine(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) crashes? Trap terminates?;
+
+public machine with_check_arenas<const Test: CheckTestFn>()
+crashes? Trap
+terminates?
+{
+    mutable ts: |lex|::TokenStream;
+    mutable prog: |pops|::ProgramArena;
+    mutable mono: |mcor|::MonoTable;
+    mutable ir: |fir|::FlatIR;
+    mutable cs: |cst|::CheckState;
+    Test(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs);
 }
 
-public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
-    run_all_diag(ts, prog, mono, ir, cs) == 0
+machine require_true(ok: bool) crashes? Trap {
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {}
+    machine fail() crashes? Trap { crash Trap; }
+}
+
+machine require_zero(rc: u64) crashes? Trap {
+    require_true(rc == 0);
+}
+
+machine check_lifecycle_example(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies |case_copies|::CheckIrTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|chk|::lifecycle_example(prog, ir, cs));
+}
+
+machine check_mutated_ir_controls(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies |case_copies|::CheckIrTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_check_mutated_ir_controls(prog, ir, cs));
+}
+
+machine check_dag_loan_merge(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies |case_copies|::CheckIrTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_dag_loan_merge(prog, ir, cs));
+}
+
+machine check_dag_rel_intersect(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies |case_copies|::CheckIrTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(test_dag_rel_intersect(prog, ir, cs));
+}
+
+machine check_named_callable_factory(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_named_callable_factory(ts, prog, mono, ir, cs));
+}
+
+machine check_evidence_binder_parity(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_evidence_binder_parity(ts, prog, mono, ir, cs));
+}
+
+machine check_nested_machine_unification(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_nested_machine_unification(ts, prog, mono, ir, cs));
+}
+
+machine check_divmod_remainder_bounds(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_divmod_remainder_bounds(ts, prog, mono, ir, cs));
+}
+
+machine check_shift_and_bitwise_bounds(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_shift_and_bitwise_bounds(ts, prog, mono, ir, cs));
+}
+
+machine check_bitnot_wrap_trap_rel_bounds(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_bitnot_wrap_trap_rel_bounds(ts, prog, mono, ir, cs));
+}
+
+machine check_write_only_standing_invariants(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_write_only_standing_invariants(ts, prog, mono, ir, cs));
+}
+
+machine check_math_app_forwarding_core(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_math_app_forwarding_core(ts, prog, mono, ir, cs));
+}
+
+machine check_math_app_forwarding_mutations(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_math_app_forwarding_mutations(ts, prog, mono, ir, cs));
+}
+
+machine check_byte_obs_clauses_views(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_byte_obs_clauses_views(ts, prog, mono, ir, cs));
+}
+
+machine check_byte_obs_clauses_mutations(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_byte_obs_clauses_mutations(ts, prog, mono, ir, cs));
+}
+
+machine check_independent_contract_guards_pos(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_independent_contract_guards_pos(ts, prog, mono, ir, cs));
+}
+
+machine check_independent_contract_guards_neg(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_independent_contract_guards_neg(ts, prog, mono, ir, cs));
+}
+
+machine check_pos_const_add(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_pos_const_add(ts, prog, mono, ir, cs));
+}
+
+machine check_pos_mutable_flow(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_pos_mutable_flow(ts, prog, mono, ir, cs));
+}
+
+machine check_neg_overflow_and_underflow(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_neg_overflow_and_underflow(ts, prog, mono, ir, cs));
+}
+
+machine check_neg_unbounded_params(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_neg_unbounded_params(ts, prog, mono, ir, cs));
+}
+
+machine check_transition_guards(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_transition_guards(ts, prog, mono, ir, cs));
+}
+
+machine check_calls_and_requires(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_calls_and_requires(ts, prog, mono, ir, cs));
+}
+
+machine check_data_records(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_data_records(ts, prog, mono, ir, cs));
+}
+
+machine check_arrays_and_borrows(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_arrays_and_borrows(ts, prog, mono, ir, cs));
+}
+
+machine check_const_ops_and_casts(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_const_ops_and_casts(ts, prog, mono, ir, cs));
+}
+
+machine check_u16_shifts_and_logic(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_u16_shifts_and_logic(ts, prog, mono, ir, cs));
+}
+
+machine check_dag_cfg_joins(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_dag_cfg_joins_hull(ts, prog, mono, ir, cs));
+}
+
+machine check_signed_ints_and_negation(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_signed_ints_and_negation(ts, prog, mono, ir, cs));
+}
+
+machine check_bitwise_layout_and_nested_data(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_bitwise_layout_and_nested_data(ts, prog, mono, ir, cs));
+}
+
+machine check_mut_slices_and_subslices(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_mut_slices_and_subslices(ts, prog, mono, ir, cs));
+}
+
+machine check_sums_and_exhaustiveness(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_sums_and_exhaustiveness_core(ts, prog, mono, ir, cs));
+}
+
+machine check_range_and_record_patterns(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_range_and_record_patterns(ts, prog, mono, ir, cs));
+}
+
+machine check_never_type(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_never_type(ts, prog, mono, ir, cs));
+}
+
+machine check_general_contracts(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_general_contracts(ts, prog, mono, ir, cs));
+}
+
+machine check_loop_invariants(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_loop_invariants(ts, prog, mono, ir, cs));
+}
+
+machine check_m5_affine_and_copy(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_m5_affine_and_copy(ts, prog, mono, ir, cs));
+}
+
+machine check_m5_linear_and_cfg_join(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_m5_linear_and_cfg_join(ts, prog, mono, ir, cs));
+}
+
+machine check_m5_partial_move_and_restore(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_m5_partial_move_and_restore(ts, prog, mono, ir, cs));
+}
+
+machine check_m5_per_field_nll_and_reborrow(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_m5_per_field_nll_and_reborrow(ts, prog, mono, ir, cs));
+}
+
+machine check_m5_write_and_lifetimes(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_m5_write_and_lifetimes(ts, prog, mono, ir, cs));
+}
+
+machine check_m6_generic_data_and_machine_turbofish(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_m6_generic_data_and_machine_turbofish(ts, prog, mono, ir, cs));
+}
+
+machine check_m6_call_site_inference_and_const_generics(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_m6_call_site_inference_and_const_generics(ts, prog, mono, ir, cs));
+}
+
+machine check_m6_width_indexed_ints(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_m6_width_indexed_ints(ts, prog, mono, ir, cs));
+}
+
+machine check_m6_data_aliases_and_property_bounds(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_m6_data_aliases_and_property_bounds(ts, prog, mono, ir, cs));
+}
+
+machine check_m6_type_eq_nested_shr_and_depth_cap(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_m6_type_eq_nested_shr_and_depth_cap(ts, prog, mono, ir, cs));
+}
+
+machine check_m7_traits_satisfies_and_dispatch(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_m7_traits_satisfies_and_dispatch(ts, prog, mono, ir, cs));
+}
+
+machine check_m7_inheritance_boundaries_and_encapsulation(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_m7_inheritance_boundaries_and_encapsulation(ts, prog, mono, ir, cs));
+}
+
+machine check_m8_reaches_and_crashes(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_m8_reaches_and_crashes(ts, prog, mono, ir, cs));
+}
+
+machine check_m8_suspends_blocks_and_invokes(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_m8_suspends_blocks_and_invokes(ts, prog, mono, ir, cs));
+}
+
+machine check_m8_process_exit_and_trait_refine(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_m8_process_exit_and_trait_refine(ts, prog, mono, ir, cs));
+}
+
+machine check_m9_numeric_policies_and_suffixed_ops(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_m9_numeric_policies_and_suffixed_ops(ts, prog, mono, ir, cs));
+}
+
+machine check_m9_user_domains_refinement_and_casts(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_m9_user_domains_refinement_and_casts(ts, prog, mono, ir, cs));
+}
+
+machine check_m9_dropped_by_cleanup(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_m9_dropped_by_cleanup(ts, prog, mono, ir, cs));
+}
+
+machine check_ct_ls_recast_pos(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_ct_ls_recast_pos(ts, prog, mono, ir, cs));
+}
+
+machine check_ct_ls_recast_neg(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_ct_ls_recast_neg(ts, prog, mono, ir, cs));
+}
+
+machine check_ct_ap_read_pos(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_ct_ap_read_pos(ts, prog, mono, ir, cs));
+}
+
+machine check_ct_ap_none_neg(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_ct_ap_none_neg(ts, prog, mono, ir, cs));
+}
+
+machine check_ct_ap_bad_rule_neg(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_ct_ap_bad_rule_neg(ts, prog, mono, ir, cs));
+}
+
+machine check_ct_req3_twins(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_ct_req3_twins(ts, prog, mono, ir, cs));
+}
+
+machine check_track_a_r3_remediation(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_track_a_r3_remediation(ts, prog, mono, ir, cs));
+}
+
+machine check_track_a_r4_domains(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_track_a_r4_domains(ts, prog, mono, ir, cs));
+}
+
+machine check_track_a_r4_ap_a11b_wo(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_track_a_r4_ap_a11b_wo(ts, prog, mono, ir, cs));
+}
+
+machine check_track_a_r4_zii(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_track_a_r4_zii(ts, prog, mono, ir, cs));
+}
+
+machine check_track_a_r4_arr_recast(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_track_a_r4_arr_recast(ts, prog, mono, ir, cs));
+}
+
+machine check_sub_pair_monotonicity(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_sub_pair_monotonicity(ts, prog, mono, ir, cs));
+}
+
+machine check_m10_self_recursion_and_signed_measure(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_m10_self_recursion_and_signed_measure(ts, prog, mono, ir, cs));
+}
+
+machine check_m10_mutual_scc_and_lex_tuple(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_m10_mutual_scc_and_lex_tuple(ts, prog, mono, ir, cs));
+}
+
+machine check_m10_increasing_to_and_callees(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_m10_increasing_to_and_callees(ts, prog, mono, ir, cs));
+}
+
+machine check_m10_missing_measure_and_process_exit(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_m10_missing_measure_and_process_exit(ts, prog, mono, ir, cs));
+}
+
+machine check_m11_erased_param_and_field(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_zero(test_check_m11_erased_param_and_field(ts, prog, mono, ir, cs));
+}
+
+machine check_m11_math_types_and_embed(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_zero(test_check_m11_math_types_and_embed(ts, prog, mono, ir, cs));
+}
+
+machine check_m11_theorems_and_lemmas(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_zero(test_check_m11_theorems_and_lemmas(ts, prog, mono, ir, cs));
+}
+
+machine check_m11_quantifiers_and_squash(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_zero(test_check_m11_quantifiers_and_squash(ts, prog, mono, ir, cs));
+}
+
+machine check_m11_nat_and_structural_induction(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_zero(test_check_m11_nat_and_structural_induction(ts, prog, mono, ir, cs));
+}
+
+machine check_m12_extent_authority_and_conservation(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_zero(test_check_m12_extent_authority_and_conservation(ts, prog, mono, ir, cs));
+}
+
+machine check_m12_domain_access_allowlists(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_zero(test_check_m12_domain_access_allowlists(ts, prog, mono, ir, cs));
+}
+
+machine check_m12_atomics_orderings_and_multiplicity(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_zero(test_check_m12_atomics_orderings_and_multiplicity(ts, prog, mono, ir, cs));
+}
+
+machine check_m12_native_borrows_and_admission(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_zero(test_check_m12_native_borrows_and_admission(ts, prog, mono, ir, cs));
+}
+
+machine check_m12_logical_work_and_wcsu(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_zero(test_check_m12_logical_work_and_wcsu(ts, prog, mono, ir, cs));
+}
+
+machine check_m13_layout_plans_and_queries(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_zero(test_check_m13_layout_plans_and_queries(ts, prog, mono, ir, cs));
+}
+
+machine check_m13_recast_padding_and_bit_validity(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_zero(test_check_m13_recast_padding_and_bit_validity(ts, prog, mono, ir, cs));
+}
+
+machine check_m13_recast_geometry_slices_and_authority(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_zero(test_check_m13_recast_geometry_slices_and_authority(ts, prog, mono, ir, cs));
+}
+
+machine check_m13_byte_views(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_zero(test_check_m13_byte_views(ts, prog, mono, ir, cs));
+}
+
+machine check_m13_wire_codecs_and_bounds(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_zero(test_check_m13_wire_codecs_and_bounds(ts, prog, mono, ir, cs));
+}
+
+machine check_track_a_layouts_access_recasts_floats(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_zero(test_check_track_a_layouts_access_recasts_floats(ts, prog, mono, ir, cs));
+}
+
+machine check_m4_track_c_qualified_atomics_and_tasks(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_m4_track_c_qualified_atomics_and_tasks(ts, prog, mono, ir, cs));
+}
+
+machine check_m4_r2_regressions(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_m4_r2_regressions(ts, prog, mono, ir, cs));
+}
+
+machine check_m3_track_b_and_hooks(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_m3_track_b_and_hooks(ts, prog, mono, ir, cs));
+}
+
+machine check_wave5_pr1(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState)
+    satisfies CheckTests::run crashes? Trap terminates? {
+    require_true(test_check_wave5_pr1(ts, prog, mono, ir, cs) == 0);
 }

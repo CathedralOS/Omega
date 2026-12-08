@@ -38,6 +38,7 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg as pe64;
+use app_test_fixtures.omg as fix;
 
 // --- Compact byte-pattern helpers for native emission verification ---
 
@@ -629,29 +630,152 @@ machine g12_state_plan_and_psi_halt(
     pos_sp && neg_fp && neg_clob && tags_ok && hlt_ok && neg_env
 }
 
-// --- Top-level Layer 11 diagnostic dispatcher (returns 0 on 12/12 pass, or 1..=12 on first failing group) ---
-
-public machine run_all_diag(
+machine m18_g1_asm_cfg_clobbers(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
-) -> u64 terminates? {
-    transition {
-        !g1_asm_cfg_clobbers(ts, prog, ir, cs, out)      -> 1,
-        !g2_asm_regs_mxcsr_barriers(prog, ir, cs, out)   -> 2,
-        !g3_hw_materialization(prog, ir, cs)             -> 3,
-        !g4_interrupt_obligations(prog, ir, cs)          -> 4,
-        !g5_uefi_pe64(prog, ir, cs, out)                 -> 5,
-        !g6_foreign_bindings(ts, prog, ir, cs, out)      -> 6,
-        !g7_foreign_storage(prog, ir, cs)                -> 7,
-        !g8_opaque_representations(prog, ir, cs)         -> 8,
-        !g9_private_callbacks(prog, ir, cs, out)         -> 9,
-        !g10_assumed_contracts_removed(ts, prog)         -> 10,
-        !g11_external_roots_ap(prog, ir, cs)             -> 11,
-        !g12_state_plan_and_psi_halt(prog, ir, cs)       -> 12,
-        _ -> 0
-    }
+)
+    satisfies |fix|::AppTsProgIrCsOutTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g1_asm_cfg_clobbers(ts, prog, ir, cs, out));
+}
+
+machine m18_g2_asm_regs_mxcsr_barriers(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppProgIrCsOutTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g2_asm_regs_mxcsr_barriers(prog, ir, cs, out));
+}
+
+machine m18_g3_hw_materialization(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g3_hw_materialization(prog, ir, cs));
+}
+
+machine m18_g4_interrupt_obligations(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g4_interrupt_obligations(prog, ir, cs));
+}
+
+machine m18_g5_uefi_pe64(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppProgIrCsOutTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g5_uefi_pe64(prog, ir, cs, out));
+}
+
+machine m18_g6_foreign_bindings(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppTsProgIrCsOutTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g6_foreign_bindings(ts, prog, ir, cs, out));
+}
+
+machine m18_g7_foreign_storage(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g7_foreign_storage(prog, ir, cs));
+}
+
+machine m18_g8_opaque_representations(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g8_opaque_representations(prog, ir, cs));
+}
+
+machine m18_g9_private_callbacks(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies |fix|::AppProgIrCsOutTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g9_private_callbacks(prog, ir, cs, out));
+}
+
+machine m18_g10_assumed_contracts_removed(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g10_assumed_contracts_removed(ts, prog));
+}
+
+machine m18_g11_external_roots_ap(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g11_external_roots_ap(prog, ir, cs));
+}
+
+machine m18_g12_state_plan_and_psi_halt(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(g12_state_plan_and_psi_halt(prog, ir, cs));
 }

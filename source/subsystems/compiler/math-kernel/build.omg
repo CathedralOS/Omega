@@ -1,3 +1,6 @@
+use math_kernel_test.omg as mk_test;
+
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "compiler_math_kernel" };
+    _ = builder.tests.group::<|mk_test|::MathKernelTests::run, |mk_test|::with_math_kernel>();
 }

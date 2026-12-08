@@ -35,6 +35,7 @@ use {omega_package_manager}/editable_build.omg as ebuild;
 use {omega_package_manager}/txn_journal.omg as tjour;
 use {omega_package_manager}/local_snapshot.omg as lsnap;
 use cli/command_spec.omg as cspec;
+use app_test_fixtures.omg as fix;
 
 // --- G1: Exact 1024-bit BigInt ---
 
@@ -542,54 +543,88 @@ machine test_g10_journal_and_snapshot() -> bool terminates? {
     ok_txn && ok_snap
 }
 
-// --- Top-level Layer 21 diagnostic entry point (0 = all 10 groups passed) ---
+machine m28_g1_bigint()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g1_bigint());
+}
 
-public machine run_all_diag() -> u8 terminates? {
-    transition test_g1_bigint() {
-        true -> step2(),
-        _ -> 1
-    }
-    machine step2() -> u8 terminates? {
-        transition test_g2_rational_and_float_bits() {
-            true -> step345(),
-            _ -> 2
-        }
-    }
-    machine step345() -> u8 terminates? {
-        let rc: u8 = run_proof_groups();
-        transition rc == 0 {
-            true -> step6(),
-            _ -> rc
-        }
-    }
-    machine step6() -> u8 terminates? {
-        transition test_g6_verify_install() {
-            true -> step7(),
-            _ -> 6
-        }
-    }
-    machine step7() -> u8 terminates? {
-        transition test_g7_verify_provider() {
-            true -> step8(),
-            _ -> 7
-        }
-    }
-    machine step8() -> u8 terminates? {
-        transition test_g8_verify_corresp() {
-            true -> step9(),
-            _ -> 8
-        }
-    }
-    machine step9() -> u8 terminates? {
-        transition test_g9_editable_build() {
-            true -> step10(),
-            _ -> 9
-        }
-    }
-    machine step10() -> u8 terminates? {
-        transition test_g10_journal_and_snapshot() {
-            true -> 0,
-            _ -> 10
-        }
-    }
+machine m28_g2_rational_and_float_bits()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g2_rational_and_float_bits());
+}
+
+machine m28_g3_affine_proofs(
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g3_affine_proofs(cs));
+}
+
+machine m28_g4_ieee_float_proofs(
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g4_ieee_float_proofs(cs));
+}
+
+machine m28_g5_floor_cex_defaults(
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppCsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g5_floor_cex_defaults(cs));
+}
+
+machine m28_g6_verify_install()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g6_verify_install());
+}
+
+machine m28_g7_verify_provider()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g7_verify_provider());
+}
+
+machine m28_g8_verify_corresp()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g8_verify_corresp());
+}
+
+machine m28_g9_editable_build()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g9_editable_build());
+}
+
+machine m28_g10_journal_and_snapshot()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g10_journal_and_snapshot());
 }

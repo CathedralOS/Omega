@@ -7,6 +7,7 @@ use {system}/families/posix/network_host.omg as pnet;
 use {system}/program_launch.omg as plaunch;
 use {omega_package_manager}/package_key.omg as pkey;
 use {omega_package_manager}/fetch_git.omg as fgit;
+use app_test_fixtures.omg as fix;
 
 // Helper to copy a byte slice into a fixed buffer and return its length.
 machine copy_bytes_256(src: @[u8], dst: @mutable [u8; 256]) -> u64
@@ -512,51 +513,66 @@ machine test_g8_git_canonical_content_hash() -> bool terminates? {
     pos_ok && !|pkey|::digest_eq(d1, d3) && !|pkey|::digest_eq(d1, d4)
 }
 
-public machine run_all_diag() -> u64 terminates? {
-    transition test_g1_network_zii_shapes() {
-        true -> step2(),
-        _ -> 1
-    }
-    machine step2() -> u64 terminates? {
-        transition test_g2_network_host_maps_and_hostnames() {
-            true -> step3(),
-            _ -> 2
-        }
-    }
-    machine step3() -> u64 terminates? {
-        transition test_g3_program_launch_grants() {
-            true -> step4(),
-            _ -> 3
-        }
-    }
-    machine step4() -> u64 terminates? {
-        transition test_g4_program_launch_delegation_remap() {
-            true -> step5(),
-            _ -> 4
-        }
-    }
-    machine step5() -> u64 terminates? {
-        transition test_g5_git_prelaunch_validation() {
-            true -> step6(),
-            _ -> 5
-        }
-    }
-    machine step6() -> u64 terminates? {
-        transition test_g6_git_hardened_args() {
-            true -> step7(),
-            _ -> 6
-        }
-    }
-    machine step7() -> u64 terminates? {
-        transition test_g7_git_ls_tree_parser_and_member_isolation() {
-            true -> step8(),
-            _ -> 7
-        }
-    }
-    machine step8() -> u64 terminates? {
-        transition test_g8_git_canonical_content_hash() {
-            true -> 0,
-            _ -> 8
-        }
-    }
+machine m23_g1_network_zii_shapes()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g1_network_zii_shapes());
+}
+
+machine m23_g2_network_host_maps_and_hostnames()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g2_network_host_maps_and_hostnames());
+}
+
+machine m23_g3_program_launch_grants()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g3_program_launch_grants());
+}
+
+machine m23_g4_program_launch_delegation_remap()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g4_program_launch_delegation_remap());
+}
+
+machine m23_g5_git_prelaunch_validation()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g5_git_prelaunch_validation());
+}
+
+machine m23_g6_git_hardened_args()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g6_git_hardened_args());
+}
+
+machine m23_g7_git_ls_tree_parser_and_member_isolation()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g7_git_ls_tree_parser_and_member_isolation());
+}
+
+machine m23_g8_git_canonical_content_hash()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    |fix|::require_true(test_g8_git_canonical_content_hash());
 }
