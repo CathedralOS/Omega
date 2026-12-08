@@ -16,6 +16,7 @@ machine OmegaScalarCompiler::stable_predicate(@mutable self, state: i32, express
             OmegaExpressionKind::Unary -> return self.stable_predicate(state, self.parser.unary_expressions[row.payload0].operand)
             OmegaExpressionKind::Cast -> return self.stable_predicate(state, self.parser.cast_expressions[row.payload0].value)
             OmegaExpressionKind::Path -> path()
+            OmegaExpressionKind::Projection -> scalar()
             OmegaExpressionKind::Integer -> return 1
             OmegaExpressionKind::Boolean -> return 1
             _ -> return 0
@@ -311,6 +312,49 @@ machine OmegaScalarCompiler::immutable_integer_cell(@mutable self, state: i32, r
     machine local() {
         transition (root >= 16384) && (root < 32768) {
             true -> return (self.cell_types[root] == kind) && (self.parser.local_data_statements[root - 16384].is_mutable == 0)
+            _ -> return 0
+        }
+    }
+}
+
+// A fixed-offset integer field inside an immutable owned parameter or local
+// cannot be written by calls, so guards and bounds naming it stay valid across calls.
+machine OmegaScalarCompiler::immutable_integer_place(@mutable self, state: i32, expression: i32) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::Place -> place()
+        _ -> return 0
+    }
+    machine place() {
+        let kind: i32 = self.place_types[expression];
+        transition (self.place_indirect[expression] == 0) &&
+            ((omega_unsigned_width(kind) > 0) || (omega_signed_width(kind) > 0)) {
+            true -> shape(self.place_roots[expression], kind)
+            _ -> return 0
+        }
+    }
+    machine shape(root: i32, kind: i32) {
+        transition (self.place_fields[expression] < 0) && (self.place_offsets[expression] == 0) {
+            true -> return self.immutable_integer_cell(state, root, kind)
+            _ -> field(root)
+        }
+    }
+    machine field(root: i32) {
+        transition (self.place_fields[expression] >= 0) && (self.place_offsets[expression] >= 0) {
+            true -> storage(root, self.parser.machine_states[self.local_state_row(state)])
+            _ -> return 0
+        }
+    }
+    machine storage(root: i32, body: OmegaMachineStateSyntax) {
+        transition (root >= body.first_parameter) && (root < body.first_parameter + body.parameter_count) {
+            true -> return (self.parameter_types[root] >= 100000) && (self.parameter_types[root] < 400000) &&
+                (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0)
+            _ -> local(root)
+        }
+    }
+    machine local(root: i32) {
+        transition (root >= 16384) && (root < 32768) {
+            true -> return (self.cell_types[root] >= 100000) && (self.cell_types[root] < 400000) &&
+                (self.parser.local_data_statements[root - 16384].is_mutable == 0)
             _ -> return 0
         }
     }

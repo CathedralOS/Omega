@@ -62,8 +62,9 @@ machine OmegaScalarCompiler::shifted_field_order(@mutable self, source: @[u8], s
         }
     }
     machine frozen(base: i32, need: i32) {
-        transition self.stable_bound_argument(state, base) {
-            1 -> cell(need, self.place_roots[base])
+        transition (self.place_fields[base] < 0) && (self.place_offsets[base] == 0) &&
+            (self.stable_bound_argument(state, base) == 1) {
+            true -> cell(need, self.place_roots[base])
             _ -> return 0
         }
     }
