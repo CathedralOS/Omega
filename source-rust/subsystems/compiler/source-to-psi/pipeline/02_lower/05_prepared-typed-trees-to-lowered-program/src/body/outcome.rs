@@ -793,9 +793,15 @@ impl<'b> Walk<'b> {
                 Ok(true)
             }
             ExpressionKind::Index { base, index, .. }
-            | ExpressionKind::ByteElement { base, index, .. } => {
+            | ExpressionKind::ByteElement { base, index, .. }
+            | ExpressionKind::ByteWordLoad { base, index, .. } => {
                 Ok(self.expression(machine, base)? && self.expression(machine, index)?)
             }
+            ExpressionKind::ByteWordStore {
+                base, index, value, ..
+            } => Ok(self.expression(machine, base)?
+                && self.expression(machine, index)?
+                && self.expression(machine, value)?),
             ExpressionKind::Record { fields, .. } | ExpressionKind::Case { fields, .. } => {
                 for (_, operand) in fields {
                     if !self.expression(machine, operand)? {

@@ -239,11 +239,19 @@ impl TerminalExecution<'_> {
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => ByteSequenceRead { ref source, index, length, .. });
         let result = operation.result.expect_scalar();
-        let byte_type = IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 is valid");
-        let count_type = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid");
-        if result.scalar_type != ScalarType::Integer(byte_type) {
+        let ScalarType::Integer(result_int_type) = result.scalar_type else {
+            return Err(malformed());
+        };
+        if result_int_type.sign() != IntegerSign::Unsigned || result_int_type.is_address() {
             return Err(malformed());
         }
+        let width: u64 = match result_int_type.bits() {
+            Some(8) => 1,
+            Some(32) => 4,
+            Some(64) => 8,
+            _ => return Err(malformed()),
+        };
+        let count_type = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid");
         let count = |operand| -> Result<u64, TerminalInterpretError> {
             let value = self.scalar_value(operand)?;
             let TerminalScalarValue::Integer {
@@ -260,12 +268,22 @@ impl TerminalExecution<'_> {
         };
         let byte_index = count(index)?;
         let byte_length = count(length)?;
-        let byte = self.byte_sequence_read(source, byte_index, byte_length)?;
+        if byte_index
+            .checked_add(width)
+            .is_none_or(|end| end > byte_length)
+        {
+            return Err(malformed());
+        }
+        let mut assembled = 0u128;
+        for offset in 0..width {
+            let byte = self.byte_sequence_read(source, byte_index + offset, byte_length)?;
+            assembled |= u128::from(byte) << (offset * 8);
+        }
         self.values.insert(
             result.id,
             TerminalScalarValue::Integer {
-                scalar_type: byte_type,
-                value: IntegerValue::Unsigned(u128::from(byte)),
+                scalar_type: result_int_type,
+                value: IntegerValue::Unsigned(assembled),
             },
         )?;
         Ok(OperationFlow::Advance)

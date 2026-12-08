@@ -1330,9 +1330,17 @@ fn expression<'body>(value: &'body Expression, terminal: bool, sites: &mut BodyW
             }
         }
         ExpressionKind::Index { base, index, .. }
-        | ExpressionKind::ByteElement { base, index, .. } => {
+        | ExpressionKind::ByteElement { base, index, .. }
+        | ExpressionKind::ByteWordLoad { base, index, .. } => {
             expression(base, false, sites);
             expression(index, false, sites);
+        }
+        ExpressionKind::ByteWordStore {
+            base, index, value, ..
+        } => {
+            expression(base, false, sites);
+            expression(index, false, sites);
+            expression(value, false, sites);
         }
         ExpressionKind::Record { fields, .. } | ExpressionKind::Case { fields, .. } => {
             for (_, operand) in fields {

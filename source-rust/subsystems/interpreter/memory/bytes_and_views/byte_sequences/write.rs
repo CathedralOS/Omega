@@ -304,8 +304,21 @@ impl TerminalExecution<'_> {
         }
         let byte_index = self.byte_sequence_unsigned_operand(*index, 64)?;
         let claimed_length = self.byte_sequence_unsigned_operand(*length, 64)?;
-        let byte = u8::try_from(self.byte_sequence_unsigned_operand(*value, 8)?)
-            .map_err(|_| malformed())?;
+        let (width, raw_value): (u64, u64) = match self.scalar_value(*value)? {
+            crate::TerminalScalarValue::Integer {
+                scalar_type,
+                value: semantic_vocabulary::IntegerValue::Unsigned(raw),
+            } if scalar_type.sign() == IntegerSign::Unsigned && !scalar_type.is_address() => {
+                let width = match scalar_type.bits() {
+                    Some(8) => 1,
+                    Some(32) => 4,
+                    Some(64) => 8,
+                    _ => return Err(malformed()),
+                };
+                (width, u64::try_from(raw).map_err(|_| malformed())?)
+            }
+            _ => return Err(malformed()),
+        };
         if !destination.path.is_empty() {
             self.validate_descriptor_borrow(destination, StructuralAccess::MutableBorrow)?;
             let selected = self.resolve_live_projection(
@@ -323,59 +336,88 @@ impl TerminalExecution<'_> {
             let binding = self.byte_descriptor_binding(destination, &selected)?;
             binding.validate_mutable_referent(self, &selected)?;
             let current_length = self.byte_descriptor_length(&binding, &selected)?;
-            if claimed_length != current_length || byte_index >= current_length {
+            if claimed_length != current_length
+                || byte_index
+                    .checked_add(width)
+                    .is_none_or(|end| end > current_length)
+            {
                 return Err(malformed());
             }
-            return self.write_retained_byte(
-                &binding,
-                usize::try_from(byte_index).map_err(|_| malformed())?,
-                byte,
-            );
+            for offset in 0..width {
+                let byte = ((raw_value >> (offset * 8)) & 0xff) as u8;
+                self.write_retained_byte(
+                    &binding,
+                    usize::try_from(byte_index + offset).map_err(|_| malformed())?,
+                    byte,
+                )?;
+            }
+            return Ok(());
         }
         let (storage, current_length) = self.mutable_byte_sequence_storage(destination.place)?;
-        if claimed_length != current_length || byte_index >= current_length {
+        if claimed_length != current_length
+            || byte_index
+                .checked_add(width)
+                .is_none_or(|end| end > current_length)
+        {
             return Err(malformed());
         }
         let changed_parent = match &storage {
             MutableByteSequenceStorage::Field(field) => Some(field.parent.clone()),
             _ => None,
         };
-        let (bytes, backing_index) = match storage {
+        match storage {
             MutableByteSequenceStorage::Owned(home) => {
-                (Some(self.byte_owner_bytes_mut(&home)?), byte_index)
+                let bytes = self.byte_owner_bytes_mut(&home)?;
+                for offset in 0..width {
+                    let byte = ((raw_value >> (offset * 8)) & 0xff) as u8;
+                    bytes.replace_byte(
+                        usize::try_from(byte_index + offset).map_err(|_| malformed())?,
+                        byte,
+                    )?;
+                }
             }
-            MutableByteSequenceStorage::Field(field) => (
-                Some(
-                    self.structural_byte_sequence_fields
-                        .get_mut(&field)
-                        .ok_or(malformed())?
-                        .immutable_mut()?,
-                ),
-                byte_index,
-            ),
+            MutableByteSequenceStorage::Field(field) => {
+                let bytes = self
+                    .structural_byte_sequence_fields
+                    .get_mut(&field)
+                    .ok_or(malformed())?
+                    .immutable_mut()?;
+                for offset in 0..width {
+                    let byte = ((raw_value >> (offset * 8)) & 0xff) as u8;
+                    bytes.replace_byte(
+                        usize::try_from(byte_index + offset).map_err(|_| malformed())?,
+                        byte,
+                    )?;
+                }
+            }
             MutableByteSequenceStorage::Array { backing, offset } => {
-                let index = usize::try_from(offset.checked_add(byte_index).ok_or(malformed())?)
-                    .map_err(|_| malformed())?;
-                return self.stored_byte_array_write(&backing, index, byte);
+                for lane in 0..width {
+                    let index =
+                        usize::try_from(offset.checked_add(byte_index + lane).ok_or(malformed())?)
+                            .map_err(|_| malformed())?;
+                    let byte = ((raw_value >> (lane * 8)) & 0xff) as u8;
+                    self.stored_byte_array_write(&backing, index, byte)?;
+                }
+                return Ok(());
             }
             MutableByteSequenceStorage::Representation(view) => {
-                let scalar = crate::TerminalScalarValue::Integer {
-                    scalar_type: IntegerType::new(IntegerSign::Unsigned, 8)
-                        .map_err(|_| malformed())?,
-                    value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(byte)),
-                };
-                return self.write_representation_element(
-                    &view,
-                    usize::try_from(byte_index).map_err(|_| malformed())?,
-                    &[],
-                    scalar,
-                );
+                for lane in 0..width {
+                    let byte = ((raw_value >> (lane * 8)) & 0xff) as u8;
+                    let scalar = crate::TerminalScalarValue::Integer {
+                        scalar_type: IntegerType::new(IntegerSign::Unsigned, 8)
+                            .map_err(|_| malformed())?,
+                        value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(byte)),
+                    };
+                    self.write_representation_element(
+                        &view,
+                        usize::try_from(byte_index + lane).map_err(|_| malformed())?,
+                        &[],
+                        scalar,
+                    )?;
+                }
+                return Ok(());
             }
-        };
-        bytes.ok_or(malformed())?.replace_byte(
-            usize::try_from(backing_index).map_err(|_| malformed())?,
-            byte,
-        )?;
+        }
         if let Some(parent) = changed_parent {
             self.invalidate_stored_provenance(&parent);
         }

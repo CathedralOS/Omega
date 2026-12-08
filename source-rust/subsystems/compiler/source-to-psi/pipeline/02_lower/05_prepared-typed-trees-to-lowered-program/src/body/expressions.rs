@@ -376,6 +376,21 @@ pub enum ExpressionKind {
         element: StructuralTypeId,
         contract: Box<CollectionContract>,
     },
+    /// Reads an unaligned little-endian 32-bit or 64-bit unsigned integer from a
+    /// byte view at `index`, requiring `embed(index) + (bits / 8) <= embed(length)`.
+    ByteWordLoad {
+        base: Box<Expression>,
+        index: Box<Expression>,
+        bits: u16,
+    },
+    /// Writes an unaligned little-endian 32-bit or 64-bit unsigned integer to a
+    /// mutable byte view at `index`, requiring `embed(index) + (bits / 8) <= embed(length)`.
+    ByteWordStore {
+        base: Box<Expression>,
+        index: Box<Expression>,
+        value: Box<Expression>,
+        bits: u16,
+    },
     /// Subslice over the same backing; omitted bounds default to `0` and `base.len`.
     CollectionSubslice {
         base: Box<Expression>,

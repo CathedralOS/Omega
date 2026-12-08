@@ -493,16 +493,19 @@ pub(crate) fn lower(
         .integers
         .get(value)
         .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
-    for (scalar_type, bits) in [
-        (index_value.scalar_type(), 64),
-        (byte_value.scalar_type(), 8),
-    ] {
-        if scalar_type.sign() != semantic_vocabulary::IntegerSign::Unsigned
-            || scalar_type.bits() != Some(bits)
-            || scalar_type.is_address()
-        {
-            return Err(LoweringError::unsupported_control_flow(function.machine));
-        }
+    let index_scalar = index_value.scalar_type();
+    if index_scalar.sign() != semantic_vocabulary::IntegerSign::Unsigned
+        || index_scalar.bits() != Some(64)
+        || index_scalar.is_address()
+    {
+        return Err(LoweringError::unsupported_control_flow(function.machine));
+    }
+    let write_scalar = byte_value.scalar_type();
+    if write_scalar.sign() != semantic_vocabulary::IntegerSign::Unsigned
+        || !matches!(write_scalar.bits(), Some(8 | 32 | 64))
+        || write_scalar.is_address()
+    {
+        return Err(LoweringError::unsupported_control_flow(function.machine));
     }
     operations.push(TargetUnitOperation::ByteSequenceWrite {
         psi_operation: *psi_operation,

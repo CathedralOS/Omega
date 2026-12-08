@@ -26,7 +26,7 @@ impl<'a> Storage<'a> {
         }
         Ok(self
             .indexed_view_access(operation)?
-            .filter(|access| access.stored_value.is_none())
+            .filter(|access| access.stored_value.is_none() && !access.wide_byte_access)
             .map(ReadSource::View))
     }
 

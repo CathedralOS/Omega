@@ -1032,6 +1032,15 @@ impl Lowering<'_> {
                 contract,
                 ..
             } => self.read_byte_element(base, index, contract, source),
+            ExpressionKind::ByteWordLoad { base, index, bits } => {
+                self.read_byte_word(base, index, *bits, source)
+            }
+            ExpressionKind::ByteWordStore {
+                base,
+                index,
+                value,
+                bits,
+            } => self.write_byte_word(base, index, value, *bits, source),
             ExpressionKind::CollectionSubslice { .. } | ExpressionKind::CollectionView { .. } => {
                 Err(self.internal("a byte descriptor is used as a scalar"))
             }

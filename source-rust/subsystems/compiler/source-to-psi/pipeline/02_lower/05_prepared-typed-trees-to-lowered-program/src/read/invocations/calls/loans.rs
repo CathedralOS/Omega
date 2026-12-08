@@ -1030,6 +1030,14 @@ impl Touches<'_> {
             | ExpressionKind::IsCase {
                 subject: operand, ..
             } => self.expression(operand, changes, captures),
+            ExpressionKind::ByteWordLoad { base, index, .. } => Ok(self
+                .expression(base, false, captures)?
+                || self.expression(index, false, captures)?),
+            ExpressionKind::ByteWordStore {
+                base, index, value, ..
+            } => Ok(self.expression(base, true, captures)?
+                || self.expression(index, false, captures)?
+                || self.expression(value, false, captures)?),
             ExpressionKind::Borrow {
                 place,
                 access,

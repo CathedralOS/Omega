@@ -67,6 +67,8 @@ pub(in crate::read) fn walk<'a, E>(
             | ExpressionKind::Not(_)
             | ExpressionKind::BitwiseNot(_)
             | ExpressionKind::IntegerBitOp { .. }
+            | ExpressionKind::ByteWordLoad { .. }
+            | ExpressionKind::ByteWordStore { .. }
             | ExpressionKind::Cast(_)
             | ExpressionKind::Requalify(_)
             | ExpressionKind::Establish { .. }

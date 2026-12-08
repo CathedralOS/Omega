@@ -170,6 +170,17 @@ impl<'a> Storage<'a> {
             .scalar_ref()
             .ok_or_else(|| self.foreign(concerns, "a byte read has no scalar result"))?;
         if result.scalar_type != ScalarType::Integer(byte) {
+            if matches!(operation.kind, OperationKind::ByteSequenceRead { .. })
+                && matches!(
+                    result.scalar_type,
+                    ScalarType::Integer(integer)
+                        if integer.sign() == IntegerSign::Unsigned
+                            && !integer.is_address()
+                            && matches!(integer.bits(), Some(32 | 64))
+                )
+            {
+                return Ok(Vec::new());
+            }
             return Err(self.foreign(concerns, "a byte read has another result carrier"));
         }
         let actual = self.argument(&source, concerns)?;

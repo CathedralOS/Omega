@@ -488,7 +488,11 @@ pub(super) fn lower(
             length,
             obligation,
         } => {
-            let result = unsigned_scalar(operation, 8, LoweringError::InvalidByteSequenceRead)?;
+            let result = unsigned_scalar(operation, 8, LoweringError::InvalidByteSequenceRead)
+                .or_else(|_| unsigned_scalar(operation, 32, LoweringError::InvalidByteSequenceRead))
+                .or_else(|_| {
+                    unsigned_scalar(operation, 64, LoweringError::InvalidByteSequenceRead)
+                })?;
             Ok(AbstractOperation::ByteSequenceRead {
                 psi_operation: operation.id,
                 result: result.into(),

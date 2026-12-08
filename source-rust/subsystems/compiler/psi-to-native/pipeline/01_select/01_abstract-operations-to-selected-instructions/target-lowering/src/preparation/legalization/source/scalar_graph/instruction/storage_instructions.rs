@@ -622,7 +622,7 @@ pub(crate) fn project_byte_access(
             && result_home.source_value == *source_value
             && result_home.scalar_type == ScalarType::Integer(*scalar_type)
             && scalar_type.sign() == IntegerSign::Unsigned
-            && scalar_type.bits() == Some(8) =>
+            && matches!(scalar_type.bits(), Some(8 | 32 | 64)) =>
         {
             Ok(LegalizedScalarInstructionKind::ByteSequenceRead {
                 source: source.clone(),

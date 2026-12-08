@@ -334,11 +334,23 @@ pub(crate) fn validate_byte_sequence_read(
     let OperationKind::ByteSequenceRead { source, .. } = &operation.kind else {
         unreachable!("dispatched validate_byte_sequence_read")
     };
-    super::validate_unsigned_result(
-        operation,
-        8,
-        "byte-sequence read requires an unsigned 8-bit scalar result",
-    )?;
+    let Some(result) = operation.result.scalar_ref() else {
+        return malformed(
+            "byte-sequence read requires an unsigned 8-, 32-, or 64-bit scalar result",
+        );
+    };
+    let valid_scalar = matches!(
+        result.scalar_type,
+        semantic_vocabulary::ScalarType::Integer(integer)
+            if integer.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                && !integer.is_address()
+                && matches!(integer.bits(), Some(8 | 32 | 64))
+    );
+    if !valid_scalar || result.qualifications != Default::default() {
+        return malformed(
+            "byte-sequence read requires an unsigned 8-, 32-, or 64-bit scalar result",
+        );
+    }
     validate_byte_descriptor_source(module, machine, source, false)
 }
 

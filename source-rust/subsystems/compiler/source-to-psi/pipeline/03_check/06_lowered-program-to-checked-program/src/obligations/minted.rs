@@ -1290,11 +1290,22 @@ pub(crate) fn follow_the_lowered_form(
             }
             // Core collection indexing and ranging must claim every `requires`
             // clause of their `core::indexing` contract (no bounds-only bypass).
+            // Multi-byte `ByteSequenceRead`/`ByteSequenceWrite` (u32/u64) claim
+            // `OperationSafety` directly with `embed(index) + width <= embed(length)`.
             if let terminal_psi::OperationKind::ByteSequenceRead { obligation, .. }
-            | terminal_psi::OperationKind::StructuralByteSequenceFieldRead {
+            | terminal_psi::OperationKind::ByteSequenceWrite { obligation, .. } = &operation.kind
+            {
+                if terminal_semantics::byte_sequence_access_width(operation, types)
+                    .is_some_and(|width| width > 1)
+                {
+                    minted.claim(*obligation, safety, before)?;
+                } else {
+                    minted.collection_obligation(*obligation, op_site, before)?;
+                }
+            }
+            if let terminal_psi::OperationKind::StructuralByteSequenceFieldRead {
                 obligation, ..
             }
-            | terminal_psi::OperationKind::ByteSequenceWrite { obligation, .. }
             | terminal_psi::OperationKind::ElementViewRead { obligation, .. }
             | terminal_psi::OperationKind::ByteSequenceSubslice { obligation, .. }
             | terminal_psi::OperationKind::ElementViewSubslice { obligation, .. } =

@@ -599,9 +599,18 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
                 collect_expression(end, calls);
             }
         }
-        E::Index { base, index, .. } | E::ByteElement { base, index, .. } => {
+        E::Index { base, index, .. }
+        | E::ByteElement { base, index, .. }
+        | E::ByteWordLoad { base, index, .. } => {
             collect_expression(base, calls);
             collect_expression(index, calls);
+        }
+        E::ByteWordStore {
+            base, index, value, ..
+        } => {
+            collect_expression(base, calls);
+            collect_expression(index, calls);
+            collect_expression(value, calls);
         }
         E::Atomic(operation) => {
             for operand in operation.inputs() {

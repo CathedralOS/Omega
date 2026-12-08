@@ -1668,6 +1668,195 @@ impl<'t> Program<'t> {
             };
             return Ok(CallBinding::Generic(expr));
         }
+        if !is_atomic_fence
+            && let Some((
+                language_core::sealed_intrinsics::CompilerPrimitive::ByteWordAccess(primitive),
+                _,
+            )) = self
+                .typed
+                .compiler_primitive_schema(packed_target)
+                .map_err(|_| {
+                    identity(id, "byte word access has no complete authenticated schema")
+                })?
+        {
+            use language_core::sealed_intrinsics::ByteWordAccessPrimitive;
+            let (is_store, bits) = match primitive {
+                ByteWordAccessPrimitive::LoadU32Le => (false, 32u16),
+                ByteWordAccessPrimitive::LoadU64Le => (false, 64u16),
+                ByteWordAccessPrimitive::StoreU32Le => (true, 32u16),
+                ByteWordAccessPrimitive::StoreU64Le => (true, 64u16),
+            };
+            if (!is_store && matches!(call, StaticArgumentCall::Statement(_)))
+                || invocation.unsupported
+                || invocation.runtime_receiver
+            {
+                return Err(crate::reject(
+                    id,
+                    source,
+                    "byte word access requires a direct call",
+                ));
+            }
+            self.direct_selection(
+                id,
+                invocation.target,
+                invocation.selection,
+                invocation.binding,
+            )?;
+            let target = self.call_target_symbol(id, invocation.target)?;
+            self.visible_to(id, target)?;
+            self.applies_nothing(
+                id,
+                invocation.target,
+                invocation.application,
+                invocation.authored_arguments,
+            )?;
+            let u64_type = ValueType::plain(semantic_vocabulary::ScalarType::Integer(
+                semantic_vocabulary::IntegerType::new(
+                    semantic_vocabulary::IntegerSign::Unsigned,
+                    64,
+                )
+                .expect("u64 is valid"),
+            ));
+            let word_type = ValueType::plain(semantic_vocabulary::ScalarType::Integer(
+                semantic_vocabulary::IntegerType::new(
+                    semantic_vocabulary::IntegerSign::Unsigned,
+                    bits,
+                )
+                .expect("fixed unsigned integer"),
+            ));
+            if is_store {
+                let [bytes_arg, offset_arg, value_arg] = invocation.arguments else {
+                    return Err(crate::reject(
+                        id,
+                        source,
+                        "byte word store expects exactly three arguments",
+                    ));
+                };
+                let base = self.read_expression(id, slots, *bytes_arg, None, false)?;
+                let Some(ValueType::Record(storage_ty, _, _)) = base.result else {
+                    return Err(crate::reject(
+                        id,
+                        base.source,
+                        "byte word store expects a mutable byte slice",
+                    ));
+                };
+                let is_mutable_bytes = match self.data_type(id, storage_ty)?.shape {
+                    crate::body::StorageShape::ByteSequence(
+                        terminal_psi::ByteSequenceCarrier::BorrowedView {
+                            access: Some(terminal_psi::StructuralAccess::MutableBorrow),
+                        }
+                        | terminal_psi::ByteSequenceCarrier::BoundedView {
+                            access: Some(terminal_psi::StructuralAccess::MutableBorrow),
+                            ..
+                        },
+                    ) => true,
+                    // An incoming direct view draws permission from its formal.
+                    crate::body::StorageShape::ByteSequence(
+                        terminal_psi::ByteSequenceCarrier::BorrowedView { access: None }
+                        | terminal_psi::ByteSequenceCarrier::BoundedView { access: None, .. },
+                    ) => matches!(
+                        base.kind,
+                        ExpressionKind::Slot(slot)
+                            if slots[slot].borrowed == Some(language_core::ReferenceAccess::Mutable)
+                    ),
+                    _ => false,
+                };
+                if !is_mutable_bytes {
+                    return Err(crate::reject(
+                        id,
+                        base.source,
+                        "byte word store expects a mutable byte slice (@mutable [u8])",
+                    ));
+                }
+                let index = self.read_expression(id, slots, *offset_arg, Some(u64_type), false)?;
+                if index.result != Some(u64_type) {
+                    return Err(crate::reject(
+                        id,
+                        index.source,
+                        "byte word store offset must be an unqualified u64",
+                    ));
+                }
+                let value = self.read_expression(id, slots, *value_arg, Some(word_type), false)?;
+                if value.result != Some(word_type) {
+                    return Err(crate::reject(
+                        id,
+                        value.source,
+                        format!("byte word store value must be an unqualified u{bits}"),
+                    ));
+                }
+                let expr = Expression {
+                    call_context: None,
+                    source,
+                    result: None,
+                    kind: ExpressionKind::ByteWordStore {
+                        base: Box::new(base),
+                        index: Box::new(index),
+                        value: Box::new(value),
+                        bits,
+                    },
+                };
+                return Ok(CallBinding::Generic(expr));
+            } else {
+                let [bytes_arg, offset_arg] = invocation.arguments else {
+                    return Err(crate::reject(
+                        id,
+                        source,
+                        "byte word load expects exactly two arguments",
+                    ));
+                };
+                let base = self.read_expression(id, slots, *bytes_arg, None, false)?;
+                let Some(ValueType::Record(storage_ty, _, _)) = base.result else {
+                    return Err(crate::reject(
+                        id,
+                        base.source,
+                        "byte word load expects a byte slice",
+                    ));
+                };
+                let is_readable_bytes = matches!(
+                    self.data_type(id, storage_ty)?.shape,
+                    crate::body::StorageShape::ByteSequence(
+                        terminal_psi::ByteSequenceCarrier::BorrowedView {
+                            access: Some(
+                                terminal_psi::StructuralAccess::SharedBorrow
+                                    | terminal_psi::StructuralAccess::MutableBorrow
+                            ) | None
+                        } | terminal_psi::ByteSequenceCarrier::BoundedView {
+                            access: Some(
+                                terminal_psi::StructuralAccess::SharedBorrow
+                                    | terminal_psi::StructuralAccess::MutableBorrow
+                            ) | None,
+                            ..
+                        } | terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }
+                    )
+                );
+                if !is_readable_bytes {
+                    return Err(crate::reject(
+                        id,
+                        base.source,
+                        "byte word load expects a readable byte slice (@[u8])",
+                    ));
+                }
+                let index = self.read_expression(id, slots, *offset_arg, Some(u64_type), false)?;
+                if index.result != Some(u64_type) {
+                    return Err(crate::reject(
+                        id,
+                        index.source,
+                        "byte word load offset must be an unqualified u64",
+                    ));
+                }
+                let expr = Expression {
+                    call_context: None,
+                    source,
+                    result: Some(word_type),
+                    kind: ExpressionKind::ByteWordLoad {
+                        base: Box::new(base),
+                        index: Box::new(index),
+                        bits,
+                    },
+                };
+                return Ok(CallBinding::Generic(expr));
+            }
+        }
         if let Some(primitive) =
             crate::source_state::AccessorPrimitive::from_declaration(self.typed, packed_target)
                 .map_err(|error| crate::reject(id, source, error.message))?

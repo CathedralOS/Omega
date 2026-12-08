@@ -284,9 +284,17 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
             }
         }
         ExpressionKind::Index { base, index, .. }
-        | ExpressionKind::ByteElement { base, index, .. } => {
+        | ExpressionKind::ByteElement { base, index, .. }
+        | ExpressionKind::ByteWordLoad { base, index, .. } => {
             expression(machine, base)?;
             expression(machine, index)?;
+        }
+        ExpressionKind::ByteWordStore {
+            base, index, value, ..
+        } => {
+            expression(machine, base)?;
+            expression(machine, index)?;
+            expression(machine, value)?;
         }
         ExpressionKind::Record { fields, .. } | ExpressionKind::Case { fields, .. } => {
             for (_, field) in fields {

@@ -869,6 +869,20 @@ impl<'a> Storage<'a> {
             }
             return self.fixed_array_goal(operation, types);
         }
+        if let OperationKind::ByteSequenceRead {
+            obligation: owned, ..
+        }
+        | OperationKind::ByteSequenceWrite {
+            obligation: owned, ..
+        } = &operation.kind
+            && terminal_semantics::byte_sequence_access_width(operation, types)
+                .is_some_and(|width| width > 1)
+        {
+            if *owned != obligation {
+                return Err(self.foreign(concerns, "a byte word access owns another obligation"));
+            }
+            return self.collection_index_goal(operation, types);
+        }
         if let OperationKind::EstablishElementView {
             region:
                 terminal_psi::ElementViewRegion::WholeRepresentation {
@@ -1267,11 +1281,11 @@ impl<'a> Storage<'a> {
             } => {
                 self.readable_byte_view(operation, source.place, &source.path)?;
                 if source.access == terminal_psi::StructuralAccess::WriteOnlyBorrow
-                    || operation.result.scalar_ref().is_none_or(|result| {
-                        result.scalar_type != byte || result.qualifications != Default::default()
-                    })
+                    || terminal_semantics::byte_sequence_access_width(operation, types).is_none()
                 {
-                    return Err(self.foreign(concerns, "a byte read must produce a plain u8"));
+                    return Err(
+                        self.foreign(concerns, "a byte read must produce a plain u8, u32, or u64")
+                    );
                 }
                 (source.clone(), *index, *length)
             }
@@ -1295,17 +1309,17 @@ impl<'a> Storage<'a> {
             OperationKind::ByteSequenceWrite {
                 destination,
                 index,
-                value,
                 length,
                 ..
             } => {
                 self.writable_byte_view(operation, destination)?;
                 if !matches!(operation.result, terminal_psi::OperationResult::Unit)
-                    || types.get(*value).copied() != Some(byte)
+                    || terminal_semantics::byte_sequence_access_width(operation, types).is_none()
                 {
-                    return Err(
-                        self.foreign(concerns, "a byte store requires a u8 value and Unit result")
-                    );
+                    return Err(self.foreign(
+                        concerns,
+                        "a byte store requires a u8, u32, or u64 value and Unit result",
+                    ));
                 }
                 (destination.clone(), *index, *length)
             }

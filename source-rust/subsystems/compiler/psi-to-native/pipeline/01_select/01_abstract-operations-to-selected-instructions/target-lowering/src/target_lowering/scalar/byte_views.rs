@@ -304,7 +304,9 @@ pub(crate) fn lower_byte_observation_with_lengths(
             obligation,
             ..
         } => {
-            if scalar_type.sign() != IntegerSign::Unsigned || scalar_type.bits() != Some(8) {
+            if scalar_type.sign() != IntegerSign::Unsigned
+                || !matches!(scalar_type.bits(), Some(8 | 32 | 64))
+            {
                 return Err(invalid());
             }
             let Some(KnownScalar::Integer {
