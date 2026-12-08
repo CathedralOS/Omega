@@ -1528,8 +1528,14 @@ fn promotes_vec256_loop_carried_accumulator_with_4x8_byte_copy_backedge() {
         .expect("exit block must flush acc_slot before raw Load64");
     let load_pos = exit_kinds
         .iter()
-        .position(|k| matches!(k, SelectedInstructionKind::Load64 { .. }))
-        .expect("exit block must keep Load64");
+        .position(|k| {
+            matches!(
+                k,
+                SelectedInstructionKind::Load64 { .. }
+                    | SelectedInstructionKind::Load64Frame { .. }
+            )
+        })
+        .expect("exit block must keep Load64/Load64Frame");
     assert!(
         flush_pos < load_pos,
         "flush must precede Load64 in exit block"

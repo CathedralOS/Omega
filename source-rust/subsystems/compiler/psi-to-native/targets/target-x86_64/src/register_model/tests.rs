@@ -676,7 +676,19 @@ fn frame_spills_preserve_control_flags_but_interfere_with_live_conditions() {
     whole.sort_unstable();
     assert_eq!(&whole, units("rflags"));
 
-    for key in [crate::X86_64_FRAME_ADDRESS, crate::X86_64_STORE64] {
+    for key in [
+        crate::X86_64_FRAME_ADDRESS,
+        crate::X86_64_STORE64,
+        crate::X86_64_LOAD8_FRAME,
+        crate::X86_64_LOAD16_FRAME,
+        crate::X86_64_LOAD32_FRAME,
+        crate::X86_64_LOAD64_FRAME,
+        crate::X86_64_STORE8_FRAME,
+        crate::X86_64_STORE16_FRAME,
+        crate::X86_64_STORE32_FRAME,
+        crate::X86_64_PACKED_LOAD_128_FRAME,
+        crate::X86_64_PACKED_STORE_128_FRAME,
+    ] {
         let spill = row(&catalog, key);
         assert_eq!(&spill.clobbers, conditions);
         let branch = row(&catalog, X86_64_CONDITIONAL_BRANCH);

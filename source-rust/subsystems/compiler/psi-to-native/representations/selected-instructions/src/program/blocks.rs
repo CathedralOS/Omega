@@ -39,6 +39,10 @@ pub enum BlockSlotEvent {
         slot: crate::LocalStorageSlotId,
         index: usize,
     },
+    Load {
+        slot: crate::LocalStorageSlotId,
+        index: usize,
+    },
     FrameAddress {
         slot: crate::LocalStorageSlotId,
         register: VirtualRegisterId,
@@ -648,6 +652,22 @@ impl BlockEntry {
                             }
                         }
                     }
+                    crate::SelectedInstructionKind::Load64Frame {
+                        slot: crate::FrameStorageSlotId::Local(target),
+                        byte_offset,
+                    } => {
+                        if byte_offset != 0 {
+                            slot_summary.invalidate(target);
+                        } else {
+                            slot_summary.events.push(BlockSlotEvent::Load {
+                                slot: target,
+                                index,
+                            });
+                        }
+                        for operand in &instruction.operands {
+                            non_load_register_bits.set_register(operand.virtual_register);
+                        }
+                    }
                     crate::SelectedInstructionKind::Load8Frame {
                         slot: crate::FrameStorageSlotId::Local(target),
                         ..
@@ -657,10 +677,6 @@ impl BlockEntry {
                         ..
                     }
                     | crate::SelectedInstructionKind::Load32Frame {
-                        slot: crate::FrameStorageSlotId::Local(target),
-                        ..
-                    }
-                    | crate::SelectedInstructionKind::Load64Frame {
                         slot: crate::FrameStorageSlotId::Local(target),
                         ..
                     }

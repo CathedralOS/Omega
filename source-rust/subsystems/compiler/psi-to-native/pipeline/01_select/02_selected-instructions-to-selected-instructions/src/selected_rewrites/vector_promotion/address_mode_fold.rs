@@ -6,7 +6,7 @@ use super::*;
 ///    -> direct `[base, #off1 + off2]` when aligned and in range for the target ISA.
 /// 3. `FrameAddress(Local(slot), off1)` + `Load{8,16,32,64}`/`Store(1|2|4|8)`/`PackedLoad128`/`PackedStore128`
 ///    -> direct `Load{8,16,32,64}Frame`/`Store{8,16,32}Frame`/`Store64`/`PackedLoad128Frame`/`PackedStore128Frame`
-///    (AArch64 `[sp, #imm]`).
+///    (direct `[sp, #imm]` / `disp(%rsp)` frame access).
 /// 4. `ShiftLeftI64Immediate(scale)` + `WrappingAddI64`/`ByteViewAddress` + `Load{8,16,32,64} { byte_offset: 0 }`
 ///    -> `Load{8,16,32,64}Indexed` (`ldr [base, idx, lsl #scale]`).
 ///
@@ -20,7 +20,6 @@ pub(super) fn fold_load_store_addressing_modes(
     multi_def_vregs: &HashSet<VirtualRegisterId>,
 ) -> bool {
     let arch = environment.physical().model().architecture;
-    let is_aarch64 = arch == target::Architecture::Aarch64;
 
     let local_slot_info: HashMap<LocalStorageSlotId, (u32, u16)> = function
         .local_storage_slots
@@ -178,6 +177,27 @@ pub(super) fn fold_load_store_addressing_modes(
         };
 
         for block in &mut function.blocks {
+            // Track implicit register units (e.g. x86-64 `condition_flags`) live after
+            // each instruction so rewriting into a frame form that clobbers flags never
+            // interferes with a compare-to-branch window.
+            let mut live_implicit_after: Vec<Vec<register_model::RegisterUnitId>> =
+                vec![Vec::new(); block.instructions.len()];
+            {
+                let mut live: Vec<register_model::RegisterUnitId> =
+                    selected_instructions::terminator_instruction(&block.terminator)
+                        .implicit_uses
+                        .clone();
+                for (i, inst) in block.instructions.iter().enumerate().rev() {
+                    live_implicit_after[i] = live.clone();
+                    live.retain(|u| !inst.implicit_defs.contains(u) && !inst.clobbers.contains(u));
+                    for &u in &inst.implicit_uses {
+                        if !live.contains(&u) {
+                            live.push(u);
+                        }
+                    }
+                }
+            }
+
             // Local per-block maps also cover multi-def vregs safely within one block.
             let mut local_frame_addr: HashMap<VirtualRegisterId, (LocalStorageSlotId, u32)> =
                 HashMap::new();
@@ -190,7 +210,15 @@ pub(super) fn fold_load_store_addressing_modes(
                 (VirtualRegisterId, VirtualRegisterId),
             > = HashMap::new();
 
-            for inst in &mut block.instructions {
+            for (inst_idx, inst) in block.instructions.iter_mut().enumerate() {
+                let live_after = &live_implicit_after[inst_idx];
+                let clobbers_live_unit =
+                    |row: &register_model::RegisterInstructionConstraint,
+                     existing: &[register_model::RegisterUnitId]| {
+                        row.clobbers
+                            .iter()
+                            .any(|u| !existing.contains(u) && live_after.contains(u))
+                    };
                 let is_protected_foreign = inst
                     .provenance
                     .operations
@@ -213,6 +241,7 @@ pub(super) fn fold_load_store_addressing_modes(
                         && inst.operands.len() == 2
                         && let Some(fa_key) = keys.frame_address
                         && let Some(fa_row) = environment.constraint(fa_key)
+                        && !clobbers_live_unit(fa_row, &inst.clobbers)
                     {
                         let ptr = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
@@ -356,8 +385,8 @@ pub(super) fn fold_load_store_addressing_modes(
                         }
                     }
 
-                    // 3. FrameAddress(Local(slot), off1) + Load/Store -> direct [sp, #imm] frame form
-                    if is_aarch64 && inst.operands.len() == 2 {
+                    // 3. FrameAddress(Local(slot), off1) + Load/Store -> direct frame form
+                    if inst.operands.len() == 2 {
                         let ptr = inst.operands[0].virtual_register;
                         let val_or_dst = inst.operands[1].virtual_register;
                         if let Some(&(local, off1)) = local_frame_addr
@@ -535,6 +564,7 @@ pub(super) fn fold_load_store_addressing_modes(
                             };
                             if let Some((new_kind, new_key, needs_scratch)) = rewritten_frame
                                 && let Some(new_row) = environment.constraint(new_key)
+                                && !clobbers_live_unit(new_row, &inst.clobbers)
                             {
                                 let vregs: Vec<VirtualRegisterId> = if needs_scratch {
                                     let scratch = alloc_scratch(inst.id, 1);
@@ -581,6 +611,7 @@ pub(super) fn fold_load_store_addressing_modes(
                         };
                         if let Some((req_shift, idx_kind, Some(idx_key))) = indexed_spec
                             && let Some(idx_row) = environment.constraint(idx_key)
+                            && !clobbers_live_unit(idx_row, &inst.clobbers)
                         {
                             let ptr = inst.operands[0].virtual_register;
                             let dst = inst.operands[1].virtual_register;

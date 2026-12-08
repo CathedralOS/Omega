@@ -232,6 +232,26 @@ impl<'a> SpillValues<'a> {
                             slot.stores[block_index].push((index, row.id));
                         }
                     }
+                    BlockSlotEvent::Load {
+                        slot: LocalStorageSlotId::Spill { register },
+                        index,
+                    } => {
+                        if let Some(slot) =
+                            slots.get_mut(register.0 as usize).and_then(Option::as_mut)
+                        {
+                            let row = block
+                                .instructions
+                                .get(index)
+                                .ok_or("spill reload is outside its function")?;
+                            if row.operands.len() != 1
+                                || row.operands[0].operand != 0
+                                || row.operands[0].access
+                                    != register_model::RegisterOperandAccess::Def
+                            {
+                                slot.valid = false;
+                            }
+                        }
+                    }
                     BlockSlotEvent::FrameAddress {
                         slot: LocalStorageSlotId::Spill { register: slot },
                         register,
@@ -282,7 +302,13 @@ impl<'a> SpillValues<'a> {
             .binary_search_by_key(&load, |row| row.0)
             .map_err(|_| "spill reload is outside its function")?;
         let (_, block, position, row) = self.instructions[at];
-        if row.kind != (Kind::Load64 { byte_offset: 0 }) {
+        let is_valid_reload = row.kind == (Kind::Load64 { byte_offset: 0 })
+            || row.kind
+                == (Kind::Load64Frame {
+                    slot: selected_instructions::FrameStorageSlotId::Local(home),
+                    byte_offset: 0,
+                });
+        if !is_valid_reload {
             return Err("spill reload changes its width or offset");
         }
         let slot = self

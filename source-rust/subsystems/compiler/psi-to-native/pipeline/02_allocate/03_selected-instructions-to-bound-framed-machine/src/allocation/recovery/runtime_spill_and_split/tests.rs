@@ -407,9 +407,11 @@ fn general_purpose_integer_scratch_spills_as_a_word_while_vector_class_word_scra
         instructions
             .iter()
             .any(|row| matches!(row.kind, SelectedInstructionKind::Store64 { .. }))
-            && instructions
-                .iter()
-                .any(|row| matches!(row.kind, SelectedInstructionKind::Load64 { .. }))
+            && instructions.iter().any(|row| matches!(
+                row.kind,
+                SelectedInstructionKind::Load64 { .. }
+                    | SelectedInstructionKind::Load64Frame { .. }
+            ))
     );
     assign(&environment, &spilled).unwrap();
 
@@ -1782,12 +1784,10 @@ fn flag_only_clobbers_preserve_gpr_shared_reload_while_gpr_clobber_closes_span()
             .filter(|inst| {
                 matches!(
                     inst.kind,
-                    SelectedInstructionKind::Load64 { byte_offset: 0 }
+                    SelectedInstructionKind::Load64Frame { byte_offset: 0, .. }
                 )
             })
             .count()
-            // Subtract the 1 original Load64(0) defining victim_reg before the spill store.
-            .saturating_sub(1)
     };
 
     // Positive: flag-only intervening ExactAddI64 keeps one shared reload across both uses.

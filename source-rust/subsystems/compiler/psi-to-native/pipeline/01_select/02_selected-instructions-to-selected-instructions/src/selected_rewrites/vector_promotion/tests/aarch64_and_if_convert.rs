@@ -2554,3 +2554,262 @@ fn fuse_compare_zero_branches_fuses_cmp_imm_zero_and_skips_nonzero_lt_and_x86() 
         &x86_env.selected_keys()
     ));
 }
+
+#[test]
+fn fold_addressing_modes_folds_x86_64_frame_forms_unless_condition_flags_live() {
+    use selected_instructions::{
+        FrameStorageSlotId, LocalStorageSlotId, SelectedBlocks, SelectedSuccessor,
+    };
+    use semantic_vocabulary::{OperationId, PlaceId};
+
+    let env = register_environment::baseline_target_register_environment(NativeTarget::macos_x64())
+        .unwrap();
+    let keys = env.selected_keys();
+    let gpr_class = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let fa_key = keys.frame_address.unwrap();
+    let fa_row = env.constraint(fa_key).unwrap();
+    let load64_key = keys.load64.unwrap();
+    let load64_row = env.constraint(load64_key).unwrap();
+    let store_key = keys.store.unwrap();
+    let store_row = env.constraint(store_key).unwrap();
+    let cmp_row = env.constraint(keys.compare_i64_zero).unwrap();
+    let br_row = env.constraint(keys.conditional_branch).unwrap();
+    let ret_row = env.constraint(keys.return_i64).unwrap();
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let local_id = LocalStorageSlotId::Structural {
+        operation: OperationId::new(1).unwrap(),
+        place: PlaceId::new(1).unwrap(),
+    };
+
+    let mk_inst = |id: u32,
+                   kind: SelectedInstructionKind,
+                   key: register_model::RegisterConstraintKey,
+                   row: &RegisterInstructionConstraint,
+                   ops: &[VirtualRegisterId]| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind,
+        constraint: key,
+        operands: ops
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| op_from(row, i, v))
+            .collect(),
+        implicit_uses: row.implicit_uses.clone(),
+        implicit_defs: row.implicit_defs.clone(),
+        clobbers: row.clobbers.clone(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
+
+    let build_func = |flags_live_across_load: bool| -> SelectedFunction {
+        let v_in = VirtualRegisterId(0);
+        let v_ptr = VirtualRegisterId(1);
+        let v_val = VirtualRegisterId(2);
+        let mut insts = vec![
+            mk_inst(
+                1,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(local_id),
+                    byte_offset: 0,
+                },
+                fa_key,
+                fa_row,
+                &[v_ptr],
+            ),
+            mk_inst(
+                2,
+                SelectedInstructionKind::Store {
+                    byte_offset: 8,
+                    byte_size: 4,
+                },
+                store_key,
+                store_row,
+                &[v_ptr, v_in],
+            ),
+        ];
+        if flags_live_across_load {
+            insts.push(mk_inst(
+                3,
+                SelectedInstructionKind::CompareI64Zero,
+                keys.compare_i64_zero,
+                cmp_row,
+                &[v_in],
+            ));
+        }
+        insts.push(mk_inst(
+            4,
+            SelectedInstructionKind::Load64 { byte_offset: 0 },
+            load64_key,
+            load64_row,
+            &[v_ptr, v_val],
+        ));
+        let mut func = base_function(
+            vec![selected_instructions::SelectedLocalStorageSlot {
+                id: local_id,
+                byte_size: 16,
+                alignment: 8,
+            }],
+            vec![
+                VirtualRegister {
+                    id: v_in,
+                    scalar_type: u64_ty,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        source_value: ValueId::new(1).unwrap(),
+                        parameter_index: 0,
+                    },
+                    entry_fixed_view: None,
+                    definition_site: None,
+                },
+                VirtualRegister {
+                    id: v_ptr,
+                    scalar_type: u64_ty,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(1),
+                        operand: 0,
+                    },
+                    entry_fixed_view: None,
+                    definition_site: None,
+                },
+                VirtualRegister {
+                    id: v_val,
+                    scalar_type: u64_ty,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(4),
+                        operand: 1,
+                    },
+                    entry_fixed_view: None,
+                    definition_site: None,
+                },
+            ],
+            vec![],
+            SelectedInstructionId(99),
+            keys.return_i64,
+        );
+        let succ = |blk: u32, src: u64, edge: u64| SelectedSuccessor {
+            block: SelectedBlockId(blk),
+            role: SelectedSuccessorRole::Semantic,
+            source_target: BlockId::new(src).unwrap(),
+            psi_edge: Some(EdgeId::new(edge).unwrap()),
+            structural_case: None,
+            bindings: vec![],
+            structural_bindings: vec![],
+            work: vec![],
+        };
+        let terminator = if flags_live_across_load {
+            SelectedTerminator::ConditionalBranch {
+                instruction: mk_inst(
+                    5,
+                    SelectedInstructionKind::ConditionalBranchNonZero,
+                    keys.conditional_branch,
+                    br_row,
+                    &[],
+                ),
+                when_nonzero: succ(1, 2, 1),
+                when_zero: succ(1, 2, 2),
+            }
+        } else {
+            SelectedTerminator::Return {
+                instruction: mk_inst(
+                    5,
+                    SelectedInstructionKind::ReturnScalar,
+                    keys.return_i64,
+                    ret_row,
+                    &[v_val],
+                ),
+                psi_return_edge: EdgeId::new(1).unwrap(),
+            }
+        };
+        let mut blocks = vec![SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: insts,
+            terminator,
+        }];
+        if flags_live_across_load {
+            blocks.push(SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                instructions: vec![],
+                terminator: SelectedTerminator::Return {
+                    instruction: mk_inst(
+                        6,
+                        SelectedInstructionKind::ReturnScalar,
+                        keys.return_i64,
+                        ret_row,
+                        &[v_val],
+                    ),
+                    psi_return_edge: EdgeId::new(3).unwrap(),
+                },
+            });
+        }
+        func.blocks = SelectedBlocks::from(blocks);
+        func
+    };
+
+    let empty_multi_def = std::collections::HashSet::new();
+
+    // Positive: dead condition_flags allows folding both Store(4) -> Store32Frame and Load64 -> Load64Frame.
+    let mut dead_flags = build_func(false);
+    assert!(super::address_mode_fold::fold_load_store_addressing_modes(
+        &mut dead_flags,
+        &env,
+        &keys,
+        gpr_class,
+        &empty_multi_def,
+    ));
+    let kinds: Vec<_> = dead_flags.blocks[0]
+        .instructions
+        .iter()
+        .map(|i| i.kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(local_id),
+                byte_offset: 0,
+            },
+            SelectedInstructionKind::Store32Frame {
+                slot: FrameStorageSlotId::Local(local_id),
+                byte_offset: 8,
+            },
+            SelectedInstructionKind::Load64Frame {
+                slot: FrameStorageSlotId::Local(local_id),
+                byte_offset: 0,
+            },
+        ]
+    );
+
+    // Negative twin: live condition_flags between CompareI64Zero and ConditionalBranchNonZero
+    // blocks folding Load64 -> Load64Frame while still allowing Store32Frame before CompareI64Zero.
+    let mut live_flags = build_func(true);
+    assert!(super::address_mode_fold::fold_load_store_addressing_modes(
+        &mut live_flags,
+        &env,
+        &keys,
+        gpr_class,
+        &empty_multi_def,
+    ));
+    let kinds: Vec<_> = live_flags.blocks[0]
+        .instructions
+        .iter()
+        .map(|i| i.kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(local_id),
+                byte_offset: 0,
+            },
+            SelectedInstructionKind::Store32Frame {
+                slot: FrameStorageSlotId::Local(local_id),
+                byte_offset: 8,
+            },
+            SelectedInstructionKind::CompareI64Zero,
+            SelectedInstructionKind::Load64 { byte_offset: 0 },
+        ]
+    );
+}

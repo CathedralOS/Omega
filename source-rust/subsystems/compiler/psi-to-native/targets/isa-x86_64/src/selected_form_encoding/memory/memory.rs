@@ -173,7 +173,20 @@ pub fn encode_x86_64_selected_memory_form(
     if let Some((ord, alt)) = accessor_scalar_target(kind, alternative)? {
         return encode_x86_64_selected_memory_form(physical, ord, alt, operands, displacement);
     }
-    if matches!(kind, Kind::Store64 { .. } | Kind::FrameAddress { .. }) {
+    if matches!(
+        kind,
+        Kind::Store64 { .. }
+            | Kind::FrameAddress { .. }
+            | Kind::Load8Frame { .. }
+            | Kind::Load16Frame { .. }
+            | Kind::Load32Frame { .. }
+            | Kind::Load64Frame { .. }
+            | Kind::Store8Frame { .. }
+            | Kind::Store16Frame { .. }
+            | Kind::Store32Frame { .. }
+            | Kind::PackedLoad128Frame { .. }
+            | Kind::PackedStore128Frame { .. }
+    ) {
         return frame::encode(physical, kind, alternative, operands, displacement, 1);
     }
     if matches!(
@@ -216,7 +229,20 @@ pub fn validate_x86_64_selected_memory_form(
             bytes,
         );
     }
-    if matches!(kind, Kind::Store64 { .. } | Kind::FrameAddress { .. }) {
+    if matches!(
+        kind,
+        Kind::Store64 { .. }
+            | Kind::FrameAddress { .. }
+            | Kind::Load8Frame { .. }
+            | Kind::Load16Frame { .. }
+            | Kind::Load32Frame { .. }
+            | Kind::Load64Frame { .. }
+            | Kind::Store8Frame { .. }
+            | Kind::Store16Frame { .. }
+            | Kind::Store32Frame { .. }
+            | Kind::PackedLoad128Frame { .. }
+            | Kind::PackedStore128Frame { .. }
+    ) {
         return frame::validate(
             physical,
             kind,
