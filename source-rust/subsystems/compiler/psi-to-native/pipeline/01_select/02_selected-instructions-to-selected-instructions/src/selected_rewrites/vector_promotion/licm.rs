@@ -1222,6 +1222,174 @@ pub(super) fn hoist_loop_invariants(
         let mut ordered_blocks: Vec<usize> = loop_blocks.iter().copied().collect();
         ordered_blocks.sort_unstable();
 
+        // Precompute ephemeral GPR producers whose only uses are hoistable vector
+        // consumers (invariant `PackedLoad*` or GPR->vector transfers) inside this
+        // loop. Hoisting such a producer into the preheader adds zero live GPRs
+        // inside the loop because it dies immediately at its preheader consumer.
+        enum EphemeralVecConsumer {
+            VecLoad { cse_key: (LicmPtrRoot, u32, u32) },
+            VecTransfer { other_uses: Vec<VirtualRegisterId> },
+        }
+        let mut non_ephemeral_gprs: HashSet<VirtualRegisterId> = HashSet::new();
+        let mut ephemeral_vec_consumers: HashMap<VirtualRegisterId, Vec<EphemeralVecConsumer>> =
+            HashMap::new();
+        for (b_idx, block) in function.blocks.iter().enumerate() {
+            let in_loop = loop_blocks.contains(&b_idx);
+            let can_transfer_to_term = in_loop
+                && !matches!(
+                    block.terminator,
+                    SelectedTerminator::OperationInvokeNoNormal { .. }
+                        | SelectedTerminator::OperationTrap { .. }
+                )
+                && !terminator_successors(&block.terminator)
+                    .iter()
+                    .any(|s| matches!(s.role, SelectedSuccessorRole::OperationContinuation { .. }));
+            for inst in &block.instructions {
+                if !in_loop {
+                    for op in &inst.operands {
+                        if !matches!(op.access, RegisterOperandAccess::Def)
+                            && gpr_vregs.contains(&op.virtual_register)
+                        {
+                            non_ephemeral_gprs.insert(op.virtual_register);
+                        }
+                    }
+                    continue;
+                }
+                let prov_ok = is_pure_provenance(&inst.provenance)
+                    || (can_transfer_to_term
+                        && inst.provenance.edges.is_empty()
+                        && inst.provenance.obligations.is_empty());
+                let consumer_meta_ok = prov_ok
+                    && inst.implicit_uses.is_empty()
+                    && inst.implicit_defs.is_empty()
+                    && inst.clobbers.is_empty()
+                    && inst
+                        .operands
+                        .iter()
+                        .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+                    && inst
+                        .operands
+                        .iter()
+                        .any(|o| o.access == RegisterOperandAccess::Def)
+                    && inst.operands.iter().all(|o| match o.access {
+                        RegisterOperandAccess::Def => {
+                            !multi_def_vregs.contains(&o.virtual_register)
+                                && !protected_same_home_vregs.contains(&o.virtual_register)
+                                && def_counts.get(&o.virtual_register).copied() == Some(1)
+                        }
+                        RegisterOperandAccess::Use => true,
+                        RegisterOperandAccess::UseDef => false,
+                    });
+                if consumer_meta_ok
+                    && !write_summary.has_unknown_write
+                    && !obligation_read_insts.contains(&inst.id)
+                    && let Some((byte_offset, load_width)) = packed_vec_load_info(&inst.kind)
+                    && inst.operands.len() == 2
+                    && inst.operands[0].access == RegisterOperandAccess::Use
+                    && inst.operands[1].access == RegisterOperandAccess::Def
+                {
+                    let ptr_vreg = inst.operands[0].virtual_register;
+                    let safe_key = match loop_ptr_origins.get(&ptr_vreg).copied() {
+                        Some((
+                            root @ LicmPtrRoot::StructuralParam {
+                                place,
+                                access: StructuralAccess::SharedBorrow,
+                            },
+                            base_off,
+                        )) if !write_summary.written_places.contains(&place) => {
+                            base_off.checked_add(byte_offset).map(|t| (root, t))
+                        }
+                        Some((
+                            root @ LicmPtrRoot::StructuralParam {
+                                place,
+                                access: StructuralAccess::Owned,
+                            },
+                            base_off,
+                        )) if !ptr_info.escaped_owned_params.contains(&place)
+                            && !write_summary.written_places.contains(&place) =>
+                        {
+                            base_off.checked_add(byte_offset).map(|t| (root, t))
+                        }
+                        Some((root @ LicmPtrRoot::Local(slot), base_off))
+                            if !ptr_info.escaped_locals.contains(&slot)
+                                && !write_summary.written_locals.contains(&slot) =>
+                        {
+                            let slot_size = slot_sizes.get(&slot).copied().unwrap_or(0);
+                            base_off
+                                .checked_add(byte_offset)
+                                .filter(|t| {
+                                    (*t as usize)
+                                        .checked_add(load_width as usize)
+                                        .is_some_and(|end| end <= slot_size)
+                                })
+                                .map(|t| (root, t))
+                        }
+                        _ => None,
+                    };
+                    if let Some((root, total_off)) = safe_key {
+                        if gpr_vregs.contains(&ptr_vreg) {
+                            ephemeral_vec_consumers.entry(ptr_vreg).or_default().push(
+                                EphemeralVecConsumer::VecLoad {
+                                    cse_key: (root, total_off, load_width),
+                                },
+                            );
+                        }
+                        continue;
+                    }
+                }
+                if consumer_meta_ok
+                    && matches!(
+                        inst.kind,
+                        SelectedInstructionKind::PackedFromGpr64Pair
+                            | SelectedInstructionKind::PackedFromGpr64ZeroExtend
+                            | SelectedInstructionKind::Float64ToVector128
+                            | SelectedInstructionKind::BitsToFloat32
+                            | SelectedInstructionKind::BitsToFloat64
+                    )
+                {
+                    let all_uses: Vec<VirtualRegisterId> = inst
+                        .operands
+                        .iter()
+                        .filter(|o| o.access == RegisterOperandAccess::Use)
+                        .map(|o| o.virtual_register)
+                        .collect();
+                    for &u in &all_uses {
+                        if gpr_vregs.contains(&u) {
+                            ephemeral_vec_consumers.entry(u).or_default().push(
+                                EphemeralVecConsumer::VecTransfer {
+                                    other_uses: all_uses.clone(),
+                                },
+                            );
+                        }
+                    }
+                    continue;
+                }
+                for op in &inst.operands {
+                    if !matches!(op.access, RegisterOperandAccess::Def)
+                        && gpr_vregs.contains(&op.virtual_register)
+                    {
+                        non_ephemeral_gprs.insert(op.virtual_register);
+                    }
+                }
+            }
+            for op in &terminator_instruction(&block.terminator).operands {
+                if !matches!(op.access, RegisterOperandAccess::Def)
+                    && gpr_vregs.contains(&op.virtual_register)
+                {
+                    non_ephemeral_gprs.insert(op.virtual_register);
+                }
+            }
+            for succ in terminator_successors(&block.terminator) {
+                successor_registers(succ, |role, reg| {
+                    if matches!(role, EdgeRegister::Argument | EdgeRegister::Structural)
+                        && gpr_vregs.contains(&reg)
+                    {
+                        non_ephemeral_gprs.insert(reg);
+                    }
+                });
+            }
+        }
+
         loop {
             let mut hoisted_any = false;
             for &b in &ordered_blocks {
@@ -1276,11 +1444,38 @@ pub(super) fn hoist_loop_invariants(
                             _ => true,
                         });
 
-                    let defines_gpr = inst.operands.iter().any(|o| {
-                        o.access == RegisterOperandAccess::Def
-                            && gpr_vregs.contains(&o.virtual_register)
-                    });
-                    let gpr_hoist_allowed = if !defines_gpr {
+                    let def_vreg = inst
+                        .operands
+                        .iter()
+                        .find(|o| o.access == RegisterOperandAccess::Def)
+                        .map(|o| o.virtual_register);
+                    let defines_gpr = def_vreg.is_some_and(|v| gpr_vregs.contains(&v));
+                    let defines_vec = def_vreg.is_some_and(|v| vec_vregs.contains(&v));
+                    let is_ephemeral_vec_gpr = defines_gpr
+                        && def_vreg.is_some_and(|dst| {
+                            !non_ephemeral_gprs.contains(&dst)
+                                && hoisted_vec_load_count < vec_headroom
+                                && ephemeral_vec_consumers.get(&dst).is_some_and(|consumers| {
+                                    !consumers.is_empty()
+                                        && consumers.iter().all(|c| match c {
+                                            EphemeralVecConsumer::VecLoad { .. } => true,
+                                            EphemeralVecConsumer::VecTransfer { other_uses } => {
+                                                other_uses.iter().all(|u| {
+                                                    *u == dst
+                                                        || !loop_defs.contains(u)
+                                                        || invariant_header_params.contains_key(u)
+                                                })
+                                            }
+                                        })
+                                        && consumers.iter().any(|c| match c {
+                                            EphemeralVecConsumer::VecLoad { cse_key } => {
+                                                !hoisted_vec_loads.contains_key(cse_key)
+                                            }
+                                            EphemeralVecConsumer::VecTransfer { .. } => true,
+                                        })
+                                })
+                        });
+                    let gpr_hoist_allowed = if !defines_gpr || is_ephemeral_vec_gpr {
                         true
                     } else if matches!(
                         inst.kind,
@@ -1293,10 +1488,12 @@ pub(super) fn hoist_loop_invariants(
                     } else {
                         hoisted_gpr_count < gpr_pressure_budget
                     };
+                    let vec_hoist_allowed = !defines_vec || hoisted_vec_load_count < vec_headroom;
 
                     if common_ok
-                        && hoisted_scalar_count < MAX_HOISTED_PER_LOOP
+                        && (is_ephemeral_vec_gpr || hoisted_scalar_count < MAX_HOISTED_PER_LOOP)
                         && gpr_hoist_allowed
+                        && vec_hoist_allowed
                         && is_licm_hoistable_kind(&inst.kind)
                     {
                         for op in &mut inst.operands {
@@ -1313,16 +1510,21 @@ pub(super) fn hoist_loop_invariants(
                             left_provs.push(std::mem::take(&mut inst.provenance));
                         }
                         to_hoist.push(inst);
-                        hoisted_scalar_count += 1;
-                        if defines_gpr {
-                            hoisted_gpr_count += 1;
+                        if !is_ephemeral_vec_gpr {
+                            hoisted_scalar_count += 1;
+                            if defines_gpr {
+                                hoisted_gpr_count += 1;
+                            }
+                        }
+                        if defines_vec {
+                            hoisted_vec_load_count += 1;
                         }
                         hoisted_any = true;
                         total_changed = true;
                         continue;
                     }
 
-                    if common_ok
+                    if def_and_meta_ok
                         && !write_summary.has_unknown_write
                         && !obligation_read_insts.contains(&inst.id)
                         && let Some((byte_offset, load_width)) = packed_vec_load_info(&inst.kind)
@@ -1332,10 +1534,23 @@ pub(super) fn hoist_loop_invariants(
                     {
                         let ptr_vreg = inst.operands[0].virtual_register;
                         let dst_vreg = inst.operands[1].virtual_register;
-                        let effective_ptr = invariant_header_params
-                            .get(&ptr_vreg)
-                            .copied()
-                            .unwrap_or(ptr_vreg);
+                        let resolved_ptr = if !loop_defs.contains(&ptr_vreg) {
+                            Some(ptr_vreg)
+                        } else if let Some(&outside) = invariant_header_params.get(&ptr_vreg) {
+                            Some(outside)
+                        } else if let Some(&(LicmPtrRoot::StructuralParam { place, .. }, 0)) =
+                            loop_ptr_origins.get(&ptr_vreg)
+                            && let Some((root_vreg, def_block)) = ptr_info
+                                .param_root_vreg
+                                .iter()
+                                .find_map(|&(p, v, db)| (p == place).then_some((v, db)))
+                            && !loop_defs.contains(&root_vreg)
+                            && def_block.is_none_or(|db| dominates(&doms, db, preheader))
+                        {
+                            Some(root_vreg)
+                        } else {
+                            None
+                        };
 
                         let safe_load_key = match loop_ptr_origins.get(&ptr_vreg).copied() {
                             Some((
@@ -1373,12 +1588,17 @@ pub(super) fn hoist_loop_invariants(
                                     .map(|t| (root, t))
                             }
                             Some((root @ LicmPtrRoot::External(_), base_off))
-                                if !write_summary.has_any_write && header_prefix_non_trapping =>
+                                if resolved_ptr.is_some()
+                                    && !write_summary.has_any_write
+                                    && header_prefix_non_trapping =>
                             {
                                 base_off.checked_add(byte_offset).map(|t| (root, t))
                             }
-                            None if !write_summary.has_any_write && header_prefix_non_trapping => {
-                                Some((LicmPtrRoot::External(effective_ptr), byte_offset))
+                            None if resolved_ptr.is_some()
+                                && !write_summary.has_any_write
+                                && header_prefix_non_trapping =>
+                            {
+                                resolved_ptr.map(|ep| (LicmPtrRoot::External(ep), byte_offset))
                             }
                             _ => None,
                         };
@@ -1398,7 +1618,9 @@ pub(super) fn hoist_loop_invariants(
                                 total_changed = true;
                                 continue;
                             }
-                            if hoisted_vec_load_count < vec_headroom {
+                            if let Some(effective_ptr) = resolved_ptr
+                                && hoisted_vec_load_count < vec_headroom
+                            {
                                 inst.operands[0].virtual_register = effective_ptr;
                                 loop_defs.remove(&dst_vreg);
                                 if !is_pure_provenance(&inst.provenance) {
@@ -2022,6 +2244,347 @@ mod tests {
         assert_eq!(
             cmp.operands[0].virtual_register, v_l32_off8_a,
             "CSE must rewrite uses of duplicate Load32@8 to the hoisted Load32@8 register"
+        );
+    }
+
+    #[test]
+    fn licm_hoists_ephemeral_gpr_for_vec_load_and_cses_duplicate_loads() {
+        let env =
+            register_environment::baseline_target_register_environment(NativeTarget::linux_arm64())
+                .unwrap();
+        let keys = env.selected_keys();
+        let ao_key = keys.address_offset.unwrap();
+        let ao_row = env.constraint(ao_key).unwrap();
+        let pload_key = keys.packed_load_128.unwrap();
+        let pload_row = env.constraint(pload_key).unwrap();
+        let mat_key = keys.materialize_i64;
+        let mat_row = env.constraint(mat_key).unwrap();
+        let from_pair_key = keys.packed_from_gpr64_pair.unwrap();
+        let from_pair_row = env.constraint(from_pair_key).unwrap();
+        let add_vec_key = keys.packed_add_i16x8_reg.unwrap();
+        let add_vec_row = env.constraint(add_vec_key).unwrap();
+        let jump_key = keys.jump;
+        let br_key = keys.conditional_branch;
+        let br_row = env.constraint(br_key).unwrap();
+        let ret_key = keys.return_unit;
+        let vec_class = add_vec_row.operands[2].class;
+        let gpr_class = ao_row.operands[0].class;
+        let i64_ty = || ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
+        let u128_ty = || ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
+
+        let op_from = |row: &RegisterInstructionConstraint, idx: usize, vreg: VirtualRegisterId| {
+            SelectedOperand {
+                operand: row.operands[idx].operand,
+                virtual_register: vreg,
+                access: row.operands[idx].access,
+                class: row.operands[idx].class,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            }
+        };
+
+        let place_ro = PlaceId::new(1).unwrap();
+        let ty_id = StructuralTypeId::new(1).unwrap();
+        let ro_ptr = VirtualRegisterId(0);
+        let addr_a = VirtualRegisterId(1);
+        let vec_a = VirtualRegisterId(2);
+        let addr_dup = VirtualRegisterId(3);
+        let vec_dup = VirtualRegisterId(4);
+        let gpr_neg1 = VirtualRegisterId(5);
+        let vec_alpha = VirtualRegisterId(6);
+        let vec_sum = VirtualRegisterId(7);
+
+        let shape = ValueShape {
+            class: ValueClass::Integer,
+            byte_size: 8,
+            alignment: 8,
+        };
+        let param_ro = LegalizedCallUnitParameter {
+            semantic: StructuralParameterDeclaration {
+                place: place_ro,
+                position: 0,
+                structural_type: ty_id,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                access: StructuralAccess::SharedBorrow,
+                qualifications: vec![],
+                projected_qualifications: vec![],
+                additional_input_qualifications: vec![],
+            },
+            target: TargetStructuralParameter {
+                place: place_ro,
+                structural_type: ty_id,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                access: StructuralAccess::SharedBorrow,
+                projected_qualifications: vec![],
+                shape,
+                placement: ValuePlacement {
+                    shape,
+                    locations: vec![],
+                },
+            },
+        };
+
+        let body = vec![
+            SelectedInstruction {
+                id: SelectedInstructionId(10),
+                kind: SelectedInstructionKind::AddressOffset { byte_offset: 16 },
+                constraint: ao_key,
+                operands: vec![op_from(ao_row, 0, ro_ptr), op_from(ao_row, 1, addr_a)],
+                implicit_uses: ao_row.implicit_uses.clone(),
+                implicit_defs: ao_row.implicit_defs.clone(),
+                clobbers: ao_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(11),
+                kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                constraint: pload_key,
+                operands: vec![op_from(pload_row, 0, addr_a), op_from(pload_row, 1, vec_a)],
+                implicit_uses: pload_row.implicit_uses.clone(),
+                implicit_defs: pload_row.implicit_defs.clone(),
+                clobbers: pload_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(12),
+                kind: SelectedInstructionKind::AddressOffset { byte_offset: 16 },
+                constraint: ao_key,
+                operands: vec![op_from(ao_row, 0, ro_ptr), op_from(ao_row, 1, addr_dup)],
+                implicit_uses: ao_row.implicit_uses.clone(),
+                implicit_defs: ao_row.implicit_defs.clone(),
+                clobbers: ao_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(13),
+                kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                constraint: pload_key,
+                operands: vec![
+                    op_from(pload_row, 0, addr_dup),
+                    op_from(pload_row, 1, vec_dup),
+                ],
+                implicit_uses: pload_row.implicit_uses.clone(),
+                implicit_defs: pload_row.implicit_defs.clone(),
+                clobbers: pload_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(14),
+                kind: SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Signed(-1),
+                },
+                constraint: mat_key,
+                operands: vec![op_from(mat_row, 0, gpr_neg1)],
+                implicit_uses: mat_row.implicit_uses.clone(),
+                implicit_defs: mat_row.implicit_defs.clone(),
+                clobbers: mat_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(15),
+                kind: SelectedInstructionKind::PackedFromGpr64Pair,
+                constraint: from_pair_key,
+                operands: vec![
+                    op_from(from_pair_row, 0, gpr_neg1),
+                    op_from(from_pair_row, 1, gpr_neg1),
+                    op_from(from_pair_row, 2, vec_alpha),
+                ],
+                implicit_uses: from_pair_row.implicit_uses.clone(),
+                implicit_defs: from_pair_row.implicit_defs.clone(),
+                clobbers: from_pair_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(16),
+                kind: SelectedInstructionKind::PackedAddI16x8Reg,
+                constraint: add_vec_key,
+                operands: vec![
+                    op_from(add_vec_row, 0, vec_dup),
+                    op_from(add_vec_row, 1, vec_alpha),
+                    op_from(add_vec_row, 2, vec_sum),
+                ],
+                implicit_uses: add_vec_row.implicit_uses.clone(),
+                implicit_defs: add_vec_row.implicit_defs.clone(),
+                clobbers: add_vec_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+        ];
+
+        let mk_vreg = |id: VirtualRegisterId,
+                       class: RegisterClassId,
+                       scalar_type: ScalarType,
+                       inst_id: u32| VirtualRegister {
+            id,
+            class,
+            scalar_type,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(inst_id),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let vregs = vec![
+            VirtualRegister {
+                id: ro_ptr,
+                class: gpr_class,
+                scalar_type: i64_ty(),
+                origin: VirtualRegisterOrigin::StructuralParameter {
+                    place: place_ro,
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            mk_vreg(addr_a, gpr_class, i64_ty(), 10),
+            mk_vreg(vec_a, vec_class, u128_ty(), 11),
+            mk_vreg(addr_dup, gpr_class, i64_ty(), 12),
+            mk_vreg(vec_dup, vec_class, u128_ty(), 13),
+            mk_vreg(gpr_neg1, gpr_class, i64_ty(), 14),
+            mk_vreg(vec_alpha, vec_class, u128_ty(), 15),
+            mk_vreg(vec_sum, vec_class, u128_ty(), 16),
+        ];
+
+        let mut func = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                structural_block_parameters: Vec::new(),
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: TerminalPsiProvenance {
+                    operations: vec![],
+                    edges: vec![],
+                },
+                structural: Some(LegalizedStructuralContract {
+                    result: None,
+                    structural_types: vec![].into(),
+                    parameters: vec![param_ro],
+                    structural_places: vec![],
+                    entry_claims: vec![],
+                    published_service_ceiling: vec![],
+                }),
+                local_storage_slots: vec![],
+                outgoing_arguments: vec![],
+                calls: vec![],
+                normalized_foreign_calls: vec![],
+                memory_accesses: vec![],
+                boundary_settlements: vec![],
+                virtual_registers: vregs,
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![],
+                    terminator: SelectedTerminator::Jump {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(1),
+                            kind: SelectedInstructionKind::Jump,
+                            constraint: jump_key,
+                            operands: vec![],
+                            implicit_uses: vec![],
+                            implicit_defs: vec![],
+                            clobbers: vec![],
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        successor: SelectedSuccessor {
+                            block: SelectedBlockId(1),
+                            role: SelectedSuccessorRole::Semantic,
+                            source_target: BlockId::new(2).unwrap(),
+                            psi_edge: Some(EdgeId::new(1).unwrap()),
+                            structural_case: None,
+                            bindings: vec![],
+                            structural_bindings: vec![],
+                            work: vec![],
+                        },
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                    instructions: body,
+                    terminator: SelectedTerminator::ConditionalBranch {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(20),
+                            kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                            constraint: br_key,
+                            operands: vec![],
+                            implicit_uses: br_row.implicit_uses.clone(),
+                            implicit_defs: br_row.implicit_defs.clone(),
+                            clobbers: br_row.clobbers.clone(),
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        when_nonzero: SelectedSuccessor {
+                            block: SelectedBlockId(1),
+                            role: SelectedSuccessorRole::Semantic,
+                            source_target: BlockId::new(2).unwrap(),
+                            psi_edge: Some(EdgeId::new(2).unwrap()),
+                            structural_case: None,
+                            bindings: vec![],
+                            structural_bindings: vec![],
+                            work: vec![],
+                        },
+                        when_zero: SelectedSuccessor {
+                            block: SelectedBlockId(2),
+                            role: SelectedSuccessorRole::Semantic,
+                            source_target: BlockId::new(3).unwrap(),
+                            psi_edge: Some(EdgeId::new(3).unwrap()),
+                            structural_case: None,
+                            bindings: vec![],
+                            structural_bindings: vec![],
+                            work: vec![],
+                        },
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(2),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                    instructions: vec![],
+                    terminator: SelectedTerminator::Return {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(30),
+                            kind: SelectedInstructionKind::ReturnUnit,
+                            constraint: ret_key,
+                            operands: vec![],
+                            implicit_uses: vec![],
+                            implicit_defs: vec![],
+                            clobbers: vec![],
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        psi_return_edge: EdgeId::new(4).unwrap(),
+                    },
+                },
+            ]),
+        };
+
+        let changed =
+            hoist_loop_invariants(&mut func, &env, vec_class, &HashMap::new(), &HashSet::new());
+        assert!(changed);
+        let preheader_vec_loads = func.blocks[0]
+            .instructions
+            .iter()
+            .filter(|i| matches!(i.kind, SelectedInstructionKind::PackedLoad128 { .. }))
+            .count();
+        assert_eq!(
+            preheader_vec_loads, 1,
+            "expected exactly 1 hoisted PackedLoad128 with duplicate CSE'd"
+        );
+        assert!(
+            func.blocks[0]
+                .instructions
+                .iter()
+                .any(|i| matches!(i.kind, SelectedInstructionKind::PackedFromGpr64Pair)),
+            "expected ephemeral MaterializeI64 + PackedFromGpr64Pair to hoist"
+        );
+        let add = func.blocks[1]
+            .instructions
+            .iter()
+            .find(|i| matches!(i.kind, SelectedInstructionKind::PackedAddI16x8Reg))
+            .unwrap();
+        assert_eq!(
+            add.operands[0].virtual_register, vec_a,
+            "duplicate PackedLoad128 must CSE to the hoisted vec_a register"
         );
     }
 }

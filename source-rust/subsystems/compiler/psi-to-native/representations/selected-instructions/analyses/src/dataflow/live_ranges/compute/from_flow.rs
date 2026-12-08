@@ -58,6 +58,7 @@ pub(crate) fn compute_function_from_flow(
         derive_constraints_from_selected(function_index, selected, &block_first_pos)?;
     let edge_transfers = derive_edge_transfers_from_flow(function_index, selected, flow)?;
     let copy_affinities = super::copy_affinities::derive(function_index, selected)?;
+    let consecutive_tuples = super::copy_affinities::derive_consecutive_tuples(selected);
 
     let mut observed_values = Vec::new();
     let assembly_view = if let Some(abi) = abi.filter(|abi| abi.assembly_return.is_some()) {
@@ -440,6 +441,7 @@ pub(crate) fn compute_function_from_flow(
         tied_pairs,
         edge_transfers,
         copy_affinities,
+        consecutive_tuples,
         early_clobbers,
         architectural_units,
         interference,

@@ -353,6 +353,7 @@ mod tests {
             tied_pairs: Vec::new(),
             edge_transfers: Vec::new(),
             copy_affinities: Vec::new(),
+            consecutive_tuples: Vec::new(),
             early_clobbers: Vec::new(),
         });
 

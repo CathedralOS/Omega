@@ -35,6 +35,10 @@ pub(super) fn fold_scalar_immediates(
         let mut u8_clean: HashSet<VirtualRegisterId> = HashSet::new();
         let mut u16_clean: HashSet<VirtualRegisterId> = HashSet::new();
         let mut u32_clean: HashSet<VirtualRegisterId> = HashSet::new();
+        let mut linear_offset: HashMap<VirtualRegisterId, (VirtualRegisterId, u64)> =
+            HashMap::new();
+        let mut indexed_bva: HashMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId> =
+            HashMap::new();
         for (i_idx, inst) in block.instructions.iter_mut().enumerate() {
             let mut rewrite = |inst: &mut SelectedInstruction,
                                kind: SelectedInstructionKind,
@@ -109,6 +113,11 @@ pub(super) fn fold_scalar_immediates(
                             } else {
                                 consts.remove(&dst);
                             }
+                            if let Some(&lin) = linear_offset.get(&src) {
+                                linear_offset.insert(dst, lin);
+                            } else {
+                                linear_offset.remove(&dst);
+                            }
                             if u8_clean.contains(&src) {
                                 u8_clean.insert(dst);
                             }
@@ -120,6 +129,48 @@ pub(super) fn fold_scalar_immediates(
                             }
                         } else {
                             consts.remove(&dst);
+                            linear_offset.remove(&dst);
+                        }
+                        continue;
+                    }
+                    SelectedInstructionKind::AddressOffset { byte_offset }
+                        if inst.operands.len() == 2 =>
+                    {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        consts.remove(&dst);
+                        u8_clean.remove(&dst);
+                        u16_clean.remove(&dst);
+                        u32_clean.remove(&dst);
+                        linear_offset.remove(&dst);
+                        if !multi_def_vregs.contains(&dst) && !multi_def_vregs.contains(&src) {
+                            let (root, base_off) =
+                                linear_offset.get(&src).copied().unwrap_or((src, 0));
+                            if let Some(total) = base_off.checked_add(u64::from(byte_offset)) {
+                                linear_offset.insert(dst, (root, total));
+                            }
+                        }
+                        continue;
+                    }
+                    SelectedInstructionKind::ExactAddI64Immediate { immediate, .. }
+                        if inst.operands.len() == 2 =>
+                    {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        consts.remove(&dst);
+                        u8_clean.remove(&dst);
+                        u16_clean.remove(&dst);
+                        u32_clean.remove(&dst);
+                        linear_offset.remove(&dst);
+                        if !multi_def_vregs.contains(&dst)
+                            && !multi_def_vregs.contains(&src)
+                            && let Some(imm) = integer_value_to_u64(immediate)
+                        {
+                            let (root, base_off) =
+                                linear_offset.get(&src).copied().unwrap_or((src, 0));
+                            if let Some(total) = base_off.checked_add(imm) {
+                                linear_offset.insert(dst, (root, total));
+                            }
                         }
                         continue;
                     }
@@ -592,7 +643,69 @@ pub(super) fn fold_scalar_immediates(
                                     &[base, dst],
                                 );
                                 consts.remove(&dst);
+                                if !multi_def_vregs.contains(&dst)
+                                    && !multi_def_vregs.contains(&base)
+                                {
+                                    let (root, base_off) =
+                                        linear_offset.get(&base).copied().unwrap_or((base, 0));
+                                    if let Some(total) = base_off.checked_add(c) {
+                                        linear_offset.insert(dst, (root, total));
+                                    }
+                                }
                                 continue;
+                            }
+                        }
+                        if matches!(inst.kind, SelectedInstructionKind::ByteViewAddress)
+                            && !multi_def_vregs.contains(&dst)
+                        {
+                            // Reassociate `ByteViewAddress(base, idx + C)` into
+                            // `AddressOffset(ByteViewAddress(base, idx), C)` when
+                            // `ByteViewAddress(base, idx)` is already computed in this block.
+                            let reassoc = [(lhs, rhs), (rhs, lhs)].into_iter().find_map(
+                                |(ptr_op, idx_op)| {
+                                    let &(root_idx, off) = linear_offset.get(&idx_op)?;
+                                    let &base_ptr = indexed_bva.get(&(ptr_op, root_idx))?;
+                                    Some((base_ptr, off))
+                                },
+                            );
+                            if let Some((base_ptr, off)) = reassoc
+                                && is_pure_scalar_provenance(&inst.provenance)
+                            {
+                                if off == 0
+                                    && let Some(row) = copy_row
+                                    && is_untied(row, 2)
+                                {
+                                    rewrite(
+                                        inst,
+                                        SelectedInstructionKind::CopyI64,
+                                        keys.copy_i64,
+                                        row,
+                                        &[base_ptr, dst],
+                                    );
+                                    consts.remove(&dst);
+                                    linear_offset.remove(&dst);
+                                    continue;
+                                } else if environment.admits_scalar_unsigned_immediate(off)
+                                    && let (Some(key), Some(row)) = (ao_key, ao_row)
+                                    && is_untied(row, 2)
+                                {
+                                    rewrite(
+                                        inst,
+                                        SelectedInstructionKind::AddressOffset {
+                                            byte_offset: off as u32,
+                                        },
+                                        key,
+                                        row,
+                                        &[base_ptr, dst],
+                                    );
+                                    consts.remove(&dst);
+                                    linear_offset.insert(dst, (base_ptr, off));
+                                    continue;
+                                }
+                            }
+                            if !multi_def_vregs.contains(&lhs) && !multi_def_vregs.contains(&rhs) {
+                                indexed_bva.entry((lhs, rhs)).or_insert(dst);
+                                indexed_bva.entry((rhs, lhs)).or_insert(dst);
                             }
                         }
                     }
@@ -625,6 +738,13 @@ pub(super) fn fold_scalar_immediates(
                                 &[base, dst],
                             );
                             consts.remove(&dst);
+                            if !multi_def_vregs.contains(&dst) && !multi_def_vregs.contains(&base) {
+                                let (root, base_off) =
+                                    linear_offset.get(&base).copied().unwrap_or((base, 0));
+                                if let Some(total) = base_off.checked_add(c) {
+                                    linear_offset.insert(dst, (root, total));
+                                }
+                            }
                             continue;
                         }
                     }
@@ -700,6 +820,7 @@ pub(super) fn fold_scalar_immediates(
                     u8_clean.remove(&op.virtual_register);
                     u16_clean.remove(&op.virtual_register);
                     u32_clean.remove(&op.virtual_register);
+                    linear_offset.remove(&op.virtual_register);
                 }
             }
         }
