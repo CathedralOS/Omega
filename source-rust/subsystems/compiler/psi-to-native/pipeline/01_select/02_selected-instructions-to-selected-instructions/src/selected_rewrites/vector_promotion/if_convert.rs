@@ -42,6 +42,9 @@ use selected_instructions::{
 const MAX_PER_ARM_INSTS: usize = 6;
 const MAX_PER_ARM_NON_COPY: usize = 3;
 const MAX_TOTAL_NON_COPY: usize = 4;
+const MAX_RETURN_PER_ARM_INSTS: usize = 16;
+const MAX_RETURN_PER_ARM_NON_COPY: usize = 12;
+const MAX_RETURN_TOTAL_NON_COPY: usize = 14;
 const MAX_SELECTS_PER_DIAMOND: usize = 4;
 
 fn is_if_convert_pure_kind(kind: &SelectedInstructionKind) -> bool {
@@ -54,6 +57,28 @@ fn is_pure_flag_setter(inst: &SelectedInstruction) -> bool {
             .operands
             .iter()
             .all(|op| op.access == RegisterOperandAccess::Use)
+}
+
+fn is_pure_flag_consumer(kind: &SelectedInstructionKind) -> bool {
+    matches!(
+        kind,
+        SelectedInstructionKind::SelectI64 { .. }
+            | SelectedInstructionKind::MaterializeBooleanEqual
+            | SelectedInstructionKind::MaterializeBooleanU64LessThan
+            | SelectedInstructionKind::MaterializeBooleanI64LessThan
+            | SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
+            | SelectedInstructionKind::MaterializeBooleanI64LessOrEqual
+    )
+}
+
+fn is_unconditionally_total_imm_shift(kind: &SelectedInstructionKind) -> bool {
+    matches!(
+        kind,
+        SelectedInstructionKind::ShiftLeftI64Immediate { shift }
+            | SelectedInstructionKind::ShiftRightU64Immediate { shift }
+            | SelectedInstructionKind::ShiftRightI64Immediate { shift }
+            if *shift < 64
+    )
 }
 
 fn successor_is_plain(succ: &selected_instructions::SelectedSuccessor) -> bool {
@@ -86,17 +111,98 @@ fn count_non_copy(insts: &[SelectedInstruction]) -> usize {
         .count()
 }
 
-fn arm_instructions_are_safe(
+#[allow(clippy::too_many_arguments)]
+fn arm_instructions_are_safe_with_limits(
     insts: &[SelectedInstruction],
     mem_access_insts: &HashSet<SelectedInstructionId>,
     vreg_info: &HashMap<VirtualRegisterId, (RegisterClassId, ScalarType)>,
     gpr64_class: RegisterClassId,
     clobberable_flag_units: Option<&[register_model::RegisterUnitId]>,
+    max_insts: usize,
+    max_non_copy: usize,
+    local_flags_defined: &mut bool,
 ) -> bool {
-    if insts.len() > MAX_PER_ARM_INSTS || count_non_copy(insts) > MAX_PER_ARM_NON_COPY {
+    if insts.len() > max_insts || count_non_copy(insts) > max_non_copy {
         return false;
     }
     for inst in insts {
+        if mem_access_insts.contains(&inst.id)
+            || (!inst.provenance.obligations.is_empty()
+                && !is_unconditionally_total_imm_shift(&inst.kind))
+        {
+            return false;
+        }
+        if is_pure_flag_setter(inst) {
+            let Some(flags) = clobberable_flag_units else {
+                return false;
+            };
+            if !inst.implicit_uses.is_empty()
+                || inst.implicit_defs.is_empty()
+                || !inst.implicit_defs.iter().all(|u| flags.contains(u))
+                || !inst.clobbers.iter().all(|u| flags.contains(u))
+            {
+                return false;
+            }
+            for op in &inst.operands {
+                if op.fixed_view.is_some()
+                    || op.tied_to.is_some()
+                    || op.access != RegisterOperandAccess::Use
+                    || vreg_info
+                        .get(&op.virtual_register)
+                        .is_none_or(|&(class, _)| class != gpr64_class)
+                {
+                    return false;
+                }
+            }
+            *local_flags_defined = true;
+            continue;
+        }
+        if is_pure_flag_consumer(&inst.kind) {
+            let Some(flags) = clobberable_flag_units else {
+                return false;
+            };
+            if !*local_flags_defined
+                || inst.implicit_uses.is_empty()
+                || !inst.implicit_uses.iter().all(|u| flags.contains(u))
+                || !inst.implicit_defs.is_empty()
+                || !inst.clobbers.iter().all(|u| flags.contains(u))
+            {
+                return false;
+            }
+            let mut def_count = 0usize;
+            for op in &inst.operands {
+                if op.fixed_view.is_some() || op.tied_to.is_some() {
+                    return false;
+                }
+                match op.access {
+                    RegisterOperandAccess::Def => {
+                        def_count += 1;
+                        if vreg_info
+                            .get(&op.virtual_register)
+                            .is_none_or(|&(class, _)| class != gpr64_class)
+                        {
+                            return false;
+                        }
+                    }
+                    RegisterOperandAccess::Use => {
+                        if vreg_info
+                            .get(&op.virtual_register)
+                            .is_none_or(|&(class, _)| class != gpr64_class)
+                        {
+                            return false;
+                        }
+                    }
+                    RegisterOperandAccess::UseDef => return false,
+                }
+            }
+            if def_count != 1 {
+                return false;
+            }
+            if !inst.clobbers.is_empty() {
+                *local_flags_defined = false;
+            }
+            continue;
+        }
         if !is_if_convert_pure_kind(&inst.kind) {
             return false;
         }
@@ -104,12 +210,6 @@ fn arm_instructions_are_safe(
             || clobberable_flag_units
                 .is_some_and(|flags| inst.clobbers.iter().all(|unit| flags.contains(unit)));
         if !inst.implicit_uses.is_empty() || !inst.implicit_defs.is_empty() || !clobbers_ok {
-            return false;
-        }
-        if mem_access_insts.contains(&inst.id) {
-            return false;
-        }
-        if !inst.provenance.obligations.is_empty() {
             return false;
         }
         let mut def_count = 0usize;
@@ -134,8 +234,31 @@ fn arm_instructions_are_safe(
         if def_count != 1 {
             return false;
         }
+        if !inst.clobbers.is_empty() {
+            *local_flags_defined = false;
+        }
     }
     true
+}
+
+fn arm_instructions_are_safe(
+    insts: &[SelectedInstruction],
+    mem_access_insts: &HashSet<SelectedInstructionId>,
+    vreg_info: &HashMap<VirtualRegisterId, (RegisterClassId, ScalarType)>,
+    gpr64_class: RegisterClassId,
+    clobberable_flag_units: Option<&[register_model::RegisterUnitId]>,
+) -> bool {
+    let mut local_flags_defined = false;
+    arm_instructions_are_safe_with_limits(
+        insts,
+        mem_access_insts,
+        vreg_info,
+        gpr64_class,
+        clobberable_flag_units,
+        MAX_PER_ARM_INSTS,
+        MAX_PER_ARM_NON_COPY,
+        &mut local_flags_defined,
+    )
 }
 
 fn collect_arm_mdefs(
@@ -817,8 +940,350 @@ pub(super) fn if_convert_diamonds(
         ) else {
             continue;
         };
-        if join_idx != else_join_idx
-            || join_idx == header_idx
+        if join_idx != else_join_idx {
+            // Return-diamond if-conversion: both arms terminate in distinct
+            // single-predecessor `Return` blocks with compatible GPR return
+            // contracts (e.g., short-circuit boolean predicates `b == c1 || b == c2`).
+            if join_idx == entry_idx
+                || else_join_idx == entry_idx
+                || join_idx == header_idx
+                || else_join_idx == header_idx
+                || removed[join_idx]
+                || removed[else_join_idx]
+                || touched[join_idx]
+                || touched[else_join_idx]
+                || pred_counts[join_idx] != 1
+                || pred_counts[else_join_idx] != 1
+                || then_blocks.contains(&join_idx)
+                || then_blocks.contains(&else_join_idx)
+                || else_blocks.contains(&join_idx)
+                || else_blocks.contains(&else_join_idx)
+                || then_blocks.iter().any(|b| else_blocks.contains(b))
+                || block_has_params.contains(&function.blocks[join_idx].id)
+                || block_has_params.contains(&function.blocks[else_join_idx].id)
+                || !bindings_all_unused(&then_join_succ.bindings)
+                || !bindings_all_unused(&else_join_succ.bindings)
+            {
+                continue;
+            }
+            let (
+                SelectedTerminator::Return {
+                    instruction: ret_t_ref,
+                    psi_return_edge: ret_t_edge,
+                },
+                SelectedTerminator::Return {
+                    instruction: ret_e_ref,
+                    ..
+                },
+            ) = (
+                &function.blocks[join_idx].terminator,
+                &function.blocks[else_join_idx].terminator,
+            )
+            else {
+                continue;
+            };
+            if ret_t_ref.kind != ret_e_ref.kind
+                || ret_t_ref.constraint != ret_e_ref.constraint
+                || ret_t_ref.implicit_uses != ret_e_ref.implicit_uses
+                || ret_t_ref.implicit_defs != ret_e_ref.implicit_defs
+                || ret_t_ref.clobbers != ret_e_ref.clobbers
+                || ret_t_ref.operands.len() != ret_e_ref.operands.len()
+                || ret_t_ref.operands.len() > 1
+                || !ret_t_ref.provenance.obligations.is_empty()
+                || !ret_e_ref.provenance.obligations.is_empty()
+            {
+                continue;
+            }
+            let ret_val_pair: Option<(VirtualRegisterId, VirtualRegisterId, ScalarType)> =
+                if ret_t_ref.operands.len() == 1 {
+                    let op_t = &ret_t_ref.operands[0];
+                    let op_e = &ret_e_ref.operands[0];
+                    if op_t.access != RegisterOperandAccess::Use
+                        || op_e.access != RegisterOperandAccess::Use
+                        || op_t.class != gpr64_class
+                        || op_e.class != gpr64_class
+                        || op_t.fixed_view != op_e.fixed_view
+                        || op_t.tied_to.is_some()
+                        || op_e.tied_to.is_some()
+                    {
+                        continue;
+                    }
+                    let Some(&(c_t, ty_t)) = vreg_info.get(&op_t.virtual_register) else {
+                        continue;
+                    };
+                    let Some(&(c_e, ty_e)) = vreg_info.get(&op_e.virtual_register) else {
+                        continue;
+                    };
+                    if c_t != gpr64_class || c_e != gpr64_class || ty_t != ty_e {
+                        continue;
+                    }
+                    Some((op_t.virtual_register, op_e.virtual_register, ty_t))
+                } else {
+                    None
+                };
+
+            let mut full_then = then_blocks;
+            full_then.push(join_idx);
+            let mut full_else = else_blocks;
+            full_else.push(else_join_idx);
+
+            let then_inst_total: usize = full_then
+                .iter()
+                .map(|&idx| function.blocks[idx].instructions.len())
+                .sum();
+            let else_inst_total: usize = full_else
+                .iter()
+                .map(|&idx| function.blocks[idx].instructions.len())
+                .sum();
+            let then_nc: usize = full_then
+                .iter()
+                .map(|&idx| count_non_copy(&function.blocks[idx].instructions))
+                .sum();
+            let else_nc: usize = full_else
+                .iter()
+                .map(|&idx| count_non_copy(&function.blocks[idx].instructions))
+                .sum();
+            let budget_ok = then_inst_total <= MAX_RETURN_PER_ARM_INSTS
+                && else_inst_total <= MAX_RETURN_PER_ARM_INSTS
+                && then_nc <= MAX_RETURN_PER_ARM_NON_COPY
+                && else_nc <= MAX_RETURN_PER_ARM_NON_COPY
+                && (then_nc + else_nc <= MAX_TOTAL_NON_COPY
+                    || (then_nc.min(else_nc) <= 2
+                        && then_nc + else_nc <= MAX_RETURN_TOTAL_NON_COPY));
+            if !budget_ok {
+                continue;
+            }
+
+            let can_clobber_flags = zero_cmp_vreg.is_some()
+                || function.blocks[header_idx]
+                    .instructions
+                    .last()
+                    .is_some_and(|inst| {
+                        is_pure_flag_setter(inst)
+                            && nzcv_units.iter().all(|u| inst.implicit_defs.contains(u))
+                    });
+            let clobberable_flag_units = can_clobber_flags.then_some(nzcv_units.as_slice());
+
+            let arm_chain_safe = |arm_blocks: &[usize]| -> bool {
+                let mut local_flags = false;
+                arm_blocks.iter().all(|&idx| {
+                    arm_instructions_are_safe_with_limits(
+                        &function.blocks[idx].instructions,
+                        &mem_access_insts,
+                        &vreg_info,
+                        gpr64_class,
+                        clobberable_flag_units,
+                        MAX_RETURN_PER_ARM_INSTS,
+                        MAX_RETURN_PER_ARM_NON_COPY,
+                        &mut local_flags,
+                    )
+                })
+            };
+            if !arm_chain_safe(&full_then) || !arm_chain_safe(&full_else) {
+                continue;
+            }
+
+            // Require single-def SSA inside return arms so no live multi-def
+            // register or VirtualRegisterOrigin can be disturbed.
+            let any_mdef = full_then.iter().chain(full_else.iter()).any(|&idx| {
+                !collect_arm_mdefs(&function.blocks[idx].instructions, &multi_def_vregs).is_empty()
+            });
+            if any_mdef {
+                continue;
+            }
+
+            let mut ret_inst = ret_t_ref.clone();
+            let ret_edge = *ret_t_edge;
+            let mut ret_e_data = ret_e_ref.provenance.clone().into_data();
+            // Keep only the `then` path's work settlements (verified equal to `else`)
+            // so total settled work is never doubled.
+            ret_e_data.work.clear();
+            let mut merged_prov = branch_inst.provenance.clone();
+            for &idx in &full_then[..full_then.len() - 1] {
+                if let SelectedTerminator::Jump {
+                    instruction,
+                    successor,
+                } = &function.blocks[idx].terminator
+                {
+                    merge_provenance_data(&mut merged_prov, instruction.provenance.clone());
+                    if !successor.work.is_empty() {
+                        let mut data = std::mem::take(&mut merged_prov).into_data();
+                        if let Some(edge) = successor.psi_edge
+                            && !data.edges.contains(&edge)
+                        {
+                            data.edges.push(edge);
+                        }
+                        for w in &successor.work {
+                            if !data.work.iter().any(|existing| existing.site == w.site) {
+                                data.work.push(*w);
+                            }
+                        }
+                        data.edges.sort();
+                        data.edges.dedup();
+                        merged_prov = SelectedInstructionProvenance::from_data(data);
+                    }
+                }
+            }
+            if !taken.work.is_empty() {
+                let mut data = std::mem::take(&mut merged_prov).into_data();
+                if let Some(edge) = taken.psi_edge
+                    && !data.edges.contains(&edge)
+                {
+                    data.edges.push(edge);
+                }
+                for w in &taken.work {
+                    if !data.work.iter().any(|existing| existing.site == w.site) {
+                        data.work.push(*w);
+                    }
+                }
+                data.edges.sort();
+                data.edges.dedup();
+                merged_prov = SelectedInstructionProvenance::from_data(data);
+            }
+            for &idx in &full_else[..full_else.len() - 1] {
+                if let SelectedTerminator::Jump { instruction, .. } =
+                    &function.blocks[idx].terminator
+                {
+                    let mut else_data = instruction.provenance.clone().into_data();
+                    else_data.work.clear();
+                    merge_provenance_data(
+                        &mut merged_prov,
+                        SelectedInstructionProvenance::from_data(else_data),
+                    );
+                }
+            }
+            merge_provenance_data(
+                &mut merged_prov,
+                SelectedInstructionProvenance::from_data(ret_e_data),
+            );
+            merge_provenance_data(&mut ret_inst.provenance, merged_prov);
+
+            let mut moved_then = Vec::with_capacity(then_inst_total);
+            for &idx in &full_then {
+                moved_then.extend(std::mem::take(&mut function.blocks[idx].instructions));
+            }
+            let mut moved_else = Vec::with_capacity(else_inst_total);
+            for &idx in &full_else {
+                moved_else.extend(std::mem::take(&mut function.blocks[idx].instructions));
+            }
+
+            let mut select_insts = Vec::new();
+            if let Some((true_arg, false_arg, scalar_type)) = ret_val_pair {
+                if true_arg == false_arg {
+                    ret_inst.operands[0].virtual_register = true_arg;
+                } else {
+                    let sel_inst_id = SelectedInstructionId(next_inst_id);
+                    next_inst_id += 1;
+                    let sel_vreg = VirtualRegisterId(next_vreg_id);
+                    next_vreg_id += 1;
+                    function.virtual_registers.push(VirtualRegister {
+                        id: sel_vreg,
+                        scalar_type,
+                        class: gpr64_class,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: sel_inst_id,
+                            operand: 2,
+                        },
+                        entry_fixed_view: None,
+                        definition_site: None,
+                    });
+                    select_insts.push(SelectedInstruction {
+                        id: sel_inst_id,
+                        kind: SelectedInstructionKind::SelectI64 { condition: cond },
+                        constraint: select_key,
+                        operands: vec![
+                            SelectedOperand {
+                                operand: 0,
+                                virtual_register: true_arg,
+                                access: RegisterOperandAccess::Use,
+                                class: gpr64_class,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                            SelectedOperand {
+                                operand: 1,
+                                virtual_register: false_arg,
+                                access: RegisterOperandAccess::Use,
+                                class: gpr64_class,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                            SelectedOperand {
+                                operand: 2,
+                                virtual_register: sel_vreg,
+                                access: RegisterOperandAccess::Def,
+                                class: gpr64_class,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                        ],
+                        implicit_uses: nzcv_units.clone(),
+                        implicit_defs: Vec::new(),
+                        clobbers: Vec::new(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    });
+                    ret_inst.operands[0].virtual_register = sel_vreg;
+                }
+            }
+
+            let header = &mut function.blocks[header_idx];
+            if let Some(cond_vreg) = zero_cmp_vreg {
+                header.instructions.extend(moved_then);
+                header.instructions.extend(moved_else);
+                if !select_insts.is_empty() {
+                    let cmp0 = cmp0_row.expect("checked above");
+                    let cmp_inst_id = SelectedInstructionId(next_inst_id);
+                    next_inst_id += 1;
+                    header.instructions.push(SelectedInstruction {
+                        id: cmp_inst_id,
+                        kind: SelectedInstructionKind::CompareI64Zero,
+                        constraint: keys.compare_i64_zero,
+                        operands: vec![SelectedOperand {
+                            operand: 0,
+                            virtual_register: cond_vreg,
+                            access: RegisterOperandAccess::Use,
+                            class: gpr64_class,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        }],
+                        implicit_uses: cmp0.implicit_uses.clone(),
+                        implicit_defs: cmp0.implicit_defs.clone(),
+                        clobbers: cmp0.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    });
+                }
+                header.instructions.extend(select_insts);
+            } else {
+                let trailing_cmp = header
+                    .instructions
+                    .last()
+                    .is_some_and(is_pure_flag_setter)
+                    .then(|| header.instructions.pop().unwrap());
+                header.instructions.extend(moved_then);
+                header.instructions.extend(moved_else);
+                if let Some(cmp_inst) = trailing_cmp {
+                    header.instructions.push(cmp_inst);
+                }
+                header.instructions.extend(select_insts);
+            }
+
+            header.terminator = SelectedTerminator::Return {
+                instruction: ret_inst,
+                psi_return_edge: ret_edge,
+            };
+            for &idx in full_then.iter().chain(full_else.iter()) {
+                removed[idx] = true;
+                touched[idx] = true;
+            }
+            touched[header_idx] = true;
+            changed = true;
+            continue;
+        }
+        if join_idx == header_idx
             || removed[join_idx]
             || touched[join_idx]
             || (then_blocks.is_empty() && else_blocks.is_empty())
