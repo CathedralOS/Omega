@@ -71,6 +71,13 @@ impl DescriptorLoanChoice {
             .any(|node| matches!(node, LoanChoice::Incoming(_)))
     }
 
+    pub fn incoming_descriptors(&self) -> impl Iterator<Item = &DescriptorLocation> + '_ {
+        self.nodes.values().filter_map(|node| match node {
+            LoanChoice::Incoming(descriptor) => Some(descriptor),
+            _ => None,
+        })
+    }
+
     pub fn loans(&self) -> impl Iterator<Item = ObligationId> + '_ {
         self.nodes.values().flat_map(|node| {
             let loans: &[ObligationId] = match node {

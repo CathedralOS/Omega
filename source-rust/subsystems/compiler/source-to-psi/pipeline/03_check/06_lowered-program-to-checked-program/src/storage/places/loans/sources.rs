@@ -333,7 +333,7 @@ impl<'a> super::super::Storage<'a> {
         self.capture_payload_query(references, raw, Some(path), &query, at, concerns)
     }
 
-    fn capture_payload_query(
+    pub(super) fn capture_payload_query(
         &self,
         references: &mut super::super::DescriptorAnalysis<'a>,
         raw: &super::super::Lineage,
