@@ -277,8 +277,50 @@ fn candidates_with(
         .analyses()
         .map_err(|error| Error::from_graph(module, error))?;
     let type_index = analyses.types();
+    let n = module.machines.len();
+    let mut slot_by_id = vec![None; n + 1];
+    for (slot, machine) in module.machines.iter().enumerate() {
+        if let Some(entry) = slot_by_id.get_mut(machine.id.get() as usize) {
+            *entry = Some(slot);
+        }
+    }
+    let mut has_caller = vec![false; n];
+    {
+        use crate::descriptor_results::DescriptorInvocationTarget;
+        let mut mark_called = |target: MachineId| {
+            if let Some(&Some(callee_slot)) = slot_by_id.get(target.get() as usize) {
+                has_caller[callee_slot] = true;
+            }
+        };
+        for machine in &module.machines {
+            let Some(prepared) = graph.machine(machine.id) else {
+                continue;
+            };
+            for (_, call) in prepared.known_invocations() {
+                match &call.target {
+                    DescriptorInvocationTarget::Machine(id) => mark_called(*id),
+                    DescriptorInvocationTarget::PrepareWorker { worker, .. } => {
+                        mark_called(*worker)
+                    }
+                    DescriptorInvocationTarget::Public {
+                        effects_machine,
+                        realizations,
+                        ..
+                    } => {
+                        effects_machine
+                            .iter()
+                            .chain(realizations)
+                            .copied()
+                            .for_each(&mut mark_called);
+                    }
+                    DescriptorInvocationTarget::Provider { .. } => {}
+                }
+            }
+        }
+    }
     let fresh_analysis = || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
-    let compute_machine = |machine: &terminal_psi::TerminalMachine,
+    let compute_machine = |slot: usize,
+                           machine: &terminal_psi::TerminalMachine,
                            analysis: &mut DescriptorAnalysis<'_>|
      -> Result<Candidates, Error> {
         let prepared = graph.machine(machine.id).ok_or_else(|| Error {
@@ -291,6 +333,9 @@ fn candidates_with(
         let flow = analysis
             .flow_arc(machine.id)
             .map_err(|error| Error::from_graph(module, error))?;
+        if has_caller[slot] {
+            analysis.publish_summary(machine.id);
+        }
         machine_candidates(module, type_index, machine, prepared, &flow, analysis)
     };
     let per_machine: Vec<Result<Candidates, Error>> = if worker_budget::current_workers() > 1
@@ -301,13 +346,6 @@ fn candidates_with(
         // Condense the active call graph into Tarjan SCCs and schedule
         // them through a lock-free `rayon::scope` DAG so every SCC starts
         // immediately when its last callee finishes, without wave barriers.
-        let n = module.machines.len();
-        let mut slot_by_id = vec![None; n + 1];
-        for (slot, machine) in module.machines.iter().enumerate() {
-            if let Some(entry) = slot_by_id.get_mut(machine.id.get() as usize) {
-                *entry = Some(slot);
-            }
-        }
         let mut callees: Vec<Vec<usize>> = vec![Vec::new(); n];
         for (slot, machine) in module.machines.iter().enumerate() {
             if !needs_analysis[slot] {
@@ -446,6 +484,7 @@ fn candidates_with(
             scope: &rayon::Scope<'scope>,
             start_scc: usize,
             module: &'scope TerminalModule,
+            has_caller: &'scope [bool],
             fresh_analysis: &'scope F,
             sccs: &'scope [Vec<usize>],
             scc_callers: &'scope [Vec<usize>],
@@ -463,7 +502,11 @@ fn candidates_with(
                     let res = analysis
                         .flow_arc(machine.id)
                         .map_err(|error| Error::from_graph(module, error));
+                    if res.is_ok() && has_caller[slot] {
+                        analysis.publish_summary(machine.id);
+                    }
                     analysis.release_storage_snapshots();
+                    analysis.clear_prepared_flows();
                     let _ = slot_flows[slot].set(res);
                 }
                 let mut next_inline = None;
@@ -478,6 +521,7 @@ fn candidates_with(
                                     s,
                                     caller_scc,
                                     module,
+                                    has_caller,
                                     fresh_analysis,
                                     sccs,
                                     scc_callers,
@@ -495,6 +539,7 @@ fn candidates_with(
             }
         }
 
+        let has_caller_ref: &[_] = &has_caller;
         let fresh_ref = &fresh_analysis;
         let sccs_ref: &[_] = &sccs;
         let scc_callers_ref: &[_] = &scc_callers;
@@ -508,6 +553,7 @@ fn candidates_with(
                         s,
                         scc_id,
                         module,
+                        has_caller_ref,
                         fresh_ref,
                         sccs_ref,
                         scc_callers_ref,
@@ -538,10 +584,12 @@ fn candidates_with(
                 let res = match slot_flows[slot].get() {
                     Some(Ok(flow)) => match graph.machine(machine.id) {
                         Some(prepared) => {
+                            analysis.install_prepared_flow(machine.id, std::sync::Arc::clone(flow));
                             let res = machine_candidates(
                                 module, type_index, machine, prepared, flow, analysis,
                             );
                             analysis.release_storage_snapshots();
+                            analysis.clear_prepared_flows();
                             res
                         }
                         None => Err(Error {
@@ -576,13 +624,15 @@ fn candidates_with(
         module
             .machines
             .iter()
+            .enumerate()
             .zip(needs_analysis.iter())
-            .map(|(machine, &active)| {
+            .map(|((slot, machine), &active)| {
                 if !active {
                     Ok(Candidates::new())
                 } else {
-                    let res = compute_machine(machine, &mut analysis);
+                    let res = compute_machine(slot, machine, &mut analysis);
                     analysis.release_storage_snapshots();
+                    analysis.clear_prepared_flows();
                     res
                 }
             })

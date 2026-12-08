@@ -1057,18 +1057,31 @@ fn reference_call_lifetimes_with_index(
         .map_err(refuse)?
     };
     let flow = analysis.flow_arc(caller.id)?;
-    let call_summary = || {
-        analysis
-            .call_summary(caller.id, at, operation.id)
-            .ok_or_else(|| refuse("call result has no checked transfer"))
-    };
+    let mut resolved_summary = None;
     let slots = match slots {
         Some(slots) => slots,
-        None => call_summary()?
-            .result
-            .slots()
-            .cloned()
-            .ok_or_else(|| refuse("activation result has no checked return slots"))?,
+        None => {
+            let summary = analysis
+                .call_summary(caller.id, at, operation.id)
+                .ok_or_else(|| refuse("call result has no checked transfer"))?;
+            let slots = summary
+                .result
+                .slots()
+                .cloned()
+                .ok_or_else(|| refuse("activation result has no checked return slots"))?;
+            resolved_summary = Some(summary);
+            slots
+        }
+    };
+    let unknown_contents_summary = if !result_inventory.unknown_contents.is_empty() {
+        Some(match resolved_summary {
+            Some(summary) => summary,
+            None => analysis
+                .call_summary(caller.id, at, operation.id)
+                .ok_or_else(|| refuse("call result has no checked transfer"))?,
+        })
+    } else {
+        None
     };
     let type_index = analysis.type_index();
     let compute_lifetime =
@@ -1227,8 +1240,7 @@ fn reference_call_lifetimes_with_index(
                 )
         )
     };
-    if !result_inventory.unknown_contents.is_empty() {
-        let summary = call_summary()?;
+    if let Some(summary) = &unknown_contents_summary {
         for packet in summary.result.contents() {
             let dependencies = packet
                 .origins

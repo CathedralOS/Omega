@@ -188,7 +188,7 @@ impl<'a> DescriptorAnalysis<'a> {
     }
 
     pub(crate) fn call_summary(
-        &self,
+        &mut self,
         identity: MachineId,
         at: DescriptorPosition,
         operation: semantic_vocabulary::OperationId,
@@ -197,7 +197,7 @@ impl<'a> DescriptorAnalysis<'a> {
         let call = crate::exactly_one::exactly_one(machine.calls_at(at).iter(), |call| {
             call.owner == DescriptorInvocationOwner::Operation(operation)
         })?;
-        self.replay.cached_invocation_summary(call)
+        self.replay.invocation_summary(call, 0)
     }
 
     /// A helper can update referenced storage while leaving its descriptor

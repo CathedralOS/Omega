@@ -549,6 +549,31 @@ impl<'a> DescriptorAnalysis<'a> {
         self.replay.machines.iter()
     }
 
+    /// Compute and publish `identity`'s summary from its prepared storage
+    /// snapshots while they are still live so callers and sibling analyses
+    /// share it through `ModuleSummaries` before snapshots are released.
+    pub(crate) fn publish_summary(&mut self, identity: MachineId) {
+        let _ = self.replay.summary(identity, 0);
+    }
+
+    /// Install a flow already prepared on the same module rows so later
+    /// queries on `identity` reuse it without replaying `identity`'s states.
+    pub(crate) fn install_prepared_flow(
+        &mut self,
+        identity: MachineId,
+        flow: std::sync::Arc<BTreeMap<DescriptorPosition, DescriptorFlowStep>>,
+    ) {
+        match self.flows.binary_search_by_key(&identity, |(id, _)| *id) {
+            Ok(index) => self.flows[index].1 = flow,
+            Err(index) => self.flows.insert(index, (identity, flow)),
+        }
+    }
+
+    /// Drop per-machine prepared flows retained on this analysis handle.
+    pub(crate) fn clear_prepared_flows(&mut self) {
+        self.flows.clear();
+    }
+
     /// Completed call summaries still describe this graph. Release the
     /// operation-by-operation states when the current machine no longer needs them.
     pub(crate) fn release_storage_snapshots(&mut self) {
