@@ -2667,7 +2667,7 @@ fn fuses_complementary_shifts_into_rotate_right_and_skips_invalid_forms() {
         let i0 = crate::instruction_selection::selection::constraints::instruction(
             SelectedInstructionId(0),
             SelectedInstructionKind::ShiftLeftI64Immediate { shift: shl },
-            keys.copy_i64,
+            keys.extend_integer_word,
             &[VirtualRegisterId(0), VirtualRegisterId(1)],
             SelectedInstructionProvenance::default(),
             &catalog,
@@ -2681,7 +2681,7 @@ fn fuses_complementary_shifts_into_rotate_right_and_skips_invalid_forms() {
         let i1 = crate::instruction_selection::selection::constraints::instruction(
             SelectedInstructionId(1),
             shr_kind,
-            keys.copy_i64,
+            keys.extend_integer_word,
             &[VirtualRegisterId(0), VirtualRegisterId(2)],
             SelectedInstructionProvenance::default(),
             &catalog,

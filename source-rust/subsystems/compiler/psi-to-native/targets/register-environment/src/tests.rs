@@ -287,19 +287,20 @@ fn environment_identity_binds_each_component_and_explicit_policy() {
 
     let physical = validated_x86_64_physical_register_model();
     let catalog = x86_64_register_constraint_catalog(physical);
-    let mut reduced = conservative_baseline_reservation_profile(target, physical.model());
-    reduced.name = "test.no-metering-reservation".into();
-    reduced
+    let mut with_metering = conservative_baseline_reservation_profile(target, physical.model());
+    with_metering.name = "test.with-metering-reservation".into();
+    with_metering
         .active_overlays
-        .retain(|name| name != "omega.x86.metering");
-    let reduced =
-        validate_target_register_environment_join(target, physical, catalog.clone(), reduced)
+        .push("omega.x86.metering".into());
+    with_metering.active_overlays.sort();
+    let with_metering =
+        validate_target_register_environment_join(target, physical, catalog.clone(), with_metering)
             .unwrap();
     assert_ne!(
         baseline.reservations().identity(),
-        reduced.reservations().identity()
+        with_metering.reservations().identity()
     );
-    assert_ne!(baseline.identity(), reduced.identity());
+    assert_ne!(baseline.identity(), with_metering.identity());
 
     let changed_layout_target = NativeTarget {
         pointer_size: 4,

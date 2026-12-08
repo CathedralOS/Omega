@@ -1,24 +1,53 @@
 use super::*;
 
 fn encode_bytes([dst, count, cursor]: [u8; 3]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(22);
-    append_self_clear(&mut bytes, cursor);
-    append_self_test(&mut bytes, count);
-    bytes.extend([0x74, 0]);
-    let jz_patch = bytes.len() - 1;
-    let loop_start = bytes.len();
-    let store_rex = rex(false, 0, cursor, dst);
-    if store_rex != 0x40 {
-        bytes.push(store_rex);
-    }
-    bytes.push(0xc6);
-    append_indexed_displacement(&mut bytes, 0, dst, cursor, 0);
-    bytes.push(0);
-    append_inc(&mut bytes, cursor);
+    let mut bytes = Vec::with_capacity(54);
+    let sib = ((cursor & 7) << 3) | (dst & 7);
+    // 8-byte QWORD loop followed by 1-byte tail; preserves dst and count.
+    // mov cursor32, 8  (6B, offsets 0..6)
+    bytes.extend([rex(false, 0, 0, cursor), 0xb8 | (cursor & 7), 8, 0, 0, 0]);
+    // cmp cursor, count (3B, offsets 6..9)
     rr64(&mut bytes, 0x39, count, cursor);
-    let back_disp = (loop_start as isize - (bytes.len() as isize + 2)) as i8;
-    bytes.extend([0x72, back_disp as u8]);
-    bytes[jz_patch] = (bytes.len() - loop_start) as u8;
+    // ja word_done (+20 -> 31) (2B, offsets 9..11)
+    bytes.extend([0x77, 20]);
+    // word_loop (11):
+    // mov QWORD PTR [dst + cursor - 8], 0 (9B, offsets 11..20)
+    bytes.extend([
+        rex64(0, cursor, dst),
+        0xc7,
+        modrm(1, 0, 4),
+        sib,
+        (-8i8) as u8,
+        0,
+        0,
+        0,
+        0,
+    ]);
+    // add cursor, 8 (4B, offsets 20..24)
+    bytes.extend([rex64(0, 0, cursor), 0x83, modrm(3, 0, cursor), 8]);
+    // jc word_done (+5 -> 31) (2B, offsets 24..26)
+    bytes.extend([0x72, 5]);
+    // cmp cursor, count (3B, offsets 26..29)
+    rr64(&mut bytes, 0x39, count, cursor);
+    // jbe word_loop (-20 -> 11) (2B, offsets 29..31)
+    bytes.extend([0x76, (-20i8) as u8]);
+    // word_done (31):
+    // sub cursor, 8 (4B, offsets 31..35)
+    bytes.extend([rex64(0, 0, cursor), 0x83, modrm(3, 5, cursor), 8]);
+    // cmp cursor, count (3B, offsets 35..38)
+    rr64(&mut bytes, 0x39, count, cursor);
+    // jae done (+14 -> 54) (2B, offsets 38..40)
+    bytes.extend([0x73, 14]);
+    // byte_loop (40):
+    // mov BYTE PTR [dst + cursor + 0], 0 (6B, offsets 40..46)
+    bytes.extend([rex(false, 0, cursor, dst), 0xc6, modrm(1, 0, 4), sib, 0, 0]);
+    // inc cursor (3B, offsets 46..49)
+    append_inc(&mut bytes, cursor);
+    // cmp cursor, count (3B, offsets 49..52)
+    rr64(&mut bytes, 0x39, count, cursor);
+    // jb byte_loop (-14 -> 40) (2B, offsets 52..54)
+    bytes.extend([0x72, (-14i8) as u8]);
+    debug_assert_eq!(bytes.len(), 54);
     bytes
 }
 

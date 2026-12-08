@@ -528,6 +528,15 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             MachineSemanticKind::RotateRightI64Immediate
         }
         SelectedInstructionKind::BitwiseAndI64Mask { .. } => MachineSemanticKind::BitwiseAndI64Mask,
+        SelectedInstructionKind::WrappingAddI64Immediate { .. } => {
+            MachineSemanticKind::WrappingAddI64Immediate
+        }
+        SelectedInstructionKind::BitwiseAndI64Immediate { .. } => {
+            MachineSemanticKind::BitwiseAndI64Immediate
+        }
+        SelectedInstructionKind::BitwiseXorI64Immediate { .. } => {
+            MachineSemanticKind::BitwiseXorI64Immediate
+        }
         SelectedInstructionKind::ExactMultiplyI64 { .. } => MachineSemanticKind::ExactMultiplyI64,
         SelectedInstructionKind::ExactRemainderU64 { .. } => MachineSemanticKind::ExactRemainderU64,
         SelectedInstructionKind::WrappingSubtractI64 => MachineSemanticKind::WrappingSubtractI64,
@@ -936,6 +945,10 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         }
         SelectedInstructionKind::PackedMulI16x8Reg => MachineSemanticKind::PackedMulI16x8Reg,
         SelectedInstructionKind::PackedTblU8x16Reg => MachineSemanticKind::PackedTblU8x16Reg,
+        SelectedInstructionKind::PackedSanitizeTblIndicesU8x16Reg => {
+            MachineSemanticKind::PackedSanitizeTblIndicesU8x16Reg
+        }
+        SelectedInstructionKind::PackedTblU8x16RawReg => MachineSemanticKind::PackedTblU8x16RawReg,
         SelectedInstructionKind::PackedBitOrU8x16Reg => MachineSemanticKind::PackedBitOrU8x16Reg,
         SelectedInstructionKind::PackedCmpEqU8x16Reg => MachineSemanticKind::PackedCmpEqU8x16Reg,
         SelectedInstructionKind::PackedCmpGtI8x16Reg => MachineSemanticKind::PackedCmpGtI8x16Reg,

@@ -318,15 +318,54 @@ fn read_from_fragments(
         })
         .copied()
         .ok_or_else(invalid)?;
-    let shift_bytes = byte_offset - fragment.byte_offset;
+    let rel_bytes = byte_offset - fragment.byte_offset;
+    let (word_reg, shift_bytes) = if builder.registers[fragment.register.0 as usize].class
+        != builder.class
+        && fragment.byte_size == 16
+        && rel_bytes / 8 == (rel_bytes + shape.byte_size - 1) / 8
+    {
+        let (extract_kind, extract_key) = if rel_bytes < 8 {
+            (
+                selected_instructions::SelectedInstructionKind::PackedToGpr64,
+                builder
+                    .constraints
+                    .keys
+                    .packed_to_gpr64
+                    .ok_or_else(invalid)?,
+            )
+        } else {
+            (
+                selected_instructions::SelectedInstructionKind::PackedHighToGpr64,
+                builder
+                    .constraints
+                    .keys
+                    .packed_high_to_gpr64
+                    .ok_or_else(invalid)?,
+            )
+        };
+        let half = super::super::transport_register(
+            builder,
+            place,
+            fragment.byte_offset + (rel_bytes & !7),
+        )?;
+        builder.emit(
+            extract_kind,
+            extract_key,
+            &[fragment.register, half],
+            super::super::provenance(row),
+        )?;
+        (half, rel_bytes & 7)
+    } else {
+        (fragment.register, rel_bytes)
+    };
     let shifted = if shift_bytes == 0 {
-        fragment.register
+        word_reg
     } else {
         super::super::fragmented_scalar::shift(
             builder,
             row,
             place,
-            fragment.register,
+            word_reg,
             u64::from(shift_bytes) * 8,
             false,
         )?

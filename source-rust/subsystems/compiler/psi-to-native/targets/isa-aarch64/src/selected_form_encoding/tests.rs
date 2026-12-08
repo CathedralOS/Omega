@@ -3665,6 +3665,7 @@ fn indexed_load_and_store_encode_all_aarch64_forms_and_reject_invalid_modes() {
             byte_offset: 0,
             byte_size,
             scale,
+            signed: false,
         };
         let encoded = encode_aarch64_selected_memory_form(p, kind, key(family), &ops, 0)
             .expect("encode AArch64 LoadIndexed");
@@ -3720,6 +3721,7 @@ fn indexed_load_and_store_encode_all_aarch64_forms_and_reject_invalid_modes() {
                 byte_offset: 0,
                 byte_size: 8,
                 scale: 4,
+                signed: false,
             },
             key(Fam::LoadIndexed64),
             &ops,

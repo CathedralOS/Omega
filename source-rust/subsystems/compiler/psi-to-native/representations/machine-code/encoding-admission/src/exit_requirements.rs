@@ -1454,6 +1454,7 @@ fn validate_non_return_effects(
                 byte_offset,
                 byte_size,
                 scale,
+                signed,
             },
             MachineEncodedMemoryEffect::ReadIndexedPointerV1 {
                 pointer_operand: 0,
@@ -1463,6 +1464,7 @@ fn validate_non_return_effects(
             Some(address),
         ) => {
             matches!(byte_size, 1 | 2 | 4 | 8)
+                && (!signed || byte_size != 8)
                 && matches!(scale, 1 | 2 | 4 | 8)
                 && byte_count == u16::from(byte_size)
                 && address.displacement == i64::from(byte_offset)

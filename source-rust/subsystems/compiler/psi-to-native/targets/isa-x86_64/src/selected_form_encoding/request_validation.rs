@@ -94,6 +94,7 @@ fn form_shape(kind: Kind) -> Result<(Family, usize, u32), Error> {
         Kind::MaterializeBooleanI64LessThan => (Family::MaterializeBooleanI64LessThan, 1, 0),
         Kind::MaterializeBooleanU64LessOrEqual => (Family::MaterializeBooleanU64LessOrEqual, 1, 0),
         Kind::MaterializeBooleanI64LessOrEqual => (Family::MaterializeBooleanI64LessOrEqual, 1, 0),
+        Kind::SelectI64 { .. } => (Family::SelectI64, 3, 0),
         Kind::ZeroExtendU8 => (Family::ZeroExtendU8, 2, 0),
         Kind::ZeroExtendU16 => (Family::ZeroExtendU16, 2, 0),
         Kind::ExtendIntegerWord(_) => (Family::ExtendIntegerWord, 2, 0),
@@ -169,6 +170,9 @@ fn form_shape(kind: Kind) -> Result<(Family, usize, u32), Error> {
         Kind::ShiftRightI64Immediate { .. } => (Family::ShiftRightI64Immediate, 2, 0),
         Kind::RotateRightI64Immediate { .. } => (Family::RotateRightI64Immediate, 2, 0),
         Kind::BitwiseAndI64Mask { .. } => (Family::BitwiseAndI64Mask, 2, 0),
+        Kind::WrappingAddI64Immediate { .. } => (Family::WrappingAddI64Immediate, 2, 0),
+        Kind::BitwiseAndI64Immediate { .. } => (Family::BitwiseAndI64Immediate, 2, 0),
+        Kind::BitwiseXorI64Immediate { .. } => (Family::BitwiseXorI64Immediate, 2, 0),
         Kind::ReturnScalar => (Family::ReturnScalar, 1, 0),
         Kind::ReturnAggregate { fragment_count } => {
             if !(1..=2).contains(&fragment_count) {

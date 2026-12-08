@@ -75,7 +75,23 @@ impl ValueSequence<'_, '_> {
     ) -> Result<VirtualRegisterId, SelectedInstructionError> {
         let output = self.word_register()?;
         let provenance = self.provenance();
-        let key = self.state.constraints.keys.copy_i64;
+        let key = if matches!(
+            kind,
+            SelectedInstructionKind::ExtendIntegerWord(_)
+                | SelectedInstructionKind::TrailingZerosU64
+                | SelectedInstructionKind::TrailingZerosU32
+                | SelectedInstructionKind::LeadingZerosU64
+                | SelectedInstructionKind::LeadingZerosU32
+                | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
+                | SelectedInstructionKind::ShiftRightU64Immediate { .. }
+                | SelectedInstructionKind::ShiftRightI64Immediate { .. }
+                | SelectedInstructionKind::RotateRightI64Immediate { .. }
+                | SelectedInstructionKind::BitwiseAndI64Mask { .. }
+        ) {
+            self.state.constraints.keys.extend_integer_word
+        } else {
+            self.state.constraints.keys.copy_i64
+        };
         self.state
             .emit_integer(kind, key, &[input, output], provenance)?;
         Ok(output)

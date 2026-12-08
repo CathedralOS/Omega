@@ -175,7 +175,11 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
         // cannot be redefined on any path from the producer to any use of the result).
         let mut global_frame_addr: HashMap<VirtualRegisterId, (FrameStorageSlotId, u32)> =
             HashMap::new();
+        let mut global_incoming_addr: HashMap<VirtualRegisterId, (FrameStorageSlotId, u32)> =
+            HashMap::new();
         let mut global_addr_off: HashMap<VirtualRegisterId, (VirtualRegisterId, u32)> =
+            HashMap::new();
+        let mut global_exact_add_imm: HashMap<VirtualRegisterId, (VirtualRegisterId, i64)> =
             HashMap::new();
         let mut global_shift_left: HashMap<VirtualRegisterId, (VirtualRegisterId, u8)> =
             HashMap::new();
@@ -207,6 +211,15 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                             global_frame_addr.insert(dst, (slot, byte_offset));
                         }
                     }
+                    SelectedInstructionKind::FrameAddress {
+                        slot: slot @ FrameStorageSlotId::Incoming { .. },
+                        byte_offset,
+                    } if is_x86_64 && inst.operands.len() == 1 => {
+                        let dst = inst.operands[0].virtual_register;
+                        if !multi_def_vregs.contains(&dst) {
+                            global_incoming_addr.insert(dst, (slot, byte_offset));
+                        }
+                    }
                     SelectedInstructionKind::AddressOffset { byte_offset }
                         if inst.operands.len() == 2 =>
                     {
@@ -217,6 +230,56 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                             && !multi_def_vregs.contains(&base)
                         {
                             global_addr_off.insert(dst, (base, byte_offset));
+                        }
+                    }
+                    SelectedInstructionKind::WrappingAddI64Immediate { offset }
+                        if is_x86_64 && offset >= 0 && inst.operands.len() == 2 =>
+                    {
+                        let base = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if base != dst
+                            && !multi_def_vregs.contains(&dst)
+                            && !multi_def_vregs.contains(&base)
+                        {
+                            global_addr_off.insert(dst, (base, offset as u32));
+                        }
+                    }
+                    SelectedInstructionKind::ExactAddI64Immediate { immediate, .. }
+                        if is_x86_64 && inst.operands.len() == 2 =>
+                    {
+                        let base = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        let delta = match immediate {
+                            IntegerValue::Unsigned(v) => i32::try_from(v).ok().map(i64::from),
+                            IntegerValue::Signed(v) => i32::try_from(v).ok().map(i64::from),
+                        };
+                        if let Some(d) = delta
+                            && base != dst
+                            && !multi_def_vregs.contains(&dst)
+                            && !multi_def_vregs.contains(&base)
+                        {
+                            global_exact_add_imm.insert(dst, (base, d));
+                        }
+                    }
+                    SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. }
+                        if is_x86_64 && inst.operands.len() == 2 =>
+                    {
+                        let base = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        let delta = match immediate {
+                            IntegerValue::Unsigned(v) => {
+                                i32::try_from(v).ok().map(|x| -i64::from(x))
+                            }
+                            IntegerValue::Signed(v) => i32::try_from(v)
+                                .ok()
+                                .and_then(|x| i64::from(x).checked_neg()),
+                        };
+                        if let Some(d) = delta
+                            && base != dst
+                            && !multi_def_vregs.contains(&dst)
+                            && !multi_def_vregs.contains(&base)
+                        {
+                            global_exact_add_imm.insert(dst, (base, d));
                         }
                     }
                     SelectedInstructionKind::ShiftLeftI64Immediate { shift }
@@ -307,7 +370,11 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
             // Local per-block maps also cover multi-def vregs safely within one block.
             let mut local_frame_addr: HashMap<VirtualRegisterId, (FrameStorageSlotId, u32)> =
                 HashMap::new();
+            let mut local_incoming_addr: HashMap<VirtualRegisterId, (FrameStorageSlotId, u32)> =
+                HashMap::new();
             let mut local_addr_off: HashMap<VirtualRegisterId, (VirtualRegisterId, u32)> =
+                HashMap::new();
+            let mut local_exact_add_imm: HashMap<VirtualRegisterId, (VirtualRegisterId, i64)> =
                 HashMap::new();
             let mut local_shift_left: HashMap<VirtualRegisterId, (VirtualRegisterId, u8)> =
                 HashMap::new();
@@ -730,6 +797,95 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                     pass_changed = true;
                                 }
                             }
+                        } else if is_x86_64
+                            && !is_protected_addr_op
+                            && let Some(&(slot, off1)) = local_incoming_addr
+                                .get(&ptr)
+                                .or_else(|| global_incoming_addr.get(&ptr))
+                        {
+                            let rewritten_incoming = match inst.kind {
+                                SelectedInstructionKind::Load8 { byte_offset } => {
+                                    off1.checked_add(byte_offset).and_then(|sum| {
+                                        (sum <= i32::MAX as u32)
+                                            .then(|| {
+                                                keys.load8_frame.map(|k| {
+                                                    (
+                                                        SelectedInstructionKind::Load8Frame {
+                                                            slot,
+                                                            byte_offset: sum,
+                                                        },
+                                                        k,
+                                                    )
+                                                })
+                                            })
+                                            .flatten()
+                                    })
+                                }
+                                SelectedInstructionKind::Load16 { byte_offset } => {
+                                    off1.checked_add(byte_offset).and_then(|sum| {
+                                        (sum <= i32::MAX as u32)
+                                            .then(|| {
+                                                keys.load16_frame.map(|k| {
+                                                    (
+                                                        SelectedInstructionKind::Load16Frame {
+                                                            slot,
+                                                            byte_offset: sum,
+                                                        },
+                                                        k,
+                                                    )
+                                                })
+                                            })
+                                            .flatten()
+                                    })
+                                }
+                                SelectedInstructionKind::Load32 { byte_offset } => {
+                                    off1.checked_add(byte_offset).and_then(|sum| {
+                                        (sum <= i32::MAX as u32)
+                                            .then(|| {
+                                                keys.load32_frame.map(|k| {
+                                                    (
+                                                        SelectedInstructionKind::Load32Frame {
+                                                            slot,
+                                                            byte_offset: sum,
+                                                        },
+                                                        k,
+                                                    )
+                                                })
+                                            })
+                                            .flatten()
+                                    })
+                                }
+                                SelectedInstructionKind::Load64 { byte_offset } => {
+                                    off1.checked_add(byte_offset).and_then(|sum| {
+                                        (sum <= i32::MAX as u32)
+                                            .then(|| {
+                                                keys.load64_frame.map(|k| {
+                                                    (
+                                                        SelectedInstructionKind::Load64Frame {
+                                                            slot,
+                                                            byte_offset: sum,
+                                                        },
+                                                        k,
+                                                    )
+                                                })
+                                            })
+                                            .flatten()
+                                    })
+                                }
+                                _ => None,
+                            };
+                            if let Some((new_kind, new_key)) = rewritten_incoming
+                                && let Some(new_row) = environment.constraint(new_key)
+                                && !clobbers_live_unit(new_row, &inst.clobbers)
+                            {
+                                inst.kind = new_kind;
+                                inst.constraint = new_key;
+                                inst.operands = make_operands(new_row, &[val_or_dst]);
+                                inst.implicit_uses = new_row.implicit_uses.clone();
+                                inst.implicit_defs = new_row.implicit_defs.clone();
+                                inst.clobbers = new_row.clobbers.clone();
+                                pass_changed = true;
+                            }
                         }
                     }
 
@@ -768,12 +924,12 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                 Some((IndexedMemKind::ScalarStore(byte_size), byte_offset))
                             }
                             SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset: 0 }
-                                if is_aarch64 =>
+                                if is_aarch64 || is_x86_64 =>
                             {
                                 Some((IndexedMemKind::PackedLoad32ZeroExtend, 0))
                             }
                             SelectedInstructionKind::PackedStore32 { byte_offset: 0 }
-                                if is_aarch64 && !is_protected_addr_op =>
+                                if (is_aarch64 || is_x86_64) && !is_protected_addr_op =>
                             {
                                 Some((IndexedMemKind::PackedStore32, 0))
                             }
@@ -843,6 +999,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                                         byte_offset: 0,
                                                         byte_size,
                                                         scale: 1,
+                                                        signed: false,
                                                     },
                                                     k,
                                                 )
@@ -920,7 +1077,28 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                                         byte_offset: disp,
                                                         byte_size,
                                                         scale,
+                                                        signed: false,
                                                     },
+                                                    k,
+                                                )
+                                            })
+                                        }
+                                        IndexedMemKind::PackedLoad32ZeroExtend
+                                            if disp == 0 && scale == 4 =>
+                                        {
+                                            keys.packed_load32_indexed.map(|k| {
+                                                (
+                                                    SelectedInstructionKind::PackedLoad32ZeroExtendIndexed,
+                                                    k,
+                                                )
+                                            })
+                                        }
+                                        IndexedMemKind::PackedStore32
+                                            if disp == 0 && scale == 4 =>
+                                        {
+                                            keys.packed_store32_indexed.map(|k| {
+                                                (
+                                                    SelectedInstructionKind::PackedStore32Indexed,
                                                     k,
                                                 )
                                             })
@@ -946,6 +1124,151 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                             }
                         }
                     }
+
+                    // 5. x86-64: Fold `AddressOffset(orig_base, off1)` on base and/or
+                    //    proof-checked `Exact{Add,Subtract}I64Immediate(orig_idx, delta)` on
+                    //    index into already-indexed `Load{8,16,32,64}Indexed`, `LoadIndexed`,
+                    //    or `StoreIndexed` so `[orig_base + orig_idx*scale + disp]` is emitted
+                    //    directly without materializing intermediate `lea` addresses.
+                    if is_x86_64 && allow_address_offset_fold && inst.operands.len() == 3 {
+                        let raw_base = inst.operands[0].virtual_register;
+                        let raw_idx = inst.operands[1].virtual_register;
+                        let val_or_dst = inst.operands[2].virtual_register;
+                        let base_fold = local_addr_off
+                            .get(&raw_base)
+                            .or_else(|| global_addr_off.get(&raw_base))
+                            .copied();
+                        let idx_fold = local_exact_add_imm
+                            .get(&raw_idx)
+                            .or_else(|| global_exact_add_imm.get(&raw_idx))
+                            .copied();
+                        if base_fold.is_some() || idx_fold.is_some() {
+                            let (orig_base, base_off) = base_fold.unwrap_or((raw_base, 0));
+                            let (orig_idx, idx_delta) = idx_fold.unwrap_or((raw_idx, 0));
+                            let indexed_spec: Option<(bool, i32, u8, u8, bool)> = match inst.kind {
+                                SelectedInstructionKind::Load8Indexed => {
+                                    Some((false, 0, 1, 1, false))
+                                }
+                                SelectedInstructionKind::Load16Indexed => {
+                                    Some((false, 0, 2, 2, false))
+                                }
+                                SelectedInstructionKind::Load32Indexed => {
+                                    Some((false, 0, 4, 4, false))
+                                }
+                                SelectedInstructionKind::Load64Indexed => {
+                                    Some((false, 0, 8, 8, false))
+                                }
+                                SelectedInstructionKind::LoadIndexed {
+                                    byte_offset,
+                                    byte_size,
+                                    scale,
+                                    signed,
+                                } => Some((false, byte_offset, byte_size, scale, signed)),
+                                SelectedInstructionKind::StoreIndexed {
+                                    byte_offset,
+                                    byte_size,
+                                    scale,
+                                } if !is_protected_addr_op => {
+                                    Some((true, byte_offset, byte_size, scale, false))
+                                }
+                                _ => None,
+                            };
+                            if let Some((is_store, cur_disp, byte_size, scale, signed)) =
+                                indexed_spec
+                                && let Some(scaled_idx_off) =
+                                    idx_delta.checked_mul(i64::from(scale))
+                                && let Some(total) = i64::from(cur_disp)
+                                    .checked_add(i64::from(base_off))
+                                    .and_then(|s| s.checked_add(scaled_idx_off))
+                                && let Ok(disp) = i32::try_from(total)
+                            {
+                                let choice = if is_store {
+                                    keys.store_indexed.map(|k| {
+                                        (
+                                            SelectedInstructionKind::StoreIndexed {
+                                                byte_offset: disp,
+                                                byte_size,
+                                                scale,
+                                            },
+                                            k,
+                                        )
+                                    })
+                                } else {
+                                    keys.load_indexed.map(|k| {
+                                        (
+                                            SelectedInstructionKind::LoadIndexed {
+                                                byte_offset: disp,
+                                                byte_size,
+                                                scale,
+                                                signed,
+                                            },
+                                            k,
+                                        )
+                                    })
+                                };
+                                if let Some((new_kind, new_key)) = choice
+                                    && let Some(new_row) = environment.constraint(new_key)
+                                    && !clobbers_live_unit(new_row, &inst.clobbers)
+                                {
+                                    inst.kind = new_kind;
+                                    inst.constraint = new_key;
+                                    inst.operands =
+                                        make_operands(new_row, &[orig_base, orig_idx, val_or_dst]);
+                                    inst.implicit_uses = new_row.implicit_uses.clone();
+                                    inst.implicit_defs = new_row.implicit_defs.clone();
+                                    inst.clobbers = new_row.clobbers.clone();
+                                    pass_changed = true;
+                                }
+                            }
+                        }
+                    }
+
+                    // 6. x86-64: Fold `ShiftLeftI64Immediate(idx, 1..=3)` + `WrappingAddI64` /
+                    //    `ByteViewAddress` -> `AddShiftedLeftI64 { shift }` (`lea dst, [base + idx*scale]`).
+                    if is_x86_64
+                        && !is_protected_addr_op
+                        && matches!(
+                            inst.kind,
+                            SelectedInstructionKind::WrappingAddI64
+                                | SelectedInstructionKind::ByteViewAddress
+                        )
+                        && inst.operands.len() == 3
+                        && let Some(add_row) = environment.constraint(keys.add_i64)
+                        && add_row.operands.len() == 3
+                        && add_row
+                            .operands
+                            .iter()
+                            .all(|o| o.tied_to.is_none() && o.fixed_view.is_none())
+                        && !clobbers_live_unit(add_row, &inst.clobbers)
+                    {
+                        let a = inst.operands[0].virtual_register;
+                        let b = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        let folded = if let Some(&(idx, shift)) = local_shift_left
+                            .get(&b)
+                            .or_else(|| global_shift_left.get(&b))
+                            && matches!(shift, 1..=3)
+                        {
+                            Some((a, idx, shift))
+                        } else if let Some(&(idx, shift)) = local_shift_left
+                            .get(&a)
+                            .or_else(|| global_shift_left.get(&a))
+                            && matches!(shift, 1..=3)
+                        {
+                            Some((b, idx, shift))
+                        } else {
+                            None
+                        };
+                        if let Some((base, idx, shift)) = folded {
+                            inst.kind = SelectedInstructionKind::AddShiftedLeftI64 { shift };
+                            inst.constraint = keys.add_i64;
+                            inst.operands = make_operands(add_row, &[base, idx, dst]);
+                            inst.implicit_uses = add_row.implicit_uses.clone();
+                            inst.implicit_defs = add_row.implicit_defs.clone();
+                            inst.clobbers = add_row.clobbers.clone();
+                            pass_changed = true;
+                        }
+                    }
                 }
 
                 // Invalidate local maps for any register defined by this instruction.
@@ -956,7 +1279,9 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                     ) {
                         let def = op.virtual_register;
                         local_frame_addr.remove(&def);
+                        local_incoming_addr.remove(&def);
                         local_addr_off.retain(|&k, &mut (b, _)| k != def && b != def);
+                        local_exact_add_imm.retain(|&k, &mut (b, _)| k != def && b != def);
                         local_shift_left.retain(|&k, &mut (s, _)| k != def && s != def);
                         local_add_pair.retain(|&k, &mut (a, b)| k != def && a != def && b != def);
                         local_shifted_add
@@ -980,6 +1305,13 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         local_frame_addr
                             .insert(inst.operands[0].virtual_register, (slot, byte_offset));
                     }
+                    SelectedInstructionKind::FrameAddress {
+                        slot: slot @ FrameStorageSlotId::Incoming { .. },
+                        byte_offset,
+                    } if is_x86_64 && inst.operands.len() == 1 => {
+                        local_incoming_addr
+                            .insert(inst.operands[0].virtual_register, (slot, byte_offset));
+                    }
                     SelectedInstructionKind::AddressOffset { byte_offset }
                         if inst.operands.len() == 2 =>
                     {
@@ -987,6 +1319,49 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         let dst = inst.operands[1].virtual_register;
                         if base != dst {
                             local_addr_off.insert(dst, (base, byte_offset));
+                        }
+                    }
+                    SelectedInstructionKind::WrappingAddI64Immediate { offset }
+                        if is_x86_64 && offset >= 0 && inst.operands.len() == 2 =>
+                    {
+                        let base = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if base != dst {
+                            local_addr_off.insert(dst, (base, offset as u32));
+                        }
+                    }
+                    SelectedInstructionKind::ExactAddI64Immediate { immediate, .. }
+                        if is_x86_64 && inst.operands.len() == 2 =>
+                    {
+                        let base = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        let delta = match immediate {
+                            IntegerValue::Unsigned(v) => i32::try_from(v).ok().map(i64::from),
+                            IntegerValue::Signed(v) => i32::try_from(v).ok().map(i64::from),
+                        };
+                        if let Some(d) = delta
+                            && base != dst
+                        {
+                            local_exact_add_imm.insert(dst, (base, d));
+                        }
+                    }
+                    SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. }
+                        if is_x86_64 && inst.operands.len() == 2 =>
+                    {
+                        let base = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        let delta = match immediate {
+                            IntegerValue::Unsigned(v) => {
+                                i32::try_from(v).ok().map(|x| -i64::from(x))
+                            }
+                            IntegerValue::Signed(v) => i32::try_from(v)
+                                .ok()
+                                .and_then(|x| i64::from(x).checked_neg()),
+                        };
+                        if let Some(d) = delta
+                            && base != dst
+                        {
+                            local_exact_add_imm.insert(dst, (base, d));
                         }
                     }
                     SelectedInstructionKind::ShiftLeftI64Immediate { shift }
@@ -1036,6 +1411,174 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
 
     if !new_vregs.is_empty() {
         function.virtual_registers.extend(new_vregs);
+    }
+
+    // x86-64: Fuse single-kind sign-extended indexed loads (`Load{8,16,32}Indexed` or
+    // `LoadIndexed { byte_size: 1|2|4, signed: false }` whose EVERY use is a matching
+    // `SignExtendI{8,16,32}`) into `LoadIndexed { ..., signed: true }` (`movsxd`/`movsx`)
+    // and rewrite the sign-extension users to `CopyI64` for subsequent DCE/copy-prop.
+    if is_x86_64
+        && let Some(copy_row) = environment.constraint(keys.copy_i64)
+        && copy_row.operands.len() == 2
+        && copy_row
+            .operands
+            .iter()
+            .all(|o| o.tied_to.is_none() && o.fixed_view.is_none())
+    {
+        let load_idx_pair = keys.load_indexed.and_then(|k| {
+            environment.constraint(k).and_then(|row| {
+                (row.operands.len() == 3
+                    && row
+                        .operands
+                        .iter()
+                        .all(|o| o.tied_to.is_none() && o.fixed_view.is_none())
+                    && row.implicit_uses.is_empty()
+                    && row.implicit_defs.is_empty()
+                    && row.clobbers.is_empty())
+                .then_some((k, row))
+            })
+        });
+        let mut bad_vregs: HashSet<VirtualRegisterId> = multi_def_vregs.clone();
+        let mut sext_width: HashMap<VirtualRegisterId, u8> = HashMap::new();
+        for block in &function.blocks {
+            for inst in &block.instructions {
+                let sext_bytes = match inst.kind {
+                    SelectedInstructionKind::SignExtendI8 => Some(1u8),
+                    SelectedInstructionKind::SignExtendI16 => Some(2u8),
+                    SelectedInstructionKind::SignExtendI32 => Some(4u8),
+                    _ => None,
+                };
+                if let Some(w) = sext_bytes
+                    && inst.operands.len() == 2
+                    && inst.operands[0].access == RegisterOperandAccess::Use
+                    && inst.operands[1].access == RegisterOperandAccess::Def
+                    && inst
+                        .operands
+                        .iter()
+                        .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+                {
+                    let src = inst.operands[0].virtual_register;
+                    if let Some(&prev) = sext_width.get(&src) {
+                        if prev != w {
+                            bad_vregs.insert(src);
+                        }
+                    } else {
+                        sext_width.insert(src, w);
+                    }
+                } else {
+                    for op in &inst.operands {
+                        if matches!(
+                            op.access,
+                            RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+                        ) {
+                            bad_vregs.insert(op.virtual_register);
+                        }
+                    }
+                }
+            }
+            let term = terminator_instruction(&block.terminator);
+            for op in &term.operands {
+                if matches!(
+                    op.access,
+                    RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+                ) {
+                    bad_vregs.insert(op.virtual_register);
+                }
+            }
+            for succ in terminator_successors(&block.terminator) {
+                successor_registers(succ, |_, r| {
+                    bad_vregs.insert(r);
+                });
+            }
+        }
+        let mut upgraded: HashSet<VirtualRegisterId> = HashSet::new();
+        for block in &mut function.blocks {
+            for inst in &mut block.instructions {
+                if inst.operands.len() != 3
+                    || inst
+                        .operands
+                        .iter()
+                        .any(|o| o.fixed_view.is_some() || o.tied_to.is_some())
+                {
+                    continue;
+                }
+                let base = inst.operands[0].virtual_register;
+                let idx = inst.operands[1].virtual_register;
+                let dst = inst.operands[2].virtual_register;
+                if bad_vregs.contains(&dst) {
+                    continue;
+                }
+                let Some(&want_bytes) = sext_width.get(&dst) else {
+                    continue;
+                };
+                match inst.kind {
+                    SelectedInstructionKind::LoadIndexed {
+                        byte_offset,
+                        byte_size,
+                        scale,
+                        signed: false,
+                    } if byte_size == want_bytes => {
+                        inst.kind = SelectedInstructionKind::LoadIndexed {
+                            byte_offset,
+                            byte_size,
+                            scale,
+                            signed: true,
+                        };
+                        upgraded.insert(dst);
+                    }
+                    SelectedInstructionKind::Load8Indexed
+                    | SelectedInstructionKind::Load16Indexed
+                    | SelectedInstructionKind::Load32Indexed => {
+                        let bs = match inst.kind {
+                            SelectedInstructionKind::Load8Indexed => 1u8,
+                            SelectedInstructionKind::Load16Indexed => 2u8,
+                            _ => 4u8,
+                        };
+                        if bs == want_bytes
+                            && let Some((load_idx_key, load_idx_row)) = load_idx_pair
+                        {
+                            inst.kind = SelectedInstructionKind::LoadIndexed {
+                                byte_offset: 0,
+                                byte_size: bs,
+                                scale: bs,
+                                signed: true,
+                            };
+                            inst.constraint = load_idx_key;
+                            inst.operands = make_operands(load_idx_row, &[base, idx, dst]);
+                            inst.implicit_uses = load_idx_row.implicit_uses.clone();
+                            inst.implicit_defs = load_idx_row.implicit_defs.clone();
+                            inst.clobbers = load_idx_row.clobbers.clone();
+                            upgraded.insert(dst);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if !upgraded.is_empty() {
+            for block in &mut function.blocks {
+                for inst in &mut block.instructions {
+                    if matches!(
+                        inst.kind,
+                        SelectedInstructionKind::SignExtendI8
+                            | SelectedInstructionKind::SignExtendI16
+                            | SelectedInstructionKind::SignExtendI32
+                    ) && inst.operands.len() == 2
+                        && upgraded.contains(&inst.operands[0].virtual_register)
+                    {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        inst.kind = SelectedInstructionKind::CopyI64;
+                        inst.constraint = keys.copy_i64;
+                        inst.operands = make_operands(copy_row, &[src, dst]);
+                        inst.implicit_uses = copy_row.implicit_uses.clone();
+                        inst.implicit_defs = copy_row.implicit_defs.clone();
+                        inst.clobbers = copy_row.clobbers.clone();
+                    }
+                }
+            }
+            changed = true;
+        }
     }
     changed
 }

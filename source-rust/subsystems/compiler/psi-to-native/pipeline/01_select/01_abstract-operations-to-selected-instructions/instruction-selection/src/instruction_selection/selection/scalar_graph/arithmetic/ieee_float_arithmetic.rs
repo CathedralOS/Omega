@@ -316,6 +316,7 @@ fn is_scalar_ieee_float(scalar_type: ClosedScalarType) -> bool {
 
 pub(crate) fn encodable_float_constant(
     instruction: &LegalizedScalarInstruction,
+    architecture: target::Architecture,
 ) -> Option<(IeeeFloatFormat, u64)> {
     let LegalizedScalarInstructionKind::Constant(semantic_vocabulary::IntegerValue::Unsigned(bits)) =
         instruction.kind
@@ -327,8 +328,15 @@ pub(crate) fn encodable_float_constant(
         return None;
     };
     let bits = u64::try_from(bits).ok()?;
-    selected_instructions::instructions::aarch64_scalar_float_immediate_encoding(format, bits)?;
-    Some((format, bits))
+    match architecture {
+        target::Architecture::X86_64 => (bits == 0).then_some((format, 0)),
+        _ => {
+            selected_instructions::instructions::aarch64_scalar_float_immediate_encoding(
+                format, bits,
+            )?;
+            Some((format, bits))
+        }
+    }
 }
 
 fn call_uses_value_only_as_register_float_arg(call: &LegalizedScalarCall, value: ValueId) -> bool {
@@ -512,7 +520,7 @@ impl ScalarFloatPlan {
                                 .is_some_and(is_register_float_placement)
                 );
                 let is_const_candidate = reg_keys.materialize_imm_key.is_some()
-                    && encodable_float_constant(instruction).is_some();
+                    && encodable_float_constant(instruction, target.architecture).is_some();
                 if (is_fp_candidate || is_call_candidate || is_const_candidate)
                     && let Some(result) = instruction.result
                     && is_scalar_ieee_float(result.scalar_type)
@@ -1397,7 +1405,7 @@ impl LiveFloatRegisters {
 fn alloc_vec_scratch(
     state: &mut Builder<'_>,
     vec128_class: RegisterClassId,
-    scalar_type: ClosedScalarType,
+    _scalar_type: ClosedScalarType,
     operand: u16,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let id = VirtualRegisterId(
@@ -1414,9 +1422,17 @@ fn alloc_vec_scratch(
             .try_into()
             .map_err(|_| SelectedInstructionError::custody())?,
     );
+    // `vec128_class` registers are whole 128-bit vector registers; typing the
+    // scratch as `u128` (matching vector promotion) allows runtime spill to
+    // save and restore all 16 bytes when live across a call (e.g., System V
+    // AMD64 where all XMM registers are caller-saved).
+    let vec128_type = semantic_vocabulary::ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 128)
+            .map_err(|_| SelectedInstructionError::custody())?,
+    );
     state.registers.push(VirtualRegister {
         id,
-        scalar_type: scalar_type.as_checking(),
+        scalar_type: vec128_type,
         class: vec128_class,
         origin: VirtualRegisterOrigin::InstructionScratch {
             instruction,
@@ -1514,7 +1530,9 @@ pub(crate) fn try_emit_immediate_constant(
     if !state.scalar_float_plan.is_vec_only(result.value) {
         return Ok(false);
     }
-    let Some((format, bits)) = encodable_float_constant(operation) else {
+    let Some((format, bits)) =
+        encodable_float_constant(operation, state.environment.target().architecture)
+    else {
         return Ok(false);
     };
     let dst_vec = state.register(result.value, result.definition_site, result.scalar_type)?;
@@ -1554,13 +1572,19 @@ pub(crate) fn fusable_branch_compare(
     let FloatOp::Compare(cmp) = realization.operation else {
         return None;
     };
-    match cmp {
-        semantic_vocabulary::IeeeFloatComparisonOperation::Equal
-        | semantic_vocabulary::IeeeFloatComparisonOperation::NotEqual
-        | semantic_vocabulary::IeeeFloatComparisonOperation::Less
-        | semantic_vocabulary::IeeeFloatComparisonOperation::Greater => {
-            Some((realization.format, cmp))
-        }
+    match (target.architecture, cmp) {
+        (
+            target::Architecture::X86_64,
+            semantic_vocabulary::IeeeFloatComparisonOperation::LessOrEqual
+            | semantic_vocabulary::IeeeFloatComparisonOperation::GreaterOrEqual,
+        ) => Some((realization.format, cmp)),
+        (
+            target::Architecture::Aarch64,
+            semantic_vocabulary::IeeeFloatComparisonOperation::Equal
+            | semantic_vocabulary::IeeeFloatComparisonOperation::NotEqual
+            | semantic_vocabulary::IeeeFloatComparisonOperation::Less
+            | semantic_vocabulary::IeeeFloatComparisonOperation::Greater,
+        ) => Some((realization.format, cmp)),
         _ => None,
     }
 }
@@ -1597,7 +1621,13 @@ pub(crate) fn emit_branch_compare(
     }
     let lhs = ensure_vec_operand(values[0], operand, reg_keys, state)?;
     let rhs = ensure_vec_operand(values[1], operand, reg_keys, state)?;
-    let operands = if cmp == semantic_vocabulary::IeeeFloatComparisonOperation::Greater {
+    let swap_operands = match state.environment.target().architecture {
+        target::Architecture::X86_64 => {
+            cmp == semantic_vocabulary::IeeeFloatComparisonOperation::LessOrEqual
+        }
+        _ => cmp == semantic_vocabulary::IeeeFloatComparisonOperation::Greater,
+    };
+    let operands = if swap_operands {
         [rhs, lhs]
     } else {
         [lhs, rhs]
@@ -2306,7 +2336,7 @@ mod tests {
         // Negative: `-0.0625` (exponent 2^-4) is not encodable as `fmov #imm8` and stays GPR.
         assert!(!arm_plan.is_vec_only(v_kbad));
 
-        // Negative: baseline x86-64 leaves `ScalarFloatPlan` disabled.
+        // On x86-64, `+0.0` (`vpxor xmm, xmm, xmm`) stays vec_only, while `1.5` stays GPR.
         let x64_env =
             register_environment::baseline_target_register_environment(x64_target).unwrap();
         let x64_plan = ScalarFloatPlan::analyze(
@@ -2319,7 +2349,7 @@ mod tests {
             true,
         );
         assert!(!x64_plan.is_vec_only(v_k15));
-        assert!(!x64_plan.is_vec_only(v_k0));
+        assert!(x64_plan.is_vec_only(v_k0));
     }
 
     #[test]

@@ -578,12 +578,31 @@ fn rewrites_every(
     instruction: &PostAllocationMachineInstruction,
     units: &[RegisterUnitId],
 ) -> bool {
+    // FrameAddress and Load*/Store*Frame only clobber condition_flags on the
+    // rare dynamic stack-alignment path (`alignment > 16`); on ordinary frames
+    // they emit `lea` / `mov [rsp+disp]` and preserve live flags (which
+    // `#10393` relies on when rematerializing `FrameAddress` across live
+    // flags). Never treat their conservative clobber set as a must-kill.
+    let may_preserve_clobbers = matches!(
+        instruction.alternative.key.family,
+        selected_instructions::MachineAlternativeFamily::FrameAddress
+            | selected_instructions::MachineAlternativeFamily::Load8Frame
+            | selected_instructions::MachineAlternativeFamily::Load16Frame
+            | selected_instructions::MachineAlternativeFamily::Load32Frame
+            | selected_instructions::MachineAlternativeFamily::Load64Frame
+            | selected_instructions::MachineAlternativeFamily::Store8Frame
+            | selected_instructions::MachineAlternativeFamily::Store16Frame
+            | selected_instructions::MachineAlternativeFamily::Store32Frame
+            | selected_instructions::MachineAlternativeFamily::PackedLoad128Frame
+            | selected_instructions::MachineAlternativeFamily::PackedStore128Frame
+    );
     !units.is_empty()
         && units.iter().all(|unit| {
             instruction.unit_defs.contains(unit)
-                || instruction.unit_clobbers.contains(unit)
                 || instruction.implicit_unit_defs.contains(unit)
-                || instruction.implicit_unit_clobbers.contains(unit)
+                || (!may_preserve_clobbers
+                    && (instruction.unit_clobbers.contains(unit)
+                        || instruction.implicit_unit_clobbers.contains(unit)))
         })
 }
 
@@ -967,6 +986,38 @@ mod tests {
         assert!(!table.live_after(&function, &successors, 0, 0, &[FLAGS]).0);
         assert!(table.live_after(&function, &successors, 0, 1, &[FLAGS]).0);
         assert!(!table.live_after(&function, &successors, 1, 0, &[FLAGS]).0);
+    }
+
+    #[test]
+    fn frame_address_does_not_kill_live_condition_flags() {
+        let mut frame_addr = instruction(2, &[], &[]);
+        frame_addr.unit_clobbers = vec![FLAGS].into();
+        let mut alt = (*frame_addr.alternative).clone();
+        alt.key.family = selected_instructions::MachineAlternativeFamily::FrameAddress;
+        frame_addr.alternative = std::sync::Arc::new(alt);
+        let (function, rows) = roster(vec![(
+            vec![
+                instruction(1, &[], &[]),
+                frame_addr,
+                instruction(3, &[FLAGS], &[]),
+            ],
+            vec![
+                effects(1, zero(), true),
+                effects(2, seven(), false),
+                effects(3, seven(), false),
+            ],
+        )]);
+        let (result, function, _) = run(function, rows, vec![vec![]]);
+        let execution = result.unwrap();
+        assert!(
+            execution.actions().is_empty(),
+            "FrameAddress conservatively declares FLAGS clobber for >2GiB frames, \
+             so it must not be treated as killing live FLAGS before a branch"
+        );
+        assert_eq!(
+            function.blocks[0].instructions[0].alternative.key.variant,
+            0
+        );
     }
 
     #[test]

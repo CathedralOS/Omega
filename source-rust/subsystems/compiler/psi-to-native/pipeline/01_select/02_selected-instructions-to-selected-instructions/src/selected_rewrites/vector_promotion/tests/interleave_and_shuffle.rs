@@ -2069,7 +2069,9 @@ fn does_not_invert_boolean_branch_when_taken_target_is_entry_block() {
     };
 
     // Even when both paths join at the return block, their edge identities
-    // differ. Dropping the equality test would select the other edge.
+    // differ. Dropping the equality test would select the other edge; folding
+    // `MaterializeBooleanEqual + CompareI64Zero + ConditionalBranchNonZero`
+    // into `ConditionalBranchZero` preserves both distinct edges.
     let mut joined = func.clone();
     if let SelectedTerminator::ConditionalBranch {
         when_nonzero,
@@ -2080,23 +2082,30 @@ fn does_not_invert_boolean_branch_when_taken_target_is_entry_block() {
         when_nonzero.block = when_zero.block;
         when_nonzero.source_target = when_zero.source_target;
     }
-    let original = joined.blocks[0].clone();
     promote_and_simplify(std::slice::from_mut(&mut joined), &env).unwrap();
-    assert_eq!(joined.blocks[0].instructions, original.instructions);
-    assert_eq!(joined.blocks[0].terminator, original.terminator);
+    let SelectedTerminator::ConditionalBranchZero {
+        when_zero: joined_taken,
+        when_nonzero: joined_fall,
+        ..
+    } = &joined.blocks[0].terminator
+    else {
+        panic!("expected ConditionalBranchZero preserving both distinct edges");
+    };
+    assert_eq!(joined_taken.psi_edge, Some(EdgeId::new(1).unwrap()));
+    assert_eq!(joined_fall.psi_edge, Some(EdgeId::new(2).unwrap()));
 
     promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
 
-    let SelectedTerminator::ConditionalBranch {
-        when_nonzero,
+    let SelectedTerminator::ConditionalBranchZero {
         when_zero,
+        when_nonzero,
         ..
     } = &func.blocks[0].terminator
     else {
-        panic!("expected conditional branch terminator");
+        panic!("expected ConditionalBranchZero without inverting taken entry_block");
     };
-    assert_eq!(when_nonzero.block, SelectedBlockId(0));
-    assert_eq!(when_zero.block, SelectedBlockId(1));
+    assert_eq!(when_zero.block, SelectedBlockId(0));
+    assert_eq!(when_nonzero.block, SelectedBlockId(1));
 }
 
 #[test]

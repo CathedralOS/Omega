@@ -2626,6 +2626,7 @@ fn x86_baseline_addressing_and_mem_alu_fold_preserves_soundness_boundaries() {
         byte_offset: 16,
         byte_size: 8,
         scale: 8,
+        signed: false,
     }));
     assert!(kinds.contains(&SelectedInstructionKind::StoreIndexed {
         byte_offset: 32,
@@ -3249,4 +3250,473 @@ fn folds_incoming_loads_and_non_foreign_outgoing_slots_while_protecting_incoming
             "incoming slot store must never fold on {target:?}, got {kinds:?}"
         );
     }
+}
+
+#[test]
+fn x86_signed_indexed_load_scaled_add_and_redundant_sign_extend_fold() {
+    use selected_instructions::MachineSemanticKind;
+    use semantic_vocabulary::ObligationId;
+
+    let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+        .unwrap();
+    let keys = env.selected_keys();
+    let shl_row = env
+        .constraint(
+            keys.for_semantic(MachineSemanticKind::ShiftLeftI64Immediate)
+                .unwrap(),
+        )
+        .unwrap();
+    let wadd_row = env.constraint(keys.add_i64).unwrap();
+    let ao_row = env.constraint(keys.address_offset.unwrap()).unwrap();
+    let load16_row = env.constraint(keys.load16.unwrap()).unwrap();
+    let sext16_row = env
+        .constraint(
+            keys.for_semantic(MachineSemanticKind::SignExtendI16)
+                .unwrap(),
+        )
+        .unwrap();
+    let sext32_row = env
+        .constraint(
+            keys.for_semantic(MachineSemanticKind::SignExtendI32)
+                .unwrap(),
+        )
+        .unwrap();
+    let exact_add_row = env.constraint(keys.add_i64_immediate).unwrap();
+    let load8_idx_row = env.constraint(keys.load8_indexed.unwrap()).unwrap();
+    let gpr = wadd_row.operands[0].class;
+
+    let make_inst = |id: u32,
+                     kind: SelectedInstructionKind,
+                     row: &register_model::RegisterInstructionConstraint,
+                     vregs: &[VirtualRegisterId]| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind,
+        constraint: row.key,
+        operands: vregs
+            .iter()
+            .enumerate()
+            .map(|(i, &vr)| op_from(row, i, vr))
+            .collect(),
+        implicit_uses: row.implicit_uses.clone(),
+        implicit_defs: row.implicit_defs.clone(),
+        clobbers: row.clobbers.clone(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
+
+    let (
+        v_base,
+        v_idx,
+        v_shl,
+        v_ptr,
+        v_raw16,
+        v_s16,
+        v_plus128,
+        v_s32,
+        v_idx_p1,
+        v_b1,
+        v_shl2,
+        v_lea,
+    ) = (
+        VirtualRegisterId(0),
+        VirtualRegisterId(1),
+        VirtualRegisterId(2),
+        VirtualRegisterId(3),
+        VirtualRegisterId(4),
+        VirtualRegisterId(5),
+        VirtualRegisterId(6),
+        VirtualRegisterId(7),
+        VirtualRegisterId(8),
+        VirtualRegisterId(9),
+        VirtualRegisterId(10),
+        VirtualRegisterId(11),
+    );
+
+    let mut func = SelectedFunction {
+        contracts: Arc::new(SelectedFunctionContracts {
+            structural_block_parameters: Vec::new(),
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            structural: None,
+            local_storage_slots: Vec::new(),
+            outgoing_arguments: Vec::new(),
+            calls: Vec::new(),
+            normalized_foreign_calls: Vec::new(),
+            memory_accesses: Vec::new(),
+            boundary_settlements: Vec::new(),
+            virtual_registers: (0..12)
+                .map(|i| VirtualRegister {
+                    id: VirtualRegisterId(i),
+                    scalar_type: i64_ty(),
+                    class: gpr,
+                    origin: if i < 2 {
+                        VirtualRegisterOrigin::EntryParameter {
+                            source_value: ValueId::new(u64::from(i + 1)).unwrap(),
+                            parameter_index: i as usize,
+                        }
+                    } else {
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(i),
+                            operand: 0,
+                        }
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                })
+                .collect(),
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks:
+            vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    // Load16([base + idx*2]) + SignExtendI16 -> LoadIndexed(size=2, scale=2, signed=true) + CopyI64
+                    make_inst(
+                        0,
+                        SelectedInstructionKind::ShiftLeftI64Immediate { shift: 1 },
+                        shl_row,
+                        &[v_idx, v_shl],
+                    ),
+                    make_inst(
+                        1,
+                        SelectedInstructionKind::WrappingAddI64,
+                        wadd_row,
+                        &[v_base, v_shl, v_ptr],
+                    ),
+                    make_inst(
+                        2,
+                        SelectedInstructionKind::Load16 { byte_offset: 0 },
+                        load16_row,
+                        &[v_ptr, v_raw16],
+                    ),
+                    make_inst(
+                        3,
+                        SelectedInstructionKind::SignExtendI16,
+                        sext16_row,
+                        &[v_raw16, v_s16],
+                    ),
+                    // AddressOffset(+128) on signed i16 + redundant SignExtendI32 -> CopyI64
+                    make_inst(
+                        4,
+                        SelectedInstructionKind::AddressOffset { byte_offset: 128 },
+                        ao_row,
+                        &[v_s16, v_plus128],
+                    ),
+                    make_inst(
+                        5,
+                        SelectedInstructionKind::SignExtendI32,
+                        sext32_row,
+                        &[v_plus128, v_s32],
+                    ),
+                    // ExactAddI64Immediate(idx, 1) + Load8Indexed -> LoadIndexed(disp=1, size=1, scale=1)
+                    make_inst(
+                        6,
+                        SelectedInstructionKind::ExactAddI64Immediate {
+                            immediate: IntegerValue::Unsigned(1),
+                            obligation: ObligationId::new(1).unwrap(),
+                            accepted_fact:
+                                optimization_core::AcceptedObligationFactIdentity::from_bytes(
+                                    [0u8; 32],
+                                ),
+                        },
+                        exact_add_row,
+                        &[v_idx, v_idx_p1],
+                    ),
+                    make_inst(
+                        7,
+                        SelectedInstructionKind::Load8Indexed,
+                        load8_idx_row,
+                        &[v_base, v_idx_p1, v_b1],
+                    ),
+                    // ShiftLeft(2) + WrappingAddI64 (non-load use) -> AddShiftedLeftI64(2)
+                    make_inst(
+                        8,
+                        SelectedInstructionKind::ShiftLeftI64Immediate { shift: 2 },
+                        shl_row,
+                        &[v_idx, v_shl2],
+                    ),
+                    make_inst(
+                        9,
+                        SelectedInstructionKind::WrappingAddI64,
+                        wadd_row,
+                        &[v_base, v_shl2, v_lea],
+                    ),
+                ],
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(10),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: keys.return_unit,
+                        operands: Vec::new(),
+                        implicit_uses: Vec::new(),
+                        implicit_defs: Vec::new(),
+                        clobbers: Vec::new(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]
+            .into(),
+    };
+
+    let multi_def =
+        crate::selected_rewrites::vector_promotion::slot_analysis::collect_multi_def_vregs(&func);
+    assert!(
+        crate::selected_rewrites::vector_promotion::address_mode_fold::fold_load_store_addressing_modes_with_policy(
+            &mut func,
+            &env,
+            &keys,
+            gpr,
+            &multi_def,
+            true,
+        )
+    );
+    assert!(
+        crate::selected_rewrites::vector_promotion::cleanup::eliminate_redundant_sign_extends(
+            &mut func, &env, &keys, &multi_def,
+        )
+    );
+
+    let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();
+    assert!(
+        kinds.contains(&SelectedInstructionKind::LoadIndexed {
+            byte_offset: 0,
+            byte_size: 2,
+            scale: 2,
+            signed: true,
+        }),
+        "expected fused signed 16-bit LoadIndexed, got {kinds:?}"
+    );
+    assert!(
+        kinds.contains(&SelectedInstructionKind::LoadIndexed {
+            byte_offset: 1,
+            byte_size: 1,
+            scale: 1,
+            signed: false,
+        }),
+        "expected ExactAddI64Immediate index offset folded into LoadIndexed(disp=1), got {kinds:?}"
+    );
+    assert!(
+        kinds.contains(&SelectedInstructionKind::AddShiftedLeftI64 { shift: 2 }),
+        "expected ShiftLeft(2)+WrappingAddI64 folded to AddShiftedLeftI64(2), got {kinds:?}"
+    );
+    assert!(
+        !kinds.contains(&SelectedInstructionKind::SignExtendI16)
+            && !kinds.contains(&SelectedInstructionKind::SignExtendI32),
+        "expected both SignExtendI16 and redundant SignExtendI32 rewritten to CopyI64, got {kinds:?}"
+    );
+}
+
+#[test]
+fn fold_constant_branches_prunes_dead_block_and_preserves_op_continuation_work() {
+    use selected_instructions::SelectedSuccessor;
+
+    let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+        .unwrap();
+    let keys = env.selected_keys();
+    let mat_row = env.constraint(keys.materialize_i64).unwrap();
+    let cmp0_row = env.constraint(keys.compare_i64_zero).unwrap();
+    let br_row = env.constraint(keys.conditional_branch).unwrap();
+    let gpr = mat_row.operands[0].class;
+
+    let v0 = VirtualRegisterId(0);
+    let mut func = SelectedFunction {
+        contracts: Arc::new(SelectedFunctionContracts {
+            structural_block_parameters: Vec::new(),
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            structural: None,
+            local_storage_slots: Vec::new(),
+            outgoing_arguments: Vec::new(),
+            calls: Vec::new(),
+            normalized_foreign_calls: Vec::new(),
+            memory_accesses: Vec::new(),
+            boundary_settlements: Vec::new(),
+            virtual_registers: vec![VirtualRegister {
+                id: v0,
+                scalar_type: i64_ty(),
+                class: gpr,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(0),
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            }],
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: vec![
+            SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    SelectedInstruction {
+                        id: SelectedInstructionId(0),
+                        kind: SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(0),
+                        },
+                        constraint: mat_row.key,
+                        operands: vec![op_from(mat_row, 0, v0)],
+                        implicit_uses: mat_row.implicit_uses.clone(),
+                        implicit_defs: mat_row.implicit_defs.clone(),
+                        clobbers: mat_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(1),
+                        kind: SelectedInstructionKind::CompareI64Zero,
+                        constraint: cmp0_row.key,
+                        operands: vec![op_from(cmp0_row, 0, v0)],
+                        implicit_uses: cmp0_row.implicit_uses.clone(),
+                        implicit_defs: cmp0_row.implicit_defs.clone(),
+                        clobbers: cmp0_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                ],
+                terminator: SelectedTerminator::ConditionalBranch {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(2),
+                        kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                        constraint: br_row.key,
+                        operands: Vec::new(),
+                        implicit_uses: br_row.implicit_uses.clone(),
+                        implicit_defs: br_row.implicit_defs.clone(),
+                        clobbers: br_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    when_nonzero: SelectedSuccessor {
+                        role: SelectedSuccessorRole::Semantic,
+                        psi_edge: Some(EdgeId::new(1).unwrap()),
+                        block: SelectedBlockId(2),
+                        source_target: BlockId::new(3).unwrap(),
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                        work: Vec::new(),
+                    },
+                    when_zero: SelectedSuccessor {
+                        role: SelectedSuccessorRole::Semantic,
+                        psi_edge: Some(EdgeId::new(2).unwrap()),
+                        block: SelectedBlockId(1),
+                        source_target: BlockId::new(2).unwrap(),
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                        work: Vec::new(),
+                    },
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(3),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: keys.return_unit,
+                        operands: Vec::new(),
+                        implicit_uses: Vec::new(),
+                        implicit_defs: Vec::new(),
+                        clobbers: Vec::new(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(3).unwrap(),
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(2),
+                origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(4),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: keys.return_unit,
+                        operands: Vec::new(),
+                        implicit_uses: Vec::new(),
+                        implicit_defs: Vec::new(),
+                        clobbers: Vec::new(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(4).unwrap(),
+                },
+            },
+        ]
+        .into(),
+    };
+
+    let mut func_with_dead_call = func.clone();
+    func_with_dead_call.blocks[2]
+        .instructions
+        .push(SelectedInstruction {
+            id: SelectedInstructionId(99),
+            kind: SelectedInstructionKind::CallScalar {
+                target: selected_instructions::SelectedCallTarget::Machine(
+                    MachineId::new(2).unwrap(),
+                ),
+            },
+            constraint: keys.call_scalar[0],
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        });
+
+    let multi_def =
+        crate::selected_rewrites::vector_promotion::slot_analysis::collect_multi_def_vregs(&func);
+    assert!(
+        crate::selected_rewrites::vector_promotion::cleanup::fold_constant_branches(
+            &mut func, &env, &keys, &multi_def, true,
+        )
+    );
+    assert_eq!(func.blocks.len(), 2, "dead block 2 must be pruned");
+    assert!(matches!(
+        &func.blocks[0].terminator,
+        SelectedTerminator::Jump { successor, .. } if successor.block == SelectedBlockId(1)
+    ));
+    assert!(
+        !func.blocks[0]
+            .instructions
+            .iter()
+            .any(|i| i.kind == SelectedInstructionKind::CompareI64Zero),
+        "dead CompareI64Zero must be removed when branch folds to Jump"
+    );
+
+    // Under SelectedPackedVectorPromotion (preserve_calls = true), a dead branch
+    // whose target contains a call must stay intact so calls_and_entry_unchanged holds.
+    assert!(
+        !crate::selected_rewrites::vector_promotion::cleanup::fold_constant_branches(
+            &mut func_with_dead_call,
+            &env,
+            &keys,
+            &multi_def,
+            true,
+        )
+    );
+    assert_eq!(
+        func_with_dead_call.blocks.len(),
+        3,
+        "preserve_calls = true must keep dead call block"
+    );
+
+    // Under SelectedAcyclicCallInlining (preserve_calls = false), the same dead
+    // call branch folds and prunes cleanly.
+    assert!(
+        crate::selected_rewrites::vector_promotion::cleanup::fold_constant_branches(
+            &mut func_with_dead_call,
+            &env,
+            &keys,
+            &multi_def,
+            false,
+        )
+    );
+    assert_eq!(
+        func_with_dead_call.blocks.len(),
+        2,
+        "preserve_calls = false must prune dead call block"
+    );
 }

@@ -550,6 +550,25 @@ pub(crate) fn build(
                         Comparison::LessThan,
                         semantic_vocabulary::ClosedScalarType::Boolean,
                     ),
+                    semantic_vocabulary::IeeeFloatComparisonOperation::LessOrEqual
+                    | semantic_vocabulary::IeeeFloatComparisonOperation::GreaterOrEqual
+                        if environment.target().architecture == target::Architecture::X86_64 =>
+                    {
+                        // On x86-64 `vucomisd`/`vucomiss` sets CF=0 iff ordered and lhs >= rhs
+                        // (with LessOrEqual emitted as swapped `rhs, lhs`). Inverted `U64 <`
+                        // emits `jae` (CF=0) for true and `jb` (CF=1) for false/NaN.
+                        inverted = !inverted;
+                        (
+                            Comparison::LessThan,
+                            semantic_vocabulary::ClosedScalarType::Integer(
+                                semantic_vocabulary::ClosedIntegerType::new(
+                                    IntegerSign::Unsigned,
+                                    64,
+                                )
+                                .map_err(|_| invalid())?,
+                            ),
+                        )
+                    }
                     _ => return Err(invalid()),
                 }
             } else {

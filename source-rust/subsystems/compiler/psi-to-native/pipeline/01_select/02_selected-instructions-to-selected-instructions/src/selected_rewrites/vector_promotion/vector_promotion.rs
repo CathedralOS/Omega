@@ -1353,11 +1353,6 @@ fn promote_function(
     vec128_class: RegisterClassId,
     gpr64_class: RegisterClassId,
 ) -> Result<(), StructuralRewriteError> {
-    let slot_sizes: HashMap<LocalStorageSlotId, usize> = function
-        .local_storage_slots
-        .iter()
-        .map(|slot| (slot.id, slot.byte_size as usize))
-        .collect();
     if function.blocks.is_empty() {
         return Ok(());
     }
@@ -1377,11 +1372,51 @@ fn promote_function(
         return Ok(());
     }
 
-    let multi_def_vregs_pre = collect_multi_def_vregs(function);
+    let mut multi_def_vregs_pre = collect_multi_def_vregs(function);
     cleanup::fold_scalar_immediates(function, environment, keys, &multi_def_vregs_pre);
     if cleanup::fold_boolean_branches(function, environment, &multi_def_vregs_pre) {
         cleanup::fold_scalar_immediates(function, environment, keys, &multi_def_vregs_pre);
     }
+    if cleanup::fold_constant_branches(function, environment, keys, &multi_def_vregs_pre, true) {
+        let copy_i64_row = environment
+            .constraint(keys.copy_i64)
+            .ok_or(StructuralRewriteError::MissingConstraint(keys.copy_i64))?;
+        let copy_128 = packed_keys.copy_128_reg.and_then(|key| {
+            environment
+                .constraint(key)
+                .map(|row| (key, row, vec128_class))
+        });
+        let copy_256 = keys.packed_copy_256_reg.and_then(|key| {
+            environment
+                .constraint(key)
+                .and_then(|row| row.operands.first().map(|op| (key, row, op.class)))
+        });
+        let edge_copy_rows = crate::selected_rewrites::call_inlining::EdgeCopyRows {
+            copy_i64_row,
+            copy_i64_class: gpr64_class,
+            copy_128,
+            copy_256,
+        };
+        reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
+        prune_dead_metadata(function);
+        renumber_function(function);
+        crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);
+        crate::selected_rewrites::call_inlining::fold_edge_transfer_chains(
+            function,
+            &edge_copy_rows,
+        )?;
+        crate::selected_rewrites::call_inlining::merge_single_predecessor_blocks(function);
+        crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);
+        reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
+        prune_dead_metadata(function);
+        renumber_function(function);
+        multi_def_vregs_pre = collect_multi_def_vregs(function);
+    }
+    let slot_sizes: HashMap<LocalStorageSlotId, usize> = function
+        .local_storage_slots
+        .iter()
+        .map(|slot| (slot.id, slot.byte_size as usize))
+        .collect();
     let empty_non_escaping = HashSet::new();
     let empty_edge_reads = HashMap::new();
     let empty_folded = HashSet::new();
@@ -2018,6 +2053,7 @@ fn promote_function(
         keys,
         packed_keys,
         vec128_class,
+        &slot_analysis.non_escaping_slots,
         &multi_def_vregs,
         &mut next_inst_id,
         &mut next_vreg_id,
@@ -2039,6 +2075,19 @@ fn promote_function(
 
     let mut all_non_escaping = slot_analysis.non_escaping_slots.clone();
     all_non_escaping.extend(vec256_non_escaping);
+    let split_forwarded_slots = cleanup::forward_split_store32_to_load64(
+        function,
+        environment,
+        keys,
+        packed_keys,
+        vec128_class,
+        gpr64_class,
+        &multi_def_vregs,
+        &mut next_inst_id,
+        &mut next_vreg_id,
+        &mut mem_delete,
+    );
+    all_non_escaping.extend(split_forwarded_slots);
     let mut all_edge_reads = slot_analysis.structural_edge_read_slots.clone();
     for (b_idx, slots) in vec256_edge_reads {
         all_edge_reads.entry(b_idx).or_default().extend(slots);
@@ -2092,8 +2141,18 @@ fn promote_function(
     }
 
     let post_multi_def = collect_multi_def_vregs(function);
+    cleanup::split_x86_tbl_u8x16(
+        function,
+        environment,
+        keys,
+        vec128_class,
+        &post_multi_def,
+        &mut next_inst_id,
+        &mut next_vreg_id,
+    );
     cleanup::fold_scalar_immediates(function, environment, keys, &post_multi_def);
     cleanup::fold_boolean_branches(function, environment, &post_multi_def);
+    cleanup::fold_constant_branches(function, environment, keys, &post_multi_def, true);
     dce_and_copy_prop(
         function,
         &slot_sizes,
@@ -2197,7 +2256,15 @@ fn promote_function(
             &folded_ext_load_ids,
         );
         cleanup::fold_scalar_immediates(function, environment, keys, &post_contract_multi_def);
-        if cleanup::fold_boolean_branches(function, environment, &post_contract_multi_def) {
+        if cleanup::fold_boolean_branches(function, environment, &post_contract_multi_def)
+            | cleanup::fold_constant_branches(
+                function,
+                environment,
+                keys,
+                &post_contract_multi_def,
+                true,
+            )
+        {
             dce_and_copy_prop(
                 function,
                 &slot_sizes,
@@ -2212,6 +2279,29 @@ fn promote_function(
         reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
         prune_dead_metadata(function);
         renumber_function(function);
+    } else {
+        let post_contract_multi_def = collect_multi_def_vregs(function);
+        if cleanup::fold_constant_branches(
+            function,
+            environment,
+            keys,
+            &post_contract_multi_def,
+            true,
+        ) {
+            dce_and_copy_prop(
+                function,
+                &slot_sizes,
+                &all_non_escaping,
+                &all_edge_reads,
+                &post_contract_multi_def,
+                &folded_ext_load_ids,
+            );
+            crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);
+            crate::selected_rewrites::call_inlining::merge_single_predecessor_blocks(function);
+            reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
+            prune_dead_metadata(function);
+            renumber_function(function);
+        }
     }
 
     // If-convert simple side-effect-free scalar diamonds/triangles to `SelectI64`
@@ -2231,38 +2321,66 @@ fn promote_function(
         if_converted_any = true;
     }
     if if_converted_any {
+        let post_if_multi_def = collect_multi_def_vregs(function);
+        let empty_non_escaping = HashSet::new();
+        let empty_edge_reads = HashMap::new();
+        dce_and_copy_prop(
+            function,
+            &slot_sizes,
+            &empty_non_escaping,
+            &empty_edge_reads,
+            &post_if_multi_def,
+            &folded_ext_load_ids,
+        );
         reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
         prune_dead_metadata(function);
         renumber_function(function);
     }
 
     // Fold FrameAddress, AddressOffset, and scaled-index address arithmetic
-    // directly into target Load/Store addressing modes (and x86-64 scalar
-    // memory ALU operands), then DCE the dead address producers.
-    let mut addr_fold_changed = false;
+    // directly into target Load/Store addressing modes, then fuse single-use
+    // x86-64 Load64/Load8 into memory-operand compare/add forms, then DCE the
+    // dead address producers.
     let post_addr_multi_def = collect_multi_def_vregs(function);
-    if address_mode_fold::fold_load_store_addressing_modes(
+    let folded_addr = address_mode_fold::fold_load_store_addressing_modes(
         function,
         environment,
         keys,
         gpr64_class,
         &post_addr_multi_def,
-    ) {
-        addr_fold_changed = true;
-    }
-    let mut mem_remap = HashMap::new();
+    );
+    let mut post_addr_mem_remap = HashMap::new();
     let post_mem_multi_def = collect_multi_def_vregs(function);
-    if address_mode_fold::fold_x86_scalar_memory_alu_operands(
+    let folded_mem_alu = address_mode_fold::fold_x86_scalar_memory_alu_operands(
         function,
         environment,
         keys,
         &post_mem_multi_def,
-        &mut mem_remap,
-    ) {
-        addr_fold_changed = true;
-    }
-    if addr_fold_changed {
+        &mut post_addr_mem_remap,
+    );
+    if folded_addr || folded_mem_alu {
+        if folded_addr {
+            let mut post_addr_if_converted = false;
+            for _ in 0..2 {
+                if !if_convert::if_convert_diamonds(function, environment, keys, gpr64_class) {
+                    break;
+                }
+                post_addr_if_converted = true;
+                prune_dead_metadata(function);
+                crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);
+                crate::selected_rewrites::call_inlining::merge_single_predecessor_blocks(function);
+            }
+            if post_addr_if_converted {
+                if_convert::fold_select_flag_reuse(function, environment, keys);
+            }
+        }
         let post_fold_multi_def = collect_multi_def_vregs(function);
+        cleanup::eliminate_redundant_sign_extends(
+            function,
+            environment,
+            keys,
+            &post_fold_multi_def,
+        );
         let empty_non_escaping = HashSet::new();
         let empty_edge_reads = HashMap::new();
         dce_and_copy_prop(
@@ -2273,7 +2391,7 @@ fn promote_function(
             &post_fold_multi_def,
             &folded_ext_load_ids,
         );
-        reconcile_memory_accesses(function, &mem_remap, &HashSet::new());
+        reconcile_memory_accesses(function, &post_addr_mem_remap, &HashSet::new());
         prune_dead_metadata(function);
         renumber_function(function);
     }
@@ -2291,6 +2409,16 @@ fn promote_function(
         renumber_function(function);
     }
     Ok(())
+}
+
+pub(crate) fn fold_constant_branches_in_function(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    preserve_calls: bool,
+) -> bool {
+    let keys = environment.selected_keys();
+    let multi_def = collect_multi_def_vregs(function);
+    cleanup::fold_constant_branches(function, environment, &keys, &multi_def, preserve_calls)
 }
 
 pub(crate) fn normalize_baseline_addressing(
@@ -2359,13 +2487,14 @@ pub(crate) fn normalize_baseline_addressing(
             let empty_edge_reads = HashMap::new();
             let empty_folded_ext = HashSet::new();
             let post_multi_def = collect_multi_def_vregs(function);
-            dce_and_copy_prop(
+            cleanup::dce_and_copy_prop_with_policy(
                 function,
                 &slot_sizes,
                 &empty_non_escaping,
                 &empty_edge_reads,
                 &post_multi_def,
                 &empty_folded_ext,
+                false,
             );
             reconcile_memory_accesses(function, &mem_remap, &HashSet::new());
             prune_dead_metadata(function);
@@ -2691,6 +2820,7 @@ mod address_mode_fold;
 mod block_promotion;
 mod block_state;
 mod cleanup;
+mod cleanup_passes;
 mod external_coalescing;
 mod if_convert;
 mod licm;

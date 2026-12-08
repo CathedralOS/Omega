@@ -659,6 +659,10 @@ impl SelectedConstraintKeys {
             }
             MachineSemanticKind::PackedMulI16x8Reg => return self.rows.packed_mul_i16x8_reg,
             MachineSemanticKind::PackedTblU8x16Reg => return self.rows.packed_tbl_u8x16_reg,
+            MachineSemanticKind::PackedSanitizeTblIndicesU8x16Reg => {
+                return self.rows.packed_sanitize_tbl_indices_u8x16_reg;
+            }
+            MachineSemanticKind::PackedTblU8x16RawReg => return self.rows.packed_tbl_u8x16_raw_reg,
             MachineSemanticKind::PackedBitOrU8x16Reg => return self.rows.packed_bit_or_u8x16_reg,
             MachineSemanticKind::PackedCmpEqU8x16Reg => return self.rows.packed_cmpeq_u8x16_reg,
             MachineSemanticKind::PackedCmpGtI8x16Reg => return self.rows.packed_cmpgt_i8x16_reg,
@@ -898,7 +902,14 @@ impl SelectedConstraintKeys {
             | MachineSemanticKind::TrailingZerosU64
             | MachineSemanticKind::TrailingZerosU32
             | MachineSemanticKind::LeadingZerosU64
-            | MachineSemanticKind::LeadingZerosU32 => self.rows.extend_integer_word,
+            | MachineSemanticKind::LeadingZerosU32
+            | MachineSemanticKind::ShiftLeftI64Immediate
+            | MachineSemanticKind::ShiftRightU64Immediate
+            | MachineSemanticKind::ShiftRightI64Immediate
+            | MachineSemanticKind::RotateRightI64Immediate
+            | MachineSemanticKind::BitwiseAndI64Mask
+            | MachineSemanticKind::BitwiseAndI64Immediate
+            | MachineSemanticKind::BitwiseXorI64Immediate => self.rows.extend_integer_word,
             MachineSemanticKind::ByteViewAddress
             | MachineSemanticKind::AddShiftedLeftI64
             | MachineSemanticKind::ExactAddI64
@@ -908,13 +919,9 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::BitwiseXorI64 => self.rows.subtract_i64,
             MachineSemanticKind::BitwiseNotI64
             | MachineSemanticKind::SwapBytesU64
-            | MachineSemanticKind::SwapBytesU32
-            | MachineSemanticKind::ShiftLeftI64Immediate
-            | MachineSemanticKind::ShiftRightU64Immediate
-            | MachineSemanticKind::ShiftRightI64Immediate
-            | MachineSemanticKind::RotateRightI64Immediate
-            | MachineSemanticKind::BitwiseAndI64Mask => self.rows.copy_i64,
-            MachineSemanticKind::ExactAddI64Immediate => self.rows.add_i64_immediate,
+            | MachineSemanticKind::SwapBytesU32 => self.rows.copy_i64,
+            MachineSemanticKind::ExactAddI64Immediate
+            | MachineSemanticKind::WrappingAddI64Immediate => self.rows.add_i64_immediate,
             MachineSemanticKind::ExactSubtractI64 => self.rows.subtract_i64,
             MachineSemanticKind::WrappingSubtractI64 => self.rows.subtract_i64,
             MachineSemanticKind::ExactMultiplyI64 => self.rows.multiply_i64,

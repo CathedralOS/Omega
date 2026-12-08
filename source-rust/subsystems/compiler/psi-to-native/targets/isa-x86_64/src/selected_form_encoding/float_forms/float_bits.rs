@@ -42,17 +42,22 @@ fn operands(
 }
 
 fn encode_bytes(float: u8, bits: u8, to_bits: bool, wide: bool) -> Vec<u8> {
-    let mut bytes = vec![0x66];
-    let rex = 0x40 | (u8::from(wide) << 3) | ((float >> 3) << 2) | (bits >> 3);
-    if rex != 0x40 {
-        bytes.push(rex);
+    // VEX.128.66.0F.{W0|W1} {6E|7E} /r: vmovd / vmovq (avoids AVX-SSE transition stalls).
+    let r_bar = ((!(float >> 3)) & 1) << 7;
+    let b_bar = ((!(bits >> 3)) & 1) << 5;
+    let opcode = if to_bits { 0x7e } else { 0x6e };
+    let modrm = 0xc0 | ((float & 7) << 3) | (bits & 7);
+    if !wide && bits < 8 {
+        vec![0xc5, r_bar | 0x79, opcode, modrm]
+    } else {
+        vec![
+            0xc4,
+            r_bar | 0x40 | b_bar | 0x01,
+            (u8::from(wide) << 7) | 0x79,
+            opcode,
+            modrm,
+        ]
     }
-    bytes.extend([
-        0x0f,
-        if to_bits { 0x7e } else { 0x6e },
-        0xc0 | ((float & 7) << 3) | (bits & 7),
-    ]);
-    bytes
 }
 
 fn finish(values: &[RegisterViewId], bytes: Vec<u8>) -> ValidatedX86_64SelectedFormEncoding {
@@ -86,7 +91,7 @@ pub(in super::super) fn validate(
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
     let (float, bits, to_bits, wide) = operands(physical, kind, alternative, values)?;
     let expected = encode_bytes(float, bits, to_bits, wide);
-    if bytes.is_empty() || bytes[0] != 0x66 {
+    if bytes.is_empty() || (bytes[0] != 0xc4 && bytes[0] != 0xc5) {
         return Err(Error::MalformedEncoding);
     }
     if bytes != expected {

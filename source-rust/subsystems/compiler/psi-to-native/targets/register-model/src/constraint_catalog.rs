@@ -324,6 +324,8 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub packed_bit_select_i16x8_reg: Option<RegisterConstraintKey>,
     pub packed_mul_i16x8_reg: Option<RegisterConstraintKey>,
     pub packed_tbl_u8x16_reg: Option<RegisterConstraintKey>,
+    pub packed_sanitize_tbl_indices_u8x16_reg: Option<RegisterConstraintKey>,
+    pub packed_tbl_u8x16_raw_reg: Option<RegisterConstraintKey>,
     pub packed_align_right_bytes_u8x16_reg: Option<RegisterConstraintKey>,
     pub packed_shuffle_u32x4_reg: Option<RegisterConstraintKey>,
     pub packed_bit_or_u8x16_reg: Option<RegisterConstraintKey>,

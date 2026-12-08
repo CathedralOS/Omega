@@ -668,8 +668,8 @@ fn expected_size(
     };
     match architecture {
         Architecture::X86_64 => match semantic {
-            CopyBytes => resolved(24, 30),
-            ZeroBytes => resolved(19, 22),
+            CopyBytes => MachineSizeKnowledge::ExactBytes(60),
+            ZeroBytes => MachineSizeKnowledge::ExactBytes(54),
             LoadPacked3 | LoadPacked5 | LoadPacked6 | LoadPacked7 => {
                 let width = packed_load_width(semantic);
                 resolved(width * 8 + (width - 1) * 7, width * 9 + (width - 1) * 7)

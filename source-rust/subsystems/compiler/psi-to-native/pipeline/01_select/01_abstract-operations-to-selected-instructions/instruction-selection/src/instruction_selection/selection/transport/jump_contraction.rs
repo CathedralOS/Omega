@@ -2062,25 +2062,25 @@ pub(crate) fn fuse_rotate_right(
     constraints: &SelectedSelectionConstraints,
     catalog: &PreparedRegisterConstraintCatalog,
 ) -> Result<(), SelectedInstructionError> {
-    let copy_key = constraints.keys.copy_i64;
-    let copy_row = row(catalog, copy_key)?;
-    if copy_row.operands.len() != 2
-        || copy_row.operands[0].access != register_model::RegisterOperandAccess::Use
-        || copy_row.operands[1].access != register_model::RegisterOperandAccess::Def
-        || copy_row.operands[0].class != copy_row.operands[1].class
-        || copy_row
+    let ror_key = constraints.keys.extend_integer_word;
+    let ror_row = row(catalog, ror_key)?;
+    if ror_row.operands.len() != 2
+        || ror_row.operands[0].access != register_model::RegisterOperandAccess::Use
+        || ror_row.operands[1].access != register_model::RegisterOperandAccess::Def
+        || ror_row.operands[0].class != ror_row.operands[1].class
+        || ror_row
             .operands
             .iter()
             .any(|op| op.fixed_view.is_some() || op.tied_to.is_some())
-        || !copy_row.implicit_uses.is_empty()
-        || !copy_row.implicit_defs.is_empty()
+        || !ror_row.implicit_uses.is_empty()
+        || !ror_row.implicit_defs.is_empty()
     {
         return Ok(());
     }
-    let expected_class = copy_row.operands[0].class;
-    let implicit_uses = copy_row.implicit_uses.clone();
-    let implicit_defs = copy_row.implicit_defs.clone();
-    let clobbers = copy_row.clobbers.clone();
+    let expected_class = ror_row.operands[0].class;
+    let implicit_uses = ror_row.implicit_uses.clone();
+    let implicit_defs = ror_row.implicit_defs.clone();
+    let clobbers = ror_row.clobbers.clone();
 
     // Fast pre-check: require at least one immediate left shift and one
     // immediate unsigned right shift in the function before scanning vreg uses.
@@ -2255,7 +2255,6 @@ pub(crate) fn fuse_rotate_right(
                 ) || cand.operands.len() != 3
                     || !cand.implicit_uses.is_empty()
                     || !cand.implicit_defs.is_empty()
-                    || (!clobbers.is_empty() && cand.clobbers != clobbers)
                 {
                     continue;
                 }
@@ -2412,12 +2411,51 @@ pub(crate) fn fuse_rotate_right(
             if blocked {
                 continue;
             }
+            // If replacing `block.instructions[k]` introduces a new clobber
+            // (e.g. `WrappingAddI64` (`lea`) -> `RotateRightI64Immediate` (`ror`)
+            // on x86-64 clobbers `condition_flags`), ensure every newly clobbered
+            // unit is dead after `k` (overwritten before any use in this block, or
+            // unused by a Return terminator).
+            if clobbers
+                .iter()
+                .any(|u| !block.instructions[k].clobbers.contains(u))
+            {
+                let mut dead_after = false;
+                let mut live_after = false;
+                for m in (k + 1)..len {
+                    if deleted[m] {
+                        continue;
+                    }
+                    let after = &block.instructions[m];
+                    if after.implicit_uses.iter().any(|u| clobbers.contains(u)) {
+                        live_after = true;
+                        break;
+                    }
+                    if clobbers
+                        .iter()
+                        .all(|u| after.implicit_defs.contains(u) || after.clobbers.contains(u))
+                    {
+                        dead_after = true;
+                        break;
+                    }
+                }
+                if live_after
+                    || (!dead_after
+                        && (!matches!(block.terminator, SelectedTerminator::Return { .. })
+                            || selected_instructions::terminator_instruction(&block.terminator)
+                                .implicit_uses
+                                .iter()
+                                .any(|u| clobbers.contains(u))))
+                {
+                    continue;
+                }
+            }
 
             let prov0 = del0.then(|| block.instructions[i0].provenance.clone().into_data());
             let prov1 = del1.then(|| block.instructions[i1].provenance.clone().into_data());
             let dst_inst = &mut block.instructions[k];
             dst_inst.kind = SelectedInstructionKind::RotateRightI64Immediate { shift: ror_shift };
-            dst_inst.constraint = copy_key;
+            dst_inst.constraint = ror_key;
             dst_inst.operands = vec![
                 selected_instructions::SelectedOperand { operand: 0, ..src0 },
                 selected_instructions::SelectedOperand {

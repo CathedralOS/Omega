@@ -438,7 +438,21 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
             Family::WrappingShiftLeftI64,
             0,
             &["rax", "rcx", "r9"],
-            &[0x49, 0x89, 0xc1, 0x49, 0xd3, 0xe1],
+            &[0xc4, 0x62, 0xf1, 0xf7, 0xc8],
+        ),
+        (
+            Kind::WrappingShiftRightU64,
+            Family::WrappingShiftRightU64,
+            0,
+            &["r10", "r11", "r12"],
+            &[0xc4, 0x42, 0xa3, 0xf7, 0xe2],
+        ),
+        (
+            Kind::WrappingShiftRightI64,
+            Family::WrappingShiftRightI64,
+            0,
+            &["rdx", "rsi", "rdi"],
+            &[0xc4, 0xe2, 0xca, 0xf7, 0xfa],
         ),
         (
             Kind::BitwiseAndI64,
@@ -506,8 +520,23 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
             0,
             &["rdi", "rcx", "rax"],
             &[
-                0x31, 0xc0, 0x48, 0x85, 0xc9, 0x74, 12, 0xc6, 0x04, 0x07, 0, 0x48, 0xff, 0xc0,
-                0x48, 0x39, 0xc8, 0x72, 0xf4,
+                0x40, 0xb8, 0x08, 0x00, 0x00, 0x00, 0x48, 0x39, 0xc8, 0x77, 0x14, 0x48, 0xc7, 0x44,
+                0x07, 0xf8, 0x00, 0x00, 0x00, 0x00, 0x48, 0x83, 0xc0, 0x08, 0x72, 0x05, 0x48, 0x39,
+                0xc8, 0x76, 0xec, 0x48, 0x83, 0xe8, 0x08, 0x48, 0x39, 0xc8, 0x73, 0x0e, 0x40, 0xc6,
+                0x44, 0x07, 0x00, 0x00, 0x48, 0xff, 0xc0, 0x48, 0x39, 0xc8, 0x72, 0xf2,
+            ],
+        ),
+        (
+            Kind::CopyBytes,
+            Family::CopyBytes,
+            0,
+            &["rsi", "rdi", "rcx", "rax", "rdx"],
+            &[
+                0x40, 0xb8, 0x08, 0x00, 0x00, 0x00, 0x48, 0x39, 0xc8, 0x77, 0x15, 0x48, 0x8b, 0x54,
+                0x06, 0xf8, 0x48, 0x89, 0x54, 0x07, 0xf8, 0x48, 0x83, 0xc0, 0x08, 0x72, 0x05, 0x48,
+                0x39, 0xc8, 0x76, 0xeb, 0x48, 0x83, 0xe8, 0x08, 0x48, 0x39, 0xc8, 0x73, 0x13, 0x48,
+                0x0f, 0xb6, 0x54, 0x06, 0x00, 0x40, 0x88, 0x54, 0x07, 0x00, 0x48, 0xff, 0xc0, 0x48,
+                0x39, 0xc8, 0x72, 0xed,
             ],
         ),
         (
@@ -515,14 +544,14 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
             Family::Float32ToBits,
             0,
             &["xmm0", "rax"],
-            &[0x66, 0x0f, 0x7e, 0xc0],
+            &[0xc5, 0xf9, 0x7e, 0xc0],
         ),
         (
             Kind::BitsToFloat64,
             Family::BitsToFloat64,
             0,
             &["r15", "xmm15"],
-            &[0x66, 0x4d, 0x0f, 0x6e, 0xff],
+            &[0xc4, 0x41, 0xf9, 0x6e, 0xff],
         ),
     ];
     let constraints = crate::validate_x86_64_register_constraint_catalog(
@@ -1835,8 +1864,8 @@ fn compact_imm8_compare_mask_and_load8_indexed_round_trip_and_reject_overlong() 
         .is_err()
     );
 
-    // Compact CopyBytes and ZeroBytes stay within declared size bounds across
-    // ordinary and rbp/r13/sil register combinations and round-trip validate.
+    // QWORD-loop CopyBytes (60 B) and ZeroBytes (54 B) stay at their exact declared sizes
+    // across ordinary and rbp/r13/sil register combinations and round-trip validate.
     let copy_key = Key {
         family: Family::CopyBytes,
         variant: 0,
@@ -1847,7 +1876,7 @@ fn compact_imm8_compare_mask_and_load8_indexed_round_trip_and_reject_overlong() 
     ] {
         let ops = views(p, &names);
         let enc = encode_x86_64_selected_form(p, Kind::CopyBytes, copy_key, &ops).unwrap();
-        assert!((24..=30).contains(&enc.bytes().len()));
+        assert_eq!(enc.bytes().len(), 60);
         assert_eq!(
             validate_x86_64_selected_form_encoding(p, Kind::CopyBytes, copy_key, &ops, enc.bytes())
                 .unwrap(),
@@ -1861,7 +1890,7 @@ fn compact_imm8_compare_mask_and_load8_indexed_round_trip_and_reject_overlong() 
     for names in [["rdi", "rsi", "rcx"], ["r13", "r8", "r9"]] {
         let ops = views(p, &names);
         let enc = encode_x86_64_selected_form(p, Kind::ZeroBytes, zero_key, &ops).unwrap();
-        assert!((19..=22).contains(&enc.bytes().len()));
+        assert_eq!(enc.bytes().len(), 54);
         assert_eq!(
             validate_x86_64_selected_form_encoding(p, Kind::ZeroBytes, zero_key, &ops, enc.bytes())
                 .unwrap(),
@@ -2007,7 +2036,7 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
             -16,
             &[0x4c, 0x89, 0x4c, 0x24, 0xf0],
         ),
-        // Packed 128-bit frame loads and stores: baseline SSE movups.
+        // Packed 128-bit frame loads and stores: VEX AVX vmovups.
         (
             Kind::PackedLoad128Frame {
                 slot: local,
@@ -2016,7 +2045,7 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
             Family::PackedLoad128Frame,
             &["xmm0", "rax"],
             0,
-            &[0x0f, 0x10, 0x04, 0x24],
+            &[0xc5, 0xf8, 0x10, 0x04, 0x24],
         ),
         (
             Kind::PackedStore128Frame {
@@ -2026,7 +2055,7 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
             Family::PackedStore128Frame,
             &["xmm8", "rax"],
             32,
-            &[0x44, 0x0f, 0x11, 0x44, 0x24, 0x20],
+            &[0xc5, 0x78, 0x11, 0x44, 0x24, 0x20],
         ),
     ];
 
@@ -2205,6 +2234,7 @@ fn r1b_indexed_mem_alu_and_vex_xmm_shift_forms_encode_and_validate() {
                 byte_offset: 0,
                 byte_size: 8,
                 scale: 8,
+                signed: false,
             },
             Family::LoadIndexed64,
             &["rdx", "rax", "rbx"][..],
@@ -2216,11 +2246,48 @@ fn r1b_indexed_mem_alu_and_vex_xmm_shift_forms_encode_and_validate() {
                 byte_offset: 24,
                 byte_size: 1,
                 scale: 2,
+                signed: false,
             },
             Family::LoadIndexed8,
             &["r13", "rcx", "r15"][..],
             24,
             &[0x45, 0x0f, 0xb6, 0x7c, 0x4d, 0x18][..],
+        ),
+        (
+            Kind::LoadIndexed {
+                byte_offset: 0x810,
+                byte_size: 4,
+                scale: 4,
+                signed: true,
+            },
+            Family::LoadIndexed32,
+            &["rbp", "r15", "r15"][..],
+            0x810,
+            &[0x4e, 0x63, 0xbc, 0xbd, 0x10, 0x08, 0x00, 0x00][..],
+        ),
+        (
+            Kind::LoadIndexed {
+                byte_offset: 0,
+                byte_size: 2,
+                scale: 2,
+                signed: true,
+            },
+            Family::LoadIndexed16,
+            &["r13", "rax", "rax"][..],
+            0,
+            &[0x49, 0x0f, 0xbf, 0x44, 0x45, 0x00][..],
+        ),
+        (
+            Kind::LoadIndexed {
+                byte_offset: 8,
+                byte_size: 1,
+                scale: 1,
+                signed: true,
+            },
+            Family::LoadIndexed8,
+            &["rdx", "rcx", "rsi"][..],
+            8,
+            &[0x48, 0x0f, 0xbe, 0x74, 0x0a, 0x08][..],
         ),
         (
             Kind::StoreIndexed {
@@ -2332,12 +2399,31 @@ fn r1b_indexed_mem_alu_and_vex_xmm_shift_forms_encode_and_validate() {
                 byte_offset: 0,
                 byte_size: 8,
                 scale: 8,
+                signed: false,
             },
             Key {
                 family: Family::LoadIndexed64,
                 variant: 0
             },
             &views(p, &["rax", "rsp", "rcx"]),
+            0,
+        )
+        .is_err()
+    );
+    assert!(
+        encode_x86_64_selected_memory_form(
+            p,
+            Kind::LoadIndexed {
+                byte_offset: 0,
+                byte_size: 8,
+                scale: 8,
+                signed: true,
+            },
+            Key {
+                family: Family::LoadIndexed64,
+                variant: 0
+            },
+            &views(p, &["rdx", "rax", "rbx"]),
             0,
         )
         .is_err()
@@ -2432,4 +2518,87 @@ fn packed_broadcast_gpr_encodes_and_validates_all_lane_widths() {
         ),
         Err(X86_64SelectedFormEncodingError::OperandCountMismatch)
     );
+}
+
+#[test]
+fn x86_64_immediate_alu_and_packed_indexed_forms_encode_and_validate() {
+    let p = phys();
+
+    // WrappingAddI64Immediate, BitwiseAndI64Immediate, BitwiseXorI64Immediate, signed CompareI64Immediate.
+    for (kind, family, ops_names) in [
+        (
+            Kind::WrappingAddI64Immediate { offset: 128 },
+            Family::WrappingAddI64Immediate,
+            &["rax", "rcx"][..],
+        ),
+        (
+            Kind::WrappingAddI64Immediate { offset: -128 },
+            Family::WrappingAddI64Immediate,
+            &["rdx", "rdx"][..],
+        ),
+        (
+            Kind::BitwiseAndI64Immediate { mask: 0x3f },
+            Family::BitwiseAndI64Immediate,
+            &["rsi", "rsi"][..],
+        ),
+        (
+            Kind::BitwiseAndI64Immediate { mask: 0xff_0000 },
+            Family::BitwiseAndI64Immediate,
+            &["r13", "rdx"][..],
+        ),
+        (
+            Kind::BitwiseXorI64Immediate { mask: 0x80 },
+            Family::BitwiseXorI64Immediate,
+            &["rdx", "rdx"][..],
+        ),
+        (
+            Kind::CompareI64Immediate {
+                immediate: IntegerValue::Signed(-32768),
+            },
+            Family::CompareI64Immediate,
+            &["r8"][..],
+        ),
+        (
+            Kind::PackedSanitizeTblIndicesU8x16Reg,
+            Family::PackedSanitizeTblIndicesU8x16Reg,
+            &["xmm1", "xmm2"][..],
+        ),
+        (
+            Kind::PackedTblU8x16RawReg,
+            Family::PackedTblU8x16RawReg,
+            &["xmm0", "xmm2", "xmm4"][..],
+        ),
+    ] {
+        let key = Key { family, variant: 0 };
+        let ops = views(p, ops_names);
+        let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
+            enc,
+            "{kind:?}"
+        );
+    }
+
+    // PackedLoad32ZeroExtendIndexed and PackedStore32Indexed memory forms.
+    for (kind, family, ops_names) in [
+        (
+            Kind::PackedLoad32ZeroExtendIndexed,
+            Family::PackedLoad32ZeroExtendIndexed,
+            &["rdi", "rax", "xmm3"][..],
+        ),
+        (
+            Kind::PackedStore32Indexed,
+            Family::PackedStore32Indexed,
+            &["rdi", "rcx", "xmm8"][..],
+        ),
+    ] {
+        let key = Key { family, variant: 0 };
+        let ops = views(p, ops_names);
+        let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
+            enc,
+            "{kind:?}"
+        );
+    }
 }

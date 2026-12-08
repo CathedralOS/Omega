@@ -184,6 +184,8 @@ fn keys() -> SelectedConstraintKeys {
             packed_bit_select_i16x8_reg: Some(instruction(983)),
             packed_mul_i16x8_reg: Some(instruction(984)),
             packed_tbl_u8x16_reg: Some(instruction(985)),
+            packed_sanitize_tbl_indices_u8x16_reg: Some(instruction(1237)),
+            packed_tbl_u8x16_raw_reg: Some(instruction(1238)),
             packed_bit_or_u8x16_reg: Some(instruction(986)),
             packed_mul_i32x4_reg: Some(instruction(987)),
             packed_shift_right_i32x4_reg: Some(instruction(988)),
@@ -1077,7 +1079,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 479] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 484] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1219,6 +1221,11 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 479] = [
     (MachineAlternativeFamily::PackedBitSelectI16x8Reg, 337),
     (MachineAlternativeFamily::PackedMulI16x8Reg, 338),
     (MachineAlternativeFamily::PackedTblU8x16Reg, 339),
+    (
+        MachineAlternativeFamily::PackedSanitizeTblIndicesU8x16Reg,
+        608,
+    ),
+    (MachineAlternativeFamily::PackedTblU8x16RawReg, 609),
     (MachineAlternativeFamily::PackedBitOrU8x16Reg, 340),
     (MachineAlternativeFamily::PackedMulI32x4Reg, 341),
     (
@@ -1267,6 +1274,9 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 479] = [
     (MachineAlternativeFamily::ShiftRightI64Immediate, 369),
     (MachineAlternativeFamily::RotateRightI64Immediate, 588),
     (MachineAlternativeFamily::BitwiseAndI64Mask, 370),
+    (MachineAlternativeFamily::WrappingAddI64Immediate, 610),
+    (MachineAlternativeFamily::BitwiseAndI64Immediate, 611),
+    (MachineAlternativeFamily::BitwiseXorI64Immediate, 612),
     (MachineAlternativeFamily::PackedMulAddI32x4Reg, 371),
     (
         MachineAlternativeFamily::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg,

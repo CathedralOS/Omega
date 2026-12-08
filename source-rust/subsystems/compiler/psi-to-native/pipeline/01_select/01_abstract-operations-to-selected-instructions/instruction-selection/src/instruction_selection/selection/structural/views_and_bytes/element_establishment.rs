@@ -440,7 +440,7 @@ pub(crate) fn establish(
                 let length = transport_register(builder, *destination, 8)?;
                 builder.emit(
                     SelectedInstructionKind::ShiftRightU64Immediate { shift },
-                    builder.constraints.keys.copy_i64,
+                    builder.constraints.keys.extend_integer_word,
                     &[bytes, length],
                     region_provenance.clone(),
                 )?;

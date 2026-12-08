@@ -60,12 +60,26 @@ pub(super) fn conservative_baseline_reservation_profile(
 ) -> RegisterReservationProfile {
     // The x18 platform overlay applies to Windows ARM64 (TEB pointer) as well
     // as Apple targets; the ISA crate owns which targets reserve it.
+    // On x86-64, fixed-frame rsp-relative unwinding (.eh_frame / .xdata) does
+    // not maintain a dedicated frame pointer in rbp, and baseline codegen does
+    // not dedicate r14 (dispatch) or r15 (metering). Leaving those three
+    // callee-saved GPRs allocatable expands x86-64 from 12 to 15 GPRs (and
+    // from 3 to 6 callee-saved GPRs).
     let mut active_overlays = physical
         .reservations
         .iter()
-        .filter(|overlay| {
-            overlay.name != AARCH64_PLATFORM_RESERVATION_OVERLAY
-                || aarch64_reserves_platform_register(target)
+        .filter(|overlay| match target.architecture {
+            Architecture::Aarch64 => {
+                overlay.name != AARCH64_PLATFORM_RESERVATION_OVERLAY
+                    || aarch64_reserves_platform_register(target)
+            }
+            Architecture::X86_64 => !matches!(
+                overlay.reason,
+                register_model::ReservationReason::FramePointer
+                    | register_model::ReservationReason::Dispatch
+                    | register_model::ReservationReason::Metering
+            ),
+            Architecture::Wasm32 | Architecture::Wasm64 => true,
         })
         .map(|overlay| overlay.name.clone())
         .collect::<Vec<_>>();
@@ -101,6 +115,7 @@ fn float_result_policy_keys_are_declared_for_every_hosted_target() {
                 target_x86_64::X86_64_FLOAT_RESULT_TRAPPING,
                 target_x86_64::X86_64_FLOAT_RESULT_SATURATING,
             ),
+            Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
         };
         let keys = selected_constraint_keys(target).unwrap();
         assert_eq!(keys.float_result_trapping, Some(trapping));

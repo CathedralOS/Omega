@@ -386,6 +386,8 @@ fn environment_identity_binds_target_components_and_named_selected_keys() {
         packed_bit_select_i16x8_reg: None,
         packed_mul_i16x8_reg: None,
         packed_tbl_u8x16_reg: None,
+        packed_sanitize_tbl_indices_u8x16_reg: None,
+        packed_tbl_u8x16_raw_reg: None,
         packed_align_right_bytes_u8x16_reg: None,
         packed_shuffle_u32x4_reg: None,
         packed_bit_or_u8x16_reg: None,

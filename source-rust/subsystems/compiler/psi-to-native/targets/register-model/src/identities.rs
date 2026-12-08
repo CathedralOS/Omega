@@ -428,6 +428,8 @@ pub fn target_register_environment_identity(
         selected_keys.packed_bit_select_i16x8_reg,
         selected_keys.packed_mul_i16x8_reg,
         selected_keys.packed_tbl_u8x16_reg,
+        selected_keys.packed_sanitize_tbl_indices_u8x16_reg,
+        selected_keys.packed_tbl_u8x16_raw_reg,
         selected_keys.packed_align_right_bytes_u8x16_reg,
         selected_keys.packed_shuffle_u32x4_reg,
         selected_keys.packed_bit_or_u8x16_reg,
