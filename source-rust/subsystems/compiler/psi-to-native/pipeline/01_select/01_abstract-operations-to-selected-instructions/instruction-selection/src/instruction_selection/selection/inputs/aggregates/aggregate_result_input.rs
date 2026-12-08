@@ -1350,11 +1350,9 @@ pub(crate) fn operation_result<'input>(
     semantic_vocabulary::OperationId,
     &'input terminal_psi::StructuralOperationResult,
 )> {
-    let mut selected = source.instructions().filter_map(|row| {
-        let result = row.kind.get_structural_result()?;
-        (result.place == place).then_some((row, result))
-    });
-    let (row, result) = selected.next()?;
+    let mut selected = source.structural_result_instructions(place);
+    let row = selected.next()?;
+    let result = row.kind.get_structural_result()?;
     let operation = row.operation;
     let mut declarations = source
         .structural

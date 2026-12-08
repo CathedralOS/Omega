@@ -355,13 +355,15 @@ pub(super) fn collect_victim_uses<'source>(
     };
     let mut retained_uses = BTreeSet::new();
     for (current_block_index, block) in function.blocks.iter().enumerate() {
-        if !function
+        if function
             .blocks
-            .block_references_register(current_block_index, register)
+            .cached_block_references_register(current_block_index, register)
+            == Some(false)
         {
             continue;
         }
         let previous_uses = uses;
+        let previous_structural_uses = structural_uses.len();
         let (terminal, successors) = control(&block.terminator);
         for operand in &terminal.operands {
             if operand.virtual_register != register {
@@ -701,6 +703,11 @@ pub(super) fn collect_victim_uses<'source>(
                     visit_instruction(start_idx + offset, instruction)?;
                 }
             }
+        }
+        // Sharing a reload only changes the stream when a later use can read it.
+        // Pending structural transports can discover additional reads during resolution.
+        if uses - previous_uses < 2 && structural_uses.len() == previous_structural_uses {
+            flexible_uses[current_block_index] = false;
         }
         if uses != previous_uses {
             use_blocks.push(current_block_index);

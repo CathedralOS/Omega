@@ -1070,6 +1070,23 @@ impl SelectedBlocks {
         Some(self.0.get(block_index)?.slot_summary())
     }
 
+    /// A negative result from a previously built register index can skip the block.
+    /// Callers that already inspect operands can scan a cold block directly.
+    pub fn cached_block_references_register(
+        &self,
+        block_index: usize,
+        register: VirtualRegisterId,
+    ) -> Option<bool> {
+        Some(
+            self.0
+                .get(block_index)?
+                .lookup
+                .get()?
+                .referenced_register_bits
+                .test_register(register),
+        )
+    }
+
     pub fn block_references_register(
         &self,
         block_index: usize,
@@ -1357,6 +1374,7 @@ mod span_tests {
         }]
         .into();
 
+        assert_eq!(original.cached_block_references_register(0, target), None);
         // Coordinate queries never need the register-constraint index.
         let id = original[0].instructions[61].id;
         assert_eq!(original.instruction_index_in_block(0, id), Some(61));
@@ -1395,6 +1413,10 @@ mod span_tests {
 
         // Taking contents from a shared clone leaves the original untouched.
         let mut shared_copy = original.clone();
+        assert_eq!(
+            original.cached_block_references_register(0, target),
+            Some(true)
+        );
         let (block_id, mut taken_insns, taken_term) = shared_copy.take_block_contents(0);
         assert_eq!(block_id, SelectedBlockId(0));
         assert_eq!(taken_insns.len(), 64);

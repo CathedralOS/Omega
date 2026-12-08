@@ -240,11 +240,21 @@ pub fn exact_cast_has_native_carriers(
 pub struct NativeInput<'a, T> {
     source: &'a T,
     geometry: &'a NativeGeometry<'a>,
+    structural_results: std::sync::OnceLock<
+        Vec<(
+            semantic_vocabulary::PlaceId,
+            &'a crate::LegalizedScalarInstruction,
+        )>,
+    >,
 }
 
 impl<'a, T> NativeInput<'a, T> {
     pub fn new(source: &'a T, geometry: &'a NativeGeometry<'a>) -> Self {
-        Self { source, geometry }
+        Self {
+            source,
+            geometry,
+            structural_results: std::sync::OnceLock::new(),
+        }
     }
 
     pub fn geometry(&self) -> &'a NativeGeometry<'a> {
@@ -261,6 +271,29 @@ impl<T> std::ops::Deref for NativeInput<'_, T> {
 }
 
 pub type NativeFunction<'a> = NativeInput<'a, crate::LegalizedScalarFunction>;
+
+impl<'a> NativeFunction<'a> {
+    /// Every producer for this place, including duplicates in malformed inputs.
+    pub fn structural_result_instructions(
+        &self,
+        place: semantic_vocabulary::PlaceId,
+    ) -> impl Iterator<Item = &'a crate::LegalizedScalarInstruction> + '_ {
+        let rows = self.structural_results.get_or_init(|| {
+            let mut rows: Vec<_> = self
+                .source
+                .instructions()
+                .filter_map(|row| Some((row.kind.get_structural_result()?.place, row)))
+                .collect();
+            rows.sort_unstable_by_key(|&(place, _)| place);
+            rows
+        });
+        let first = rows.partition_point(|&(id, _)| id < place);
+        rows[first..]
+            .iter()
+            .take_while(move |&&(id, _)| id == place)
+            .map(|&(_, row)| row)
+    }
+}
 
 #[cfg(test)]
 mod tests;
