@@ -1374,6 +1374,15 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = units("q31")?;
             effects
         }
+        S::PackedMovemaskU8x16Reg => {
+            let mut effects = plain(vec![0], vec![1]);
+            let mut clobbers = units("q30")?;
+            clobbers.extend(units("q31")?);
+            clobbers.sort_unstable();
+            clobbers.dedup();
+            effects.implicit_unit_clobbers = clobbers;
+            effects
+        }
         S::PackedBitSelectF32x4Reg => plain(vec![0, 1, 2], vec![3]),
         S::PackedAbsDiffI16x8Reg
         | S::PackedMulI16x8Reg
@@ -1859,6 +1868,7 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         },
         MachineSemanticKind::PackedShuffleGeneralI16x8 => MachineSizeKnowledge::ExactBytes(44),
         MachineSemanticKind::PackedMovemaskU8x16 => MachineSizeKnowledge::ExactBytes(52),
+        MachineSemanticKind::PackedMovemaskU8x16Reg => MachineSizeKnowledge::ExactBytes(44),
         MachineSemanticKind::PackedFromGpr64Pair => MachineSizeKnowledge::ExactBytes(8),
         MachineSemanticKind::PackedShuffleI16x8Reg
         | MachineSemanticKind::PackedBitSelectI16x8Reg => MachineSizeKnowledge::EncoderResolved {

@@ -500,6 +500,7 @@ macro_rules! effect_tag_arms {
             $enum::PackedHsumF32x8ToF32Reg => 415,
             $enum::PackedToGpr64 => 418,
             $enum::PackedHighToGpr64 => 460,
+            $enum::PackedMovemaskU8x16Reg => 606,
             $enum::Float64ToVector128 => 427,
             $enum::Vector128ToFloat64 => 428,
             $enum::MaterializeScalarFloatImmediate => 430,

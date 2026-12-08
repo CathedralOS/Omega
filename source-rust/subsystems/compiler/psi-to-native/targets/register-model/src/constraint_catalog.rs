@@ -147,6 +147,7 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub packed_broadcast_gpr: Option<RegisterConstraintKey>,
     pub packed_to_gpr64: Option<RegisterConstraintKey>,
     pub packed_high_to_gpr64: Option<RegisterConstraintKey>,
+    pub packed_movemask_u8x16_reg: Option<RegisterConstraintKey>,
     pub float64_to_vector128: Option<RegisterConstraintKey>,
     pub vector128_to_float64: Option<RegisterConstraintKey>,
     pub materialize_scalar_float_immediate: Option<RegisterConstraintKey>,

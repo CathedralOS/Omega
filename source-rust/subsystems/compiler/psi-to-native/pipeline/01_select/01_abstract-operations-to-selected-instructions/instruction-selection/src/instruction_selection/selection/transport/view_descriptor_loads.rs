@@ -1681,6 +1681,7 @@ fn is_non_writing_instruction(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedBroadcastGpr { .. }
             | SelectedInstructionKind::PackedToGpr64
             | SelectedInstructionKind::PackedHighToGpr64
+            | SelectedInstructionKind::PackedMovemaskU8x16Reg
             | SelectedInstructionKind::Float64ToVector128
             | SelectedInstructionKind::Vector128ToFloat64
             | SelectedInstructionKind::MaterializeScalarFloatImmediate { .. }

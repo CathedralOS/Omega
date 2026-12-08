@@ -475,15 +475,22 @@ impl<'a> BlockCtx<'a> {
                         let src_slice = &self.slot_bytes[&slot]
                             [(total_off as usize)..(total_off as usize + width as usize)];
                         bytes[..(width as usize)].copy_from_slice(src_slice);
-                        let can_forward_base = width == 8
+                        let can_forward_base = (width == 8 || width == 4)
                             && !self.multi_def_vregs.contains(&dst)
                             && inst.provenance.obligations.is_empty()
                             && inst.operands[1].fixed_view.is_none();
                         let forward_gpr = can_forward_base
-                            .then(|| match_gpr_bytes(&bytes))
+                            .then(|| {
+                                if width == 8 {
+                                    match_gpr_bytes(&bytes)
+                                } else {
+                                    match_gpr32_zero_ext_bytes(&bytes, &self.gpr_bytes)
+                                }
+                            })
                             .flatten()
                             .filter(|src_vreg| !self.multi_def_vregs.contains(src_vreg));
                         let forward_vec_half = if forward_gpr.is_none()
+                            && width == 8
                             && can_forward_base
                             && let Some((src_vec, is_high)) = match_vec_half_bytes(&bytes)
                             && !self.multi_def_vregs.contains(&src_vec)
@@ -1536,6 +1543,13 @@ impl<'a> BlockCtx<'a> {
                     )
                     && addr_ok(inst.operands[spec.in_count].virtual_register)
             }
+            SelectedInstructionKind::PackedMovemaskU8x16 => {
+                self.packed_keys.movemask_u8x16_reg.is_some()
+                    && self.keys.store.is_some()
+                    && inst.operands.len() >= 2
+                    && addr_ok(inst.operands[0].virtual_register)
+                    && addr_ok(inst.operands[1].virtual_register)
+            }
             _ => true,
         }
     }
@@ -1701,6 +1715,73 @@ impl<'a> BlockCtx<'a> {
                     if is_ext_write {
                         entry.push((false, s_id));
                     }
+                }
+                return Ok(());
+            }
+            SelectedInstructionKind::PackedMovemaskU8x16 => {
+                let movemask_key = self
+                    .packed_keys
+                    .movemask_u8x16_reg
+                    .ok_or_else(StructuralRewriteError::custody)?;
+                let (read_id, v_in) = self.resolve_packed_input(
+                    out,
+                    inst.operands[0].virtual_register,
+                    16,
+                    false,
+                    None,
+                )?;
+                let (_mm_id, gpr_dst) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedMovemaskU8x16Reg,
+                    movemask_key,
+                    &[v_in],
+                    false,
+                    inst.provenance.clone(),
+                )?;
+                let mut dst_bytes = [SymByte::Const(0); 8];
+                for (i, slot_byte) in dst_bytes.iter_mut().enumerate().take(4) {
+                    *slot_byte = SymByte::GprByte {
+                        vreg: gpr_dst,
+                        byte_index: i as u8,
+                    };
+                }
+                self.gpr_bytes.insert(gpr_dst, dst_bytes);
+                let dst_ptr_vreg = inst.operands[1].virtual_register;
+                match self.resolve_ptr(dst_ptr_vreg) {
+                    Some(PtrOrigin::Local { slot, offset }) => {
+                        self.record_local_gpr32_write(out, slot, offset, gpr_dst)?;
+                        if let Some(r) = read_id {
+                            self.mem_remap.entry(inst.id).or_default().push((true, r));
+                        } else {
+                            self.mem_delete.insert(inst.id);
+                        }
+                    }
+                    Some(PtrOrigin::External { base, offset }) => {
+                        let store_key = self
+                            .keys
+                            .store
+                            .ok_or_else(StructuralRewriteError::custody)?;
+                        let (store_addr, store_off) =
+                            self.prepare_packed_mem_addr(out, base, offset, 4)?;
+                        let s_inst = self.make_inst(
+                            SelectedInstructionKind::Store {
+                                byte_offset: store_off,
+                                byte_size: 4,
+                            },
+                            store_key,
+                            &[store_addr, gpr_dst],
+                            SelectedInstructionProvenance::default(),
+                        )?;
+                        let s_id = s_inst.id;
+                        out.push(s_inst);
+                        self.invalidate_ext_loads();
+                        let entry = self.mem_remap.entry(inst.id).or_default();
+                        if let Some(r) = read_id {
+                            entry.push((true, r));
+                        }
+                        entry.push((false, s_id));
+                    }
+                    None => return Err(StructuralRewriteError::custody()),
                 }
                 return Ok(());
             }

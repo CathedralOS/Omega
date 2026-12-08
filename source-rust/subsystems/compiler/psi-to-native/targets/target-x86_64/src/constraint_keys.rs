@@ -144,6 +144,7 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
             packed_broadcast_gpr: Some(crate::X86_64_PACKED_BROADCAST_GPR),
             packed_to_gpr64: Some(crate::X86_64_PACKED_TO_GPR64),
             packed_high_to_gpr64: Some(crate::X86_64_PACKED_HIGH_TO_GPR64),
+            packed_movemask_u8x16_reg: Some(crate::X86_64_PACKED_MOVEMASK_U8X16_REG),
             float64_to_vector128: None,
             vector128_to_float64: None,
             materialize_scalar_float_immediate: None,
