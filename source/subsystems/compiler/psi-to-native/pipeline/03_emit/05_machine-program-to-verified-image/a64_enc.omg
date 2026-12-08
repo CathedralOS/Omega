@@ -515,7 +515,7 @@ public machine enc_str_uimm_typed(rt: u32, rn: u32, byte_off: u32, ty: u16) -> u
 }
 
 // General typed load `rt = *[rn + byte_off]` using scaled immediate when aligned & in range,
-// or `a64_add_reg_off(x10, rn, byte_off)` + `[x10, #0]` otherwise (clobbers x10/x17 on fallback).
+// or `a64_add_reg_off(scratch, rn, byte_off)` + `[scratch, #0]` using reserved x17/x16.
 public machine a64_ldr_uimm_typed(rt: u32, rn: u32, byte_off: u64, ty: u16, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     let sz: u64 = |fir|::scalar_byte_size(ty);
     let direct: bool = match {
@@ -524,14 +524,15 @@ public machine a64_ldr_uimm_typed(rt: u32, rn: u32, byte_off: u64, ty: u16, out:
         sz == 4 -> (byte_off & 3) == 0 && byte_off <= 16380,
         _       -> (byte_off & 7) == 0 && byte_off <= 32760
     };
+    let scratch: u32 = match rt == REG_X17 || rn == REG_X17 { true -> REG_X16, _ -> REG_X17 };
     transition direct {
         true -> emit_word(out, enc_ldr_uimm_typed(rt, rn, byte_off as u32, ty)),
-        _ -> (a64_add_reg_off(REG_X10, rn, byte_off, out) && emit_word(out, enc_ldr_uimm_typed(rt, REG_X10, 0, ty)))
+        _ -> (a64_add_reg_off(scratch, rn, byte_off, out) && emit_word(out, enc_ldr_uimm_typed(rt, scratch, 0, ty)))
     }
 }
 
 // General typed store `*[rn + byte_off] = rt` using scaled immediate when aligned & in range,
-// or `a64_add_reg_off(x10, rn, byte_off)` + `[x10, #0]` otherwise (clobbers x10/x17 on fallback).
+// or `a64_add_reg_off(scratch, rn, byte_off)` + `[scratch, #0]` using reserved x17/x16.
 public machine a64_str_uimm_typed(rt: u32, rn: u32, byte_off: u64, ty: u16, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     let sz: u64 = |fir|::scalar_byte_size(ty);
     let direct: bool = match {
@@ -540,10 +541,24 @@ public machine a64_str_uimm_typed(rt: u32, rn: u32, byte_off: u64, ty: u16, out:
         sz == 4 -> (byte_off & 3) == 0 && byte_off <= 16380,
         _       -> (byte_off & 7) == 0 && byte_off <= 32760
     };
+    let scratch: u32 = match rt == REG_X17 || rn == REG_X17 { true -> REG_X16, _ -> REG_X17 };
     transition direct {
         true -> emit_word(out, enc_str_uimm_typed(rt, rn, byte_off as u32, ty)),
-        _ -> (a64_add_reg_off(REG_X10, rn, byte_off, out) && emit_word(out, enc_str_uimm_typed(rt, REG_X10, 0, ty)))
+        _ -> (a64_add_reg_off(scratch, rn, byte_off, out) && emit_word(out, enc_str_uimm_typed(rt, scratch, 0, ty)))
     }
+}
+
+// ARMv8-A PC-relative address: `ADR Xd, #simm21` (simm21 passed as 21-bit two's complement u32).
+// Encoding: 0 | immlo[1:0] | 10000 | immhi[18:0] | Rd[4:0] (base 0x10000000).
+public machine enc_adr(rd: u32, simm21: u32) -> u32 terminates? {
+    let immlo: u32 = simm21 & 3;
+    let immhi: u32 = (simm21 >> 2) & 524287;
+    let base: u32 in |numeric_policy|::Wrapping = 268435456u32 as + |numeric_policy|::Wrapping; // 0x10000000
+    let w: u32 in |numeric_policy|::Wrapping = base
+        | ((immlo << 29) as + |numeric_policy|::Wrapping)
+        | ((immhi << 5) as + |numeric_policy|::Wrapping)
+        | ((rd & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
 }
 
 // ARMv8-A shifted-register addition: `ADD Xd, Xn, Xm, LSL #shift` (0 <= shift <= 63).
@@ -1131,9 +1146,71 @@ public machine place_off(pid: u64) -> u32 terminates? {
     }
 }
 
-public machine val_off(place_count: u64, vid: u64) -> u32 terminates? {
-    transition place_count < 128 && vid >= 1 && vid < 1024 {
-        true -> ((place_count + vid - 1) * 8) as u32,
+public machine a64_places_bytes(ir: @|fir|::FlatIR) -> u64 terminates? {
+    transition {
+        ir.frame_bytes > 0 && ir.frame_bytes <= 24560 -> |fir|::align_up(ir.frame_bytes, 16),
+        ir.frame_bytes == 0 && ir.place_count < 128 -> |fir|::align_up(ir.place_count * 8, 16),
+        _ -> 0
+    }
+}
+
+public machine a64_places_slots(ir: @|fir|::FlatIR) -> u64 terminates? {
+    a64_places_bytes(ir) >> 3
+}
+
+// Compute the low-address `[sp + off]` offset for Place `pid`, matching x86-64's `[rbp - byte_offset]` layout
+// (with fields and array elements ascending from `+0` upward) and falling back to `(pid - 1) * 8` when `frame_bytes == 0`.
+public machine a64_place_off(ir: @|fir|::FlatIR, pid: u64) -> u32 terminates? {
+    transition ir.frame_bytes > 0 && ir.frame_bytes <= 24560 && pid >= 1 && pid < 128 {
+        true -> do_po(ir, pid),
+        _ -> place_off(pid)
+    }
+    machine do_po(ir: @|fir|::FlatIR, pid: u64) -> u32
+    requires ir.frame_bytes <= 24560, pid < 128 terminates? {
+        let pb: u64 = |fir|::align_up(ir.frame_bytes, 16);
+        let bo: u64 = ir.places[pid].byte_offset;
+        transition bo > 0 && bo <= pb && pb <= 24576 {
+            true -> ((pb - bo) as u32),
+            _ -> place_off(pid)
+        }
+    }
+}
+
+// Exact frame byte capacity reserved for Place `pid` (skipping interleaved 0-byte erased places).
+public machine a64_place_span(ir: @|fir|::FlatIR, pid: u64) -> u64 terminates? {
+    transition {
+        ir.frame_bytes == 0 && pid >= 1 && pid < 128 -> 8,
+        ir.frame_bytes > 0 && ir.frame_bytes <= 24560 && pid >= 1 && pid < 128 -> do_span(ir, pid),
+        _ -> 0
+    }
+    machine do_span(ir: @|fir|::FlatIR, pid: u64) -> u64
+    requires pid >= 1, pid < 128 terminates? {
+        let bo: u64 = ir.places[pid].byte_offset;
+        let prev: u64 = prev_end(ir, pid - 1);
+        match bo > prev && bo <= ir.frame_bytes {
+            true -> (bo - prev),
+            _ -> 0
+        }
+    }
+    machine prev_end(ir: @|fir|::FlatIR, k: u64) -> u64 terminates? {
+        transition k >= 1 && k < 128 {
+            true -> step_pe(ir, k),
+            _ -> 0
+        }
+    }
+    machine step_pe(ir: @|fir|::FlatIR, k: u64) -> u64
+    requires k >= 1, k < 128 terminates? {
+        let bo: u64 = ir.places[k].byte_offset;
+        transition bo > 0 {
+            true -> bo,
+            _ -> prev_end(ir, k - 1)
+        }
+    }
+}
+
+public machine val_off(place_slots: u64, vid: u64) -> u32 terminates? {
+    transition place_slots <= 3072 && vid >= 1 && vid < 1024 {
+        true -> ((place_slots + vid - 1) * 8) as u32,
         _ -> 0
     }
 }
