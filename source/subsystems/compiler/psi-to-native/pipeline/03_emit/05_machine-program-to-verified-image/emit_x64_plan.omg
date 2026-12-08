@@ -2591,6 +2591,7 @@ public machine emit_simd_packed(ir: @|fir|::FlatIR, out: @mutable |obuf|::Output
             134 -> emit_pk_x64_float_minmax(out, true, false),                // vmaxps: IEEE-754 maxNum f32x4
             135 -> emit_pk_x64_float_minmax(out, false, true),                // vminpd: IEEE-754 minNum f64x2
             136 -> emit_pk_x64_float_minmax(out, true, true),                 // vmaxpd: IEEE-754 maxNum f64x2
+            137 -> emit_pk_x64_tbl2(out),                                     // vtbl2_u8x16: exact 2-table SSSE3/SSE2 lookup
             _ -> false
         }
     }
@@ -2711,3 +2712,27 @@ machine emit_pk_x64_float_minmax(out: @mutable |obuf|::OutputBuffer, is_max: boo
         }
     }
 }
+
+// Exact AArch64 `tbl.16b Vd, {t0, t1}, idx` semantics on baseline SSSE3/SSE2 x86-64:
+// lane i yields t0[k] if k < 16, t1[k - 16] if 16 <= k < 32, else 0.
+// Inputs: xmm0 = t0, xmm1 = t1, xmm2 = idx. Output: xmm0. Clobbers xmm0..=xmm4.
+machine emit_pk_x64_tbl2(out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+    |xops|::emit_sse2_rr(out, 116, 228)                                        // pcmpeqb xmm4, xmm4 (all 0xFF)
+        && |xops|::emit_sse2_sh_imm(out, 114, 212, 28)                        // psrld xmm4, 28 (0x0000000F)
+        && |xops|::emit_sse2_rr(out, 103, 228)                                // packuswb xmm4, xmm4
+        && |xops|::emit_sse2_rr(out, 103, 228)                                // packuswb xmm4, xmm4 (0x0F per byte)
+        && |xops|::emit_sse2_rr(out, 111, 218)                                // movdqa xmm3, xmm2
+        && |xops|::emit_sse2_rr(out, 100, 220)                                // pcmpgtb xmm3, xmm4 (idx >s 15)
+        && |xops|::emit_sse2_rr(out, 235, 218)                                // por xmm3, xmm2
+        && |xops|::emit_ssse3_rr(out, 0, 195)                                 // pshufb xmm0, xmm3 (t0[idx] or 0)
+        && |xops|::emit_sse2_rr(out, 116, 219)                                // pcmpeqb xmm3, xmm3 (0xFF)
+        && |xops|::emit_ssse3_rr(out, 28, 219)                                // pabsb xmm3, xmm3 (0x01)
+        && |xops|::emit_sse2_sh_imm(out, 113, 243, 4)                         // psllw xmm3, 4 (0x10 = 16 per byte)
+        && |xops|::emit_sse2_rr(out, 248, 211)                                // psubb xmm2, xmm3 (idx - 16)
+        && |xops|::emit_sse2_rr(out, 111, 218)                                // movdqa xmm3, xmm2
+        && |xops|::emit_sse2_rr(out, 100, 220)                                // pcmpgtb xmm3, xmm4 ((idx-16) >s 15)
+        && |xops|::emit_sse2_rr(out, 235, 218)                                // por xmm3, xmm2
+        && |xops|::emit_ssse3_rr(out, 0, 203)                                 // pshufb xmm1, xmm3 (t1[idx-16] or 0)
+        && |xops|::emit_sse2_rr(out, 235, 193)                                // por xmm0, xmm1
+}
+
