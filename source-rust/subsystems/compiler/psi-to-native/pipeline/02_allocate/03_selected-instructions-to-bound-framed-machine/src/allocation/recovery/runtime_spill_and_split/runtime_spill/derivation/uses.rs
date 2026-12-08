@@ -1,9 +1,9 @@
 //! Victim lineage validation, definition discovery, and block/instruction use scanning.
 
 use super::super::{
-    RuntimeSpillError, SpillWidth, StorageDefinition, StoragePosition, StructuralArgumentUse,
-    VictimLineage, case_payload_address, control, resident_whole_value, slot,
-    stored_transport_size,
+    BlockDominance, RuntimeSpillError, SelfPassBackEdge, SpillWidth, StorageDefinition,
+    StoragePosition, StructuralArgumentUse, VictimLineage, case_payload_address, control,
+    resident_whole_value, slot, stored_transport_size,
 };
 use operation_evidence::provenance::ValueDefinitionSite;
 use register_environment::ValidatedTargetRegisterEnvironment;
@@ -24,6 +24,7 @@ pub(super) struct VictimUses<'source> {
     pub width: SpillWidth,
     pub block_index: usize,
     pub definitions: Vec<StorageDefinition>,
+    pub self_pass_edges: Vec<SelfPassBackEdge>,
     pub redefinitions: Vec<BTreeSet<usize>>,
     pub dedicated_tie_uses: Vec<BTreeSet<(usize, u16)>>,
     pub uses: usize,
@@ -98,6 +99,7 @@ pub(super) fn collect_victim_uses<'source>(
     function: &'source SelectedFunction,
     register: VirtualRegisterId,
     environment: &ValidatedTargetRegisterEnvironment,
+    dominance: &BlockDominance,
 ) -> Result<VictimUses<'source>, RuntimeSpillError> {
     use slot::entry_definitions;
     let victim = function
@@ -266,19 +268,29 @@ pub(super) fn collect_victim_uses<'source>(
     {
         return Err(RuntimeSpillError::UnsupportedUse);
     }
-    let mut definitions = if let Some(instruction) = definition {
-        vec![StorageDefinition {
-            block_index,
-            position: StoragePosition::AfterInstruction(instruction),
-            register,
-        }]
+    let (mut definitions, self_pass_edges) = if let Some(instruction) = definition {
+        (
+            vec![StorageDefinition {
+                block_index,
+                position: StoragePosition::AfterInstruction(instruction),
+                register,
+            }],
+            Vec::new(),
+        )
     } else if entry_boundary {
-        entry_definitions(block_index, victim)
+        (entry_definitions(block_index, victim), Vec::new())
     } else {
         let VictimLineage::Scalar(source_value) = lineage else {
             return Err(RuntimeSpillError::UnsupportedValue);
         };
-        parameter_definitions(function, environment, block_index, victim, source_value)?
+        parameter_definitions(
+            function,
+            environment,
+            block_index,
+            victim,
+            source_value,
+            dominance,
+        )?
     };
     let mut redefinitions: Vec<BTreeSet<usize>> =
         function.blocks.iter().map(|_| BTreeSet::new()).collect();
@@ -413,6 +425,13 @@ pub(super) fn collect_victim_uses<'source>(
                     return Err(RuntimeSpillError::UnsupportedUse);
                 }
                 if argument != register {
+                    continue;
+                }
+                if parameter == register
+                    && self_pass_edges
+                        .iter()
+                        .any(|edge| edge.block_index == current_block_index)
+                {
                     continue;
                 }
                 if lineage != VictimLineage::Scalar(binding.semantic.argument)
@@ -550,10 +569,18 @@ pub(super) fn collect_victim_uses<'source>(
             .scan_register_instruction_span_detail(current_block_index, register);
         register_instruction_spans[current_block_index] = span_detail;
         if let Some((start_idx, end_idx, has_interior)) = span_detail {
+            let block_removed = self_pass_edges
+                .iter()
+                .find(|edge| edge.block_index == current_block_index)
+                .map(|edge| edge.removed_instructions.as_slice())
+                .unwrap_or(&[]);
             let mut visit_instruction =
                 |instruction_index: usize,
                  instruction: &selected_instructions::SelectedInstruction|
                  -> Result<(), RuntimeSpillError> {
+                    if block_removed.contains(&instruction.id) {
+                        return Ok(());
+                    }
                     for operand in &instruction.operands {
                         if operand.virtual_register != register {
                             continue;
@@ -706,7 +733,7 @@ pub(super) fn collect_victim_uses<'source>(
             use_blocks.push(current_block_index);
         }
     }
-    if !defined || uses == 0 {
+    if !defined || (uses == 0 && self_pass_edges.is_empty()) {
         return Err(RuntimeSpillError::UnsupportedValue);
     }
     Ok(VictimUses {
@@ -715,6 +742,7 @@ pub(super) fn collect_victim_uses<'source>(
         width,
         block_index,
         definitions,
+        self_pass_edges,
         redefinitions,
         dedicated_tie_uses,
         uses,
@@ -734,7 +762,8 @@ fn parameter_definitions(
     destination: usize,
     victim: &VirtualRegister,
     source_value: ValueId,
-) -> Result<Vec<StorageDefinition>, RuntimeSpillError> {
+    dominance: &BlockDominance,
+) -> Result<(Vec<StorageDefinition>, Vec<SelfPassBackEdge>), RuntimeSpillError> {
     use register_model::RegisterOperandAccess;
     use selected_instructions::{
         SelectedBlockOrigin, SelectedCasePayloadTransport, SelectedSuccessorRole,
@@ -742,6 +771,7 @@ fn parameter_definitions(
     };
     use slot::physical_definition;
     let mut definitions = Vec::new();
+    let mut self_pass_edges = Vec::new();
     for (block_index, block) in function.blocks.iter().enumerate() {
         for successor in control(&block.terminator).1.into_iter().flatten() {
             if successor.block != function.blocks[destination].id {
@@ -933,6 +963,34 @@ fn parameter_definitions(
             let SelectedValueTransport::Registers { argument, .. } = binding.transport else {
                 return Err(RuntimeSpillError::UnsupportedUse);
             };
+            // On a dominated loop back-edge that passes `victim` back to itself
+            // unchanged (`p -> p` directly or through pure edge-transfer copies),
+            // the spill slot already holds `victim`'s current value on entry to
+            // this edge. Skip emitting a reload+store self-move on the back-edge.
+            if dominance.dominates(destination, block_index)
+                && binding.semantic.argument == source_value
+                && !function
+                    .boundary_settlements
+                    .iter()
+                    .any(|settlement| settlement.block == block.id)
+            {
+                if argument == victim.id {
+                    self_pass_edges.push(SelfPassBackEdge {
+                        block_index,
+                        removed_instructions: Vec::new(),
+                    });
+                    continue;
+                }
+                if let Some(removed_instructions) =
+                    pure_self_copy_chain(function, block_index, argument, victim.id)
+                {
+                    self_pass_edges.push(SelfPassBackEdge {
+                        block_index,
+                        removed_instructions,
+                    });
+                    continue;
+                }
+            }
             let value = function
                 .virtual_register(argument)
                 .ok_or(RuntimeSpillError::UnsupportedValue)?;
@@ -969,7 +1027,162 @@ fn parameter_definitions(
     if definitions.is_empty() {
         return Err(RuntimeSpillError::UnsupportedUse);
     }
-    Ok(definitions)
+    Ok((definitions, self_pass_edges))
+}
+
+/// Checks whether `argument` in `EdgeTransfer` block `block_index` is produced
+/// solely by a 1- or 2-step chain of pure register copies from `victim_id`
+/// (`v_copy = Copy(victim_id)` or `v_snap = Copy(victim_id); v_copy = Copy(v_snap)`)
+/// whose intermediate and final registers have no other uses anywhere in the
+/// function. Returns the copy instruction IDs to elide when safe.
+fn pure_self_copy_chain(
+    function: &SelectedFunction,
+    block_index: usize,
+    argument: VirtualRegisterId,
+    victim_id: VirtualRegisterId,
+) -> Option<Vec<SelectedInstructionId>> {
+    use slot::physical_definition;
+    let block = &function.blocks[block_index];
+    let (terminal, successors) = control(&block.terminator);
+    let mut removed = Vec::with_capacity(2);
+    let mut current = argument;
+    let mut consumer_inst: Option<SelectedInstructionId> = None;
+    let mut consumer_pos: Option<usize> = None;
+
+    for _step in 0..2 {
+        let (owner, def_inst) = physical_definition(function, current).ok()?;
+        if owner != block_index {
+            return None;
+        }
+        let def_pos = function
+            .blocks
+            .instruction_index_in_block(block_index, def_inst.id)?;
+        if let Some(c_pos) = consumer_pos
+            && def_pos >= c_pos
+        {
+            return None;
+        }
+        if !matches!(
+            def_inst.kind,
+            SelectedInstructionKind::CopyI64 | SelectedInstructionKind::CopyFloat64
+        ) || !def_inst.implicit_uses.is_empty()
+            || !def_inst.implicit_defs.is_empty()
+            || !def_inst.clobbers.is_empty()
+            || !def_inst.provenance.work.is_empty()
+            || !def_inst.provenance.obligations.is_empty()
+            || !def_inst.provenance.edges.is_empty()
+            || function
+                .memory_accesses
+                .iter()
+                .any(|access| access.instruction == def_inst.id)
+            || function
+                .calls
+                .iter()
+                .any(|call| call.instruction == def_inst.id)
+        {
+            return None;
+        }
+        let [src_op, dst_op] = def_inst.operands.as_slice() else {
+            return None;
+        };
+        if src_op.access != RegisterOperandAccess::Use
+            || dst_op.access != RegisterOperandAccess::Def
+            || dst_op.virtual_register != current
+            || src_op.virtual_register == current
+            || src_op.class != dst_op.class
+            || src_op.fixed_view.is_some()
+            || dst_op.fixed_view.is_some()
+            || src_op.tied_to.is_some()
+            || dst_op.tied_to.is_some()
+            || src_op.early_clobber
+            || dst_op.early_clobber
+        {
+            return None;
+        }
+        // `current` must not be referenced in any other block.
+        for other_block in 0..function.blocks.len() {
+            if other_block != block_index
+                && function
+                    .blocks
+                    .block_references_register(other_block, current)
+            {
+                return None;
+            }
+        }
+        // In `block_index`, `current` may only appear in `def_inst` and its sole
+        // expected consumer (`consumer_inst` on step 1, or the single `victim_id`
+        // edge binding on step 0).
+        for inst in &block.instructions {
+            if inst.id == def_inst.id || Some(inst.id) == consumer_inst {
+                continue;
+            }
+            if inst
+                .operands
+                .iter()
+                .any(|op| op.virtual_register == current)
+            {
+                return None;
+            }
+        }
+        if terminal
+            .operands
+            .iter()
+            .any(|op| op.virtual_register == current)
+        {
+            return None;
+        }
+        for succ in successors.into_iter().flatten() {
+            for binding in &succ.bindings {
+                if let SelectedValueTransport::Registers {
+                    argument: arg,
+                    parameter,
+                } = binding.transport
+                    && (arg == current || parameter == current)
+                    && (consumer_inst.is_some() || !(arg == current && parameter == victim_id))
+                {
+                    return None;
+                }
+            }
+            for sb in &succ.structural_bindings {
+                match sb.transport {
+                    SelectedStructuralTransport::WholeValue { argument: arg, .. }
+                        if arg == current =>
+                    {
+                        return None;
+                    }
+                    SelectedStructuralTransport::ScalarReference {
+                        base: selected_instructions::SelectedAddressBase::Register(arg),
+                        ..
+                    }
+                    | SelectedStructuralTransport::Address {
+                        base: selected_instructions::SelectedAddressBase::Register(arg),
+                        ..
+                    } if arg == current => return None,
+                    _ => {}
+                }
+            }
+            if let Some(case) = &succ.structural_case {
+                for payload in &case.payloads {
+                    if let SelectedCasePayloadTransport::Registers {
+                        argument: arg,
+                        parameter,
+                    } = payload.transport
+                        && (arg == current || parameter == current)
+                    {
+                        return None;
+                    }
+                }
+            }
+        }
+        removed.push(def_inst.id);
+        if src_op.virtual_register == victim_id {
+            return Some(removed);
+        }
+        consumer_inst = Some(def_inst.id);
+        consumer_pos = Some(def_pos);
+        current = src_op.virtual_register;
+    }
+    None
 }
 
 /// If `register` is a local spill reload emitted inside `block_index` by an

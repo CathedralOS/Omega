@@ -3465,3 +3465,470 @@ fn merge_single_predecessor_preserves_tail_call_owner_operation_last() {
     assert_eq!(instruction.provenance.operations.last(), Some(&tail_op));
     assert!(instruction.provenance.work_settles_only_claimed_sites());
 }
+
+#[test]
+fn shared_call_op_inlines_without_outgoing_slots_and_refuses_with_outgoing_slots() {
+    use selected_instructions::{
+        OutgoingArgumentSlotId, OutgoingArgumentSlotRole, SelectedCallContract,
+        SelectedOutgoingArgumentSlot,
+    };
+    use target_vocabulary::{CallSiteOwner, NativeCallOrigin, NativeCallTarget};
+
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .expect("target environment");
+    let keys = environment.selected_keys();
+    let call_key = keys.call_unit[0];
+    let ret_key = keys.return_unit;
+    let shared_op = OperationId::new(1).unwrap();
+    let callee_machine = MachineId::new(2).unwrap();
+
+    let make_call = |id: u32| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind: SelectedInstructionKind::CallUnit {
+            target: SelectedCallTarget::Machine(callee_machine),
+        },
+        constraint: call_key,
+        operands: vec![],
+        implicit_uses: vec![],
+        implicit_defs: vec![],
+        clobbers: vec![],
+        provenance: SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![shared_op],
+                ..Default::default()
+            },
+        ),
+    };
+    let make_contract = |id: u32| SelectedCallContract {
+        instruction: SelectedInstructionId(id),
+        owner: CallSiteOwner::Operation(shared_op),
+        inlined_from_callee: true,
+        call: LegalizedScalarCall {
+            suspension_crossing: None,
+            source: NativeCallOrigin::Authored,
+            target: NativeCallTarget::Machine(callee_machine),
+            arguments: Vec::new(),
+            result_placement: None,
+            structural_result: None,
+            call_plan: evaluate_call_plan(
+                CallingPolicy::Aapcs64,
+                &CallSignature {
+                    parameters: Vec::new(),
+                    result: None,
+                },
+            )
+            .unwrap(),
+            descriptor_origins: Vec::new(),
+            access_bindings: Vec::new(),
+            claim_transfers: Vec::new(),
+            requirement_obligations: Vec::new(),
+            crash_continuations: Vec::new(),
+        },
+        effect: EffectLink {
+            input: 0,
+            output: 1,
+        },
+        ownership: Vec::new(),
+    };
+    let build_pair = |with_outgoing: bool| -> Vec<SelectedFunction> {
+        let outgoing_arguments = if with_outgoing {
+            vec![SelectedOutgoingArgumentSlot {
+                id: OutgoingArgumentSlotId {
+                    invocation_site: semantic_vocabulary::InvocationSite::Operation(shared_op),
+                    argument_index: 0,
+                    role: OutgoingArgumentSlotRole::Argument,
+                },
+                abi_stack_byte_offset: 0,
+                byte_size: 8,
+                alignment: 8,
+            }]
+        } else {
+            vec![]
+        };
+        let caller = SelectedFunction {
+            contracts: Arc::new(selected_instructions::SelectedFunctionContracts {
+                structural_block_parameters: Vec::new(),
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance {
+                    operations: vec![shared_op],
+                    edges: vec![EdgeId::new(1).unwrap()],
+                },
+                structural: None,
+                local_storage_slots: vec![],
+                outgoing_arguments,
+                calls: vec![make_contract(0), make_contract(1)],
+                normalized_foreign_calls: vec![],
+                memory_accesses: vec![],
+                boundary_settlements: vec![],
+                virtual_registers: vec![],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![make_call(0), make_call(1)],
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(2),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: ret_key,
+                        operands: vec![],
+                        implicit_uses: vec![],
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]
+            .into(),
+        };
+        let callee = SelectedFunction {
+            contracts: Arc::new(selected_instructions::SelectedFunctionContracts {
+                structural_block_parameters: Vec::new(),
+                machine: callee_machine,
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance {
+                    operations: vec![],
+                    edges: vec![EdgeId::new(2).unwrap()],
+                },
+                structural: None,
+                local_storage_slots: vec![],
+                outgoing_arguments: vec![],
+                calls: vec![],
+                normalized_foreign_calls: vec![],
+                memory_accesses: vec![],
+                boundary_settlements: vec![],
+                virtual_registers: vec![],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                instructions: vec![],
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(0),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: ret_key,
+                        operands: vec![],
+                        implicit_uses: vec![],
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(2).unwrap(),
+                },
+            }]
+            .into(),
+        };
+        vec![caller, callee]
+    };
+
+    // Positive: two calls sharing `CallSiteOwner::Operation(shared_op)` with zero
+    // outgoing stack slots both inline cleanly.
+    let mut no_outgoing = build_pair(false);
+    super::inline_and_simplify(&mut no_outgoing, &environment, |_| false).unwrap();
+    assert!(
+        no_outgoing[0].calls.is_empty(),
+        "register-only shared-op calls must both inline"
+    );
+
+    // Negative twin: outgoing stack slot on `shared_op` keeps both calls un-inlined.
+    let mut with_outgoing = build_pair(true);
+    super::inline_and_simplify(&mut with_outgoing, &environment, |_| false).unwrap();
+    assert_eq!(
+        with_outgoing[0].calls.len(),
+        2,
+        "shared-op calls with outgoing stack slots must stay un-inlined to avoid slot aliasing"
+    );
+}
+
+#[test]
+fn small_leaf_callee_inlines_above_general_caller_budget_while_non_leaf_stops() {
+    use selected_instructions::SelectedCallContract;
+    use target_vocabulary::{CallSiteOwner, NativeCallOrigin, NativeCallTarget};
+
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .expect("target environment");
+    let keys = environment.selected_keys();
+    let call_key = keys.call_unit[0];
+    let ret_key = keys.return_unit;
+    let mat_row = environment.constraint(keys.materialize_i64).unwrap();
+    let gpr_class = mat_row.operands[0].class;
+
+    let leaf_machine = MachineId::new(2).unwrap();
+    let non_leaf_machine = MachineId::new(3).unwrap();
+    let external_machine = MachineId::new(4).unwrap();
+    let op_leaf = OperationId::new(1).unwrap();
+    let op_non_leaf = OperationId::new(2).unwrap();
+    let op_inner = OperationId::new(3).unwrap();
+
+    let make_contract = |inst_id: SelectedInstructionId,
+                         owner_op: OperationId,
+                         target: MachineId| SelectedCallContract {
+        instruction: inst_id,
+        owner: CallSiteOwner::Operation(owner_op),
+        inlined_from_callee: false,
+        call: LegalizedScalarCall {
+            suspension_crossing: None,
+            source: NativeCallOrigin::Authored,
+            target: NativeCallTarget::Machine(target),
+            arguments: Vec::new(),
+            result_placement: None,
+            structural_result: None,
+            call_plan: evaluate_call_plan(
+                CallingPolicy::Aapcs64,
+                &CallSignature {
+                    parameters: Vec::new(),
+                    result: None,
+                },
+            )
+            .unwrap(),
+            descriptor_origins: Vec::new(),
+            access_bindings: Vec::new(),
+            claim_transfers: Vec::new(),
+            requirement_obligations: Vec::new(),
+            crash_continuations: Vec::new(),
+        },
+        effect: EffectLink {
+            input: 0,
+            output: 1,
+        },
+        ownership: Vec::new(),
+    };
+
+    // Pad caller above `MAX_CALLER_INSTRUCTIONS_AFTER_INLINE` (24576) but below
+    // `MAX_CALLER_INSTRUCTIONS_AFTER_SMALL_LEAF_INLINE` (32768).
+    let pad_count = super::MAX_CALLER_INSTRUCTIONS_AFTER_INLINE + 16;
+    let mut caller_insts = Vec::with_capacity(pad_count + 2);
+    let mut caller_vregs = Vec::with_capacity(pad_count);
+    for idx in 0..pad_count {
+        let vr = VirtualRegisterId(idx as u32);
+        caller_vregs.push(VirtualRegister {
+            id: vr,
+            scalar_type: i64_type(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(idx as u32),
+                source_value: ValueId::new(1).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+        caller_insts.push(SelectedInstruction {
+            id: SelectedInstructionId(idx as u32),
+            kind: SelectedInstructionKind::MaterializeI64 {
+                value: semantic_vocabulary::IntegerValue::Unsigned(0),
+            },
+            constraint: mat_row.key,
+            operands: vec![SelectedOperand {
+                operand: 0,
+                access: RegisterOperandAccess::Def,
+                class: gpr_class,
+                virtual_register: vr,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            }],
+            implicit_uses: mat_row.implicit_uses.clone(),
+            implicit_defs: mat_row.implicit_defs.clone(),
+            clobbers: mat_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        });
+    }
+    let leaf_call_id = SelectedInstructionId(pad_count as u32);
+    let non_leaf_call_id = SelectedInstructionId((pad_count + 1) as u32);
+    let ret_id = SelectedInstructionId((pad_count + 2) as u32);
+    caller_insts.push(SelectedInstruction {
+        id: leaf_call_id,
+        kind: SelectedInstructionKind::CallUnit {
+            target: SelectedCallTarget::Machine(leaf_machine),
+        },
+        constraint: call_key,
+        operands: vec![],
+        implicit_uses: vec![],
+        implicit_defs: vec![],
+        clobbers: vec![],
+        provenance: SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![op_leaf],
+                ..Default::default()
+            },
+        ),
+    });
+    caller_insts.push(SelectedInstruction {
+        id: non_leaf_call_id,
+        kind: SelectedInstructionKind::CallUnit {
+            target: SelectedCallTarget::Machine(non_leaf_machine),
+        },
+        constraint: call_key,
+        operands: vec![],
+        implicit_uses: vec![],
+        implicit_defs: vec![],
+        clobbers: vec![],
+        provenance: SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![op_non_leaf],
+                ..Default::default()
+            },
+        ),
+    });
+
+    let caller = SelectedFunction {
+        contracts: Arc::new(selected_instructions::SelectedFunctionContracts {
+            structural_block_parameters: Vec::new(),
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: target_vocabulary::TerminalPsiProvenance {
+                operations: vec![op_leaf, op_non_leaf],
+                edges: vec![EdgeId::new(1).unwrap()],
+            },
+            structural: None,
+            local_storage_slots: vec![],
+            outgoing_arguments: vec![],
+            calls: vec![
+                make_contract(leaf_call_id, op_leaf, leaf_machine),
+                make_contract(non_leaf_call_id, op_non_leaf, non_leaf_machine),
+            ],
+            normalized_foreign_calls: vec![],
+            memory_accesses: vec![],
+            boundary_settlements: vec![],
+            virtual_registers: caller_vregs,
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: vec![SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: caller_insts,
+            terminator: SelectedTerminator::Return {
+                instruction: SelectedInstruction {
+                    id: ret_id,
+                    kind: SelectedInstructionKind::ReturnUnit,
+                    constraint: ret_key,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                psi_return_edge: EdgeId::new(1).unwrap(),
+            },
+        }]
+        .into(),
+    };
+    let leaf_callee = SelectedFunction {
+        contracts: Arc::new(selected_instructions::SelectedFunctionContracts {
+            structural_block_parameters: Vec::new(),
+            machine: leaf_machine,
+            attachment: None,
+            provenance: target_vocabulary::TerminalPsiProvenance {
+                operations: vec![],
+                edges: vec![EdgeId::new(2).unwrap()],
+            },
+            structural: None,
+            local_storage_slots: vec![],
+            outgoing_arguments: vec![],
+            calls: vec![],
+            normalized_foreign_calls: vec![],
+            memory_accesses: vec![],
+            boundary_settlements: vec![],
+            virtual_registers: vec![],
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: vec![SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: vec![],
+            terminator: SelectedTerminator::Return {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(0),
+                    kind: SelectedInstructionKind::ReturnUnit,
+                    constraint: ret_key,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                psi_return_edge: EdgeId::new(2).unwrap(),
+            },
+        }]
+        .into(),
+    };
+    let non_leaf_callee = SelectedFunction {
+        contracts: Arc::new(selected_instructions::SelectedFunctionContracts {
+            structural_block_parameters: Vec::new(),
+            machine: non_leaf_machine,
+            attachment: None,
+            provenance: target_vocabulary::TerminalPsiProvenance {
+                operations: vec![op_inner],
+                edges: vec![EdgeId::new(3).unwrap()],
+            },
+            structural: None,
+            local_storage_slots: vec![],
+            outgoing_arguments: vec![],
+            calls: vec![make_contract(
+                SelectedInstructionId(0),
+                op_inner,
+                external_machine,
+            )],
+            normalized_foreign_calls: vec![],
+            memory_accesses: vec![],
+            boundary_settlements: vec![],
+            virtual_registers: vec![],
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: vec![SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+            instructions: vec![SelectedInstruction {
+                id: SelectedInstructionId(0),
+                kind: SelectedInstructionKind::CallUnit {
+                    target: SelectedCallTarget::Machine(external_machine),
+                },
+                constraint: call_key,
+                operands: vec![],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::from_data(
+                    selected_instructions::SelectedInstructionProvenanceData {
+                        operations: vec![op_inner],
+                        ..Default::default()
+                    },
+                ),
+            }],
+            terminator: SelectedTerminator::Return {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(1),
+                    kind: SelectedInstructionKind::ReturnUnit,
+                    constraint: ret_key,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                psi_return_edge: EdgeId::new(3).unwrap(),
+            },
+        }]
+        .into(),
+    };
+
+    let mut funcs = vec![caller, leaf_callee, non_leaf_callee];
+    super::inline_and_simplify(&mut funcs, &environment, |_| false).unwrap();
+
+    assert_eq!(
+        funcs[0].calls.len(),
+        1,
+        "small leaf callee must inline above general caller cap while non-leaf callee stays un-inlined"
+    );
+    assert_eq!(
+        funcs[0].calls[0].call.target,
+        NativeCallTarget::Machine(non_leaf_machine)
+    );
+}
