@@ -746,10 +746,12 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     }
     machine base(value: i32) {
         let needed: i32 = strict + (value != index);
-        transition needed <= 1 {
-            true -> return self.parameter_order(source, state_index, before,
-                self.ordered_scalar_cell(source, state_index, before, value, 1, 1), slot, 8, guard, truth, needed)
-            _ -> return 0
+        transition (needed <= 1) &&
+            (self.parameter_order(source, state_index, before,
+                self.ordered_scalar_cell(source, state_index, before, value, 1, 1), slot, 8, guard, truth, needed) == 1) {
+            true -> return 1
+            _ -> return (guard >= 0) && (self.pure_value(guard) == 1) &&
+                (self.guard_implies(OmegaGuardGoal::IndexAtLength(index, slot, strict), guard, truth) == 1)
         }
     }
 }

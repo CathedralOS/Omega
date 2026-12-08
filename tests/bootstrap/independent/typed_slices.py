@@ -24,9 +24,32 @@ def kernel_lookup():
         }"""
 
 
+widened_sub_guard = """
+machine pop(buf: @mutable [u32], idx: u32) -> u8 requires (idx as u64) < buf.length {
+    match buf[idx as u64] == 42 { true -> 42, _ -> 7 }
+}
+machine step(buf: @mutable [u32], sp: u32) -> u8 {
+    transition sp > 0 && ((sp - 1) as u64) < buf.length {
+        true -> pop(buf, sp - 1),
+        _ -> 0
+    }
+}
+machine main() -> u8 {
+    mutable buf: [u32; 4];
+    buf[1] = 42;
+    step(@mutable buf[..], 2)
+}
+"""
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/typed_slices")
     lookup = kernel_lookup()
     programs.append(("kernel-parameter-lookup", lookup, 42))
+    programs.append(("widened-sub-slice-guard", widened_sub_guard, 42))
     refusals.append(("guard-on-different-index", lookup.replace("ret_arg(args, pu)", "ret_arg(args, 99)"), 2))
+    refusals.append(("widened-sub-slice-guard-mismatch",
+                     widened_sub_guard.replace("((sp - 1) as u64) < buf.length", "((sp - 2) as u64) < buf.length")
+                     .replace("sp > 0", "sp > 1"), 2))
+    refusals.append(("widened-sub-slice-guard-weak",
+                     widened_sub_guard.replace("((sp - 1) as u64) < buf.length", "((sp - 1) as u64) <= buf.length"), 2))
     run_cases(__doc__, programs, refusals)

@@ -11,6 +11,7 @@ data OmegaGuardGoal {
     case OrderedCells(left: i32, right: i32, right_offset: i32, strength: i32);
     case PlaceOrder(left: i32, left_offset: i32, left_field: i32, right: i32, right_offset: i32, right_field: i32, strictness: i32);
     case SumWithinCarrier(left: i32, right: i32, width: i32);
+    case IndexAtLength(index: i32, slice: i32, strength: i32);
 }
 
 machine OmegaScalarCompiler::guard_implies(@mutable self, goal: OmegaGuardGoal, expression: i32, truth: i32) -> i32 {
@@ -139,6 +140,9 @@ machine OmegaScalarCompiler::comparison_implies(@mutable self, goal: OmegaGuardG
                 (self.guard_scalar_field(other, right, right_offset, right_field) == 1)
         OmegaGuardGoal::SumWithinCarrier{left, right, width} ->
             return self.prove_sum_from_difference(left, right, width, subject, other)
+        OmegaGuardGoal::IndexAtLength{index, slice, strength} ->
+            return (strict >= strength) && (self.slice_length_operand(other, slice) == 1) &&
+                (self.same_unsigned_value(subject, index) == 1)
     }
 }
 
@@ -166,6 +170,102 @@ machine OmegaScalarCompiler::ordered_right_read(@mutable self, expression: i32, 
         0 -> return self.ordered_cell_read(expression, root)
         8 -> return self.slice_length_operand(expression, root)
         _ -> return 0
+    }
+}
+
+machine OmegaScalarCompiler::unwrap_unsigned_widening(@mutable self, expression: i32) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::RepresentationCast -> cast(self.value_payloads[expression])
+        _ -> return expression
+    }
+    machine cast(value: i32) {
+        let width: i32 = omega_unsigned_width(self.cell_types[49152 + value]);
+        transition (width > 0) && (omega_unsigned_width(self.cell_types[49152 + expression]) >= width) {
+            true -> return self.unwrap_unsigned_widening(value)
+            _ -> return expression
+        }
+    }
+}
+
+machine OmegaScalarCompiler::same_unsigned_atom(@mutable self, left: i32, right: i32) -> i32 {
+    let a: i32 = self.unwrap_unsigned_widening(left);
+    let b: i32 = self.unwrap_unsigned_widening(right);
+    transition self.value_kinds[a] {
+        OmegaCheckedValueKind::Place -> place(a, b)
+        OmegaCheckedValueKind::Literal -> literal(a, b)
+        _ -> return 0
+    }
+    machine place(a: i32, b: i32) {
+        transition (self.place_offsets[a] == 0) && (self.place_fields[a] < 0) &&
+            (self.place_indirect[a] == 0) && (omega_unsigned_width(self.place_types[a]) > 0) {
+            true -> return self.ordered_cell_read(b, self.place_roots[a])
+            _ -> return 0
+        }
+    }
+    machine literal(a: i32, b: i32) {
+        transition self.value_kinds[b] {
+            OmegaCheckedValueKind::Literal -> return self.value_payloads[a] == self.value_payloads[b]
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::same_unsigned_value(@mutable self, left: i32, right: i32) -> i32 {
+    let a: i32 = self.unwrap_unsigned_widening(left);
+    let b: i32 = self.unwrap_unsigned_widening(right);
+    transition self.same_unsigned_atom(a, b) {
+        1 -> return 1
+        _ -> binary_a(a, b)
+    }
+    machine binary_a(a: i32, b: i32) {
+        transition self.value_kinds[a] {
+            OmegaCheckedValueKind::ExactSubtraction -> binary_b(a, b)
+            OmegaCheckedValueKind::ExactAddition -> binary_b(a, b)
+            OmegaCheckedValueKind::ExactWordArithmetic -> binary_b(a, b)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> binary_b(a, b)
+            _ -> return 0
+        }
+    }
+    machine binary_b(a: i32, b: i32) {
+        transition self.value_kinds[b] {
+            OmegaCheckedValueKind::ExactSubtraction -> compare(a, b)
+            OmegaCheckedValueKind::ExactAddition -> compare(a, b)
+            OmegaCheckedValueKind::ExactWordArithmetic -> compare(a, b)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> compare(a, b)
+            _ -> return 0
+        }
+    }
+    machine compare(a: i32, b: i32) {
+        let row_a: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[a].payload0];
+        let row_b: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[b].payload0];
+        transition (omega_unsigned_width(self.cell_types[49152 + a]) > 0) &&
+            (self.cell_types[49152 + a] == self.cell_types[49152 + b]) {
+            true -> op_match(row_a, row_b)
+            _ -> return 0
+        }
+    }
+    machine op_match(row_a: OmegaBinaryExpressionSyntax, row_b: OmegaBinaryExpressionSyntax) {
+        transition row_a.operator {
+            OmegaBinaryOperatorKind::Subtract -> op_sub(row_a, row_b)
+            OmegaBinaryOperatorKind::Add -> op_add(row_a, row_b)
+            _ -> return 0
+        }
+    }
+    machine op_sub(row_a: OmegaBinaryExpressionSyntax, row_b: OmegaBinaryExpressionSyntax) {
+        transition row_b.operator {
+            OmegaBinaryOperatorKind::Subtract -> return (self.same_unsigned_atom(row_a.left, row_b.left) == 1) &&
+                (self.same_unsigned_atom(row_a.right, row_b.right) == 1)
+            _ -> return 0
+        }
+    }
+    machine op_add(row_a: OmegaBinaryExpressionSyntax, row_b: OmegaBinaryExpressionSyntax) {
+        transition row_b.operator {
+            OmegaBinaryOperatorKind::Add -> return ((self.same_unsigned_atom(row_a.left, row_b.left) == 1) &&
+                (self.same_unsigned_atom(row_a.right, row_b.right) == 1)) ||
+                ((self.same_unsigned_atom(row_a.left, row_b.right) == 1) &&
+                (self.same_unsigned_atom(row_a.right, row_b.left) == 1))
+            _ -> return 0
+        }
     }
 }
 
