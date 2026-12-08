@@ -605,6 +605,8 @@ pub fn byte_qualification_change_judgments_in(
     }
     let mut used = std::collections::BTreeSet::new();
     let mut judgments = Vec::new();
+    let types =
+        crate::descriptor_lifetimes::StructuralTypeIndex::new(&module.types.structural_types);
     for block in &machine.blocks {
         let position =
             u32::try_from(block.operations.len()).map_err(|_| StructuralQualificationError {
@@ -647,6 +649,7 @@ pub fn byte_qualification_change_judgments_in(
                 used.insert((edge, ordinal));
                 if let Some(established) = byte_change_judgment(
                     module,
+                    &types,
                     &places,
                     change,
                     source,

@@ -70,6 +70,15 @@ pub fn find_structural_type(
     types: &[StructuralTypeDeclaration],
     id: StructuralTypeId,
 ) -> Option<&StructuralTypeDeclaration> {
+    if let Some(slot) = usize::try_from(id.get())
+        .ok()
+        .and_then(|value| value.checked_sub(1))
+        && let Some(declaration) = types.get(slot)
+        && declaration.id == id
+        && (slot == 0 || types[slot - 1].id < id)
+    {
+        return Some(declaration);
+    }
     crate::find_by_identity(types, id, |declaration| declaration.id)
 }
 

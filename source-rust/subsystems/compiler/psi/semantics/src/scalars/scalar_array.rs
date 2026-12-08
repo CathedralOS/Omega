@@ -421,7 +421,7 @@ pub fn scalar_array_leaf_declaration<'types>(
     scalar_array_leaf_declaration_with(types, limit, root)
 }
 
-fn scalar_array_leaf_declaration_with<'types>(
+pub(crate) fn scalar_array_leaf_declaration_with<'types>(
     types: impl crate::StructuralDeclarations<'types>,
     limit: usize,
     root: StructuralTypeId,
