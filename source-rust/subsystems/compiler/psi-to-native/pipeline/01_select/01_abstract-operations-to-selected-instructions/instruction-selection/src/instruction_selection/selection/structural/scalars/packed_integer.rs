@@ -435,7 +435,10 @@ pub(crate) fn emit(
                         .packed_bit_and_u8x16
                         .ok_or_else(invalid)?,
                 ),
-                PackedIntegerBinaryOperation::BitAndU32x4 => (
+                PackedIntegerBinaryOperation::BitAndU32x4
+                | PackedIntegerBinaryOperation::BitAndI32x4
+                | PackedIntegerBinaryOperation::BitAndU16x8
+                | PackedIntegerBinaryOperation::BitAndI8x16 => (
                     SelectedInstructionKind::PackedBitAndU32x4,
                     builder
                         .constraints
@@ -443,7 +446,11 @@ pub(crate) fn emit(
                         .packed_bit_and_u32x4
                         .ok_or_else(invalid)?,
                 ),
-                PackedIntegerBinaryOperation::BitAndNotU32x4 => (
+                PackedIntegerBinaryOperation::BitAndNotU32x4
+                | PackedIntegerBinaryOperation::BitAndNotI32x4
+                | PackedIntegerBinaryOperation::BitAndNotU16x8
+                | PackedIntegerBinaryOperation::BitAndNotI8x16
+                | PackedIntegerBinaryOperation::BitAndNotU8x16 => (
                     SelectedInstructionKind::PackedBitAndNotU32x4,
                     builder
                         .constraints
@@ -451,7 +458,11 @@ pub(crate) fn emit(
                         .packed_bit_andnot_u32x4
                         .ok_or_else(invalid)?,
                 ),
-                PackedIntegerBinaryOperation::BitXorU32x4 => (
+                PackedIntegerBinaryOperation::BitXorU32x4
+                | PackedIntegerBinaryOperation::BitXorI32x4
+                | PackedIntegerBinaryOperation::BitXorI16x8
+                | PackedIntegerBinaryOperation::BitXorU16x8
+                | PackedIntegerBinaryOperation::BitXorI8x16 => (
                     SelectedInstructionKind::PackedBitXorU32x4,
                     builder
                         .constraints
@@ -459,7 +470,11 @@ pub(crate) fn emit(
                         .packed_bit_xor_u32x4
                         .ok_or_else(invalid)?,
                 ),
-                PackedIntegerBinaryOperation::BitOrU32x4 => (
+                PackedIntegerBinaryOperation::BitOrU32x4
+                | PackedIntegerBinaryOperation::BitOrI32x4
+                | PackedIntegerBinaryOperation::BitOrI16x8
+                | PackedIntegerBinaryOperation::BitOrU16x8
+                | PackedIntegerBinaryOperation::BitOrI8x16 => (
                     SelectedInstructionKind::PackedBitOrU32x4,
                     builder
                         .constraints
@@ -715,7 +730,8 @@ pub(crate) fn emit(
                         .packed_shift_right_i32x4
                         .ok_or_else(invalid)?,
                 ),
-                PackedIntegerUnaryOperation::ShiftLeftU32x4 { count } => (
+                PackedIntegerUnaryOperation::ShiftLeftU32x4 { count }
+                | PackedIntegerUnaryOperation::ShiftLeftI32x4 { count } => (
                     16,
                     SelectedInstructionKind::PackedShiftLeftU32x4 { count: *count },
                     builder
@@ -724,7 +740,8 @@ pub(crate) fn emit(
                         .packed_shift_left_u32x4
                         .ok_or_else(invalid)?,
                 ),
-                PackedIntegerUnaryOperation::ShiftRightLogicalU32x4 { count } => (
+                PackedIntegerUnaryOperation::ShiftRightLogicalU32x4 { count }
+                | PackedIntegerUnaryOperation::ShiftRightLogicalI32x4 { count } => (
                     16,
                     SelectedInstructionKind::PackedShiftRightLogicalU32x4 { count: *count },
                     builder
@@ -2005,6 +2022,21 @@ fn packed_instruction_primitive(
                 PackedIntegerBinaryOperation::BitAndNotU32x4 => P::BitAndNotU32x4,
                 PackedIntegerBinaryOperation::BitXorU32x4 => P::BitXorU32x4,
                 PackedIntegerBinaryOperation::BitOrU32x4 => P::BitOrU32x4,
+                PackedIntegerBinaryOperation::BitAndI32x4 => P::BitAndI32x4,
+                PackedIntegerBinaryOperation::BitAndNotI32x4 => P::BitAndNotI32x4,
+                PackedIntegerBinaryOperation::BitOrI32x4 => P::BitOrI32x4,
+                PackedIntegerBinaryOperation::BitXorI32x4 => P::BitXorI32x4,
+                PackedIntegerBinaryOperation::BitOrI16x8 => P::BitOrI16x8,
+                PackedIntegerBinaryOperation::BitXorI16x8 => P::BitXorI16x8,
+                PackedIntegerBinaryOperation::BitAndU16x8 => P::BitAndU16x8,
+                PackedIntegerBinaryOperation::BitAndNotU16x8 => P::BitAndNotU16x8,
+                PackedIntegerBinaryOperation::BitOrU16x8 => P::BitOrU16x8,
+                PackedIntegerBinaryOperation::BitXorU16x8 => P::BitXorU16x8,
+                PackedIntegerBinaryOperation::BitAndI8x16 => P::BitAndI8x16,
+                PackedIntegerBinaryOperation::BitAndNotI8x16 => P::BitAndNotI8x16,
+                PackedIntegerBinaryOperation::BitOrI8x16 => P::BitOrI8x16,
+                PackedIntegerBinaryOperation::BitXorI8x16 => P::BitXorI8x16,
+                PackedIntegerBinaryOperation::BitAndNotU8x16 => P::BitAndNotU8x16,
                 PackedIntegerBinaryOperation::WrappingSubU8x16 => P::WrappingSubU8x16,
                 PackedIntegerBinaryOperation::MinU8x16 => P::MinU8x16,
                 PackedIntegerBinaryOperation::MaxU8x16 => P::MaxU8x16,
@@ -2080,6 +2112,10 @@ fn packed_instruction_primitive(
                 PackedIntegerUnaryOperation::ShiftLeftU32x4 { .. } => P::ShiftLeftU32x4,
                 PackedIntegerUnaryOperation::ShiftRightLogicalU32x4 { .. } => {
                     P::ShiftRightLogicalU32x4
+                }
+                PackedIntegerUnaryOperation::ShiftLeftI32x4 { .. } => P::ShiftLeftI32x4,
+                PackedIntegerUnaryOperation::ShiftRightLogicalI32x4 { .. } => {
+                    P::ShiftRightLogicalI32x4
                 }
                 PackedIntegerUnaryOperation::ShiftLeftI16x8 { .. } => P::ShiftLeftI16x8,
                 PackedIntegerUnaryOperation::ShiftRightLogicalI16x8 { .. } => {
@@ -2312,16 +2348,31 @@ fn packed_consumer_admits_vector(
                 PackedIntegerBinaryOperation::BitAndU8x16 => {
                     (SelectedInstructionKind::PackedBitAndU8x16, 16, 16)
                 }
-                PackedIntegerBinaryOperation::BitAndU32x4 => {
+                PackedIntegerBinaryOperation::BitAndU32x4
+                | PackedIntegerBinaryOperation::BitAndI32x4
+                | PackedIntegerBinaryOperation::BitAndU16x8
+                | PackedIntegerBinaryOperation::BitAndI8x16 => {
                     (SelectedInstructionKind::PackedBitAndU32x4, 16, 16)
                 }
-                PackedIntegerBinaryOperation::BitAndNotU32x4 => {
+                PackedIntegerBinaryOperation::BitAndNotU32x4
+                | PackedIntegerBinaryOperation::BitAndNotI32x4
+                | PackedIntegerBinaryOperation::BitAndNotU16x8
+                | PackedIntegerBinaryOperation::BitAndNotI8x16
+                | PackedIntegerBinaryOperation::BitAndNotU8x16 => {
                     (SelectedInstructionKind::PackedBitAndNotU32x4, 16, 16)
                 }
-                PackedIntegerBinaryOperation::BitXorU32x4 => {
+                PackedIntegerBinaryOperation::BitXorU32x4
+                | PackedIntegerBinaryOperation::BitXorI32x4
+                | PackedIntegerBinaryOperation::BitXorI16x8
+                | PackedIntegerBinaryOperation::BitXorU16x8
+                | PackedIntegerBinaryOperation::BitXorI8x16 => {
                     (SelectedInstructionKind::PackedBitXorU32x4, 16, 16)
                 }
-                PackedIntegerBinaryOperation::BitOrU32x4 => {
+                PackedIntegerBinaryOperation::BitOrU32x4
+                | PackedIntegerBinaryOperation::BitOrI32x4
+                | PackedIntegerBinaryOperation::BitOrI16x8
+                | PackedIntegerBinaryOperation::BitOrU16x8
+                | PackedIntegerBinaryOperation::BitOrI8x16 => {
                     (SelectedInstructionKind::PackedBitOrU32x4, 16, 16)
                 }
                 PackedIntegerBinaryOperation::WrappingSubU8x16 => {
@@ -2496,11 +2547,13 @@ fn packed_consumer_admits_vector(
                     SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { count: *count },
                     16,
                 ),
-                PackedIntegerUnaryOperation::ShiftLeftU32x4 { count } => (
+                PackedIntegerUnaryOperation::ShiftLeftU32x4 { count }
+                | PackedIntegerUnaryOperation::ShiftLeftI32x4 { count } => (
                     SelectedInstructionKind::PackedShiftLeftU32x4 { count: *count },
                     16,
                 ),
-                PackedIntegerUnaryOperation::ShiftRightLogicalU32x4 { count } => (
+                PackedIntegerUnaryOperation::ShiftRightLogicalU32x4 { count }
+                | PackedIntegerUnaryOperation::ShiftRightLogicalI32x4 { count } => (
                     SelectedInstructionKind::PackedShiftRightLogicalU32x4 { count: *count },
                     16,
                 ),

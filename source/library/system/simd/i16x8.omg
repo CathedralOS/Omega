@@ -351,19 +351,18 @@ public machine bit_or(
     left: @|simd|::Lanes<i16, 8>,
     right: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8> {
-    let not_l: |simd|::Lanes<i16, 8> = bit_not(left);
-    let not_r: |simd|::Lanes<i16, 8> = bit_not(right);
-    let both_zero: |simd|::Lanes<i16, 8> = bit_and(@not_l, @not_r);
-    bit_not(@both_zero)
+    mutable values: [i16; 8];
+    asm { vpor_i16x8 values, left.values, right.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine bit_xor(
     left: @|simd|::Lanes<i16, 8>,
     right: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8> {
-    let a: |simd|::Lanes<i16, 8> = bit_and_not(left, right);
-    let b: |simd|::Lanes<i16, 8> = bit_and_not(right, left);
-    bit_or(@a, @b)
+    mutable values: [i16; 8];
+    asm { vpxor_i16x8 values, left.values, right.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine cmp_gt(

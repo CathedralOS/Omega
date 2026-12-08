@@ -218,22 +218,18 @@ public machine bit_and(
     left: @|simd|::Lanes<u16, 8>,
     right: @|simd|::Lanes<u16, 8>
 ) -> |simd|::Lanes<u16, 8> {
-    let l: [i16; 8] = to_i16_array(left);
-    let r: [i16; 8] = to_i16_array(right);
-    mutable out: [i16; 8];
-    asm { vpand out, l, r }
-    from_i16_array(@out)
+    mutable values: [u16; 8];
+    asm { vpand_u16x8 values, left.values, right.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine bit_and_not(
     mask_lanes: @|simd|::Lanes<u16, 8>,
     value: @|simd|::Lanes<u16, 8>
 ) -> |simd|::Lanes<u16, 8> {
-    let m: [i16; 8] = to_i16_array(mask_lanes);
-    let v: [i16; 8] = to_i16_array(value);
-    mutable out: [i16; 8];
-    asm { vpandn out, m, v }
-    from_i16_array(@out)
+    mutable values: [u16; 8];
+    asm { vpandn_u16x8 values, mask_lanes.values, value.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine shift_left<const Count: u64>(source: @|simd|::Lanes<u16, 8>) -> |simd|::Lanes<u16, 8>
@@ -256,44 +252,25 @@ public machine bit_or(
     left: @|simd|::Lanes<u16, 8>,
     right: @|simd|::Lanes<u16, 8>
 ) -> |simd|::Lanes<u16, 8> {
-    |simd|::Lanes {
-        values: [
-            left.values[0] | right.values[0],
-            left.values[1] | right.values[1],
-            left.values[2] | right.values[2],
-            left.values[3] | right.values[3],
-            left.values[4] | right.values[4],
-            left.values[5] | right.values[5],
-            left.values[6] | right.values[6],
-            left.values[7] | right.values[7]
-        ]
-    }
+    mutable values: [u16; 8];
+    asm { vpor_u16x8 values, left.values, right.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine bit_xor(
     left: @|simd|::Lanes<u16, 8>,
     right: @|simd|::Lanes<u16, 8>
 ) -> |simd|::Lanes<u16, 8> {
-    |simd|::Lanes {
-        values: [
-            left.values[0] ^ right.values[0],
-            left.values[1] ^ right.values[1],
-            left.values[2] ^ right.values[2],
-            left.values[3] ^ right.values[3],
-            left.values[4] ^ right.values[4],
-            left.values[5] ^ right.values[5],
-            left.values[6] ^ right.values[6],
-            left.values[7] ^ right.values[7]
-        ]
-    }
+    mutable values: [u16; 8];
+    asm { vpxor_u16x8 values, left.values, right.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine bit_not(input: @|simd|::Lanes<u16, 8>) -> |simd|::Lanes<u16, 8> {
-    let src: [i16; 8] = to_i16_array(input);
-    let ones: [i16; 8] = [-1i16, -1i16, -1i16, -1i16, -1i16, -1i16, -1i16, -1i16];
-    mutable out: [i16; 8];
-    asm { vpandn out, src, ones }
-    from_i16_array(@out)
+    let ones: [u16; 8] = [65535u16, 65535u16, 65535u16, 65535u16, 65535u16, 65535u16, 65535u16, 65535u16];
+    mutable values: [u16; 8];
+    asm { vpxor_u16x8 values, input.values, ones }
+    |simd|::Lanes { values: values }
 }
 
 public machine cmp_eq(

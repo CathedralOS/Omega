@@ -724,3 +724,90 @@ reaches none
 public machine vtbl2_u8x16<'t0, 't1, 'idx>(t0: @'t0 [u8; 16], t1: @'t1 [u8; 16], indices: @'idx [u8; 16]) -> [u8; 16]
 reaches none
 ;
+
+// Bitwise AND across four 32-bit signed lanes.
+public machine vpand_i32x4<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i32; 4]
+reaches none
+;
+
+// Bitwise AND-NOT (`!mask & value`) across four 32-bit signed lanes.
+public machine vpandn_i32x4<'left, 'right>(mask: @'left [i32; 4], value: @'right [i32; 4]) -> [i32; 4]
+reaches none
+;
+
+// Bitwise OR across four 32-bit signed lanes.
+public machine vpor_i32x4<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i32; 4]
+reaches none
+;
+
+// Bitwise XOR across four 32-bit signed lanes.
+public machine vpxor_i32x4<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i32; 4]
+reaches none
+;
+
+// Bitwise OR across eight 16-bit signed lanes.
+public machine vpor_i16x8<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
+reaches none
+;
+
+// Bitwise XOR across eight 16-bit signed lanes.
+public machine vpxor_i16x8<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
+reaches none
+;
+
+// Bitwise AND across eight 16-bit unsigned lanes.
+public machine vpand_u16x8<'left, 'right>(left: @'left [u16; 8], right: @'right [u16; 8]) -> [u16; 8]
+reaches none
+;
+
+// Bitwise AND-NOT (`!mask & value`) across eight 16-bit unsigned lanes.
+public machine vpandn_u16x8<'left, 'right>(mask: @'left [u16; 8], value: @'right [u16; 8]) -> [u16; 8]
+reaches none
+;
+
+// Bitwise OR across eight 16-bit unsigned lanes.
+public machine vpor_u16x8<'left, 'right>(left: @'left [u16; 8], right: @'right [u16; 8]) -> [u16; 8]
+reaches none
+;
+
+// Bitwise XOR across eight 16-bit unsigned lanes.
+public machine vpxor_u16x8<'left, 'right>(left: @'left [u16; 8], right: @'right [u16; 8]) -> [u16; 8]
+reaches none
+;
+
+// Bitwise AND across sixteen 8-bit signed lanes.
+public machine vpand_i8x16<'left, 'right>(left: @'left [i8; 16], right: @'right [i8; 16]) -> [i8; 16]
+reaches none
+;
+
+// Bitwise AND-NOT (`!mask & value`) across sixteen 8-bit signed lanes.
+public machine vpandn_i8x16<'left, 'right>(mask: @'left [i8; 16], value: @'right [i8; 16]) -> [i8; 16]
+reaches none
+;
+
+// Bitwise OR across sixteen 8-bit signed lanes.
+public machine vpor_i8x16<'left, 'right>(left: @'left [i8; 16], right: @'right [i8; 16]) -> [i8; 16]
+reaches none
+;
+
+// Bitwise XOR across sixteen 8-bit signed lanes.
+public machine vpxor_i8x16<'left, 'right>(left: @'left [i8; 16], right: @'right [i8; 16]) -> [i8; 16]
+reaches none
+;
+
+// Bitwise AND-NOT (`!mask & value`) across sixteen 8-bit unsigned lanes.
+public machine vpandn_u8x16<'left, 'right>(mask: @'left [u8; 16], value: @'right [u8; 16]) -> [u8; 16]
+reaches none
+;
+
+// Lane-wise logical left shift on four 32-bit signed lanes by a constant count in 0..32.
+public machine vpslld_i32x4<'input, const Count: u64>(source: @'input [i32; 4]) -> [i32; 4]
+reaches none
+requires Count < 32u64
+;
+
+// Lane-wise logical right shift on four 32-bit signed lanes by a constant count in 0..32.
+public machine vpsrld_i32x4<'input, const Count: u64>(source: @'input [i32; 4]) -> [i32; 4]
+reaches none
+requires Count < 32u64
+;

@@ -1041,8 +1041,7 @@ impl<'a> BlockCtx<'a> {
                             .iter()
                             .any(|o| o.fixed_view.is_some() || o.tied_to.is_some())
                         && let Some(&codec) = self.gpr_const.get(&inst.operands[1].virtual_register)
-                        && ((codec & 0xff) == 8
-                            || (matches!(codec & 0xff, 1 | 2 | 4) && (codec & 0x100) == 0))
+                        && matches!(codec & 0xff, 1 | 2 | 4 | 8)
                         && let Some((load_kind, load_key)) =
                             match (codec & 0xff) as u8 {
                                 1 => self.keys.load8.map(|k| {
@@ -1065,29 +1064,100 @@ impl<'a> BlockCtx<'a> {
                             .operands
                             .iter()
                             .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+                        && let Some(copy_row) = self.environment.constraint(self.keys.copy_i64)
+                        && copy_row.operands.len() == 2
+                        && copy_row
+                            .operands
+                            .iter()
+                            .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
                     {
                         let byte_size = (codec & 0xff) as u8;
+                        let is_signed = (codec & 0x100) != 0 && byte_size < 8;
                         let ptr = inst.operands[0].virtual_register;
                         let dst = inst.operands[5].virtual_register;
-                        if let Some(PtrOrigin::Local { slot, offset }) = self.resolve_ptr(ptr) {
-                            self.flush_pending_overlap(
-                                &mut out,
-                                slot,
-                                offset,
-                                u32::from(byte_size),
-                                false,
-                            )?;
+                        let forwarded_gpr = if !self.multi_def_vregs.contains(&dst)
+                            && inst.provenance.obligations.is_empty()
+                            && let Some(PtrOrigin::Local { slot, offset }) = self.resolve_ptr(ptr)
+                        {
+                            let start = offset as usize;
+                            let end = start + usize::from(byte_size);
+                            self.slot_bytes
+                                .get(&slot)
+                                .filter(|bytes| end <= bytes.len())
+                                .and_then(|bytes| match_gpr_bytes(&bytes[start..end]))
+                                .filter(|src_vreg| !self.multi_def_vregs.contains(src_vreg))
+                        } else {
+                            None
+                        };
+                        if let Some(src_vreg) = forwarded_gpr {
+                            let ext_kind = match (is_signed, byte_size) {
+                                (true, 1) => SelectedInstructionKind::SignExtendI8,
+                                (true, 2) => SelectedInstructionKind::SignExtendI16,
+                                (true, 4) => SelectedInstructionKind::SignExtendI32,
+                                (false, 1) => SelectedInstructionKind::ZeroExtendU8,
+                                (false, 2) => SelectedInstructionKind::ZeroExtendU16,
+                                (false, 4) => SelectedInstructionKind::ZeroExtendU32,
+                                (_, 8) => SelectedInstructionKind::CopyI64,
+                                _ => unreachable!(),
+                            };
+                            out.push(SelectedInstruction {
+                                id: inst.id,
+                                kind: ext_kind,
+                                constraint: self.keys.copy_i64,
+                                operands: make_operands(copy_row, &[src_vreg, dst]),
+                                implicit_uses: copy_row.implicit_uses.clone(),
+                                implicit_defs: copy_row.implicit_defs.clone(),
+                                clobbers: copy_row.clobbers.clone(),
+                                provenance: inst.provenance.clone(),
+                            });
+                        } else {
+                            if let Some(PtrOrigin::Local { slot, offset }) = self.resolve_ptr(ptr) {
+                                self.flush_pending_overlap(
+                                    &mut out,
+                                    slot,
+                                    offset,
+                                    u32::from(byte_size),
+                                    false,
+                                )?;
+                            }
+                            if is_signed {
+                                let raw = self.alloc_gpr_vreg(inst.id, 1);
+                                out.push(SelectedInstruction {
+                                    id: inst.id,
+                                    kind: load_kind,
+                                    constraint: load_key,
+                                    operands: make_operands(load_row, &[ptr, raw]),
+                                    implicit_uses: load_row.implicit_uses.clone(),
+                                    implicit_defs: load_row.implicit_defs.clone(),
+                                    clobbers: load_row.clobbers.clone(),
+                                    provenance: inst.provenance.clone(),
+                                });
+                                let sign_ext_kind = match byte_size {
+                                    1 => SelectedInstructionKind::SignExtendI8,
+                                    2 => SelectedInstructionKind::SignExtendI16,
+                                    4 => SelectedInstructionKind::SignExtendI32,
+                                    _ => unreachable!(),
+                                };
+                                let ext_inst = self.make_inst(
+                                    sign_ext_kind,
+                                    self.keys.copy_i64,
+                                    &[raw, dst],
+                                    SelectedInstructionProvenance::default(),
+                                )?;
+                                out.push(ext_inst);
+                            } else {
+                                out.push(SelectedInstruction {
+                                    id: inst.id,
+                                    kind: load_kind,
+                                    constraint: load_key,
+                                    operands: make_operands(load_row, &[ptr, dst]),
+                                    implicit_uses: load_row.implicit_uses.clone(),
+                                    implicit_defs: load_row.implicit_defs.clone(),
+                                    clobbers: load_row.clobbers.clone(),
+                                    provenance: inst.provenance.clone(),
+                                });
+                            }
                         }
-                        out.push(SelectedInstruction {
-                            id: inst.id,
-                            kind: load_kind,
-                            constraint: load_key,
-                            operands: make_operands(load_row, &[ptr, dst]),
-                            implicit_uses: load_row.implicit_uses.clone(),
-                            implicit_defs: load_row.implicit_defs.clone(),
-                            clobbers: load_row.clobbers.clone(),
-                            provenance: inst.provenance.clone(),
-                        });
                     } else {
                         // Any unhandled instruction that references a promoted local
                         // slot pointer (such as scalar float loads/stores or

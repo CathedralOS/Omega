@@ -9,8 +9,8 @@ use abstract_operations::{
 use calling_conventions::terminal_layout::StructuralLayouts;
 use operation_evidence::provenance::PsiProvenance;
 use semantic_vocabulary::{
-    ClosedScalarType, IeeeFloatFormat, IeeeFloatValue, IntegerCarrier, IntegerValue, OperationId,
-    PlaceId, StructuralTypeId, ValueId,
+    ClosedScalarType, IeeeFloatFormat, IeeeFloatValue, IntegerCarrier, IntegerValue, MachineId,
+    OperationId, PlaceId, StructuralTypeId, ValueId,
 };
 use target_vocabulary::{NativeByteLiteral, NativeFunctionPublication, NativePublicationFacts};
 use terminal_psi::{
@@ -22,7 +22,7 @@ pub fn capture_source_publication(
     plan: &AbstractOperationPlan,
 ) -> Result<NativePublicationFacts, String> {
     let layouts = StructuralLayouts::new(plan.structural_types.as_slice()).ok();
-    let shared_borrow_can_escape = plan_can_escape_shared_borrow(plan);
+    let escape_facts = analyze_shared_borrow_escapes(plan);
     let mut functions = Vec::with_capacity(plan.functions.len());
     for function in &plan.functions {
         let constants = scalar_constant_definitions(function);
@@ -78,7 +78,7 @@ pub fn capture_source_publication(
                 function,
                 layouts.as_ref(),
                 constants.as_ref(),
-                shared_borrow_can_escape,
+                &escape_facts,
                 operation,
             ) {
                 byte_literals.push(literal);
@@ -122,7 +122,7 @@ pub(crate) fn verify_source_publication(
         return Err("publication function roster differs from its source");
     }
     let layouts = StructuralLayouts::new(plan.structural_types.as_slice()).ok();
-    let shared_borrow_can_escape = plan_can_escape_shared_borrow(plan);
+    let escape_facts = analyze_shared_borrow_escapes(plan);
     for (source, current) in plan.functions.iter().zip(facts.functions()) {
         let constants = scalar_constant_definitions(source);
         let operations = source.operations().collect::<Vec<_>>();
@@ -208,7 +208,7 @@ pub(crate) fn verify_source_publication(
                 source,
                 layouts.as_ref(),
                 constants.as_ref(),
-                shared_borrow_can_escape,
+                &escape_facts,
                 operation,
             ) {
                 let row = current
@@ -254,15 +254,77 @@ fn scalar_constant_definitions(
     Some(definitions)
 }
 
-fn plan_can_escape_shared_borrow(plan: &AbstractOperationPlan) -> bool {
-    plan.functions.iter().any(|function| {
-        function.operations().any(|operation| {
-            matches!(
-                operation,
-                Operation::ObserveStorageLocation { .. } | Operation::UpgradeMutability { .. }
-            )
-        })
-    })
+struct SharedBorrowEscapeFacts {
+    escaping_machines: DenseIdSet<MachineId>,
+    returned_borrow_escapes: DenseIdSet<MachineId>,
+}
+
+fn analyze_shared_borrow_escapes(plan: &AbstractOperationPlan) -> SharedBorrowEscapeFacts {
+    let mut escaping_machines = DenseIdSet::new();
+    for function in &plan.functions {
+        let directly_escapes = function.operations().any(|operation| match operation {
+            Operation::ObserveStorageLocation { .. }
+            | Operation::UpgradeMutability { .. }
+            | Operation::BoundaryCall { .. }
+            | Operation::ExternalCompletion { .. } => true,
+            Operation::CallStructural { callee, .. } => {
+                !matches!(callee, target_vocabulary::NativeCallTarget::Machine(_))
+            }
+            _ => false,
+        });
+        if directly_escapes {
+            escaping_machines.insert(function.machine);
+        }
+    }
+    loop {
+        let mut changed = false;
+        for function in &plan.functions {
+            if escaping_machines.contains(&function.machine) {
+                continue;
+            }
+            let calls_escaping = function.operations().any(|operation| match operation {
+                Operation::CallStructural {
+                    callee: target_vocabulary::NativeCallTarget::Machine(target),
+                    ..
+                }
+                | Operation::InvokeNoNormal { callee: target, .. } => {
+                    escaping_machines.contains(target)
+                }
+                _ => false,
+            });
+            if calls_escaping {
+                changed |= escaping_machines.insert(function.machine);
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut returned_borrow_escapes = escaping_machines.clone();
+    loop {
+        let mut changed = false;
+        for function in &plan.functions {
+            if !returned_borrow_escapes.contains(&function.machine) {
+                continue;
+            }
+            for operation in function.operations() {
+                if let Operation::CallStructural {
+                    callee: target_vocabulary::NativeCallTarget::Machine(target),
+                    ..
+                } = operation
+                {
+                    changed |= returned_borrow_escapes.insert(*target);
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    SharedBorrowEscapeFacts {
+        escaping_machines,
+        returned_borrow_escapes,
+    }
 }
 
 fn constant_scalar_array_literal(
@@ -270,7 +332,7 @@ fn constant_scalar_array_literal(
     function: &AbstractFunction,
     layouts: Option<&StructuralLayouts<'_>>,
     constants: Option<&DenseIdMap<ValueId, &Operation>>,
-    shared_borrow_can_escape: bool,
+    escape_facts: &SharedBorrowEscapeFacts,
     operation: &Operation,
 ) -> Option<NativeByteLiteral> {
     let Operation::EstablishScalarArray {
@@ -312,7 +374,7 @@ fn constant_scalar_array_literal(
         function,
         *psi_operation,
         result.place,
-        shared_borrow_can_escape,
+        escape_facts,
     ) {
         return None;
     }
@@ -412,9 +474,15 @@ fn is_shared_borrow_type(plan: &AbstractOperationPlan, structural_type: Structur
         } | StructuralTypeShape::ElementView {
             access: Some(StructuralAccess::SharedBorrow),
             ..
-        } | StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
-            access: None | Some(StructuralAccess::SharedBorrow),
-        })
+        } | StructuralTypeShape::ByteSequence(
+            ByteSequenceCarrier::BorrowedView {
+                access: None | Some(StructuralAccess::SharedBorrow),
+            }
+            | ByteSequenceCarrier::BoundedView {
+                access: None | Some(StructuralAccess::SharedBorrow),
+                ..
+            },
+        )
     )
 }
 
@@ -423,7 +491,7 @@ fn scalar_array_is_read_only(
     function: &AbstractFunction,
     owner_operation: OperationId,
     root_place: PlaceId,
-    shared_borrow_can_escape: bool,
+    escape_facts: &SharedBorrowEscapeFacts,
 ) -> bool {
     if function.arrival_parameter(root_place).is_some() {
         return false;
@@ -556,17 +624,15 @@ fn scalar_array_is_read_only(
                     source,
                     ..
                 } => {
-                    if aliases.contains(destination) {
-                        return false;
-                    }
                     if aliases.contains(&source.place) {
                         if source.access != StructuralAccess::SharedBorrow
                             || !is_shared_borrow_type(plan, result.structural_type)
+                            || (destination != &result.place && aliases.contains(destination))
                         {
                             return false;
                         }
                         changed |= aliases.insert(result.place);
-                    } else if aliases.contains(&result.place) {
+                    } else if aliases.contains(&result.place) || aliases.contains(destination) {
                         return false;
                     }
                 }
@@ -576,13 +642,20 @@ fn scalar_array_is_read_only(
                     }
                 }
                 Operation::CallStructural {
+                    callee,
                     structural_arguments,
                     result,
                     ..
                 } => {
+                    let callee_escapes = match callee {
+                        target_vocabulary::NativeCallTarget::Machine(target) => {
+                            escape_facts.escaping_machines.contains(target)
+                        }
+                        target_vocabulary::NativeCallTarget::Callable { .. } => true,
+                    };
                     if !structural_arguments.iter().all(|arg| {
                         check_shared(&aliases, arg)
-                            && !(shared_borrow_can_escape && aliases.contains(&arg.place))
+                            && !(callee_escapes && aliases.contains(&arg.place))
                     }) {
                         return false;
                     }
@@ -600,10 +673,10 @@ fn scalar_array_is_read_only(
                     result,
                     ..
                 } => {
-                    if !structural_arguments.iter().all(|arg| {
-                        check_shared(&aliases, arg)
-                            && !(shared_borrow_can_escape && aliases.contains(&arg.place))
-                    }) {
+                    if !structural_arguments
+                        .iter()
+                        .all(|arg| check_shared(&aliases, arg) && !aliases.contains(&arg.place))
+                    {
                         return false;
                     }
                     if let abstract_operations::AbstractBoundaryResult::Structural(result) = result
@@ -613,17 +686,26 @@ fn scalar_array_is_read_only(
                     }
                 }
                 Operation::InvokeNoNormal {
-                    structural_arguments,
-                    ..
-                }
-                | Operation::ExternalCompletion {
+                    callee,
                     structural_arguments,
                     ..
                 } => {
+                    let callee_escapes = escape_facts.escaping_machines.contains(callee);
                     if !structural_arguments.iter().all(|arg| {
                         check_shared(&aliases, arg)
-                            && !(shared_borrow_can_escape && aliases.contains(&arg.place))
+                            && !(callee_escapes && aliases.contains(&arg.place))
                     }) {
+                        return false;
+                    }
+                }
+                Operation::ExternalCompletion {
+                    structural_arguments,
+                    ..
+                } => {
+                    if !structural_arguments
+                        .iter()
+                        .all(|arg| check_shared(&aliases, arg) && !aliases.contains(&arg.place))
+                    {
                         return false;
                     }
                 }
@@ -673,7 +755,15 @@ fn scalar_array_is_read_only(
                     cleanup_actions,
                     ..
                 } => {
-                    if aliases.contains(source)
+                    let returns_shared_borrow = function
+                        .result
+                        .structural()
+                        .is_some_and(|res| is_shared_borrow_type(plan, res.structural_type));
+                    if (aliases.contains(source)
+                        && returns_shared_borrow
+                        && escape_facts
+                            .returned_borrow_escapes
+                            .contains(&function.machine))
                         || trivial_affine_locals
                             .iter()
                             .any(|(_, place, _)| aliases.contains(&place.id))
@@ -1309,5 +1399,176 @@ mod tests {
         let facts = capture_source_publication(&plan).unwrap();
         verify_source_publication(&plan, &facts).unwrap();
         assert!(facts.functions()[0].byte_literal(operation).is_none());
+    }
+
+    #[test]
+    fn element_view_passed_to_non_escaping_callee_joins_literal_pool_despite_unrelated_escape() {
+        let (mut plan, operation) = scalar_array_plan(false);
+        let arr_place = PlaceId::new(1).unwrap();
+        let view_place = PlaceId::new(3).unwrap();
+        let u32_ty = StructuralTypeId::new(1).unwrap();
+        let view_ty = StructuralTypeId::new(4).unwrap();
+        let mut names = terminal_psi::TerminalIdentityTableBuilder::default();
+        let view_ident = names.intern("@[u32]");
+        let mut types = plan.structural_types.as_slice().to_vec();
+        types.push(terminal_psi::StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: view_ty,
+            identity: view_ident,
+            owns_linear_claim: false,
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::ElementView {
+                element: u32_ty,
+                access: Some(StructuralAccess::SharedBorrow),
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        });
+        plan.structural_types = types.into();
+        let helper = MachineId::new(2).unwrap();
+        let unrelated = MachineId::new(3).unwrap();
+        plan.functions.push(AbstractFunction {
+            machine: helper,
+            attachment: None,
+            entry: BlockId::new(1).unwrap(),
+            parameters: Vec::new(),
+            structural_parameters: Vec::new(),
+            result: AbstractFunctionResult::Unit,
+            entry_claims: Vec::new(),
+            block_entry_claims: Vec::new(),
+            published_service_ceiling: Vec::new(),
+            blocks: vec![AbstractBlock {
+                block: BlockId::new(1).unwrap(),
+                parameters: Vec::new(),
+                structural_parameters: Vec::new(),
+                operations: vec![Operation::ReturnUnit {
+                    psi_edge: EdgeId::new(1).unwrap(),
+                    cleanup_actions: Vec::new(),
+                }],
+            }],
+        });
+        plan.functions.push(AbstractFunction {
+            machine: unrelated,
+            attachment: None,
+            entry: BlockId::new(1).unwrap(),
+            parameters: Vec::new(),
+            structural_parameters: Vec::new(),
+            result: AbstractFunctionResult::Unit,
+            entry_claims: Vec::new(),
+            block_entry_claims: Vec::new(),
+            published_service_ceiling: Vec::new(),
+            blocks: vec![AbstractBlock {
+                block: BlockId::new(1).unwrap(),
+                parameters: Vec::new(),
+                structural_parameters: Vec::new(),
+                operations: vec![
+                    Operation::ObserveStorageLocation {
+                        query: terminal_psi::StorageLocationQuery::Address,
+                        psi_operation: OperationId::new(1).unwrap(),
+                        result: abstract_operations::AbstractResult {
+                            value: ValueId::new(1).unwrap(),
+                            scalar_type: semantic_vocabulary::ScalarType::Integer(
+                                semantic_vocabulary::IntegerType::new(
+                                    semantic_vocabulary::IntegerSign::Unsigned,
+                                    64,
+                                )
+                                .unwrap(),
+                            ),
+                        },
+                        source: PlaceId::new(1).unwrap(),
+                        path: Vec::new(),
+                    },
+                    Operation::ReturnUnit {
+                        psi_edge: EdgeId::new(1).unwrap(),
+                        cleanup_actions: Vec::new(),
+                    },
+                ],
+            }],
+        });
+        let ops = &mut plan.functions[0].blocks[0].operations;
+        let ret = ops.pop().unwrap();
+        ops.push(Operation::EstablishElementView {
+            psi_operation: OperationId::new(6).unwrap(),
+            result: terminal_psi::StructuralOperationResult {
+                place: view_place,
+                structural_type: view_ty,
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            },
+            destination: view_place,
+            source: terminal_psi::StructuralArgument::whole(
+                arr_place,
+                StructuralAccess::SharedBorrow,
+            ),
+            element: u32_ty,
+            region: terminal_psi::ElementViewRegion::WholeCollection,
+        });
+        ops.push(Operation::CallStructural {
+            psi_operation: OperationId::new(7).unwrap(),
+            suspension_crossing: None,
+            callee: target_vocabulary::NativeCallTarget::Machine(helper),
+            opening: None,
+            arguments: Vec::new(),
+            structural_arguments: vec![terminal_psi::StructuralArgument::whole(
+                view_place,
+                StructuralAccess::SharedBorrow,
+            )],
+            claim_transfers: Vec::new(),
+            result: abstract_operations::AbstractStructuralCallResult::Unit,
+            requirement_obligations: Vec::new(),
+            crash_continuations: Vec::new(),
+        });
+        ops.push(ret);
+        let facts = capture_source_publication(&plan).unwrap();
+        verify_source_publication(&plan, &facts).unwrap();
+        assert!(facts.functions()[0].byte_literal(operation).is_some());
+
+        // Passing the same view to an escaping callee must stay off the literal pool.
+        let call_idx = plan.functions[0].blocks[0].operations.len() - 2;
+        if let Operation::CallStructural { callee, .. } =
+            &mut plan.functions[0].blocks[0].operations[call_idx]
+        {
+            *callee = target_vocabulary::NativeCallTarget::Machine(unrelated);
+        }
+        let facts = capture_source_publication(&plan).unwrap();
+        verify_source_publication(&plan, &facts).unwrap();
+        assert!(facts.functions()[0].byte_literal(operation).is_none());
+    }
+
+    #[test]
+    fn constant_scalar_array_returned_by_value_joins_literal_pool() {
+        let (mut plan, operation) = scalar_array_plan(false);
+        let arr_place = PlaceId::new(1).unwrap();
+        let array_ty = StructuralTypeId::new(2).unwrap();
+        plan.functions[0].result =
+            AbstractFunctionResult::Structural(terminal_psi::StructuralResultDeclaration {
+                place: PlaceId::new(9).unwrap(),
+                structural_type: array_ty,
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                reference_sources: Vec::new(),
+            });
+        let ops = &mut plan.functions[0].blocks[0].operations;
+        ops.pop();
+        ops.push(Operation::ReturnStructural {
+            psi_edge: EdgeId::new(1).unwrap(),
+            source: arr_place,
+            returned_claims: Vec::new(),
+            trivial_affine_locals: Vec::new(),
+            cleanup_actions: Vec::new(),
+        });
+        let facts = capture_source_publication(&plan).unwrap();
+        verify_source_publication(&plan, &facts).unwrap();
+        assert!(facts.functions()[0].byte_literal(operation).is_some());
     }
 }

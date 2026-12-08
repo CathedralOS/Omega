@@ -1310,6 +1310,11 @@ impl TerminalExecution<'_> {
                 | PackedIntegerBinaryOperation::CmpEqU8x16
                 | PackedIntegerBinaryOperation::CmpGtI8x16
                 | PackedIntegerBinaryOperation::BitAndU8x16
+                | PackedIntegerBinaryOperation::BitAndNotU8x16
+                | PackedIntegerBinaryOperation::BitAndU16x8
+                | PackedIntegerBinaryOperation::BitAndNotU16x8
+                | PackedIntegerBinaryOperation::BitOrU16x8
+                | PackedIntegerBinaryOperation::BitXorU16x8
                 | PackedIntegerBinaryOperation::BitAndU32x4
                 | PackedIntegerBinaryOperation::BitAndNotU32x4
                 | PackedIntegerBinaryOperation::BitXorU32x4
@@ -1525,6 +1530,39 @@ impl TerminalExecution<'_> {
                     let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
                     (0..16).map(|i| (l[i] & r[i]) & 0xff).collect()
                 }
+                PackedIntegerBinaryOperation::BitAndNotU8x16 => {
+                    let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
+                    (0..16).map(|i| ((!l[i]) & r[i]) & 0xff).collect()
+                }
+                PackedIntegerBinaryOperation::BitAndU16x8 => {
+                    let l: [u64; 8] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 8] = self.packed_input_u64_lanes(right, input_check)?;
+                    (0..8)
+                        .map(|i| u64::from((l[i] as u16) & (r[i] as u16)))
+                        .collect()
+                }
+                PackedIntegerBinaryOperation::BitAndNotU16x8 => {
+                    let l: [u64; 8] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 8] = self.packed_input_u64_lanes(right, input_check)?;
+                    (0..8)
+                        .map(|i| u64::from((!(l[i] as u16)) & (r[i] as u16)))
+                        .collect()
+                }
+                PackedIntegerBinaryOperation::BitOrU16x8 => {
+                    let l: [u64; 8] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 8] = self.packed_input_u64_lanes(right, input_check)?;
+                    (0..8)
+                        .map(|i| u64::from((l[i] as u16) | (r[i] as u16)))
+                        .collect()
+                }
+                PackedIntegerBinaryOperation::BitXorU16x8 => {
+                    let l: [u64; 8] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 8] = self.packed_input_u64_lanes(right, input_check)?;
+                    (0..8)
+                        .map(|i| u64::from((l[i] as u16) ^ (r[i] as u16)))
+                        .collect()
+                }
                 PackedIntegerBinaryOperation::BitAndU32x4 => {
                     let l: [u64; 4] = self.packed_input_u64_lanes(left, input_check)?;
                     let r: [u64; 4] = self.packed_input_u64_lanes(right, input_check)?;
@@ -1729,6 +1767,53 @@ impl TerminalExecution<'_> {
         }
         if let OperationKind::PackedIntegerBinary {
             operation:
+                op @ (PackedIntegerBinaryOperation::BitAndI8x16
+                | PackedIntegerBinaryOperation::BitAndNotI8x16
+                | PackedIntegerBinaryOperation::BitOrI8x16
+                | PackedIntegerBinaryOperation::BitXorI8x16),
+            left,
+            right,
+        } = &operation.kind
+        {
+            let result_int = terminal_semantics::packed_integer_array_type(
+                types.values(),
+                result.structural_type,
+                *op,
+                PackedArrayRole::Result,
+            )
+            .ok_or(malformed())?;
+            let l_arr = self.packed_input_i64_lanes::<16>(left, |ty| {
+                (ty == result.structural_type).then_some(result_int)
+            })?;
+            let r_arr = self.packed_input_i64_lanes::<16>(right, |ty| {
+                (ty == result.structural_type).then_some(result_int)
+            })?;
+            let elements = (0..16).map(|i| {
+                let lv = l_arr[i] as i8;
+                let rv = r_arr[i] as i8;
+                let v = match op {
+                    PackedIntegerBinaryOperation::BitAndI8x16 => lv & rv,
+                    PackedIntegerBinaryOperation::BitAndNotI8x16 => (!lv) & rv,
+                    PackedIntegerBinaryOperation::BitOrI8x16 => lv | rv,
+                    PackedIntegerBinaryOperation::BitXorI8x16 => lv ^ rv,
+                    _ => unreachable!(),
+                };
+                Ok(TerminalScalarValue::Integer {
+                    scalar_type: result_int,
+                    value: semantic_vocabulary::IntegerValue::Signed(i128::from(v)),
+                })
+            });
+            let snapshot = TerminalScalarArrayValue::collect(
+                result.structural_type,
+                Vec::new(),
+                16,
+                elements,
+                self.account.as_ref(),
+            )?;
+            return self.scalar_array_values.publish(result.place, snapshot);
+        }
+        if let OperationKind::PackedIntegerBinary {
+            operation:
                 op @ (PackedIntegerBinaryOperation::WrappingAddI32x4
                 | PackedIntegerBinaryOperation::WrappingMulI32x4
                 | PackedIntegerBinaryOperation::WrappingSubI32x4
@@ -1738,7 +1823,11 @@ impl TerminalExecution<'_> {
                 | PackedIntegerBinaryOperation::UnpackLowDoublewordsI32x4
                 | PackedIntegerBinaryOperation::UnpackHighDoublewordsI32x4
                 | PackedIntegerBinaryOperation::UnpackLowQuadwordsI32x4
-                | PackedIntegerBinaryOperation::UnpackHighQuadwordsI32x4),
+                | PackedIntegerBinaryOperation::UnpackHighQuadwordsI32x4
+                | PackedIntegerBinaryOperation::BitAndI32x4
+                | PackedIntegerBinaryOperation::BitAndNotI32x4
+                | PackedIntegerBinaryOperation::BitOrI32x4
+                | PackedIntegerBinaryOperation::BitXorI32x4),
             left,
             right,
         } = &operation.kind
@@ -1797,6 +1886,10 @@ impl TerminalExecution<'_> {
                         }
                         PackedIntegerBinaryOperation::MinI32x4 => lv.min(rv),
                         PackedIntegerBinaryOperation::MaxI32x4 => lv.max(rv),
+                        PackedIntegerBinaryOperation::BitAndI32x4 => lv & rv,
+                        PackedIntegerBinaryOperation::BitAndNotI32x4 => (!lv) & rv,
+                        PackedIntegerBinaryOperation::BitOrI32x4 => lv | rv,
+                        PackedIntegerBinaryOperation::BitXorI32x4 => lv ^ rv,
                         _ => unreachable!(),
                     }
                 }),
@@ -2140,6 +2233,48 @@ impl TerminalExecution<'_> {
                 Ok(TerminalScalarValue::Integer {
                     scalar_type: result_int,
                     value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(word)),
+                })
+            });
+            let snapshot = TerminalScalarArrayValue::collect(
+                result.structural_type,
+                Vec::new(),
+                4,
+                elements,
+                self.account.as_ref(),
+            )?;
+            return self.scalar_array_values.publish(result.place, snapshot);
+        }
+        if let OperationKind::PackedIntegerUnary {
+            operation:
+                op @ (PackedIntegerUnaryOperation::ShiftLeftI32x4 { .. }
+                | PackedIntegerUnaryOperation::ShiftRightLogicalI32x4 { .. }),
+            source,
+        } = &operation.kind
+        {
+            let check = |ty, role| {
+                terminal_semantics::packed_integer_unary_array_type(types.values(), ty, *op, role)
+            };
+            let result_int =
+                check(result.structural_type, PackedArrayRole::Result).ok_or(malformed())?;
+            let in_arr: [i64; 4] =
+                self.packed_input_i64_lanes(source, |ty| check(ty, PackedArrayRole::Input))?;
+            let out_vals: [i32; 4] = match *op {
+                PackedIntegerUnaryOperation::ShiftLeftI32x4 { count: c @ 0..=31 } => {
+                    std::array::from_fn(|i| ((in_arr[i] as i32 as u32) << c) as i32)
+                }
+                PackedIntegerUnaryOperation::ShiftRightLogicalI32x4 { count: c @ 0..=31 } => {
+                    std::array::from_fn(|i| ((in_arr[i] as i32 as u32) >> c) as i32)
+                }
+                PackedIntegerUnaryOperation::ShiftLeftI32x4 { .. }
+                | PackedIntegerUnaryOperation::ShiftRightLogicalI32x4 { .. } => {
+                    return Err(malformed());
+                }
+                _ => unreachable!(),
+            };
+            let elements = out_vals.into_iter().map(|v| {
+                Ok(TerminalScalarValue::Integer {
+                    scalar_type: result_int,
+                    value: semantic_vocabulary::IntegerValue::Signed(i128::from(v)),
                 })
             });
             let snapshot = TerminalScalarArrayValue::collect(
@@ -2545,6 +2680,8 @@ fn packed_binary_lanes(
         CmpGtI16x8 => std::array::from_fn(|i| if left[i] > right[i] { -1 } else { 0 }),
         BitAndI16x8 => std::array::from_fn(|i| left[i] & right[i]),
         BitAndNotI16x8 => std::array::from_fn(|i| (!left[i]) & right[i]),
+        BitOrI16x8 => std::array::from_fn(|i| left[i] | right[i]),
+        BitXorI16x8 => std::array::from_fn(|i| left[i] ^ right[i]),
         AbsDiffI16x8 => std::array::from_fn(|i| {
             (i32::from(left[i]) - i32::from(right[i])).unsigned_abs() as u16 as i16
         }),
@@ -2567,6 +2704,19 @@ fn packed_binary_lanes(
         | CmpEqU8x16
         | CmpGtI8x16
         | BitAndU8x16
+        | BitAndNotU8x16
+        | BitAndU16x8
+        | BitAndNotU16x8
+        | BitOrU16x8
+        | BitXorU16x8
+        | BitAndI8x16
+        | BitAndNotI8x16
+        | BitOrI8x16
+        | BitXorI8x16
+        | BitAndI32x4
+        | BitAndNotI32x4
+        | BitOrI32x4
+        | BitXorI32x4
         | BitAndU32x4
         | BitAndNotU32x4
         | BitXorU32x4
@@ -2674,6 +2824,8 @@ fn packed_unary_lanes(
         | MovemaskU8x16
         | ShiftLeftU32x4 { .. }
         | ShiftRightLogicalU32x4 { .. }
+        | ShiftLeftI32x4 { .. }
+        | ShiftRightLogicalI32x4 { .. }
         | ShiftLeftU64x2 { .. }
         | ShiftRightLogicalU64x2 { .. }
         | AbsI8x16

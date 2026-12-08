@@ -63,6 +63,23 @@ pub enum PackedIntegerPrimitive {
     BitAndNotU32x4,
     BitXorU32x4,
     BitOrU32x4,
+    BitAndI32x4,
+    BitAndNotI32x4,
+    BitOrI32x4,
+    BitXorI32x4,
+    BitOrI16x8,
+    BitXorI16x8,
+    BitAndU16x8,
+    BitAndNotU16x8,
+    BitOrU16x8,
+    BitXorU16x8,
+    BitAndI8x16,
+    BitAndNotI8x16,
+    BitOrI8x16,
+    BitXorI8x16,
+    BitAndNotU8x16,
+    ShiftLeftI32x4,
+    ShiftRightLogicalI32x4,
     LoadLeU32x4,
     UnpackLowDoublewordsU32x4,
     UnpackHighDoublewordsU32x4,
@@ -148,7 +165,7 @@ pub enum PackedIntegerPrimitive {
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 142] = [
+    pub const ALL: [Self; 159] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -291,6 +308,23 @@ impl PackedIntegerPrimitive {
         Self::TableLookup2U8x16,
         Self::NegF32x4,
         Self::BitSelectF32x4,
+        Self::BitAndI32x4,
+        Self::BitAndNotI32x4,
+        Self::BitOrI32x4,
+        Self::BitXorI32x4,
+        Self::BitOrI16x8,
+        Self::BitXorI16x8,
+        Self::BitAndU16x8,
+        Self::BitAndNotU16x8,
+        Self::BitOrU16x8,
+        Self::BitXorU16x8,
+        Self::BitAndI8x16,
+        Self::BitAndNotI8x16,
+        Self::BitOrI8x16,
+        Self::BitXorI8x16,
+        Self::BitAndNotU8x16,
+        Self::ShiftLeftI32x4,
+        Self::ShiftRightLogicalI32x4,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -360,6 +394,23 @@ impl PackedIntegerPrimitive {
             Self::BitAndNotU32x4 => "vpandn_u32x4",
             Self::BitXorU32x4 => "vpxor_u32x4",
             Self::BitOrU32x4 => "vpor_u32x4",
+            Self::BitAndI32x4 => "vpand_i32x4",
+            Self::BitAndNotI32x4 => "vpandn_i32x4",
+            Self::BitOrI32x4 => "vpor_i32x4",
+            Self::BitXorI32x4 => "vpxor_i32x4",
+            Self::BitOrI16x8 => "vpor_i16x8",
+            Self::BitXorI16x8 => "vpxor_i16x8",
+            Self::BitAndU16x8 => "vpand_u16x8",
+            Self::BitAndNotU16x8 => "vpandn_u16x8",
+            Self::BitOrU16x8 => "vpor_u16x8",
+            Self::BitXorU16x8 => "vpxor_u16x8",
+            Self::BitAndI8x16 => "vpand_i8x16",
+            Self::BitAndNotI8x16 => "vpandn_i8x16",
+            Self::BitOrI8x16 => "vpor_i8x16",
+            Self::BitXorI8x16 => "vpxor_i8x16",
+            Self::BitAndNotU8x16 => "vpandn_u8x16",
+            Self::ShiftLeftI32x4 => "vpslld_i32x4",
+            Self::ShiftRightLogicalI32x4 => "vpsrld_i32x4",
             Self::LoadLeU32x4 => "vload_le_u32x4",
             Self::UnpackLowDoublewordsU32x4 => "vpunpckldq_u32x4",
             Self::UnpackHighDoublewordsU32x4 => "vpunpckhdq_u32x4",
@@ -491,6 +542,21 @@ impl PackedIntegerPrimitive {
             | Self::BitAndNotU32x4
             | Self::BitXorU32x4
             | Self::BitOrU32x4
+            | Self::BitAndI32x4
+            | Self::BitAndNotI32x4
+            | Self::BitOrI32x4
+            | Self::BitXorI32x4
+            | Self::BitOrI16x8
+            | Self::BitXorI16x8
+            | Self::BitAndU16x8
+            | Self::BitAndNotU16x8
+            | Self::BitOrU16x8
+            | Self::BitXorU16x8
+            | Self::BitAndI8x16
+            | Self::BitAndNotI8x16
+            | Self::BitOrI8x16
+            | Self::BitXorI8x16
+            | Self::BitAndNotU8x16
             | Self::UnpackLowDoublewordsU32x4
             | Self::UnpackHighDoublewordsU32x4
             | Self::UnpackLowQuadwordsU32x4
@@ -580,6 +646,8 @@ impl PackedIntegerPrimitive {
             | Self::MovemaskU8x16
             | Self::ShiftLeftU32x4
             | Self::ShiftRightLogicalU32x4
+            | Self::ShiftLeftI32x4
+            | Self::ShiftRightLogicalI32x4
             | Self::LoadLeU32x4
             | Self::SplatF32x8
             | Self::HsumF32x8
@@ -606,6 +674,8 @@ impl PackedIntegerPrimitive {
             | Self::RoundingShiftRightI32x4
             | Self::ShiftLeftU32x4
             | Self::ShiftRightLogicalU32x4
+            | Self::ShiftLeftI32x4
+            | Self::ShiftRightLogicalI32x4
             | Self::ShiftLeftI16x8
             | Self::ShiftRightLogicalI16x8
             | Self::ShiftLeftU64x2
@@ -631,3 +701,4 @@ impl PackedIntegerPrimitive {
         })
     }
 }
+

@@ -120,6 +120,8 @@ pub const fn packed_primitive_features(
         | P::MovemaskU8x16
         | P::ShiftLeftU32x4
         | P::ShiftRightLogicalU32x4
+        | P::ShiftLeftI32x4
+        | P::ShiftRightLogicalI32x4
         | P::ShiftLeftI16x8
         | P::ShiftRightLogicalI16x8
         | P::ShiftLeftU64x2
@@ -131,6 +133,21 @@ pub const fn packed_primitive_features(
         | P::BitAndNotU32x4
         | P::BitXorU32x4
         | P::BitOrU32x4
+        | P::BitAndI32x4
+        | P::BitAndNotI32x4
+        | P::BitOrI32x4
+        | P::BitXorI32x4
+        | P::BitOrI16x8
+        | P::BitXorI16x8
+        | P::BitAndU16x8
+        | P::BitAndNotU16x8
+        | P::BitOrU16x8
+        | P::BitXorU16x8
+        | P::BitAndI8x16
+        | P::BitAndNotI8x16
+        | P::BitOrI8x16
+        | P::BitXorI8x16
+        | P::BitAndNotU8x16
         | P::LoadLeU32x4
         | P::UnpackLowDoublewordsU32x4
         | P::UnpackHighDoublewordsU32x4

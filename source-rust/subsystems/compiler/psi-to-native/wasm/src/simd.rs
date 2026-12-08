@@ -459,7 +459,8 @@ pub fn emit_packed_integer_unary(
                 Instruction::I32Store(MemArg::new(1, 0)),
             ]);
         }
-        PackedIntegerUnaryOperation::ShiftLeftU32x4 { count } => {
+        PackedIntegerUnaryOperation::ShiftLeftU32x4 { count }
+        | PackedIntegerUnaryOperation::ShiftLeftI32x4 { count } => {
             out.extend([
                 Instruction::LocalGet(dst_ptr),
                 Instruction::LocalGet(src_ptr),
@@ -469,7 +470,8 @@ pub fn emit_packed_integer_unary(
                 v128_store(0),
             ]);
         }
-        PackedIntegerUnaryOperation::ShiftRightLogicalU32x4 { count } => {
+        PackedIntegerUnaryOperation::ShiftRightLogicalU32x4 { count }
+        | PackedIntegerUnaryOperation::ShiftRightLogicalI32x4 { count } => {
             out.extend([
                 Instruction::LocalGet(dst_ptr),
                 Instruction::LocalGet(src_ptr),
@@ -641,11 +643,18 @@ pub fn emit_packed_integer_binary(
         }
         PackedIntegerBinaryOperation::BitAndI16x8
         | PackedIntegerBinaryOperation::BitAndU8x16
-        | PackedIntegerBinaryOperation::BitAndU32x4 => {
+        | PackedIntegerBinaryOperation::BitAndU32x4
+        | PackedIntegerBinaryOperation::BitAndI32x4
+        | PackedIntegerBinaryOperation::BitAndU16x8
+        | PackedIntegerBinaryOperation::BitAndI8x16 => {
             emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_V128_AND, out);
         }
         PackedIntegerBinaryOperation::BitAndNotI16x8
-        | PackedIntegerBinaryOperation::BitAndNotU32x4 => {
+        | PackedIntegerBinaryOperation::BitAndNotU32x4
+        | PackedIntegerBinaryOperation::BitAndNotI32x4
+        | PackedIntegerBinaryOperation::BitAndNotU16x8
+        | PackedIntegerBinaryOperation::BitAndNotI8x16
+        | PackedIntegerBinaryOperation::BitAndNotU8x16 => {
             // Semantics: !left & right == v128.andnot(right, left).
             out.extend([
                 Instruction::LocalGet(dst_ptr),
@@ -667,10 +676,20 @@ pub fn emit_packed_integer_binary(
         PackedIntegerBinaryOperation::WrappingMulI32x4 => {
             emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I32X4_MUL, out);
         }
-        PackedIntegerBinaryOperation::BitXorU64x2 | PackedIntegerBinaryOperation::BitXorU32x4 => {
+        PackedIntegerBinaryOperation::BitXorU64x2
+        | PackedIntegerBinaryOperation::BitXorU32x4
+        | PackedIntegerBinaryOperation::BitXorI32x4
+        | PackedIntegerBinaryOperation::BitXorI16x8
+        | PackedIntegerBinaryOperation::BitXorU16x8
+        | PackedIntegerBinaryOperation::BitXorI8x16 => {
             emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_V128_XOR, out);
         }
-        PackedIntegerBinaryOperation::BitOrU8x16 | PackedIntegerBinaryOperation::BitOrU32x4 => {
+        PackedIntegerBinaryOperation::BitOrU8x16
+        | PackedIntegerBinaryOperation::BitOrU32x4
+        | PackedIntegerBinaryOperation::BitOrI32x4
+        | PackedIntegerBinaryOperation::BitOrI16x8
+        | PackedIntegerBinaryOperation::BitOrU16x8
+        | PackedIntegerBinaryOperation::BitOrI8x16 => {
             emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_V128_OR, out);
         }
         PackedIntegerBinaryOperation::CmpEqU8x16 => {

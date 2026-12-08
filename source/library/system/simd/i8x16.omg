@@ -147,36 +147,46 @@ public machine bit_and(
     left: @|simd|::Lanes<i8, 16>,
     right: @|simd|::Lanes<i8, 16>
 ) -> |simd|::Lanes<i8, 16> {
-    let l: |simd|::Lanes<u8, 16> = to_u8x16(left);
-    let r: |simd|::Lanes<u8, 16> = to_u8x16(right);
-    let out: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@l, @r);
-    from_u8x16(@out)
+    mutable values: [i8; 16];
+    asm { vpand_i8x16 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+public machine bit_and_not(
+    mask_lanes: @|simd|::Lanes<i8, 16>,
+    value: @|simd|::Lanes<i8, 16>
+) -> |simd|::Lanes<i8, 16> {
+    mutable values: [i8; 16];
+    asm { vpandn_i8x16 values, mask_lanes.values, value.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine bit_or(
     left: @|simd|::Lanes<i8, 16>,
     right: @|simd|::Lanes<i8, 16>
 ) -> |simd|::Lanes<i8, 16> {
-    let l: |simd|::Lanes<u8, 16> = to_u8x16(left);
-    let r: |simd|::Lanes<u8, 16> = to_u8x16(right);
-    let out: |simd|::Lanes<u8, 16> = |u8x16|::bit_or(@l, @r);
-    from_u8x16(@out)
+    mutable values: [i8; 16];
+    asm { vpor_i8x16 values, left.values, right.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine bit_xor(
     left: @|simd|::Lanes<i8, 16>,
     right: @|simd|::Lanes<i8, 16>
 ) -> |simd|::Lanes<i8, 16> {
-    let l: |simd|::Lanes<u8, 16> = to_u8x16(left);
-    let r: |simd|::Lanes<u8, 16> = to_u8x16(right);
-    let out: |simd|::Lanes<u8, 16> = |u8x16|::bit_xor(@l, @r);
-    from_u8x16(@out)
+    mutable values: [i8; 16];
+    asm { vpxor_i8x16 values, left.values, right.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine bit_not(input: @|simd|::Lanes<i8, 16>) -> |simd|::Lanes<i8, 16> {
-    let raw: |simd|::Lanes<u8, 16> = to_u8x16(input);
-    let out: |simd|::Lanes<u8, 16> = |u8x16|::bit_not(@raw);
-    from_u8x16(@out)
+    let ones: [i8; 16] = [
+        -1i8, -1i8, -1i8, -1i8, -1i8, -1i8, -1i8, -1i8,
+        -1i8, -1i8, -1i8, -1i8, -1i8, -1i8, -1i8, -1i8
+    ];
+    mutable values: [i8; 16];
+    asm { vpxor_i8x16 values, input.values, ones }
+    |simd|::Lanes { values: values }
 }
 
 public machine cmp_eq(

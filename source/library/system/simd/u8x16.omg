@@ -120,8 +120,9 @@ public machine bit_and_not(
     mask_lanes: @|simd|::Lanes<u8, 16>,
     value: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16> {
-    let inv: |simd|::Lanes<u8, 16> = bit_not(mask_lanes);
-    bit_and(@inv, value)
+    mutable values: [u8; 16];
+    asm { vpandn_u8x16 values, mask_lanes.values, value.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine wrapping_sub(

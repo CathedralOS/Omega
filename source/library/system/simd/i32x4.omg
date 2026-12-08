@@ -163,64 +163,61 @@ public machine shift_left<const Count: u64>(
     input: @|simd|::Lanes<i32, 4>
 ) -> |simd|::Lanes<i32, 4>
 requires Count < 32u64 {
-    let raw: |simd|::Lanes<u32, 4> = to_u32x4(input);
-    let out: |simd|::Lanes<u32, 4> = |u32x4|::shift_left::<Count>(@raw);
-    from_u32x4(@out)
+    mutable values: [i32; 4];
+    asm { vpslld_i32x4 values, input.values, Count }
+    |simd|::Lanes { values: values }
 }
 
 public machine shift_right_logical<const Count: u64>(
     input: @|simd|::Lanes<i32, 4>
 ) -> |simd|::Lanes<i32, 4>
 requires Count < 32u64 {
-    let raw: |simd|::Lanes<u32, 4> = to_u32x4(input);
-    let out: |simd|::Lanes<u32, 4> = |u32x4|::shift_right::<Count>(@raw);
-    from_u32x4(@out)
+    mutable values: [i32; 4];
+    asm { vpsrld_i32x4 values, input.values, Count }
+    |simd|::Lanes { values: values }
 }
 
 public machine bit_and(
     left: @|simd|::Lanes<i32, 4>,
     right: @|simd|::Lanes<i32, 4>
 ) -> |simd|::Lanes<i32, 4> {
-    let l: |simd|::Lanes<u32, 4> = to_u32x4(left);
-    let r: |simd|::Lanes<u32, 4> = to_u32x4(right);
-    let out: |simd|::Lanes<u32, 4> = |u32x4|::bit_and(@l, @r);
-    from_u32x4(@out)
+    mutable values: [i32; 4];
+    asm { vpand_i32x4 values, left.values, right.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine bit_and_not(
     mask_lanes: @|simd|::Lanes<i32, 4>,
     value: @|simd|::Lanes<i32, 4>
 ) -> |simd|::Lanes<i32, 4> {
-    let m: |simd|::Lanes<u32, 4> = to_u32x4(mask_lanes);
-    let v: |simd|::Lanes<u32, 4> = to_u32x4(value);
-    let out: |simd|::Lanes<u32, 4> = |u32x4|::bit_and_not(@m, @v);
-    from_u32x4(@out)
+    mutable values: [i32; 4];
+    asm { vpandn_i32x4 values, mask_lanes.values, value.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine bit_or(
     left: @|simd|::Lanes<i32, 4>,
     right: @|simd|::Lanes<i32, 4>
 ) -> |simd|::Lanes<i32, 4> {
-    let l: |simd|::Lanes<u32, 4> = to_u32x4(left);
-    let r: |simd|::Lanes<u32, 4> = to_u32x4(right);
-    let out: |simd|::Lanes<u32, 4> = |u32x4|::bit_or(@l, @r);
-    from_u32x4(@out)
+    mutable values: [i32; 4];
+    asm { vpor_i32x4 values, left.values, right.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine bit_xor(
     left: @|simd|::Lanes<i32, 4>,
     right: @|simd|::Lanes<i32, 4>
 ) -> |simd|::Lanes<i32, 4> {
-    let l: |simd|::Lanes<u32, 4> = to_u32x4(left);
-    let r: |simd|::Lanes<u32, 4> = to_u32x4(right);
-    let out: |simd|::Lanes<u32, 4> = |u32x4|::bit_xor(@l, @r);
-    from_u32x4(@out)
+    mutable values: [i32; 4];
+    asm { vpxor_i32x4 values, left.values, right.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine bit_not(input: @|simd|::Lanes<i32, 4>) -> |simd|::Lanes<i32, 4> {
-    let raw: |simd|::Lanes<u32, 4> = to_u32x4(input);
-    let out: |simd|::Lanes<u32, 4> = |u32x4|::bit_not(@raw);
-    from_u32x4(@out)
+    let ones: [i32; 4] = [-1i32, -1i32, -1i32, -1i32];
+    mutable values: [i32; 4];
+    asm { vpxor_i32x4 values, input.values, ones }
+    |simd|::Lanes { values: values }
 }
 
 public machine rounding_shift_right_arithmetic<const Count: u64>(
