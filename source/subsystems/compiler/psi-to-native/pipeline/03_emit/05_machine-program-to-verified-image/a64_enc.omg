@@ -440,6 +440,106 @@ public machine enc_str_reg_typed(rt: u32, rn: u32, rm: u32, ty: u16, scaled: boo
     w as - |numeric_policy|::Wrapping
 }
 
+// Compute `rd = rn + off` for any GPR or `sp` (`rn == REG_SP`).
+// Uses 0B when `rd == rn && off == 0`, `add #imm12`, `add #hi, lsl #12` + `add #lo`,
+// or `movz/movk x17 + add` for non-SP registers above 16 MiB. Fails closed on SP > 16 MiB.
+public machine a64_add_reg_off(rd: u32, rn: u32, off: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+    transition {
+        off == 0 && rd == rn -> true,
+        off == 0 && rn == REG_SP -> emit_word(out, enc_add_imm(rd, REG_SP, 0)),
+        off == 0 -> a64_mov_rr(out, rd, rn),
+        off <= 4095 -> emit_word(out, enc_add_imm(rd, rn, off as u32)),
+        off <= 16777215 -> emit_split(rd, rn, off as u32, out),
+        rn != REG_SP -> (emit_mov_imm64(out, REG_X17, off) && emit_word(out, enc_add_reg(rd, rn, REG_X17))),
+        _ -> false
+    }
+    machine emit_split(rd: u32, rn: u32, off: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+        let hi: u32 = (off >> 12) & 4095;
+        let lo: u32 = off & 4095;
+        let ok_hi: bool = emit_word(out, enc_add_imm_lsl12(rd, rn, hi));
+        ok_hi && match lo == 0 {
+            true -> true,
+            _ -> emit_word(out, enc_add_imm(rd, rd, lo))
+        }
+    }
+}
+
+// Unsigned-immediate scaled scalar load `[xn, #byte_off]` (caller ensures alignment and `byte_off <= 4095 * sz`).
+public machine enc_ldr_uimm_typed(rt: u32, rn: u32, byte_off: u32, ty: u16) -> u32 terminates? {
+    let sz: u64 = |fir|::scalar_byte_size(ty);
+    let sig: bool = |fir|::is_signed_type(ty);
+    let op: u32 = match {
+        sz == 1 && !sig -> 960495616u32,   // LDRB  Wt, [Xn, #imm12]   (0x39400000)
+        sz == 1 && sig  -> 964689920u32,   // LDRSB Xt, [Xn, #imm12]   (0x39800000)
+        sz == 2 && !sig -> 2034237440u32,  // LDRH  Wt, [Xn, #imm12*2] (0x79400000)
+        sz == 2 && sig  -> 2038431744u32,  // LDRSH Xt, [Xn, #imm12*2] (0x79800000)
+        sz == 4 && !sig -> 3107979264u32,  // LDR   Wt, [Xn, #imm12*4] (0xB9400000)
+        sz == 4 && sig  -> 3112173568u32,  // LDRSW Xt, [Xn, #imm12*4] (0xB9800000)
+        _               -> 4181721088u32   // LDR   Xt, [Xn, #imm12*8] (0xF9400000)
+    };
+    let imm12: u32 = match {
+        sz == 1 -> byte_off & 4095,
+        sz == 2 -> (byte_off >> 1) & 4095,
+        sz == 4 -> (byte_off >> 2) & 4095,
+        _       -> (byte_off >> 3) & 4095
+    };
+    let base: u32 in |numeric_policy|::Wrapping = op as + |numeric_policy|::Wrapping;
+    let w: u32 in |numeric_policy|::Wrapping = base | ((imm12 << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rt & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
+// Unsigned-immediate scaled scalar store `[xn, #byte_off]` (caller ensures alignment and `byte_off <= 4095 * sz`).
+public machine enc_str_uimm_typed(rt: u32, rn: u32, byte_off: u32, ty: u16) -> u32 terminates? {
+    let sz: u64 = |fir|::scalar_byte_size(ty);
+    let op: u32 = match {
+        sz == 1 -> 956301312u32,   // STRB Wt, [Xn, #imm12]   (0x39000000)
+        sz == 2 -> 2030043136u32,  // STRH Wt, [Xn, #imm12*2] (0x79000000)
+        sz == 4 -> 3103784960u32,  // STR  Wt, [Xn, #imm12*4] (0xB9000000)
+        _       -> 4177526784u32   // STR  Xt, [Xn, #imm12*8] (0xF9000000)
+    };
+    let imm12: u32 = match {
+        sz == 1 -> byte_off & 4095,
+        sz == 2 -> (byte_off >> 1) & 4095,
+        sz == 4 -> (byte_off >> 2) & 4095,
+        _       -> (byte_off >> 3) & 4095
+    };
+    let base: u32 in |numeric_policy|::Wrapping = op as + |numeric_policy|::Wrapping;
+    let w: u32 in |numeric_policy|::Wrapping = base | ((imm12 << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rt & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
+// General typed load `rt = *[rn + byte_off]` using scaled immediate when aligned & in range,
+// or `a64_add_reg_off(x10, rn, byte_off)` + `[x10, #0]` otherwise (clobbers x10/x17 on fallback).
+public machine a64_ldr_uimm_typed(rt: u32, rn: u32, byte_off: u64, ty: u16, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+    let sz: u64 = |fir|::scalar_byte_size(ty);
+    let direct: bool = match {
+        sz == 1 -> byte_off <= 4095,
+        sz == 2 -> (byte_off & 1) == 0 && byte_off <= 8190,
+        sz == 4 -> (byte_off & 3) == 0 && byte_off <= 16380,
+        _       -> (byte_off & 7) == 0 && byte_off <= 32760
+    };
+    transition direct {
+        true -> emit_word(out, enc_ldr_uimm_typed(rt, rn, byte_off as u32, ty)),
+        _ -> (a64_add_reg_off(REG_X10, rn, byte_off, out) && emit_word(out, enc_ldr_uimm_typed(rt, REG_X10, 0, ty)))
+    }
+}
+
+// General typed store `*[rn + byte_off] = rt` using scaled immediate when aligned & in range,
+// or `a64_add_reg_off(x10, rn, byte_off)` + `[x10, #0]` otherwise (clobbers x10/x17 on fallback).
+public machine a64_str_uimm_typed(rt: u32, rn: u32, byte_off: u64, ty: u16, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+    let sz: u64 = |fir|::scalar_byte_size(ty);
+    let direct: bool = match {
+        sz == 1 -> byte_off <= 4095,
+        sz == 2 -> (byte_off & 1) == 0 && byte_off <= 8190,
+        sz == 4 -> (byte_off & 3) == 0 && byte_off <= 16380,
+        _       -> (byte_off & 7) == 0 && byte_off <= 32760
+    };
+    transition direct {
+        true -> emit_word(out, enc_str_uimm_typed(rt, rn, byte_off as u32, ty)),
+        _ -> (a64_add_reg_off(REG_X10, rn, byte_off, out) && emit_word(out, enc_str_uimm_typed(rt, REG_X10, 0, ty)))
+    }
+}
+
 public machine enc_stp_fp_lr_pre() -> u32 terminates? {
     2847898621 // 0xA9BF7BFD: stp x29, x30, [sp, #-16]!
 }
