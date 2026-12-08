@@ -406,6 +406,40 @@ public machine enc_str_uimm(rt: u32, rn: u32, byte_off: u32) -> u32 terminates? 
     w as - |numeric_policy|::Wrapping
 }
 
+// Register-offset scalar load `[xn, xm]` (or `[xn, xm, lsl #log2(sz)]` when `scaled` and `sz > 1`).
+public machine enc_ldr_reg_typed(rt: u32, rn: u32, rm: u32, ty: u16, scaled: bool) -> u32 terminates? {
+    let sz: u64 = |fir|::scalar_byte_size(ty);
+    let sig: bool = |fir|::is_signed_type(ty);
+    let op: u32 = match {
+        sz == 1 && !sig -> 945842176u32,   // LDRB  Wt, [Xn, Xm] (0x38606800)
+        sz == 1 && sig  -> 950036480u32,   // LDRSB Xt, [Xn, Xm] (0x38A06800)
+        sz == 2 && !sig -> 2019584000u32,  // LDRH  Wt, [Xn, Xm] (0x78606800)
+        sz == 2 && sig  -> 2023778304u32,  // LDRSH Xt, [Xn, Xm] (0x78A06800)
+        sz == 4 && !sig -> 3093325824u32,  // LDR   Wt, [Xn, Xm] (0xB8606800)
+        sz == 4 && sig  -> 3097520128u32,  // LDRSW Xt, [Xn, Xm] (0xB8A06800)
+        _               -> 4167067648u32   // LDR   Xt, [Xn, Xm] (0xF8606800)
+    };
+    let s_bit: u32 = match scaled && sz > 1 { true -> 4096u32, _ -> 0u32 };
+    let base: u32 in |numeric_policy|::Wrapping = (op | s_bit) as + |numeric_policy|::Wrapping;
+    let w: u32 in |numeric_policy|::Wrapping = base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rt & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
+// Register-offset scalar store `[xn, xm]` (or `[xn, xm, lsl #log2(sz)]` when `scaled` and `sz > 1`).
+public machine enc_str_reg_typed(rt: u32, rn: u32, rm: u32, ty: u16, scaled: bool) -> u32 terminates? {
+    let sz: u64 = |fir|::scalar_byte_size(ty);
+    let op: u32 = match {
+        sz == 1 -> 941647872u32,   // STRB Wt, [Xn, Xm] (0x38206800)
+        sz == 2 -> 2015389696u32,  // STRH Wt, [Xn, Xm] (0x78206800)
+        sz == 4 -> 3089131520u32,  // STR  Wt, [Xn, Xm] (0xB8206800)
+        _       -> 4162873344u32   // STR  Xt, [Xn, Xm] (0xF8206800)
+    };
+    let s_bit: u32 = match scaled && sz > 1 { true -> 4096u32, _ -> 0u32 };
+    let base: u32 in |numeric_policy|::Wrapping = (op | s_bit) as + |numeric_policy|::Wrapping;
+    let w: u32 in |numeric_policy|::Wrapping = base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rt & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
 public machine enc_stp_fp_lr_pre() -> u32 terminates? {
     2847898621 // 0xA9BF7BFD: stp x29, x30, [sp, #-16]!
 }

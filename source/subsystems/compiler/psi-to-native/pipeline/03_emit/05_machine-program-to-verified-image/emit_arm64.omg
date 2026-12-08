@@ -834,6 +834,9 @@ machine emit_a64_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|r
         47 -> emit_word(out, enc_brk(0)),             // OP_UNREACHABLE
         57 -> emit_word(out, enc_brk(1)),             // OP_CRASH
         18 -> emit_borrow_address(ir, plan, pc, inst, out),
+        35 -> emit_slice_len_a64(ir, plan, pc, inst, out),   // OP_SLICE_LEN
+        36 -> emit_slice_read_a64(ir, plan, pc, inst, out),  // OP_SLICE_READ
+        42 -> emit_slice_write_a64(ir, plan, pc, inst, out), // OP_SLICE_WRITE
         52 -> emit_borrow_address(ir, plan, pc, inst, out),
         53 -> emit_borrow_address(ir, plan, pc, inst, out),
         71 -> emit_atomic_load_a64(prog, ir, plan, pc, inst, out),  // OP_ATOMIC_LOAD
@@ -877,6 +880,86 @@ machine emit_a64_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|r
         177 -> |a64s|::emit_byte_obs_a64(ir, plan, pc, inst, out),// OP_BYTE_OBS
         179 -> emit_int_bit_op_a64(ir, plan, pc, inst, out), // OP_INT_BIT_OP
         _  -> true
+    }
+    machine load_slice_hdr_a64(plan: @|ra|::RegAllocPlan, pid: u64, dst_r: u32, out: @mutable |obuf|::OutputBuffer) -> bool
+    requires pid > 0, pid < 128 terminates? {
+        let pr: u8 = plan.place_reg[pid];
+        match pr != |ra|::REG_NONE {
+            true -> |enc|::a64_mov_rr(out, dst_r, pr as u32),
+            _ -> emit_word(out, enc_ldr_uimm(dst_r, REG_SP, |enc|::place_off(pid)))
+        }
+    }
+    machine slice_stride_shift_a64(stride: u64) -> u32 terminates? {
+        match stride {
+            2 -> 1,
+            4 -> 2,
+            8 -> 3,
+            _ -> 0
+        }
+    }
+    machine emit_slice_len_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+        transition inst.arg0 > 0 && inst.arg0 <= ir.place_count && inst.arg0 < 128 && inst.dst > 0 && inst.dst <= ir.val_count && inst.dst < 1024 {
+            true -> do_len(plan, pc, inst.arg0, inst.dst, out),
+            _ -> false
+        }
+        machine do_len(plan: @|ra|::RegAllocPlan, pc: u64, pid: u64, dst: u64, out: @mutable |obuf|::OutputBuffer) -> bool
+        requires pid > 0, pid < 128 terminates? {
+            load_slice_hdr_a64(plan, pid, REG_X9, out)
+                && emit_word(out, enc_ldr_uimm(REG_X16, REG_X9, 8))
+                && |enc|::a64_store_gpr_val(plan, pc, REG_X16, dst, out)
+        }
+    }
+    machine emit_slice_read_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+        transition inst.imm == 0 && !|fir|::is_data_type(inst.type_id)
+            && inst.arg0 > 0 && inst.arg0 <= ir.place_count && inst.arg0 < 128
+            && inst.arg1 > 0 && inst.arg1 <= ir.val_count && inst.arg1 < 1024
+            && inst.dst > 0 && inst.dst <= ir.val_count && inst.dst < 1024 {
+            true -> do_sr(ir, plan, pc, inst.arg0, inst.arg1, inst.dst, inst.type_id, out),
+            _ -> false
+        }
+        machine do_sr(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, pid: u64, idx_v: u64, dst: u64, ety: u16, out: @mutable |obuf|::OutputBuffer) -> bool
+        requires pid > 0, pid < 128 terminates? {
+            let elem_ty: u16 = ir.places[pid].elem_type;
+            let stride: u64 = match elem_ty != |fir|::TY_NONE && !|fir|::is_data_type(elem_ty) {
+                true -> |fir|::scalar_byte_size(elem_ty),
+                _ -> |fir|::scalar_byte_size(ety)
+            };
+            let sz: u64 = |fir|::scalar_byte_size(ety);
+            let scaled: bool = stride == sz && sz > 1;
+            let sh: u32 = match !scaled && stride > 1 { true -> slice_stride_shift_a64(stride), _ -> 0 };
+            load_slice_hdr_a64(plan, pid, REG_X9, out)
+                && emit_word(out, enc_ldr_uimm(REG_X9, REG_X9, 0))
+                && |enc|::a64_load_val_gpr(ir, plan, pc, idx_v, REG_X10, out)
+                && match sh > 0 { true -> emit_word(out, |enc|::enc_lsl_imm(REG_X10, REG_X10, sh)), _ -> true }
+                && emit_word(out, |enc|::enc_ldr_reg_typed(REG_X16, REG_X9, REG_X10, ety, scaled))
+                && |enc|::a64_store_gpr_val(plan, pc, REG_X16, dst, out)
+        }
+    }
+    machine emit_slice_write_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+        transition inst.imm == 0 && !|fir|::is_data_type(inst.type_id)
+            && inst.dst > 0 && inst.dst <= ir.place_count && inst.dst < 128
+            && inst.arg0 > 0 && inst.arg0 <= ir.val_count && inst.arg0 < 1024
+            && inst.arg1 > 0 && inst.arg1 <= ir.val_count && inst.arg1 < 1024 {
+            true -> do_sw(ir, plan, pc, inst.dst, inst.arg0, inst.arg1, inst.type_id, out),
+            _ -> false
+        }
+        machine do_sw(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, pid: u64, idx_v: u64, val_v: u64, ety: u16, out: @mutable |obuf|::OutputBuffer) -> bool
+        requires pid > 0, pid < 128 terminates? {
+            let elem_ty: u16 = ir.places[pid].elem_type;
+            let stride: u64 = match elem_ty != |fir|::TY_NONE && !|fir|::is_data_type(elem_ty) {
+                true -> |fir|::scalar_byte_size(elem_ty),
+                _ -> |fir|::scalar_byte_size(ety)
+            };
+            let sz: u64 = |fir|::scalar_byte_size(ety);
+            let scaled: bool = stride == sz && sz > 1;
+            let sh: u32 = match !scaled && stride > 1 { true -> slice_stride_shift_a64(stride), _ -> 0 };
+            load_slice_hdr_a64(plan, pid, REG_X9, out)
+                && emit_word(out, enc_ldr_uimm(REG_X9, REG_X9, 0))
+                && |enc|::a64_load_val_gpr(ir, plan, pc, idx_v, REG_X10, out)
+                && match sh > 0 { true -> emit_word(out, |enc|::enc_lsl_imm(REG_X10, REG_X10, sh)), _ -> true }
+                && |enc|::a64_load_val_gpr(ir, plan, pc, val_v, REG_X16, out)
+                && emit_word(out, |enc|::enc_str_reg_typed(REG_X16, REG_X9, REG_X10, ety, scaled))
+        }
     }
     machine emit_borrow_address(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         transition inst.arg0 > 0 && inst.arg0 <= ir.place_count && inst.arg0 < 128 && inst.dst > 0 && inst.dst <= ir.val_count && inst.dst < 1024 {
