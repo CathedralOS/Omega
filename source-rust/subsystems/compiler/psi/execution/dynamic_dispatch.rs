@@ -16,8 +16,5 @@ pub enum TerminalDynamicReferenceOrigin {
     Invocation { carrier_type: StructuralTypeId },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct TerminalDynamicClaimPath {
-    pub argument_index: u32,
-    pub path: Vec<StructuralPathSegment>,
-}
+pub type TerminalDynamicClaimPath =
+    crate::types::descriptor_locations::DescriptorLocation<u32, StructuralPathSegment>;

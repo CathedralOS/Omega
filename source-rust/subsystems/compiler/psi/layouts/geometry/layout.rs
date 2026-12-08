@@ -335,16 +335,12 @@ pub use geometry::{
     TagImageError,
 };
 pub use layout_reports::{
-    CONVENTIONAL_RECORD_PATH_DEPTH_LIMIT, ConventionalNestedRecordSumOccurrenceLayoutReport,
-    ConventionalNestedRecordSumPathLayoutReport, ConventionalNestedRecordSumPathsLayoutReport,
-    ConventionalRecordSumChildHop, ConventionalRecordSumChildInterior,
-    ConventionalRecordSumChildLayoutReport, ConventionalRecursiveRecordSumPathsLayoutReport,
-    ConventionalSumArrayFieldLayoutReport, ConventionalSumCaseLayoutReport,
-    ConventionalSumFieldLayoutReport, ConventionalSumLayoutReport,
-    ConventionalSumPayloadFieldLayoutReport, LayoutFieldEntryReport, LayoutPlacementReport,
-    LayoutPlanReport, NativeLayoutPlanReport, PrivateCallbackLayoutDemandReport,
-    conventional_sum_layout_reports_match_for_replay, layout_placement_sort_key,
-    layout_plan_reports_match_for_replay, normalized_conventional_sum_layout_report_fingerprint,
+    CONVENTIONAL_RECORD_PATH_DEPTH_LIMIT, ConventionalSumCaseLayoutReport,
+    ConventionalSumLayoutReport, ConventionalSumPayloadFieldLayoutReport, LayoutFieldEntryReport,
+    LayoutPlacementReport, LayoutPlanReport, NativeLayoutPlanReport,
+    PrivateCallbackLayoutDemandReport, conventional_sum_layout_reports_match_for_replay,
+    layout_placement_sort_key, layout_plan_reports_match_for_replay,
+    normalized_conventional_sum_layout_report_fingerprint,
     normalized_layout_plan_report_fingerprint, normalized_native_layout_plan_report_fingerprint,
 };
 pub use materialization_records::MaterializationDiagnostic;

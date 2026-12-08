@@ -28,10 +28,12 @@ pub struct ContentIdentityReshuffle {
 impl ContentIdentityReshuffle {}
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ContentPlaceSubstitution {
-    pub source: ContentStructuralPlace,
-    pub target: ContentStructuralPlace,
+pub struct ContentSubstitution<T> {
+    pub source: T,
+    pub target: T,
 }
+
+pub type ContentPlaceSubstitution = ContentSubstitution<ContentStructuralPlace>;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ContentPartitionComposition {
@@ -79,11 +81,8 @@ pub struct ContentBoundaryBodyRequirement {
     pub substitutions: Vec<ContentBodyProjectionSubstitution>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ContentBodyProjectionSubstitution {
-    pub source: semantic_vocabulary::ContentTerm,
-    pub target: semantic_vocabulary::ContentTerm,
-}
+pub type ContentBodyProjectionSubstitution =
+    ContentSubstitution<semantic_vocabulary::ContentTerm>;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ContentBackingAddressTransport {

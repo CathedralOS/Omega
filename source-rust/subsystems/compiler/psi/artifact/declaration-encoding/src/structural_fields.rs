@@ -104,7 +104,7 @@ pub fn decode_canonical_structural_field(
     Ok((root, path))
 }
 
-fn decode_canonical_structural_path(
+pub(crate) fn decode_canonical_structural_path(
     reader: &mut Reader<'_>,
     tag_name: &'static str,
 ) -> Result<Vec<CanonicalStructuralPathSegment>, CodecError> {
@@ -121,15 +121,4 @@ fn decode_canonical_structural_path(
     })
 }
 
-pub struct FieldPath;
-impl crate::fields::Field<Vec<CanonicalStructuralPathSegment>> for FieldPath {
-    fn write(
-        writer: &mut Writer,
-        path: &Vec<CanonicalStructuralPathSegment>,
-    ) -> Result<(), CodecError> {
-        encode_canonical_structural_path(writer, path, "scalar field carrier path")
-    }
-    fn read(reader: &mut Reader<'_>) -> Result<Vec<CanonicalStructuralPathSegment>, CodecError> {
-        decode_canonical_structural_path(reader, "scalar field carrier path")
-    }
-}
+pub type FieldPath = crate::fields::Path<{ crate::fields::CANONICAL_FIELD_PATH }>;

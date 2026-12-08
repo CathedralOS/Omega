@@ -404,29 +404,73 @@ wire_record! {
     }
 }
 
-pub const DECLARED_LIFETIME_FAMILY: bool = true;
+pub const STRUCTURAL_PATH: u8 = 0;
+pub const DECLARED_LIFETIME_FAMILY: u8 = 1;
+pub const QUALIFICATION_PATH: u8 = 2;
+pub const CANONICAL_FIELD_PATH: u8 = 3;
 
-pub struct Path<const LIFETIME_FAMILY: bool = false>;
-impl<const LIFETIME_FAMILY: bool> Field<Vec<terminal_psi::StructuralPathSegment>>
-    for Path<LIFETIME_FAMILY>
-{
+pub struct Path<const MODE: u8 = STRUCTURAL_PATH>;
+impl Field<Vec<terminal_psi::StructuralPathSegment>> for Path<STRUCTURAL_PATH> {
     fn write(
         writer: &mut Writer,
         value: &Vec<terminal_psi::StructuralPathSegment>,
     ) -> Result<(), CodecError> {
-        if LIFETIME_FAMILY {
-            crate::places::encode_declared_lifetime_path(writer, value)
-        } else {
-            crate::places::encode_structural_path(writer, "operation path", value)
-        }
+        crate::places::encode_structural_path(writer, "operation path", value)
     }
     fn read(
         reader: &mut Reader<'_>,
     ) -> Result<Vec<terminal_psi::StructuralPathSegment>, CodecError> {
-        if LIFETIME_FAMILY {
-            crate::places::decode_declared_lifetime_path(reader)
-        } else {
-            crate::places::decode_structural_path(reader)
-        }
+        crate::places::decode_structural_path(reader)
+    }
+}
+
+impl Field<Vec<terminal_psi::StructuralPathSegment>> for Path<DECLARED_LIFETIME_FAMILY> {
+    fn write(
+        writer: &mut Writer,
+        value: &Vec<terminal_psi::StructuralPathSegment>,
+    ) -> Result<(), CodecError> {
+        crate::places::encode_declared_lifetime_path(writer, value)
+    }
+    fn read(
+        reader: &mut Reader<'_>,
+    ) -> Result<Vec<terminal_psi::StructuralPathSegment>, CodecError> {
+        crate::places::decode_declared_lifetime_path(reader)
+    }
+}
+
+impl Field<Vec<terminal_psi::StructuralPathSegment>> for Path<QUALIFICATION_PATH> {
+    fn write(
+        writer: &mut Writer,
+        value: &Vec<terminal_psi::StructuralPathSegment>,
+    ) -> Result<(), CodecError> {
+        crate::places::encode_qualification_path(writer, value)
+    }
+    fn read(
+        reader: &mut Reader<'_>,
+    ) -> Result<Vec<terminal_psi::StructuralPathSegment>, CodecError> {
+        crate::places::decode_qualification_path(reader)
+    }
+}
+
+impl Field<Vec<semantic_vocabulary::CanonicalStructuralPathSegment>>
+    for Path<CANONICAL_FIELD_PATH>
+{
+    fn write(
+        writer: &mut Writer,
+        path: &Vec<semantic_vocabulary::CanonicalStructuralPathSegment>,
+    ) -> Result<(), CodecError> {
+        crate::structural_fields::encode_canonical_structural_path(
+            writer,
+            path,
+            "scalar field carrier path",
+        )
+    }
+    fn read(
+        reader: &mut Reader<'_>,
+    ) -> Result<Vec<semantic_vocabulary::CanonicalStructuralPathSegment>, CodecError> {
+        crate::structural_fields::decode_canonical_structural_path(
+            reader,
+            "scalar field carrier path",
+        )
     }
 }

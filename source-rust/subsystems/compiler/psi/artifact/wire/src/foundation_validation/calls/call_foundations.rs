@@ -338,7 +338,7 @@ pub(crate) fn validate_call_machine(
     }
     for transfer in claim_transfers {
         if !contract.entry_claim_paths.iter().any(|path| {
-            path.argument_index == transfer.argument_index && path.path == transfer.path
+            path.root == transfer.argument_index && path.path == transfer.path
         }) {
             return malformed("machine call claim transfer changes the retained owned path");
         }

@@ -660,13 +660,6 @@ fn ordinary_type(
     ordinary
 }
 
-pub(crate) fn overlaps(left: &DescriptorLocation, right: &DescriptorLocation) -> bool {
-    if left.root != right.root {
-        return false;
-    }
-    crate::storage::place_paths::may_overlap(&Default::default(), &left.path, &right.path)
-}
-
 /// A store to a payload field can change its contents while preserving
 /// the case that owns it. A store to the entire sum can replace its tag.
 pub(crate) fn path_overwrites_tag(

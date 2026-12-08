@@ -193,7 +193,7 @@ pub(crate) fn encode_store_structural_field(
         StructuralStoreDisposition::ReplaceDiscardable => 118,
     });
     writer.id(destination);
-    Path::<false>::write(writer, &path)?;
+    <Path as Field<_>>::write(writer, &path)?;
     OptionalField::write(writer, &field)?;
     Argument::write(writer, &value)
 }

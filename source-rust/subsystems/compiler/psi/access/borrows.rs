@@ -47,11 +47,10 @@ pub enum TerminalBorrowPlaceSegment {
     CapturedSelector(TerminalIdentityIndex),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct TerminalBorrowPlace {
-    pub root_identity: TerminalIdentityIndex,
-    pub segments: Vec<TerminalBorrowPlaceSegment>,
-}
+pub type TerminalBorrowPlace = crate::types::descriptor_locations::DescriptorLocation<
+    TerminalIdentityIndex,
+    TerminalBorrowPlaceSegment,
+>;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TerminalReborrowRestoredCallUse {
