@@ -562,6 +562,49 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             &[0xc5, 0xf1, 0xc2, 0xc2, 0x02],
         ),
         (
+            Kind::PackedAbsI8x16,
+            Family::PackedAbsI8x16,
+            &["rdi", "rsi"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xc4, 0xe2, 0x79, 0x1c, 0xc0, 0xf3, 0x0f, 0x7f, 0x06,
+            ],
+        ),
+        (
+            Kind::PackedAbsI32x4,
+            Family::PackedAbsI32x4,
+            &["rdi", "rsi"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xc4, 0xe2, 0x79, 0x1e, 0xc0, 0xf3, 0x0f, 0x7f, 0x06,
+            ],
+        ),
+        (
+            Kind::PackedAbsI8x16Reg,
+            Family::PackedAbsI8x16Reg,
+            &["xmm1", "xmm0"],
+            &[0xc4, 0xe2, 0x79, 0x1c, 0xc1],
+        ),
+        (
+            Kind::PackedAbsI32x4Reg,
+            Family::PackedAbsI32x4Reg,
+            &["xmm1", "xmm0"],
+            &[0xc4, 0xe2, 0x79, 0x1e, 0xc1],
+        ),
+        (
+            Kind::PackedFmaF64x2,
+            Family::PackedFmaF64x2,
+            &["rdi", "rsi", "rdx", "rcx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x02, 0xf3, 0x0f, 0x6f, 0x0f, 0xf3, 0x0f, 0x6f, 0x16, 0xc4, 0xe2,
+                0xf1, 0xb8, 0xc2, 0xf3, 0x0f, 0x7f, 0x01,
+            ],
+        ),
+        (
+            Kind::PackedFmaF64x2Reg,
+            Family::PackedFmaF64x2Reg,
+            &["xmm1", "xmm2", "xmm0", "xmm0"],
+            &[0xc4, 0xe2, 0xf1, 0xb8, 0xc2],
+        ),
+        (
             Kind::PackedMulHighI16x8,
             Family::PackedMulHighI16x8,
             &["rdi", "rsi", "rdx"],

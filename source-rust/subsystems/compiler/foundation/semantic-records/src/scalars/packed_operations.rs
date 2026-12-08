@@ -100,6 +100,8 @@ pub enum PackedIntegerUnaryOperation {
     ShiftRightLogicalI16x8 { count: u8 },
     ShiftLeftU64x2 { count: u8 },
     ShiftRightLogicalU64x2 { count: u8 },
+    AbsI8x16,
+    AbsI32x4,
 }
 
 /// Unary packed IEEE-754 binary32 and binary64 operations.
@@ -133,11 +135,12 @@ pub enum PackedFloatBinaryOperation {
     CmpLeF64x2,
 }
 
-/// Ternary packed IEEE-754 binary32 fused multiply-add operations.
+/// Ternary packed IEEE-754 binary32 and binary64 fused multiply-add operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PackedFloatTernaryOperation {
     FmaF32x4,
     FmaF32x8,
+    FmaF64x2,
 }
 
 /// Pure scalar bit-count and byte-order operations on unqualified fixed-width

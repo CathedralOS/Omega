@@ -168,13 +168,15 @@ pub const fn packed_primitive_features(
             aarch64: neon,
         },
 
-        // SSSE3: pshufb / pabsw / pmulhrsw.
-        P::AbsI16x8 | P::ShuffleBytesU8x16 | P::MulHighRoundScaleI16x8 => {
-            SimdTargetFeatureRequirement {
-                x86_64: ssse3,
-                aarch64: neon,
-            }
-        }
+        // SSSE3: pshufb / pabsb / pabsw / pabsd / pmulhrsw.
+        P::AbsI16x8
+        | P::AbsI8x16
+        | P::AbsI32x4
+        | P::ShuffleBytesU8x16
+        | P::MulHighRoundScaleI16x8 => SimdTargetFeatureRequirement {
+            x86_64: ssse3,
+            aarch64: neon,
+        },
 
         // SSE4.1: pmovzxbw / pmovsxwd / pmulld / pminsb / pmaxsb / pminuw / pmaxuw / pminsd / pmaxsd / pminud / pmaxud.
         P::WidenU8x8ToI16x8
@@ -214,7 +216,7 @@ pub const fn packed_primitive_features(
         },
 
         // 128-bit IEEE-754 fused multiply-add.
-        P::FmaF32x4 => SimdTargetFeatureRequirement {
+        P::FmaF32x4 | P::FmaF64x2 => SimdTargetFeatureRequirement {
             x86_64: fma3,
             aarch64: neon,
         },

@@ -223,6 +223,14 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         unary(ShiftRightLogicalI16x8 { count: 15 }),
         unary(ShiftLeftU64x2 { count: 63 }),
         unary(ShiftRightLogicalU64x2 { count: 63 }),
+        unary(AbsI8x16),
+        unary(AbsI32x4),
+        OperationKind::PackedFloatTernary {
+            operation: semantic_vocabulary::PackedFloatTernaryOperation::FmaF64x2,
+            a: operand.clone(),
+            b: operand.clone(),
+            c: operand.clone(),
+        },
         OperationKind::PackedFloatBinary {
             operation: semantic_vocabulary::PackedFloatBinaryOperation::DivF32x4,
             left: operand.clone(),

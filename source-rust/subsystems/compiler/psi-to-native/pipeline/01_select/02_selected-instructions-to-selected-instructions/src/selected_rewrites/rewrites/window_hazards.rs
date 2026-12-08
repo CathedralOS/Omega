@@ -106,6 +106,8 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedBitAndI16x8Reg
         | PackedBitAndNotI16x8Reg
         | PackedAbsI16x8Reg
+        | PackedAbsI8x16Reg
+        | PackedAbsI32x4Reg
         | PackedSqrtF32x4Reg
         | PackedSqrtF64x2Reg
         | PackedAddU32x4Reg
@@ -121,7 +123,8 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | CopyFloat64
         | PackedSubF32x4Reg
         | PackedMulF32x4Reg
-        | PackedFmaF32x4Reg => UnrosteredReach::Private,
+        | PackedFmaF32x4Reg
+        | PackedFmaF64x2Reg => UnrosteredReach::Private,
         PackedAbsDiffI16x8Reg
         | PackedBitSelectI16x8Reg
         | PackedMulI16x8Reg
@@ -303,6 +306,8 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedBitAndI16x8
         | PackedBitAndNotI16x8
         | PackedAbsI16x8
+        | PackedAbsI8x16
+        | PackedAbsI32x4
         | PackedSqrtF32x4
         | PackedSqrtF64x2
         | PackedAddU32x4
@@ -313,6 +318,7 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedSubF32x4
         | PackedMulF32x4
         | PackedFmaF32x4
+        | PackedFmaF64x2
         | PackedStore128 { .. }
         | PackedStore256 { .. }
         | PackedStore64 { .. }

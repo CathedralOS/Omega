@@ -253,6 +253,8 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedBitAndI16x8
             | SelectedInstructionKind::PackedBitAndNotI16x8
             | SelectedInstructionKind::PackedAbsI16x8
+            | SelectedInstructionKind::PackedAbsI8x16
+            | SelectedInstructionKind::PackedAbsI32x4
             | SelectedInstructionKind::PackedSqrtF32x4
             | SelectedInstructionKind::PackedSqrtF64x2
             | SelectedInstructionKind::PackedAddF32x4
@@ -261,6 +263,7 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedSubI32x4
             | SelectedInstructionKind::PackedMulF32x4
             | SelectedInstructionKind::PackedFmaF32x4
+            | SelectedInstructionKind::PackedFmaF64x2
             | SelectedInstructionKind::PackedWidenI16x4ToI32x4
             | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
             | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
@@ -313,6 +316,8 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedBitAndI16x8Reg
             | SelectedInstructionKind::PackedBitAndNotI16x8Reg
             | SelectedInstructionKind::PackedAbsI16x8Reg
+            | SelectedInstructionKind::PackedAbsI8x16Reg
+            | SelectedInstructionKind::PackedAbsI32x4Reg
             | SelectedInstructionKind::PackedSqrtF32x4Reg
             | SelectedInstructionKind::PackedSqrtF64x2Reg
             | SelectedInstructionKind::PackedAddF32x4Reg
@@ -321,6 +326,7 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedSubI32x4Reg
             | SelectedInstructionKind::PackedMulF32x4Reg
             | SelectedInstructionKind::PackedFmaF32x4Reg
+            | SelectedInstructionKind::PackedFmaF64x2Reg
             | SelectedInstructionKind::PackedWidenI16x4ToI32x4Reg
             | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg
             | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg

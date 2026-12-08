@@ -27,6 +27,8 @@ macro_rules! declared_semantics {
             | Semantic::PackedBitAndI16x8
             | Semantic::PackedBitAndNotI16x8
             | Semantic::PackedAbsI16x8
+            | Semantic::PackedAbsI8x16
+            | Semantic::PackedAbsI32x4
             | Semantic::PackedSqrtF32x4
             | Semantic::PackedSqrtF64x2
             | Semantic::PackedAddU32x4
@@ -94,6 +96,7 @@ macro_rules! declared_semantics {
             | Semantic::PackedSubF32x4
             | Semantic::PackedMulF32x4
             | Semantic::PackedFmaF32x4
+            | Semantic::PackedFmaF64x2
             | Semantic::PackedAbsDiffI16x8
             | Semantic::PackedMulHighRoundScaleI16x8
             | Semantic::PackedMulI16x8
@@ -318,7 +321,7 @@ pub(super) fn declaration(
                 crate::encoder_resolved(15, Some(22))
             },
         ),
-        Semantic::PackedFmaF32x4 => (
+        Semantic::PackedFmaF32x4 | Semantic::PackedFmaF64x2 => (
             MachineMemoryEffect::PackedTernary16BytesV1,
             MachineTrapBehavior::MayArchitecturalFaultV1,
             vec![0, 1, 2, 3],
@@ -367,6 +370,8 @@ pub(super) fn declaration(
         | Semantic::PackedWidenLowI16x8ToI32x4
         | Semantic::PackedWidenHighI16x8ToI32x4
         | Semantic::PackedAbsI16x8
+        | Semantic::PackedAbsI8x16
+        | Semantic::PackedAbsI32x4
         | Semantic::PackedSqrtF32x4
         | Semantic::PackedSqrtF64x2
         | Semantic::PackedDeinterleave3U8x16

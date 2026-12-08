@@ -87,6 +87,22 @@ public machine mul(
     from_halves(@o0, @o1)
 }
 
+public machine fma(
+    a: @|simd|::Lanes<f64, 8>,
+    b: @|simd|::Lanes<f64, 8>,
+    c: @|simd|::Lanes<f64, 8>
+) -> |simd|::Lanes<f64, 8> {
+    let a0: |simd|::Lanes<f64, 4> = low(a);
+    let b0: |simd|::Lanes<f64, 4> = low(b);
+    let c0: |simd|::Lanes<f64, 4> = low(c);
+    let a1: |simd|::Lanes<f64, 4> = high(a);
+    let b1: |simd|::Lanes<f64, 4> = high(b);
+    let c1: |simd|::Lanes<f64, 4> = high(c);
+    let o0: |simd|::Lanes<f64, 4> = |f64x4|::fma(@a0, @b0, @c0);
+    let o1: |simd|::Lanes<f64, 4> = |f64x4|::fma(@a1, @b1, @c1);
+    from_halves(@o0, @o1)
+}
+
 public machine abs(input: @|simd|::Lanes<f64, 8>) -> |simd|::Lanes<f64, 8> {
     let l0: |simd|::Lanes<f64, 4> = low(input);
     let l1: |simd|::Lanes<f64, 4> = high(input);

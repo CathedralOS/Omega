@@ -295,10 +295,13 @@ pub enum PackedIntegerPrimitive {
     CmpEqF64x2,
     CmpLtF64x2,
     CmpLeF64x2,
+    FmaF64x2,
+    AbsI8x16,
+    AbsI32x4,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 122] = [
+    pub const ALL: [Self; 125] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -421,6 +424,9 @@ impl PackedIntegerPrimitive {
         Self::CmpEqF64x2,
         Self::CmpLtF64x2,
         Self::CmpLeF64x2,
+        Self::FmaF64x2,
+        Self::AbsI8x16,
+        Self::AbsI32x4,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -552,6 +558,9 @@ impl PackedIntegerPrimitive {
             Self::CmpEqF64x2 => "vcmpeqpd",
             Self::CmpLtF64x2 => "vcmpltpd",
             Self::CmpLeF64x2 => "vcmplepd",
+            Self::FmaF64x2 => "vfmaddpd",
+            Self::AbsI8x16 => "vpabsb",
+            Self::AbsI32x4 => "vpabsd",
         }
     }
 
@@ -652,7 +661,7 @@ impl PackedIntegerPrimitive {
             | Self::CmpEqF64x2
             | Self::CmpLtF64x2
             | Self::CmpLeF64x2 => 2,
-            Self::FmaF32x4 | Self::FmaF32x8 => 3,
+            Self::FmaF32x4 | Self::FmaF32x8 | Self::FmaF64x2 => 3,
             Self::ShiftRightI16x8
             | Self::WidenU8x8ToI16x8
             | Self::NarrowI16x8ToU8x8Saturating
@@ -660,6 +669,8 @@ impl PackedIntegerPrimitive {
             | Self::NarrowI16x8ToU8x4Saturating
             | Self::LoadI16x4ZeroExtend
             | Self::AbsI16x8
+            | Self::AbsI8x16
+            | Self::AbsI32x4
             | Self::ShiftRightI32x4
             | Self::WidenI16x4ToI32x4
             | Self::NarrowI32x4ToI16x4Saturating
@@ -1824,6 +1835,30 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
             PackedIntegerPrimitive::CmpLeF64x2,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vfmaddpd",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::FmaF64x2,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vpabsb",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::AbsI8x16,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vpabsd",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::AbsI32x4,
         )),
     ),
     row(

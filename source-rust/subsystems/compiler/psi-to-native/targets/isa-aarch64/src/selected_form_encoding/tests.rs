@@ -2427,3 +2427,75 @@ fn materialize_i64_uses_minimal_movz_and_movn_sequences() {
     .unwrap();
     assert_eq!(neg_one.bytes(), le(&[0x9280_0005])); // movn x5, #0
 }
+
+#[test]
+fn vfmaddpd_and_vpabsb_vpabsd_neon_words_match_golden() {
+    let p = phys();
+    let cases: &[(Kind, Fam, &[&str], &[u32])] = &[
+        (
+            Kind::PackedFmaF64x2,
+            Fam::PackedFmaF64x2,
+            &["x0", "x1", "x2", "x3"],
+            &[
+                0x3dc0_0040, // ldr q0, [x2]
+                0x3dc0_0001, // ldr q1, [x0]
+                0x3dc0_0022, // ldr q2, [x1]
+                0x4e62_cc20, // fmla v0.2d, v1.2d, v2.2d
+                0x3d80_0060, // str q0, [x3]
+            ],
+        ),
+        (
+            Kind::PackedFmaF64x2Reg,
+            Fam::PackedFmaF64x2Reg,
+            &["q1", "q2", "q3", "q0"],
+            &[
+                0x4ea3_1c60, // mov v0.16b, v3.16b
+                0x4e62_cc20, // fmla v0.2d, v1.2d, v2.2d
+            ],
+        ),
+        (
+            Kind::PackedAbsI8x16,
+            Fam::PackedAbsI8x16,
+            &["x0", "x1"],
+            &[0x3dc0_0000, 0x4e20_b800, 0x3d80_0020],
+        ),
+        (
+            Kind::PackedAbsI8x16Reg,
+            Fam::PackedAbsI8x16Reg,
+            &["q1", "q0"],
+            &[0x4e20_b820],
+        ),
+        (
+            Kind::PackedAbsI32x4,
+            Fam::PackedAbsI32x4,
+            &["x0", "x1"],
+            &[0x3dc0_0000, 0x4ea0_b800, 0x3d80_0020],
+        ),
+        (
+            Kind::PackedAbsI32x4Reg,
+            Fam::PackedAbsI32x4Reg,
+            &["q1", "q0"],
+            &[0x4ea0_b820],
+        ),
+    ];
+    for &(kind, family, names, expected_words) in cases {
+        let ops = vs(p, names);
+        let expected = enc::to_bytes(expected_words);
+        let encoded = encode_aarch64_selected_form(p, kind, key(family), &ops).unwrap();
+        assert_eq!(encoded.bytes(), expected.as_slice(), "{kind:?}");
+        assert_eq!(
+            validate_aarch64_selected_form_encoding(p, kind, key(family), &ops, &expected).unwrap(),
+            encoded
+        );
+    }
+    // Negative: FMA destination must not alias multiplicative inputs `a` or `b`.
+    assert!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::PackedFmaF64x2Reg,
+            key(Fam::PackedFmaF64x2Reg),
+            &vs(p, &["q0", "q2", "q3", "q0"]),
+        )
+        .is_err()
+    );
+}

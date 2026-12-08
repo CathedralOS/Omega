@@ -43,6 +43,8 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedBitAndI16x8
             | Kind::PackedBitAndNotI16x8
             | Kind::PackedAbsI16x8
+            | Kind::PackedAbsI8x16
+            | Kind::PackedAbsI32x4
             | Kind::PackedSqrtF32x4
             | Kind::PackedSqrtF64x2
             | Kind::PackedShiftLeftI16x8 { .. }
@@ -57,6 +59,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedSubF32x4
             | Kind::PackedMulF32x4
             | Kind::PackedFmaF32x4
+            | Kind::PackedFmaF64x2
             | Kind::PackedAbsDiffI16x8
             | Kind::PackedMulI16x8
             | Kind::PackedTblU8x16
@@ -159,6 +162,8 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedBitAndI16x8Reg
             | Kind::PackedBitAndNotI16x8Reg
             | Kind::PackedAbsI16x8Reg
+            | Kind::PackedAbsI8x16Reg
+            | Kind::PackedAbsI32x4Reg
             | Kind::PackedSqrtF32x4Reg
             | Kind::PackedSqrtF64x2Reg
             | Kind::PackedShiftLeftI16x8Reg { .. }
@@ -174,6 +179,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedSubF32x4Reg
             | Kind::PackedMulF32x4Reg
             | Kind::PackedFmaF32x4Reg
+            | Kind::PackedFmaF64x2Reg
             | Kind::PackedAbsDiffI16x8Reg
             | Kind::PackedBitSelectI16x8Reg
             | Kind::PackedMulI16x8Reg
@@ -614,8 +620,13 @@ fn encode(
                 Trap::MayArchitecturalFaultV1,
             ))
         }
-        Kind::PackedFmaF32x4 => {
-            check_alt(physical, alternative, Fam::PackedFmaF32x4)?;
+        Kind::PackedFmaF32x4 | Kind::PackedFmaF64x2 => {
+            let (fam, fmla_word) = match kind {
+                Kind::PackedFmaF32x4 => (Fam::PackedFmaF32x4, 0x4e22_cc20_u32), // fmla v0.4s, v1.4s, v2.4s
+                Kind::PackedFmaF64x2 => (Fam::PackedFmaF64x2, 0x4e62_cc20_u32), // fmla v0.2d, v1.2d, v2.2d
+                _ => unreachable!(),
+            };
+            check_alt(physical, alternative, fam)?;
             let r: [u8; 4] = resolve_registers(physical, operands)?
                 .try_into()
                 .map_err(|_| Error::OperandCountMismatch)?;
@@ -623,7 +634,7 @@ fn encode(
                 0x3dc0_0000 | (u32::from(r[2]) << 5), // ldr q0, [c]
                 0x3dc0_0001 | (u32::from(r[0]) << 5), // ldr q1, [a]
                 0x3dc0_0002 | (u32::from(r[1]) << 5), // ldr q2, [b]
-                0x4e22_cc20,                          // fmla v0.4s, v1.4s, v2.4s
+                fmla_word,
                 0x3d80_0000 | (u32::from(r[3]) << 5), // str q0, [dst]
             ];
             Ok(make_encoded(
@@ -964,6 +975,8 @@ fn encode(
             ))
         }
         Kind::PackedAbsI16x8
+        | Kind::PackedAbsI8x16
+        | Kind::PackedAbsI32x4
         | Kind::PackedSqrtF32x4
         | Kind::PackedSqrtF64x2
         | Kind::PackedShiftRightArithmeticI16x8 { .. }
@@ -984,6 +997,20 @@ fn encode(
             let (family, memory) = match kind {
                 Kind::PackedAbsI16x8 => (
                     Fam::PackedAbsI16x8,
+                    MemEff::PackedUnary16To16BytesV1 {
+                        source_pointer_operand: 0,
+                        destination_pointer_operand: 1,
+                    },
+                ),
+                Kind::PackedAbsI8x16 => (
+                    Fam::PackedAbsI8x16,
+                    MemEff::PackedUnary16To16BytesV1 {
+                        source_pointer_operand: 0,
+                        destination_pointer_operand: 1,
+                    },
+                ),
+                Kind::PackedAbsI32x4 => (
+                    Fam::PackedAbsI32x4,
                     MemEff::PackedUnary16To16BytesV1 {
                         source_pointer_operand: 0,
                         destination_pointer_operand: 1,
@@ -1119,6 +1146,16 @@ fn encode(
                 Kind::PackedAbsI16x8 => words.extend([
                     0x3dc0_0000 | (u32::from(r[0]) << 5),
                     0x4e60_b800,
+                    0x3d80_0000 | (u32::from(r[1]) << 5),
+                ]),
+                Kind::PackedAbsI8x16 => words.extend([
+                    0x3dc0_0000 | (u32::from(r[0]) << 5),
+                    0x4e20_b800,
+                    0x3d80_0000 | (u32::from(r[1]) << 5),
+                ]),
+                Kind::PackedAbsI32x4 => words.extend([
+                    0x3dc0_0000 | (u32::from(r[0]) << 5),
+                    0x4ea0_b800,
                     0x3d80_0000 | (u32::from(r[1]) << 5),
                 ]),
                 Kind::PackedSqrtF32x4 => words.extend([
@@ -1770,17 +1807,14 @@ fn encode(
                 Trap::NeverV1,
             ))
         }
-        Kind::PackedFmaF32x4Reg | Kind::PackedMulAddI32x4Reg => {
-            let is_int = matches!(kind, Kind::PackedMulAddI32x4Reg);
-            check_alt(
-                physical,
-                alternative,
-                if is_int {
-                    Fam::PackedMulAddI32x4Reg
-                } else {
-                    Fam::PackedFmaF32x4Reg
-                },
-            )?;
+        Kind::PackedFmaF32x4Reg | Kind::PackedFmaF64x2Reg | Kind::PackedMulAddI32x4Reg => {
+            let (fam, acc_op) = match kind {
+                Kind::PackedMulAddI32x4Reg => (Fam::PackedMulAddI32x4Reg, 0x4ea0_9400_u32), // mla vd.4s, va.4s, vb.4s
+                Kind::PackedFmaF32x4Reg => (Fam::PackedFmaF32x4Reg, 0x4e20_cc00_u32), // fmla vd.4s, va.4s, vb.4s
+                Kind::PackedFmaF64x2Reg => (Fam::PackedFmaF64x2Reg, 0x4e60_cc00_u32), // fmla vd.2d, va.2d, vb.2d
+                _ => unreachable!(),
+            };
+            check_alt(physical, alternative, fam)?;
             let &[a_id, b_id, c_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
@@ -1791,11 +1825,6 @@ fn encode(
             if d == a || d == b {
                 return Err(Error::EncodedFormMismatch);
             }
-            let acc_op = if is_int {
-                0x4ea0_9400 // mla vd.4s, va.4s, vb.4s
-            } else {
-                0x4e20_cc00 // fmla vd.4s, va.4s, vb.4s
-            };
             let words = [
                 neon_rrr(0x4ea0_1c00, d, c, c), // orr vd.16b, vc.16b, vc.16b
                 neon_rrr(acc_op, d, a, b),
@@ -2162,6 +2191,8 @@ fn encode(
             ))
         }
         Kind::PackedAbsI16x8Reg
+        | Kind::PackedAbsI8x16Reg
+        | Kind::PackedAbsI32x4Reg
         | Kind::PackedSqrtF32x4Reg
         | Kind::PackedSqrtF64x2Reg
         | Kind::PackedShiftRightArithmeticI16x8Reg { .. }
@@ -2181,6 +2212,8 @@ fn encode(
         | Kind::PackedNarrowI32x4ToI16x4SaturatingReg => {
             let family = match kind {
                 Kind::PackedAbsI16x8Reg => Fam::PackedAbsI16x8Reg,
+                Kind::PackedAbsI8x16Reg => Fam::PackedAbsI8x16Reg,
+                Kind::PackedAbsI32x4Reg => Fam::PackedAbsI32x4Reg,
                 Kind::PackedSqrtF32x4Reg => Fam::PackedSqrtF32x4Reg,
                 Kind::PackedSqrtF64x2Reg => Fam::PackedSqrtF64x2Reg,
                 Kind::PackedShiftRightArithmeticI16x8Reg { .. } => {
@@ -2221,6 +2254,8 @@ fn encode(
             let d = resolve_vec(physical, dst_id)?;
             let word = match kind {
                 Kind::PackedAbsI16x8Reg => neon_rr(0x4e60_b800, d, s),
+                Kind::PackedAbsI8x16Reg => neon_rr(0x4e20_b800, d, s),
+                Kind::PackedAbsI32x4Reg => neon_rr(0x4ea0_b800, d, s),
                 Kind::PackedSqrtF32x4Reg => neon_rr(0x6ea1_f800, d, s),
                 Kind::PackedSqrtF64x2Reg => neon_rr(0x6ee1_f800, d, s),
                 Kind::PackedShiftRightArithmeticI16x8Reg { count } => {

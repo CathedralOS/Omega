@@ -1,5 +1,4 @@
 use {omega}/language/core/numeric/numeric_conversion.omg as convert;
-use {omega}/language/core/numeric/numeric_policy.omg;
 use simd/mask.omg as mask;
 use simd/simd.omg as simd;
 use simd/u8x16.omg as u8x16;
@@ -137,10 +136,11 @@ public machine wrapping_neg(input: @|simd|::Lanes<i8, 16>) -> |simd|::Lanes<i8, 
 }
 
 public machine wrapping_abs(input: @|simd|::Lanes<i8, 16>) -> |simd|::Lanes<i8, 16> {
-    let zero: |simd|::Lanes<i8, 16> = splat(0i8);
-    let neg: |simd|::Lanes<i8, 16> = wrapping_sub(@zero, input);
-    let is_neg: |mask|::Mask<u8, 16> = cmp_lt(input, @zero);
-    select(@is_neg, @neg, input)
+    let raw: |simd|::Lanes<u8, 16> = to_u8x16(input);
+    mutable out: [u8; 16];
+    asm { vpabsb out, raw.values }
+    let packed: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: out };
+    from_u8x16(@packed)
 }
 
 public machine bit_and(

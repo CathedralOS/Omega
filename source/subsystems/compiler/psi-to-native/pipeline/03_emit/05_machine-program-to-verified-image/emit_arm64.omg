@@ -2738,7 +2738,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             37 -> emit_word(out, enc_neon_rrr(1310774272u32, vd, vn, vm)), // vaddps: fadd.4s (0x4e20d400)
             38 -> emit_word(out, enc_neon_rrr(1319162880u32, vd, vn, vm)), // vsubps: fsub.4s (0x4ea0d400)
             39 -> emit_word(out, enc_neon_rrr(1847647232u32, vd, vn, vm)), // vmulps: fmul.4s (0x6e20dc00)
-            40 -> emit_pk_fma(plan, pc, aux, vd, vn, vm, out),             // vfmaddps: mov + fmla.4s
+            40 -> emit_pk_fma(plan, pc, aux, 1310772224u32, vd, vn, vm, out), // vfmaddps: mov + fmla.4s (0x4e20cc00)
             41 -> emit_pk_pair_narrow(773924864u32, 1847666688u32, vd, vn, vm, out), // vpackuswb_u8x16: sqxtun.8b + sqxtun2.16b
             42 -> (emit_word(out, enc_neon_rrr(234895360u32, vd, vn, vn)) && emit_word(out, enc_neon_rr(789095424u32, vd, vd))), // vwiden_dup_u8x4_i16x8: zip1.8b + ushll.8h
             43 -> emit_pk_sh32(1327506432u32, aux, vd, vn, out),           // vsrshrd: srshr.4s (0x4f202400)
@@ -2813,6 +2813,9 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             119 -> emit_word(out, enc_neon_rrr(1314972672u32, vd, vn, vm)), // vcmpeqpd: fcmeq.2d (0x4e60e400)
             120 -> emit_word(out, enc_neon_rrr(1860232192u32, vd, vm, vn)), // vcmpltpd: fcmgt.2d vd, vm, vn (0x6ee0e400)
             121 -> emit_word(out, enc_neon_rrr(1851843584u32, vd, vm, vn)), // vcmplepd: fcmge.2d vd, vm, vn (0x6e60e400)
+            122 -> emit_pk_fma(plan, pc, aux, 1314966528u32, vd, vn, vm, out), // vfmaddpd: mov + fmla.2d (0x4e60cc00)
+            123 -> emit_word(out, enc_neon_rr(1310767104u32, vd, vn)),      // vpabsb: abs.16b (0x4e20b800)
+            124 -> emit_word(out, enc_neon_rr(1319155712u32, vd, vn)),      // vpabsd: abs.4s (0x4ea0b800)
             _ -> false
         }
     }
@@ -2906,12 +2909,12 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             && emit_word(out, enc_neon_rrr(1323360256u32, vd, vn, vm))
             && emit_word(out, enc_neon_rrr(1847598080u32, vd, vd, REG_V30))
     }
-    machine emit_pk_fma(plan: @|ra|::RegAllocPlan, pc: u64, v2: u64, vd: u32, vn: u32, vm: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_pk_fma(plan: @|ra|::RegAllocPlan, pc: u64, v2: u64, fmla_op: u32, vd: u32, vn: u32, vm: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
         let r2: u8 = |ra|::get_val_reg(plan, v2);
         let vc: u32 = match r2 != |ra|::REG_NONE { true -> (r2 as u32), _ -> REG_V30 };
         let ok_c: bool = match r2 != |ra|::REG_NONE { true -> true, _ -> a64_ldr_q_sp(REG_V30, val_off(pc, v2), out) };
         ok_c && a64_mov_v16b(vd, vc, out)
-            && emit_word(out, enc_neon_rrr(1310772224u32, vd, vn, vm)) // fmla.4s (0x4e20cc00)
+            && emit_word(out, enc_neon_rrr(fmla_op, vd, vn, vm))
     }
     machine emit_pk_bsl(plan: @|ra|::RegAllocPlan, pc: u64, v2: u64, vd: u32, vm_mask: u32, vt: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
         let r2: u8 = |ra|::get_val_reg(plan, v2);

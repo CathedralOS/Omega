@@ -119,7 +119,8 @@ pub fn packed_integer_unary_array_type<'types>(
         | (NarrowI32x4ToI16x4Saturating, PackedArrayRole::Result) => (IntegerSign::Signed, 16, 4),
         (
             ShiftRightArithmeticI32x4 { count: 0..=31 }
-            | RoundingShiftRightArithmeticI32x4 { count: 0..=31 },
+            | RoundingShiftRightArithmeticI32x4 { count: 0..=31 }
+            | AbsI32x4,
             _,
         )
         | (
@@ -127,6 +128,9 @@ pub fn packed_integer_unary_array_type<'types>(
             PackedArrayRole::Result,
         )
         | (NarrowI32x4ToI16x4Saturating, PackedArrayRole::Input) => (IntegerSign::Signed, 32, 4),
+        (AbsI8x16, PackedArrayRole::Input | PackedArrayRole::Result) => {
+            (IntegerSign::Unsigned, 8, 16)
+        }
         (WidenU8x8ToI16x8, PackedArrayRole::Input)
         | (NarrowI16x8ToU8x8Saturating, PackedArrayRole::Result) => (IntegerSign::Unsigned, 8, 8),
         (WidenU8x4ToI16x8 | WidenDupU8x4ToI16x8, PackedArrayRole::Input)
@@ -369,6 +373,7 @@ pub fn packed_float_ternary_operand_type<'types>(
     match (operation, role) {
         (FmaF32x4, _) => plain_f32_array_type(types, root, 4).map(ScalarType::IeeeFloat),
         (FmaF32x8, _) => plain_f32_array_type(types, root, 8).map(ScalarType::IeeeFloat),
+        (FmaF64x2, _) => plain_f64_array_type(types, root, 2).map(ScalarType::IeeeFloat),
     }
 }
 

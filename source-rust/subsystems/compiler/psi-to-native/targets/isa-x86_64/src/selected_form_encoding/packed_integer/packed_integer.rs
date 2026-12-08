@@ -1457,7 +1457,7 @@ fn spec(
                 trap: Trap::MayArchitecturalFaultV1,
             })
         }
-        Kind::PackedFmaF32x4 => {
+        Kind::PackedFmaF32x4 | Kind::PackedFmaF64x2 => {
             const XMM012: &[&str] = &["xmm0", "xmm1", "xmm2"];
             const TERNARY_MEM: MemEff = MemEff::PackedTernary16BytesV1 {
                 a_pointer_operand: 0,
@@ -1465,8 +1465,26 @@ fn spec(
                 c_pointer_operand: 2,
                 destination_pointer_operand: 3,
             };
-            let [a, b, c, dst] =
-                loop_regs::<4>(physical, alternative, Family::PackedFmaF32x4, operands, 4)?;
+            let (family, fma_insn) = match kind {
+                Kind::PackedFmaF32x4 => (
+                    Family::PackedFmaF32x4,
+                    Insn::Vfmadd231ps {
+                        destination_xmm: 0,
+                        a_xmm: 1,
+                        b_xmm: 2,
+                    },
+                ),
+                Kind::PackedFmaF64x2 => (
+                    Family::PackedFmaF64x2,
+                    Insn::Vfmadd231pd {
+                        destination_xmm: 0,
+                        a_xmm: 1,
+                        b_xmm: 2,
+                    },
+                ),
+                _ => unreachable!(),
+            };
+            let [a, b, c, dst] = loop_regs::<4>(physical, alternative, family, operands, 4)?;
             Ok(mem_spec(
                 vec![
                     Insn::LoadUnaligned {
@@ -1481,11 +1499,7 @@ fn spec(
                         destination_xmm: 2,
                         base: b,
                     },
-                    Insn::Vfmadd231ps {
-                        destination_xmm: 0,
-                        a_xmm: 1,
-                        b_xmm: 2,
-                    },
+                    fma_insn,
                     Insn::StoreUnaligned {
                         base: dst,
                         source_xmm: 0,
@@ -1665,6 +1679,8 @@ fn spec(
             ))
         }
         Kind::PackedAbsI16x8
+        | Kind::PackedAbsI8x16
+        | Kind::PackedAbsI32x4
         | Kind::PackedSqrtF32x4
         | Kind::PackedSqrtF64x2
         | Kind::PackedWidenU8x8ToI16x8
@@ -1674,6 +1690,8 @@ fn spec(
         | Kind::PackedNarrowI16x8ToU8x4Saturating => {
             let (family, clobbers, memory) = match kind {
                 Kind::PackedAbsI16x8 => (Family::PackedAbsI16x8, XMM0, UNARY_16_16),
+                Kind::PackedAbsI8x16 => (Family::PackedAbsI8x16, XMM0, UNARY_16_16),
+                Kind::PackedAbsI32x4 => (Family::PackedAbsI32x4, XMM0, UNARY_16_16),
                 Kind::PackedSqrtF32x4 => (Family::PackedSqrtF32x4, XMM0, UNARY_16_16),
                 Kind::PackedSqrtF64x2 => (Family::PackedSqrtF64x2, XMM0, UNARY_16_16),
                 Kind::PackedWidenU8x8ToI16x8 => (
@@ -1725,6 +1743,34 @@ fn spec(
                         base: src,
                     },
                     Insn::AbsWordsSigned {
+                        destination_xmm: 0,
+                        source_xmm: 0,
+                    },
+                    Insn::StoreUnaligned {
+                        base: dst,
+                        source_xmm: 0,
+                    },
+                ],
+                Kind::PackedAbsI8x16 => vec![
+                    Insn::LoadUnaligned {
+                        destination_xmm: 0,
+                        base: src,
+                    },
+                    Insn::Vpabsb {
+                        destination_xmm: 0,
+                        source_xmm: 0,
+                    },
+                    Insn::StoreUnaligned {
+                        base: dst,
+                        source_xmm: 0,
+                    },
+                ],
+                Kind::PackedAbsI32x4 => vec![
+                    Insn::LoadUnaligned {
+                        destination_xmm: 0,
+                        base: src,
+                    },
+                    Insn::Vpabsd {
                         destination_xmm: 0,
                         source_xmm: 0,
                     },
@@ -2477,8 +2523,17 @@ fn spec(
             };
             Ok(pure_spec(vec![insn], operands, 2))
         }
-        Kind::PackedFmaF32x4Reg => {
-            check_alt(physical, alternative, Family::PackedFmaF32x4Reg)?;
+        Kind::PackedFmaF32x4Reg | Kind::PackedFmaF64x2Reg => {
+            let is_f64 = matches!(kind, Kind::PackedFmaF64x2Reg);
+            check_alt(
+                physical,
+                alternative,
+                if is_f64 {
+                    Family::PackedFmaF64x2Reg
+                } else {
+                    Family::PackedFmaF32x4Reg
+                },
+            )?;
             let &[a_id, b_id, c_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
@@ -2488,35 +2543,49 @@ fn spec(
                 resolve_xmm(physical, c_id)?,
                 resolve_xmm(physical, dst_id)?,
             );
+            let fma231 = |destination_xmm, a_xmm, b_xmm| {
+                if is_f64 {
+                    Insn::Vfmadd231pd {
+                        destination_xmm,
+                        a_xmm,
+                        b_xmm,
+                    }
+                } else {
+                    Insn::Vfmadd231ps {
+                        destination_xmm,
+                        a_xmm,
+                        b_xmm,
+                    }
+                }
+            };
+            let fma132 = |destination_xmm, c_xmm, b_xmm| {
+                if is_f64 {
+                    Insn::Vfmadd132pd {
+                        destination_xmm,
+                        c_xmm,
+                        b_xmm,
+                    }
+                } else {
+                    Insn::Vfmadd132ps {
+                        destination_xmm,
+                        c_xmm,
+                        b_xmm,
+                    }
+                }
+            };
             let insns = if d == c {
-                vec![Insn::Vfmadd231ps {
-                    destination_xmm: d,
-                    a_xmm: a,
-                    b_xmm: b,
-                }]
+                vec![fma231(d, a, b)]
             } else if d == a {
-                vec![Insn::Vfmadd132ps {
-                    destination_xmm: d,
-                    c_xmm: c,
-                    b_xmm: b,
-                }]
+                vec![fma132(d, c, b)]
             } else if d == b {
-                vec![Insn::Vfmadd132ps {
-                    destination_xmm: d,
-                    c_xmm: c,
-                    b_xmm: a,
-                }]
+                vec![fma132(d, c, a)]
             } else {
                 vec![
                     Insn::VmovapsReg {
                         destination_xmm: d,
                         source_xmm: c,
                     },
-                    Insn::Vfmadd231ps {
-                        destination_xmm: d,
-                        a_xmm: a,
-                        b_xmm: b,
-                    },
+                    fma231(d, a, b),
                 ]
             };
             Ok(pure_spec(insns, operands, 3))
@@ -2536,6 +2605,8 @@ fn spec(
             Ok(pure_spec(insns, operands, 2))
         }
         Kind::PackedAbsI16x8Reg
+        | Kind::PackedAbsI8x16Reg
+        | Kind::PackedAbsI32x4Reg
         | Kind::PackedSqrtF32x4Reg
         | Kind::PackedSqrtF64x2Reg
         | Kind::PackedShiftRightArithmeticI16x8Reg { .. }
@@ -2570,6 +2641,8 @@ fn spec(
             }
             let family = match kind {
                 Kind::PackedAbsI16x8Reg => Family::PackedAbsI16x8Reg,
+                Kind::PackedAbsI8x16Reg => Family::PackedAbsI8x16Reg,
+                Kind::PackedAbsI32x4Reg => Family::PackedAbsI32x4Reg,
                 Kind::PackedSqrtF32x4Reg => Family::PackedSqrtF32x4Reg,
                 Kind::PackedSqrtF64x2Reg => Family::PackedSqrtF64x2Reg,
                 Kind::PackedShiftRightArithmeticI16x8Reg { .. } => {
@@ -2603,6 +2676,14 @@ fn spec(
             );
             let insn = match kind {
                 Kind::PackedAbsI16x8Reg => Insn::Vpabsw {
+                    destination_xmm: d,
+                    source_xmm: s,
+                },
+                Kind::PackedAbsI8x16Reg => Insn::Vpabsb {
+                    destination_xmm: d,
+                    source_xmm: s,
+                },
+                Kind::PackedAbsI32x4Reg => Insn::Vpabsd {
                     destination_xmm: d,
                     source_xmm: s,
                 },

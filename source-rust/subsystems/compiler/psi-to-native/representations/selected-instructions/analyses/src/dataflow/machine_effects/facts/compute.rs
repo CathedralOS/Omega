@@ -628,6 +628,7 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedSubF32x4 => MachineSemanticKind::PackedSubF32x4,
         SelectedInstructionKind::PackedMulF32x4 => MachineSemanticKind::PackedMulF32x4,
         SelectedInstructionKind::PackedFmaF32x4 => MachineSemanticKind::PackedFmaF32x4,
+        SelectedInstructionKind::PackedFmaF64x2 => MachineSemanticKind::PackedFmaF64x2,
         SelectedInstructionKind::PackedAbsDiffI16x8 => MachineSemanticKind::PackedAbsDiffI16x8,
         SelectedInstructionKind::PackedMulI16x8 => MachineSemanticKind::PackedMulI16x8,
         SelectedInstructionKind::PackedTblU8x16 => MachineSemanticKind::PackedTblU8x16,
@@ -768,6 +769,8 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             MachineSemanticKind::PackedWidenHighI16x8ToI32x4
         }
         SelectedInstructionKind::PackedAbsI16x8 => MachineSemanticKind::PackedAbsI16x8,
+        SelectedInstructionKind::PackedAbsI8x16 => MachineSemanticKind::PackedAbsI8x16,
+        SelectedInstructionKind::PackedAbsI32x4 => MachineSemanticKind::PackedAbsI32x4,
         SelectedInstructionKind::PackedSqrtF32x4 => MachineSemanticKind::PackedSqrtF32x4,
         SelectedInstructionKind::PackedSqrtF64x2 => MachineSemanticKind::PackedSqrtF64x2,
         SelectedInstructionKind::PackedLoad128 { .. } => MachineSemanticKind::PackedLoad128,
@@ -843,6 +846,7 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedSubF32x4Reg => MachineSemanticKind::PackedSubF32x4Reg,
         SelectedInstructionKind::PackedMulF32x4Reg => MachineSemanticKind::PackedMulF32x4Reg,
         SelectedInstructionKind::PackedFmaF32x4Reg => MachineSemanticKind::PackedFmaF32x4Reg,
+        SelectedInstructionKind::PackedFmaF64x2Reg => MachineSemanticKind::PackedFmaF64x2Reg,
         SelectedInstructionKind::PackedAbsDiffI16x8Reg => {
             MachineSemanticKind::PackedAbsDiffI16x8Reg
         }
@@ -977,6 +981,8 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             MachineSemanticKind::PackedWidenHighI16x8ToI32x4Reg
         }
         SelectedInstructionKind::PackedAbsI16x8Reg => MachineSemanticKind::PackedAbsI16x8Reg,
+        SelectedInstructionKind::PackedAbsI8x16Reg => MachineSemanticKind::PackedAbsI8x16Reg,
+        SelectedInstructionKind::PackedAbsI32x4Reg => MachineSemanticKind::PackedAbsI32x4Reg,
         SelectedInstructionKind::PackedSqrtF32x4Reg => MachineSemanticKind::PackedSqrtF32x4Reg,
         SelectedInstructionKind::PackedSqrtF64x2Reg => MachineSemanticKind::PackedSqrtF64x2Reg,
         SelectedInstructionKind::PackedMulAddI32x4Reg => MachineSemanticKind::PackedMulAddI32x4Reg,

@@ -695,11 +695,24 @@ public machine mm_shuffle_epi8(table: @M128i, indices: @M128i) -> M128i {
     M128i { bytes: out }
 }
 
+public machine mm_abs_epi8(a: @M128i) -> M128i {
+    mutable out: [u8; 16];
+    asm { vpabsb out, a.bytes }
+    M128i { bytes: out }
+}
+
 public machine mm_abs_epi16(a: @M128i) -> M128i {
     let la: [i16; 8] = m128i_to_i16x8(a);
     mutable out: [i16; 8];
     asm { vpabsw out, la }
     i16x8_to_m128i(@out)
+}
+
+public machine mm_abs_epi32(a: @M128i) -> M128i {
+    let la: [i32; 4] = m128i_to_i32x4(a);
+    mutable out: [i32; 4];
+    asm { vpabsd out, la }
+    i32x4_to_m128i(@out)
 }
 
 // --- SSE4.1 ---
@@ -962,6 +975,12 @@ public machine mm_fmadd_ps(a: @M128, b: @M128, c: @M128) -> M128 {
     mutable out: [f32; 4];
     asm { vfmaddps out, a.lanes, b.lanes, c.lanes }
     M128 { lanes: out }
+}
+
+public machine mm_fmadd_pd(a: @M128d, b: @M128d, c: @M128d) -> M128d {
+    mutable out: [f64; 2];
+    asm { vfmaddpd out, a.lanes, b.lanes, c.lanes }
+    M128d { lanes: out }
 }
 
 public machine mm256_add_ps(a: @M256, b: @M256) -> M256 {
