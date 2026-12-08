@@ -673,6 +673,25 @@ machine g5_qualified_domain_carrier(
     ok_pos && ok_bad_alias && ok_bad_priv
 }
 
+machine g5_result_domain_overloads(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool terminates? {
+    // Positive: distinct result-domain sets on the same machine name and parameter list index cleanly.
+    let pos: @[u8] = "domain i8::A; domain i8::B; machine conv(x: i8) -> i8 { x } machine conv(x: i8) -> i8 in A { x as +A } machine conv(x: i8) -> i8 in B { x as +B }";
+    let ok_pos: bool = |index|::scan_file(pos, ts, prog) && prog.ok && prog.decl_count == 5;
+
+    // Negative 1: duplicate result-domain set on the same name and parameter list rejects.
+    let neg_dup_dom: @[u8] = "domain i8::A; machine conv(x: i8) -> i8 in A { x as +A } machine conv(x: i8) -> i8 in A { x as +A }";
+    let ok_neg1: bool = !|index|::scan_file(neg_dup_dom, ts, prog) && !prog.ok;
+
+    // Negative 2: two unqualified return types (empty result-domain set) reject even with different carriers.
+    let neg_unqual: @[u8] = "machine conv(x: i8) -> i8 { x } machine conv(x: i8) -> u64 { 0 }";
+    let ok_neg2: bool = !|index|::scan_file(neg_unqual, ts, prog) && !prog.ok;
+
+    ok_pos && ok_neg1 && ok_neg2
+}
+
 machine g5_loader_stdlib_and_build_omg(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
@@ -683,6 +702,7 @@ machine g5_loader_stdlib_and_build_omg(
     g5_uses_and_omega_rel(ts) && g5_build_parsing(ts) && g5_build_parsing_b(ts)
         && g5_mono_array_field(ts, prog, mono, ir, cs)
         && g5_qualified_domain_carrier(ts, prog)
+        && g5_result_domain_overloads(ts, prog)
 }
 
 public machine run_all_diag(

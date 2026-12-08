@@ -102,9 +102,87 @@ public machine decl_is_dup(src: @[u8], prog: @ProgramArena, d: |ptab|::Decl, cur
         }
     }
     machine same_mach_sig(src: @[u8], prog: @ProgramArena, a: |ptab|::Decl, b: |ptab|::Decl) -> bool terminates? {
-        transition a.param_count == b.param_count {
+        transition a.param_count == b.param_count && same_ret_dom(src, a, b) {
             true -> walk_p(src, prog, a.first_param, b.first_param, a.param_count, 0),
             _ -> false
+        }
+        machine same_ret_dom(src: @[u8], a: |ptab|::Decl, b: |ptab|::Decl) -> bool terminates? {
+            let as0: u64 = ret_dom_start(src, a.ret_type_start, a.ret_type_len);
+            let ae0: u64 = ret_dom_end(src, a.ret_type_start, a.ret_type_len, as0);
+            let bs0: u64 = ret_dom_start(src, b.ret_type_start, b.ret_type_len);
+            let be0: u64 = ret_dom_end(src, b.ret_type_start, b.ret_type_len, bs0);
+            let al: u64 = match ae0 >= as0 { true -> ae0 - as0, _ -> 0 };
+            let bl: u64 = match be0 >= bs0 { true -> be0 - bs0, _ -> 0 };
+            transition {
+                al == 0 && bl == 0 -> true,
+                al == 0 || bl == 0 -> false,
+                _ -> |ptab|::spans_equal_arena(src, as0, al, bs0, bl)
+            }
+        }
+        machine ret_dom_start(src: @[u8], s: u64, l: u64) -> u64 terminates? {
+            transition l > 0 && s < 500000000 && l < 500000000 && s <= src.length && l <= src.length - s {
+                true -> trim_l(src, find_in(src, s, s + l, 0), s + l),
+                _ -> 0
+            }
+        }
+        machine ret_dom_end(src: @[u8], s: u64, l: u64, ds: u64) -> u64 terminates? {
+            transition l > 0 && s < 500000000 && l < 500000000 && s <= src.length && l <= src.length - s && ds <= s + l {
+                true -> trim_r(src, ds, s + l),
+                _ -> ds
+            }
+        }
+        machine find_in(src: @[u8], i: u64, e: u64, depth: u64) -> u64
+        requires e <= src.length, e < 1000000000 terminates? {
+            transition i < 1000000000 && i + 4 <= e {
+                true -> step_in(src, i, e, depth),
+                _ -> e
+            }
+        }
+        machine step_in(src: @[u8], i: u64, e: u64, depth: u64) -> u64
+        requires e <= src.length, e < 1000000000, i < 1000000000, i + 4 <= e terminates? {
+            let c: u8 = src[i];
+            let is_open: bool = c == 91 || c == 60 || c == 40;
+            let is_close: bool = c == 93 || c == 62 || c == 41;
+            let is_sep: bool = depth == 0 && c <= 32 && src[i + 1] == 105 && src[i + 2] == 110 && src[i + 3] <= 32;
+            let nd: u64 = match is_open && depth < 64 {
+                true -> depth + 1,
+                _ -> match is_close && depth > 0 {
+                    true -> depth - 1,
+                    _ -> depth
+                }
+            };
+            transition is_sep {
+                true -> (i + 4),
+                _ -> find_in(src, i + 1, e, nd)
+            }
+        }
+        machine trim_l(src: @[u8], i: u64, e: u64) -> u64
+        requires e <= src.length terminates? {
+            transition i < e {
+                true -> step_tl(src, i, e),
+                _ -> e
+            }
+        }
+        machine step_tl(src: @[u8], i: u64, e: u64) -> u64
+        requires i < e, e <= src.length terminates? {
+            transition src[i] <= 32 {
+                true -> trim_l(src, i + 1, e),
+                _ -> i
+            }
+        }
+        machine trim_r(src: @[u8], s: u64, e: u64) -> u64
+        requires s <= e, e <= src.length terminates? {
+            transition e > s {
+                true -> step_tr(src, s, e),
+                _ -> s
+            }
+        }
+        machine step_tr(src: @[u8], s: u64, e: u64) -> u64
+        requires s < e, e <= src.length terminates? {
+            transition src[e - 1] <= 32 {
+                true -> trim_r(src, s, e - 1),
+                _ -> e
+            }
         }
         machine walk_p(src: @[u8], prog: @ProgramArena, fa: u64, fb: u64, n: u64, k: u64) -> bool terminates? {
             transition k < n && k < 64 && fa < |ptab|::MAX_PARAMS && fb < |ptab|::MAX_PARAMS && fa + k < |ptab|::MAX_PARAMS && fb + k < |ptab|::MAX_PARAMS {
