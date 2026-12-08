@@ -9,7 +9,10 @@ use super::substitution::{
     ErasedTerms, entry_snapshot_conjuncts, erased_actuals, position, published, push_knowledge,
     result_equation, returned_guarantee, semantics_refusal, substitute,
 };
-use super::{Discharged, MachineDischarge, TargetCondition, WindowUse, refusal, terminal_machine};
+use super::{
+    DischargeRetention, Discharged, MachineDischarge, TargetCondition, WindowUse, refusal,
+    terminal_machine,
+};
 use crate::calls::call_contracts;
 use crate::control_flow::rankings;
 use crate::obligations::{formation, minted};
@@ -47,6 +50,8 @@ pub(super) fn machine(
     empty_contracts: &terminal_semantics::inhabitation::TerminalContracts<'_>,
     summaries: &ModuleReplays<'_, '_>,
     borrow_ends: Option<&[(EdgeId, PlaceId)]>,
+    retention: DischargeRetention,
+    allow_nested_parallel: bool,
     activity: &mut ProofSearchActivity,
 ) -> Checked<MachineDischarge> {
     let module = formed.source();
@@ -80,6 +85,8 @@ pub(super) fn machine(
                 proved,
                 empty_contracts,
                 borrow_ends,
+                retention,
+                allow_nested_parallel,
                 activity,
             )
         },
@@ -106,8 +113,33 @@ fn check_prepared_machine(
     proved: &[(MachineId, &laws::LawJudgment)],
     empty_contracts: &terminal_semantics::inhabitation::TerminalContracts<'_>,
     borrow_ends: Option<&[(EdgeId, PlaceId)]>,
+    retention: DischargeRetention,
+    allow_nested_parallel: bool,
     activity: &mut ProofSearchActivity,
 ) -> Checked<MachineDischarge> {
+    fn keep_certificate(
+        retention: DischargeRetention,
+        tables: &MachineTables,
+        obligation: ObligationId,
+        kind: &ObligationKind,
+    ) -> bool {
+        match retention {
+            DischargeRetention::RetainAll => true,
+            DischargeRetention::ReleaseCertificates {
+                seal_operations: false,
+            } => false,
+            DischargeRetention::ReleaseCertificates {
+                seal_operations: true,
+            } => match kind {
+                ObligationKind::OperationSafety { .. } => true,
+                ObligationKind::CollectionRequirement { contract, .. } => tables
+                    .collection_contracts
+                    .get(*contract)
+                    .is_some_and(|row| row.terminal_obligation == Some(obligation)),
+                _ => false,
+            },
+        }
+    }
     let mut decided: Vec<Option<Checked<Discharged>>> =
         (0..tables.obligations.len()).map(|_| None).collect();
     let (module, id) = (prepared.module, prepared.id);
@@ -125,6 +157,13 @@ fn check_prepared_machine(
         law_instances,
         activity,
     )?;
+    if matches!(retention, DischargeRetention::ReleaseCertificates { .. }) {
+        for slot in &mut decided {
+            if matches!(slot, Some(Ok(Discharged::Certificate(_)))) {
+                *slot = Some(Ok(Discharged::Verified));
+            }
+        }
+    }
     let PreparedMachine {
         lowered,
         types,
@@ -222,7 +261,8 @@ fn check_prepared_machine(
         .knowledge
         .iter()
         .any(|(_, row)| tables.propositions.is_declaration_identity(row.proposition));
-    let can_parallelize_obligations = worker_budget::current_workers() > 1
+    let can_parallelize_obligations = allow_nested_parallel
+        && worker_budget::current_workers() > 1
         && activity.has_constant_search_budget()
         && carrier.is_none()
         && !has_call_congruence
@@ -349,7 +389,13 @@ fn check_prepared_machine(
                 None,
             )
         {
-            decided[index] = Some(Ok(Discharged::Certificate(unreachable)));
+            decided[index] = Some(Ok(
+                if keep_certificate(retention, tables, obligation, &row.kind) {
+                    Discharged::Certificate(unreachable)
+                } else {
+                    Discharged::Verified
+                },
+            ));
             continue;
         }
         // Check a call's `DataDomain` after the call (`AfterOperation`) so callee `ensures`
@@ -375,6 +421,7 @@ fn check_prepared_machine(
         }
         let verdict = formed_goal.and_then(|goal| {
             let expansion_terms = activity.index_expansion_terms();
+            let retain = keep_certificate(retention, tables, obligation, &row.kind);
             let mut certify = |goal| {
                 decide_indexed(
                     &mut super::goals::DecisionContext {
@@ -394,7 +441,13 @@ fn check_prepared_machine(
                     call_witnesses,
                     Some(&mut counterexamples),
                 )
-                .map(Discharged::Certificate)
+                .map(|evidence| {
+                    if retain {
+                        Discharged::Certificate(evidence)
+                    } else {
+                        Discharged::Verified
+                    }
+                })
             };
             if let Proposition::DeclarationIdentity(clause) = &goal
                 && !clause.is_float_meaning()
@@ -668,7 +721,7 @@ fn check_prepared_machine(
     }
     if parallel_obligations.len() >= 64 && activity.has_constant_search_budget() {
         use rayon::prelude::*;
-        let pool = super::knowledge_index::KnowledgeIndexPool::new(graph, tables)?;
+        let pool = super::knowledge_index::KnowledgeIndexPool::from_index(knowledge);
         let mut results: Vec<_> = parallel_obligations
             .into_par_iter()
             .with_max_len(1)
@@ -676,6 +729,10 @@ fn check_prepared_machine(
                 let mut local_activity = activity.continuation();
                 let mut local_counterexamples = Vec::new();
                 let mut knowledge = pool.checkout();
+                let retain = tables
+                    .obligations
+                    .get(obligation)
+                    .is_none_or(|row| keep_certificate(retention, tables, obligation, &row.kind));
                 let verdict = decide_indexed(
                     &mut super::goals::DecisionContext {
                         context,
@@ -694,10 +751,17 @@ fn check_prepared_machine(
                     call_witnesses,
                     Some(&mut local_counterexamples),
                 )
-                .map(Discharged::Certificate);
+                .map(|evidence| {
+                    if retain {
+                        Discharged::Certificate(evidence)
+                    } else {
+                        Discharged::Verified
+                    }
+                });
                 (index, verdict, local_activity, local_counterexamples)
             })
             .collect();
+        knowledge = pool.into_index();
         for (_, _, local_activity, _) in &mut results {
             activity.record_continuation_work(local_activity);
         }
@@ -708,6 +772,10 @@ fn check_prepared_machine(
         }
     } else {
         for (index, obligation, created_at, goal) in parallel_obligations {
+            let retain = tables
+                .obligations
+                .get(obligation)
+                .is_none_or(|row| keep_certificate(retention, tables, obligation, &row.kind));
             let verdict = decide_indexed(
                 &mut super::goals::DecisionContext {
                     context,
@@ -726,7 +794,13 @@ fn check_prepared_machine(
                 call_witnesses,
                 Some(&mut counterexamples),
             )
-            .map(Discharged::Certificate);
+            .map(|evidence| {
+                if retain {
+                    Discharged::Certificate(evidence)
+                } else {
+                    Discharged::Verified
+                }
+            });
             decided[index] = Some(verdict);
         }
     }
@@ -968,13 +1042,13 @@ fn check_prepared_machine(
         };
         settled.push(match verdict {
             // Construction and restoring writes prove owning default-domain clauses.
-            Ok(Discharged::Certificate(evidence)) if stores => {
+            Ok(verdict @ (Discharged::Certificate(_) | Discharged::Verified)) if stores => {
                 let owner = storage.owner(operation, clause, concerns)?;
                 restoring.push((
                     storage.capture_owner(references, operation, owner, concerns)?,
                     operation,
                 ));
-                Ok(Discharged::Certificate(evidence))
+                Ok(verdict)
             }
             Err(unproved)
                 if matches!(unproved.reason, RefusalReason::Unproved(_))

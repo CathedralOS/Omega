@@ -133,6 +133,22 @@ impl<'a> KnowledgeIndexPool<'a> {
         })
     }
 
+    pub(crate) fn from_index(index: KnowledgeIndex<'a>) -> Self {
+        let shared = std::sync::Arc::clone(&index.shared);
+        Self {
+            shared,
+            idle: std::sync::Mutex::new(vec![index]),
+        }
+    }
+
+    pub(crate) fn into_index(self) -> KnowledgeIndex<'a> {
+        self.idle
+            .into_inner()
+            .expect("knowledge index pool")
+            .pop()
+            .unwrap_or_else(|| KnowledgeIndex::from_shared(self.shared))
+    }
+
     pub(crate) fn checkout(&self) -> KnowledgeIndexGuard<'a, '_> {
         KnowledgeIndexGuard {
             pool: self,
