@@ -1,0 +1,636 @@
+//! Forward fixed-view register copies (`CopyI64`, `CopyFloat64`, `PackedCopy128Reg`)
+//! from entry parameters and fixed-view instruction definitions (such as call
+//! results) directly into matching fixed-view call or return operands.
+//!
+//! Entry parameters and call results are immediately copied into unpinned
+//! virtual registers so values live across later calls can sit in callee-saved
+//! registers. When the saved copy is also passed unchanged to the next call or
+//! return in the same ABI register before any intervening clobber of that
+//! register (`x0 -> x19; x19 -> x0; bl`), rewriting the argument copy to read
+//! the fixed-view source lets Stage 07 assign identical views to both operands so
+//! Stage 12 elides the reload copy to zero bytes on both AArch64 and x86-64.
+
+use register_model::{
+    RegisterOperandAccess, RegisterUnitId, RegisterViewId, ValidatedPhysicalRegisterModel,
+};
+use selected_instructions::{
+    SelectedAddressBase, SelectedBlockId, SelectedCaseDispatchSource, SelectedCasePayloadTransport,
+    SelectedFunction, SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+    SelectedStructuralTransport, SelectedValueTransport, VirtualRegisterId, VirtualRegisterOrigin,
+    terminator_instruction, terminator_successors,
+};
+
+const MAX_FORWARD_WINDOW: usize = 16;
+
+fn views_overlap(
+    physical: &ValidatedPhysicalRegisterModel,
+    a: RegisterViewId,
+    b: RegisterViewId,
+) -> bool {
+    if a == b {
+        return true;
+    }
+    let model = physical.model();
+    let (Some(va), Some(vb)) = (model.view(a), model.view(b)) else {
+        return true;
+    };
+    va.footprints_overlap(vb)
+}
+
+fn view_overlaps_units(
+    physical: &ValidatedPhysicalRegisterModel,
+    view: RegisterViewId,
+    units: &[RegisterUnitId],
+) -> bool {
+    if units.is_empty() {
+        return false;
+    }
+    let Some(v) = physical.model().view(view) else {
+        return true;
+    };
+    v.units
+        .iter()
+        .chain(&v.write_units)
+        .any(|unit| units.contains(unit))
+}
+
+fn is_call(inst: &SelectedInstruction) -> bool {
+    inst.kind.call_target().is_some()
+        || matches!(
+            inst.kind,
+            SelectedInstructionKind::NormalizedForeignCall { .. }
+        )
+}
+
+fn inst_clobbers_view(
+    physical: &ValidatedPhysicalRegisterModel,
+    inst: &SelectedInstruction,
+    view: RegisterViewId,
+) -> bool {
+    if is_call(inst) {
+        return true;
+    }
+    view_overlaps_units(physical, view, &inst.clobbers)
+        || view_overlaps_units(physical, view, &inst.implicit_defs)
+}
+
+fn record_vreg_fixed_view(
+    table: &mut [Vec<RegisterViewId>],
+    reg: VirtualRegisterId,
+    view: RegisterViewId,
+) {
+    if let Some(views) = table.get_mut(reg.0 as usize)
+        && !views.contains(&view)
+    {
+        views.push(view);
+    }
+}
+
+fn vreg_overlaps_view(
+    physical: &ValidatedPhysicalRegisterModel,
+    table: &[Vec<RegisterViewId>],
+    reg: VirtualRegisterId,
+    view: RegisterViewId,
+) -> bool {
+    table
+        .get(reg.0 as usize)
+        .is_some_and(|views| views.iter().any(|&v| views_overlap(physical, v, view)))
+}
+
+pub(crate) fn forward_fixed_views(
+    function: &mut SelectedFunction,
+    physical: &ValidatedPhysicalRegisterModel,
+) {
+    let vreg_count = function.virtual_registers.len();
+    if function.blocks.is_empty() || vreg_count == 0 {
+        return;
+    }
+
+    let entry_idx = function
+        .blocks
+        .iter()
+        .position(|block| block.id == function.entry_block);
+    let entry_has_no_preds = entry_idx.is_some()
+        && !function.blocks.iter().any(|block| {
+            terminator_successors(&block.terminator)
+                .iter()
+                .any(|succ| succ.block == function.entry_block)
+        });
+
+    let mut total_defs = vec![0u32; vreg_count];
+    let mut total_uses = vec![0u32; vreg_count];
+    let mut use_block: Vec<Option<usize>> = vec![None; vreg_count];
+    let mut used_in_multiple_blocks = vec![false; vreg_count];
+    let mut used_in_term = vec![false; vreg_count];
+    let mut max_non_term_use_idx: Vec<Option<usize>> = vec![None; vreg_count];
+    let mut single_fixed_use: Vec<Option<(usize, usize, RegisterViewId)>> = vec![None; vreg_count];
+    let mut use_ambiguous = vec![false; vreg_count];
+    let mut vreg_fixed_views: Vec<Vec<RegisterViewId>> = vec![Vec::new(); vreg_count];
+
+    for vreg in &function.virtual_registers {
+        if let Some(view) = vreg.entry_fixed_view {
+            record_vreg_fixed_view(&mut vreg_fixed_views, vreg.id, view);
+        }
+        if let VirtualRegisterOrigin::SpillAddress { register, .. } = vreg.origin {
+            for target in [register, vreg.id] {
+                let idx = target.0 as usize;
+                if idx < vreg_count {
+                    total_uses[idx] = total_uses[idx].saturating_add(2);
+                    used_in_multiple_blocks[idx] = true;
+                    use_ambiguous[idx] = true;
+                }
+            }
+        }
+    }
+
+    let mut has_any_fixed_source = entry_has_no_preds
+        && function
+            .virtual_registers
+            .iter()
+            .any(|vreg| vreg.entry_fixed_view.is_some());
+
+    for (b_idx, block) in function.blocks.iter().enumerate() {
+        let term_idx = block.instructions.len();
+        for (inst_idx, inst) in block
+            .instructions
+            .iter()
+            .enumerate()
+            .chain(std::iter::once((
+                term_idx,
+                terminator_instruction(&block.terminator),
+            )))
+        {
+            for op in &inst.operands {
+                let idx = op.virtual_register.0 as usize;
+                if idx >= vreg_count {
+                    continue;
+                }
+                if let Some(view) = op.fixed_view {
+                    record_vreg_fixed_view(&mut vreg_fixed_views, op.virtual_register, view);
+                    if op.access == RegisterOperandAccess::Def
+                        && op.tied_to.is_none()
+                        && !op.early_clobber
+                        && inst_idx < term_idx
+                    {
+                        has_any_fixed_source = true;
+                    }
+                }
+                if matches!(
+                    op.access,
+                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                ) {
+                    total_defs[idx] = total_defs[idx].saturating_add(1);
+                }
+                if !matches!(
+                    op.access,
+                    RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+                ) {
+                    continue;
+                }
+                total_uses[idx] = total_uses[idx].saturating_add(1);
+                match use_block[idx] {
+                    None => use_block[idx] = Some(b_idx),
+                    Some(prev) if prev != b_idx => used_in_multiple_blocks[idx] = true,
+                    Some(_) => {}
+                }
+                if inst_idx == term_idx {
+                    used_in_term[idx] = true;
+                } else {
+                    max_non_term_use_idx[idx] =
+                        Some(max_non_term_use_idx[idx].map_or(inst_idx, |prev| prev.max(inst_idx)));
+                }
+                if op.access == RegisterOperandAccess::Use
+                    && op.tied_to.is_none()
+                    && let Some(view) = op.fixed_view
+                {
+                    if single_fixed_use[idx].is_some() {
+                        use_ambiguous[idx] = true;
+                    } else {
+                        single_fixed_use[idx] = Some((b_idx, inst_idx, view));
+                    }
+                } else {
+                    use_ambiguous[idx] = true;
+                }
+            }
+        }
+        for succ in terminator_successors(&block.terminator) {
+            let mut mark_edge_use = |reg: VirtualRegisterId| {
+                let idx = reg.0 as usize;
+                if idx < vreg_count {
+                    total_uses[idx] = total_uses[idx].saturating_add(2);
+                    used_in_multiple_blocks[idx] = true;
+                    use_ambiguous[idx] = true;
+                }
+            };
+            let mut mark_edge_def = |reg: VirtualRegisterId| {
+                let idx = reg.0 as usize;
+                if idx < vreg_count {
+                    total_defs[idx] = total_defs[idx].saturating_add(1);
+                }
+            };
+            for binding in &succ.bindings {
+                if let SelectedValueTransport::Registers {
+                    argument,
+                    parameter,
+                } = binding.transport
+                {
+                    mark_edge_use(argument);
+                    mark_edge_def(parameter);
+                }
+            }
+            for binding in &succ.structural_bindings {
+                match binding.transport {
+                    SelectedStructuralTransport::Address {
+                        base: SelectedAddressBase::Register(reg),
+                        ..
+                    }
+                    | SelectedStructuralTransport::ScalarReference {
+                        base: SelectedAddressBase::Register(reg),
+                        ..
+                    }
+                    | SelectedStructuralTransport::WholeValue { argument: reg, .. } => {
+                        mark_edge_use(reg);
+                    }
+                    SelectedStructuralTransport::Address {
+                        base: SelectedAddressBase::Local(_),
+                        ..
+                    }
+                    | SelectedStructuralTransport::ScalarReference {
+                        base: SelectedAddressBase::Local(_),
+                        ..
+                    }
+                    | SelectedStructuralTransport::Unused => {}
+                }
+            }
+            if let Some(case) = &succ.structural_case {
+                if let SelectedCaseDispatchSource::Borrowed { pointer, .. } = case.source {
+                    mark_edge_use(pointer);
+                }
+                for payload in &case.payloads {
+                    match payload.transport {
+                        SelectedCasePayloadTransport::Registers {
+                            argument,
+                            parameter,
+                        } => {
+                            mark_edge_use(argument);
+                            mark_edge_def(parameter);
+                        }
+                        SelectedCasePayloadTransport::Unmaterialized { parameter } => {
+                            mark_edge_def(parameter);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    if !has_any_fixed_source {
+        return;
+    }
+
+    #[derive(Clone, Copy)]
+    struct FixedSource {
+        reg: VirtualRegisterId,
+        fixed_view: RegisterViewId,
+    }
+
+    #[derive(Clone, Copy)]
+    struct FixedAlias {
+        copy_reg: VirtualRegisterId,
+        source_reg: VirtualRegisterId,
+        fixed_view: RegisterViewId,
+        copy_inst_idx: usize,
+    }
+
+    struct Rewrite {
+        block_idx: usize,
+        inst_idx: usize,
+        old_src: VirtualRegisterId,
+        new_src: VirtualRegisterId,
+        copy_inst_idx: usize,
+    }
+
+    let mut rewrites: Vec<Rewrite> = Vec::new();
+
+    for (b_idx, block) in function.blocks.iter().enumerate() {
+        let block_len = block.instructions.len();
+        if block_len < 2 {
+            continue;
+        }
+        let mut fixed_sources: Vec<FixedSource> = Vec::new();
+        let mut aliases: Vec<FixedAlias> = Vec::new();
+
+        if entry_has_no_preds && entry_idx == Some(b_idx) {
+            for vreg in &function.virtual_registers {
+                let idx = vreg.id.0 as usize;
+                if let Some(view) = vreg.entry_fixed_view
+                    && total_defs[idx] == 0
+                    && !used_in_multiple_blocks[idx]
+                    && use_block[idx] == Some(b_idx)
+                    && !used_in_term[idx]
+                    && !fixed_sources
+                        .iter()
+                        .any(|s| s.reg == vreg.id || views_overlap(physical, s.fixed_view, view))
+                {
+                    fixed_sources.push(FixedSource {
+                        reg: vreg.id,
+                        fixed_view: view,
+                    });
+                }
+            }
+        }
+
+        for idx in 0..block_len {
+            let inst = &block.instructions[idx];
+            let is_pure_copy = matches!(
+                inst.kind,
+                SelectedInstructionKind::CopyI64
+                    | SelectedInstructionKind::CopyFloat64
+                    | SelectedInstructionKind::PackedCopy128Reg
+            ) && inst.operands.len() == 2
+                && inst.operands[0].access == RegisterOperandAccess::Use
+                && inst.operands[1].access == RegisterOperandAccess::Def
+                && inst.operands[0].fixed_view.is_none()
+                && inst.operands[1].fixed_view.is_none()
+                && inst.operands[0].tied_to.is_none()
+                && inst.operands[1].tied_to.is_none()
+                && inst.clobbers.is_empty()
+                && inst.implicit_defs.is_empty()
+                && inst.implicit_uses.is_empty();
+
+            let mut forwarded_view: Option<RegisterViewId> = None;
+            let mut recorded_copy_reg: Option<VirtualRegisterId> = None;
+
+            if is_pure_copy {
+                let src = inst.operands[0].virtual_register;
+                let dst = inst.operands[1].virtual_register;
+                let src_idx = src.0 as usize;
+                let dst_idx = dst.0 as usize;
+                if src_idx < vreg_count && dst_idx < vreg_count {
+                    let src_vreg = &function.virtual_registers[src_idx];
+                    let dst_vreg = &function.virtual_registers[dst_idx];
+
+                    if let Some(source) = fixed_sources.iter().copied().find(|s| s.reg == src) {
+                        let already_targeting_same_view = !use_ambiguous[dst_idx]
+                            && single_fixed_use[dst_idx]
+                                .is_some_and(|(ub, _, uv)| ub == b_idx && uv == source.fixed_view);
+                        if !already_targeting_same_view
+                            && dst_vreg.entry_fixed_view.is_none()
+                            && src_vreg.class == dst_vreg.class
+                            && src_vreg.scalar_type == dst_vreg.scalar_type
+                            && !used_in_multiple_blocks[src_idx]
+                            && use_block[src_idx] == Some(b_idx)
+                            && !used_in_term[src_idx]
+                            && !aliases.iter().any(|a| {
+                                a.source_reg == src
+                                    || views_overlap(physical, a.fixed_view, source.fixed_view)
+                            })
+                        {
+                            aliases.push(FixedAlias {
+                                copy_reg: dst,
+                                source_reg: src,
+                                fixed_view: source.fixed_view,
+                                copy_inst_idx: idx,
+                            });
+                            recorded_copy_reg = Some(dst);
+                        }
+                    } else if let Some(alias_pos) = aliases.iter().position(|a| a.copy_reg == src) {
+                        let alias = aliases[alias_pos];
+                        let source_idx = alias.source_reg.0 as usize;
+                        let source_vreg = &function.virtual_registers[source_idx];
+                        if total_uses[dst_idx] == 1
+                            && !used_in_multiple_blocks[dst_idx]
+                            && !use_ambiguous[dst_idx]
+                            && let Some((use_block_idx, use_idx, use_view)) =
+                                single_fixed_use[dst_idx]
+                            && use_block_idx == b_idx
+                            && use_idx > idx
+                            && use_view == alias.fixed_view
+                            && idx.saturating_sub(alias.copy_inst_idx) <= MAX_FORWARD_WINDOW
+                            && source_vreg.class == dst_vreg.class
+                            && source_vreg.scalar_type == dst_vreg.scalar_type
+                            && !used_in_multiple_blocks[source_idx]
+                            && use_block[source_idx] == Some(b_idx)
+                            && !used_in_term[source_idx]
+                            && max_non_term_use_idx[source_idx].is_none_or(|m| m < idx)
+                        {
+                            let path_clear = ((idx + 1)..use_idx.min(block_len)).all(|mid| {
+                                let mid_inst = &block.instructions[mid];
+                                !inst_clobbers_view(physical, mid_inst, alias.fixed_view)
+                                    && mid_inst.operands.iter().all(|op| {
+                                        let op_view_clear = op.fixed_view.is_none_or(|v| {
+                                            !views_overlap(physical, v, alias.fixed_view)
+                                        });
+                                        let def_vreg_clear = !matches!(
+                                            op.access,
+                                            RegisterOperandAccess::Def
+                                                | RegisterOperandAccess::UseDef
+                                        ) || !vreg_overlaps_view(
+                                            physical,
+                                            &vreg_fixed_views,
+                                            op.virtual_register,
+                                            alias.fixed_view,
+                                        );
+                                        op_view_clear && def_vreg_clear
+                                    })
+                            });
+                            if path_clear {
+                                rewrites.push(Rewrite {
+                                    block_idx: b_idx,
+                                    inst_idx: idx,
+                                    old_src: src,
+                                    new_src: alias.source_reg,
+                                    copy_inst_idx: alias.copy_inst_idx,
+                                });
+                                total_uses[src_idx] = total_uses[src_idx].saturating_sub(1);
+                                total_uses[source_idx] = total_uses[source_idx].saturating_add(1);
+                                max_non_term_use_idx[source_idx] = Some(idx);
+                                aliases.remove(alias_pos);
+                                fixed_sources.retain(|s| {
+                                    !views_overlap(physical, s.fixed_view, alias.fixed_view)
+                                });
+                                forwarded_view = Some(alias.fixed_view);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Invalidate aliases and fixed sources touched or clobbered by `inst`.
+            if is_call(inst) {
+                aliases.clear();
+                fixed_sources.clear();
+            } else {
+                if !inst.clobbers.is_empty() || !inst.implicit_defs.is_empty() {
+                    aliases.retain(|a| !inst_clobbers_view(physical, inst, a.fixed_view));
+                    fixed_sources.retain(|s| !inst_clobbers_view(physical, inst, s.fixed_view));
+                }
+                for op in &inst.operands {
+                    if let Some(view) = op.fixed_view {
+                        aliases.retain(|a| !views_overlap(physical, a.fixed_view, view));
+                        fixed_sources.retain(|s| !views_overlap(physical, s.fixed_view, view));
+                    }
+                    if matches!(
+                        op.access,
+                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                    ) {
+                        let def_reg = op.virtual_register;
+                        if recorded_copy_reg != Some(def_reg) {
+                            aliases.retain(|a| a.copy_reg != def_reg && a.source_reg != def_reg);
+                            fixed_sources.retain(|s| s.reg != def_reg);
+                        }
+                        if let Some(views) = vreg_fixed_views.get(def_reg.0 as usize) {
+                            for &fv in views {
+                                if forwarded_view != Some(fv) {
+                                    aliases.retain(|a| !views_overlap(physical, a.fixed_view, fv));
+                                    fixed_sources
+                                        .retain(|s| !views_overlap(physical, s.fixed_view, fv));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Record fixed-view `Def` results produced by `inst` (for example,
+            // internal call return values in ABI registers) as fresh sources for
+            // the rest of this block. Skip `NormalizedForeignCall` because its
+            // immediately following result-normalization copy is contractually
+            // required by `foreign_call_plans::results`.
+            if matches!(
+                inst.kind,
+                SelectedInstructionKind::NormalizedForeignCall { .. }
+            ) {
+                continue;
+            }
+            for op in &inst.operands {
+                if op.access == RegisterOperandAccess::Def
+                    && op.tied_to.is_none()
+                    && !op.early_clobber
+                    && let Some(view) = op.fixed_view
+                {
+                    let def_reg = op.virtual_register;
+                    let def_idx = def_reg.0 as usize;
+                    if def_idx < vreg_count
+                        && total_defs[def_idx] == 1
+                        && function.virtual_registers[def_idx]
+                            .entry_fixed_view
+                            .is_none()
+                        && !used_in_multiple_blocks[def_idx]
+                        && use_block[def_idx] == Some(b_idx)
+                        && !used_in_term[def_idx]
+                        && !fixed_sources.iter().any(|s| {
+                            s.reg == def_reg || views_overlap(physical, s.fixed_view, view)
+                        })
+                    {
+                        fixed_sources.push(FixedSource {
+                            reg: def_reg,
+                            fixed_view: view,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    if rewrites.is_empty() {
+        return;
+    }
+
+    let mut candidate_dead_copies: Vec<(usize, usize)> = Vec::new();
+    for rewrite in rewrites {
+        function.blocks[rewrite.block_idx].instructions[rewrite.inst_idx].operands[0]
+            .virtual_register = rewrite.new_src;
+        let old_idx = rewrite.old_src.0 as usize;
+        if total_uses[old_idx] == 0 && total_defs[old_idx] == 1 {
+            candidate_dead_copies.push((rewrite.block_idx, rewrite.copy_inst_idx));
+        }
+    }
+
+    if candidate_dead_copies.is_empty() {
+        return;
+    }
+
+    let mut mem_inst_ids: Vec<SelectedInstructionId> = function
+        .memory_accesses
+        .iter()
+        .map(|access| access.instruction)
+        .collect();
+    mem_inst_ids.sort_unstable();
+
+    candidate_dead_copies.sort_unstable();
+    candidate_dead_copies.dedup();
+
+    let has_settlements = !function.boundary_settlements.is_empty();
+    let mut settlement_remaps: Vec<(SelectedBlockId, Vec<u32>)> = Vec::new();
+    let mut any_removed = false;
+
+    let mut pos = 0usize;
+    while pos < candidate_dead_copies.len() {
+        let b_idx = candidate_dead_copies[pos].0;
+        let block_len = function.blocks[b_idx].instructions.len();
+        let mut remove_indices = vec![false; block_len];
+        let mut block_removed = false;
+        while pos < candidate_dead_copies.len() && candidate_dead_copies[pos].0 == b_idx {
+            let copy_idx = candidate_dead_copies[pos].1;
+            pos += 1;
+            let inst = &function.blocks[b_idx].instructions[copy_idx];
+            if inst.provenance.work.is_empty()
+                && inst.provenance.obligations.is_empty()
+                && inst.provenance.edges.is_empty()
+                && mem_inst_ids.binary_search(&inst.id).is_err()
+            {
+                remove_indices[copy_idx] = true;
+                block_removed = true;
+            }
+        }
+        if !block_removed {
+            continue;
+        }
+        any_removed = true;
+        let block_id = function.blocks[b_idx].id;
+        if has_settlements
+            && function
+                .boundary_settlements
+                .iter()
+                .any(|s| s.block == block_id)
+        {
+            let mut prefix = Vec::with_capacity(block_len + 1);
+            let mut kept = 0u32;
+            for &gone in &remove_indices {
+                prefix.push(kept);
+                if !gone {
+                    kept += 1;
+                }
+            }
+            prefix.push(kept);
+            settlement_remaps.push((block_id, prefix));
+        }
+        let mut cur = 0usize;
+        function.blocks[b_idx].instructions.retain(|_| {
+            let keep = !remove_indices[cur];
+            cur += 1;
+            keep
+        });
+    }
+
+    if !any_removed {
+        return;
+    }
+
+    if !settlement_remaps.is_empty() {
+        let contracts = std::sync::Arc::make_mut(&mut function.contracts);
+        for settlement in &mut contracts.boundary_settlements {
+            if let Some((_, prefix)) = settlement_remaps
+                .iter()
+                .find(|(block_id, _)| *block_id == settlement.block)
+                && let Some(&mapped) = prefix.get(settlement.instruction_index as usize)
+            {
+                settlement.instruction_index = mapped;
+            }
+        }
+    }
+    selected_instructions::compaction::prune_dead_metadata(function);
+    selected_instructions::compaction::renumber_function(function);
+}

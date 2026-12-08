@@ -1101,7 +1101,7 @@ fn forwards_entry_fixed_view_into_matching_first_call_and_respects_clobbers() {
     // Positive case (with post-call use of `v_saved`): rewrites `copy_arg` to
     // read `v_entry` directly while keeping `copy_entry` for the post-call use.
     let mut positive = build_case(fixed_x0, true);
-    super::forward_entry_fixed_views(&mut positive);
+    super::forward_fixed_views(&mut positive, env.physical());
     assert_eq!(positive.blocks[0].instructions.len(), 4);
     assert_eq!(
         positive.blocks[0].instructions[1].operands[0].virtual_register,
@@ -1115,7 +1115,7 @@ fn forwards_entry_fixed_view_into_matching_first_call_and_respects_clobbers() {
 
     // Positive case (no post-call use): forwards AND drops the dead entry save copy.
     let mut wrapper = build_case(fixed_x0, false);
-    super::forward_entry_fixed_views(&mut wrapper);
+    super::forward_fixed_views(&mut wrapper, env.physical());
     assert!(wrapper.ids_are_positions());
     assert_eq!(wrapper.blocks[0].instructions.len(), 2);
     assert_eq!(
@@ -1126,10 +1126,328 @@ fn forwards_entry_fixed_view_into_matching_first_call_and_respects_clobbers() {
     // Negative case: consumer requires a different fixed view (`fixed_x1 != fixed_x0`),
     // so `copy_arg` must keep reading `v_saved`.
     let mut mismatched = build_case(fixed_x1, true);
-    super::forward_entry_fixed_views(&mut mismatched);
+    super::forward_fixed_views(&mut mismatched, env.physical());
     assert_eq!(
         mismatched.blocks[0].instructions[1].operands[0].virtual_register,
         VirtualRegisterId(1)
+    );
+}
+
+#[test]
+fn forward_fixed_views_rewrites_post_call_result_copies_and_respects_unit_clobbers() {
+    use register_model::RegisterOperandAccess;
+    use selected_instructions::{
+        SelectedOperand, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+    };
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType, ValueId};
+    use std::sync::Arc;
+
+    let env =
+        register_environment::baseline_target_register_environment(target::NativeTarget::host())
+            .expect("baseline target register environment");
+    let constraints = SelectedSelectionConstraints {
+        keys: env.selected_keys(),
+        fixed_inputs: Vec::new(),
+    };
+    let keys = &constraints.keys;
+    let catalog = env.constraints();
+    let gpr_class =
+        crate::instruction_selection::selection::constraints::row(catalog, keys.copy_i64)
+            .expect("copy_i64 row")
+            .operands[0]
+            .class;
+    let class_views = &env
+        .physical()
+        .model()
+        .class(gpr_class)
+        .expect("gpr class")
+        .views;
+    let fixed_x0 = class_views[0];
+    let fixed_x1 = class_views[1];
+    let x0_unit = env
+        .physical()
+        .model()
+        .view(fixed_x0)
+        .expect("x0 view")
+        .units[0];
+    let x1_unit = env
+        .physical()
+        .model()
+        .view(fixed_x1)
+        .expect("x1 view")
+        .units[0];
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+    // Build a 2-block function where the non-entry block (block 1) executes:
+    //   producer: defines v_ret with fixed_view = x0 (e.g. a call result)
+    //   save:     v_saved = CopyI64 v_ret
+    //   mid:      optional intervening instruction clobbering `mid_clobber`
+    //   reload:   v_arg = CopyI64 v_saved
+    //   consumer: reads v_arg with fixed_view = target_view
+    //   post:     optional post-consumer use of v_saved
+    let build_case =
+        |target_view, mid_clobber: Option<register_model::RegisterUnitId>, add_post_use: bool| {
+            let v_seed = VirtualRegisterId(0);
+            let v_ret = VirtualRegisterId(1);
+            let v_saved = VirtualRegisterId(2);
+            let v_arg = VirtualRegisterId(3);
+            let v_post = VirtualRegisterId(4);
+            let v_mid = VirtualRegisterId(5);
+
+            let mut producer = crate::instruction_selection::selection::constraints::instruction(
+                SelectedInstructionId(1),
+                SelectedInstructionKind::CopyI64,
+                keys.copy_i64,
+                &[v_seed, v_ret],
+                SelectedInstructionProvenance::default(),
+                catalog,
+            )
+            .expect("producer");
+            producer.operands[1].fixed_view = Some(fixed_x0);
+
+            let save = crate::instruction_selection::selection::constraints::instruction(
+                SelectedInstructionId(2),
+                SelectedInstructionKind::CopyI64,
+                keys.copy_i64,
+                &[v_ret, v_saved],
+                SelectedInstructionProvenance::default(),
+                catalog,
+            )
+            .expect("save");
+
+            let mut mid = crate::instruction_selection::selection::constraints::instruction(
+                SelectedInstructionId(3),
+                SelectedInstructionKind::CopyI64,
+                keys.copy_i64,
+                &[v_seed, v_mid],
+                SelectedInstructionProvenance::default(),
+                catalog,
+            )
+            .expect("mid");
+            if let Some(unit) = mid_clobber {
+                mid.clobbers.push(unit);
+            }
+
+            let reload = crate::instruction_selection::selection::constraints::instruction(
+                SelectedInstructionId(4),
+                SelectedInstructionKind::CopyI64,
+                keys.copy_i64,
+                &[v_saved, v_arg],
+                SelectedInstructionProvenance::default(),
+                catalog,
+            )
+            .expect("reload");
+
+            let mut consumer = crate::instruction_selection::selection::constraints::instruction(
+                SelectedInstructionId(5),
+                SelectedInstructionKind::CopyI64,
+                keys.copy_i64,
+                &[v_arg, v_post],
+                SelectedInstructionProvenance::default(),
+                catalog,
+            )
+            .expect("consumer");
+            consumer.operands[0].fixed_view = Some(target_view);
+            consumer.clobbers.push(x0_unit);
+
+            let mut insts = vec![producer, save, mid, reload, consumer];
+            let mut vregs = vec![
+                VirtualRegister {
+                    id: v_seed,
+                    scalar_type: u64_ty,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        source_value: ValueId::new(1).unwrap(),
+                        parameter_index: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: Some(fixed_x1),
+                },
+                VirtualRegister {
+                    id: v_ret,
+                    scalar_type: u64_ty,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(1),
+                        source_value: ValueId::new(2).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: v_saved,
+                    scalar_type: u64_ty,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(2),
+                        source_value: ValueId::new(2).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: v_arg,
+                    scalar_type: u64_ty,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(4),
+                        source_value: ValueId::new(2).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: v_post,
+                    scalar_type: u64_ty,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(5),
+                        source_value: ValueId::new(3).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: v_mid,
+                    scalar_type: u64_ty,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(3),
+                        source_value: ValueId::new(4).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+            ];
+
+            let ret_id = if add_post_use {
+                let v_after = VirtualRegisterId(6);
+                let after = crate::instruction_selection::selection::constraints::instruction(
+                    SelectedInstructionId(6),
+                    SelectedInstructionKind::CopyI64,
+                    keys.copy_i64,
+                    &[v_saved, v_after],
+                    SelectedInstructionProvenance::default(),
+                    catalog,
+                )
+                .expect("after");
+                insts.push(after);
+                vregs.push(VirtualRegister {
+                    id: v_after,
+                    scalar_type: u64_ty,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(6),
+                        source_value: ValueId::new(5).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                });
+                7
+            } else {
+                6
+            };
+
+            let mut ret = ret_inst(ret_id, keys.return_unit);
+            ret.operands.push(SelectedOperand {
+                operand: 0,
+                virtual_register: v_post,
+                class: gpr_class,
+                access: RegisterOperandAccess::Use,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            });
+
+            let entry_jump = SelectedInstruction {
+                id: SelectedInstructionId(0),
+                kind: SelectedInstructionKind::Jump,
+                constraint: keys.jump,
+                operands: Vec::new(),
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            };
+
+            SelectedFunction {
+                contracts: Arc::new(SelectedFunctionContracts {
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: Default::default(),
+                    structural: None,
+                    structural_block_parameters: Vec::new(),
+                    outgoing_arguments: Vec::new(),
+                    local_storage_slots: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    virtual_registers: vregs,
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: vec![
+                    SelectedBlock {
+                        id: SelectedBlockId(0),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                        instructions: Vec::new(),
+                        terminator: SelectedTerminator::Jump {
+                            instruction: entry_jump,
+                            successor: jump_edge(1, 2, 1),
+                        },
+                    },
+                    SelectedBlock {
+                        id: SelectedBlockId(1),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                        instructions: insts,
+                        terminator: SelectedTerminator::Return {
+                            instruction: ret,
+                            psi_return_edge: EdgeId::new(10).unwrap(),
+                        },
+                    },
+                ]
+                .into(),
+            }
+        };
+
+    // Positive (non-overlapping clobber `x1_unit` + post-call use of `v_saved`):
+    // forwards `reload` to read `v_ret` directly while keeping `save`.
+    let mut keep_save = build_case(fixed_x0, Some(x1_unit), true);
+    super::forward_fixed_views(&mut keep_save, env.physical());
+    assert_eq!(keep_save.blocks[1].instructions.len(), 6);
+    assert_eq!(
+        keep_save.blocks[1].instructions[3].operands[0].virtual_register,
+        VirtualRegisterId(1)
+    );
+    assert_eq!(
+        keep_save.blocks[1].instructions[5].operands[0].virtual_register,
+        VirtualRegisterId(2)
+    );
+
+    // Positive (no post-call use of `v_saved`): forwards AND drops the dead `save` copy.
+    let mut drop_save = build_case(fixed_x0, Some(x1_unit), false);
+    super::forward_fixed_views(&mut drop_save, env.physical());
+    assert!(drop_save.ids_are_positions());
+    assert_eq!(drop_save.blocks[1].instructions.len(), 4);
+    assert_eq!(
+        drop_save.blocks[1].instructions[2].operands[0].virtual_register,
+        VirtualRegisterId(1)
+    );
+
+    // Negative (intervening clobber overlaps `x0_unit`): must NOT forward `reload`.
+    let mut clobbered = build_case(fixed_x0, Some(x0_unit), true);
+    super::forward_fixed_views(&mut clobbered, env.physical());
+    assert_eq!(
+        clobbered.blocks[1].instructions[3].operands[0].virtual_register,
+        VirtualRegisterId(2)
+    );
+
+    // Negative (consumer expects `fixed_x1 != fixed_x0`): must NOT forward `reload`.
+    let mut mismatched = build_case(fixed_x1, None, true);
+    super::forward_fixed_views(&mut mismatched, env.physical());
+    assert_eq!(
+        mismatched.blocks[1].instructions[3].operands[0].virtual_register,
+        VirtualRegisterId(2)
     );
 }
 
