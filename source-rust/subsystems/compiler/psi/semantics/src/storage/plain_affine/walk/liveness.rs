@@ -36,6 +36,7 @@ pub(super) fn index(raw: u64) -> Result<usize, Error> {
 pub(super) fn reference_backing_uses(
     machine: &TerminalMachine,
     graph: &crate::descriptor_results::DescriptorMachine,
+    type_index: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
     candidates: Option<&crate::reference_ends::Candidates>,
 ) -> Result<
@@ -68,7 +69,7 @@ pub(super) fn reference_backing_uses(
                     .structural_place_type(source.place)
                     .and_then(|ty| {
                         crate::descriptor_results::terminal_flow::captured_storage_source_indexed(
-                            references.type_index(),
+                            type_index,
                             source.place,
                             &source.path,
                             ty,
@@ -84,8 +85,8 @@ pub(super) fn reference_backing_uses(
         }
     }
     let mut uses = std::collections::BTreeMap::new();
-    let mut inventories_by_root: Vec<
-        Option<Option<crate::descriptor_results::DescriptorSlotInventory>>,
+    let mut templates_by_root: Vec<
+        Option<Option<&crate::descriptor_lifetimes::locations::SlotInventoryTemplate>>,
     > = Vec::new();
     for (at, step) in &graph.flow {
         let mut inputs: Vec<_> = step.observed_inputs().cloned().collect();
@@ -102,8 +103,7 @@ pub(super) fn reference_backing_uses(
                     "reference disposition lost its source type",
                 ))?;
             inputs.push(
-                references
-                    .type_index()
+                type_index
                     .descriptor_location(argument.place, ty, &argument.path, None)
                     .ok_or(Error::unsupported(
                         "reference disposition has no exact source path",
@@ -119,51 +119,44 @@ pub(super) fn reference_backing_uses(
                 ));
             }
             let root_slot = index(input.root.get())?;
-            if root_slot >= inventories_by_root.len() {
-                inventories_by_root.resize_with(root_slot + 1, || None);
+            if root_slot >= templates_by_root.len() {
+                templates_by_root.resize_with(root_slot + 1, || None);
             }
-            let inventory = inventories_by_root[root_slot]
+            let template = *templates_by_root[root_slot]
                 .get_or_insert_with(|| {
-                    DescriptorSlotKind::BorrowedStorage.entry_inventory_indexed(
-                        references.type_index(),
-                        graph,
-                        input.root,
-                    )
+                    DescriptorSlotKind::BorrowedStorage
+                        .entry_inventory_template_indexed(type_index, graph, input.root)
                 })
                 .as_ref()
                 .ok_or(Error::unsupported(
                     "reference observation has no owned contents inventory",
                 ))?;
-            for unknown in &inventory.unknown_contents {
-                let carrier_path = if unknown.location.path.last()
-                    == Some(&DescriptorPathSegment::UnknownContents)
-                {
-                    &unknown.location.path[..unknown.location.path.len() - 1]
-                } else {
-                    &unknown.location.path[..]
-                };
-                if input.root == unknown.location.root
-                    && (input.path.starts_with(carrier_path)
-                        || carrier_path.starts_with(&input.path))
-                {
+            for (unknown_path, _) in &template.unknown_contents {
+                let carrier_path =
+                    if unknown_path.last() == Some(&DescriptorPathSegment::UnknownContents) {
+                        &unknown_path[..unknown_path.len() - 1]
+                    } else {
+                        &unknown_path[..]
+                    };
+                if input.path.starts_with(carrier_path) || carrier_path.starts_with(&input.path) {
                     // An unknown packet has no address we can resolve. Keep
                     // its entire carrier live; this supplies no access to its
                     // hidden referents and does not authorize their release.
                     uses.entry(*at).or_insert_with(Vec::new).push(input.root);
                 }
             }
-            'slots: for slot in &inventory.slots {
-                if !input.contains(slot) && !slot.contains(&input) {
+            'slots: for slot_path in &template.slots {
+                if !input.path.starts_with(slot_path) && !slot_path.starts_with(&input.path) {
                     continue;
                 }
-                for (position, segment) in slot.path.iter().enumerate() {
+                for (position, segment) in slot_path.iter().enumerate() {
                     let DescriptorPathSegment::Case(case) = segment else {
                         continue;
                     };
                     let predicate = crate::descriptor_results::DescriptorCasePredicate {
                         subject: DescriptorLocation {
-                            root: slot.root,
-                            path: slot.path[..position].to_vec(),
+                            root: input.root,
+                            path: slot_path[..position].to_vec(),
                         }
                         .into(),
                         case: *case,
@@ -174,8 +167,13 @@ pub(super) fn reference_backing_uses(
                         continue 'slots;
                     }
                 }
+                let slot = DescriptorLocation {
+                    root: input.root,
+                    path: slot_path.clone(),
+                };
                 let roots = uses.entry(*at).or_insert_with(Vec::new);
-                if let Some(mut origins) = references.symbolic_source_origins(graph.id, *at, slot) {
+                if let Some(mut origins) = references.symbolic_source_origins(graph.id, *at, &slot)
+                {
                     // The descriptor may name provider storage. Its declared input
                     // loans still keep each actual lender alive until this use.
                     while let Some(origin) = origins.pop() {
@@ -215,7 +213,7 @@ pub(super) fn reference_backing_uses(
                     }
                     continue;
                 }
-                let mut referent = slot.clone();
+                let mut referent = slot;
                 referent.path.push(DescriptorPathSegment::Referent);
                 if let Some(source) = references.location(graph.id, *at, &referent) {
                     if !graph.place_types.contains_key(&source.root) {

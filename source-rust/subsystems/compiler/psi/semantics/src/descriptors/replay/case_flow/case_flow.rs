@@ -149,7 +149,12 @@ impl CurrentCases {
     }
 
     pub(super) fn excludes_payload(&self, location: &DescriptorLocation) -> bool {
-        if self.facts.is_empty() {
+        if self.facts.is_empty()
+            || !location
+                .path
+                .iter()
+                .any(|segment| matches!(segment, DescriptorPathSegment::Case(_)))
+        {
             return false;
         }
         let mut prefix = DescriptorLocation::whole(location.root);
@@ -252,6 +257,7 @@ fn valid_subject(
     terminal_psi::find_structural_case(cases, predicate.case).map(|_| ty)
 }
 
+#[cfg(test)]
 pub(crate) fn establish(
     replay: &Replay<'_>,
     machine: &DescriptorMachine,
@@ -259,8 +265,24 @@ pub(crate) fn establish(
     predicate: &DescriptorCasePredicate,
 ) -> Option<()> {
     valid_subject(replay, machine, predicate)?;
+    establish_validated(replay, machine, state, predicate)
+}
+
+/// Establish a case fact whose predicate was already checked by `validate_graph`.
+pub(crate) fn establish_validated(
+    replay: &Replay<'_>,
+    machine: &DescriptorMachine,
+    state: &mut State,
+    predicate: &DescriptorCasePredicate,
+) -> Option<()> {
     let storage =
         replay.canonical_storage(machine, state, predicate.subject.exact_location()?, None)?;
+    if state.cases.copies.is_empty() {
+        Arc::make_mut(&mut state.cases)
+            .facts
+            .insert(storage, CaseSet::singleton(predicate.case));
+        return Some(());
+    }
     let subjects = state
         .cases
         .copies
@@ -276,6 +298,10 @@ pub(crate) fn establish(
 
 enum Selection {
     Unknown,
+    ExactSingle {
+        subject: DescriptorLocation,
+        possible: Vec<StructuralCaseId>,
+    },
     Exact {
         subjects: BTreeSet<DescriptorLocation>,
         possible: Vec<StructuralCaseId>,
@@ -298,10 +324,42 @@ fn selection(
     let Some(storage) = replay.canonical_storage(machine, state, subject, None) else {
         return Some(Selection::Unknown);
     };
-    let subjects = state
-        .cases
-        .copies
-        .equivalents(&storage, machine.flow.len().saturating_mul(4096).max(4096))?;
+    if truth {
+        if state.cases.copies.is_empty() {
+            let feasible = state
+                .cases
+                .facts
+                .get(&storage)
+                .is_none_or(|known| known.contains(&predicate.case));
+            return Some(Selection::ExactSingle {
+                subject: storage,
+                possible: if feasible {
+                    vec![predicate.case]
+                } else {
+                    Vec::new()
+                },
+            });
+        }
+        let subjects = state
+            .cases
+            .copies
+            .equivalents(&storage, machine.flow.len().saturating_mul(4096).max(4096))?;
+        let feasible = subjects.iter().all(|subject| {
+            state
+                .cases
+                .facts
+                .get(subject)
+                .is_none_or(|known| known.contains(&predicate.case))
+        });
+        return Some(Selection::Exact {
+            subjects,
+            possible: if feasible {
+                vec![predicate.case]
+            } else {
+                Vec::new()
+            },
+        });
+    }
     let (terminal_psi::sum_or_mixed_shape_pattern!(cases)) = &replay.type_index.find(ty)?.shape
     else {
         return None;
@@ -309,10 +367,23 @@ fn selection(
     let mut possible = cases
         .iter()
         .map(|case| case.id)
-        .filter(|case| (*case == predicate.case) == truth)
+        .filter(|case| *case != predicate.case)
         .collect::<Vec<_>>();
     possible.sort_unstable();
     possible.dedup();
+    if state.cases.copies.is_empty() {
+        if let Some(known) = state.cases.facts.get(&storage) {
+            possible.retain(|case| known.contains(case));
+        }
+        return Some(Selection::ExactSingle {
+            subject: storage,
+            possible,
+        });
+    }
+    let subjects = state
+        .cases
+        .copies
+        .equivalents(&storage, machine.flow.len().saturating_mul(4096).max(4096))?;
     for subject in &subjects {
         if let Some(known) = state.cases.facts.get(subject) {
             possible.retain(|case| known.contains(case));
@@ -328,20 +399,30 @@ pub(crate) fn select(
     predicate: &DescriptorCasePredicate,
     truth: bool,
 ) -> Option<bool> {
-    let Selection::Exact { subjects, possible } =
-        selection(replay, machine, state, predicate, truth)?
-    else {
-        return Some(true);
-    };
-    if possible.is_empty() {
-        return Some(false);
+    match selection(replay, machine, state, predicate, truth)? {
+        Selection::Unknown => Some(true),
+        Selection::ExactSingle { subject, possible } => {
+            if possible.is_empty() {
+                return Some(false);
+            }
+            let possible = CaseSet::from_sorted_unique(possible);
+            Arc::make_mut(&mut state.cases)
+                .facts
+                .insert(subject, possible);
+            Some(true)
+        }
+        Selection::Exact { subjects, possible } => {
+            if possible.is_empty() {
+                return Some(false);
+            }
+            let possible = CaseSet::from_sorted_unique(possible);
+            let cases = Arc::make_mut(&mut state.cases);
+            for subject in subjects {
+                cases.facts.insert(subject, possible.clone());
+            }
+            Some(true)
+        }
     }
-    let possible = CaseSet::from_sorted_unique(possible);
-    let cases = Arc::make_mut(&mut state.cases);
-    for subject in subjects {
-        cases.facts.insert(subject, possible.clone());
-    }
-    Some(true)
 }
 
 /// Apply the arm's syntactic case guard without intersecting against prior
@@ -361,30 +442,43 @@ pub(crate) fn assume(
     let Some(storage) = replay.canonical_storage(machine, state, subject, None) else {
         return Some(());
     };
+    let possible = if truth {
+        Some(CaseSet::singleton(predicate.case))
+    } else {
+        let (terminal_psi::sum_or_mixed_shape_pattern!(cases)) = &replay.type_index.find(ty)?.shape
+        else {
+            return None;
+        };
+        let mut possible = cases
+            .iter()
+            .map(|case| case.id)
+            .filter(|case| *case != predicate.case)
+            .collect::<Vec<_>>();
+        possible.sort_unstable();
+        possible.dedup();
+        (!possible.is_empty()).then(|| CaseSet::from_sorted_unique(possible))
+    };
+    if state.cases.copies.is_empty() {
+        let facts = &mut Arc::make_mut(&mut state.cases).facts;
+        if let Some(possible) = possible {
+            facts.insert(storage, possible);
+        } else {
+            facts.remove(&storage);
+        }
+        return Some(());
+    }
     let subjects = state
         .cases
         .copies
         .equivalents(&storage, machine.flow.len().saturating_mul(4096).max(4096))?;
-    let (terminal_psi::sum_or_mixed_shape_pattern!(cases)) = &replay.type_index.find(ty)?.shape
-    else {
-        return None;
-    };
-    let mut possible = cases
-        .iter()
-        .map(|case| case.id)
-        .filter(|case| (*case == predicate.case) == truth)
-        .collect::<Vec<_>>();
-    possible.sort_unstable();
-    possible.dedup();
     let facts = &mut Arc::make_mut(&mut state.cases).facts;
-    if possible.is_empty() {
-        for subject in subjects {
-            facts.remove(&subject);
-        }
-    } else {
-        let possible = CaseSet::from_sorted_unique(possible);
+    if let Some(possible) = possible {
         for subject in subjects {
             facts.insert(subject, possible.clone());
+        }
+    } else {
+        for subject in subjects {
+            facts.remove(&subject);
         }
     }
     Some(())
