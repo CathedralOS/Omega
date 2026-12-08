@@ -1256,7 +1256,7 @@ requires caller_f < |pw_cod|::PSI_MAX_FRAMES, callee_f < |pw_cod|::PSI_MAX_FRAME
         let vid: u64 = m.call_args[first_ca + k];
         let av: u64 = |pw_cod|::get_val(st, cf, vid);
         let is_agg: u8 = |pw_cod|::get_val_agg(st, cf, vid);
-        let param: u64 = slot(st.frame_places[nf], k + 1, |pw_cod|::PSI_MAX_SLOTS);
+        let param: u64 = |pw_cod|::slot(st.frame_places[nf], k + 1, |pw_cod|::PSI_MAX_SLOTS);
         let hi: u64 = |pw_cod|::get_vec_hi(st, cf, vid);
         match param < |pw_cod|::PSI_MAX_SLOTS { true -> { st.places_hi[param] = hi; }, _ -> {} };
         match is_agg != 0 {

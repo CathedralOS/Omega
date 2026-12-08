@@ -1,5 +1,6 @@
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as chk;
@@ -694,8 +695,8 @@ requires st.frame_depth >= 1, st.frame_depth <= |pw_cod|::PSI_MAX_FRAMES termina
         }
     }
     machine return_value(st: @mutable |pw_cod|::PsiExecState, f: u64, vid: u64) -> |pw_cod|::StepRes requires f > 0, f < |pw_cod|::PSI_MAX_FRAMES terminates? {
-        let src: u64 = slot(st.frame_values[f], vid, |pw_cod|::PSI_MAX_SLOTS);
-        let dst: u64 = slot(st.frame_values[f - 1], st.frame_ret_dst[f], |pw_cod|::PSI_MAX_SLOTS);
+        let src: u64 = |pw_cod|::slot(st.frame_values[f], vid, |pw_cod|::PSI_MAX_SLOTS);
+        let dst: u64 = |pw_cod|::slot(st.frame_values[f - 1], st.frame_ret_dst[f], |pw_cod|::PSI_MAX_SLOTS);
         transition src < |pw_cod|::PSI_MAX_SLOTS && dst < |pw_cod|::PSI_MAX_SLOTS {
             true -> match st.val_is_agg[src] != 0 {
                 true -> return_agg_val(st, f, src, dst),

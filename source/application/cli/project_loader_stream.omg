@@ -910,7 +910,7 @@ public machine collect_stream_proofs(pool: @mutable |pl_pool|::ProjectPool, prog
 requires owner < |pl_pool|::MAX_LOADED_FILES, size <= |pl_pool|::STREAM_WIN_CAP terminates? {
     mutable targets: |proofs|::ResolvedImports;
     resolve(pool, program, owner, @mutable targets, 1);
-    |proofs|::collect(@mutable pool.declaration_proofs, @pool.buf[0..META_CAP + size], program, owner + 1, @targets)
+    |proofs|::collect(@mutable pool.declaration_proofs, @pool.buf[0..|pl_pool|::META_CAP + size], program, owner + 1, @targets)
 
     machine resolve(pool: @|pl_pool|::ProjectPool, program: @|pops|::ProgramArena, owner: u64, targets: @mutable |proofs|::ResolvedImports, i: u64)
     requires owner < |pl_pool|::MAX_LOADED_FILES terminates? {
@@ -1366,7 +1366,7 @@ reaches |fsauth|::FilesystemContentRead
         let pkg_id: u16 = pool.file_pkg[fidx];
         let rel_s: u64 = pool.file_path_start[fidx];
         let rel_l: u64 = pool.file_path_len[fidx];
-        let fhash: u32 = |arena|::fnv1a_span32(@pool.buf[0..META_CAP], rel_s, rel_l);
+        let fhash: u32 = |arena|::fnv1a_span32(@pool.buf[0..|pl_pool|::META_CAP], rel_s, rel_l);
         let meta_before_imports: u64 = pool.meta_len;
         pool.saved_import_count = 0;
         |arena|::stream_decl_begin_file(sidx, pkg_id, fhash);

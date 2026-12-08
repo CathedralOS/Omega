@@ -237,7 +237,7 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(path as + |fshost|::Path, @mutable pool.buf[0..CLI_SRC_CAP], |lr_hlp|::CLI_SRC_CAP);
+        let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(path as + |fshost|::Path, @mutable pool.buf[0..|lr_hlp|::CLI_SRC_CAP], |lr_hlp|::CLI_SRC_CAP);
         transition io_res {
             |fs|::IoResult::Ok { count } -> parse_len(path, pool, count, ts, prog),
             _ -> {
