@@ -4,11 +4,13 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use {compiler_source_to_psi}/representations/mono.omg as mono;
+use {compiler_source_to_psi}/representations/mono_core.omg as mcor;
 use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg as lower;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/driver/driver.omg as driver;
 use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/driver/driver.omg as native;
@@ -1421,42 +1423,42 @@ public machine cli_run_loaded_prog_psi(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    psi_mod: @mutable |psi|::PsiModule,
-    psi_buf: @mutable |psi|::PsiBuffer,
-    exec_st: @mutable |psi|::PsiExecState
-) -> |psi|::PsiExecResult terminates? {
+    psi_mod: @mutable |pw_cod|::PsiModule,
+    psi_buf: @mutable |pw_cod|::PsiBuffer,
+    exec_st: @mutable |pw_cod|::PsiExecState
+) -> |pw_cod|::PsiExecResult terminates? {
     |psi|::reset_psi_module(psi_mod);
-    mutable mt: |mono|::MonoTable;
+    mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
-    let result: |psi|::PsiExecResult = match |driver|::prepare_private_progress(src, entry_fid, entry_name_s, entry_name_l, true, ts, prog, ir, cs) {
-        true -> walk(src, entry_fid, entry_name_s, entry_name_l, ts, prog, @mutable mt, 1, 0, ir, cs, psi_mod, psi_buf, exec_st, budget), _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+    let result: |pw_cod|::PsiExecResult = match |driver|::prepare_private_progress(src, entry_fid, entry_name_s, entry_name_l, true, ts, prog, ir, cs) {
+        true -> walk(src, entry_fid, entry_name_s, entry_name_l, ts, prog, @mutable mt, 1, 0, ir, cs, psi_mod, psi_buf, exec_st, budget), _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
     };
     prog.private_progress_checked = false;
     result
     machine walk(
         src: @[u8], efid: u64, ens: u64, enl: u64,
         ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |mcor|::MonoTable,
         did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-        psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer,
-        exec_st: @mutable |psi|::PsiExecState, budget: u64
-    ) -> |psi|::PsiExecResult terminates? {
+        psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer,
+        exec_st: @mutable |pw_cod|::PsiExecState, budget: u64
+    ) -> |pw_cod|::PsiExecResult terminates? {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step(src, efid, ens, enl, ts, prog, mt, did, main_id, ir, cs, psi_mod, psi_buf, exec_st, budget),
             _ -> match |chk|::verify_program_termination(prog, cs) {
                 true -> run_encoded(prog, main_id, psi_mod, psi_buf, exec_st, budget),
-                false -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+                false -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
             }
         }
     }
     machine step(
         src: @[u8], efid: u64, ens: u64, enl: u64,
         ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |mcor|::MonoTable,
         did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-        psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer,
-        exec_st: @mutable |psi|::PsiExecState, budget: u64
-    ) -> |psi|::PsiExecResult
+        psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer,
+        exec_st: @mutable |pw_cod|::PsiExecState, budget: u64
+    ) -> |pw_cod|::PsiExecResult
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
         let is_m: bool = |driver|::selects_body(prog, did, true);
@@ -1468,17 +1470,17 @@ public machine cli_run_loaded_prog_psi(
         };
         transition ok {
             true -> walk(src, efid, ens, enl, ts, prog, mt, did + 1, next_main, ir, cs, psi_mod, psi_buf, exec_st, budget),
-            _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+            _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
         }
     }
-    machine run_encoded(prog: @|arena|::ProgramArena, main_id: u64, psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer, exec_st: @mutable |psi|::PsiExecState, budget: u64) -> |psi|::PsiExecResult terminates? {
+    machine run_encoded(prog: @|arena|::ProgramArena, main_id: u64, psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer, exec_st: @mutable |pw_cod|::PsiExecState, budget: u64) -> |pw_cod|::PsiExecResult terminates? {
         psi_mod.entry_machine_id = main_id;
         let ok: bool = main_id > 0
             && |psi|::encode_psi_module(prog, psi_mod, psi_buf)
             && |psi|::decode_psi_module(psi_buf, |psi|::PSI_MAX_BYTES, psi_mod);
         transition ok {
             true -> |psi|::run_psi_module(psi_mod, budget, exec_st),
-            _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+            _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
         }
     }
 }
@@ -1491,10 +1493,10 @@ public machine cli_inspect_loaded_machine_psi(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    psi_mod: @mutable |psi|::PsiModule
+    psi_mod: @mutable |pw_cod|::PsiModule
 ) -> bool terminates? {
     |psi|::reset_psi_module(psi_mod);
-    mutable mt: |mono|::MonoTable;
+    mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
         true -> run_one(src, did, ts, prog, @mutable mt, ir, cs, psi_mod),
@@ -1503,9 +1505,9 @@ public machine cli_inspect_loaded_machine_psi(
     machine run_one(
         src: @[u8], did: u64,
         ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |mcor|::MonoTable,
         ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-        psi_mod: @mutable |psi|::PsiModule
+        psi_mod: @mutable |pw_cod|::PsiModule
     ) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
         let ok: bool = |driver|::check_body(src, prog, mt, did, ts, ir, cs)
@@ -1533,29 +1535,29 @@ public machine cli_run_source_psi(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    psi_mod: @mutable |psi|::PsiModule,
-    psi_buf: @mutable |psi|::PsiBuffer,
-    exec_st: @mutable |psi|::PsiExecState
-) -> |psi|::PsiExecResult terminates? {
+    psi_mod: @mutable |pw_cod|::PsiModule,
+    psi_buf: @mutable |pw_cod|::PsiBuffer,
+    exec_st: @mutable |pw_cod|::PsiExecState
+) -> |pw_cod|::PsiExecResult terminates? {
     |psi|::reset_psi_module(psi_mod);
-    mutable mt: |mono|::MonoTable;
+    mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
-    let result: |psi|::PsiExecResult = match |index|::scan_file(src, ts, prog) && |driver|::prepare_private_progress(src, 0, 0, 0, false, ts, prog, ir, cs) {
+    let result: |pw_cod|::PsiExecResult = match |index|::scan_file(src, ts, prog) && |driver|::prepare_private_progress(src, 0, 0, 0, false, ts, prog, ir, cs) {
         true -> walk(src, ts, prog, @mutable mt, 1, 0, ir, cs, psi_mod, psi_buf, exec_st, budget),
-        _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
     };
     prog.private_progress_checked = false;
     result
-    machine walk(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer, exec_st: @mutable |psi|::PsiExecState, budget: u64) -> |psi|::PsiExecResult terminates? {
+    machine walk(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mcor|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer, exec_st: @mutable |pw_cod|::PsiExecState, budget: u64) -> |pw_cod|::PsiExecResult terminates? {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step(src, ts, prog, mt, did, main_id, ir, cs, psi_mod, psi_buf, exec_st, budget),
             _ -> match |chk|::verify_program_termination(prog, cs) {
                 true -> run_encoded(prog, main_id, psi_mod, psi_buf, exec_st, budget),
-                false -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+                false -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
             }
         }
     }
-    machine step(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer, exec_st: @mutable |psi|::PsiExecState, budget: u64) -> |psi|::PsiExecResult
+    machine step(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mcor|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer, exec_st: @mutable |pw_cod|::PsiExecState, budget: u64) -> |pw_cod|::PsiExecResult
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
         let is_m: bool = |driver|::selects_body(prog, did, false);
@@ -1567,17 +1569,17 @@ public machine cli_run_source_psi(
         };
         transition ok {
             true -> walk(src, ts, prog, mt, did + 1, next_main, ir, cs, psi_mod, psi_buf, exec_st, budget),
-            _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+            _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
         }
     }
-    machine run_encoded(prog: @|arena|::ProgramArena, main_id: u64, psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer, exec_st: @mutable |psi|::PsiExecState, budget: u64) -> |psi|::PsiExecResult terminates? {
+    machine run_encoded(prog: @|arena|::ProgramArena, main_id: u64, psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer, exec_st: @mutable |pw_cod|::PsiExecState, budget: u64) -> |pw_cod|::PsiExecResult terminates? {
         psi_mod.entry_machine_id = main_id;
         let ok: bool = main_id > 0
             && |psi|::encode_psi_module(prog, psi_mod, psi_buf)
             && |psi|::decode_psi_module(psi_buf, |psi|::PSI_MAX_BYTES, psi_mod);
         transition ok {
             true -> |psi|::run_psi_module(psi_mod, budget, exec_st),
-            _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+            _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
         }
     }
 }
@@ -1593,7 +1595,7 @@ public machine cli_build_emit_code(
     out: @mutable |obuf|::OutputBuffer
 ) -> u64 terminates? {
     |emit|::reset_output(out);
-    mutable mt: |mono|::MonoTable;
+    mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     let result: u64 = match target >= 1 && target <= 6 && |index|::scan_file(src, ts, prog) && |driver|::prepare_private_progress(src, 0, 0, 0, false, ts, prog, ir, cs) {
         true -> walk(src, target, ts, prog, @mutable mt, 1, 0, ir, cs, out),
@@ -1601,7 +1603,7 @@ public machine cli_build_emit_code(
     };
     prog.private_progress_checked = false;
     result
-    machine walk(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
+    machine walk(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mcor|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step(src, target, ts, prog, mt, did, main_id, ir, cs, out),
             _ -> match |chk|::verify_program_termination(prog, cs) {
@@ -1609,7 +1611,7 @@ public machine cli_build_emit_code(
             }
         }
     }
-    machine step(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64
+    machine step(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mcor|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
         let is_m: bool = |driver|::selects_body(prog, did, false);
@@ -1623,7 +1625,7 @@ public machine cli_build_emit_code(
             _ -> 0
         }
     }
-    machine emit_for_target(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> bool
+    machine emit_for_target(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mcor|::MonoTable, did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
         let lowered: bool = |driver|::check_body(src, prog, mt, did, ts, ir, cs);
         transition lowered {
@@ -2441,7 +2443,7 @@ public machine cli_stream_prog_near_cap(prog: @|arena|::ProgramArena) -> bool te
 }
 
 public data CliMonoState {
-    mt: |mono|::MonoTable;
+    mt: |mcor|::MonoTable;
 }
 
 public machine cli_stream_reset_mono(ms: @mutable CliMonoState) terminates? {
@@ -2458,7 +2460,7 @@ public machine cli_stream_lower_one_prov(
     ir: @mutable |fir|::FlatIR
 ) -> bool
 requires did < |arena|::MAX_DECLS terminates? {
-    let sub: |mono|::TypeSubst = |mono|::empty_subst();
+    let sub: |mcor|::TypeSubst = |mono|::empty_subst();
     |lower|::lower_machine_mono_prov(src, prog, @mutable ms.mt, prov, did, @sub, 0, ts, ir)
 }
 

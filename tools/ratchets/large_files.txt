@@ -20,5 +20,3 @@
 3282 source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/read/supply/subjects.rs
 3670 source/application/construction/alpha_compiler.omg
 5575 source/subsystems/compiler/foundation/program.omg
-3638 source/subsystems/compiler/source-to-psi/representations/mono.omg
-6761 source/subsystems/interpreter/psi_wire.omg

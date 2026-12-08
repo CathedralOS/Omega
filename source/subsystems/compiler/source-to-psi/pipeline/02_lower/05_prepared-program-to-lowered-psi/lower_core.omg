@@ -4,6 +4,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use representations/layout.omg as lay;
 use representations/mono.omg as mono;
+use representations/mono_core.omg as mcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/const_patterns.omg as cpat;
 
 public machine span_eq(src: @[u8], start: u64, len: u64, lit: @[u8]) -> bool terminates? {
@@ -296,21 +297,21 @@ public data FieldInfo [copy] {
 public machine resolve_type_subst(
     src: @[u8],
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     start: u64,
     len: u64,
-    subst: @|mono|::TypeSubst,
+    subst: @|mcor|::TypeSubst,
     depth: u64
 ) -> ParamTypeInfo terminates? {
     let was_ok: bool = mono.ok;
     let was_err: u8 = mono.err_code;
     let was_pos: u64 = mono.err_pos;
-    let rt: |mono|::ResolvedType = |mono|::resolve_type_mono(src, prog, mono, start, len, subst, depth);
+    let rt: |mcor|::ResolvedType = |mono|::resolve_type_mono(src, prog, mono, start, len, subst, depth);
     transition rt.ok {
         true -> finish_rt(prog, rt),
         _ -> try_bundled_path_qual(src, prog, mono, start, len, subst, depth, was_ok, was_err, was_pos)
     }
-    machine finish_rt(prog: @mutable |arena|::ProgramArena, rt: |mono|::ResolvedType) -> ParamTypeInfo terminates? {
+    machine finish_rt(prog: @mutable |arena|::ProgramArena, rt: |mcor|::ResolvedType) -> ParamTypeInfo terminates? {
         let bty: u16 = |fir|::strip_domains(prog, rt.type_id);
         let eb: u16 = |fir|::strip_domains(prog, rt.elem_type);
         let edm: u64 = |fir|::type_domain_mask(prog, rt.elem_type);
@@ -326,8 +327,8 @@ public machine resolve_type_subst(
         ParamTypeInfo { type_id: out_ty, elem_type: rt.elem_type, is_mut: is_m }
     }
     machine try_bundled_path_qual(
-        src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable,
-        start: u64, len: u64, subst: @|mono|::TypeSubst, depth: u64,
+        src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable,
+        start: u64, len: u64, subst: @|mcor|::TypeSubst, depth: u64,
         was_ok: bool, was_err: u8, was_pos: u64
     ) -> ParamTypeInfo terminates? {
         let s_suf: [u8; 6] = "::Path";
@@ -354,14 +355,14 @@ public machine resolve_type_subst(
             }
         }
         machine resolve_base(
-            src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable,
-            s: u64, blen: u64, subst: @|mono|::TypeSubst, depth: u64,
+            src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable,
+            s: u64, blen: u64, subst: @|mcor|::TypeSubst, depth: u64,
             was_ok: bool, was_err: u8, was_pos: u64
         ) -> ParamTypeInfo terminates? {
             mono.ok = was_ok;
             mono.err_code = was_err;
             mono.err_pos = was_pos;
-            let brt: |mono|::ResolvedType = |mono|::resolve_type_mono(src, prog, mono, s, blen, subst, depth);
+            let brt: |mcor|::ResolvedType = |mono|::resolve_type_mono(src, prog, mono, s, blen, subst, depth);
             transition brt.ok && |fir|::strip_domains(prog, brt.type_id) == |fir|::TY_SLICE {
                 true -> finish_rt(prog, brt),
                 _ -> ParamTypeInfo { type_id: |fir|::TY_NONE, elem_type: |fir|::TY_NONE, is_mut: 0 }

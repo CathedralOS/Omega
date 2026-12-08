@@ -17,6 +17,7 @@ use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use {compiler_source_to_psi}/representations/mono.omg as mono;
+use {compiler_source_to_psi}/representations/mono_core.omg as mcor;
 use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg as lower;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
@@ -134,7 +135,7 @@ public machine compile_indexed_to_pe64_prov(
     prov: @|arena|::ProviderTable,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
@@ -151,14 +152,14 @@ public machine compile_indexed_to_pe64_prov(
         _ -> false
     }
 
-    machine emit_all(src: @[u8], prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, init_decls: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> bool terminates? {
+    machine emit_all(src: @[u8], prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, did: u64, init_decls: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> bool terminates? {
         transition did <= init_decls && did < |arena|::MAX_DECLS {
             true -> step_decl(src, prov, ts, prog, mono, did, init_decls, main_id, ir, cs, out, img),
             _ -> drain_mono(src, prov, ts, prog, mono, main_id, ir, cs, out, img)
         }
     }
 
-    machine step_decl(src: @[u8], prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, init_decls: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> bool
+    machine step_decl(src: @[u8], prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, did: u64, init_decls: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
         let is_concrete_m: bool = d.kind == |arena|::DECL_MACHINE
@@ -172,10 +173,10 @@ public machine compile_indexed_to_pe64_prov(
         }
     }
 
-    machine compile_one(src: @[u8], prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, d: |arena|::Decl, init_decls: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> bool
+    machine compile_one(src: @[u8], prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, did: u64, d: |arena|::Decl, init_decls: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
         let next_main: u64 = match main_id == 0 && d.parent_decl == 0 && is_main_name(src, d.name_start, d.name_len) { true -> did, _ -> main_id };
-        let empty_s: |mono|::TypeSubst = |mono|::empty_subst();
+        let empty_s: |mcor|::TypeSubst = |mono|::empty_subst();
         let ok: bool = |lower|::lower_machine_mono_prov(src, prog, mono, prov, did, @empty_s, 0, ts, ir)
             && |chk|::check_machine_prov(prog, prov, ir, cs)
             && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out);
@@ -186,7 +187,7 @@ public machine compile_indexed_to_pe64_prov(
     }
 
     // 2-state monomorphization worklist draining `mono.work_head ..= mono.mono_count`.
-    machine drain_mono(src: @[u8], prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> bool terminates? {
+    machine drain_mono(src: @[u8], prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> bool terminates? {
         let mid: u64 = mono.work_head;
         transition mid > 0 && mid <= mono.mono_count && mid < |mono|::MAX_MONOS {
             true -> step_mono(src, prov, ts, prog, mono, mid, main_id, ir, cs, out, img),
@@ -194,13 +195,13 @@ public machine compile_indexed_to_pe64_prov(
         }
     }
 
-    machine step_mono(src: @[u8], prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, mid: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> bool
+    machine step_mono(src: @[u8], prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, mid: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer, img: @mutable |pe64|::Pe64Image) -> bool
     requires mid < |mono|::MAX_MONOS terminates? {
         mono.work_head = mid + 1;
         let st: u8 = mono.state[mid];
         let cdid: u64 = mono.concrete_decl[mid];
         let dep: u64 = mono.depth[mid] as u64;
-        let sub: |mono|::TypeSubst = |mono|::load_subst(mono, mid);
+        let sub: |mcor|::TypeSubst = |mono|::load_subst(mono, mid);
         let ok: bool = match st == |mono|::MONO_PENDING {
             true -> (|lower|::lower_machine_mono_prov(src, prog, mono, prov, cdid, @sub, dep, ts, ir)
                 && |chk|::check_machine_prov(prog, prov, ir, cs)
@@ -226,7 +227,7 @@ public machine compile_indexed_to_pe64_mono(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
@@ -246,7 +247,7 @@ public machine compile_indexed_to_pe64(
     out: @mutable |obuf|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
 ) -> bool terminates? {
-    mutable mono: |mono|::MonoTable;
+    mutable mono: |mcor|::MonoTable;
     compile_indexed_to_pe64_mono(src, ts, prog, @mutable mono, ir, cs, out, img)
 }
 
@@ -254,7 +255,7 @@ public machine compile_program_to_pe64_mono(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
@@ -281,7 +282,7 @@ public machine compile_program_to_pe64(
     out: @mutable |obuf|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
 ) -> bool terminates? {
-    mutable mono: |mono|::MonoTable;
+    mutable mono: |mcor|::MonoTable;
     compile_program_to_pe64_mono(src, ts, prog, @mutable mono, ir, cs, out, img)
 }
 

@@ -3,6 +3,7 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use representations/mono.omg as mono;
+use representations/mono_core.omg as mcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 
 // Allocate and index a named local place with exact aggregate or array sizing.
@@ -1072,17 +1073,17 @@ public machine alloc_named_local_place(src: @[u8], prog: @|arena|::ProgramArena,
     }
 }
 
-public machine stamp_call_arg_expectations(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, callee_id: u64, call_vid: u64, ir: @mutable |fir|::FlatIR) terminates? {
+public machine stamp_call_arg_expectations(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, callee_id: u64, call_vid: u64, ir: @mutable |fir|::FlatIR) terminates? {
     transition call_vid > 0 && call_vid < 1024 && callee_id > 0 && callee_id < |arena|::MAX_DECLS {
         true -> run(src, prog, mono, callee_id, ir.vals[call_vid].def_inst, call_vid, ir),
         _ -> {}
     }
-    machine run(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, callee_id: u64, ciid: u64, call_vid: u64, ir: @mutable |fir|::FlatIR)
+    machine run(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, callee_id: u64, ciid: u64, call_vid: u64, ir: @mutable |fir|::FlatIR)
     requires callee_id < |arena|::MAX_DECLS, call_vid < 1024 terminates? {
         transition ciid > 0 && ciid < 1024 {
             true -> {
                 let d: |arena|::Decl = prog.decls[callee_id];
-                let c_sub: |mono|::TypeSubst = match d.mono_id > 0 { true -> |mono|::load_subst(mono, d.mono_id), _ -> |mono|::empty_subst() };
+                let c_sub: |mcor|::TypeSubst = match d.mono_id > 0 { true -> |mono|::load_subst(mono, d.mono_id), _ -> |mono|::empty_subst() };
                 let saved_fid: u64 = prog.mods.active_fid;
                 let cur_d: u64 = mono.cur_depth;
                 prog.mods.active_fid = d.file_id;
@@ -1103,7 +1104,7 @@ public machine stamp_call_arg_expectations(src: @[u8], prog: @mutable |arena|::P
             _ -> {}
         }
     }
-    machine walk(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, callee_id: u64, ciid: u64, first_ca: u64, p_cnt: u64, k: u64, ir: @mutable |fir|::FlatIR)
+    machine walk(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, callee_id: u64, ciid: u64, first_ca: u64, p_cnt: u64, k: u64, ir: @mutable |fir|::FlatIR)
     requires callee_id < |arena|::MAX_DECLS, ciid < 1024 terminates? {
         let d: |arena|::Decl = prog.decls[callee_id];
         transition k < p_cnt && d.first_param > 0 && first_ca > 0 && first_ca < 512 && k < 128 && first_ca + k < 512 {
@@ -1111,9 +1112,9 @@ public machine stamp_call_arg_expectations(src: @[u8], prog: @mutable |arena|::P
             _ -> {}
         }
     }
-    machine step(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, callee_id: u64, cfid: u64, mid: u64, fp: u64, ciid: u64, first_ca: u64, p_cnt: u64, k: u64, ir: @mutable |fir|::FlatIR)
+    machine step(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, callee_id: u64, cfid: u64, mid: u64, fp: u64, ciid: u64, first_ca: u64, p_cnt: u64, k: u64, ir: @mutable |fir|::FlatIR)
     requires callee_id < |arena|::MAX_DECLS, ciid < 1024, first_ca < 512, k < 128, first_ca + k < 512 terminates? {
-        let c_sub: |mono|::TypeSubst = match mid > 0 { true -> |mono|::load_subst(mono, mid), _ -> |mono|::empty_subst() };
+        let c_sub: |mcor|::TypeSubst = match mid > 0 { true -> |mono|::load_subst(mono, mid), _ -> |mono|::empty_subst() };
         let saved_fid: u64 = prog.mods.active_fid;
         prog.mods.active_fid = cfid;
         let pti: |lcor|::ParamTypeInfo = resolve_param_type_info(src, prog, mono, fp, k, @c_sub);
@@ -1125,18 +1126,18 @@ public machine stamp_call_arg_expectations(src: @[u8], prog: @mutable |arena|::P
 }
 
 // Resolve parameter `first_p + arg_idx` under `callee_subst`.
-public machine resolve_param_type_info(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, first_p: u64, arg_idx: u64, callee_subst: @|mono|::TypeSubst) -> |lcor|::ParamTypeInfo terminates? {
+public machine resolve_param_type_info(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, first_p: u64, arg_idx: u64, callee_subst: @|mcor|::TypeSubst) -> |lcor|::ParamTypeInfo terminates? {
     transition first_p < |arena|::MAX_PARAMS && arg_idx < 1024 {
         true -> check_slot(src, prog, mono, first_p + arg_idx, callee_subst),
         _ -> |lcor|::ParamTypeInfo { type_id: |fir|::TY_NONE, elem_type: 0, is_mut: 0 }
     }
-    machine check_slot(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, p_slot: u64, callee_subst: @|mono|::TypeSubst) -> |lcor|::ParamTypeInfo terminates? {
+    machine check_slot(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, p_slot: u64, callee_subst: @|mcor|::TypeSubst) -> |lcor|::ParamTypeInfo terminates? {
         transition p_slot < |arena|::MAX_PARAMS {
             true -> do_res(src, prog, mono, p_slot, callee_subst),
             _ -> |lcor|::ParamTypeInfo { type_id: |fir|::TY_NONE, elem_type: 0, is_mut: 0 }
         }
     }
-    machine do_res(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, p_slot: u64, callee_subst: @|mono|::TypeSubst) -> |lcor|::ParamTypeInfo
+    machine do_res(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, p_slot: u64, callee_subst: @|mcor|::TypeSubst) -> |lcor|::ParamTypeInfo
     requires p_slot < |arena|::MAX_PARAMS terminates? {
         let p: |arena|::Param = prog.params[p_slot];
         let stub_ok: bool = p.type_len == 0 && p.type_id != |fir|::TY_NONE;
@@ -1325,7 +1326,7 @@ public machine lower_align_of_val_call(src: @[u8], ts: @|lex|::TokenStream, arg_
 public machine resolve_path_call(
     src: @[u8],
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     prov: @|arena|::ProviderTable,
     cur_did: u64,
     base_s: u64,
@@ -1335,7 +1336,7 @@ public machine resolve_path_call(
     slot_arg_hash: u64,
     pos: u64
 ) -> |lcor|::PathCallTarget terminates? {
-    let cur_s: |mono|::TypeSubst = mono.cur_subst;
+    let cur_s: |mcor|::TypeSubst = mono.cur_subst;
     let gidx: u64 = |mono|::find_non_lt_gparam(src, prog, cur_s.template_decl, |arena|::GPARAM_TRAIT_IMPL, base_s, base_l);
     let sat_did: u64 = match gidx == 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_SATISFIES, false, base_s, base_l), _ -> 0 };
     let bnd_did: u64 = match gidx == 0 && sat_did == 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_BOUNDARY, false, base_s, base_l), _ -> 0 };
@@ -1348,7 +1349,7 @@ public machine resolve_path_call(
         _ -> |lcor|::PathCallTarget { kind: 0, callee_id: 0, contract_id: 0, allow_bnd: false, invoke_bit: 0 }
     }
 
-    machine from_gparam(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, cur_s: @|mono|::TypeSubst, k: u64, base_s: u64, base_l: u64, op_s: u64, op_l: u64, slot_arg_hash: u64, pos: u64) -> |lcor|::PathCallTarget
+    machine from_gparam(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|arena|::ProviderTable, cur_s: @|mcor|::TypeSubst, k: u64, base_s: u64, base_l: u64, op_s: u64, op_l: u64, slot_arg_hash: u64, pos: u64) -> |lcor|::PathCallTarget
     requires k < 16 terminates? {
         let sk: u8 = cur_s.arg_kinds[k];
         let did: u64 = cur_s.arg_consts[k];
@@ -1359,14 +1360,14 @@ public machine resolve_path_call(
         }
     }
 
-    machine dispatch_gparam_sat(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, sat_did: u64, base_s: u64, base_l: u64, op_s: u64, op_l: u64) -> |lcor|::PathCallTarget
+    machine dispatch_gparam_sat(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, sat_did: u64, base_s: u64, base_l: u64, op_s: u64, op_l: u64) -> |lcor|::PathCallTarget
     requires sat_did < |arena|::MAX_DECLS terminates? {
         let ib: u8 = |arena|::intern_invoke_bit(src, @mutable prog.effects, base_s, base_l);
         let t: |lcor|::PathCallTarget = dispatch_sat(src, prog, mono, sat_did, op_s, op_l, 0, false);
         |lcor|::PathCallTarget { kind: t.kind, callee_id: t.callee_id, contract_id: t.contract_id, allow_bnd: t.allow_bnd, invoke_bit: ib }
     }
 
-    machine from_concrete_sat(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, sat_did: u64, op_s: u64, op_l: u64, pos: u64) -> |lcor|::PathCallTarget
+    machine from_concrete_sat(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, sat_did: u64, op_s: u64, op_l: u64, pos: u64) -> |lcor|::PathCallTarget
     requires sat_did < |arena|::MAX_DECLS terminates? {
         let tid: u64 = prog.decls[sat_did].const_val;
         let is_bnd: bool = tid > 0 && tid < |arena|::MAX_DECLS && is_bnd_trait(prog, tid);
@@ -1381,17 +1382,17 @@ public machine resolve_path_call(
         prog.decls[tid].kind == |arena|::DECL_BOUNDARY
     }
 
-    machine fail_direct(mono: @mutable |mono|::MonoTable, pos: u64) -> |lcor|::PathCallTarget terminates? {
+    machine fail_direct(mono: @mutable |mcor|::MonoTable, pos: u64) -> |lcor|::PathCallTarget terminates? {
         _ = |mono|::fail_mono(mono, |arena|::CHK_BOUNDARY_DIRECT_CALL, pos);
         |lcor|::PathCallTarget { kind: 0, callee_id: 0, contract_id: 0, allow_bnd: false, invoke_bit: 0 }
     }
 
-    machine fail_unbound(mono: @mutable |mono|::MonoTable, pos: u64) -> |lcor|::PathCallTarget terminates? {
+    machine fail_unbound(mono: @mutable |mcor|::MonoTable, pos: u64) -> |lcor|::PathCallTarget terminates? {
         _ = |mono|::fail_mono(mono, |arena|::CHK_BOUNDARY_UNBOUND, pos);
         |lcor|::PathCallTarget { kind: 0, callee_id: 0, contract_id: 0, allow_bnd: false, invoke_bit: 0 }
     }
 
-    machine read_def_sat(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, cur_did: u64, op_s: u64, op_l: u64) -> |lcor|::PathCallTarget
+    machine read_def_sat(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, cur_did: u64, op_s: u64, op_l: u64) -> |lcor|::PathCallTarget
     requires cur_did < |arena|::MAX_DECLS terminates? {
         let sat_did: u64 = prog.decls[cur_did].const_val;
         transition sat_did > 0 && sat_did < |arena|::MAX_DECLS {
@@ -1400,7 +1401,7 @@ public machine resolve_path_call(
         }
     }
 
-    machine from_boundary_slot(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, slot_did: u64, op_s: u64, op_l: u64, slot_arg_hash: u64, pos: u64) -> |lcor|::PathCallTarget
+    machine from_boundary_slot(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|arena|::ProviderTable, slot_did: u64, op_s: u64, op_l: u64, slot_arg_hash: u64, pos: u64) -> |lcor|::PathCallTarget
     requires slot_did < |arena|::MAX_DECLS terminates? {
         let req_did: u64 = |lcor|::find_boundary_req_op(src, prog, slot_did, op_s, op_l);
         let pl: |arena|::ProviderLookupRes = |arena|::lookup_provider(prov, slot_did, slot_arg_hash);
@@ -1417,7 +1418,7 @@ public machine resolve_path_call(
         }
     }
 
-    machine dispatch_sat(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, sat_did: u64, op_s: u64, op_l: u64, contract_id: u64, allow_bnd: bool) -> |lcor|::PathCallTarget
+    machine dispatch_sat(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, sat_did: u64, op_s: u64, op_l: u64, contract_id: u64, allow_bnd: bool) -> |lcor|::PathCallTarget
     requires sat_did < |arena|::MAX_DECLS terminates? {
         let r_slot: u64 = |lcor|::find_sat_row_for_op(src, prog, sat_did, op_s, op_l);
         transition r_slot > 0 && r_slot < |arena|::MAX_SAT_ROWS {
@@ -1426,7 +1427,7 @@ public machine resolve_path_call(
         }
     }
 
-    machine call_row(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, r_slot: u64, sat_did: u64, contract_id: u64, allow_bnd: bool) -> |lcor|::PathCallTarget
+    machine call_row(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, r_slot: u64, sat_did: u64, contract_id: u64, allow_bnd: bool) -> |lcor|::PathCallTarget
     requires r_slot < |arena|::MAX_SAT_ROWS terminates? {
         let row: |arena|::SatisfiesRow = prog.sat_rows[r_slot];
         let cur_d: u64 = mono.cur_depth;
@@ -2005,14 +2006,14 @@ public machine scan_domain_cast_ops(
 }
 
 // Standalone `const NAME` or `GPARAM_CONST` lookup -> OP_CONST_INT.
-public machine lower_const_ref(src: @[u8], prog: @|arena|::ProgramArena, mono: @|mono|::MonoTable, i: u64, pos: u64, len: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
-    let cur_s: |mono|::TypeSubst = mono.cur_subst;
+public machine lower_const_ref(src: @[u8], prog: @|arena|::ProgramArena, mono: @|mcor|::MonoTable, i: u64, pos: u64, len: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
+    let cur_s: |mcor|::TypeSubst = mono.cur_subst;
     let gidx: u64 = |mono|::find_non_lt_gparam(src, prog, cur_s.template_decl, |arena|::GPARAM_CONST, pos, len);
     transition gidx > 0 && gidx <= (cur_s.arg_count as u64) && gidx <= 16 && i < |lex|::TOK_LAST {
         true -> emit_gp(prog, @cur_s, gidx - 1, i + 1, pos, expected_ty, ir),
         _ -> do_decl_const(src, prog, i, pos, len, expected_ty, ir)
     }
-    machine emit_gp(prog: @|arena|::ProgramArena, sub: @|mono|::TypeSubst, k: u64, next_i: u64, pos: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
+    machine emit_gp(prog: @|arena|::ProgramArena, sub: @|mcor|::TypeSubst, k: u64, next_i: u64, pos: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
     requires k < 16 terminates? {
         let gp: |arena|::GenericParam = |mono|::get_non_lt_gparam(prog, sub.template_decl, k);
         let cty: u16 = match gp.const_ty_id != 0 { true -> gp.const_ty_id, _ -> |fir|::TY_U64 };

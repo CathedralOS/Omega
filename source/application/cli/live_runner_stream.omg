@@ -8,6 +8,7 @@ use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {omega_interpreter}/psi_memory.omg as pmem;
 use {omega_interpreter}/psi_host.omg as phost;
 use {omega_package_manager}/package_key.omg as pkey;
@@ -255,7 +256,7 @@ reaches |process_authority|::StandardOutput
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation
       + |time_host|::TimeHost terminates? {
-    mutable pm: |psi|::PsiModule;
+    mutable pm: |pw_cod|::PsiModule;
     let disable_opt_mask: u64 = |lr_hlp|::eff_disable_opt_mask(plan);
     let compiled: bool = compile_to_psi_leaf(
         path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, pol, ts, prog, @mutable pm
@@ -275,12 +276,12 @@ reaches |process_authority|::StandardOutput
         pol: @|lr_hlp|::BuildPolicyState,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
-        pm: @mutable |psi|::PsiModule
+        pm: @mutable |pw_cod|::PsiModule
     ) -> bool reaches |process_authority|::StandardError terminates? {
         mutable ir: |fir|::FlatIR;
         mutable cs: |cst|::CheckState;
         mutable ef: |sa_cor|::ExclFacts;
-        mutable psi_buf: |psi|::PsiBuffer;
+        mutable psi_buf: |pw_cod|::PsiBuffer;
         ir.ok = true;
         ir.err_kind = 0;
         ir.err_pos = 0;
@@ -559,12 +560,12 @@ reaches |process_authority|::StandardOutput
         pol: @|lr_hlp|::BuildPolicyState,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
-        pm: @mutable |psi|::PsiModule
+        pm: @mutable |pw_cod|::PsiModule
     ) -> bool terminates? {
         mutable ir: |fir|::FlatIR;
         mutable cs: |cst|::CheckState;
         mutable ef: |sa_cor|::ExclFacts;
-        mutable psi_buf: |psi|::PsiBuffer;
+        mutable psi_buf: |pw_cod|::PsiBuffer;
         ir.ok = true;
         ir.err_kind = 0;
         ir.err_pos = 0;
@@ -584,10 +585,10 @@ reaches |process_authority|::StandardOutput
 
     machine exec_host_psi_leaf(
         budget: u64,
-        pm: @|psi|::PsiModule
+        pm: @|pw_cod|::PsiModule
     ) -> |lr_hlp|::ComparePsiOutcome terminates? {
         let cfg: |phost|::PsiHostRunConfig = |phost|::psi_host_default_run_config(budget);
-        mutable exec_st: |psi|::PsiExecState;
+        mutable exec_st: |pw_cod|::PsiExecState;
         mutable mem: |pmem|::PsiMemArena;
         mutable env: |phost|::PsiHostEnv;
         |pmem|::reset_psi_mem_arena(@mutable mem);
@@ -618,7 +619,7 @@ reaches |process_authority|::StandardOutput
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena
     ) -> |lr_hlp|::ComparePsiOutcome terminates? {
-        mutable pm: |psi|::PsiModule;
+        mutable pm: |pw_cod|::PsiModule;
         let compiled: bool = compile_psi_leaf(src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, pol, ts, prog, @mutable pm);
         transition compiled {
             true -> exec_host_psi_leaf(budget, @pm),
@@ -697,8 +698,8 @@ reaches |process_authority|::StandardOutput
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation
       + |time_host|::TimeHost terminates? {
-    mutable psi_buf: |psi|::PsiBuffer;
-    mutable pm: |psi|::PsiModule;
+    mutable psi_buf: |pw_cod|::PsiBuffer;
+    mutable pm: |pw_cod|::PsiModule;
     transition |bytes|::no_nul(path) {
         true -> blocks? read_psi(path, av, plan, budget, @mutable psi_buf, @mutable pm),
         _ -> {
@@ -711,8 +712,8 @@ reaches |process_authority|::StandardOutput
         av: @|cli_spec|::CliArgv,
         plan: @|cli_spec|::SpecCliPlan,
         budget: u64,
-        psi_buf: @mutable |psi|::PsiBuffer,
-        pm: @mutable |psi|::PsiModule
+        psi_buf: @mutable |pw_cod|::PsiBuffer,
+        pm: @mutable |pw_cod|::PsiModule
     ) -> i32
     requires |bytes|::no_nul(path)
     blocks?
@@ -738,8 +739,8 @@ reaches |process_authority|::StandardOutput
         plan: @|cli_spec|::SpecCliPlan,
         budget: u64,
         count: u64,
-        psi_buf: @mutable |psi|::PsiBuffer,
-        pm: @mutable |psi|::PsiModule
+        psi_buf: @mutable |pw_cod|::PsiBuffer,
+        pm: @mutable |pw_cod|::PsiModule
     ) -> i32
     blocks?
     reaches |process_authority|::StandardOutput
@@ -763,8 +764,8 @@ reaches |process_authority|::StandardOutput
         plan: @|cli_spec|::SpecCliPlan,
         budget: u64,
         count: u64,
-        psi_buf: @mutable |psi|::PsiBuffer,
-        pm: @mutable |psi|::PsiModule
+        psi_buf: @mutable |pw_cod|::PsiBuffer,
+        pm: @mutable |pw_cod|::PsiModule
     ) -> i32
     requires count <= |psi|::PSI_MAX_BYTES
     blocks?

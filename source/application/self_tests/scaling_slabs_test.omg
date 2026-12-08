@@ -28,11 +28,13 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg as elf64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/obj_verify.omg as ov;
 use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {omega_package_manager}/package_key.omg as pkey;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use {compiler_source_to_psi}/representations/mono.omg as mono;
+use {compiler_source_to_psi}/representations/mono_core.omg as mcor;
 use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg as lower;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use cli/standalone.omg as cli;
@@ -268,17 +270,17 @@ machine g2_scaling_tokens_decls(
             prog: @mutable |arena|::ProgramArena,
             out: @mutable |obuf|::OutputBuffer
         ) -> bool terminates? {
-            mutable mt: |mono|::MonoTable;
+            mutable mt: |mcor|::MonoTable;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
-            mutable pm: |psi|::PsiModule;
-            mutable buf: |psi|::PsiBuffer;
-            mutable st: |psi|::PsiExecState;
+            mutable pm: |pw_cod|::PsiModule;
+            mutable buf: |pw_cod|::PsiBuffer;
+            mutable st: |pw_cod|::PsiExecState;
 
             |mono|::reset_mono(@mutable mt);
             |emit|::reset_output(out);
             |psi|::reset_psi_module(@mutable pm);
-            let es: |mono|::TypeSubst = |mono|::empty_subst();
+            let es: |mcor|::TypeSubst = |mono|::empty_subst();
 
             let ok_addp: bool = |lower|::lower_machine_mono(src, prog, @mutable mt, 962, @es, 0, ts, @mutable ir)
                 && |chk|::check_machine(prog, @mutable ir, @mutable cs)
@@ -302,9 +304,9 @@ machine g2_scaling_tokens_decls(
                 && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm)
                 && pm.decl_byte_sizes[961] == 16;
 
-            let r: |psi|::PsiExecResult = match psi_ok {
+            let r: |pw_cod|::PsiExecResult = match psi_ok {
                 true -> |psi|::run_psi_module(@pm, 5000, @mutable st),
-                _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+                _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
             };
             psi_ok && r.outcome == |psi|::PSI_OUTCOME_RETURNED && r.exit_code == 42
         }
@@ -444,9 +446,9 @@ machine g2_scaling_tokens_decls(
             mutable src: [u8; 12288];
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
-            mutable pm: |psi|::PsiModule;
-            mutable buf: |psi|::PsiBuffer;
-            mutable st: |psi|::PsiExecState;
+            mutable pm: |pw_cod|::PsiModule;
+            mutable buf: |pw_cod|::PsiBuffer;
+            mutable st: |pw_cod|::PsiExecState;
             let p0: u64 = fill_c520(@mutable src, 0, 0, 520);
             let tail: [u8; 308] = "data LateBox<T> [copy] { item: T; } data LateRec [copy] { x: u64; y: u64; } machine take_rec(r: LateRec) -> u64 requires r.x <= 1000, r.y <= 1000 ensures result == r.x + r.y { r.x + r.y } machine main() -> u64 { let b: LateBox<u64> = LateBox::<u64> { item: 20 }; b.item + take_rec(LateRec { x: 10, y: 12 }) }";
             let slen: u64 = match p0 <= 11000 { true -> copy_tail_12k(@mutable src, p0, @tail[..], 0), _ -> 0 };
@@ -454,9 +456,9 @@ machine g2_scaling_tokens_decls(
             |arena|::reset_program(prog);
             ir.ok = true; ir.err_kind = 0; ir.err_pos = 0;
             cs.ok = true; cs.err_kind = 0; cs.err_pos = 0;
-            let r: |psi|::PsiExecResult = match slen > 0 && slen <= 12288 {
+            let r: |pw_cod|::PsiExecResult = match slen > 0 && slen <= 12288 {
                 true -> |cli|::cli_run_source_psi(@src[0..slen], 10000, ts, prog, @mutable ir, @mutable cs, @mutable pm, @mutable buf, @mutable st),
-                _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+                _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
             };
             let ok: bool = prog.ok && prog.decl_count >= 524 && r.outcome == |psi|::PSI_OUTCOME_RETURNED && r.exit_code == 42;
             |lex|::reset_tokens(ts);
@@ -709,11 +711,11 @@ machine g2_scaling_tokens_decls(
 // --- Group 3: `.psi` Section 6 Package Interface Summary round-trip & ABI mismatch refusal ---
 
 machine g3_psi_sec6_summary(prog: @mutable |arena|::ProgramArena) -> bool terminates? {
-    mutable m: |psi|::PsiModule;
-    mutable m_dec: |psi|::PsiModule;
-    mutable buf: |psi|::PsiBuffer;
-    mutable sum_in: |psi|::PsiInterfaceSummary;
-    mutable sum_out: |psi|::PsiInterfaceSummary;
+    mutable m: |pw_cod|::PsiModule;
+    mutable m_dec: |pw_cod|::PsiModule;
+    mutable buf: |pw_cod|::PsiBuffer;
+    mutable sum_in: |pw_cod|::PsiInterfaceSummary;
+    mutable sum_out: |pw_cod|::PsiInterfaceSummary;
 
     |arena|::reset_program(prog);
     prog.ok = true;
@@ -726,11 +728,11 @@ machine g3_psi_sec6_summary(prog: @mutable |arena|::ProgramArena) -> bool termin
     sum_in.abi_hash = 987654321012345u64;
     sum_in.content_blake3[0] = 171;
     sum_in.content_blake3[31] = 205;
-    let add1: bool = |psi|::psi_summary_add_decl(@mutable sum_in, |psi|::PsiPublicDeclSummary {
+    let add1: bool = |psi|::psi_summary_add_decl(@mutable sum_in, |pw_cod|::PsiPublicDeclSummary {
         decl_id: 1, name_hash: 111111u64, kind: |arena|::DECL_MACHINE, ret_type: 5,
         param_count: 2, field_count: 0, contract_mask: 3, effect_mask: 4, wcsu_bytes: 128, write_frame_mask: 1
     });
-    let add2: bool = |psi|::psi_summary_add_decl(@mutable sum_in, |psi|::PsiPublicDeclSummary {
+    let add2: bool = |psi|::psi_summary_add_decl(@mutable sum_in, |pw_cod|::PsiPublicDeclSummary {
         decl_id: 2, name_hash: 222222u64, kind: |arena|::DECL_DATA, ret_type: 0,
         param_count: 0, field_count: 4, contract_mask: 0, effect_mask: 0, wcsu_bytes: 0, write_frame_mask: 0
     });
@@ -764,11 +766,11 @@ machine g3_psi_sec6_summary(prog: @mutable |arena|::ProgramArena) -> bool termin
 // --- Group 4: Zero-re-lexing cross-package import & topological OutputView linker ---
 
 machine g4_zero_relex_cross_pkg_link() -> bool terminates? {
-    mutable sum: |psi|::PsiInterfaceSummary;
+    mutable sum: |pw_cod|::PsiInterfaceSummary;
     |psi|::reset_psi_summary(@mutable sum);
     sum.pkg_name_hash = 42u64;
     sum.abi_hash = 777777u64;
-    let a1: bool = |psi|::psi_summary_add_decl(@mutable sum, |psi|::PsiPublicDeclSummary {
+    let a1: bool = |psi|::psi_summary_add_decl(@mutable sum, |pw_cod|::PsiPublicDeclSummary {
         decl_id: 1, name_hash: 55555u64, kind: |arena|::DECL_MACHINE, ret_type: 5,
         param_count: 1, field_count: 0, contract_mask: 1, effect_mask: 0, wcsu_bytes: 64, write_frame_mask: 0
     });

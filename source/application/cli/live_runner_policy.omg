@@ -16,6 +16,7 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg as pe64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64_arm64.omg as pe64_arm64;
 use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {omega_interpreter}/psi_memory.omg as pmem;
 use {omega_interpreter}/psi_host.omg as phost;
 use {omega_package_manager}/package_key.omg as pkey;
@@ -67,11 +68,11 @@ public machine handle_run(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) reaches |process_authority|::StandardOutput terminates? {
-    mutable pm: |psi|::PsiModule;
-    mutable psi_buf: |psi|::PsiBuffer;
-    mutable exec_st: |psi|::PsiExecState;
+    mutable pm: |pw_cod|::PsiModule;
+    mutable psi_buf: |pw_cod|::PsiBuffer;
+    mutable exec_st: |pw_cod|::PsiExecState;
     |lr_hlp|::reset_err_state(ts, prog, ir, cs);
-    let res: |psi|::PsiExecResult = |cli|::cli_run_source_psi(src, 100000, ts, prog, ir, cs, @mutable pm, @mutable psi_buf, @mutable exec_st);
+    let res: |pw_cod|::PsiExecResult = |cli|::cli_run_source_psi(src, 100000, ts, prog, ir, cs, @mutable pm, @mutable psi_buf, @mutable exec_st);
     transition res.outcome {
         1 -> ok_out(path, res.exit_code),
         2 -> |lr_hlp|::report_simple_fail("run", path, "psi_paused", "psi work budget exhausted"),
@@ -747,7 +748,7 @@ public machine os_exec_psi_module_with_host(
     av: @|cli_spec|::CliArgv,
     plan: @|cli_spec|::SpecCliPlan,
     budget: u64,
-    pm: @|psi|::PsiModule
+    pm: @|pw_cod|::PsiModule
 ) -> i32
 blocks?
 reaches |process_authority|::StandardOutput
@@ -768,13 +769,13 @@ reaches |process_authority|::StandardOutput
         path: @[u8],
         plan: @|cli_spec|::SpecCliPlan,
         cfg: |phost|::PsiHostRunConfig,
-        pm: @|psi|::PsiModule
+        pm: @|pw_cod|::PsiModule
     ) -> i32
     reaches |process_authority|::StandardOutput
           + |process_authority|::StandardError
           + |time_host|::TimeHost terminates? {
         let t0: u64 = |time_host|::TimeHost::monotonic_ticks();
-        mutable exec_st: |psi|::PsiExecState;
+        mutable exec_st: |pw_cod|::PsiExecState;
         mutable mem: |pmem|::PsiMemArena;
         mutable env: |phost|::PsiHostEnv;
         |pmem|::reset_psi_mem_arena(@mutable mem);
@@ -825,7 +826,7 @@ reaches |process_authority|::StandardOutput
         av: @|cli_spec|::CliArgv,
         plan: @|cli_spec|::SpecCliPlan,
         cfg: |phost|::PsiHostRunConfig,
-        pm: @|psi|::PsiModule
+        pm: @|pw_cod|::PsiModule
     ) -> i32
     blocks?
     reaches |process_authority|::StandardOutput
@@ -850,7 +851,7 @@ reaches |process_authority|::StandardOutput
         av: @|cli_spec|::CliArgv,
         plan: @|cli_spec|::SpecCliPlan,
         cfg: |phost|::PsiHostRunConfig,
-        pm: @|psi|::PsiModule,
+        pm: @|pw_cod|::PsiModule,
         in_path: @[u8],
         in_buf: @mutable [u8; 4096]
     ) -> i32
@@ -874,7 +875,7 @@ reaches |process_authority|::StandardOutput
             av: @|cli_spec|::CliArgv,
             plan: @|cli_spec|::SpecCliPlan,
             cfg: |phost|::PsiHostRunConfig,
-            pm: @|psi|::PsiModule,
+            pm: @|pw_cod|::PsiModule,
             in_path: @[u8],
             in_buf: @mutable [u8; 4096]
         ) -> i32
@@ -901,7 +902,7 @@ reaches |process_authority|::StandardOutput
             av: @|cli_spec|::CliArgv,
             plan: @|cli_spec|::SpecCliPlan,
             cfg: |phost|::PsiHostRunConfig,
-            pm: @|psi|::PsiModule,
+            pm: @|pw_cod|::PsiModule,
             in_buf: @[u8; 4096],
             count: u64
         ) -> i32
@@ -928,7 +929,7 @@ reaches |process_authority|::StandardOutput
         av: @|cli_spec|::CliArgv,
         plan: @|cli_spec|::SpecCliPlan,
         cfg: |phost|::PsiHostRunConfig,
-        pm: @|psi|::PsiModule,
+        pm: @|pw_cod|::PsiModule,
         inputs_raw: @[u8]
     ) -> i32
     blocks?
@@ -940,7 +941,7 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemNamespaceMutation
           + |time_host|::TimeHost terminates? {
         let t0: u64 = |time_host|::TimeHost::monotonic_ticks();
-        mutable exec_st: |psi|::PsiExecState;
+        mutable exec_st: |pw_cod|::PsiExecState;
         mutable mem: |pmem|::PsiMemArena;
         mutable env: |phost|::PsiHostEnv;
         mutable tsv: |phost|::PsiBatchTsv;
@@ -1043,8 +1044,8 @@ reaches |process_authority|::StandardError
     mutable ir: |fir|::FlatIR;
     mutable cs: |cst|::CheckState;
     mutable ef: |sa_cor|::ExclFacts;
-    mutable pm: |psi|::PsiModule;
-    mutable psi_buf: |psi|::PsiBuffer;
+    mutable pm: |pw_cod|::PsiModule;
+    mutable psi_buf: |pw_cod|::PsiBuffer;
     ir.ok = true;
     ir.err_kind = 0;
     ir.err_pos = 0;
@@ -1083,7 +1084,7 @@ reaches |process_authority|::StandardError
             1
         }
     }
-    machine check_path(out_path: @[u8], psi_buf: @|psi|::PsiBuffer) -> i32
+    machine check_path(out_path: @[u8], psi_buf: @|pw_cod|::PsiBuffer) -> i32
     requires psi_buf.len <= |psi|::PSI_MAX_BYTES
     blocks?
     reaches |process_authority|::StandardError
@@ -1099,7 +1100,7 @@ reaches |process_authority|::StandardError
             }
         }
     }
-    machine write_psi(out_path: @[u8], psi_buf: @|psi|::PsiBuffer) -> i32
+    machine write_psi(out_path: @[u8], psi_buf: @|pw_cod|::PsiBuffer) -> i32
     requires psi_buf.len <= |psi|::PSI_MAX_BYTES && |bytes|::no_nul(out_path)
     blocks?
     reaches |process_authority|::StandardError
@@ -1147,7 +1148,7 @@ reaches |process_authority|::StandardOutput + |process_authority|::StandardError
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
         mutable ir: |fir|::FlatIR;
         mutable cs: |cst|::CheckState;
-        mutable pm: |psi|::PsiModule;
+        mutable pm: |pw_cod|::PsiModule;
         ir.ok = true;
         ir.err_kind = 0;
         ir.err_pos = 0;
@@ -1163,7 +1164,7 @@ reaches |process_authority|::StandardOutput + |process_authority|::StandardError
             }
         }
     }
-    machine print_summary(plan: @|cli_spec|::SpecCliPlan, want_name: @[u8], did: u64, pm: @|psi|::PsiModule) -> i32
+    machine print_summary(plan: @|cli_spec|::SpecCliPlan, want_name: @[u8], did: u64, pm: @|pw_cod|::PsiModule) -> i32
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
         |console|::Console::write("machine: ");
         |console|::Console::write_line(want_name);
@@ -1549,8 +1550,8 @@ reaches |process_authority|::StandardOutput
       + |fsauth|::FilesystemContentWrite
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
-    mutable psi_buf: |psi|::PsiBuffer;
-    mutable pm: |psi|::PsiModule;
+    mutable psi_buf: |pw_cod|::PsiBuffer;
+    mutable pm: |pw_cod|::PsiModule;
     transition |bytes|::no_nul(art_path) {
         true -> blocks? read_art(art_path, plan, @mutable psi_buf, @mutable pm),
         _ -> {
@@ -1561,8 +1562,8 @@ reaches |process_authority|::StandardOutput
     machine read_art(
         art_path: @[u8],
         plan: @|cli_spec|::SpecCliPlan,
-        psi_buf: @mutable |psi|::PsiBuffer,
-        pm: @mutable |psi|::PsiModule
+        psi_buf: @mutable |pw_cod|::PsiBuffer,
+        pm: @mutable |pw_cod|::PsiModule
     ) -> i32
     requires |bytes|::no_nul(art_path)
     blocks?
@@ -1585,8 +1586,8 @@ reaches |process_authority|::StandardOutput
         art_path: @[u8],
         plan: @|cli_spec|::SpecCliPlan,
         count: u64,
-        psi_buf: @mutable |psi|::PsiBuffer,
-        pm: @mutable |psi|::PsiModule
+        psi_buf: @mutable |pw_cod|::PsiBuffer,
+        pm: @mutable |pw_cod|::PsiModule
     ) -> i32
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
         transition {
@@ -1605,8 +1606,8 @@ reaches |process_authority|::StandardOutput
         art_path: @[u8],
         plan: @|cli_spec|::SpecCliPlan,
         count: u64,
-        psi_buf: @mutable |psi|::PsiBuffer,
-        pm: @mutable |psi|::PsiModule
+        psi_buf: @mutable |pw_cod|::PsiBuffer,
+        pm: @mutable |pw_cod|::PsiModule
     ) -> i32
     requires count <= |psi|::PSI_MAX_BYTES
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
@@ -1626,7 +1627,7 @@ reaches |process_authority|::StandardOutput
             }
         }
     }
-    machine print_art(art_path: @[u8], plan: @|cli_spec|::SpecCliPlan, count: u64, pm: @|psi|::PsiModule, dig: |pkey|::Digest32) -> i32
+    machine print_art(art_path: @[u8], plan: @|cli_spec|::SpecCliPlan, count: u64, pm: @|pw_cod|::PsiModule, dig: |pkey|::Digest32) -> i32
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
         |console|::Console::write("artifact: ");
         |console|::Console::write_line(art_path);

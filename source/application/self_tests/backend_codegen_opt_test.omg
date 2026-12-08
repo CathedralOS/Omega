@@ -6,6 +6,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use {compiler_source_to_psi}/representations/mono.omg as mono;
+use {compiler_source_to_psi}/representations/mono_core.omg as mcor;
 use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg as lower;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
@@ -16,9 +17,9 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg as pe64;
 use self_tests/e2e_helpers.omg as e2e;
 
-machine lower_decl(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, ts: @mutable |lex|::TokenStream, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+machine lower_decl(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, did: u64, ts: @mutable |lex|::TokenStream, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     |mono|::reset_mono(mono);
-    let es: |mono|::TypeSubst = |mono|::empty_subst();
+    let es: |mcor|::TypeSubst = |mono|::empty_subst();
     |lower|::lower_machine_mono(src, prog, mono, did, @es, 0, ts, ir)
 }
 
@@ -28,7 +29,7 @@ machine compile_decl_x64(
     abi: u8,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -84,7 +85,7 @@ machine a64_no_x18(out: @|obuf|::OutputBuffer) -> bool terminates? {
 machine test_g1_frameless_leaf_and_place_promo(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -129,7 +130,7 @@ machine test_g1_frameless_leaf_and_place_promo(
 machine test_g2_imm_folding_and_peepholes(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -155,7 +156,7 @@ machine test_g2_imm_folding_and_peepholes(
 machine test_g3_fused_cmp_and_fallthrough(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -196,7 +197,7 @@ machine test_g3_fused_cmp_and_fallthrough(
 machine test_g4_self_tail_loop_and_rsl_copy(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -231,7 +232,7 @@ machine test_g4_self_tail_loop_and_rsl_copy(
 machine test_g5_callee_saved_abi_win64_sysv64(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -269,7 +270,7 @@ machine test_g5_callee_saved_abi_win64_sysv64(
 machine test_g6_register_pressure_spill_and_pe64(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -290,7 +291,7 @@ machine test_g6_register_pressure_spill_and_pe64(
 machine test_g7_fp_xmm_regalloc(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -323,7 +324,7 @@ machine test_g7_fp_xmm_regalloc(
 machine test_g8_arm64_regalloc_and_x18_safety(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -360,7 +361,7 @@ machine test_g8_arm64_regalloc_and_x18_safety(
 public machine run_all_diag(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -369,43 +370,43 @@ public machine run_all_diag(
         false -> 1,
         _ -> g2(ts, prog, mono, ir, cs, out)
     }
-    machine g2(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
+    machine g2(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
         transition test_g2_imm_folding_and_peepholes(ts, prog, mono, ir, cs, out) {
             false -> 2,
             _ -> g3(ts, prog, mono, ir, cs, out)
         }
     }
-    machine g3(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
+    machine g3(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
         transition test_g3_fused_cmp_and_fallthrough(ts, prog, mono, ir, cs, out) {
             false -> 3,
             _ -> g4(ts, prog, mono, ir, cs, out)
         }
     }
-    machine g4(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
+    machine g4(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
         transition test_g4_self_tail_loop_and_rsl_copy(ts, prog, mono, ir, cs, out) {
             false -> 4,
             _ -> g5(ts, prog, mono, ir, cs, out)
         }
     }
-    machine g5(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
+    machine g5(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
         transition test_g5_callee_saved_abi_win64_sysv64(ts, prog, mono, ir, cs, out) {
             false -> 5,
             _ -> g6(ts, prog, mono, ir, cs, out)
         }
     }
-    machine g6(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
+    machine g6(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
         transition test_g6_register_pressure_spill_and_pe64(ts, prog, mono, ir, cs, out) {
             false -> 6,
             _ -> g7(ts, prog, mono, ir, cs, out)
         }
     }
-    machine g7(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
+    machine g7(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
         transition test_g7_fp_xmm_regalloc(ts, prog, mono, ir, cs, out) {
             false -> 7,
             _ -> g8(ts, prog, mono, ir, cs, out)
         }
     }
-    machine g8(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
+    machine g8(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
         transition test_g8_arm64_regalloc_and_x18_safety(ts, prog, mono, ir, cs, out) {
             false -> 8,
             _ -> 0

@@ -7,6 +7,7 @@ use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-ps
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use cli/standalone_core.omg as sa_cor;
 
 // Process one Build::* call at token `idx` (`Build` `::` `method`). Returns next token index or 0 on error.
@@ -2380,15 +2381,15 @@ public machine run_package_waves(q: @mutable |sa_cor|::PackageJobQueue) -> u64 t
 
 // --- M25 Full Interpreted `build.omg` Execution (`cli_eval_build_source`) ---
 
-machine remap_build_host_calls(src: @[u8], prog: @|arena|::ProgramArena, psi_mod: @mutable |psi|::PsiModule) terminates? {
+machine remap_build_host_calls(src: @[u8], prog: @|arena|::ProgramArena, psi_mod: @mutable |pw_cod|::PsiModule) terminates? {
     walk_ops(src, prog, psi_mod, 1);
-    machine walk_ops(src: @[u8], prog: @|arena|::ProgramArena, m: @mutable |psi|::PsiModule, oi: u64) terminates? {
+    machine walk_ops(src: @[u8], prog: @|arena|::ProgramArena, m: @mutable |pw_cod|::PsiModule, oi: u64) terminates? {
         transition oi <= m.op_count && oi < |psi|::PSI_MAX_OPS {
             true -> step_op(src, prog, m, oi),
             _ -> {}
         }
     }
-    machine step_op(src: @[u8], prog: @|arena|::ProgramArena, m: @mutable |psi|::PsiModule, oi: u64)
+    machine step_op(src: @[u8], prog: @|arena|::ProgramArena, m: @mutable |pw_cod|::PsiModule, oi: u64)
     requires oi < |psi|::PSI_MAX_OPS terminates? {
         let tag: u8 = m.op_tag[oi];
         let cid: u64 = m.op_arg0[oi];
@@ -2398,7 +2399,7 @@ machine remap_build_host_calls(src: @[u8], prog: @|arena|::ProgramArena, psi_mod
         };
         transition { _ -> walk_ops(src, prog, m, oi + 1) }
     }
-    machine check_remap(src: @[u8], prog: @|arena|::ProgramArena, m: @mutable |psi|::PsiModule, oi: u64, cid: u64)
+    machine check_remap(src: @[u8], prog: @|arena|::ProgramArena, m: @mutable |pw_cod|::PsiModule, oi: u64, cid: u64)
     requires oi < |psi|::PSI_MAX_OPS, cid < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[cid];
         let hid: u64 = |sa_cor|::build_host_id_for_name(src, d.name_start, d.name_len);
@@ -2419,24 +2420,24 @@ public machine cli_eval_build_source(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    psi_mod: @mutable |psi|::PsiModule,
-    psi_buf: @mutable |psi|::PsiBuffer,
-    exec_st: @mutable |psi|::PsiExecState,
-    host: @mutable |psi|::BuildPlanHost
-) -> |psi|::PsiExecResult terminates? {
+    psi_mod: @mutable |pw_cod|::PsiModule,
+    psi_buf: @mutable |pw_cod|::PsiBuffer,
+    exec_st: @mutable |pw_cod|::PsiExecState,
+    host: @mutable |pw_cod|::BuildPlanHost
+) -> |pw_cod|::PsiExecResult terminates? {
     |psi|::reset_psi_module(psi_mod);
     |psi|::reset_build_plan_host(host, ticket);
     transition |index|::scan_file(src, ts, prog) {
         true -> walk(src, ts, prog, 1, 0, ir, cs, psi_mod, psi_buf, exec_st, host, budget, ticket),
-        _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
     }
     machine walk(
         src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
         did: u64, entry_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-        psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer,
-        exec_st: @mutable |psi|::PsiExecState, host: @mutable |psi|::BuildPlanHost,
+        psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer,
+        exec_st: @mutable |pw_cod|::PsiExecState, host: @mutable |pw_cod|::BuildPlanHost,
         budget: u64, ticket: u64
-    ) -> |psi|::PsiExecResult terminates? {
+    ) -> |pw_cod|::PsiExecResult terminates? {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step(src, ts, prog, did, entry_id, ir, cs, psi_mod, psi_buf, exec_st, host, budget, ticket),
             _ -> run_eval(src, prog, entry_id, psi_mod, psi_buf, exec_st, host, budget, ticket)
@@ -2445,10 +2446,10 @@ public machine cli_eval_build_source(
     machine step(
         src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
         did: u64, entry_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-        psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer,
-        exec_st: @mutable |psi|::PsiExecState, host: @mutable |psi|::BuildPlanHost,
+        psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer,
+        exec_st: @mutable |pw_cod|::PsiExecState, host: @mutable |pw_cod|::BuildPlanHost,
         budget: u64, ticket: u64
-    ) -> |psi|::PsiExecResult
+    ) -> |pw_cod|::PsiExecResult
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
         let is_m: bool = d.kind == |arena|::DECL_MACHINE;
@@ -2465,15 +2466,15 @@ public machine cli_eval_build_source(
         };
         transition ok {
             true -> walk(src, ts, prog, did + 1, next_entry, ir, cs, psi_mod, psi_buf, exec_st, host, budget, ticket),
-            _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+            _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
         }
     }
     machine run_eval(
         src: @[u8], prog: @|arena|::ProgramArena, entry_id: u64,
-        psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer,
-        exec_st: @mutable |psi|::PsiExecState, host: @mutable |psi|::BuildPlanHost,
+        psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer,
+        exec_st: @mutable |pw_cod|::PsiExecState, host: @mutable |pw_cod|::BuildPlanHost,
         budget: u64, ticket: u64
-    ) -> |psi|::PsiExecResult terminates? {
+    ) -> |pw_cod|::PsiExecResult terminates? {
         remap_build_host_calls(src, prog, psi_mod);
         psi_mod.entry_machine_id = entry_id;
         let ok: bool = entry_id > 0
@@ -2481,7 +2482,7 @@ public machine cli_eval_build_source(
             && |psi|::decode_psi_module(psi_buf, |psi|::PSI_MAX_BYTES, psi_mod);
         transition ok {
             true -> |psi|::run_psi_build_module(psi_mod, budget, ticket, exec_st, host),
-            _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+            _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
         }
     }
 }

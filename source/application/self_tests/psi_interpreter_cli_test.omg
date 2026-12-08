@@ -24,6 +24,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {omega_interpreter}/psi_memory.omg as pmem;
 use {omega_interpreter}/psi_host.omg as phost;
 use {omega_package_manager}/package_key.omg as pkey;
@@ -32,7 +33,7 @@ use cli/command_spec.omg as cspec;
 
 // --- Helper: Build a minimal 1-machine, 1-block, 1-op PsiModule returning `ret_val` ---
 
-machine build_tiny_psi_mod(m: @mutable |psi|::PsiModule, ret_val: u64) terminates? {
+machine build_tiny_psi_mod(m: @mutable |pw_cod|::PsiModule, ret_val: u64) terminates? {
     |psi|::reset_psi_module(m);
     m.entry_machine_id = 1;
     m.machine_count = 1;
@@ -406,7 +407,7 @@ machine test_g6_host_services(mem: @mutable |pmem|::PsiMemArena, host: @mutable 
 // --- G7: `omega psi inspect` + `TerminalTraceV1` SHA-256 Observation Profile ---
 
 machine test_g7_psi_inspect_and_profile(av: @mutable |cspec|::CliArgv) -> bool terminates? {
-    mutable pm: |psi|::PsiModule;
+    mutable pm: |pw_cod|::PsiModule;
     build_tiny_psi_mod(@mutable pm, 42);
 
     // Parse `omega psi inspect --machine app::main --emit-observation-profile main.omg`
@@ -534,8 +535,8 @@ machine test_g8_source_and_packages(av: @mutable |cspec|::CliArgv) -> bool termi
 // --- G9: Saved `.psi` Trust/Containment & `omega run` Batch Case Runner ---
 
 machine test_g9_saved_psi_trust_and_batch_run(av: @mutable |cspec|::CliArgv) -> bool terminates? {
-    mutable pm: |psi|::PsiModule;
-    mutable exec_st: |psi|::PsiExecState;
+    mutable pm: |pw_cod|::PsiModule;
+    mutable exec_st: |pw_cod|::PsiExecState;
     mutable tsv: |cspec|::BatchTsvOut;
     build_tiny_psi_mod(@mutable pm, 7);
 

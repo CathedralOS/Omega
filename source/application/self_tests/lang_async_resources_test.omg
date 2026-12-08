@@ -25,9 +25,11 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use {compiler_source_to_psi}/representations/mono.omg as mono;
+use {compiler_source_to_psi}/representations/mono_core.omg as mcor;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
@@ -208,9 +210,9 @@ machine g2_task_runtime(
     pos_ok && neg_auth && neg_plan && neg_leak && g2_task_runtime_psi_exec(prog)
 
     machine g2_task_runtime_psi_exec(prog: @mutable |arena|::ProgramArena) -> bool terminates? {
-        mutable pm: |psi|::PsiModule;
-        mutable buf: |psi|::PsiBuffer;
-        mutable st: |psi|::PsiExecState;
+        mutable pm: |pw_cod|::PsiModule;
+        mutable buf: |pw_cod|::PsiBuffer;
+        mutable st: |pw_cod|::PsiExecState;
 
         // Positive: TASK_START -> TASK_CONTROL(finish) wire round-trip + execution (asserts tid == 1 and result == 0)
         prog.ok = true;
@@ -238,9 +240,9 @@ machine g2_task_runtime(
         pm.op_tag[5] = |psi|::P_OP_ADD_WRAP; pm.op_res_ty[5] = |fir|::TY_U64; pm.op_dst[5] = 5; pm.op_arg0[5] = 3; pm.op_arg1[5] = 2;
         let rt_pos: bool = |psi|::encode_psi_module(prog, @pm, @mutable buf)
             && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
-        let res_pos: |psi|::PsiExecResult = match rt_pos {
+        let res_pos: |pw_cod|::PsiExecResult = match rt_pos {
             true -> |psi|::run_psi_module(@pm, 1000, @mutable st),
-            _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+            _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
         };
         let ok_pos: bool = res_pos.outcome == |psi|::PSI_OUTCOME_RETURNED && res_pos.exit_code == 1;
 
@@ -251,9 +253,9 @@ machine g2_task_runtime(
         pm.op_tag[3] = |psi|::P_OP_TASK_CONTROL; pm.op_res_ty[3] = |fir|::TY_UNIT; pm.op_dst[3] = 0; pm.op_arg0[3] = 1; pm.op_imm[3] = |fir|::TASK_CTL_FINISH;
         let rt_neg: bool = |psi|::encode_psi_module(prog, @pm, @mutable buf)
             && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
-        let res_neg: |psi|::PsiExecResult = match rt_neg {
+        let res_neg: |pw_cod|::PsiExecResult = match rt_neg {
             true -> |psi|::run_psi_module(@pm, 1000, @mutable st),
-            _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_RETURNED, exit_code: 0, steps_used: 0 }
+            _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_RETURNED, exit_code: 0, steps_used: 0 }
         };
         let ok_neg: bool = res_neg.outcome == |psi|::PSI_OUTCOME_FAULTED;
 
@@ -269,11 +271,11 @@ machine g3_owned_activations(
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     // Leaf-allocated Psi containers (zero stack impact on main.omg or other groups!):
-    mutable pm: |psi|::PsiModule;
-    mutable pm2: |psi|::PsiModule;
-    mutable buf: |psi|::PsiBuffer;
-    mutable st: |psi|::PsiExecState;
-    mutable pool: |psi|::PsiActivationPool;
+    mutable pm: |pw_cod|::PsiModule;
+    mutable pm2: |pw_cod|::PsiModule;
+    mutable buf: |pw_cod|::PsiBuffer;
+    mutable st: |pw_cod|::PsiExecState;
+    mutable pool: |pw_cod|::PsiActivationPool;
 
     |arena|::reset_program(prog);
     prog.ok = true;
@@ -304,9 +306,9 @@ machine g3_owned_activations(
 
     let act_id: u64 = |psi|::psi_act_prepare(@mutable pool, 1, |arena|::ACT_PLAN_FIXED, 42);
     // Negative: StepSplit on Fixed activation faults
-    let bad_step: |psi|::PsiExecResult = |psi|::psi_act_step(@mutable pool, act_id, |fir|::ACT_OP_STEP_SPLIT, @pm2, 1000, @mutable st);
+    let bad_step: |pw_cod|::PsiExecResult = |psi|::psi_act_step(@mutable pool, act_id, |fir|::ACT_OP_STEP_SPLIT, @pm2, 1000, @mutable st);
     // Positive: StepFixed parks with PSI_OUTCOME_PARKED (4) and crossing_id == 1
-    let step_res: |psi|::PsiExecResult = |psi|::psi_act_step(@mutable pool, act_id, |fir|::ACT_OP_STEP_FIXED, @pm2, 1000, @mutable st);
+    let step_res: |pw_cod|::PsiExecResult = |psi|::psi_act_step(@mutable pool, act_id, |fir|::ACT_OP_STEP_FIXED, @pm2, 1000, @mutable st);
     // Negative: Resume with wrong reply tag (99 != 42) rejected
     let bad_res: bool = !|psi|::psi_act_resume(@mutable pool, act_id, 1, 99, 123);
     // Positive: Resume with matching crossing (1) & reply tag (42) succeeds
@@ -785,7 +787,7 @@ machine g10_entry_stacks(
 public machine run_all_diag(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer

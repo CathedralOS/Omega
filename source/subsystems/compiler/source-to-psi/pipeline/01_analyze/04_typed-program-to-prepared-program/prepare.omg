@@ -11,22 +11,23 @@ use {compiler_foundation}/pipeline_ir.omg as pir;
 use representations/ingest.omg as ing;
 use representations/analyze.omg as an;
 use representations/mono.omg as mono;
+use representations/mono_core.omg as mcor;
 
 // Reset a `MonoTable` for a fresh preparation pass.
-public machine prepare_mono_table(mt: @mutable |mono|::MonoTable) terminates? {
+public machine prepare_mono_table(mt: @mutable |mcor|::MonoTable) terminates? {
     |mono|::reset_mono(mt);
 }
 
 // Direct integer literal parser for `AST_EXPR_INT` spans (decimal, `0x` hex,
 // `0b` binary, `_` separators, optional `u`/`i` width suffix) without pulling
 // in legacy source-text re-parsing from `mono.omg::eval_const_u64`.
-machine parse_int_lit_u64(src: @[u8], start: u64, len: u64) -> |mono|::ConstEvalRes terminates? {
+machine parse_int_lit_u64(src: @[u8], start: u64, len: u64) -> |mcor|::ConstEvalRes terminates? {
     transition len > 0 && start <= src.length && len <= src.length - start {
         true -> start_parse(src, start, start + len),
-        _ -> |mono|::ConstEvalRes { ok: false, val: 0 }
+        _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
     }
 
-    machine start_parse(src: @[u8], s: u64, e: u64) -> |mono|::ConstEvalRes
+    machine start_parse(src: @[u8], s: u64, e: u64) -> |mcor|::ConstEvalRes
     requires s < e, e <= src.length terminates? {
         let b0: u8 = src[s];
         let s1: u64 = s + 1;
@@ -36,7 +37,7 @@ machine parse_int_lit_u64(src: @[u8], start: u64, len: u64) -> |mono|::ConstEval
         }
     }
 
-    machine chk_prefix(src: @[u8], s: u64, s1: u64, e: u64) -> |mono|::ConstEvalRes
+    machine chk_prefix(src: @[u8], s: u64, s1: u64, e: u64) -> |mcor|::ConstEvalRes
     requires s < s1, s1 < e, e <= src.length terminates? {
         let b1: u8 = src[s1];
         let s2: u64 = s1 + 1;
@@ -51,15 +52,15 @@ machine parse_int_lit_u64(src: @[u8], start: u64, len: u64) -> |mono|::ConstEval
         b == 117 || b == 105 // 'u' or 'i'
     }
 
-    machine scan_dec(src: @[u8], i: u64, e: u64, acc: u64, got: bool) -> |mono|::ConstEvalRes
+    machine scan_dec(src: @[u8], i: u64, e: u64, acc: u64, got: bool) -> |mcor|::ConstEvalRes
     requires e <= src.length terminates? {
         transition i < e {
             true -> step_dec(src, i, e, acc, got),
-            _ -> |mono|::ConstEvalRes { ok: got, val: acc }
+            _ -> |mcor|::ConstEvalRes { ok: got, val: acc }
         }
     }
 
-    machine step_dec(src: @[u8], i: u64, e: u64, acc: u64, got: bool) -> |mono|::ConstEvalRes
+    machine step_dec(src: @[u8], i: u64, e: u64, acc: u64, got: bool) -> |mcor|::ConstEvalRes
     requires i < e, e <= src.length terminates? {
         let b: u8 = src[i];
         transition {
@@ -68,23 +69,23 @@ machine parse_int_lit_u64(src: @[u8], start: u64, len: u64) -> |mono|::ConstEval
                 let d: u64 = (b - 48) as u64;
                 match acc < 1844674407370955161u64 || (acc == 1844674407370955161u64 && d <= 5) {
                     true -> scan_dec(src, i + 1, e, acc * 10 + d, true),
-                    _ -> |mono|::ConstEvalRes { ok: false, val: 0 }
+                    _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
                 }
             },
-            got && is_suffix_start(b) -> |mono|::ConstEvalRes { ok: true, val: acc },
-            _ -> |mono|::ConstEvalRes { ok: false, val: 0 }
+            got && is_suffix_start(b) -> |mcor|::ConstEvalRes { ok: true, val: acc },
+            _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
         }
     }
 
-    machine scan_hex(src: @[u8], i: u64, e: u64, acc: u64, got: bool) -> |mono|::ConstEvalRes
+    machine scan_hex(src: @[u8], i: u64, e: u64, acc: u64, got: bool) -> |mcor|::ConstEvalRes
     requires e <= src.length terminates? {
         transition i < e {
             true -> step_hex(src, i, e, acc, got),
-            _ -> |mono|::ConstEvalRes { ok: got, val: acc }
+            _ -> |mcor|::ConstEvalRes { ok: got, val: acc }
         }
     }
 
-    machine step_hex(src: @[u8], i: u64, e: u64, acc: u64, got: bool) -> |mono|::ConstEvalRes
+    machine step_hex(src: @[u8], i: u64, e: u64, acc: u64, got: bool) -> |mcor|::ConstEvalRes
     requires i < e, e <= src.length terminates? {
         let b: u8 = src[i];
         let is_d: bool = b >= 48 && b <= 57;
@@ -99,23 +100,23 @@ machine parse_int_lit_u64(src: @[u8], start: u64, len: u64) -> |mono|::ConstEval
                 };
                 match acc <= 1152921504606846975u64 {
                     true -> scan_hex(src, i + 1, e, acc * 16 + d, true),
-                    _ -> |mono|::ConstEvalRes { ok: false, val: 0 }
+                    _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
                 }
             },
-            got && is_suffix_start(b) -> |mono|::ConstEvalRes { ok: true, val: acc },
-            _ -> |mono|::ConstEvalRes { ok: false, val: 0 }
+            got && is_suffix_start(b) -> |mcor|::ConstEvalRes { ok: true, val: acc },
+            _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
         }
     }
 
-    machine scan_bin(src: @[u8], i: u64, e: u64, acc: u64, got: bool) -> |mono|::ConstEvalRes
+    machine scan_bin(src: @[u8], i: u64, e: u64, acc: u64, got: bool) -> |mcor|::ConstEvalRes
     requires e <= src.length terminates? {
         transition i < e {
             true -> step_bin(src, i, e, acc, got),
-            _ -> |mono|::ConstEvalRes { ok: got, val: acc }
+            _ -> |mcor|::ConstEvalRes { ok: got, val: acc }
         }
     }
 
-    machine step_bin(src: @[u8], i: u64, e: u64, acc: u64, got: bool) -> |mono|::ConstEvalRes
+    machine step_bin(src: @[u8], i: u64, e: u64, acc: u64, got: bool) -> |mcor|::ConstEvalRes
     requires i < e, e <= src.length terminates? {
         let b: u8 = src[i];
         transition {
@@ -124,11 +125,11 @@ machine parse_int_lit_u64(src: @[u8], start: u64, len: u64) -> |mono|::ConstEval
                 let d: u64 = (b - 48) as u64;
                 match acc <= 9223372036854775807u64 {
                     true -> scan_bin(src, i + 1, e, acc * 2 + d, true),
-                    _ -> |mono|::ConstEvalRes { ok: false, val: 0 }
+                    _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
                 }
             },
-            got && is_suffix_start(b) -> |mono|::ConstEvalRes { ok: true, val: acc },
-            _ -> |mono|::ConstEvalRes { ok: false, val: 0 }
+            got && is_suffix_start(b) -> |mcor|::ConstEvalRes { ok: true, val: acc },
+            _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
         }
     }
 }
@@ -143,7 +144,7 @@ public machine prepare_body_spec(
     syms: @|pir|::BodySymbols,
     tys: @|pir|::BodyTypes,
     spec: |pir|::SpecId,
-    mt: @|mono|::MonoTable,
+    mt: @|mcor|::MonoTable,
     prep: @mutable |pir|::BodyPrepared
 ) -> |an|::PreparedBodySummary terminates? {
     |pir|::body_prepared_reset(prep, spec, ast.decl_id, ast.expr_count);
@@ -203,7 +204,7 @@ public machine prepare_body_spec(
         let set_ok: bool = |pir|::body_prepared_set_expr(prep, eid, ty, sym);
         match node.kind == |ing|::AST_EXPR_INT {
             true -> {
-                let cv: |mono|::ConstEvalRes = parse_int_lit_u64(src, sp.start_byte as u64, sp.len as u64);
+                let cv: |mcor|::ConstEvalRes = parse_int_lit_u64(src, sp.start_byte as u64, sp.len as u64);
                 match cv.ok {
                     true -> { _ = |pir|::body_prepared_push_const(prep, eid, cv.val); },
                     _ -> {}

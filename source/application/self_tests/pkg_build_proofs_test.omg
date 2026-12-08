@@ -31,6 +31,7 @@ use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/che
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
 use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg as elf64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64_arm64.omg as elf64_a64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/macho64_arm64.omg as macho;
@@ -1485,8 +1486,8 @@ machine g9_excl_opt_invariance_leaf(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
-    mutable pm: |psi|::PsiModule;
-    mutable pbuf: |psi|::PsiBuffer;
+    mutable pm: |pw_cod|::PsiModule;
+    mutable pbuf: |pw_cod|::PsiBuffer;
     mutable mask_p: u64 = 0;
     mutable ep: u64 = 0;
     let pos0: bool = |cli|::parse_build_file(b_pos, ts, cfg, prov)

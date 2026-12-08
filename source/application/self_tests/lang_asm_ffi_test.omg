@@ -28,9 +28,11 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use {compiler_source_to_psi}/representations/mono.omg as mono;
+use {compiler_source_to_psi}/representations/mono_core.omg as mcor;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
@@ -560,9 +562,9 @@ machine g12_state_plan_and_psi_halt(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
-    mutable pm: |psi|::PsiModule;
-    mutable pb: |psi|::PsiBuffer;
-    mutable pst: |psi|::PsiExecState;
+    mutable pm: |pw_cod|::PsiModule;
+    mutable pb: |pw_cod|::PsiBuffer;
+    mutable pst: |pw_cod|::PsiExecState;
 
     // Positive A: StatePlan ceilings satisfied (`actual_fp=64 <= permitted=128`, `clob=0x3 & unsaved=0xC == 0`, `exit_ok=1`)
     _ = reset_unit_ir(prog, ir);
@@ -607,8 +609,8 @@ machine g12_state_plan_and_psi_halt(
     let enc_ok: bool = |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm)
         && |psi|::encode_psi_module(prog, @pm, @mutable pb)
         && |psi|::decode_psi_module(@mutable pb, |psi|::PSI_MAX_BYTES, @mutable pm);
-    let env_hlt: |psi|::PsiTargetEnv = |psi|::PsiTargetEnv { target_id: 0, supports_native_dll: 0, supports_syscall: 0, supports_hw_io: 0, halt_allowed: 1 };
-    let hlt_res: |psi|::PsiExecResult = |psi|::run_psi_module_with_env(@pm, env_hlt, 1000, @mutable pst);
+    let env_hlt: |pw_cod|::PsiTargetEnv = |pw_cod|::PsiTargetEnv { target_id: 0, supports_native_dll: 0, supports_syscall: 0, supports_hw_io: 0, halt_allowed: 1 };
+    let hlt_res: |pw_cod|::PsiExecResult = |psi|::run_psi_module_with_env(@pm, env_hlt, 1000, @mutable pst);
     let hlt_ok: bool = hlt_ir_ok && enc_ok && hlt_res.outcome == |psi|::PSI_OUTCOME_HALTED && hlt_res.exit_code == 7;
 
     // Negative 3: Unsupported native DLL call in portable PsiTargetEnv faults (`PSI_OUTCOME_FAULTED = 3`)
@@ -620,7 +622,7 @@ machine g12_state_plan_and_psi_halt(
     |psi|::reset_psi_module(@mutable pm);
     pm.entry_machine_id = 1;
     let f_app_ok: bool = |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
-    let f_res: |psi|::PsiExecResult = |psi|::run_psi_module_with_env(@pm, env_hlt, 1000, @mutable pst);
+    let f_res: |pw_cod|::PsiExecResult = |psi|::run_psi_module_with_env(@pm, env_hlt, 1000, @mutable pst);
     let neg_env: bool = f_ir_ok && f_app_ok && f_res.outcome == |psi|::PSI_OUTCOME_FAULTED;
 
     pos_sp && neg_fp && neg_clob && tags_ok && hlt_ok && neg_env
@@ -631,7 +633,7 @@ machine g12_state_plan_and_psi_halt(
 public machine run_all_diag(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer

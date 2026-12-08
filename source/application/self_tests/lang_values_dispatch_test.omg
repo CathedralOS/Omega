@@ -31,10 +31,12 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use {compiler_source_to_psi}/representations/mono.omg as mono;
+use {compiler_source_to_psi}/representations/mono_core.omg as mcor;
 use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg as lower;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
@@ -45,13 +47,13 @@ machine compile_and_check(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     did: u64
 ) -> bool terminates? {
     |mono|::reset_mono(mono);
-    let sub: |mono|::TypeSubst = |mono|::empty_subst();
+    let sub: |mcor|::TypeSubst = |mono|::empty_subst();
     |index|::scan_file(src, ts, prog)
         && |lower|::lower_machine_mono(src, prog, mono, did, @sub, 0, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
@@ -292,14 +294,14 @@ machine g4_some_openings_and_owning(
 machine g5_dispatch_and_native(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
-    mutable pm: |psi|::PsiModule;
-    mutable buf: |psi|::PsiBuffer;
-    mutable st: |psi|::PsiExecState;
+    mutable pm: |pw_cod|::PsiModule;
+    mutable buf: |pw_cod|::PsiBuffer;
+    mutable st: |pw_cod|::PsiExecState;
     |psi|::reset_psi_module(@mutable pm);
 
     let src: [u8; 60] = "machine target() -> u64 { 42 } machine caller() -> u64 { 0 }";
@@ -307,7 +309,7 @@ machine g5_dispatch_and_native(
 
     // Lower & append machine 1 (`target`: returns 42)
     |mono|::reset_mono(mono);
-    let sub: |mono|::TypeSubst = |mono|::empty_subst();
+    let sub: |mcor|::TypeSubst = |mono|::empty_subst();
     let ok_m1: bool = ok_s
         && |lower|::lower_machine_mono(@src[..], prog, mono, 1, @sub, 0, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
@@ -333,7 +335,7 @@ machine g5_dispatch_and_native(
     let rt_ok: bool = ok_m2
         && |psi|::encode_psi_module(prog, @pm, @mutable buf)
         && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
-    let res: |psi|::PsiExecResult = |psi|::run_psi_module(@pm, 1000, @mutable st);
+    let res: |pw_cod|::PsiExecResult = |psi|::run_psi_module(@pm, 1000, @mutable st);
     let ok_psi: bool = rt_ok && res.outcome == |psi|::PSI_OUTCOME_RETURNED && res.exit_code == 42;
 
     // Positive: x86-64 emits `lea rax, [rip+disp32]` (48 8D 05) + `call r10` (41 FF D2)
@@ -351,13 +353,13 @@ machine g5_dispatch_and_native(
 
     ok_psi && ok_x64 && ok_a64 && forged_ok
 
-    machine test_forged_call(pm: @mutable |psi|::PsiModule, st: @mutable |psi|::PsiExecState) -> bool terminates? {
+    machine test_forged_call(pm: @mutable |pw_cod|::PsiModule, st: @mutable |pw_cod|::PsiExecState) -> bool terminates? {
         // Replace op 2 (machine 2's SelectMachine) with a plain integer 99
         match pm.op_count >= 2 && pm.op_tag[2] == |psi|::P_OP_SELECT_MACHINE {
             true -> { pm.op_tag[2] = |psi|::P_OP_INT_CONST; pm.op_imm[2] = 99; },
             _ -> {}
         };
-        let fres: |psi|::PsiExecResult = |psi|::run_psi_module(pm, 1000, st);
+        let fres: |pw_cod|::PsiExecResult = |psi|::run_psi_module(pm, 1000, st);
         fres.outcome == |psi|::PSI_OUTCOME_FAULTED
     }
 }
@@ -399,7 +401,7 @@ machine g6_hermetic_const_eval(
 machine g7_reflection(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -410,7 +412,7 @@ machine g7_reflection(
     // Negative 1: bad field selector `|reflect|::field(Pt::missing)` -> CHK_REFLECT_BAD_SELECTOR
     let neg_bad: [u8; 87] = "data Pt [copy] { x: u64; } machine bad() -> FieldInfo { |reflect|::field(Pt::missing) }";
     |mono|::reset_mono(mono);
-    let sub: |mono|::TypeSubst = |mono|::empty_subst();
+    let sub: |mcor|::TypeSubst = |mono|::empty_subst();
     let ok_bs: bool = |index|::scan_file(@neg_bad[..], ts, prog)
         && !|lower|::lower_machine_mono(@neg_bad[..], prog, mono, 2, @sub, 0, ts, ir)
         && ir.err_kind == |arena|::CHK_REFLECT_BAD_SELECTOR;
@@ -516,21 +518,21 @@ machine g9_constants(
 machine g10_addresses_align_layout(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
-    mutable pm: |psi|::PsiModule;
-    mutable buf: |psi|::PsiBuffer;
-    mutable st: |psi|::PsiExecState;
+    mutable pm: |pw_cod|::PsiModule;
+    mutable buf: |pw_cod|::PsiBuffer;
+    mutable st: |pw_cod|::PsiExecState;
 
     // Positive: `address_of(@x)` (storage NS 0x8000...) and `address_of::<helper>()` (code NS 0x4000...) are disjoint in Psi
     let src_addr: [u8; 135] = "machine helper() -> u64 { 1 } machine get_s(x: u64) -> address { address_of(@x) } machine get_c() -> address { address_of::<helper>() }";
     let ok_s: bool = |index|::scan_file(@src_addr[..], ts, prog);
     |psi|::reset_psi_module(@mutable pm);
     |mono|::reset_mono(mono);
-    let sub: |mono|::TypeSubst = |mono|::empty_subst();
+    let sub: |mcor|::TypeSubst = |mono|::empty_subst();
     let ok_a1: bool = ok_s
         && |lower|::lower_machine_mono(@src_addr[..], prog, mono, 1, @sub, 0, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
@@ -544,9 +546,9 @@ machine g10_addresses_align_layout(
         && |chk|::check_machine(prog, ir, cs)
         && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 2;
-    let res_s: |psi|::PsiExecResult = |psi|::run_psi_module(@pm, 1000, @mutable st);
+    let res_s: |pw_cod|::PsiExecResult = |psi|::run_psi_module(@pm, 1000, @mutable st);
     pm.entry_machine_id = 3;
-    let res_c: |psi|::PsiExecResult = |psi|::run_psi_module(@pm, 1000, @mutable st);
+    let res_c: |pw_cod|::PsiExecResult = |psi|::run_psi_module(@pm, 1000, @mutable st);
     let ok_ns: bool = ok_a3
         && res_s.outcome == |psi|::PSI_OUTCOME_RETURNED && (res_s.exit_code & |psi|::PSI_ADDR_NS_MASK) == |psi|::PSI_ADDR_STORAGE_NS
         && res_c.outcome == |psi|::PSI_OUTCOME_RETURNED && (res_c.exit_code & |psi|::PSI_ADDR_NS_MASK) == |psi|::PSI_ADDR_CODE_NS
@@ -559,7 +561,7 @@ machine g10_addresses_align_layout(
     |psi|::reset_psi_module(@mutable pm);
     let ok_cl_psi_app: bool = ok_cl_chk && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 2;
-    let res_cl: |psi|::PsiExecResult = |psi|::run_psi_module(@pm, 1000, @mutable st);
+    let res_cl: |pw_cod|::PsiExecResult = |psi|::run_psi_module(@pm, 1000, @mutable st);
     let ok_cl_fault: bool = ok_cl_psi_app && res_cl.outcome == |psi|::PSI_OUTCOME_FAULTED;
 
     // Negative 1: `address_of` on proof-only entity (`FLAG_IS_THEOREM`) -> CHK_ADDR_PROOF_ONLY
@@ -613,19 +615,19 @@ machine g10_addresses_align_layout(
 machine g11_track_b_wire_and_some(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
-    mutable pm: |psi|::PsiModule;
-    mutable buf: |psi|::PsiBuffer;
-    mutable st: |psi|::PsiExecState;
+    mutable pm: |pw_cod|::PsiModule;
+    mutable buf: |pw_cod|::PsiBuffer;
+    mutable st: |pw_cod|::PsiExecState;
 
     // 1. P_OP_CALL_MACHINE multi-arg wire round-trip
     let s_call: @[u8] = "machine add3(a: u64, b: u64, c: u64) -> u64 requires a <= 100, b <= 100, c <= 100 { a + b + c } machine main() -> u64 { add3(10, 20, 12) }";
     let c1: bool = compile_and_check(s_call, ts, prog, mono, ir, cs, 2);
     |psi|::reset_psi_module(@mutable pm);
-    let sub: |mono|::TypeSubst = |mono|::empty_subst();
+    let sub: |mcor|::TypeSubst = |mono|::empty_subst();
     let ok_call_app: bool = c1
         && |lower|::lower_machine_mono(s_call, prog, mono, 1, @sub, 0, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
@@ -637,9 +639,9 @@ machine g11_track_b_wire_and_some(
     let rt_call: bool = ok_call_app
         && |psi|::encode_psi_module(prog, @pm, @mutable buf)
         && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
-    let rc: |psi|::PsiExecResult = match rt_call {
+    let rc: |pw_cod|::PsiExecResult = match rt_call {
         true -> |psi|::run_psi_module(@pm, 2000, @mutable st),
-        _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
     };
     let ok_call: bool = rc.outcome == |psi|::PSI_OUTCOME_RETURNED && rc.exit_code == 42;
 
@@ -652,9 +654,9 @@ machine g11_track_b_wire_and_some(
     let rt_rec: bool = ok_rec_app
         && |psi|::encode_psi_module(prog, @pm, @mutable buf)
         && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
-    let rr: |psi|::PsiExecResult = match rt_rec {
+    let rr: |pw_cod|::PsiExecResult = match rt_rec {
         true -> |psi|::run_psi_module(@pm, 2000, @mutable st),
-        _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
     };
     let ok_rec: bool = rr.outcome == |psi|::PSI_OUTCOME_RETURNED && rr.exit_code == 42;
 
@@ -667,9 +669,9 @@ machine g11_track_b_wire_and_some(
     let rt_case: bool = ok_case_app
         && |psi|::encode_psi_module(prog, @pm, @mutable buf)
         && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
-    let rca: |psi|::PsiExecResult = match rt_case {
+    let rca: |pw_cod|::PsiExecResult = match rt_case {
         true -> |psi|::run_psi_module(@pm, 2000, @mutable st),
-        _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
     };
     let ok_case: bool = rca.outcome == |psi|::PSI_OUTCOME_RETURNED && rca.exit_code == 42;
 
@@ -697,9 +699,9 @@ machine g11_track_b_wire_and_some(
     pm.op_tag[4] = |psi|::P_OP_OPEN_SOME; pm.op_res_ty[4] = |fir|::TY_U64; pm.op_dst[4] = 2; pm.op_arg0[4] = 1;
     let rt_some: bool = |psi|::encode_psi_module(prog, @pm, @mutable buf)
         && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
-    let r_some: |psi|::PsiExecResult = match rt_some {
+    let r_some: |pw_cod|::PsiExecResult = match rt_some {
         true -> |psi|::run_psi_module(@pm, 1000, @mutable st),
-        _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
     };
     let ok_some: bool = r_some.outcome == |psi|::PSI_OUTCOME_RETURNED && r_some.exit_code == 42;
 
@@ -711,7 +713,7 @@ machine g11_track_b_wire_and_some(
 public machine run_all_diag(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -735,7 +737,7 @@ public machine run_all_diag(
 public machine run_all(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer

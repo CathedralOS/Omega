@@ -6,6 +6,7 @@ use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use {compiler_source_to_psi}/driver/declaration_proofs.omg as proofs;
 use {compiler_source_to_psi}/representations/mono.omg as mono;
+use {compiler_source_to_psi}/representations/mono_core.omg as mcor;
 use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg as lower;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
@@ -1219,7 +1220,7 @@ reaches |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemNamespaceMutation terminates? {
     |pl_pool|::reset_stream_pass_stats(stats);
     |emit|::reset_output(out);
-    mutable mt: |mono|::MonoTable;
+    mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     let init_done: |pl_pool|::DoneMask256 = compute_skip_mask_p2(pool, 0, |pl_pool|::done_mask_zero());
     blocks? file_topo_loop(pool, sidx, mode, target, disable_opt, 0, init_done, ts, prog, @mutable mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target)
@@ -1275,7 +1276,7 @@ reaches |fsauth|::FilesystemContentRead
         done_mask: |pl_pool|::DoneMask256,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |mcor|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer,
@@ -1344,7 +1345,7 @@ reaches |fsauth|::FilesystemContentRead
         fidx: u64,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |mcor|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer,
@@ -1493,7 +1494,7 @@ reaches |fsauth|::FilesystemContentRead
         disable_opt: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |mcor|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer,
@@ -1525,7 +1526,7 @@ reaches |fsauth|::FilesystemContentRead
             disable_opt: bool,
             ts: @mutable |lex|::TokenStream,
             prog: @mutable |arena|::ProgramArena,
-            mt: @mutable |mono|::MonoTable,
+            mt: @mutable |mcor|::MonoTable,
             ir: @mutable |fir|::FlatIR,
             cs: @mutable |cst|::CheckState,
             out: @mutable |obuf|::OutputBuffer,
@@ -1615,7 +1616,7 @@ reaches |fsauth|::FilesystemContentRead
         disable_opt: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |mcor|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer,
@@ -1652,7 +1653,7 @@ reaches |fsauth|::FilesystemContentRead
         disable_opt: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |mcor|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer,
@@ -1689,7 +1690,7 @@ reaches |fsauth|::FilesystemContentRead
         disable_opt: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |mcor|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer,
@@ -1733,7 +1734,7 @@ reaches |fsauth|::FilesystemContentRead
         disable_opt: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |mcor|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer,
@@ -1770,7 +1771,7 @@ reaches |fsauth|::FilesystemContentRead
             disable_opt: bool,
             ts: @mutable |lex|::TokenStream,
             prog: @mutable |arena|::ProgramArena,
-            mt: @mutable |mono|::MonoTable,
+            mt: @mutable |mcor|::MonoTable,
             ir: @mutable |fir|::FlatIR,
             cs: @mutable |cst|::CheckState,
             out: @mutable |obuf|::OutputBuffer,
@@ -1811,7 +1812,7 @@ reaches |fsauth|::FilesystemContentRead
         disable_opt: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |mcor|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer,
@@ -1855,7 +1856,7 @@ reaches |fsauth|::FilesystemContentRead
         disable_opt: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |mcor|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer,
@@ -1905,7 +1906,7 @@ reaches |fsauth|::FilesystemContentRead
         disable_opt: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |mcor|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer,
@@ -1938,7 +1939,7 @@ reaches |fsauth|::FilesystemContentRead
         disable_opt: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |mcor|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer,
@@ -2000,7 +2001,7 @@ reaches |fsauth|::FilesystemContentRead
         disable_opt: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |mcor|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer,
@@ -2085,7 +2086,7 @@ reaches |fsauth|::FilesystemContentRead
         disable_opt: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |mcor|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer,
@@ -2119,7 +2120,7 @@ reaches |fsauth|::FilesystemContentRead
         disable_opt: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |mcor|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer,
@@ -2162,7 +2163,7 @@ reaches |fsauth|::FilesystemContentRead
         disable_opt: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |mcor|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer,
@@ -2175,7 +2176,7 @@ reaches |fsauth|::FilesystemContentRead
     ) -> bool
     requires fidx < |pl_pool|::MAX_LOADED_FILES, did < |arena|::MAX_DECLS
     blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
-        let sub: |mono|::TypeSubst = |mono|::empty_subst();
+        let sub: |mcor|::TypeSubst = |mono|::empty_subst();
         ir.ok = true; ir.err_kind = 0; ir.err_diag = 0; ir.err_pos = 0;
         cs.ok = true; cs.err_kind = 0; cs.err_pos = 0;
         let is_ent: bool = fidx == pool.entry_pool_fidx && prog.decls[did].parent_decl == 0 && |pl_pool|::is_entry_decl_link(pool, src, prog.decls[did]);
