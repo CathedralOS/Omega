@@ -665,18 +665,594 @@ pub(crate) fn contract(
         }
     }
 
-    if !any_changed {
-        return Ok(());
-    }
     if removed.iter().any(|&r| r) {
         remove_blocks(&mut function.blocks, &removed);
     }
     if any_pruned_vregs {
         selected_instructions::compaction::prune_dead_metadata(function);
     }
+    if order_blocks_for_fallthrough(function) {
+        any_changed = true;
+    }
+    if !any_changed {
+        return Ok(());
+    }
 
     selected_instructions::compaction::renumber_function(function);
     Ok(())
+}
+
+/// Place conditional-fallthrough chains in `function.blocks` order so an
+/// unconditional `Jump` targeting an unplaced chain root (especially a
+/// single-predecessor `EdgeTransfer` block that `edge_transfers::prepare`
+/// appends at the end of the function) sits immediately before its target.
+///
+/// Stage 12 `ordinary::derive_order` visits roots in `function.blocks` index
+/// order and emits each conditional-fallthrough chain contiguously, and
+/// `geometry::resolve_baseline_branches` elides any unconditional `Jump` whose
+/// destination begins at the jump's own byte offset to zero bytes. Placing a
+/// chain immediately before its unconditional jump target therefore turns
+/// double-hop `A -> b E -> mov -> b B` transfers into inline `mov; b B` (or
+/// zero-jump straight-line fallthrough when `B` is also unplaced) without
+/// disturbing `EdgeTransfer` ownership or spill-recovery invariants.
+fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> bool {
+    let count = function.blocks.len();
+    if count <= 1 {
+        return false;
+    }
+    let max_block_id = function
+        .blocks
+        .iter()
+        .map(|block| block.id.0 as usize)
+        .max()
+        .unwrap_or(0);
+    let mut id_to_pos = vec![usize::MAX; max_block_id + 1];
+    for (pos, block) in function.blocks.iter().enumerate() {
+        let slot = &mut id_to_pos[block.id.0 as usize];
+        if *slot != usize::MAX {
+            return false;
+        }
+        *slot = pos;
+    }
+    let entry_pos = id_to_pos
+        .get(function.entry_block.0 as usize)
+        .copied()
+        .unwrap_or(usize::MAX);
+    if entry_pos == usize::MAX {
+        return false;
+    }
+
+    let mut ft_next = vec![None; count];
+    let mut ft_prev = vec![None; count];
+    for (pos, block) in function.blocks.iter().enumerate() {
+        if !is_conditional_branch(&block.terminator) {
+            continue;
+        }
+        let succs = terminator_successors(&block.terminator);
+        let Some(ft) = succs.get(1) else {
+            return false;
+        };
+        let dst = id_to_pos
+            .get(ft.block.0 as usize)
+            .copied()
+            .unwrap_or(usize::MAX);
+        if dst == usize::MAX || dst == pos || dst == entry_pos || ft_prev[dst].is_some() {
+            return false;
+        }
+        ft_next[pos] = Some(dst);
+        ft_prev[dst] = Some(pos);
+    }
+    if ft_prev[entry_pos].is_some() {
+        return false;
+    }
+
+    // Decompose into atomic conditional-fallthrough chains and verify every
+    // block belongs to an acyclic chain (matching Stage 12 `derive_order`).
+    let mut visited = vec![false; count];
+    let mut chain_tail = vec![usize::MAX; count];
+    let mut visited_count = 0usize;
+    for root in 0..count {
+        if ft_prev[root].is_some() {
+            continue;
+        }
+        let mut cur = root;
+        loop {
+            if visited[cur] {
+                return false;
+            }
+            visited[cur] = true;
+            visited_count += 1;
+            if let Some(next) = ft_next[cur] {
+                cur = next;
+            } else {
+                chain_tail[root] = cur;
+                break;
+            }
+        }
+    }
+    if visited_count != count {
+        return false;
+    }
+
+    // Record each chain's preferred next root when its tail ends in an
+    // unconditional `Jump` to another chain root.
+    let mut jump_next_root = vec![None; count];
+    let mut remaining_jump_preds = vec![0u32; count];
+    for root in 0..count {
+        if ft_prev[root].is_some() {
+            continue;
+        }
+        let tail = chain_tail[root];
+        if let SelectedTerminator::Jump { successor, .. } = &function.blocks[tail].terminator {
+            let target = id_to_pos
+                .get(successor.block.0 as usize)
+                .copied()
+                .unwrap_or(usize::MAX);
+            if target != usize::MAX
+                && target != entry_pos
+                && target != root
+                && ft_prev[target].is_none()
+            {
+                jump_next_root[root] = Some(target);
+                remaining_jump_preds[target] = remaining_jump_preds[target].saturating_add(1);
+            }
+        }
+    }
+
+    let mut order = Vec::with_capacity(count);
+    let mut root_placed = vec![false; count];
+    let emit_chain = |start_root: usize,
+                      order: &mut Vec<usize>,
+                      root_placed: &mut [bool],
+                      remaining_jump_preds: &mut [u32]| {
+        let mut cur_root = start_root;
+        loop {
+            root_placed[cur_root] = true;
+            let mut cursor = Some(cur_root);
+            while let Some(pos) = cursor {
+                order.push(pos);
+                cursor = ft_next[pos];
+            }
+            if let Some(next_root) = jump_next_root[cur_root] {
+                remaining_jump_preds[next_root] = remaining_jump_preds[next_root].saturating_sub(1);
+                if !root_placed[next_root] {
+                    cur_root = next_root;
+                    continue;
+                }
+            }
+            break;
+        }
+    };
+
+    emit_chain(
+        entry_pos,
+        &mut order,
+        &mut root_placed,
+        &mut remaining_jump_preds,
+    );
+    while order.len() < count {
+        // Prefer an unplaced root with no unplaced predecessor chain jumping
+        // to it (so an `EdgeTransfer` block stays paired after its source).
+        let next_root = (0..count)
+            .find(|&r| ft_prev[r].is_none() && !root_placed[r] && remaining_jump_preds[r] == 0)
+            .or_else(|| (0..count).find(|&r| ft_prev[r].is_none() && !root_placed[r]));
+        let Some(next_root) = next_root else {
+            return false;
+        };
+        emit_chain(
+            next_root,
+            &mut order,
+            &mut root_placed,
+            &mut remaining_jump_preds,
+        );
+    }
+
+    if order
+        .iter()
+        .enumerate()
+        .all(|(new_pos, &old_pos)| new_pos == old_pos)
+    {
+        return false;
+    }
+
+    // Apply `order` in-place via cycle decomposition (`new[i] = old[order[i]]`).
+    let mut done = vec![false; count];
+    let mut rows: Vec<&mut selected_instructions::SelectedBlock> =
+        function.blocks.iter_mut().collect();
+    for start in 0..count {
+        if done[start] || order[start] == start {
+            done[start] = true;
+            continue;
+        }
+        let mut cur = start;
+        done[cur] = true;
+        loop {
+            let next = order[cur];
+            if next == start {
+                break;
+            }
+            let (lo, hi) = if cur < next { (cur, next) } else { (next, cur) };
+            let (left, right) = rows.split_at_mut(hi);
+            std::mem::swap(&mut *left[lo], &mut *right[0]);
+            done[next] = true;
+            cur = next;
+        }
+    }
+    true
+}
+
+/// Forward entry-block parameter copies (`CopyI64` / `CopyFloat64`) directly
+/// from the original `entry_fixed_view` register into a matching fixed-view
+/// call/return operand before the first call or clobber.
+///
+/// Entry parameters are immediately copied into unpinned virtual registers so
+/// values live across calls can sit in callee-saved registers. When the same
+/// parameter is passed unchanged to the first call in the same ABI register
+/// (`x0 -> x20; x20 -> x0; bl`), rewriting the argument copy to read the entry
+/// parameter lets Stage 07 assign identical views to both operands so Stage 12
+/// elides the reload copy to zero bytes on both AArch64 and x86-64.
+pub(crate) fn forward_entry_fixed_views(function: &mut SelectedFunction) {
+    use register_model::{RegisterOperandAccess, RegisterViewId};
+    use selected_instructions::{
+        SelectedAddressBase, SelectedCaseDispatchSource, SelectedCasePayloadTransport,
+        SelectedStructuralTransport,
+    };
+
+    let vreg_count = function.virtual_registers.len();
+    if function.blocks.is_empty() || vreg_count == 0 {
+        return;
+    }
+    if !function
+        .virtual_registers
+        .iter()
+        .any(|vreg| vreg.entry_fixed_view.is_some())
+    {
+        return;
+    }
+    let Some(entry_idx) = function
+        .blocks
+        .iter()
+        .position(|block| block.id == function.entry_block)
+    else {
+        return;
+    };
+    // Only forward when `entry_block` has no incoming CFG edges; a loop header
+    // at entry cannot rely on `entry_fixed_view` across back-edges.
+    for block in &function.blocks {
+        if terminator_successors(&block.terminator)
+            .iter()
+            .any(|succ| succ.block == function.entry_block)
+        {
+            return;
+        }
+    }
+
+    let mut total_uses = vec![0u32; vreg_count];
+    let mut used_outside_entry = vec![false; vreg_count];
+    let mut used_in_entry_term = vec![false; vreg_count];
+    let mut max_entry_use_idx: Vec<Option<usize>> = vec![None; vreg_count];
+    let mut single_entry_fixed_use: Vec<Option<(usize, RegisterViewId)>> = vec![None; vreg_count];
+    let mut entry_use_ambiguous = vec![false; vreg_count];
+
+    let bump = |counts: &mut [u32], reg: VirtualRegisterId, amount: u32| {
+        if let Some(slot) = counts.get_mut(reg.0 as usize) {
+            *slot = slot.saturating_add(amount);
+        }
+    };
+
+    for vreg in &function.virtual_registers {
+        if let VirtualRegisterOrigin::SpillAddress { register, .. } = vreg.origin {
+            bump(&mut total_uses, register, 2);
+            bump(&mut total_uses, vreg.id, 2);
+            if let Some(slot) = used_outside_entry.get_mut(register.0 as usize) {
+                *slot = true;
+            }
+        }
+    }
+
+    for (b_idx, block) in function.blocks.iter().enumerate() {
+        let is_entry = b_idx == entry_idx;
+        let term_idx = block.instructions.len();
+        for (inst_idx, inst) in block
+            .instructions
+            .iter()
+            .enumerate()
+            .chain(std::iter::once((
+                term_idx,
+                terminator_instruction(&block.terminator),
+            )))
+        {
+            for op in &inst.operands {
+                if !matches!(
+                    op.access,
+                    RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+                ) {
+                    continue;
+                }
+                let idx = op.virtual_register.0 as usize;
+                if idx >= vreg_count {
+                    continue;
+                }
+                total_uses[idx] = total_uses[idx].saturating_add(1);
+                if is_entry {
+                    if inst_idx == term_idx {
+                        used_in_entry_term[idx] = true;
+                    } else {
+                        max_entry_use_idx[idx] = Some(
+                            max_entry_use_idx[idx].map_or(inst_idx, |prev| prev.max(inst_idx)),
+                        );
+                    }
+                    if op.access == RegisterOperandAccess::Use
+                        && op.tied_to.is_none()
+                        && let Some(view) = op.fixed_view
+                    {
+                        if single_entry_fixed_use[idx].is_some() {
+                            entry_use_ambiguous[idx] = true;
+                        } else {
+                            single_entry_fixed_use[idx] = Some((inst_idx, view));
+                        }
+                    } else {
+                        entry_use_ambiguous[idx] = true;
+                    }
+                } else {
+                    used_outside_entry[idx] = true;
+                }
+            }
+        }
+        for succ in terminator_successors(&block.terminator) {
+            let mut mark_edge_use = |reg: VirtualRegisterId| {
+                let idx = reg.0 as usize;
+                if idx < vreg_count {
+                    total_uses[idx] = total_uses[idx].saturating_add(2);
+                    used_outside_entry[idx] = true;
+                }
+            };
+            for binding in &succ.bindings {
+                if let SelectedValueTransport::Registers { argument, .. } = binding.transport {
+                    mark_edge_use(argument);
+                }
+            }
+            for binding in &succ.structural_bindings {
+                match binding.transport {
+                    SelectedStructuralTransport::Address {
+                        base: SelectedAddressBase::Register(reg),
+                        ..
+                    }
+                    | SelectedStructuralTransport::ScalarReference {
+                        base: SelectedAddressBase::Register(reg),
+                        ..
+                    }
+                    | SelectedStructuralTransport::WholeValue { argument: reg, .. } => {
+                        mark_edge_use(reg);
+                    }
+                    SelectedStructuralTransport::Address {
+                        base: SelectedAddressBase::Local(_),
+                        ..
+                    }
+                    | SelectedStructuralTransport::ScalarReference {
+                        base: SelectedAddressBase::Local(_),
+                        ..
+                    }
+                    | SelectedStructuralTransport::Unused => {}
+                }
+            }
+            if let Some(case) = &succ.structural_case {
+                if let SelectedCaseDispatchSource::Borrowed { pointer, .. } = case.source {
+                    mark_edge_use(pointer);
+                }
+                for payload in &case.payloads {
+                    if let SelectedCasePayloadTransport::Registers { argument, .. } =
+                        payload.transport
+                    {
+                        mark_edge_use(argument);
+                    }
+                }
+            }
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    struct EntryAlias {
+        copy_reg: VirtualRegisterId,
+        entry_reg: VirtualRegisterId,
+        fixed_view: RegisterViewId,
+        copy_inst_idx: usize,
+    }
+
+    const MAX_FORWARD_WINDOW: usize = 16;
+    let entry_len = function.blocks[entry_idx].instructions.len();
+    let mut aliases: Vec<EntryAlias> = Vec::new();
+    let mut rewrites: Vec<(usize, VirtualRegisterId, VirtualRegisterId, usize)> = Vec::new();
+
+    for idx in 0..entry_len {
+        let inst = &function.blocks[entry_idx].instructions[idx];
+        let is_pure_copy = matches!(
+            inst.kind,
+            SelectedInstructionKind::CopyI64 | SelectedInstructionKind::CopyFloat64
+        ) && inst.operands.len() == 2
+            && inst.operands[0].access == RegisterOperandAccess::Use
+            && inst.operands[1].access == RegisterOperandAccess::Def
+            && inst.operands[0].fixed_view.is_none()
+            && inst.operands[1].fixed_view.is_none()
+            && inst.operands[0].tied_to.is_none()
+            && inst.operands[1].tied_to.is_none()
+            && inst.clobbers.is_empty()
+            && inst.implicit_defs.is_empty()
+            && inst.implicit_uses.is_empty();
+
+        let mut forwarded_view: Option<RegisterViewId> = None;
+        let mut recorded_copy_reg: Option<VirtualRegisterId> = None;
+        if is_pure_copy {
+            let src = inst.operands[0].virtual_register;
+            let dst = inst.operands[1].virtual_register;
+            let src_vreg = &function.virtual_registers[src.0 as usize];
+            let dst_vreg = &function.virtual_registers[dst.0 as usize];
+
+            if let Some(view) = src_vreg.entry_fixed_view {
+                if dst_vreg.entry_fixed_view.is_none()
+                    && src_vreg.class == dst_vreg.class
+                    && src_vreg.scalar_type == dst_vreg.scalar_type
+                    && !used_outside_entry[src.0 as usize]
+                    && !used_in_entry_term[src.0 as usize]
+                    && !aliases
+                        .iter()
+                        .any(|a| a.entry_reg == src || a.fixed_view == view)
+                {
+                    aliases.push(EntryAlias {
+                        copy_reg: dst,
+                        entry_reg: src,
+                        fixed_view: view,
+                        copy_inst_idx: idx,
+                    });
+                    recorded_copy_reg = Some(dst);
+                }
+            } else if let Some(alias_pos) = aliases.iter().position(|a| a.copy_reg == src) {
+                let alias = aliases[alias_pos];
+                let entry_vreg = &function.virtual_registers[alias.entry_reg.0 as usize];
+                if total_uses[dst.0 as usize] == 1
+                    && !entry_use_ambiguous[dst.0 as usize]
+                    && let Some((use_idx, use_view)) = single_entry_fixed_use[dst.0 as usize]
+                    && use_idx > idx
+                    && use_view == alias.fixed_view
+                    && idx.saturating_sub(alias.copy_inst_idx) <= MAX_FORWARD_WINDOW
+                    && entry_vreg.class == dst_vreg.class
+                    && entry_vreg.scalar_type == dst_vreg.scalar_type
+                    && !used_outside_entry[alias.entry_reg.0 as usize]
+                    && !used_in_entry_term[alias.entry_reg.0 as usize]
+                    && max_entry_use_idx[alias.entry_reg.0 as usize].is_none_or(|m| m < idx)
+                {
+                    let path_clear = ((idx + 1)..use_idx.min(entry_len)).all(|mid| {
+                        let mid_inst = &function.blocks[entry_idx].instructions[mid];
+                        mid_inst.kind.call_target().is_none()
+                            && !matches!(
+                                mid_inst.kind,
+                                SelectedInstructionKind::NormalizedForeignCall { .. }
+                            )
+                            && mid_inst.clobbers.is_empty()
+                            && mid_inst.implicit_defs.is_empty()
+                            && mid_inst
+                                .operands
+                                .iter()
+                                .all(|op| op.fixed_view != Some(alias.fixed_view))
+                    });
+                    if path_clear {
+                        rewrites.push((idx, src, alias.entry_reg, alias.copy_inst_idx));
+                        total_uses[src.0 as usize] = total_uses[src.0 as usize].saturating_sub(1);
+                        total_uses[alias.entry_reg.0 as usize] =
+                            total_uses[alias.entry_reg.0 as usize].saturating_add(1);
+                        max_entry_use_idx[alias.entry_reg.0 as usize] = Some(idx);
+                        aliases.remove(alias_pos);
+                        forwarded_view = Some(alias.fixed_view);
+                    }
+                }
+            }
+        }
+
+        // Invalidate aliases on any call, clobber, implicit def, fixed-view
+        // touch, or overwrite of an aliased register or its target fixed view.
+        if inst.kind.call_target().is_some()
+            || matches!(
+                inst.kind,
+                SelectedInstructionKind::NormalizedForeignCall { .. }
+            )
+            || !inst.clobbers.is_empty()
+            || !inst.implicit_defs.is_empty()
+        {
+            aliases.clear();
+            break;
+        }
+        for op in &inst.operands {
+            if let Some(view) = op.fixed_view {
+                aliases.retain(|a| a.fixed_view != view);
+            }
+            if matches!(
+                op.access,
+                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+            ) {
+                let def_reg = op.virtual_register;
+                if recorded_copy_reg != Some(def_reg) {
+                    aliases.retain(|a| a.copy_reg != def_reg);
+                }
+                if let Some((_, dst_view)) = single_entry_fixed_use[def_reg.0 as usize]
+                    && forwarded_view != Some(dst_view)
+                {
+                    aliases.retain(|a| a.fixed_view != dst_view);
+                }
+            }
+        }
+    }
+
+    if rewrites.is_empty() {
+        return;
+    }
+
+    let mut candidate_dead_copies: Vec<usize> = Vec::new();
+    for (inst_idx, old_src, new_src, copy_inst_idx) in rewrites {
+        function.blocks[entry_idx].instructions[inst_idx].operands[0].virtual_register = new_src;
+        if total_uses[old_src.0 as usize] == 0 {
+            candidate_dead_copies.push(copy_inst_idx);
+        }
+    }
+
+    // Drop any entry-parameter save copy whose unpinned destination became
+    // unused after forwarding (for example in a thin wrapper calling once).
+    if candidate_dead_copies.is_empty() {
+        return;
+    }
+    let entry_block_id = function.blocks[entry_idx].id;
+    let has_mem_access = |inst_id: SelectedInstructionId| {
+        function
+            .memory_accesses
+            .iter()
+            .any(|access| access.instruction == inst_id)
+    };
+    let mut remove_indices = vec![false; entry_len];
+    let mut any_removed = false;
+    for copy_idx in candidate_dead_copies {
+        let inst = &function.blocks[entry_idx].instructions[copy_idx];
+        if inst.provenance.work.is_empty()
+            && inst.provenance.obligations.is_empty()
+            && inst.provenance.edges.is_empty()
+            && !has_mem_access(inst.id)
+        {
+            remove_indices[copy_idx] = true;
+            any_removed = true;
+        }
+    }
+    if !any_removed {
+        return;
+    }
+    let has_settlements = function
+        .boundary_settlements
+        .iter()
+        .any(|s| s.block == entry_block_id);
+    if has_settlements {
+        let mut prefix = Vec::with_capacity(entry_len + 1);
+        let mut kept = 0u32;
+        for &gone in &remove_indices {
+            prefix.push(kept);
+            if !gone {
+                kept += 1;
+            }
+        }
+        prefix.push(kept);
+        let contracts = std::sync::Arc::make_mut(&mut function.contracts);
+        for settlement in &mut contracts.boundary_settlements {
+            if settlement.block == entry_block_id
+                && let Some(&mapped) = prefix.get(settlement.instruction_index as usize)
+            {
+                settlement.instruction_index = mapped;
+            }
+        }
+    }
+    let mut cur = 0usize;
+    function.blocks[entry_idx].instructions.retain(|_| {
+        let keep = !remove_indices[cur];
+        cur += 1;
+        keep
+    });
+    selected_instructions::compaction::prune_dead_metadata(function);
+    selected_instructions::compaction::renumber_function(function);
 }
 
 fn is_conditional_branch(terminator: &SelectedTerminator) -> bool {
@@ -2388,10 +2964,10 @@ mod tests {
 
         contract(&mut function, &constraints, catalog).expect("contraction succeeds");
 
-        // E1 and J are eliminated; only arm1 (0), arm2 (1), T (2), F (3) remain.
+        // E1 and J are eliminated; fallthrough ordering places arm1 (0) -> arm2 (1) -> F (2), then T (3).
         assert_eq!(function.blocks.len(), 4);
         assert!(function.ids_are_positions());
-        // arm1 jumps straight to T (block 2) with all three edge-work items kept on the taken edge.
+        // arm1 jumps straight to T (block 3) with all three edge-work items kept on the taken edge.
         let SelectedTerminator::ConditionalBranchZero {
             instruction: arm1_term,
             when_zero: arm1_taken,
@@ -2400,7 +2976,7 @@ mod tests {
         else {
             panic!("expected arm1 ConditionalBranchZero");
         };
-        assert_eq!(arm1_taken.block, SelectedBlockId(2));
+        assert_eq!(arm1_taken.block, SelectedBlockId(3));
         assert_eq!(arm1_fallthrough.block, SelectedBlockId(1));
         assert!(arm1_term.provenance.work.is_empty());
         assert_eq!(arm1_taken.work.len(), 3);
@@ -2424,8 +3000,8 @@ mod tests {
                 function.blocks[1].terminator
             );
         };
-        assert_eq!(arm2_taken.block, SelectedBlockId(2));
-        assert_eq!(arm2_fallthrough.block, SelectedBlockId(3));
+        assert_eq!(arm2_taken.block, SelectedBlockId(3));
+        assert_eq!(arm2_fallthrough.block, SelectedBlockId(2));
         // Dead temporary vregs (v1, v2, v3, v4) were pruned cleanly, leaving only entry parameter v0.
         assert_eq!(function.virtual_registers.len(), 1);
     }
@@ -2731,5 +3307,386 @@ mod tests {
             live_fn.blocks[0].terminator,
             SelectedTerminator::ConditionalBranchZero { .. }
         ));
+    }
+
+    #[test]
+    fn orders_edge_transfer_immediately_after_unconditional_jump_predecessor() {
+        use std::sync::Arc;
+
+        let env = register_environment::baseline_target_register_environment(
+            target::NativeTarget::macos_arm64(),
+        )
+        .expect("aarch64 env");
+        let constraints = SelectedSelectionConstraints {
+            keys: env.selected_keys(),
+            fixed_inputs: Vec::new(),
+        };
+        let keys = &constraints.keys;
+        let catalog = env.constraints();
+
+        let branch = |id: u32| {
+            crate::instruction_selection::selection::constraints::instruction(
+                SelectedInstructionId(id),
+                SelectedInstructionKind::ConditionalBranchNonZero,
+                keys.conditional_branch,
+                &[],
+                SelectedInstructionProvenance::default(),
+                catalog,
+            )
+            .expect("branch")
+        };
+
+        // Entry (0) branches to Taken (1) or falls through to Fall (2).
+        // Taken (1) unconditionally jumps to EdgeTransfer (4) -> Join (3).
+        // Fall (2) unconditionally jumps to EdgeTransfer (5) -> Join (3).
+        // `edge_transfers::prepare` appends EdgeTransfer blocks (4, 5) at the end,
+        // forcing double-hop jumps unless `order_blocks_for_fallthrough` pairs
+        // each EdgeTransfer right after its unconditional-jump predecessor.
+        let mut e4_succ = jump_edge(3, 4, 14);
+        e4_succ.role = SelectedSuccessorRole::EdgeTransferContinuation;
+        let mut e5_succ = jump_edge(3, 4, 15);
+        e5_succ.role = SelectedSuccessorRole::EdgeTransferContinuation;
+
+        let mut function = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                local_storage_slots: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: Vec::new(),
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![
+                // 0: Entry -> taken=1, fallthrough=2
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::ConditionalBranch {
+                        instruction: branch(0),
+                        when_nonzero: jump_edge(1, 2, 10),
+                        when_zero: jump_edge(2, 3, 11),
+                    },
+                },
+                // 1: Taken -> Jump -> 4 (EdgeTransfer)
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Jump {
+                        instruction: jump_inst(1, keys.jump, catalog),
+                        successor: jump_edge(4, 4, 12),
+                    },
+                },
+                // 2: Fall -> Jump -> 5 (EdgeTransfer)
+                SelectedBlock {
+                    id: SelectedBlockId(2),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Jump {
+                        instruction: jump_inst(2, keys.jump, catalog),
+                        successor: jump_edge(5, 4, 13),
+                    },
+                },
+                // 3: Join -> Return
+                SelectedBlock {
+                    id: SelectedBlockId(3),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Return {
+                        instruction: ret_inst(3, keys.return_unit),
+                        psi_return_edge: EdgeId::new(16).unwrap(),
+                    },
+                },
+                // 4: EdgeTransfer for Taken
+                SelectedBlock {
+                    id: SelectedBlockId(4),
+                    origin: SelectedBlockOrigin::EdgeTransfer {
+                        edge: EdgeId::new(14).unwrap(),
+                        target: BlockId::new(4).unwrap(),
+                    },
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Jump {
+                        instruction: jump_inst(4, keys.jump, catalog),
+                        successor: e4_succ,
+                    },
+                },
+                // 5: EdgeTransfer for Fall
+                SelectedBlock {
+                    id: SelectedBlockId(5),
+                    origin: SelectedBlockOrigin::EdgeTransfer {
+                        edge: EdgeId::new(15).unwrap(),
+                        target: BlockId::new(4).unwrap(),
+                    },
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Jump {
+                        instruction: jump_inst(5, keys.jump, catalog),
+                        successor: e5_succ,
+                    },
+                },
+            ]
+            .into(),
+        };
+
+        assert!(super::order_blocks_for_fallthrough(&mut function));
+        selected_instructions::compaction::renumber_function(&mut function);
+        assert!(function.ids_are_positions());
+        // Expected order: Entry(0) -> Fall(1) -> E5(2) -> Join(3), then Taken(4) -> E4(5).
+        assert_eq!(function.blocks.len(), 6);
+        assert!(matches!(
+            function.blocks[0].terminator,
+            SelectedTerminator::ConditionalBranch {
+                ref when_nonzero,
+                ref when_zero,
+                ..
+            } if when_zero.block == SelectedBlockId(1) && when_nonzero.block == SelectedBlockId(4)
+        ));
+        assert!(matches!(
+            function.blocks[1].terminator,
+            SelectedTerminator::Jump { ref successor, .. } if successor.block == SelectedBlockId(2)
+        ));
+        assert!(matches!(
+            function.blocks[2].origin,
+            SelectedBlockOrigin::EdgeTransfer { .. }
+        ));
+        assert!(matches!(
+            function.blocks[2].terminator,
+            SelectedTerminator::Jump { ref successor, .. } if successor.block == SelectedBlockId(3)
+        ));
+        assert!(matches!(
+            function.blocks[3].terminator,
+            SelectedTerminator::Return { .. }
+        ));
+        assert!(matches!(
+            function.blocks[4].terminator,
+            SelectedTerminator::Jump { ref successor, .. } if successor.block == SelectedBlockId(5)
+        ));
+        assert!(matches!(
+            function.blocks[5].origin,
+            SelectedBlockOrigin::EdgeTransfer { .. }
+        ));
+        assert!(matches!(
+            function.blocks[5].terminator,
+            SelectedTerminator::Jump { ref successor, .. } if successor.block == SelectedBlockId(3)
+        ));
+    }
+
+    #[test]
+    fn forwards_entry_fixed_view_into_matching_first_call_and_respects_clobbers() {
+        use register_model::{RegisterOperandAccess, RegisterViewId};
+        use selected_instructions::{
+            SelectedOperand, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+        };
+        use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType, ValueId};
+        use std::sync::Arc;
+
+        let env = register_environment::baseline_target_register_environment(
+            target::NativeTarget::macos_arm64(),
+        )
+        .expect("aarch64 env");
+        let constraints = SelectedSelectionConstraints {
+            keys: env.selected_keys(),
+            fixed_inputs: Vec::new(),
+        };
+        let keys = &constraints.keys;
+        let catalog = env.constraints();
+        let gpr_class =
+            crate::instruction_selection::selection::constraints::row(catalog, keys.copy_i64)
+                .unwrap()
+                .operands[0]
+                .class;
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let fixed_x0 = RegisterViewId(0);
+        let fixed_x1 = RegisterViewId(1);
+
+        let build_case = |target_view: RegisterViewId, add_post_use: bool| {
+            let v_entry = VirtualRegisterId(0);
+            let v_saved = VirtualRegisterId(1);
+            let v_arg = VirtualRegisterId(2);
+            let v_post = VirtualRegisterId(3);
+            let copy_entry = crate::instruction_selection::selection::constraints::instruction(
+                SelectedInstructionId(0),
+                SelectedInstructionKind::CopyI64,
+                keys.copy_i64,
+                &[v_entry, v_saved],
+                SelectedInstructionProvenance::default(),
+                catalog,
+            )
+            .expect("copy entry");
+            let copy_arg = crate::instruction_selection::selection::constraints::instruction(
+                SelectedInstructionId(1),
+                SelectedInstructionKind::CopyI64,
+                keys.copy_i64,
+                &[v_saved, v_arg],
+                SelectedInstructionProvenance::default(),
+                catalog,
+            )
+            .expect("copy arg");
+            // Synthetic call-like fixed-view consumer with a clobber.
+            let mut consumer = crate::instruction_selection::selection::constraints::instruction(
+                SelectedInstructionId(2),
+                SelectedInstructionKind::CopyI64,
+                keys.copy_i64,
+                &[v_arg, v_post],
+                SelectedInstructionProvenance::default(),
+                catalog,
+            )
+            .expect("consumer");
+            consumer.operands[0].fixed_view = Some(target_view);
+            consumer.clobbers.push(env.physical().model().units[0].id);
+
+            let mut insts = vec![copy_entry, copy_arg, consumer];
+            let mut vregs = vec![
+                VirtualRegister {
+                    id: v_entry,
+                    scalar_type: u64_ty,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        source_value: ValueId::new(1).unwrap(),
+                        parameter_index: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: Some(fixed_x0),
+                },
+                VirtualRegister {
+                    id: v_saved,
+                    scalar_type: u64_ty,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(0),
+                        source_value: ValueId::new(1).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: v_arg,
+                    scalar_type: u64_ty,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(1),
+                        source_value: ValueId::new(1).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: v_post,
+                    scalar_type: u64_ty,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(2),
+                        source_value: ValueId::new(2).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+            ];
+            let ret_id = if add_post_use {
+                let v_after = VirtualRegisterId(4);
+                let after = crate::instruction_selection::selection::constraints::instruction(
+                    SelectedInstructionId(3),
+                    SelectedInstructionKind::CopyI64,
+                    keys.copy_i64,
+                    &[v_saved, v_after],
+                    SelectedInstructionProvenance::default(),
+                    catalog,
+                )
+                .expect("after");
+                insts.push(after);
+                vregs.push(VirtualRegister {
+                    id: v_after,
+                    scalar_type: u64_ty,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(3),
+                        source_value: ValueId::new(3).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                });
+                4
+            } else {
+                3
+            };
+            let mut ret = ret_inst(ret_id, keys.return_unit);
+            ret.operands.push(SelectedOperand {
+                operand: 0,
+                virtual_register: v_post,
+                class: gpr_class,
+                access: RegisterOperandAccess::Use,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            });
+            SelectedFunction {
+                contracts: Arc::new(SelectedFunctionContracts {
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: Default::default(),
+                    structural: None,
+                    structural_block_parameters: Vec::new(),
+                    outgoing_arguments: Vec::new(),
+                    local_storage_slots: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    virtual_registers: vregs,
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: vec![SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: insts,
+                    terminator: SelectedTerminator::Return {
+                        instruction: ret,
+                        psi_return_edge: EdgeId::new(10).unwrap(),
+                    },
+                }]
+                .into(),
+            }
+        };
+
+        // Positive case (with post-call use of `v_saved`): rewrites `copy_arg` to
+        // read `v_entry` directly while keeping `copy_entry` for the post-call use.
+        let mut positive = build_case(fixed_x0, true);
+        super::forward_entry_fixed_views(&mut positive);
+        assert_eq!(positive.blocks[0].instructions.len(), 4);
+        assert_eq!(
+            positive.blocks[0].instructions[1].operands[0].virtual_register,
+            VirtualRegisterId(0)
+        );
+        // Post-call copy still reads `v_saved` (clobber stopped forwarding).
+        assert_eq!(
+            positive.blocks[0].instructions[3].operands[0].virtual_register,
+            VirtualRegisterId(1)
+        );
+
+        // Positive case (no post-call use): forwards AND drops the dead entry save copy.
+        let mut wrapper = build_case(fixed_x0, false);
+        super::forward_entry_fixed_views(&mut wrapper);
+        assert!(wrapper.ids_are_positions());
+        assert_eq!(wrapper.blocks[0].instructions.len(), 2);
+        assert_eq!(
+            wrapper.blocks[0].instructions[0].operands[0].virtual_register,
+            VirtualRegisterId(0)
+        );
+
+        // Negative case: consumer requires a different fixed view (`fixed_x1 != fixed_x0`),
+        // so `copy_arg` must keep reading `v_saved`.
+        let mut mismatched = build_case(fixed_x1, true);
+        super::forward_entry_fixed_views(&mut mismatched);
+        assert_eq!(
+            mismatched.blocks[0].instructions[1].operands[0].virtual_register,
+            VirtualRegisterId(1)
+        );
     }
 }
