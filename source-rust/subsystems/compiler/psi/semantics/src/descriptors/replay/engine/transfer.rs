@@ -1484,7 +1484,7 @@ impl<'a> Replay<'a> {
         if let Some(result) = &call.result {
             summary
                 .result_cases
-                .install(self, machine, after, result)
+                .install(self, machine, after, result, case_storage)
                 .ok_or("the callee's returned cases do not match the call result")?;
         }
         Ok(())

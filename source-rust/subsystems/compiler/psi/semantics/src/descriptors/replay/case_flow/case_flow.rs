@@ -129,12 +129,24 @@ impl CaseSet {
     }
 }
 
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default)]
 pub(crate) struct CurrentCases {
     facts: LocationMap<CaseSet>,
     zeroed: LocationMap<ZeroedSubtree>,
     copies: values::Copies,
+    /// `false` guarantees every key currently in `facts` satisfies
+    /// `storage.owns_location(key)` for the owning machine's `Storage`.
+    /// Excluded from equality so fixpoint convergence is invariant to the hint.
+    may_have_unowned_facts: bool,
 }
+
+impl PartialEq for CurrentCases {
+    fn eq(&self, other: &Self) -> bool {
+        self.facts == other.facts && self.zeroed == other.zeroed && self.copies == other.copies
+    }
+}
+
+impl Eq for CurrentCases {}
 
 impl CurrentCases {
     pub(crate) fn is_empty(&self) -> bool {
@@ -345,7 +357,8 @@ pub(crate) fn establish(
     predicate: &DescriptorCasePredicate,
 ) -> Option<()> {
     valid_subject(replay, machine, predicate)?;
-    establish_validated(replay, machine, state, predicate)
+    let case_storage = Storage::new(replay, machine);
+    establish_validated(replay, machine, state, predicate, &case_storage)
 }
 
 /// Establish a case fact whose predicate was already checked by `validate_graph`.
@@ -354,6 +367,7 @@ pub(crate) fn establish_validated(
     machine: &DescriptorMachine,
     state: &mut State,
     predicate: &DescriptorCasePredicate,
+    case_storage: &Storage,
 ) -> Option<()> {
     let storage =
         replay.canonical_storage(machine, state, predicate.subject.exact_location()?, None)?;
@@ -367,6 +381,9 @@ pub(crate) fn establish_validated(
         }
         let cases = Arc::make_mut(&mut state.cases);
         exclude_location_in_zeroed(&mut cases.zeroed, &storage);
+        if !cases.may_have_unowned_facts && !case_storage.owns_location(&storage) {
+            cases.may_have_unowned_facts = true;
+        }
         cases
             .facts
             .insert(storage, CaseSet::singleton(predicate.case));
@@ -387,6 +404,9 @@ pub(crate) fn establish_validated(
     let cases = Arc::make_mut(&mut state.cases);
     for subject in subjects {
         exclude_location_in_zeroed(&mut cases.zeroed, &subject);
+        if !cases.may_have_unowned_facts && !case_storage.owns_location(&subject) {
+            cases.may_have_unowned_facts = true;
+        }
         cases
             .facts
             .insert(subject, CaseSet::singleton(predicate.case));
@@ -402,10 +422,11 @@ pub(crate) fn establish_batch_validated(
     machine: &DescriptorMachine,
     state: &mut State,
     predicates: &[DescriptorCasePredicate],
+    case_storage: &Storage,
 ) -> Option<()> {
     if predicates.len() <= 1 {
         for predicate in predicates {
-            establish_validated(replay, machine, state, predicate)?;
+            establish_validated(replay, machine, state, predicate, case_storage)?;
         }
         return Some(());
     }
@@ -441,7 +462,15 @@ pub(crate) fn establish_batch_validated(
         .iter()
         .any(|(target, set)| state.cases.facts.get(target) != Some(set))
     {
-        Arc::make_mut(&mut state.cases).facts.extend_sorted(deduped);
+        let cases = Arc::make_mut(&mut state.cases);
+        if !cases.may_have_unowned_facts
+            && deduped
+                .iter()
+                .any(|(target, _)| !case_storage.owns_location(target))
+        {
+            cases.may_have_unowned_facts = true;
+        }
+        cases.facts.extend_sorted(deduped);
     }
     Some(())
 }
@@ -546,6 +575,7 @@ pub(crate) fn select(
     state: &mut State,
     predicate: &DescriptorCasePredicate,
     truth: bool,
+    case_storage: &Storage,
 ) -> Option<bool> {
     match selection(replay, machine, state, predicate, truth)? {
         Selection::Unknown => Some(true),
@@ -555,9 +585,11 @@ pub(crate) fn select(
             }
             let possible = CaseSet::from_sorted_unique(possible);
             if state.cases.lookup_case(&*replay.type_index, &subject) != Some(possible.clone()) {
-                Arc::make_mut(&mut state.cases)
-                    .facts
-                    .insert(subject, possible);
+                let cases = Arc::make_mut(&mut state.cases);
+                if !cases.may_have_unowned_facts && !case_storage.owns_location(&subject) {
+                    cases.may_have_unowned_facts = true;
+                }
+                cases.facts.insert(subject, possible);
             }
             Some(true)
         }
@@ -571,6 +603,9 @@ pub(crate) fn select(
             }) {
                 let cases = Arc::make_mut(&mut state.cases);
                 for subject in subjects {
+                    if !cases.may_have_unowned_facts && !case_storage.owns_location(&subject) {
+                        cases.may_have_unowned_facts = true;
+                    }
                     cases.facts.insert(subject, possible.clone());
                 }
             }
@@ -588,6 +623,7 @@ pub(crate) fn assume(
     state: &mut State,
     predicate: &DescriptorCasePredicate,
     truth: bool,
+    case_storage: &Storage,
 ) -> Option<()> {
     let ty = valid_subject(replay, machine, predicate)?;
     let Some(subject) = predicate.subject.exact_location() else {
@@ -619,6 +655,9 @@ pub(crate) fn assume(
         let cases = Arc::make_mut(&mut state.cases);
         exclude_location_in_zeroed(&mut cases.zeroed, &storage);
         if let Some(possible) = possible {
+            if !cases.may_have_unowned_facts && !case_storage.owns_location(&storage) {
+                cases.may_have_unowned_facts = true;
+            }
             cases.facts.insert(storage, possible);
         } else {
             cases.facts.remove(&storage);
@@ -639,6 +678,9 @@ pub(crate) fn assume(
     if let Some(possible) = possible {
         for subject in subjects {
             exclude_location_in_zeroed(&mut cases.zeroed, &subject);
+            if !cases.may_have_unowned_facts && !case_storage.owns_location(&subject) {
+                cases.may_have_unowned_facts = true;
+            }
             cases.facts.insert(subject, possible.clone());
         }
     } else {
@@ -1063,6 +1105,147 @@ fn apply_survival_to_zeroed(
     }
 }
 
+/// Precomputed conflict flags for `derivations` answering, for each index `i`,
+/// whether any other derivation `(os, od) != (s_i, d_i)` has a destination `od`
+/// overlapping `d_i`.
+///
+/// Sorting by `destination` partitions by `root` (locations with distinct roots
+/// never overlap). When a root's paths contain only `Field` and `FixedIndex`
+/// segments and never mix both segment kinds at the same parent prefix, two
+/// paths overlap if and only if one is a prefix of the other, which resolves in
+/// a single linear sweep without calling `values::overlaps`. Roots containing
+/// any other segment kind (or mixed `Field`/`FixedIndex` siblings) fall back to
+/// pairwise `values::overlaps` restricted to that root's slice.
+struct DestinationOverlapIndex {
+    has_overlap: Vec<bool>,
+}
+
+impl DestinationOverlapIndex {
+    fn new(derivations: &[(&DescriptorLocation, &DescriptorLocation)]) -> Self {
+        let len = derivations.len();
+        let mut has_overlap = vec![false; len];
+        if len <= 1 {
+            return Self { has_overlap };
+        }
+        let mut order: Vec<usize> = (0..len).collect();
+        order.sort_unstable_by(|&a, &b| derivations[a].1.cmp(derivations[b].1));
+
+        let mut group_start = 0usize;
+        while group_start < len {
+            let root = derivations[order[group_start]].1.root;
+            let mut group_end = group_start + 1;
+            while group_end < len && derivations[order[group_end]].1.root == root {
+                group_end += 1;
+            }
+            let group = &order[group_start..group_end];
+            if group.len() > 1 {
+                Self::mark_root_group(derivations, group, &mut has_overlap);
+            }
+            group_start = group_end;
+        }
+        Self { has_overlap }
+    }
+
+    fn mark_root_group(
+        derivations: &[(&DescriptorLocation, &DescriptorLocation)],
+        group: &[usize],
+        has_overlap: &mut [bool],
+    ) {
+        let all_simple = group.iter().all(|&idx| {
+            derivations[idx].1.path.iter().all(|seg| {
+                matches!(
+                    seg,
+                    DescriptorPathSegment::Field(_) | DescriptorPathSegment::FixedIndex(_)
+                )
+            })
+        });
+        let has_mixed_siblings = all_simple
+            && group.windows(2).any(|pair| {
+                let left = &derivations[pair[0]].1.path;
+                let right = &derivations[pair[1]].1.path;
+                left.iter()
+                    .zip(right.iter())
+                    .find(|(a, b)| a != b)
+                    .is_some_and(|(a, b)| {
+                        matches!(
+                            (a, b),
+                            (
+                                DescriptorPathSegment::Field(_),
+                                DescriptorPathSegment::FixedIndex(_)
+                            ) | (
+                                DescriptorPathSegment::FixedIndex(_),
+                                DescriptorPathSegment::Field(_)
+                            )
+                        )
+                    })
+            });
+
+        if all_simple && !has_mixed_siblings {
+            // Active ancestor runs: `(run_start, run_end, already_marked)`.
+            let mut ancestors: Vec<(usize, usize, bool)> = Vec::new();
+            let mut run_start = 0usize;
+            while run_start < group.len() {
+                let dest = derivations[group[run_start]].1;
+                let mut run_end = run_start + 1;
+                while run_end < group.len() && derivations[group[run_end]].1 == dest {
+                    run_end += 1;
+                }
+                if run_end - run_start > 1 {
+                    let first_source = derivations[group[run_start]].0;
+                    if group[run_start + 1..run_end]
+                        .iter()
+                        .any(|&idx| derivations[idx].0 != first_source)
+                    {
+                        for &idx in &group[run_start..run_end] {
+                            has_overlap[idx] = true;
+                        }
+                    }
+                }
+                while let Some(&(anc_start, _, _)) = ancestors.last() {
+                    if derivations[group[anc_start]].1.contains(dest) {
+                        break;
+                    }
+                    ancestors.pop();
+                }
+                if !ancestors.is_empty() {
+                    for &idx in &group[run_start..run_end] {
+                        has_overlap[idx] = true;
+                    }
+                    for (anc_start, anc_end, marked) in ancestors.iter_mut().rev() {
+                        if *marked {
+                            break;
+                        }
+                        *marked = true;
+                        for &idx in &group[*anc_start..*anc_end] {
+                            has_overlap[idx] = true;
+                        }
+                    }
+                }
+                ancestors.push((run_start, run_end, false));
+                run_start = run_end;
+            }
+            return;
+        }
+
+        for a_pos in 0..group.len() {
+            let a_idx = group[a_pos];
+            let (a_source, a_dest) = derivations[a_idx];
+            for &b_idx in &group[a_pos + 1..] {
+                let (b_source, b_dest) = derivations[b_idx];
+                if (a_source != b_source || a_dest != b_dest) && values::overlaps(a_dest, b_dest) {
+                    has_overlap[a_idx] = true;
+                    has_overlap[b_idx] = true;
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn is_disjoint(&self, index: usize) -> bool {
+        !self.has_overlap[index]
+    }
+}
+
 pub(crate) fn transport<'locations>(
     replay: &Replay<'_>,
     machine: &DescriptorMachine,
@@ -1078,8 +1261,8 @@ pub(crate) fn transport<'locations>(
     storage: &Storage,
 ) -> Option<Arc<CurrentCases>> {
     let (before, base) = states;
-    let has_case_types = storage.has_case_types();
-    if !before.cases.has_case_info() && base.cases.is_empty() && !has_case_types {
+    let has_copyable_case_types = storage.has_copyable_case_types();
+    if !before.cases.has_case_info() && base.cases.is_empty() && !has_copyable_case_types {
         return Some(base.cases.clone());
     }
     let reads = transfer.reads();
@@ -1114,69 +1297,138 @@ pub(crate) fn transport<'locations>(
         if writes.is_none() && private_writes.is_none() {
             Some(CurrentCases::default())
         } else {
-            let keep_fact = |subject: &DescriptorLocation| {
-                survival.keeps(storage, subject, values::overwrites_tag)
-                    || private_writes.is_some_and(|writes| {
-                        storage.owns_location(subject)
-                            && machine
-                                .private_storage
-                                .case_tags
-                                .binary_search(subject)
-                                .is_ok()
-                            && writes
+            match survival {
+                Survival::All if private_writes.is_none() => None,
+                Survival::Nothing if private_writes.is_none() => Some(CurrentCases::default()),
+                Survival::Disjoint(disjoint_writes) if private_writes.is_none() => {
+                    let facts_drop = if base.cases.facts.is_empty() {
+                        false
+                    } else if !base.cases.may_have_unowned_facts {
+                        disjoint_writes.iter().any(|write| {
+                            base.cases
+                                .facts
+                                .rows_for_root(write.root)
+                                .any(|(subject, _)| values::overwrites_tag(write, subject))
+                        })
+                    } else {
+                        base.cases.facts.iter().any(|(subject, _)| {
+                            !survival.keeps(storage, subject, values::overwrites_tag)
+                        })
+                    };
+                    let zeroed_changes =
+                        zeroed_needs_survival_update(&base.cases.zeroed, storage, &survival);
+                    let copies_drop = !base.cases.copies.is_empty()
+                        && disjoint_writes.iter().any(|write| {
+                            base.cases
+                                .copies
+                                .members_for_root(write.root)
                                 .iter()
-                                .all(|write| !values::overwrites_tag(write, subject))
-                    })
-            };
-            let facts_drop = !base.cases.facts.is_empty()
-                && base
-                    .cases
-                    .facts
-                    .iter()
-                    .any(|(subject, _)| !keep_fact(subject));
-            let zeroed_changes =
-                zeroed_needs_survival_update(&base.cases.zeroed, storage, &survival);
-            let copies_drop =
-                !base.cases.copies.is_empty() && !base.cases.copies.all_match(keep_copy);
-            if facts_drop || zeroed_changes || copies_drop {
-                let mut next = (*base.cases).clone();
-                if facts_drop {
-                    next.facts.retain(|subject, _| keep_fact(subject));
-                }
-                if zeroed_changes {
-                    if let Some(private_defs) = private_writes {
-                        for tag in &machine.private_storage.case_tags {
-                            if next.facts.get(tag).is_none()
-                                && storage.owns_location(tag)
-                                && private_defs
-                                    .iter()
-                                    .all(|write| !values::overwrites_tag(write, tag))
-                                && let Some(case) =
-                                    zeroed::lookup_in_map(&next.zeroed, &*replay.type_index, tag)
-                            {
-                                next.facts.insert(tag.clone(), CaseSet::singleton(case));
+                                .any(|(subject, _)| values::overlaps(write, subject))
+                        });
+                    if facts_drop || zeroed_changes || copies_drop {
+                        let mut next = (*base.cases).clone();
+                        if facts_drop {
+                            if !next.may_have_unowned_facts {
+                                let write_roots: Vec<PlaceId> =
+                                    disjoint_writes.iter().map(|write| write.root).collect();
+                                next.facts.retain_for_roots(&write_roots, |subject, _| {
+                                    disjoint_writes
+                                        .iter()
+                                        .all(|write| !values::overwrites_tag(write, subject))
+                                });
+                            } else {
+                                next.facts.retain(|subject, _| {
+                                    survival.keeps(storage, subject, values::overwrites_tag)
+                                });
+                                next.may_have_unowned_facts = false;
                             }
                         }
-                        next.zeroed = LocationMap::default();
+                        if zeroed_changes {
+                            apply_survival_to_zeroed(&mut next.zeroed, storage, &survival);
+                        }
+                        if copies_drop {
+                            next.copies.retain(|subject| {
+                                disjoint_writes
+                                    .iter()
+                                    .all(|write| !values::overlaps(write, subject))
+                            });
+                        }
+                        Some(next)
                     } else {
-                        apply_survival_to_zeroed(&mut next.zeroed, storage, &survival);
+                        None
                     }
                 }
-                if copies_drop {
-                    next.copies.retain(keep_copy);
+                _ => {
+                    let keep_fact = |subject: &DescriptorLocation| {
+                        survival.keeps(storage, subject, values::overwrites_tag)
+                            || private_writes.is_some_and(|writes| {
+                                storage.owns_location(subject)
+                                    && machine
+                                        .private_storage
+                                        .case_tags
+                                        .binary_search(subject)
+                                        .is_ok()
+                                    && writes
+                                        .iter()
+                                        .all(|write| !values::overwrites_tag(write, subject))
+                            })
+                    };
+                    let facts_drop = !base.cases.facts.is_empty()
+                        && base
+                            .cases
+                            .facts
+                            .iter()
+                            .any(|(subject, _)| !keep_fact(subject));
+                    let zeroed_changes =
+                        zeroed_needs_survival_update(&base.cases.zeroed, storage, &survival);
+                    let copies_drop =
+                        !base.cases.copies.is_empty() && !base.cases.copies.all_match(keep_copy);
+                    if facts_drop || zeroed_changes || copies_drop {
+                        let mut next = (*base.cases).clone();
+                        if facts_drop {
+                            next.facts.retain(|subject, _| keep_fact(subject));
+                            next.may_have_unowned_facts = false;
+                        }
+                        if zeroed_changes {
+                            if let Some(private_defs) = private_writes {
+                                for tag in &machine.private_storage.case_tags {
+                                    if next.facts.get(tag).is_none()
+                                        && storage.owns_location(tag)
+                                        && private_defs
+                                            .iter()
+                                            .all(|write| !values::overwrites_tag(write, tag))
+                                        && let Some(case) = zeroed::lookup_in_map(
+                                            &next.zeroed,
+                                            &*replay.type_index,
+                                            tag,
+                                        )
+                                    {
+                                        next.facts.insert(tag.clone(), CaseSet::singleton(case));
+                                    }
+                                }
+                                next.zeroed = LocationMap::default();
+                            } else {
+                                apply_survival_to_zeroed(&mut next.zeroed, storage, &survival);
+                            }
+                        }
+                        if copies_drop {
+                            next.copies.retain(keep_copy);
+                        }
+                        Some(next)
+                    } else {
+                        None
+                    }
                 }
-                Some(next)
-            } else {
-                None
             }
         }
     };
-    if derivations.peek().is_some() && (before.cases.has_case_info() || has_case_types) {
+    if derivations.peek().is_some() && (before.cases.has_case_info() || has_copyable_case_types) {
         let derivations = derivations.collect::<Vec<_>>();
         let mut assigned: Vec<(DescriptorLocation, CaseSet)> = Vec::new();
         let mut assigned_zeroed = BTreeMap::<DescriptorLocation, Option<ZeroedSubtree>>::new();
         let mut copies = Vec::new();
-        for (source, destination) in &derivations {
+        let mut overlap_index: Option<DestinationOverlapIndex> = None;
+        for (derivation_index, (source, destination)) in derivations.iter().enumerate() {
             if !transfer.transports_value(machine, storage, source, destination) {
                 continue;
             }
@@ -1206,10 +1458,9 @@ pub(crate) fn transport<'locations>(
             }
             if !before.cases.zeroed.is_empty() {
                 let unique_destination = derivations.len() == 1
-                    || derivations.iter().all(|(other_source, other_destination)| {
-                        (*other_source == *source && *other_destination == *destination)
-                            || !values::overlaps(other_destination, destination)
-                    });
+                    || overlap_index
+                        .get_or_insert_with(|| DestinationOverlapIndex::new(&derivations))
+                        .is_disjoint(derivation_index);
                 if unique_destination {
                     let mut matched_whole = false;
                     for (z_loc, z_sub) in before.cases.zeroed.descendants(actual_source.as_ref()) {
@@ -1258,13 +1509,7 @@ pub(crate) fn transport<'locations>(
                     }
                 }
             }
-            if has_case_types
-                && transfer.copies_transported_value(source, destination)
-                && (derivations.len() == 1
-                    || derivations.iter().all(|(other_source, other_destination)| {
-                        (*other_source == *source && *other_destination == *destination)
-                            || !values::overlaps(other_destination, destination)
-                    }))
+            if has_copyable_case_types
                 && before
                     .slots
                     .get_whole(actual_source.root)
@@ -1285,6 +1530,11 @@ pub(crate) fn transport<'locations>(
                     actual_source.as_ref(),
                     actual_destination.as_ref(),
                 )
+                && transfer.copies_transported_value(source, destination)
+                && (derivations.len() == 1
+                    || overlap_index
+                        .get_or_insert_with(|| DestinationOverlapIndex::new(&derivations))
+                        .is_disjoint(derivation_index))
             {
                 copies.push((
                     before
@@ -1333,10 +1583,15 @@ pub(crate) fn transport<'locations>(
                     .iter()
                     .any(|(target, set)| base.cases.facts.get(target) != Some(set))
             {
-                cases
-                    .get_or_insert_with(|| (*base.cases).clone())
-                    .facts
-                    .extend_sorted(assigned);
+                let next = cases.get_or_insert_with(|| (*base.cases).clone());
+                if !next.may_have_unowned_facts
+                    && assigned
+                        .iter()
+                        .any(|(target, _)| !storage.owns_location(target))
+                {
+                    next.may_have_unowned_facts = true;
+                }
+                next.facts.extend_sorted(assigned);
             }
         }
         if !copies.is_empty() {
@@ -1432,34 +1687,70 @@ pub(crate) fn retire_query(
                 .collect::<Option<Vec<_>>>()
         });
     let survival = Survival::new(storage, writes.as_deref());
-    let facts_drop = !after.cases.facts.is_empty()
-        && after
-            .cases
-            .facts
-            .iter()
-            .any(|(subject, _)| !survival.keeps(storage, subject, values::overwrites_tag));
-    let zeroed_changes = zeroed_needs_survival_update(&after.cases.zeroed, storage, &survival);
-    let copies_drop = !after.cases.copies.is_empty()
-        && !after
-            .cases
-            .copies
-            .all_match(|subject| survival.keeps(storage, subject, values::overlaps));
-    if !facts_drop && !zeroed_changes && !copies_drop {
-        return;
-    }
-    let cases = Arc::make_mut(&mut after.cases);
-    if facts_drop {
-        cases
-            .facts
-            .retain(|subject, _| survival.keeps(storage, subject, values::overwrites_tag));
-    }
-    if zeroed_changes {
-        apply_survival_to_zeroed(&mut cases.zeroed, storage, &survival);
-    }
-    if copies_drop {
-        cases
-            .copies
-            .retain(|subject| survival.keeps(storage, subject, values::overlaps));
+    match survival {
+        Survival::All => {}
+        Survival::Nothing => {
+            after.cases = Arc::default();
+        }
+        Survival::Disjoint(disjoint_writes) => {
+            let facts_drop =
+                if after.cases.facts.is_empty() {
+                    false
+                } else if !after.cases.may_have_unowned_facts {
+                    disjoint_writes.iter().any(|write| {
+                        after
+                            .cases
+                            .facts
+                            .rows_for_root(write.root)
+                            .any(|(subject, _)| values::overwrites_tag(write, subject))
+                    })
+                } else {
+                    after.cases.facts.iter().any(|(subject, _)| {
+                        !survival.keeps(storage, subject, values::overwrites_tag)
+                    })
+                };
+            let zeroed_changes =
+                zeroed_needs_survival_update(&after.cases.zeroed, storage, &survival);
+            let copies_drop = !after.cases.copies.is_empty()
+                && disjoint_writes.iter().any(|write| {
+                    after
+                        .cases
+                        .copies
+                        .members_for_root(write.root)
+                        .iter()
+                        .any(|(subject, _)| values::overlaps(write, subject))
+                });
+            if !facts_drop && !zeroed_changes && !copies_drop {
+                return;
+            }
+            let cases = Arc::make_mut(&mut after.cases);
+            if facts_drop {
+                if !cases.may_have_unowned_facts {
+                    let write_roots: Vec<PlaceId> =
+                        disjoint_writes.iter().map(|write| write.root).collect();
+                    cases.facts.retain_for_roots(&write_roots, |subject, _| {
+                        disjoint_writes
+                            .iter()
+                            .all(|write| !values::overwrites_tag(write, subject))
+                    });
+                } else {
+                    cases.facts.retain(|subject, _| {
+                        survival.keeps(storage, subject, values::overwrites_tag)
+                    });
+                    cases.may_have_unowned_facts = false;
+                }
+            }
+            if zeroed_changes {
+                apply_survival_to_zeroed(&mut cases.zeroed, storage, &survival);
+            }
+            if copies_drop {
+                cases.copies.retain(|subject| {
+                    disjoint_writes
+                        .iter()
+                        .all(|write| !values::overlaps(write, subject))
+                });
+            }
+        }
     }
 }
 
@@ -1538,5 +1829,145 @@ pub(crate) fn join<'a>(
         facts,
         zeroed,
         copies: left.copies.meet(&right.copies),
+        may_have_unowned_facts: (left.may_have_unowned_facts && right.may_have_unowned_facts)
+            || (!right.zeroed.is_empty() && left.may_have_unowned_facts)
+            || (!left.zeroed.is_empty() && right.may_have_unowned_facts),
+    }
+}
+
+#[cfg(test)]
+mod overlap_index_tests {
+    use super::*;
+    use semantic_vocabulary::{StructuralCaseId, StructuralFieldId, ValueId};
+
+    fn loc(root: u64, path: Vec<DescriptorPathSegment>) -> DescriptorLocation {
+        DescriptorLocation {
+            root: PlaceId::new(root).unwrap(),
+            path,
+        }
+    }
+
+    fn field(id: u64) -> DescriptorPathSegment {
+        DescriptorPathSegment::Field(StructuralFieldId::new(id).unwrap())
+    }
+
+    fn case_seg(id: u64) -> DescriptorPathSegment {
+        DescriptorPathSegment::Case(StructuralCaseId::new(id).unwrap())
+    }
+
+    fn brute_force_disjoint(
+        derivations: &[(&DescriptorLocation, &DescriptorLocation)],
+    ) -> Vec<bool> {
+        derivations
+            .iter()
+            .map(|(source, destination)| {
+                derivations.iter().all(|(other_source, other_destination)| {
+                    (*other_source == *source && *other_destination == *destination)
+                        || !values::overlaps(other_destination, destination)
+                })
+            })
+            .collect()
+    }
+
+    fn assert_matches_reference(pairs: &[(DescriptorLocation, DescriptorLocation)]) {
+        let refs: Vec<(&DescriptorLocation, &DescriptorLocation)> =
+            pairs.iter().map(|(s, d)| (s, d)).collect();
+        let index = DestinationOverlapIndex::new(&refs);
+        let actual: Vec<bool> = (0..refs.len()).map(|i| index.is_disjoint(i)).collect();
+        let expected = brute_force_disjoint(&refs);
+        assert_eq!(actual, expected, "mismatch on pairs: {pairs:?}");
+    }
+
+    #[test]
+    fn overlap_index_matches_reference_across_simple_and_complex_paths() {
+        // Large disjoint array/field batch (AccessPlan-like shape).
+        let mut disjoint_batch = Vec::new();
+        for i in 0..64u64 {
+            disjoint_batch.push((
+                loc(10, vec![field(1), DescriptorPathSegment::FixedIndex(i)]),
+                loc(20, vec![field(1), DescriptorPathSegment::FixedIndex(i)]),
+            ));
+            disjoint_batch.push((
+                loc(10, vec![field(2), DescriptorPathSegment::FixedIndex(i)]),
+                loc(20, vec![field(2), DescriptorPathSegment::FixedIndex(i)]),
+            ));
+        }
+        assert_matches_reference(&disjoint_batch);
+
+        // Exact duplicate `(source, dest)` vs conflicting `(other_source, dest)` vs ancestor/descendant.
+        let nested_and_dups = vec![
+            (loc(1, vec![]), loc(2, vec![field(1)])),
+            (loc(1, vec![]), loc(2, vec![field(1)])),
+            (loc(1, vec![field(9)]), loc(2, vec![field(2)])),
+            (loc(3, vec![]), loc(2, vec![field(2)])),
+            (loc(4, vec![]), loc(2, vec![field(3)])),
+            (
+                loc(5, vec![]),
+                loc(2, vec![field(3), DescriptorPathSegment::FixedIndex(0)]),
+            ),
+            (
+                loc(6, vec![]),
+                loc(2, vec![field(3), DescriptorPathSegment::FixedIndex(1)]),
+            ),
+            (loc(7, vec![]), loc(3, vec![])),
+            (loc(8, vec![]), loc(3, vec![field(1)])),
+        ];
+        assert_matches_reference(&nested_and_dups);
+
+        // Mixed Field + FixedIndex under the same prefix (triggers fallback).
+        let mixed_siblings = vec![
+            (loc(1, vec![]), loc(5, vec![field(1), field(2)])),
+            (
+                loc(2, vec![]),
+                loc(5, vec![field(1), DescriptorPathSegment::FixedIndex(0)]),
+            ),
+            (loc(3, vec![]), loc(5, vec![field(2)])),
+        ];
+        assert_matches_reference(&mixed_siblings);
+
+        // Distinct Case segments overlap, FixedRange overlaps FixedIndex, RuntimeIndex overlaps FixedIndex, Extent is disjoint from FixedIndex.
+        let complex_segments = vec![
+            (loc(1, vec![]), loc(6, vec![case_seg(1), field(1)])),
+            (loc(2, vec![]), loc(6, vec![case_seg(2), field(1)])),
+            (
+                loc(3, vec![]),
+                loc(
+                    7,
+                    vec![DescriptorPathSegment::FixedRange { start: 1, end: 4 }],
+                ),
+            ),
+            (
+                loc(4, vec![]),
+                loc(7, vec![DescriptorPathSegment::FixedIndex(2)]),
+            ),
+            (
+                loc(5, vec![]),
+                loc(7, vec![DescriptorPathSegment::FixedIndex(5)]),
+            ),
+            (loc(6, vec![]), loc(8, vec![DescriptorPathSegment::Extent])),
+            (
+                loc(7, vec![]),
+                loc(
+                    8,
+                    vec![DescriptorPathSegment::RuntimeIndex {
+                        selector: ValueId::new(1).unwrap(),
+                    }],
+                ),
+            ),
+            (
+                loc(8, vec![]),
+                loc(9, vec![DescriptorPathSegment::FixedIndex(0)]),
+            ),
+            (
+                loc(9, vec![]),
+                loc(
+                    9,
+                    vec![DescriptorPathSegment::RuntimeIndex {
+                        selector: ValueId::new(2).unwrap(),
+                    }],
+                ),
+            ),
+        ];
+        assert_matches_reference(&complex_segments);
     }
 }

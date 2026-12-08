@@ -41,8 +41,14 @@ impl AliasIndex {
         };
         !location.path.is_empty()
             && (!direct_fields
-                || location.path.contains(&DescriptorPathSegment::Referent)
-                || location.path.last() == Some(&DescriptorPathSegment::UnknownContents))
+                || location
+                    .path
+                    .iter()
+                    .any(|segment| matches!(segment, DescriptorPathSegment::Referent))
+                || matches!(
+                    location.path.last(),
+                    Some(DescriptorPathSegment::UnknownContents)
+                ))
     }
 
     pub(super) fn may_redirect(&self, location: &DescriptorLocation) -> bool {
@@ -423,10 +429,6 @@ impl Slots {
         let none = shared_none_value();
         let mut last_unknown_root: Option<PlaceId> = None;
         let mut last_alias_root: Option<(PlaceId, Option<bool>)> = None;
-        let has_indirect = self
-            .alias_index
-            .as_ref()
-            .is_some_and(|index| !index.indirect.is_empty());
         let mut arc_entries = Vec::with_capacity(entries.len());
         for (root, value) in entries {
             if !root.path.is_empty() && value.is_none() && last_unknown_root != Some(root.root) {
@@ -434,7 +436,7 @@ impl Slots {
                 last_unknown_root = Some(root.root);
             }
             if let Some(index) = &mut self.alias_index {
-                if has_indirect {
+                if !index.indirect.is_empty() {
                     index.remove_descendants_strict(&root);
                 }
                 let root_indep = match last_alias_root {

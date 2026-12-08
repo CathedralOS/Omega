@@ -84,7 +84,9 @@ impl Copies {
                     continue;
                 };
                 let suffix = &location.path[length..];
-                if suffix.contains(&DescriptorPathSegment::Referent)
+                if suffix
+                    .iter()
+                    .any(|segment| matches!(segment, DescriptorPathSegment::Referent))
                     || !applied.insert((index, suffix.to_vec()))
                 {
                     continue;
@@ -147,6 +149,22 @@ impl Copies {
 
     pub(crate) fn all_match(&self, keep: impl Fn(&DescriptorLocation) -> bool) -> bool {
         self.members.iter().all(|(location, _)| keep(location))
+    }
+
+    /// Borrow the contiguous slice of tracked copy members stored under `root`.
+    /// `self.members` is sorted by `DescriptorLocation` (and thus by `root`).
+    pub(crate) fn members_for_root(&self, root: PlaceId) -> &[(DescriptorLocation, usize)] {
+        if self.members.is_empty() {
+            return &[];
+        }
+        let start = self
+            .members
+            .partition_point(|(location, _)| location.root < root);
+        let mut end = start;
+        while end < self.members.len() && self.members[end].0.root == root {
+            end += 1;
+        }
+        &self.members[start..end]
     }
 
     pub(crate) fn retain(&mut self, keep: impl Fn(&DescriptorLocation) -> bool) {
@@ -254,7 +272,7 @@ pub(crate) struct Storage {
     // Each owned place records whether all of its storage has ordinary value shape.
     // Size this table by the declared places, including for sparse input identities.
     roots: Vec<(PlaceId, bool)>,
-    case_types: Vec<StructuralTypeId>,
+    copyable_case_types: Vec<StructuralTypeId>,
     typed_callees: Vec<MachineId>,
     projection_positions: Vec<DescriptorPosition>,
     storage_derivation_positions: Vec<DescriptorPosition>,
@@ -319,9 +337,16 @@ impl Storage {
         Self {
             roots,
             typed_callees: Self::typed_callees(replay, machine),
-            case_types: case_types
+            copyable_case_types: case_types
                 .into_iter()
-                .filter_map(|(identity, tagged)| tagged.then_some(identity))
+                .filter_map(|(identity, tagged)| {
+                    (tagged
+                        && replay
+                            .type_index
+                            .find(identity)
+                            .is_some_and(|row| row.is_copyable()))
+                    .then_some(identity)
+                })
                 .collect(),
             projection_positions: sorted_unique_positions(
                 machine.projections.keys().map(|(position, _, _)| *position),
@@ -424,7 +449,10 @@ impl Storage {
     /// An index into a view or a dereference can instead name other storage.
     pub(crate) fn owns_location(&self, location: &DescriptorLocation) -> bool {
         match self.ordinary_owned_root(location.root) {
-            Some(true) => !location.path.contains(&DescriptorPathSegment::Referent),
+            Some(true) => !location
+                .path
+                .iter()
+                .any(|segment| matches!(segment, DescriptorPathSegment::Referent)),
             Some(false) => location.path.iter().all(|segment| {
                 matches!(
                     segment,
@@ -437,11 +465,14 @@ impl Storage {
 
     pub(crate) fn contains(&self, location: &DescriptorLocation) -> bool {
         self.ordinary_owned_root(location.root) == Some(true)
-            && !location.path.contains(&DescriptorPathSegment::Referent)
+            && !location
+                .path
+                .iter()
+                .any(|segment| matches!(segment, DescriptorPathSegment::Referent))
     }
 
-    pub(crate) fn has_case_types(&self) -> bool {
-        !self.case_types.is_empty()
+    pub(crate) fn has_copyable_case_types(&self) -> bool {
+        !self.copyable_case_types.is_empty()
     }
 
     pub(crate) fn copy_type(
@@ -451,18 +482,17 @@ impl Storage {
         source: &DescriptorLocation,
         destination: &DescriptorLocation,
     ) -> bool {
-        if self.case_types.is_empty() || !self.contains(source) || !self.contains(destination) {
+        if self.copyable_case_types.is_empty()
+            || !self.contains(source)
+            || !self.contains(destination)
+        {
             return false;
         }
         let Some(source_type) = location_type(replay, machine, source) else {
             return false;
         };
-        self.case_types.binary_search(&source_type).is_ok()
+        self.copyable_case_types.binary_search(&source_type).is_ok()
             && location_type(replay, machine, destination) == Some(source_type)
-            && replay
-                .type_index
-                .find(source_type)
-                .is_some_and(|row| row.is_copyable())
     }
 }
 
@@ -482,7 +512,10 @@ pub(crate) fn transported_subject(
     destination: &DescriptorLocation,
 ) -> Option<DescriptorLocation> {
     let target = subject.transported(source, destination)?;
-    if subject.path[source.path.len()..].contains(&DescriptorPathSegment::Referent) {
+    if subject.path[source.path.len()..]
+        .iter()
+        .any(|segment| matches!(segment, DescriptorPathSegment::Referent))
+    {
         return None;
     }
     let source_type = location_type(replay, machine, subject)?;
