@@ -82,13 +82,25 @@ requires positive_offset <= 33554432 terminates? {
     (base - off) as - |numeric_policy|::Wrapping
 }
 
-// Emit `<rex> <op> <modrm> <disp32>` at `[rbp - byte_off]`.
+// Emit `<rex> <op> <modrm> <disp8|disp32>` at `[rbp - byte_off]`.
+// Uses compact 4-byte `disp8` (`mod=01`) when `byte_off <= 128` and `modrm` has `mod=10`.
 public machine emit_rbp_rex_byte(out: @mutable |obuf|::OutputBuffer, rex: u8, op_byte: u8, modrm: u8, byte_off: u64) -> bool terminates? {
-    transition byte_off > 0 && byte_off <= 33554432 && out.len <= 65529 {
-        true -> write_op(out, rex, op_byte, modrm, byte_off),
+    transition {
+        byte_off > 0 && byte_off <= 128 && (modrm & 192) == 128 && out.len <= 65532 -> write_op8(out, rex, op_byte, modrm, byte_off),
+        byte_off > 0 && byte_off <= 33554432 && out.len <= 65529 -> write_op32(out, rex, op_byte, modrm, byte_off),
         _ -> fail_op(out)
     }
-    machine write_op(out: @mutable |obuf|::OutputBuffer, rex: u8, op_byte: u8, modrm: u8, byte_off: u64) -> bool
+    machine write_op8(out: @mutable |obuf|::OutputBuffer, rex: u8, op_byte: u8, modrm: u8, byte_off: u64) -> bool
+    requires byte_off > 0, byte_off <= 128, (modrm & 192) == 128, out.len <= 65532 terminates? {
+        let pos: u64 = out.len;
+        out.bytes[pos]     = rex;
+        out.bytes[pos + 1] = op_byte;
+        out.bytes[pos + 2] = (modrm & 63) | 64;
+        out.bytes[pos + 3] = (256 - byte_off) as u8;
+        out.len = pos + 4;
+        true
+    }
+    machine write_op32(out: @mutable |obuf|::OutputBuffer, rex: u8, op_byte: u8, modrm: u8, byte_off: u64) -> bool
     requires byte_off > 0, byte_off <= 33554432, out.len <= 65529 terminates? {
         let d: u64 = 4294967296 - byte_off;
         let pos: u64 = out.len;
@@ -108,60 +120,45 @@ public machine emit_rbp_rex_byte(out: @mutable |obuf|::OutputBuffer, rex: u8, op
     }
 }
 
-// Emit `48 <op> <modrm> <disp32>` (REX.W + opcode + ModRM(rbp+disp32, reg) + disp32) at byte offset `byte_off`.
+// Emit `48 <op> <modrm> <disp8|disp32>` at `[rbp - byte_off]`.
 public machine emit_rbp_reg_byte(out: @mutable |obuf|::OutputBuffer, op_byte: u8, modrm: u8, byte_off: u64) -> bool terminates? {
-    transition byte_off > 0 && byte_off <= 33554432 && out.len <= 65529 {
-        true -> write_op(out, op_byte, modrm, byte_off),
-        _ -> fail_op(out)
-    }
-    machine write_op(out: @mutable |obuf|::OutputBuffer, op_byte: u8, modrm: u8, byte_off: u64) -> bool
-    requires byte_off > 0, byte_off <= 33554432, out.len <= 65529 terminates? {
-        let d: u64 = 4294967296 - byte_off;
-        let pos: u64 = out.len;
-        out.bytes[pos]     = 72;
-        out.bytes[pos + 1] = op_byte;
-        out.bytes[pos + 2] = modrm;
-        out.bytes[pos + 3] = (d & 255) as u8;
-        out.bytes[pos + 4] = ((d >> 8) & 255) as u8;
-        out.bytes[pos + 5] = ((d >> 16) & 255) as u8;
-        out.bytes[pos + 6] = ((d >> 24) & 255) as u8;
-        out.len = pos + 7;
-        true
-    }
-    machine fail_op(out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
-        out.ok = false;
-        false
-    }
+    emit_rbp_rex_byte(out, 72, op_byte, modrm, byte_off)
 }
 
-// Emit `48 8B 85 <pos_off>`: mov rax, [rbp + pos_off] (incoming stack argument).
+// Emit `mov rax, [rbp + pos_off]` (incoming stack argument; compact disp8 when <= 127).
 public machine emit_rbp_pos_load(out: @mutable |obuf|::OutputBuffer, pos_off: u64) -> bool terminates? {
-    transition pos_off <= 33554432 {
-        true -> (push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 133) && push_u32_le(out, pos_off as u32)),
+    transition {
+        pos_off <= 127 -> (push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 69) && push_u8(out, pos_off as u8)),
+        pos_off <= 33554432 -> (push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 133) && push_u32_le(out, pos_off as u32)),
         _ -> false
     }
 }
 
-// Emit `4C 8D 95 <pos_off>`: lea r10, [rbp + pos_off] (incoming stack aggregate address).
+// Emit `lea r10, [rbp + pos_off]` (incoming stack aggregate address; compact disp8 when <= 127).
 public machine emit_rbp_pos_lea_r10(out: @mutable |obuf|::OutputBuffer, pos_off: u64) -> bool terminates? {
-    transition pos_off <= 33554432 {
-        true -> (push_u8(out, 76) && push_u8(out, 141) && push_u8(out, 149) && push_u32_le(out, pos_off as u32)),
+    transition {
+        pos_off <= 127 -> (push_u8(out, 76) && push_u8(out, 141) && push_u8(out, 85) && push_u8(out, pos_off as u8)),
+        pos_off <= 33554432 -> (push_u8(out, 76) && push_u8(out, 141) && push_u8(out, 149) && push_u32_le(out, pos_off as u32)),
         _ -> false
     }
 }
 
-// Emit `48 89 84 24 <out_off>`: mov [rsp + out_off], rax (outgoing stack argument).
+// Emit `mov [rsp + out_off], rax` (outgoing stack argument; disp0 when 0, disp8 when <= 127).
 public machine emit_rsp_pos_store(out: @mutable |obuf|::OutputBuffer, out_off: u64) -> bool terminates? {
-    transition out_off <= 33554432 {
-        true -> (push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 132) && push_u8(out, 36) && push_u32_le(out, out_off as u32)),
+    transition {
+        out_off == 0 -> (push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 4) && push_u8(out, 36)),
+        out_off <= 127 -> (push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, out_off as u8)),
+        out_off <= 33554432 -> (push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 132) && push_u8(out, 36) && push_u32_le(out, out_off as u32)),
         _ -> false
     }
 }
 
-// Emit `4C 8D 9C 24 <out_off>`: lea r11, [rsp + out_off] (outgoing stack aggregate destination).
+// Emit `lea r11, [rsp + out_off]` (outgoing stack aggregate destination; disp0 when 0, disp8 when <= 127).
 public machine emit_rsp_pos_lea_r11(out: @mutable |obuf|::OutputBuffer, out_off: u64) -> bool terminates? {
-    transition out_off <= 33554432 {
-        true -> (push_u8(out, 76) && push_u8(out, 141) && push_u8(out, 156) && push_u8(out, 36) && push_u32_le(out, out_off as u32)),
+    transition {
+        out_off == 0 -> (push_u8(out, 76) && push_u8(out, 141) && push_u8(out, 28) && push_u8(out, 36)),
+        out_off <= 127 -> (push_u8(out, 76) && push_u8(out, 141) && push_u8(out, 92) && push_u8(out, 36) && push_u8(out, out_off as u8)),
+        out_off <= 33554432 -> (push_u8(out, 76) && push_u8(out, 141) && push_u8(out, 156) && push_u8(out, 36) && push_u32_le(out, out_off as u32)),
         _ -> false
     }
 }
@@ -323,29 +320,17 @@ public machine needs_sret(abi: u8, aggregate_bytes: u64) -> bool terminates? {
     match abi == |obuf|::ABI_WIN64 { true -> aggregate_bytes > 8, _ -> aggregate_bytes > 16 }
 }
 
-// Emit `48 <op> 85 <disp32>` targeting rax at byte offset `byte_off`.
+// Emit `48 <op> <45|85> <disp8|disp32>` targeting rax at `[rbp - byte_off]`.
 public machine emit_rbp_byte(out: @mutable |obuf|::OutputBuffer, op_byte: u8, byte_off: u64) -> bool terminates? {
-    transition byte_off > 0 && byte_off <= 33554432 && out.len <= 65529 {
-        true -> write_op(out, op_byte, byte_off),
-        _ -> fail_op(out)
-    }
-    machine write_op(out: @mutable |obuf|::OutputBuffer, op_byte: u8, byte_off: u64) -> bool
-    requires byte_off > 0, byte_off <= 33554432, out.len <= 65529 terminates? {
-        let d: u64 = 4294967296 - byte_off;
-        let pos: u64 = out.len;
-        out.bytes[pos]     = 72;
-        out.bytes[pos + 1] = op_byte;
-        out.bytes[pos + 2] = 133;
-        out.bytes[pos + 3] = (d & 255) as u8;
-        out.bytes[pos + 4] = ((d >> 8) & 255) as u8;
-        out.bytes[pos + 5] = ((d >> 16) & 255) as u8;
-        out.bytes[pos + 6] = ((d >> 24) & 255) as u8;
-        out.len = pos + 7;
-        true
-    }
-    machine fail_op(out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
-        out.ok = false;
-        false
+    emit_rbp_rex_byte(out, 72, op_byte, 133, byte_off)
+}
+
+// Emit `<modrm> <disp8|disp32>` for `[rbp - off]`: uses `mod=01` + 1-byte disp when `off <= 128`.
+machine emit_modrm_neg_off(out: @mutable |obuf|::OutputBuffer, modrm: u8, off: u64) -> bool
+requires off > 0, off <= 33554432 terminates? {
+    transition off <= 128 && (modrm & 192) == 128 {
+        true -> (push_u8(out, (modrm & 63) | 64) && push_u8(out, (256 - off) as u8)),
+        _ -> (push_u8(out, modrm) && push_u32_le(out, neg_disp32(off as u32)))
     }
 }
 
@@ -354,34 +339,18 @@ public machine emit_rbp_load_typed(out: @mutable |obuf|::OutputBuffer, byte_off:
     let sz: u64 = |fir|::scalar_byte_size(ty);
     transition {
         sz == 8 -> emit_rbp_byte(out, 139, byte_off),
-        byte_off > 0 && byte_off <= 33554432 && out.len <= 65528 -> do_ld(out, byte_off, sz, |fir|::is_signed_type(ty)),
+        byte_off > 0 && byte_off <= 33554432 -> do_ld(out, byte_off, sz, |fir|::is_signed_type(ty)),
         _ -> false
     }
     machine do_ld(out: @mutable |obuf|::OutputBuffer, off: u64, sz: u64, sig: bool) -> bool
-    requires off > 0, off <= 33554432, out.len <= 65528 terminates? {
-        let d: u64 = 4294967296 - off;
-        let pos: u64 = out.len;
+    requires off > 0, off <= 33554432 terminates? {
         transition {
-            sz == 1 -> write8(out, pos, match sig { true -> 190, _ -> 182 }, d),
-            sz == 2 -> write8(out, pos, match sig { true -> 191, _ -> 183 }, d),
-            sz == 4 && !sig -> write6(out, pos, 139, d),
+            sz == 1 -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, match sig { true -> 190, _ -> 182 }) && emit_modrm_neg_off(out, 133, off)),
+            sz == 2 -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, match sig { true -> 191, _ -> 183 }) && emit_modrm_neg_off(out, 133, off)),
+            sz == 4 && !sig -> (push_u8(out, 139) && emit_modrm_neg_off(out, 133, off)),
             sz == 4 && sig  -> emit_rbp_byte(out, 99, off),
             _               -> emit_rbp_byte(out, 139, off)
         }
-    }
-    machine write8(out: @mutable |obuf|::OutputBuffer, pos: u64, op2: u8, d: u64) -> bool
-    requires pos <= 65528 terminates? {
-        out.bytes[pos] = 72; out.bytes[pos + 1] = 15; out.bytes[pos + 2] = op2; out.bytes[pos + 3] = 133;
-        out.bytes[pos + 4] = (d & 255) as u8; out.bytes[pos + 5] = ((d >> 8) & 255) as u8; out.bytes[pos + 6] = ((d >> 16) & 255) as u8; out.bytes[pos + 7] = ((d >> 24) & 255) as u8;
-        out.len = pos + 8;
-        true
-    }
-    machine write6(out: @mutable |obuf|::OutputBuffer, pos: u64, op: u8, d: u64) -> bool
-    requires pos <= 65528 terminates? {
-        out.bytes[pos] = op; out.bytes[pos + 1] = 133;
-        out.bytes[pos + 2] = (d & 255) as u8; out.bytes[pos + 3] = ((d >> 8) & 255) as u8; out.bytes[pos + 4] = ((d >> 16) & 255) as u8; out.bytes[pos + 5] = ((d >> 24) & 255) as u8;
-        out.len = pos + 6;
-        true
     }
 }
 
@@ -390,33 +359,17 @@ public machine emit_rbp_store_typed(out: @mutable |obuf|::OutputBuffer, byte_off
     let sz: u64 = |fir|::scalar_byte_size(ty);
     transition {
         sz == 8 -> emit_rbp_byte(out, 137, byte_off),
-        byte_off > 0 && byte_off <= 33554432 && out.len <= 65529 -> do_st(out, byte_off, sz),
+        byte_off > 0 && byte_off <= 33554432 -> do_st(out, byte_off, sz),
         _ -> false
     }
     machine do_st(out: @mutable |obuf|::OutputBuffer, off: u64, sz: u64) -> bool
-    requires off > 0, off <= 33554432, out.len <= 65529 terminates? {
-        let d: u64 = 4294967296 - off;
-        let pos: u64 = out.len;
+    requires off > 0, off <= 33554432 terminates? {
         transition {
-            sz == 1 -> write6(out, pos, 136, d),
-            sz == 2 -> write7(out, pos, d),
-            sz == 4 -> write6(out, pos, 137, d),
+            sz == 1 -> (push_u8(out, 136) && emit_modrm_neg_off(out, 133, off)),
+            sz == 2 -> (push_u8(out, 102) && push_u8(out, 137) && emit_modrm_neg_off(out, 133, off)),
+            sz == 4 -> (push_u8(out, 137) && emit_modrm_neg_off(out, 133, off)),
             _       -> emit_rbp_byte(out, 137, off)
         }
-    }
-    machine write6(out: @mutable |obuf|::OutputBuffer, pos: u64, op: u8, d: u64) -> bool
-    requires pos <= 65529 terminates? {
-        out.bytes[pos] = op; out.bytes[pos + 1] = 133;
-        out.bytes[pos + 2] = (d & 255) as u8; out.bytes[pos + 3] = ((d >> 8) & 255) as u8; out.bytes[pos + 4] = ((d >> 16) & 255) as u8; out.bytes[pos + 5] = ((d >> 24) & 255) as u8;
-        out.len = pos + 6;
-        true
-    }
-    machine write7(out: @mutable |obuf|::OutputBuffer, pos: u64, d: u64) -> bool
-    requires pos <= 65529 terminates? {
-        out.bytes[pos] = 102; out.bytes[pos + 1] = 137; out.bytes[pos + 2] = 133;
-        out.bytes[pos + 3] = (d & 255) as u8; out.bytes[pos + 4] = ((d >> 8) & 255) as u8; out.bytes[pos + 5] = ((d >> 16) & 255) as u8; out.bytes[pos + 6] = ((d >> 24) & 255) as u8;
-        out.len = pos + 7;
-        true
     }
 }
 
@@ -426,21 +379,20 @@ public machine emit_param_spill_typed(out: @mutable |obuf|::OutputBuffer, byte_o
     let rex64: u8 = arg_reg_rex(abi, k);
     let modrm: u8 = arg_reg_modrm(abi, k);
     transition byte_off > 0 && byte_off <= 33554432 && modrm != 0 {
-        true -> do_sp(out, byte_off as u32, rex64, modrm, sz),
+        true -> do_sp(out, byte_off, rex64, modrm, sz),
         _ -> false
     }
-    machine do_sp(out: @mutable |obuf|::OutputBuffer, off: u32, rex64: u8, modrm: u8, sz: u64) -> bool
-    requires off <= 33554432 terminates? {
-        let d: u32 = neg_disp32(off);
+    machine do_sp(out: @mutable |obuf|::OutputBuffer, off: u64, rex64: u8, modrm: u8, sz: u64) -> bool
+    requires off > 0, off <= 33554432 terminates? {
         let is_ext: bool = rex64 == 76; // r8/r9 need REX.R (0x44 / 0x4C)
         let rex8: u8 = match is_ext { true -> 68, _ -> 64 }; // 0x44 (REX.R) or 0x40 (REX)
         transition {
-            sz == 1 -> (push_u8(out, rex8) && push_u8(out, 136) && push_u8(out, modrm) && push_u32_le(out, d)),
-            sz == 2 && is_ext -> (push_u8(out, 102) && push_u8(out, 68) && push_u8(out, 137) && push_u8(out, modrm) && push_u32_le(out, d)),
-            sz == 2 -> (push_u8(out, 102) && push_u8(out, 137) && push_u8(out, modrm) && push_u32_le(out, d)),
-            sz == 4 && is_ext -> (push_u8(out, 68) && push_u8(out, 137) && push_u8(out, modrm) && push_u32_le(out, d)),
-            sz == 4 -> (push_u8(out, 137) && push_u8(out, modrm) && push_u32_le(out, d)),
-            _       -> (push_u8(out, rex64) && push_u8(out, 137) && push_u8(out, modrm) && push_u32_le(out, d))
+            sz == 1 -> (push_u8(out, rex8) && push_u8(out, 136) && emit_modrm_neg_off(out, modrm, off)),
+            sz == 2 && is_ext -> (push_u8(out, 102) && push_u8(out, 68) && push_u8(out, 137) && emit_modrm_neg_off(out, modrm, off)),
+            sz == 2 -> (push_u8(out, 102) && push_u8(out, 137) && emit_modrm_neg_off(out, modrm, off)),
+            sz == 4 && is_ext -> (push_u8(out, 68) && push_u8(out, 137) && emit_modrm_neg_off(out, modrm, off)),
+            sz == 4 -> (push_u8(out, 137) && emit_modrm_neg_off(out, modrm, off)),
+            _       -> (push_u8(out, rex64) && push_u8(out, 137) && emit_modrm_neg_off(out, modrm, off))
         }
     }
 }
