@@ -1350,11 +1350,9 @@ pub(crate) fn operation_result<'input>(
     semantic_vocabulary::OperationId,
     &'input terminal_psi::StructuralOperationResult,
 )> {
-    let mut selected = source.instructions().filter_map(|row| {
-        let result = row.kind.get_structural_result()?;
-        (result.place == place).then_some((row, result))
-    });
-    let (row, result) = selected.next()?;
+    let mut selected = source.structural_result_instructions(place);
+    let row = selected.next()?;
+    let result = row.kind.get_structural_result()?;
     let operation = row.operation;
     let mut declarations = source
         .structural
@@ -1374,6 +1372,84 @@ pub(crate) fn operation_result<'input>(
         return None;
     }
     Some((operation, result))
+}
+
+#[cfg(test)]
+#[test]
+fn structural_producer_lookup_preserves_duplicates_across_blocks() {
+    use calling_conventions::terminal_layout::StorageLayoutInputs;
+    use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
+    use legalized_operations::native_geometry::{NativeFunction, NativeGeometry};
+    use legalized_operations::{
+        LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
+        LegalizedScalarInstructionKind, LegalizedScalarReturn, LegalizedScalarReturnValue,
+        LegalizedScalarTerminator,
+    };
+    use operation_evidence::provenance::EffectLink;
+    use target_lowering::test_support::{
+        HOST, block_id, edge, machine, op, place, structural_result, ty,
+    };
+
+    let block = |id, place_id| LegalizedScalarBlock {
+        id: block_id(id),
+        parameters: vec![],
+        structural_parameters: Default::default(),
+        instructions: vec![LegalizedScalarInstruction {
+            operation: op(id),
+            result: None,
+            kind: LegalizedScalarInstructionKind::EstablishZeroedStructural {
+                result: structural_result(place(place_id), ty(1)),
+                shape: ValueShape::integer(1, 1),
+            },
+            work: vec![],
+            effect: EffectLink {
+                input: 0,
+                output: 1,
+            },
+            ownership: vec![],
+        }],
+        terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+            edge: edge(id),
+            value: LegalizedScalarReturnValue::Unit,
+            work: vec![],
+            effect: EffectLink {
+                input: 1,
+                output: 2,
+            },
+            ownership: vec![],
+        }),
+    };
+    let function = LegalizedScalarFunction {
+        machine: machine(),
+        attachment: None,
+        provenance: Default::default(),
+        call_plan: evaluate_call_plan(
+            CallingPolicy::native_for_target(HOST()),
+            &CallSignature {
+                parameters: vec![],
+                result: None,
+            },
+        )
+        .unwrap(),
+        parameters: vec![],
+        structural: None,
+        entry_block: block_id(1),
+        blocks: vec![block(1, 100), block(2, 2), block(3, 100)],
+    };
+    let geometry =
+        NativeGeometry::with_storage_inputs(&[], StorageLayoutInputs::default(), HOST()).unwrap();
+    let source = NativeFunction::new(&function, &geometry);
+    let producers = |id| {
+        let mut operations: Vec<_> = source
+            .structural_result_instructions(place(id))
+            .map(|row| row.operation)
+            .collect();
+        operations.sort_unstable();
+        operations
+    };
+    assert_eq!(producers(100), [op(1), op(3)]);
+    assert_eq!(producers(2), [op(2)]);
+    assert!(producers(99).is_empty());
 }
 
 pub(crate) fn home<'input>(

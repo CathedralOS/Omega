@@ -240,11 +240,22 @@ pub fn exact_cast_has_native_carriers(
 pub struct NativeInput<'a, T> {
     source: &'a T,
     geometry: &'a NativeGeometry<'a>,
+    structural_results: std::sync::OnceLock<Vec<StructuralProducer>>,
+}
+
+struct StructuralProducer {
+    place: semantic_vocabulary::PlaceId,
+    block: usize,
+    position: usize,
 }
 
 impl<'a, T> NativeInput<'a, T> {
     pub fn new(source: &'a T, geometry: &'a NativeGeometry<'a>) -> Self {
-        Self { source, geometry }
+        Self {
+            source,
+            geometry,
+            structural_results: std::sync::OnceLock::new(),
+        }
     }
 
     pub fn geometry(&self) -> &'a NativeGeometry<'a> {
@@ -261,6 +272,37 @@ impl<T> std::ops::Deref for NativeInput<'_, T> {
 }
 
 pub type NativeFunction<'a> = NativeInput<'a, crate::LegalizedScalarFunction>;
+
+impl<'a> NativeFunction<'a> {
+    /// Every producer for this place, including duplicates in malformed inputs.
+    pub fn structural_result_instructions(
+        &self,
+        place: semantic_vocabulary::PlaceId,
+    ) -> impl Iterator<Item = &'a crate::LegalizedScalarInstruction> + '_ {
+        let rows = self.structural_results.get_or_init(|| {
+            let mut rows = Vec::new();
+            for (block, body) in self.source.blocks.iter().enumerate() {
+                for (position, row) in body.instructions.iter().enumerate() {
+                    if let Some(result) = row.kind.get_structural_result() {
+                        rows.push(StructuralProducer {
+                            place: result.place,
+                            block,
+                            position,
+                        });
+                    }
+                }
+            }
+            rows.sort_unstable_by_key(|row| row.place);
+            rows
+        });
+        let first = rows.partition_point(|row| row.place < place);
+        let source = self.source;
+        rows[first..]
+            .iter()
+            .take_while(move |row| row.place == place)
+            .map(move |row| &source.blocks[row.block].instructions[row.position])
+    }
+}
 
 #[cfg(test)]
 mod tests;

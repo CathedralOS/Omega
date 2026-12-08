@@ -25,14 +25,16 @@ pub(crate) fn local<'input>(
     ValueShape,
 )> {
     let signature = source.structural.as_ref()?;
-    let mut candidates = source.instructions().filter_map(|row| match &row.kind {
-        Instruction::EstablishPrimitiveLocal {
-            result,
-            value,
-            shape,
-        } if result.place == place => Some((row, result, value, shape)),
-        _ => None,
-    });
+    let mut candidates = source
+        .structural_result_instructions(place)
+        .filter_map(|row| match &row.kind {
+            Instruction::EstablishPrimitiveLocal {
+                result,
+                value,
+                shape,
+            } => Some((row, result, value, shape)),
+            _ => None,
+        });
     let (row, result, value, shape) = candidates.next()?;
     if candidates.next().is_some()
         || row.result.is_some()
