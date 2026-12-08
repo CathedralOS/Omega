@@ -11,9 +11,6 @@
 3999 source-rust/subsystems/compiler/psi-to-native/verification/native-bindings/bindings.rs
 3681 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/denotation.rs
 6076 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/propositions/equality.rs
-8884 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/bitwise.rs
-6897 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/div.rs
-9191 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/ieee_arith.rs
 3876 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/order.rs
 4256 source-rust/subsystems/compiler/psi/semantics/src/storage/synchronization/lock_order/analyzer.rs
 3185 source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/read/access_views.rs
